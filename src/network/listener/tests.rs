@@ -517,7 +517,7 @@ fn construct_progress_crosses_block_snapshot_window() {
         .game_state
         .infinite_resources
         .store(false, Ordering::Relaxed);
-    *world.game_state.core_items.write() = GameState::initial_core_items();
+    *world.game_state.core_items.write() = vec![100; 22];
     let position = (44 << 16) | 104;
     let world = std::sync::Arc::new(world);
     let mut builder = player();
@@ -3378,6 +3378,7 @@ fn sandbox_build_and_break_are_immediate_and_resource_free() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: f32::MAX,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(position, pending.clone());
@@ -3729,6 +3730,7 @@ fn live_session_with_empty_active_plans_still_accrues_survival_work() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 6.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -3782,6 +3784,7 @@ fn live_session_with_building_false_still_accrues_when_last_seen_is_fresh() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 6.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -3831,6 +3834,7 @@ fn stale_last_seen_without_building_does_not_accrue() {
             last_seen: std::time::Instant::now() - std::time::Duration::from_secs(6),
             assist_progress: 0.0,
             remaining_ticks: 6.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -3911,6 +3915,7 @@ fn failed_consume_keeps_the_construct_pending() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(position, pending.clone());
@@ -4114,6 +4119,7 @@ fn survival_break_plan_leaves_previous_block_standing() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 0.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -5604,6 +5610,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 0.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -10439,6 +10446,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world
@@ -11560,6 +11568,7 @@ fn runtime_built_core_registers_team_and_reregisters_on_destroy() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(pos_a, pending.clone());
@@ -12136,6 +12145,7 @@ fn request_block_snapshot_visibility_is_scoped_to_actor_team() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 60.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(pos, pending.clone());
@@ -13227,6 +13237,7 @@ fn constructions_advance_only_while_builder_active() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 60.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(pos, active);
@@ -16522,6 +16533,7 @@ fn construction_consumes_the_placing_players_team() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(position, pending.clone());
@@ -17797,6 +17809,7 @@ fn set_mode_reconciliation_cancels_pending_work_without_item_side_effects() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 120.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -18433,6 +18446,7 @@ fn p05_team_rules_parse_and_gate_per_team_authority() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(pos, pending.clone());
@@ -18519,6 +18533,7 @@ fn p05_team_infinite_resources_completes_builds_and_breaks_immediately() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: f32::MAX,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(position, pending.clone());
@@ -19495,6 +19510,7 @@ fn p1_build_multipliers_zero_half_and_double_gate_construction() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 0.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         }
     };
@@ -21376,3 +21392,35 @@ fn astra_review_checkpoint_keeps_factory_output_and_payload_order() {
 
 #[path = "cache_repair_regressions.rs"]
 mod cache_repair_regressions;
+
+mod partial_build_tests;
+
+fn checkpoint_roundtrip(world: &DynamicWorld, scenario: &str) -> LoadedWorld {
+    let path = std::env::temp_dir().join(format!(
+        "oxide-{scenario}-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    persist_tiles(
+        &path,
+        &world.tiles,
+        &world.game_state,
+        &world.enemies,
+        &world.base_buildings,
+        &world.player_profiles,
+        &world.building_commands,
+        &world.unit_orders,
+        &world.team_build_plans.read(),
+        &world.cores,
+        &world.logic_flags,
+        &world.puddles,
+        String::new(),
+    )
+    .unwrap();
+    let loaded = load_tiles(&path, Some((world.width, world.height))).unwrap();
+    std::fs::remove_file(path).unwrap();
+    loaded
+}

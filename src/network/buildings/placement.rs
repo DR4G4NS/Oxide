@@ -483,6 +483,7 @@ mod tests {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: f32::MAX,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         };
         // Schedule under SURVIVAL rules (no instant finish).

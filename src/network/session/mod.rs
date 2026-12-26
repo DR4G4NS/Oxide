@@ -1037,30 +1037,40 @@ pub async fn handle_tcp(
                 let actor_team = player_team(&world, player);
                 match request_block_snapshot_target(&world, position, actor_team) {
                     SnapshotTarget::PendingBuild(build) => {
-                        let progress =
-                            crate::network::buildings::construction::pending_construct_progress(
-                                &world, &build,
-                            );
-                        let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-                        let previous = world
+                        let live = world
                             .tiles
                             .get(&build.position)
                             .filter(|tile| {
-                                crate::network::buildings::construction::is_construct_block(
-                                    tile.block,
-                                )
+                                tile.team == actor_team
+                                    && crate::network::buildings::is_construct_block(tile.block)
                             })
-                            .map(|tile| tile.stored_item.max(0))
-                            .unwrap_or(build.previous_block.max(0));
-                        let frame = encode_construct_block_snapshot_with_previous(
-                            build.position,
-                            build.block,
-                            build.rotation,
-                            build.team,
-                            previous,
-                            progress,
-                            cost_mult,
-                        )?;
+                            .map(|tile| tile.clone());
+                        let frame = if let Some(tile) = live {
+                            // Preserve the actual per-item balances, just like
+                            // the periodic snapshot and the save writer.
+                            encode_block_snapshot(&world, &tile, &std::collections::HashMap::new())?
+                                .ok_or_else(|| {
+                                    Error::new(
+                                        ErrorKind::InvalidData,
+                                        "unrecognized ConstructBlock",
+                                    )
+                                })?
+                        } else {
+                            let progress =
+                                crate::network::buildings::construction::pending_construct_progress(
+                                    &world, &build,
+                                );
+                            let cost = world.wave_rules.read().build_cost_multiplier.max(0.0);
+                            encode_construct_block_snapshot_with_previous(
+                                build.position,
+                                build.block,
+                                build.rotation,
+                                build.team,
+                                build.previous_block.max(0),
+                                progress,
+                                cost,
+                            )?
+                        };
                         writer.write_all(&frame).await?;
                     }
                     SnapshotTarget::PendingBreak(build) => {
@@ -1436,47 +1446,12 @@ pub async fn handle_tcp(
                         ));
                     }
                 }
-                // Official InputHandler.deletePlans (158.1) removes only the
-                // acting player's OWN team plans (`player.team().data().plans`);
-                // packet positions are untrusted, so every removal below is
-                // scoped to the session's team. Snapshot the shared maps
-                // before mutating (anti-deadlock) and drop the guards before
-                // removal so no DashMap/parking_lot lock is held across writes.
+                // InputHandler.deletePlans targets the team's rebuild list.
+                // Active unit queues and paid ConstructBlocks are independent.
                 let team = player_team(&world, player);
-                let pending_build_keys: Vec<_> = world
-                    .pending_builds
-                    .iter()
-                    .map(|entry| (entry.position, entry.team, entry.occupied.clone()))
-                    .collect();
-                // PendingBreak has no team ownership field, so ownership cannot
-                // be proved safely; leave pending breaks untouched rather than
-                // guess. The snapshot below only feeds the actor's own plan
-                // list cleanup.
-                let pending_break_keys: Vec<_> = world
-                    .pending_breaks
-                    .iter()
-                    .map(|entry| (entry.position, entry.occupied.clone()))
-                    .collect();
                 for position in &positions {
-                    player.active_plans.retain(|(_, plan_position, _)| {
-                        *plan_position != *position
-                            && !pending_build_keys
-                                .iter()
-                                .any(|(_, _, occupied)| occupied.contains(position))
-                            && !pending_break_keys
-                                .iter()
-                                .any(|(_, occupied)| occupied.contains(position))
-                    });
-                    for (build_position, build_team, occupied) in &pending_build_keys {
-                        if *build_team == team
-                            && (build_position == position || occupied.contains(position))
-                        {
-                            world.pending_builds.remove(build_position);
-                        }
-                    }
                     remove_team_plan(&world, team, (position >> 16) as i16, *position as i16);
                 }
-                world.persistence_dirty.store(true, Ordering::Relaxed);
                 let frame = encode_delete_plans_forward(player.id, &positions)?;
                 broadcast_except(&connections, player.id, frame);
             }

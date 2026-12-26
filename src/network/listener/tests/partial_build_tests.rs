@@ -1,0 +1,190 @@
+use super::*;
+use crate::network::buildings::construction::{construction_ticks, pending_construct_progress};
+use crate::network::codec::read_tcp_packet;
+use crate::network::outbound::FrameEmit;
+use crate::network::world::BuildActivity;
+use std::cell::RefCell;
+
+const ORIGIN: i32 = (44 << 16) | 104;
+const WALL: i16 = 221;
+
+#[derive(Default)]
+struct Events(RefCell<Vec<u8>>);
+
+impl FrameEmit for Events {
+    fn broadcast(&self, frame: Vec<u8>) {
+        self.0.borrow_mut().push(generated_packet_id(&frame));
+    }
+    fn enqueue_to(&self, _: i32, frame: Vec<u8>, _: bool) -> bool {
+        self.broadcast(frame);
+        true
+    }
+    fn for_each_connection(&self, _: &mut dyn FnMut(i32)) {}
+}
+
+fn setup() -> (Arc<DynamicWorld>, SessionPlayer, BuildPlan, BuildPlan) {
+    let (world, _, _, _) = legacy_weapons_test_world();
+    world.wave_rules.write().instant_build = false;
+    world.wave_rules.write().infinite_resources = false;
+    world
+        .game_state
+        .infinite_resources
+        .store(false, Ordering::Relaxed);
+    *world.game_state.core_items.write() = vec![100; 22];
+    let mut builder = player();
+    builder.x = 44.0 * 8.0;
+    builder.y = 104.0 * 8.0;
+    let place = BuildPlan {
+        position: ORIGIN,
+        block: WALL,
+        rotation: 0,
+        breaking: false,
+        config: vec![0],
+    };
+    let remove = BuildPlan {
+        position: ORIGIN,
+        block: -1,
+        rotation: 0,
+        breaking: true,
+        config: vec![0],
+    };
+    (Arc::new(world), builder, place, remove)
+}
+
+fn fixture(name: &str, bytes: &[u8]) {
+    if let Some(path) = std::env::var_os("OXIDE_CLIENT_FIXTURES") {
+        std::fs::write(std::path::PathBuf::from(path).join(name), bytes).unwrap();
+    }
+}
+
+#[test]
+fn partial_construct_reverses_over_480_ticks_and_preserves_breaking_plan() {
+    let (world, mut builder, place, remove) = setup();
+    let events = Events::default();
+    let admin = test_admin();
+    apply_build_plans(&mut builder, &[place], &world, &events, &admin, true).unwrap();
+    let total = construction_ticks(WALL, 1.0);
+    assert!(total > 240.0);
+    for _ in 0..240 {
+        simulate_constructions(&world, &events, 1.0);
+    }
+    let progress = pending_construct_progress(&world, &world.pending_builds.get(&ORIGIN).unwrap());
+    assert!((progress - 240.0 / total).abs() < 1e-5);
+    assert_eq!(world.game_state.core_items.read()[2], 96);
+    assert_eq!(world.game_state.core_items.read()[10], 90);
+    apply_build_plans(
+        &mut builder,
+        std::slice::from_ref(&remove),
+        &world,
+        &events,
+        &admin,
+        true,
+    )
+    .unwrap();
+    assert!(world.pending_breaks.is_empty());
+    assert_eq!(events.0.borrow().as_slice(), &[BEGIN_PLACE_PACKET_ID]);
+    for tick in 241..=480 {
+        if tick % 12 == 0 {
+            apply_build_plans(
+                &mut builder,
+                std::slice::from_ref(&remove),
+                &world,
+                &events,
+                &admin,
+                true,
+            )
+            .unwrap();
+        }
+        simulate_constructions(&world, &events, 1.0);
+        if tick < 480 {
+            let tile = world
+                .tiles
+                .get(&ORIGIN)
+                .expect("reverse build removed too early");
+            assert!((tile.production_progress - (480 - tick) as f32 / total).abs() < 1e-5);
+        }
+        if tick == 360 {
+            let frames = encode_block_snapshots(&world, &HashMap::new()).unwrap();
+            assert_eq!(frames.len(), 1);
+            let packet = read_tcp_packet(frames[0].as_slice()).unwrap();
+            assert_eq!(packet[0], BLOCK_SNAPSHOT_PACKET_ID);
+            assert_eq!(&packet[5..9], &ORIGIN.to_be_bytes());
+            fixture("partial-360.bin", &packet[1..]);
+            let entity = encode_initial_entity_snapshot_in(&builder, None, Some(&world)).unwrap();
+            fixture("partial-entity-360.bin", &entity);
+            // Two counts, entity id, class, abilities, aim, controller,
+            // elevation, flag, health, shooting, mine tile and one mount.
+            let queue = 4 + 4 + 1 + 1 + 8 + 5 + 4 + 8 + 4 + 1 + 4 + 10;
+            assert_eq!(&entity[queue..queue + 4], &1i32.to_be_bytes());
+            assert_eq!(entity[queue + 4], 1, "remote beam must be a break");
+            assert_eq!(&entity[queue + 5..queue + 9], &ORIGIN.to_be_bytes());
+        }
+    }
+    assert!(world.tiles.get(&ORIGIN).is_none());
+    assert!(world.pending_builds.is_empty());
+    assert!(world.tile_footprint.iter().all(|cell| *cell != ORIGIN));
+    assert_eq!(world.game_state.core_items.read()[2], 98);
+    assert_eq!(world.game_state.core_items.read()[10], 95);
+    simulate_constructions(&world, &events, 1.0);
+    assert_eq!(
+        events.0.borrow().as_slice(),
+        &[BEGIN_PLACE_PACKET_ID, DECONSTRUCT_FINISH_PACKET_ID]
+    );
+}
+
+#[test]
+fn partial_construct_stalls_then_survives_pause_reload_and_resume() {
+    let (world, mut builder, place, remove) = setup();
+    let events = Events::default();
+    let admin = test_admin();
+    world.game_state.core_items.write()[10] = 0;
+    apply_build_plans(
+        &mut builder,
+        std::slice::from_ref(&place),
+        &world,
+        &events,
+        &admin,
+        true,
+    )
+    .unwrap();
+    simulate_constructions(&world, &events, 500.0);
+    assert_eq!(world.tiles.get(&ORIGIN).unwrap().production_progress, 0.0);
+    assert_eq!(world.game_state.core_items.read()[2], 100);
+    world.game_state.core_items.write()[10] = 100;
+    simulate_constructions(&world, &events, 240.0);
+    apply_build_plans(&mut builder, &[remove], &world, &events, &admin, true).unwrap();
+    simulate_constructions(&world, &events, 100.0);
+    apply_build_plans(&mut builder, &[], &world, &events, &admin, true).unwrap();
+    let saved = world.tiles.get(&ORIGIN).unwrap().clone();
+    assert_eq!(
+        world.pending_builds.get(&ORIGIN).unwrap().activity,
+        BuildActivity::Idle
+    );
+    simulate_constructions(&world, &events, 500.0);
+    assert_eq!(
+        world.tiles.get(&ORIGIN).unwrap().production_progress,
+        saved.production_progress
+    );
+    let loaded = checkpoint_roundtrip(&world, "partial");
+    let restored = loaded
+        .tiles
+        .get(&ORIGIN)
+        .expect("ConstructBlock missing from checkpoint")
+        .clone();
+    assert_eq!(restored.payload_accum, saved.payload_accum);
+    assert_eq!(restored.production_progress, saved.production_progress);
+    world.tiles.insert(ORIGIN, restored);
+    world.pending_builds.clear();
+    *world.game_state.core_items.write() = loaded.core_items.unwrap();
+    crate::network::simulation::remaining::restore_pending_from_construct(&world);
+    assert!(!simulate_constructions(&world, &events, 500.0));
+    apply_build_plans(&mut builder, &[place], &world, &events, &admin, true).unwrap();
+    simulate_constructions(&world, &events, 500.0);
+    assert_eq!(world.tiles.get(&ORIGIN).unwrap().block, WALL);
+    assert_eq!(world.game_state.core_items.read()[2], 92);
+    assert_eq!(world.game_state.core_items.read()[10], 80);
+    assert_eq!(
+        events.0.borrow().as_slice(),
+        &[BEGIN_PLACE_PACKET_ID, CONSTRUCT_FINISH_PACKET_ID]
+    );
+}

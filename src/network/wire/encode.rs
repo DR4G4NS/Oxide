@@ -434,9 +434,11 @@ fn player_builder_plans(
     let mut plans: Vec<UnitBuildPlan> = world
         .pending_builds
         .iter()
-        .filter(|build| build.builder.id == player.id)
+        .filter(|build| build.builder.id == player.id && build.activity != BuildActivity::Idle)
         .map(|build| UnitBuildPlan {
-            breaking: false,
+            breaking: player.active_plans.iter().any(|(breaking, position, _)| {
+                *breaking && (*position == build.position || build.occupied.contains(position))
+            }) || build.activity == BuildActivity::Deconstruct,
             position: build.position,
             block: build.block,
             rotation: build.rotation,

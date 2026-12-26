@@ -753,6 +753,7 @@ pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
                 last_seen: std::time::Instant::now(),
                 assist_progress: 0.0,
                 remaining_ticks: remaining,
+                activity: crate::network::world::BuildActivity::Idle,
                 applied_assist: 0.0,
             },
         );

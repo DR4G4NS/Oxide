@@ -283,7 +283,30 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             };
             accepted && sanitize_standalone_payload(payload, tile.team)
         });
-        let payload_accum_valid = if matches!(tile.block, 404 | 405) {
+        // ConstructBuild uses the legacy slots for two *block* IDs and
+        // per-requirement triples, not a carried item or payload progress.
+        let construct = (5..=20).contains(&tile.block);
+        let payload_accum_valid = if construct {
+            let current = i16::try_from(tile.stored_amount).unwrap_or(-1);
+            (1..447).contains(&current)
+                && !(5..=20).contains(&current)
+                && crate::network::buildings::construct_block_id(current) == tile.block
+                && (0..447).contains(&tile.stored_item)
+                && tile.production_progress <= 1.0
+                && (tile.payload_accum.is_empty()
+                    || (tile.payload_accum.len()
+                        == crate::game::content::block_requirements(current).len() * 3
+                        && tile
+                            .payload_accum
+                            .iter()
+                            .all(|v| v.is_finite() && (0.0..=1_000_000.0).contains(v))
+                        && tile
+                            .payload_accum
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .all(|row| row[2].fract() == 0.0)))
+        } else if matches!(tile.block, 404 | 405) {
             tile.payload
                 .as_deref()
                 .map_or(tile.payload_accum.is_empty(), |payload| {
@@ -321,7 +344,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (0..map_height).contains(&y)
             && (0..447).contains(&tile.block)
             && tile.rotation < 4
-            && (-1..22).contains(&tile.stored_item)
+            && (construct || (-1..22).contains(&tile.stored_item))
             && (0..=1_000_000).contains(&tile.stored_amount)
             && tile.production_progress.is_finite()
             && tile.production_progress >= 0.0

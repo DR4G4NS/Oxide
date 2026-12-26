@@ -1,6 +1,6 @@
 # Gaps
 
-Concrete, located divergences from Mindustry v8 **160.5** that are still open in
+Concrete, located divergences from Mindustry v8 **160.9** that are still open in
 this tree. This is **not** the product-level gap list — that lives in
 [README.md](README.md) (§ Gaps — Serpulo / Gaps — Erekir) and summarizes *content coverage and
 product limitations*. This file describes *behaviour that is ported but wrong*,
@@ -31,45 +31,10 @@ identity is pinned in [compat/current.toml](compat/current.toml); see
 [navigation.md](navigation.md#compatibility-evidence) for verifying the JAR and
 using source as a reference. Java is never copied into `src/`.
 
-## P2 — in-progress ConstructBlock deconstruct is instant
-
-Vanilla `ConstructBuild.deconstruct` (159.7 javap) subtracts build-speed from
-`progress` and only `Call.deconstructFinish` when
-`progress <= current.deconstructThreshold` (Block default `0f`) or
-`state.rules.infiniteResources`. A half-built conveyor therefore takes about
-half a break to come off.
-
-Oxide now inserts a ConstructBlock tile for timed places, but a breaking
-ClientSnapshot plan still aborts that pending immediately
-(`abort_pending_construct` in `src/network/buildings/construction.rs`) so a
-**stuck** unpaid plan (client progress stays 0 because `checkRequired` failed)
-matches the vanilla threshold-0 path. A construct that had already advanced
-past 0 is therefore faster to cancel than 159.7.
-
-**Close when:** a timed survival construct with `0 < progress < 1` takes
-`progress * buildTime / alphaBuildSpeed` ticks to `DeconstructFinish`, with a
-test spanning **> 360** game ticks.
-
-## P2 — unit plan snapshot always encodes pending constructs as place plans
-
-Vanilla `NetServer` copies `ClientSnapshot` plans onto `player.unit().plans`
-(`TypeIO.writePlansQueueNet`). A breaking plan stays `breaking=true`.
-
-Oxide `player_builder_plans` (`src/network/wire/encode.rs`) synthesizes the
-queue from `pending_builds` (always `breaking: false`) and `pending_breaks`.
-While the player is deconstructing a ConstructBlock, the server copy still
-looks like a place plan until `abort_pending_construct` drops it.
-`@SyncLocal` discards that queue for the controlling client; it can still
-wipe or rewind a non-local observer's beam for one snapshot.
-
-**Close when:** `player_builder_plans` prefers the live ClientSnapshot /
-`player.active_plans` breaking bit over `pending_builds`, with a fixture that
-encodes `breaking=1` for an in-progress construct the actor is demolishing.
-
 ## Remaining Serpulo behaviour and validation gaps
 
 These limitations do not imply that the corresponding implemented paths have
-full vanilla parity. The target oracle remains the pinned 160.5 JAR.
+full vanilla parity. The target oracle remains the pinned 160.9 JAR.
 
 | Area and owner | Remaining behaviour or required evidence |
 |---|---|

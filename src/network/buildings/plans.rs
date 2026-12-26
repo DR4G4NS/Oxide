@@ -72,7 +72,8 @@ pub(crate) fn assist_visual_plan(world: &DynamicWorld, unit: &EnemyUnit) -> Opti
         .pending_builds
         .iter()
         .filter(|build| {
-            now.duration_since(build.last_seen) <= std::time::Duration::from_millis(300)
+            build.activity == crate::network::world::BuildActivity::Place
+                && now.duration_since(build.last_seen) <= std::time::Duration::from_millis(300)
         })
         .map(|build| {
             let x = (build.position >> 16) as i16 as f32 * 8.0;

@@ -33,6 +33,7 @@ def compile_probe(jar: Path) -> None:
         ["javac", "-d", str(TOOLS_CLASSES), "-cp", str(jar), str(PROBE_SRC),
          str(REPO_ROOT / "tools/inspect/ExportContentCounts.java"),
          str(REPO_ROOT / "tools/inspect/CheckArmoredConveyor.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPartialBuild.java"),
          str(REPO_ROOT / "tools/inspect/InspectBulletCollision.java"),
          str(REPO_ROOT / "tools/inspect/InspectUnitProduction.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitReload.java"),
@@ -200,6 +201,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "armored_conveyor_progress_across_requested_snapshot",
         ], "CheckArmoredConveyor", f"OK armored conveyor client={target.build} ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
+            "partial_construct_reverses_over_480_ticks_and_preserves_breaking_plan",
+        ], "CheckPartialBuild", "OK partial build ticks=480 remote break and resources")
         fixture_probe(jar_path, tmp_path, "OXIDE_ASSEMBLER_FIXTURE_DIR", [
             "assembler_progress_and_typed_payloads_survive_480_tick_snapshot_window",
             "assembler_received_unit_and_block_payloads_have_complete_in_transit_snapshots",

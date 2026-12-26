@@ -1204,7 +1204,8 @@ pub fn simulate_assist_units(world: &DynamicWorld, delta_ticks: f32) -> bool {
             .pending_builds
             .iter()
             .filter(|build| {
-                now.duration_since(build.last_seen) <= std::time::Duration::from_millis(300)
+                build.activity == crate::network::world::BuildActivity::Place
+                    && now.duration_since(build.last_seen) <= std::time::Duration::from_millis(300)
             })
             .map(|build| {
                 let x = (build.position >> 16) as i16 as f32 * 8.0;

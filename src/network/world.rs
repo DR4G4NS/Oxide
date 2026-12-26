@@ -1422,8 +1422,18 @@ pub(crate) struct Projectile {
     pub(crate) aim_y: f32,
 }
 
+/// A ConstructBlock can be worked in either direction without replacing
+/// its tile. Clearing the queue or restoring a save suspends partial work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BuildActivity {
+    Place,
+    Deconstruct,
+    Idle,
+}
+
 #[derive(Clone, Debug)]
 pub struct PendingBuild {
+    pub(crate) activity: BuildActivity,
     pub(crate) position: i32,
     pub(crate) block: i16,
     pub(crate) previous_block: i16,

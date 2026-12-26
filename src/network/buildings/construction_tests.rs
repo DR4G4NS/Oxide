@@ -404,6 +404,7 @@ fn block_limit_rechecked_at_construct_finish() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(origin, pending.clone());

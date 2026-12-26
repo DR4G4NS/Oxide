@@ -2,6 +2,8 @@
 //! footprint helpers and the build/break scheduler + finish envelopes.
 //! The listener adapter re-exports these through crate::network::listener::*.
 
+mod resources;
+
 use crate::network::codec::Writes;
 use crate::network::economy::*;
 use crate::network::protocol::*;
@@ -162,6 +164,7 @@ fn upsert_construct_tile(
         block: construct,
         rotation: pending.rotation % 4,
         team: pending.team,
+        config: pending.config.clone(),
         occupied: pending.occupied.clone(),
         health: crate::game::content::block_health(construct).max(1.0),
         production_progress: progress,
@@ -181,13 +184,11 @@ fn upsert_construct_tile(
 
 fn sync_construct_tile_progress(world: &DynamicWorld, position: i32, current: i16, progress: f32) {
     let progress = progress.clamp(0.0, 1.0);
-    let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    let accum = construct_items_left(current, progress, cost_mult);
     if let Some(mut tile) = world.tiles.get_mut(&position) {
         if is_construct_block(tile.block) {
             tile.production_progress = progress;
             tile.stored_amount = i32::from(current);
-            tile.payload_accum = accum;
+            world.persistence_dirty.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -330,28 +331,47 @@ pub(crate) fn apply_build_plans(
     if current.is_empty() {
         abort_dropped_player_plans(world, player, &current, out)?;
     }
+    let team = player_team(world, player);
     for plan in plans {
         let key = (plan.breaking, plan.position, plan.block);
-        let mut covered = false;
-        if plan.breaking {
-            if let Some(mut pending) = world.pending_breaks.iter_mut().find(|pending| {
-                pending.position == plan.position || pending.occupied.contains(&plan.position)
-            }) {
-                pending.last_seen = std::time::Instant::now();
-                pending.builder = player.clone();
-                covered = true;
+        // A new worker or a change of direction must pass the action
+        // filter. Only refresh a previously authorized plan in place.
+        if player.active_plans.contains(&key) {
+            if plan.breaking {
+                if let Some(mut pending) = world.pending_breaks.iter_mut().find(|pending| {
+                    pending.team == team
+                        && pending.builder.id == player.id
+                        && (pending.position == plan.position
+                            || pending.occupied.contains(&plan.position))
+                }) {
+                    pending.last_seen = Instant::now();
+                    pending.builder = player.clone();
+                    continue;
+                }
+                if let Some(mut pending) = world.pending_builds.iter_mut().find(|pending| {
+                    pending.team == team
+                        && pending.builder.id == player.id
+                        && pending.activity == BuildActivity::Deconstruct
+                        && (pending.position == plan.position
+                            || pending.occupied.contains(&plan.position))
+                }) {
+                    pending.last_seen = Instant::now();
+                    pending.builder = player.clone();
+                    continue;
+                }
+            } else if let Some(mut pending) = world.pending_builds.get_mut(&plan.position) {
+                if pending.block == plan.block
+                    && pending.team == team
+                    && pending.builder.id == player.id
+                    && pending.activity == BuildActivity::Place
+                {
+                    pending.rotation = plan.rotation % 4;
+                    pending.config = plan.config.clone();
+                    pending.last_seen = Instant::now();
+                    pending.builder = player.clone();
+                    continue;
+                }
             }
-        } else if let Some(mut pending) = world.pending_builds.get_mut(&plan.position) {
-            if pending.block == plan.block {
-                pending.rotation = plan.rotation % 4;
-                pending.config = plan.config.clone();
-                pending.last_seen = std::time::Instant::now();
-                pending.builder = player.clone();
-                covered = true;
-            }
-        }
-        if covered {
-            continue;
         }
         // A completed plan may remain in one or more late ClientSnapshots.
         // NetServer skips it silently: ConstructFinish was already sent by
@@ -422,20 +442,46 @@ pub(crate) fn apply_build_plans(
         }
 
         if plan.breaking {
-            // Vanilla BuilderComp (UnitEntity, 159.7): if tile.build is already
-            // a ConstructBuild (BeginPlace), the unit calls ConstructBuild.deconstruct
-            // and does NOT Call.beginBreak. At progress <= deconstructThreshold
-            // (Block default 0f) or infiniteResources that immediately
-            // Call.deconstructFinish → tile.remove(). Skipping the breaking
-            // plan left the client's striped ConstructBlock in place with the
-            // red beam stuck on it.
-            if let Some(pending) = pending_build_covering(world, plan.position) {
-                abort_pending_construct(world, out, pending)?;
+            // BuilderComp works the existing ConstructBuild backwards. A
+            // second BeginBreak would replace it and reset its progress.
+            if let Some(mut pending) = pending_build_covering(world, plan.position) {
+                if pending.team != team {
+                    continue;
+                }
+                // Unpaid overlays in older checkpoints can have a pending
+                // record but still expose the previous building. There is
+                // no ConstructBuild to work backwards in that case.
+                let has_construct = world
+                    .tiles
+                    .get(&pending.position)
+                    .is_some_and(|tile| is_construct_block(tile.block));
+                if !has_construct
+                    || construction_is_instant(world, team)
+                    || pending_construct_progress(world, &pending) <= 0.0
+                {
+                    pending.builder = player.clone();
+                    abort_pending_construct(world, out, pending)?;
+                } else {
+                    player.active_plans.insert(key);
+                    pending.builder = player.clone();
+                    pending.last_seen = Instant::now();
+                    if pending.activity == BuildActivity::Place {
+                        resources::reset_fraction(world, pending.position);
+                    }
+                    pending.activity = BuildActivity::Deconstruct;
+                    pending.applied_assist = pending.assist_progress;
+                    world.pending_builds.insert(pending.position, pending);
+                }
                 continue;
             }
-            if world.pending_breaks.iter().any(|pending| {
+            if let Some(mut pending) = world.pending_breaks.iter_mut().find(|pending| {
                 pending.position == plan.position || pending.occupied.contains(&plan.position)
             }) {
+                if pending.team == team {
+                    player.active_plans.insert(key);
+                    pending.last_seen = Instant::now();
+                    pending.builder = player.clone();
+                }
                 continue;
             }
             let removed_block = effective_block(world, plan.position);
@@ -493,6 +539,26 @@ pub(crate) fn apply_build_plans(
                     plan.position as i16,
                 );
                 player.active_plans.insert(key);
+            }
+        } else if let Some(mut pending) = world.pending_builds.get_mut(&plan.position) {
+            if pending.team == team && pending.block == plan.block {
+                player.active_plans.insert(key);
+                pending.rotation = plan.rotation % 4;
+                pending.config = plan.config.clone();
+                pending.last_seen = Instant::now();
+                pending.builder = player.clone();
+                let reset = pending.activity == BuildActivity::Deconstruct;
+                pending.activity = BuildActivity::Place;
+                drop(pending);
+                if reset {
+                    resources::reset_fraction(world, plan.position);
+                }
+                if let Some(mut tile) = world.tiles.get_mut(&plan.position) {
+                    if is_construct_block(tile.block) {
+                        tile.rotation = plan.rotation % 4;
+                        tile.config = plan.config.clone();
+                    }
+                }
             }
         } else if world.wave_rules.read().block_banned(plan.block) {
             debug!(
@@ -680,6 +746,7 @@ pub(crate) fn apply_build_plans(
                 last_seen: std::time::Instant::now(),
                 assist_progress: 0.0,
                 remaining_ticks: 0.0,
+                activity: crate::network::world::BuildActivity::Place,
                 applied_assist: 0.0,
             };
             world.pending_builds.insert(plan.position, pending.clone());
@@ -777,11 +844,8 @@ fn pending_build_covering(world: &DynamicWorld, position: i32) -> Option<Pending
     })
 }
 
-/// Cancel an in-progress / stuck ConstructBlock the way vanilla
-/// `ConstructBuild.deconstruct` does when progress is already at or below
-/// `deconstructThreshold` (0): `Call.deconstructFinish(tile, current, unit)`
-/// then `tile.remove()`. Items were never consumed (`checkRequired` failed
-/// or the plan never finished), so there is no refund.
+/// Finalize a reverse build at zero progress. Only the ConstructBlock
+/// belongs to this operation, never a previous building at the same origin.
 fn abort_pending_construct(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -839,6 +903,19 @@ fn abort_dropped_player_plans(
         let Some((_, dropped)) = world.pending_builds.remove(&position) else {
             continue;
         };
+        if pending_construct_progress(world, &dropped) > 0.0 {
+            if dropped.activity == BuildActivity::Deconstruct {
+                resources::reset_fraction(world, position);
+            }
+            world.pending_builds.insert(
+                position,
+                PendingBuild {
+                    activity: BuildActivity::Idle,
+                    ..dropped
+                },
+            );
+            continue;
+        }
         remove_construct_tile(world, position, &dropped.occupied);
         remove_team_plan(
             world,
@@ -955,12 +1032,9 @@ pub(crate) fn refund_requirements_for(world: &DynamicWorld, team: u8, block: i16
     {
         return;
     }
+    let refund_multiplier =
+        rules.deconstruct_refund_multiplier.max(0.0) * rules.build_cost_multiplier.max(0.0);
     drop(rules);
-    let refund_multiplier = world
-        .wave_rules
-        .read()
-        .deconstruct_refund_multiplier
-        .max(0.0);
     for (item, amount) in crate::game::content::block_requirements(block) {
         crate::network::core_inventory::deposit_core_items(
             world,
@@ -995,7 +1069,10 @@ pub(crate) fn refund_requirements_impl(
     for (item, amount) in crate::game::content::block_requirements(block) {
         if let Some(stored) = items.get_mut(*item) {
             let refund_multiplier = rules
-                .map(|rules| rules.deconstruct_refund_multiplier.max(0.0))
+                .map(|rules| {
+                    rules.deconstruct_refund_multiplier.max(0.0)
+                        * rules.build_cost_multiplier.max(0.0)
+                })
                 .unwrap_or(0.5);
             *stored =
                 stored.saturating_add((*amount as f32 * refund_multiplier).round().max(0.0) as i32);
@@ -1262,16 +1339,10 @@ pub(crate) fn effective_block(world: &DynamicWorld, position: i32) -> i16 {
 /// The build only advances while the placing player is active
 /// (`last_seen` refreshed by their updates) or builder units assist.
 pub(crate) fn schedule_build(world: &DynamicWorld, pending: &PendingBuild) {
-    const ALPHA_BUILD_SPEED: f32 = 0.5;
-    // Vanilla `ConstructBuild.buildCost = block.buildTime * buildCostMultiplier`.
-    // `simulate_constructions` applies `Rules.buildSpeed(team)` as work per
-    // tick, so remaining must NOT be pre-divided by that multiplier.
-    let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
     let remaining = if construction_is_instant(world, pending.team) {
         0.0
     } else {
-        (crate::game::content::block_build_time(pending.block) * cost_mult / ALPHA_BUILD_SPEED)
-            .max(1.0)
+        construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier)
     };
     if let Some(mut build) = world.pending_builds.get_mut(&pending.position) {
         build.remaining_ticks = remaining;
@@ -1290,20 +1361,21 @@ fn construct_progress_from_remaining(
     block: i16,
     remaining_ticks: f32,
 ) -> f32 {
-    const ALPHA_BUILD_SPEED: f32 = 0.5;
-    let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    let total =
-        (crate::game::content::block_build_time(block) * cost_mult / ALPHA_BUILD_SPEED).max(1.0);
+    let total = construction_ticks(block, world.wave_rules.read().build_cost_multiplier);
     (1.0 - remaining_ticks / total).clamp(0.0, 1.0)
+}
+
+/// Remaining work is measured in Alpha ticks. Team speed scales the
+/// work performed per tick and must not also scale the initial cost.
+pub(crate) fn construction_ticks(block: i16, cost_multiplier: f32) -> f32 {
+    const ALPHA_BUILD_SPEED: f32 = 0.5;
+    (crate::game::content::block_build_time(block) * cost_multiplier.max(0.0) / ALPHA_BUILD_SPEED)
+        .max(1.0)
 }
 
 /// Deconstruct progress starts at 1 and falls as `remaining_ticks` drops.
 pub(crate) fn pending_break_progress(world: &DynamicWorld, pending: &PendingBreak) -> f32 {
-    const ALPHA_BUILD_SPEED: f32 = 0.5;
-    let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    let total = (crate::game::content::block_build_time(pending.block) * cost_mult
-        / ALPHA_BUILD_SPEED)
-        .max(1.0);
+    let total = construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier);
     (pending.remaining_ticks / total).clamp(0.0, 1.0)
 }
 
@@ -1325,64 +1397,69 @@ pub(crate) fn simulate_constructions(
     let mut changed = false;
     let rules = world.wave_rules.read().clone();
     for key in keys {
-        let any_unit_plan = world
-            .enemies
-            .iter()
-            .any(|unit| unit.update_building && unit_has_place_plan(&unit, key));
-        let unit_work: f32 = world
-            .enemies
-            .iter()
-            .filter(|unit| {
-                unit.update_building
-                    && unit_has_place_plan(unit, key)
-                    && unit_within_build_range(unit, key)
-            })
-            .map(|unit| unit_construction_work(&unit, delta_ticks))
-            .sum();
-        let mut ready = false;
-        let Some((build_team, builder, last_seen)) = world
-            .pending_builds
-            .get(&key)
-            .map(|build| (build.team, build.builder.clone(), build.last_seen))
-        else {
+        let Some(mut pending) = world.pending_builds.get(&key).map(|entry| entry.clone()) else {
             continue;
         };
-        let infinite_now = construction_is_instant(world, build_team);
-        let speed = delta_ticks.max(0.0) * rules.build_speed_for(build_team).max(0.0);
-        let player_work = player_plan_work(world, &builder, key, last_seen, infinite_now, speed);
-        if let Some(mut build) = world.pending_builds.get_mut(&key) {
-            if infinite_now {
-                build.remaining_ticks = 0.0;
+        if pending.activity == BuildActivity::Idle {
+            continue;
+        }
+        let reverse = pending.activity == BuildActivity::Deconstruct;
+        let instant = construction_is_instant(world, pending.team);
+        let speed = delta_ticks.max(0.0) * rules.build_speed_for(pending.team).max(0.0);
+        let mut work = player_plan_work(
+            world,
+            &pending.builder,
+            key,
+            pending.last_seen,
+            instant,
+            speed,
+        );
+        if !reverse {
+            work += world
+                .enemies
+                .iter()
+                .filter(|unit| {
+                    unit.team == pending.team
+                        && unit.update_building
+                        && unit_has_place_plan(unit, key)
+                        && unit_within_build_range(unit, key)
+                })
+                .map(|unit| unit_construction_work(&unit, delta_ticks))
+                .sum::<f32>();
+            work += (pending.assist_progress - pending.applied_assist).max(0.0);
+        }
+        pending.applied_assist = pending.assist_progress;
+        let total = construction_ticks(pending.block, rules.build_cost_multiplier);
+        let before = pending.remaining_ticks;
+        if instant {
+            pending.remaining_ticks = if reverse { total } else { 0.0 };
+        } else {
+            pending.remaining_ticks = resources::advance(world, &pending, &rules, total, work);
+        }
+        let progress = (1.0 - pending.remaining_ticks / total).clamp(0.0, 1.0);
+        let ready = if reverse {
+            progress <= 0.0
+        } else {
+            pending.remaining_ticks <= 0.0
+        };
+        if before != pending.remaining_ticks {
+            if let Some(mut build) = world.pending_builds.get_mut(&key) {
+                build.remaining_ticks = pending.remaining_ticks;
+                build.applied_assist = pending.applied_assist;
             }
-            let mut work = if any_unit_plan {
-                unit_work + player_work
-            } else {
-                player_work
-            };
-            let assist_work = (build.assist_progress - build.applied_assist).max(0.0);
-            build.applied_assist += assist_work;
-            work += assist_work;
-            build.remaining_ticks = (build.remaining_ticks - work).max(0.0);
+            sync_construct_tile_progress(world, key, pending.block, progress);
             changed = true;
-            if build.remaining_ticks <= 0.0 {
-                ready = true;
-            }
-            let remaining = build.remaining_ticks;
-            let current = build.block;
-            drop(build);
-            sync_construct_tile_progress(
-                world,
-                key,
-                current,
-                construct_progress_from_remaining(world, current, remaining),
-            );
         }
         if ready {
-            if let Some(pending) = world.pending_builds.get(&key).map(|b| b.clone()) {
-                if let Err(err) = finish_pending_build(world, out, pending) {
-                    warn!("Could not finish pending construction: {}", err);
-                }
+            let result = if reverse {
+                abort_pending_construct(world, out, pending)
+            } else {
+                finish_pending_build(world, out, pending)
+            };
+            if let Err(err) = result {
+                warn!("Could not finish construction at {}: {}", key, err);
             }
+            changed = true;
         }
     }
     changed
@@ -1470,14 +1547,7 @@ pub(crate) fn finish_pending_build(
     }
     let replaceable =
         placement_footprint_is_replaceable(world, &pending.occupied, pending.block, pending.team);
-    if !replaceable
-        || !consume_requirements_for(
-            &world.game_state,
-            &world.wave_rules.read(),
-            pending.team,
-            pending.block,
-        )
-    {
+    if !replaceable || !resources::settle(world, &pending, &world.wave_rules.read()) {
         // Official ConstructBuild stays on the tile when checkRequired
         // fails (`canFinish = false`); REMOVE_TILE here destroyed the
         // client's ConstructBlock and left the beam on a ghost.
@@ -1626,17 +1696,10 @@ pub(crate) fn finish_pending_build(
 }
 
 pub(crate) fn schedule_break(world: &DynamicWorld, pending: &PendingBreak) {
-    // SOL-003: deconstruction work is advanced by the world loop; this just
-    // records the total work in game ticks (ALPHA_BUILD_SPEED, like builds).
-    const ALPHA_BUILD_SPEED: f32 = 0.5;
-    // ConstructBlock.deconstruct also finishes immediately under
-    // state.rules.infiniteResources or instantBuild.
     let remaining = if construction_is_instant(world, pending.team) {
         0.0
     } else {
-        let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-        (crate::game::content::block_build_time(pending.block) * cost_mult / ALPHA_BUILD_SPEED)
-            .max(1.0)
+        construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier)
     };
     if let Some(mut operation) = world.pending_breaks.get_mut(&pending.position) {
         operation.remaining_ticks = remaining;
