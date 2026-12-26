@@ -223,21 +223,8 @@ pub fn encode_dynamic_tile_sync(
 }
 
 pub fn generic_crafter_time(block: i16) -> Option<f32> {
-    factory_recipe(block)
-        .map(|recipe| recipe.craft_time)
-        .or_else(|| liquid_factory_recipe(block).map(|recipe| recipe.craft_time))
-        .or(match block {
-            199 => Some(50.0),
-            200 => Some(10.0),
-            201 | 203 | 204 | 205 | 215 => Some(80.0),
-            202 => Some(120.0),
-            210 => Some(33.75),
-            212 => Some(45.0),
-            213 => Some(20.0),
-            214 => Some(30.0),
-            332 => Some(120.0),
-            _ => None,
-        })
+    let stats = game_content::block_stats(block);
+    (stats.craft_time > 0. && block != 418).then_some(stats.craft_time)
 }
 
 /// Every initialized Building has a sync codec. Core snapshots are
@@ -1464,7 +1451,8 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
     if (matches!(
         tile.block,
         200 | 201 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
-    ) || crate::game::turrets::turret(tile.block).is_some())
+    ) || crate::game::turrets::turret(tile.block).is_some()
+        || crate::network::economy::crafting::handles(tile.block))
         && !tile.liquid_inventory.is_empty()
     {
         let liquids: Vec<_> = tile
@@ -1874,56 +1862,64 @@ pub fn encode_generic_crafter_sync(
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    let has_power = power_role(tile.block).is_some();
-    let has_liquids = liquid_capacity(tile.block).is_some();
-    // Official moduleBitmask() always sets 1<<3 (8).
-    let module_bits = 1u8 | (u8::from(has_power) << 1) | (u8::from(has_liquids) << 2) | 8;
-    let efficiency = if has_power {
-        power.get(&tile.position).copied().unwrap_or(0.0)
+    let stats = game_content::block_stats(tile.block);
+    let has_power = stats.has_power;
+    let has_liquids = stats.has_liquids;
+    let module_bits =
+        u8::from(stats.has_items) | (u8::from(has_power) << 1) | (u8::from(has_liquids) << 2) | 8;
+    let power_status = if has_power {
+        power
+            .get(&tile.position)
+            .copied()
+            .unwrap_or(tile.power_stored)
     } else {
-        1.0
+        1.
     }
-    .clamp(0.0, 1.0);
-
+    .clamp(0., 1.);
     super::base::header(output, tile, module_bits)?;
-
-    let items: Vec<_> = tile
-        .inventory
-        .iter()
-        .copied()
-        .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
-        .collect();
-    output.write_s(i16::try_from(items.len()).unwrap_or(i16::MAX))?;
-    for (item, amount) in items {
-        output.write_s(item)?;
-        output.write_i(amount)?;
+    if stats.has_items {
+        let mut items: Vec<_> = tile
+            .inventory
+            .iter()
+            .copied()
+            .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
+            .collect();
+        items.sort_unstable_by_key(|e| e.0);
+        output.write_s(items.len() as i16)?;
+        for (id, n) in items {
+            output.write_s(id)?;
+            output.write_i(n)?;
+        }
     }
-
     if has_power {
-        output.write_s(0)?; // no manually configured power-node links
-        output.write_f(efficiency)?;
+        write_power_module(output, tile, power_status)?;
     }
     if has_liquids {
         write_liquid_module(output, tile)?;
     }
-    let stats = game_content::block_stats(tile.block);
-    let has_items = stats.item_filter == 0
-        || tile
-            .inventory
-            .iter()
-            .any(|&(id, n)| n > 0 && (0..32).contains(&id) && stats.item_filter & (1 << id) != 0);
-    let has_liquids = stats.liquid_filter == 0 || super::base::has_liquid_input(tile);
-    let active = if has_items && has_liquids {
-        efficiency
-    } else {
-        0.
-    };
+    let state = crate::network::economy::crafting::Craft::get(tile);
+    let active = state.map_or_else(
+        || {
+            let items = stats.item_filter == 0
+                || tile.inventory.iter().any(|&(id, n)| {
+                    n > 0 && (0..32).contains(&id) && stats.item_filter & (1 << id) != 0
+                });
+            let liquid = stats.liquid_filter == 0 || super::base::has_liquid_input(tile);
+            if items && liquid {
+                power_status
+            } else {
+                0.
+            }
+        },
+        |c| c.efficiency,
+    );
     super::base::finish(output, tile, (active * 255.) as u8, 255)?;
-
-    let craft_time = generic_crafter_time(tile.block).unwrap_or(1.0).max(0.0001);
-    let progress = (tile.production_progress / craft_time).clamp(0.0, 1.0);
+    let progress = state.map_or_else(
+        || crate::network::economy::crafting::legacy_progress(tile).clamp(0., 1.),
+        |c| c.progress,
+    );
     output.write_f(progress)?;
-    output.write_f(if progress > 0.0 { active } else { 0.0 })?;
+    output.write_f(state.map_or(if progress > 0. { active } else { 0. }, |c| c.warmup))?;
     // The legacy cultivator (330) writes an extra f32 after warmup.
     if tile.block == 330 {
         output.write_f(0.0)?;

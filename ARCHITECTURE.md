@@ -82,6 +82,7 @@ Until subclass-typed state exists:
 | ImpactReactor 316 | `output_liquid_amount` | warmup |
 | ItemSource 412 | `transport_progress` / `unloader_offset` | emit counter / round-robin |
 | HeatSource 418 | `production_progress` / `transport_progress` / `output_liquid_amount` | Craft fraction, warmup and heat output. The heat network also reads the output via `mass_driver_rotation`. |
+| Generic and attribute crafters 181–192, 195–197, 199, 211, 330 and 332 | `building_data` / `production_progress` / `liquid_inventory` | `Craft` retains fractional progress, warmup, sampled efficiency, fractional item output and neighbor selection. Elapsed ticks remain available to older checkpoints. The native tail stores progress and warmup, plus the cultivator padding. |
 | Pumps 283–285, 295, 329 and 331 | `building_data` / `liquid_inventory` / `power_stored` | Pump efficiency, warmup and the sand consumption clock survive JSON checkpoints. The native body has separate liquid tanks, power status where applicable and no progress tail. |
 | Radar 251 | `production_progress` / `building_data` | Saves and snapshots share the discovery progress. `Radar` retains smoothed power and the last announced radius between updates. |
 | Light 420 | `light_color` | Raw RGBA8888 including transparent black. |

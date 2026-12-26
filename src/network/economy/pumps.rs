@@ -19,6 +19,15 @@ fn output(w: &DynamicWorld, t: &DynamicTile) -> Option<(i16, f32)> {
     if stats.pump_liquid < 0 {
         return None;
     }
+    let e = environment(t.block);
+    Some((
+        stats.pump_liquid,
+        (relative_rate(w, t) + attributes::ambient(w, e.attribute)).max(0.),
+    ))
+}
+
+fn relative_rate(w: &DynamicWorld, t: &DynamicTile) -> f32 {
+    let stats = block_stats(t.block);
     let spec = environment(t.block);
     let size = f32::from(stats.size);
     let mut solid = 0.;
@@ -28,8 +37,23 @@ fn output(w: &DynamicWorld, t: &DynamicTile) -> Option<(i16, f32)> {
         }
     });
     let boost = attributes::sum(w, t, spec.attribute) / size / size;
-    let multiplier = (solid + boost + attributes::ambient(w, spec.attribute)).max(0.);
-    Some((stats.pump_liquid, multiplier))
+    solid + boost
+}
+
+pub(crate) fn sense(w: &DynamicWorld, t: &DynamicTile) -> f32 {
+    let Some(BuildingData::Pump { efficiency, .. }) = t.building_data.as_deref() else {
+        return 0.;
+    };
+    let b = block_stats(t.block);
+    if b.pump_liquid >= 0 {
+        return relative_rate(w, t) * efficiency;
+    }
+    let (id, n) = current(w, t);
+    if t.enabled && id >= 0 && n < b.liquid_capacity - 0.01 {
+        *efficiency
+    } else {
+        0.
+    }
 }
 
 pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {

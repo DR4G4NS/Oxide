@@ -17,14 +17,14 @@ pub(crate) fn memory_capacity(block: i16) -> Option<usize> {
 }
 
 pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
-    if is_pump(block) || crate::game::turrets::turret(block).is_some() {
+    if super::crafting::handles(block)
+        || is_pump(block)
+        || crate::game::turrets::turret(block).is_some()
+    {
         let spec = crate::game::content::block_stats(block);
         return spec.has_liquids.then_some(spec.liquid_capacity);
     }
     match block {
-        182 => Some(20.0),
-        186 => Some(60.0),
-        189 => Some(36.0),
         194 => Some(10.0),
         200 => Some(50.0),
         201 => Some(60.0),
@@ -61,9 +61,7 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         325 => Some(30.0),
         326 => Some(35.0),
         327 | 328 | 335 | 337 => Some(10.0),
-        332 => Some(60.0),
         334 => Some(30.0),
-        330 => Some(80.0),
         // Block.init sizes these tanks for ten seconds of consumption.
         382 | 383 | 389..=392 => {
             reconstructor_recipe(block).map(|recipe| (recipe.liquid_rate * 600.0).round())
@@ -73,9 +71,7 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         // explicit liquidCapacity override; verified against the v159.7 JAR:
         // Blocks$243 sets liquidCapacity = 120.0f and range = 4 (javap).
         298 => Some(120.0),
-        192 | 198 | 209 | 393..=397 => Some(10.0),
-        195 | 197 => Some(60.0),
-        211 => Some(80.0),
+        198 | 209 | 393..=397 => Some(10.0),
         215 => Some(10.0),
         296 => Some(50.0),
         299 => Some(150.0),
@@ -232,7 +228,10 @@ pub(crate) fn resolve_liquid_destination(
 }
 
 pub(crate) fn same_liquid_amount(tile: &DynamicTile, liquid: i16) -> f32 {
-    if crate::game::turrets::turret(tile.block).is_some() || is_pump(tile.block) {
+    if super::crafting::handles(tile.block)
+        || crate::game::turrets::turret(tile.block).is_some()
+        || is_pump(tile.block)
+    {
         return stored_liquid_amount(tile, liquid);
     }
     if tile.stored_liquid == liquid || tile.liquid_amount <= 0.0001 {
@@ -378,6 +377,9 @@ pub(crate) fn accept_liquid_from(
     if is_liquid_junction(target.block) {
         return 0.0;
     }
+    if super::crafting::handles(target.block) {
+        return super::crafting::feed(&mut target, liquid, amount);
+    }
     if is_pump(target.block) {
         return super::pumps::feed(&mut target, liquid, amount);
     }
@@ -505,6 +507,10 @@ pub(crate) fn simulate_liquids(
         let Some(mut snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
         };
+        // Generic crafters dump just their products during updateTile.
+        if super::crafting::handles(snapshot.block) {
+            continue;
+        }
         if snapshot.block == 298 {
             if !snapshot.enabled {
                 continue;

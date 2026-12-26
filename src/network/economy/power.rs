@@ -413,30 +413,14 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
         return active_cycle_item(tile, |item| item == 14).is_some()
             && stored_liquid_amount(tile, 3) > 0.000_001;
     }
-    if let Some(recipe) = factory_recipe(tile.block) {
-        return recipe
-            .inputs
-            .iter()
-            .all(|(item, amount)| inventory_count(&tile.inventory, *item) >= *amount)
-            && output_item_fits(tile, recipe.inputs, recipe.output, recipe.capacity);
+    if super::crafting::handles(tile.block) {
+        return super::crafting::requests_power(world, tile);
     }
     if let Some(recipe) = separator_spec(tile.block) {
         return recipe
             .item_input
             .is_none_or(|item| inventory_count(&tile.inventory, item) > 0)
             && stored_liquid_amount(tile, recipe.liquid_input.0) > 0.000_001;
-    }
-    if let Some(recipe) = liquid_factory_recipe(tile.block) {
-        let has_items = recipe
-            .item_inputs
-            .iter()
-            .all(|(item, amount)| inventory_count(&tile.inventory, *item) >= *amount);
-        let has_liquid = recipe.liquid_input.1 <= 0.0
-            || stored_liquid_amount(tile, recipe.liquid_input.0) > 0.000_001;
-        let output_fits = recipe.item_output.is_none_or(|output| {
-            output_item_fits(tile, recipe.item_inputs, output, recipe.item_capacity)
-        });
-        return has_items && has_liquid && output_fits;
     }
     if let Some(spec) = heat_block_spec(tile.block) {
         if spec.power_demand > 0.0 {
@@ -454,11 +438,6 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
         }
     }
     match tile.block {
-        199 => {
-            inventory_count(&tile.inventory, 3) >= 1
-                && inventory_count(&tile.inventory, 4) >= 4
-                && inventory_total(&tile.inventory) - 5 + 4 <= 30
-        }
         377..=383 | 386..=392 => unit_block_consumption_ready(
             tile,
             &world.wave_rules.read(),

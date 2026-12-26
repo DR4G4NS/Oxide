@@ -419,8 +419,8 @@ fn liquid_factory_rates_match_official_per_tick_semantics() {
     // GenericCrafterBuild.updateTile calls handleLiquid(amount*inc) per
     // tick, with edelta()==inc==1.0 on the headless server
     // (ServerControl sets Time.delta = getDeltaTime()*60 ~= 1.0 per tick).
-    // The Rust per-craft model must hold: per_craft = rate_per_tick *
-    // craft_time. Values from Blocks.java v158.1.
+    // Integrated rates over one nominal cycle. The live simulation draws
+    // each liquid continuously, including fractional frames.
     fn check(
         block: i16,
         craft_time: f32,
@@ -486,7 +486,7 @@ fn liquid_factory_rates_match_official_per_tick_semantics() {
         120.0,
         None,
         Some((1, (40.0 / 60.0) * 120.0)),
-        Some((5, (1.0 / 60.0) * 120.0)),
+        Some((6, (1.0 / 60.0) * 120.0)),
     );
     // cultivator: water 18/60 per tick * 100t = 30.0 (was 10.0).
     check(330, 100.0, Some(13), Some((0, (18.0 / 60.0) * 100.0)), None);
@@ -11590,3 +11590,28 @@ mod stack_lines;
 mod unloader;
 
 mod pump_trace;
+
+mod crafting_trace;
+
+fn write_production_sensors(w: &DynamicWorld, key: i32, progress: bool, trace: &mut Vec<u8>) {
+    use crate::logic::{LAccess, LObject, LVar, SensorValue, WorldView};
+    let view = WorldView {
+        world: w,
+        processor_pos: 0,
+        out: &crate::network::outbound::NOOP,
+    };
+    let target = LVar::new_obj("production", LObject::Building(key));
+    for sensor in [
+        LAccess::Efficiency,
+        LAccess::TotalLiquids,
+        LAccess::Progress,
+    ] {
+        if !progress && matches!(sensor, LAccess::Progress) {
+            break;
+        }
+        let SensorValue::Num(value) = view.sensor(&target, sensor) else {
+            panic!("expected a numeric production sensor")
+        };
+        trace.write_f(value as f32).unwrap();
+    }
+}

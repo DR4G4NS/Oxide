@@ -324,64 +324,17 @@ pub(crate) fn simulate_reactors(world: &DynamicWorld, delta_ticks: f32) -> bool 
 }
 
 pub(crate) fn factory_recipe(block: i16) -> Option<FactoryRecipe> {
-    let recipe = match block {
-        181 => FactoryRecipe {
-            inputs: &[(5, 2)],
-            output: (3, 1),
-            craft_time: 90.0,
-            capacity: 10,
-        },
-        183 => FactoryRecipe {
-            inputs: &[(5, 1), (4, 2)],
-            output: (9, 1),
-            craft_time: 40.0,
-            capacity: 10,
-        },
-        184 => FactoryRecipe {
-            inputs: &[(5, 4), (4, 6), (15, 1)],
-            output: (9, 8),
-            craft_time: 90.0,
-            capacity: 30,
-        },
-        185 => FactoryRecipe {
-            inputs: &[(1, 1), (4, 1)],
-            output: (2, 1),
-            craft_time: 30.0,
-            capacity: 10,
-        },
-        187 => FactoryRecipe {
-            inputs: &[(7, 4), (4, 10)],
-            output: (11, 1),
-            craft_time: 120.0,
-            capacity: 30,
-        },
-        188 => FactoryRecipe {
-            inputs: &[(0, 3), (1, 4), (6, 2), (9, 3)],
-            output: (12, 1),
-            craft_time: 75.0,
-            capacity: 20,
-        },
-        190 => FactoryRecipe {
-            inputs: &[(5, 1), (1, 2), (4, 2)],
-            output: (15, 1),
-            craft_time: 80.0,
-            capacity: 10,
-        },
-        191 => FactoryRecipe {
-            inputs: &[(15, 1), (13, 1)],
-            output: (14, 1),
-            craft_time: 80.0,
-            capacity: 10,
-        },
-        196 => FactoryRecipe {
-            inputs: &[(8, 1)],
-            output: (4, 1),
-            craft_time: 40.0,
-            capacity: 10,
-        },
-        _ => return None,
-    };
-    Some(recipe)
+    if !super::crafting::dry(block) {
+        return None;
+    }
+    let stats = crate::game::content::block_stats(block);
+    let recipe = crate::game::production::recipe(block)?;
+    Some(FactoryRecipe {
+        inputs: &recipe.items,
+        output: *recipe.products.first()?,
+        craft_time: stats.craft_time,
+        capacity: stats.item_capacity,
+    })
 }
 
 pub(crate) fn inventory_total(inventory: &[(i16, i32)]) -> i32 {

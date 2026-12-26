@@ -415,6 +415,15 @@ impl WorldView<'_> {
             Progress if matches!(tile.block, 426 | 427) => {
                 num(crate::network::buildings::landing::progress(tile))
             }
+            Progress if economy::crafting::handles(block) => {
+                num(economy::crafting::Craft::get(tile)
+                    .map_or(tile.production_progress / stats.craft_time, |c| c.progress)
+                    .clamp(0., 1.))
+            }
+            Efficiency if economy::crafting::handles(block) => {
+                num(economy::crafting::Craft::get(tile).map_or(0., |c| c.efficiency))
+            }
+            Efficiency if economy::is_pump(block) => num(economy::pumps::sense(self.world, tile)),
             Progress => num(tile.production_progress),
             Ammo => num(tile.ammo_units),
             FirstItem if economy::drill_parameters(block).is_some() => {

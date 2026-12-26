@@ -1380,43 +1380,7 @@ pub(crate) fn simulate_erekir_crafters(
         };
         let efficiency = power.get(&key).copied().unwrap_or(1.0);
         match snapshot.block {
-            199 => {
-                // silicon-arc-furnace: needs 1 graphite (3) + 4 sand (4) in
-                // the local inventory and room for 4 silicon (9).
-                if inventory_count(&snapshot.inventory, 3) < 1
-                    || inventory_count(&snapshot.inventory, 4) < 4
-                {
-                    if inventory_count(&snapshot.inventory, 9) > 0 {
-                        let _ = dump_factory_output(world, key, 9);
-                    }
-                    continue;
-                }
-                if inventory_count(&snapshot.inventory, 9) > 26 {
-                    continue;
-                }
-                if efficiency <= 0.0 {
-                    continue;
-                }
-                let crafted = if let Some(mut factory) = world.tiles.get_mut(&key) {
-                    factory.production_progress +=
-                        delta_ticks * snapshot.modifiers.time_scale * efficiency;
-                    if factory.production_progress >= 50.0 {
-                        factory.production_progress %= 50.0;
-                        inventory_remove(&mut factory.inventory, 3, 1);
-                        inventory_remove(&mut factory.inventory, 4, 4);
-                        inventory_add(&mut factory.inventory, 9, 4);
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                };
-                if crafted {
-                    let _ = dump_factory_output(world, key, 9);
-                }
-                changed = true;
-            }
+            199 => changed |= super::crafting::advance(world, snapshot, delta_ticks, efficiency),
             200 | 201 => {
                 changed |= simulate_liquid_crafter(world, &snapshot, delta_ticks, efficiency);
             }

@@ -25,6 +25,7 @@ pub enum BuildingData {
         warmup: f32,
         accumulator: f32,
     },
+    Craft(crate::network::economy::crafting::Craft),
     Battery(f32),
     Generation {
         efficiency: f32,
@@ -192,6 +193,7 @@ impl DynamicTile {
                 Some(BuildingData::Deconstruction) => {
                     super::construction::is_construct_block(self.block)
                 }
+                Some(BuildingData::Craft(c)) => c.valid(self.block),
                 Some(BuildingData::Pump {
                     efficiency,
                     warmup,

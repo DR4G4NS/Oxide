@@ -386,94 +386,14 @@ pub(crate) fn move_out_payload(
     true
 }
 
-fn attribute_crafter_boost(world: &DynamicWorld, block: i16, position: i32) -> f32 {
-    use crate::game::content::FloorAttribute;
-    let (attribute, scale, size, max_boost) = match block {
-        184 => (FloorAttribute::Heat, 0.15, 3, 1.0),
-        330 => (FloorAttribute::Spores, 1.0, 2, 2.0),
-        _ => return 1.0,
-    };
-    let tile_x = (position >> 16) as i16 as i32;
-    let tile_y = position as i16 as i32;
-    let mut sum = 0.0;
-    for dy in 0..size {
-        for dx in 0..size {
-            sum += crate::game::content::floor_attribute(
-                crate::network::combat::floor_at_tile(world, tile_x + dx, tile_y + dy),
-                attribute,
-            );
-        }
-    }
-    (1.0 + (sum * scale).min(max_boost)).max(0.0)
-}
-
 pub(crate) fn simulate_factories(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| factory_recipe(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(recipe) = factory_recipe(snapshot.block) else {
-            continue;
-        };
-        let has_inputs = recipe
-            .inputs
-            .iter()
-            .all(|(item, amount)| inventory_count(&snapshot.inventory, *item) >= *amount);
-        // GenericCrafter checks each output independently. Inputs may
-        // occupy all slots of their own type while output is still empty.
-        let fits = inventory_count(&snapshot.inventory, recipe.output.0)
-            <= recipe.capacity - recipe.output.1;
-        if snapshot.enabled && has_inputs && fits {
-            let efficiency = power.get(&key).copied().unwrap_or(1.0);
-            if efficiency > 0.0 {
-                let boost = attribute_crafter_boost(world, snapshot.block, snapshot.position);
-                let time_scale = snapshot.modifiers.time_scale;
-                let crafted = if let Some(mut factory) = world.tiles.get_mut(&key) {
-                    factory.production_progress += delta_ticks * time_scale * efficiency * boost;
-                    if factory.production_progress >= recipe.craft_time {
-                        factory.production_progress %= recipe.craft_time;
-                        for (item, amount) in recipe.inputs {
-                            let removed = inventory_remove(&mut factory.inventory, *item, *amount);
-                            debug_assert!(removed);
-                        }
-                        inventory_add(&mut factory.inventory, recipe.output.0, recipe.output.1);
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                };
-                changed = true;
-                if crafted {
-                    changed |= dump_factory_output(world, key, recipe.output.0);
-                }
-            }
-        } else {
-            changed |= dump_factory_output(world, key, recipe.output.0);
-        }
-    }
-    changed
+    super::crafting::run(world, delta_ticks, power, super::crafting::dry)
 }
 
-/// Official Separator (Blocks.java v158.1): separator 193 and disassembler
-/// 194. On each craft (progress >= craftTime) it consumes its inputs (slag
-/// for 193; scrap + slag for 194), picks ONE weighted result at random with a
-/// deterministic per-tile seed (SeparatorBuild.updateTile: Mathf.randomSeed(
-/// seed++, 0, sum-1)), and offloads it if there is room. Progress advances
-/// with getProgressIncrease(craftTime) = edelta()/craftTime (edelta == 1.0 on
-/// the headless server, so per-craft liquid amounts are rate*tick * craftTime).
 pub(crate) struct SeparatorSpec {
     pub(crate) craft_time: f32,
     pub(crate) results: &'static [(i16, i32)],
@@ -1460,96 +1380,35 @@ pub(crate) struct LiquidFactoryRecipe {
 }
 
 pub(crate) fn liquid_factory_recipe(block: i16) -> Option<LiquidFactoryRecipe> {
-    match block {
-        182 => Some(LiquidFactoryRecipe {
-            item_inputs: &[(5, 3)],
-            item_output: Some((3, 2)),
-            liquid_input: (0, 3.0),
-            liquid_output: None,
-            craft_time: 30.0,
-            item_capacity: 20,
-        }),
-        186 => Some(LiquidFactoryRecipe {
-            item_inputs: &[(6, 2)],
-            item_output: Some((10, 1)),
-            liquid_input: (2, 15.0),
-            liquid_output: None,
-            craft_time: 60.0,
-            item_capacity: 10,
-        }),
-        189 => Some(LiquidFactoryRecipe {
-            item_inputs: &[(6, 1)],
-            item_output: None,
-            liquid_input: (0, 24.0),
-            liquid_output: Some((3, 24.0)),
-            craft_time: 120.0,
-            item_capacity: 10,
-        }),
-        330 => Some(LiquidFactoryRecipe {
-            item_inputs: &[],
-            item_output: Some((13, 1)),
-            // consumeLiquid(water, 18/60) = 0.3/tick continuous * 100t craft.
-            liquid_input: (0, (18.0 / 60.0) * 100.0),
-            liquid_output: None,
-            craft_time: 100.0,
-            item_capacity: 10,
-        }),
-        // Melter: scrap -> slag. Official outputLiquid = 12/60 per tick
-        // CONTINUOUS (GenericCrafterBuild.updateTile: handleLiquid(amount*inc)
-        // every tick), so the per-craft amount is rate*tick * craftTime =
-        // (12/60)*10 = 2.0, not 0.2.
-        192 => Some(LiquidFactoryRecipe {
-            item_inputs: &[(8, 1)],
-            item_output: None,
-            liquid_input: (0, 0.0),
-            liquid_output: Some((1, (12.0 / 60.0) * 10.0)),
-            craft_time: 10.0,
-            item_capacity: 10,
-        }),
-        // Spore press: spore pod -> oil (18/60 per tick * 20t = 6.0 per craft).
-        195 => Some(LiquidFactoryRecipe {
-            item_inputs: &[(13, 1)],
-            item_output: None,
-            liquid_input: (0, 0.0),
-            liquid_output: Some((2, (18.0 / 60.0) * 20.0)),
-            craft_time: 20.0,
-            item_capacity: 10,
-        }),
-        // Coal centrifuge: oil -> coal. consumeLiquid(oil, 0.1) consumes
-        // 0.1/tick CONTINUOUS = 0.1*30 = 3.0 per 30-tick craft.
-        197 => Some(LiquidFactoryRecipe {
-            item_inputs: &[],
-            item_output: Some((5, 1)),
-            liquid_input: (2, 0.1 * 30.0),
-            liquid_output: None,
-            craft_time: 30.0,
-            item_capacity: 10,
-        }),
-        // Slag centrifuge: sand + slag -> gallium. consumeLiquid(slag, 40/60)
-        // = 40/60 per tick * 120t = 80.0; outputLiquid(gallium, 1/60) =
-        // 1/60 per tick * 120t = 2.0.
-        211 => Some(LiquidFactoryRecipe {
-            item_inputs: &[(4, 1)],
-            item_output: None,
-            liquid_input: (1, (40.0 / 60.0) * 120.0),
-            liquid_output: Some((5, (1.0 / 60.0) * 120.0)),
-            craft_time: 120.0,
-            item_capacity: 10,
-        }),
-        // Oil extractor (Fracker): sand + water -> oil. Official pumpAmount
-        // 0.25/tick continuous, itemUseTime 60 (1 sand per 60 ticks),
-        // consumeLiquid water 0.15. Per-craft (60s): oil 0.25*60 = 15.0,
-        // water 0.15*60 = 9.0.
-        331 => Some(LiquidFactoryRecipe {
-            item_inputs: &[(4, 1)],
-            item_output: None,
-            liquid_input: (0, 0.15 * 60.0),
-            liquid_output: Some((2, 0.25 * 60.0)),
-            craft_time: 60.0,
-            item_capacity: 10,
-        }),
-        _ => None,
+    if !super::crafting::wet(block) && block != 331 {
+        return None;
     }
+    let stats = crate::game::content::block_stats(block);
+    let recipe = crate::game::production::recipe(block)?;
+    let env = crate::game::environment::environment(block);
+    let time = if env.item_time > 0. {
+        env.item_time
+    } else {
+        stats.craft_time
+    };
+    let output = recipe
+        .fluids
+        .first()
+        .map(|&(id, rate, _)| (id, rate * time))
+        .or_else(|| {
+            (stats.pump_liquid >= 0).then_some((stats.pump_liquid, env.pump_amount * time))
+        });
+    Some(LiquidFactoryRecipe {
+        item_inputs: &recipe.items,
+        item_output: recipe.products.first().copied(),
+        liquid_input: recipe
+            .liquids
+            .first()
+            .map_or((0, 0.), |&(id, rate)| (id, rate * time)),
+        liquid_output: output,
+        craft_time: time,
+        item_capacity: stats.item_capacity,
+    })
 }
 
 pub(crate) fn simulate_liquid_factories(
@@ -1557,78 +1416,7 @@ pub(crate) fn simulate_liquid_factories(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| !is_pump(tile.block) && liquid_factory_recipe(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(recipe) = liquid_factory_recipe(snapshot.block) else {
-            continue;
-        };
-        let has_items = recipe
-            .item_inputs
-            .iter()
-            .all(|(item, amount)| inventory_count(&snapshot.inventory, *item) >= *amount);
-        let has_liquid = recipe.liquid_input.1 <= 0.0
-            || (snapshot.stored_liquid == recipe.liquid_input.0
-                && snapshot.liquid_amount + 0.0001 >= recipe.liquid_input.1);
-        let output_fits = recipe.item_output.is_none_or(|(item, amount)| {
-            inventory_count(&snapshot.inventory, item) <= recipe.item_capacity - amount
-        }) && recipe.liquid_output.is_none_or(|(_, amount)| {
-            snapshot.output_liquid_amount + amount <= liquid_capacity(snapshot.block).unwrap_or(0.0)
-        });
-        if !snapshot.enabled || !has_items || !has_liquid || !output_fits {
-            if let Some((item, _)) = recipe.item_output {
-                changed |= dump_factory_output(world, key, item);
-            }
-            continue;
-        }
-        let efficiency = power.get(&key).copied().unwrap_or(1.0);
-        if efficiency <= 0.0 {
-            continue;
-        }
-        let boost = attribute_crafter_boost(world, snapshot.block, snapshot.position);
-        let time_scale = snapshot.modifiers.time_scale;
-        let crafted = if let Some(mut factory) = world.tiles.get_mut(&key) {
-            factory.production_progress += delta_ticks * time_scale * efficiency * boost;
-            if factory.production_progress >= recipe.craft_time {
-                factory.production_progress %= recipe.craft_time;
-                for (item, amount) in recipe.item_inputs {
-                    let removed = inventory_remove(&mut factory.inventory, *item, *amount);
-                    debug_assert!(removed);
-                }
-                factory.liquid_amount = (factory.liquid_amount - recipe.liquid_input.1).max(0.0);
-                if factory.liquid_amount <= 0.0001 {
-                    factory.liquid_amount = 0.0;
-                    factory.stored_liquid = -1;
-                }
-                if let Some((item, amount)) = recipe.item_output {
-                    inventory_add(&mut factory.inventory, item, amount);
-                }
-                if let Some((_, amount)) = recipe.liquid_output {
-                    factory.output_liquid_amount += amount;
-                }
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        changed = true;
-        if crafted {
-            if let Some((item, _)) = recipe.item_output {
-                changed |= dump_factory_output(world, key, item);
-            }
-        }
-    }
-    changed
+    super::crafting::run(world, delta_ticks, power, super::crafting::wet)
 }
 
 pub(crate) fn dump_factory_output(world: &DynamicWorld, key: i32, item: i16) -> bool {

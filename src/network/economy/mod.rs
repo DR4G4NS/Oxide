@@ -69,8 +69,9 @@ pub(crate) use transport::{
 };
 
 mod attributes;
+pub(crate) mod crafting;
 mod fires;
-mod pumps;
+pub(crate) mod pumps;
 pub(crate) use fires::simulate_fires;
 mod liquids;
 pub(crate) use liquids::{

@@ -285,14 +285,8 @@ pub(crate) fn aligned_conveyor_next_max(world: &DynamicWorld, tile: &DynamicTile
 /// output to the core (documented approximation: the map's conveyor network
 /// is not simulated). Timing matches official `craft_time` ticks.
 pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    // Map entities are represented by tiles. Keep the base registry fallback
-    // for old tests/saves, but never create a second inventory for a tile.
-    let mut keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| factory_recipe(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
+    // Only old saves without a live building use this core-backed path.
+    // Dynamic factories must consume local stacks once in the crafting pass.
     // Snapshot the base registry before consulting tiles; acquiring a second
     // DashMap shard from inside the base iterator can deadlock under load.
     let base_candidates: Vec<i32> = world
@@ -301,21 +295,15 @@ pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) ->
         .filter(|building| factory_recipe(building.block).is_some())
         .map(|building| *building.key())
         .collect();
-    keys.extend(
-        base_candidates
-            .into_iter()
-            .filter(|key| !world.tiles.contains_key(key)),
-    );
     let mut changed = false;
-    for key in keys {
-        let tile_snapshot = world.tiles.get(&key).map(|tile| tile.clone());
-        let (block, team, mut inventory) = if let Some(tile) = &tile_snapshot {
-            (tile.block, tile.team, tile.inventory.clone())
-        } else if let Some(building) = world.base_buildings.get(&key).map(|b| b.clone()) {
-            (building.block, building.team, building.inventory)
-        } else {
+    for key in base_candidates {
+        if world.tiles.contains_key(&key) {
+            continue;
+        }
+        let Some(building) = world.base_buildings.get(&key).map(|b| b.clone()) else {
             continue;
         };
+        let (block, team, mut inventory) = (building.block, building.team, building.inventory);
         let Some(recipe) = factory_recipe(block) else {
             continue;
         };
@@ -357,35 +345,18 @@ pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) ->
                     }
                 }
             }
-            if tile_snapshot.is_some() {
-                if let Some(existing) = local.iter_mut().find(|(item, _)| *item == recipe.output.0)
-                {
-                    existing.1 += recipe.output.1;
-                } else {
-                    local.push((recipe.output.0, recipe.output.1));
-                }
-            } else {
-                crate::network::core_inventory::deposit_core_items(
-                    world,
-                    team,
-                    recipe.output.0,
-                    recipe.output.1,
-                );
-            }
+            crate::network::core_inventory::deposit_core_items(
+                world,
+                team,
+                recipe.output.0,
+                recipe.output.1,
+            );
             inventory = local;
             progress -= recipe.craft_time;
             crafted += 1;
         }
         world.base_factory_progress.insert(key, progress);
-        if let Some(tile) = tile_snapshot {
-            if crafted > 0 {
-                if let Some(mut live) = world.tiles.get_mut(&key) {
-                    live.inventory = inventory;
-                }
-            }
-            // A loaded tile is authoritative even when no craft completed.
-            let _ = tile;
-        } else if crafted > 0 {
+        if crafted > 0 {
             if let Some(mut live) = world.base_buildings.get_mut(&key) {
                 live.inventory = inventory;
             }

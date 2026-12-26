@@ -4,6 +4,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import mindustry.Vars;
+import mindustry.logic.LAccess;
 import mindustry.content.*;
 import mindustry.core.Version;
 import mindustry.game.Team;
@@ -71,6 +72,8 @@ public final class CheckPumps {
             same("production",in.readFloat(),result==null?0:pump.liquids.get(result));
             same("fuel",in.readFloat(),fuel==null?0:pump.liquids.get(fuel));
             same("sand",in.readInt(),pump.items==null?0:pump.items.get(Items.sand));
+            same("logic efficiency",in.readFloat(),(float)pump.sense(LAccess.efficiency));
+            same("logic liquids",in.readFloat(),(float)pump.sense(LAccess.totalLiquids));
             var rust=in.readNBytes(in.readUnsignedShort());
             var out=new ByteArrayOutputStream();
             pump.writeSync(new Writes(new DataOutputStream(out)));

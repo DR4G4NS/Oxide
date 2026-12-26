@@ -150,6 +150,7 @@ fn pumping_tracks_fuel_terrain_power_capacity_and_item_clock_across_snapshots() 
                     data.write_f(v).unwrap();
                 }
                 data.write_i(inventory_count(&t.inventory, 4)).unwrap();
+                super::write_production_sensors(&w, KEY, false, &mut data);
                 let mut body = vec![];
                 encode_dynamic_tile_sync(&mut body, &t, &power, Some(&w)).unwrap();
                 if tick % 90 == 0 {

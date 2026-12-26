@@ -40,6 +40,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckFogSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckFogWire.java"),
          str(REPO_ROOT / "tools/inspect/CheckPumps.java"),
+         str(REPO_ROOT / "tools/inspect/CheckCrafters.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
@@ -435,6 +436,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_PUMP_FIXTURES", [
             "pumping_tracks_fuel_terrain_power_capacity_and_item_clock_across_snapshots",
         ], "CheckPumps", f"OK pumps build={target.build} cases=60 ticks=32400 snapshots=360")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CRAFT_FIXTURES", [
+            "crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapshots",
+        ], "CheckCrafters", f"OK crafters build={target.build} cases=57 ticks=41040 snapshots=342 reloads=57")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "initialized_buildings_consume_the_complete_sync_and_msav_body",
             "nested_buildings_preserve_unframed_cargo_and_reject_truncation",
