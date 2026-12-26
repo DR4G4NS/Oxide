@@ -1133,13 +1133,16 @@ pub(crate) fn write_unit_entity_body(
         out.write_f(lifetime)?;
     }
     out.extend_from_slice(&(-1i32).to_be_bytes()); // mineTile: null
-    let mounts = crate::network::wire::enemy_weapon_mount_count(unit.unit_type);
-    out.write_b(mounts)?;
-    for _ in 0..mounts {
-        out.write_b(0)?;
-        out.write_f(unit.x)?;
-        out.write_f(unit.y)?;
-    }
+                                                   // Detached units have no live weapon commands. A map save retains
+                                                   // the same per-mount flags and aim as a network snapshot.
+    crate::network::wire::encode::write_unit_mounts(
+        &mut out,
+        runtime,
+        unit.id,
+        unit.unit_type,
+        (0., 0.),
+        false,
+    )?;
     if matches!(class_id, 5 | 23 | 26 | 36) {
         out.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;
         for carried in &unit.payloads {
@@ -1417,8 +1420,10 @@ fn write_building_tail(
         } else {
             0.0
         };
-        out.extend_from_slice(&production_efficiency.to_be_bytes());
-        out.extend_from_slice(&0.0f32.to_be_bytes());
+        let (eff, time) = crate::network::buildings::base::generator_state(tile)
+            .unwrap_or((production_efficiency, 0.));
+        out.extend_from_slice(&eff.to_be_bytes());
+        out.extend_from_slice(&time.to_be_bytes());
     }
     // Nuclear/impact reactors append one value to GeneratorBuild; the
     // variable reactor appends three values (heat, instability, warmup).
@@ -1693,6 +1698,27 @@ pub(crate) fn apply_msav_building_tail_revision(
             Ok(())
         }
         432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
+        428 if extra.len() >= 6 => {
+            let priority = i32::from_be_bytes(extra[2..6].try_into().unwrap());
+            tile.building_data = Some(Box::new(
+                crate::network::buildings::data::BuildingData::LandingPriority(priority),
+            ));
+            Ok(())
+        }
+        308..=314 | 320..=322 if extra.len() >= 8 => {
+            let efficiency = f32::from_be_bytes(extra[..4].try_into().unwrap());
+            let time = f32::from_be_bytes(extra[4..8].try_into().unwrap());
+            if !efficiency.is_finite() || !time.is_finite() {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "non-finite generator state",
+                ));
+            }
+            tile.building_data = Some(Box::new(
+                crate::network::buildings::data::BuildingData::Generation { efficiency, time },
+            ));
+            Ok(())
+        }
         315 | 316 => {
             // GeneratorBuild writes productionEfficiency + generateTime, then
             // NuclearReactor/ImpactReactor append heat/warmup.

@@ -184,16 +184,14 @@ pub(crate) fn ordered_unit_path(
     }
     // Entering a payload block must reach its footprint, not an isolated
     // center surrounded by the block's own solid tiles. Only the destination
-    // reconstructor is traversable for this command; other obstacles remain.
+    // payload acceptor is traversable for this command. Other obstacles remain.
     let payload_destination = world
         .unit_orders
         .get(&unit.id)
         .is_some_and(|order| order.command == 5)
         .then(|| dynamic_at(world, (goal_x << 16) | (goal_y as u16 as i32)))
         .flatten()
-        .filter(|tile| {
-            tile.team == unit.team && reconstructor_upgrade(tile.block, unit.unit_type).is_some()
-        })
+        .filter(|tile| entry_destination(tile, unit))
         .map(|tile| {
             let mut positions = tile.occupied.clone();
             positions.push(tile.position);
@@ -565,6 +563,13 @@ pub(crate) fn apply_ordered_unit_movement(
     } else {
         10.0
     };
+    if distance <= stop_distance && order.command == 5 && order.queue.is_empty() {
+        let tile = (crate::network::combat::enemy::world_to_tile(target_x) << 16)
+            | (crate::network::combat::enemy::world_to_tile(target_y) & 0xffff);
+        if dynamic_at(world, tile).is_some_and(|t| entry_destination(&t, snapshot)) {
+            return false;
+        }
+    }
     if distance <= stop_distance {
         // Reached the destination — official `finishPath()`
         // (CommandAI.java:391-396): the active target is dropped and the

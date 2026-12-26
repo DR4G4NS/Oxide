@@ -17,7 +17,7 @@ use crate::network::combat::unit_combat::{effective_unit_speed, unit_hit_size};
 use crate::network::combat::*;
 use crate::network::economy::payload::{
     carried_payload_requirements, decode_constructor_recipe, drop_carried_build,
-    dump_deconstructor_items, encode_payload_dropped_frame, encode_picked_build_payload_frame,
+    encode_payload_dropped_frame, encode_picked_build_payload_frame,
     encode_picked_unit_payload_frame, insert_into_payload_conveyor, offset_position_by,
     payload_block_accepts, payload_block_limit, payload_capacity, payload_dump_world_clear,
     payload_fits_limit, payload_used, refresh_build_payload_sync, transfer_payload_forward,
@@ -69,162 +69,25 @@ pub fn simulate_payload_loaders(
 
 pub fn simulate_payload_constructors(
     world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
+    power: &HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| matches!(tile.block, 406 | 407))
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        if snapshot.payload.is_some() {
-            changed |= transfer_payload_forward(world, &snapshot);
-            continue;
-        }
-        let Some(recipe) = decode_constructor_recipe(snapshot.block, &snapshot.config) else {
-            continue;
-        };
-        let requirements = crate::game::content::block_requirements(recipe);
-        if requirements.is_empty()
-            || requirements.iter().any(|(item, amount)| {
-                i16::try_from(*item)
-                    .ok()
-                    .is_none_or(|item| inventory_count(&snapshot.inventory, item) < *amount)
-            })
-        {
-            continue;
-        }
-        let efficiency = power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-        if efficiency <= 0.0 {
-            continue;
-        }
-        let speed = if snapshot.block == 406 { 0.6 } else { 0.75 };
-        let progress = snapshot.production_progress + speed * delta_ticks.max(0.0) * efficiency;
-        let build_time = crate::game::content::block_build_time(recipe).max(0.0001);
-        if progress < build_time {
-            if let Some(mut live) = world.tiles.get_mut(&key) {
-                live.production_progress = progress;
-            }
-            changed = true;
-            continue;
-        }
-
-        let mut produced = base_building_tombstone(&BaseBuildingState {
-            position: snapshot.position,
-            block: recipe,
-            team: snapshot.team,
-            health: crate::game::content::block_health(recipe),
-            occupied: vec![snapshot.position],
-            inventory: Vec::new(),
-        });
-        produced.block = recipe;
-        produced.team = snapshot.team;
-        produced.rotation = snapshot.rotation;
-        produced.health = crate::game::content::block_health(recipe);
-        let mut sync = Vec::new();
-        if encode_payload_build_sync(&mut sync, &produced, power, world).is_err() {
-            continue;
-        }
-        let payload = CarriedPayload::Build(CarriedBuildPayload {
-            version: build_payload_version(recipe),
-            tile: produced,
-            sync,
-        });
-        if let Some(mut live) = world.tiles.get_mut(&key) {
-            for (item, amount) in requirements {
-                if let Ok(item) = i16::try_from(*item) {
-                    let removed = inventory_remove(&mut live.inventory, item, *amount);
-                    debug_assert!(removed, "validated constructor inputs disappeared");
-                }
-            }
-            live.payload = Some(Box::new(payload));
-            live.payload_rotation = f32::from(live.rotation) * 90.0;
-            live.production_progress = progress % 1.0;
-        }
-        changed = true;
-    }
-    changed
+    crate::network::buildings::payload_production::construct(world, out, delta_ticks.max(0.), power)
 }
 
 pub fn simulate_payload_deconstructors(
     world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
+    power: &HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| matches!(tile.block, 404 | 405))
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        changed |= dump_deconstructor_items(world, key, 4);
-        let Some(mut snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(payload) = snapshot.payload.as_deref() else {
-            if snapshot.payload_progress != 0.0 || !snapshot.payload_accum.is_empty() {
-                if let Some(mut live) = world.tiles.get_mut(&key) {
-                    live.payload_progress = 0.0;
-                    live.payload_accum.clear();
-                }
-                changed = true;
-            }
-            continue;
-        };
-        let Some((build_time, requirements)) = carried_payload_requirements(payload) else {
-            continue;
-        };
-        if power.get(&key).copied().unwrap_or(0.0) <= 0.0 {
-            continue;
-        }
-        if snapshot.payload_accum.len() != requirements.len() {
-            snapshot.payload_accum = vec![0.0; requirements.len()];
-        }
-        let capacity = if snapshot.block == 404 { 100 } else { 250 };
-        let can_progress = inventory_total(&snapshot.inventory) <= capacity
-            && snapshot.payload_accum.iter().all(|value| *value < 1.0);
-        if can_progress {
-            let shift = delta_ticks.max(0.0) * if snapshot.block == 404 { 3.0 } else { 6.0 }
-                / build_time.max(0.0001);
-            let real_shift = shift.min((1.0 - snapshot.payload_progress).max(0.0));
-            snapshot.payload_progress = (snapshot.payload_progress + shift).min(1.0);
-            for (accum, (_, amount)) in snapshot.payload_accum.iter_mut().zip(&requirements) {
-                *accum += *amount as f32 * real_shift;
-            }
-        }
-        for (index, (item, _)) in requirements.iter().enumerate() {
-            let available = (snapshot.payload_accum[index] + 0.0001).floor() as i32;
-            let taken = available.min(capacity - inventory_total(&snapshot.inventory));
-            if taken > 0 {
-                inventory_add(&mut snapshot.inventory, *item, taken);
-                snapshot.payload_accum[index] -= taken as f32;
-            }
-        }
-        if snapshot.payload_progress >= 1.0
-            && snapshot.payload_accum.iter().all(|value| *value < 0.0002)
-        {
-            snapshot.payload = None;
-            snapshot.payload_progress = 0.0;
-            snapshot.payload_accum.clear();
-        }
-        if let Some(mut live) = world.tiles.get_mut(&key) {
-            live.inventory = snapshot.inventory;
-            live.payload = snapshot.payload;
-            live.payload_progress = snapshot.payload_progress;
-            live.payload_accum = snapshot.payload_accum;
-            live.payload_rotation = 90.0;
-        }
-        changed = true;
-    }
-    changed
+    crate::network::buildings::payload_production::deconstruct(
+        world,
+        out,
+        delta_ticks.max(0.),
+        power,
+    )
 }
 
 pub fn simulate_payload_carriers(

@@ -239,7 +239,7 @@ pub(crate) fn write(
             out.write_bool(d.charging)?;
         }
         404 | 405 => {
-            out.write_f(t.payload_progress.clamp(0., 1.))?;
+            out.write_f(t.payload_progress)?;
             out.write_s(
                 i16::try_from(t.payload_accum.len())
                     .map_err(|_| invalid("excessive refund count"))?,

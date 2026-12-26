@@ -238,6 +238,12 @@ pub(crate) fn apply_tile_config(
     {
         return false;
     }
+    if matches!(tile.block, 406 | 407)
+        && config != [0]
+        && !crate::network::buildings::payload_production::allowed(world, tile.block, config)
+    {
+        return false;
+    }
     if matches!(tile.block, 445 | 446) {
         let rules = world.wave_rules.read();
         if !rules.editor && !rules.allow_edit_world_processors {
@@ -282,7 +288,7 @@ pub(crate) fn apply_tile_config(
     if !power_toggle && live.config == config {
         return false;
     }
-    if matches!(live.block, 406 | 407) {
+    if matches!(live.block, 406 | 407) && config != [0] {
         live.production_progress = 0.0;
     }
     if matches!(live.block, 377..=379) {

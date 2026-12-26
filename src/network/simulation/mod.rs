@@ -66,7 +66,7 @@ use crate::network::economy::has_requirements;
 use crate::network::economy::liquid_capacity;
 use crate::network::economy::payload::{
     carried_payload_requirements, decode_constructor_recipe, drop_carried_build,
-    dump_deconstructor_items, encode_payload_dropped_frame, encode_picked_build_payload_frame,
+    encode_payload_dropped_frame, encode_picked_build_payload_frame,
     encode_picked_unit_payload_frame, insert_into_payload_conveyor, offset_position_by,
     payload_block_accepts, payload_block_limit, payload_capacity, payload_fits_limit, payload_used,
     refresh_build_payload_sync, transfer_payload_forward, valid_payload_mass_driver_link,
@@ -722,8 +722,8 @@ pub fn spawn_world_simulation(
             dirty |= simulate_payload_conveyors(&world, &connections, delta);
             dirty |= simulate_payload_mass_drivers(&world, &connections, delta, &power);
             dirty |= simulate_payload_loaders(&world, &connections, delta, &power);
-            dirty |= simulate_payload_deconstructors(&world, delta, &power);
-            dirty |= simulate_payload_constructors(&world, delta, &power);
+            dirty |= simulate_payload_deconstructors(&world, &connections, delta, &power);
+            dirty |= simulate_payload_constructors(&world, &connections, delta, &power);
             dirty |= simulate_mass_drivers(&world, delta, &power);
             dirty |= simulate_factories(&world, delta, &power);
             dirty |= simulate_separators(&world, delta, &power);

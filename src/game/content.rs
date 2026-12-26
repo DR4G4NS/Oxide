@@ -84,6 +84,8 @@ pub struct BlockStats {
     pub instant_deconstruct: bool,
     /// Logic-configurable item, block, liquid, unit type and clear handlers.
     pub logic_config: u8,
+    pub fuel_duration: f32,
+    pub power_production: f32,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

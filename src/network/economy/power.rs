@@ -105,10 +105,12 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         386..=388 => (0.0, 1.5, 0.0, 0.0),
         389 => (0.0, 3.0, 0.0, 0.0),
         390 | 391 => (0.0, 2.5, 0.0, 0.0),
-        404 => (0.0, 1.0, 0.0, 0.0),
-        405 => (0.0, 3.0, 0.0, 0.0),
-        406 => (0.0, 2.5, 0.0, 0.0),
-        407 => (0.0, 3.0, 0.0, 0.0),
+        404..=407 => (
+            0.,
+            crate::game::content::block_stats(block).power_usage,
+            0.,
+            0.,
+        ),
         408 | 409 => (
             0.,
             crate::game::building::payload(block)?.base_power,
@@ -386,6 +388,13 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
     }
     if tile.block == 201 {
         return stored_liquid_amount(tile, 9) < 60.0 - 0.001;
+    }
+    if matches!(tile.block, 404 | 405) {
+        return tile.payload.is_some()
+            && !crate::network::buildings::payload::Motion::get(tile).inbound;
+    }
+    if matches!(tile.block, 406 | 407) {
+        return crate::network::buildings::payload_production::recipe(world, tile).is_some();
     }
     if matches!(tile.block, 408 | 409) {
         return tile.payload.is_some();

@@ -52,7 +52,7 @@ pub(crate) mod payload;
 pub(crate) use payload::{
     apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,
     building_can_pickup, building_center, carried_payload_requirements, constructor_item_capacity,
-    decode_constructor_recipe, drop_carried_build, drop_carried_build_at, dump_deconstructor_items,
+    decode_constructor_recipe, drop_carried_build, drop_carried_build_at,
     encode_payload_dropped_frame, encode_picked_build_payload_frame,
     encode_picked_unit_payload_frame, insert_into_payload_conveyor, is_unit_payload_block,
     logic_unit_drop_payload, logic_unit_pickup_building, logic_unit_pickup_unit,
@@ -60,8 +60,7 @@ pub(crate) use payload::{
     payload_carrier, payload_dump_world_clear, payload_fits_limit, payload_unit_drop_jitter,
     payload_used, payload_used_of, player_is_dead, refresh_build_payload_sync,
     transfer_payload_forward, unit_block_pay_rotation, unit_block_pay_vector,
-    valid_payload_mass_driver_link, LARGE_CONSTRUCTOR_RECIPES, NEW_LARGE_CODEC_RECIPES,
-    SMALL_CONSTRUCTOR_RECIPES,
+    valid_payload_mass_driver_link,
 };
 
 mod transport;
@@ -88,13 +87,13 @@ mod factories;
 pub(crate) use factories::{
     apply_move_in, can_create_unit, core_unit_modifier, default_unit_command, dump_factory_output,
     encode_unit_block_spawn_frame, encode_unit_despawn_frame_legacy,
-    encode_unit_entered_payload_frame, front_accepts_payload, initialize_received_unit_payload,
-    liquid_factory_recipe, move_out_payload, reconstructor_item_capacity, reconstructor_recipe,
-    reconstructor_upgrade, separator_spec, sharded_unit_cap, simulate_factories,
-    simulate_liquid_factories, simulate_reconstructors, simulate_separators,
-    simulate_unit_factories, simulate_unit_payload_entries, spawn_factory_unit, team_unit_cap,
-    unit_allowed_in_payloads, unit_block_consumption_ready, unit_factory_item_capacity,
-    unit_factory_recipe, unit_spawned_by_core,
+    encode_unit_entered_payload_frame, entry_destination, front_accepts_payload,
+    initialize_received_unit_payload, liquid_factory_recipe, move_out_payload,
+    reconstructor_item_capacity, reconstructor_recipe, reconstructor_upgrade, separator_spec,
+    sharded_unit_cap, simulate_factories, simulate_liquid_factories, simulate_reconstructors,
+    simulate_separators, simulate_unit_factories, simulate_unit_payload_entries,
+    spawn_factory_unit, team_unit_cap, unit_allowed_in_payloads, unit_block_consumption_ready,
+    unit_factory_item_capacity, unit_factory_recipe, unit_spawned_by_core,
 };
 
 mod projectors;

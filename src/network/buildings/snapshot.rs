@@ -1205,6 +1205,7 @@ pub fn encode_basic_modules_sync_with_items(
         // Unpowered liquid consumers cannot run without their input.
         209 | 428 | 434 if !super::base::has_liquid_input(tile) => 0.,
         323 | 324 => f32::from(super::base::generator_running(tile)),
+        404..=407 => super::payload::Motion::get(tile).sample.unwrap_or(0.),
         408 | 409 => super::payload::Motion::get(tile).sample.unwrap_or_else(|| {
             if tile.payload.is_some() {
                 efficiency
@@ -1296,7 +1297,10 @@ pub fn encode_campaign_pad_sync(
     } else {
         encode_basic_modules_sync(output, tile, power, true, false, true)?;
         output.write_s(-1)?; // configured item
-        output.write_i(0)?; // priority
+        output.write_i(match tile.building_data.as_deref() {
+            Some(super::data::BuildingData::LandingPriority(priority)) => *priority,
+            _ => 0,
+        })?;
         output.write_f(0.0)?; // cooldown
         output.write_s(-1)?; // arriving item
         output.write_f(0.0)?; // arriving timer
@@ -2029,8 +2033,10 @@ pub fn encode_power_generator_sync(
     }
     let active = super::base::generator_running(tile);
     super::base::finish(output, tile, if active { 255 } else { 0 }, 255)?;
-    output.write_f(production_efficiency)?;
-    output.write_f(generate_time)?;
+    let (eff, time) =
+        super::base::generator_state(tile).unwrap_or((production_efficiency, generate_time));
+    output.write_f(eff)?;
+    output.write_f(time)?;
     if matches!(tile.block, 315 | 316) {
         output.write_f(tile.output_liquid_amount.max(0.0))?; // heat/warmup
     }

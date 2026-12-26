@@ -1803,6 +1803,12 @@ fn export_desktop_158_post_join_fixtures() {
     )
     .unwrap();
     std::fs::write(output.join("payload-constructor.bin"), constructor_sync).unwrap();
+    const NEW_LARGE_CODEC_RECIPES: &[i16] = &[
+        194, 199, 200, 201, 202, 204, 206, 208, 210, 212, 213, 214, 252, 281, 301, 311, 315, 316,
+        318, 319, 320, 321, 322, 327, 328, 331, 332, 334, 336, 337, 367, 368, 369, 370, 371, 372,
+        373, 374, 386, 387, 388, 389, 390, 391, 427, 428, 434, 437, 441,
+    ];
+
     let mut large_codecs = Vec::new();
     large_codecs
         .write_s(i16::try_from(NEW_LARGE_CODEC_RECIPES.len()).unwrap())
@@ -6246,11 +6252,13 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         std::collections::HashMap::from([(small_deconstructor, 1.0), (large_deconstructor, 1.0)]);
     assert!(simulate_payload_deconstructors(
         &world,
+        &crate::network::outbound::NOOP,
         crate::game::content::block_build_time(216) / 3.0,
         &deconstructor_power,
     ));
     let _ = simulate_payload_deconstructors(
         &world,
+        &crate::network::outbound::NOOP,
         crate::game::content::unit_requirements(DAGGER.unit_type)
             .unwrap()
             .0
@@ -6283,20 +6291,16 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     constructor.inventory = vec![(16, 24)];
     world.tiles.insert(constructor_position, constructor);
     assert_eq!(constructor_item_capacity(406, &[5, 1, 0, 236], 16), 48);
-    assert!(SMALL_CONSTRUCTOR_RECIPES
-        .iter()
-        .all(|recipe| is_pickup_payload_supported(*recipe)));
-    let unsupported_large: Vec<_> = LARGE_CONSTRUCTOR_RECIPES
-        .iter()
-        .copied()
-        .filter(|recipe| !is_pickup_payload_supported(*recipe))
-        .collect();
-    assert!(
-        unsupported_large.is_empty(),
-        "Large Constructor recipes without BuildPayload codec: {unsupported_large:?}"
-    );
+    for recipe in crate::game::building::CONSTRUCTION {
+        assert!(
+            is_pickup_payload_supported(recipe.block),
+            "missing BuildPayload codec for {}",
+            recipe.block
+        );
+    }
     assert!(simulate_payload_constructors(
         &world,
+        &crate::network::outbound::NOOP,
         crate::game::content::block_build_time(236) / 0.6,
         &std::collections::HashMap::from([(constructor_position, 1.0)]),
     ));
@@ -6330,7 +6334,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         .insert(large_constructor_position, large_constructor);
     assert!(simulate_payload_constructors(
         &world,
-        crate::game::content::block_build_time(374) / 0.75,
+        &crate::network::outbound::NOOP,
+        crate::game::content::block_build_time(374) / 5.,
         &std::collections::HashMap::from([(large_constructor_position, 1.0)]),
     ));
     let large_constructor = world.tiles.get(&large_constructor_position).unwrap();

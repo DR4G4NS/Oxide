@@ -75,6 +75,7 @@ pub(crate) fn initialize_received_unit_payload(
         }
     } else if matches!(tile.block, 404 | 405) {
         let mut state = Motion::get(tile);
+        tile.payload_accum.clear();
         state.inbound = true;
         state.store(tile);
     } else if matches!(tile.block, 408 | 409) {
@@ -224,9 +225,18 @@ pub(crate) fn front_accepts_payload(
         return front.team == source.team
             && super::erekir::assembler_accepts_payload(world, front, payload);
     }
+    if matches!(front.block, 404 | 405) {
+        return crate::network::buildings::payload_production::accepts(
+            world,
+            front,
+            source.position == front.position,
+            payload,
+        );
+    }
     if front.payload.is_some()
         || (!front.enabled
-            && (front.position != source.position || reconstructor_recipe(front.block).is_none()))
+            && front.position != source.position
+            && reconstructor_recipe(front.block).is_some())
     {
         return false;
     }
@@ -313,7 +323,9 @@ pub(crate) fn move_out_payload(
             .filter(|b| b.identity() == snapshot.identity())
         {
             sender.stored_amount = 0;
-            sender.production_progress = 0.;
+            if !matches!(sender.block, 406 | 407) {
+                sender.production_progress = 0.;
+            }
         }
         return true;
     }
@@ -1136,88 +1148,97 @@ pub(crate) fn reconstructor_item_capacity(block: i16, item: i16) -> i32 {
         .unwrap_or(0)
 }
 
-/// Executes `UnitCommand.enterPayload` for the currently supported unit-payload
-/// acceptors. Official CommandAI absorbs only when the unit is standing on the
-/// building (`buildOn`) with command 5; movement is the ordinary order path.
-/// `PayloadBlock.acceptPayload(self, …)` uses `relativeTo(self) == -1`, so the
-/// unit-on-footprint path has no extra face check — `relativeTo` applies to
-/// building-to-building dumps (`src/network/economy/transport.rs`).
+/// Candidate destinations keep an enter order active while the previous
+/// cargo clears. Admission is checked separately when the unit arrives.
+pub(crate) fn entry_destination(t: &DynamicTile, unit: &EnemyUnit) -> bool {
+    t.team == unit.team
+        && (matches!(t.block,393..=395|402..=405|417)
+            || reconstructor_upgrade(t.block, unit.unit_type).is_some())
+}
+
+fn within_entry_range(world: &DynamicWorld, unit: &EnemyUnit, t: &DynamicTile) -> bool {
+    let movement = crate::game::content::unit_movement(unit.unit_type);
+    if unit.elevation < 0.001
+        && !movement.allow_leg_step
+        && crate::game::content::building_check_solid(t.block, t.door_open)
+    {
+        let (x, y) = building_center(t.position, t.block);
+        let limit = f32::from(block_size(t.block)) * 8. * 0.7 + movement.hit_size * 0.5;
+        (unit.x - x).hypot(unit.y - y) < limit
+    } else {
+        unit_on_building_footprint(world, unit, t)
+    }
+}
+
+/// CommandAI checks canControlSelect and the same acceptPayload used by
+/// the cargo transport. The active order becomes move before the unit is
+/// serialized inside its holder.
 pub(crate) fn simulate_unit_payload_entries(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     _delta_ticks: f32,
 ) -> bool {
-    let candidates: Vec<_> = world
+    use crate::network::combat::enemy::world_to_tile;
+    let mut candidates: Vec<_> = world
         .unit_orders
         .iter()
-        .filter(|order| order.command == 5)
-        .map(|order| {
-            let target = if order.target_kind == 1 && order.target_id >= 0 {
-                Some(order.target_id)
-            } else if let (Some(x), Some(y)) = (order.target_x, order.target_y) {
-                Some((((x / 8.0).floor() as i32) << 16) | ((y / 8.0).floor() as i32 & 0xffff))
+        .filter(|v| v.command == 5)
+        .map(|v| {
+            let target = if v.target_kind == 1 && v.target_id >= 0 {
+                Some(v.target_id)
             } else {
-                None
+                v.target_x
+                    .zip(v.target_y)
+                    .map(|(x, y)| (world_to_tile(x) << 16) | (world_to_tile(y) & 0xffff))
             };
-            (order.unit_id, target)
+            (v.unit_id, target, v.stances)
         })
         .collect();
+    candidates.sort_unstable_by_key(|v| v.0);
     let mut changed = false;
-
-    for (unit_id, position) in candidates {
-        let Some(unit) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
+    for (id, pos, stances) in candidates {
+        let Some(mut unit) = world.enemies.get(&id).map(|u| u.clone()) else {
             continue;
         };
-        let position = position.or_else(|| {
-            let tile =
-                ((unit.x / 8.0).floor() as i32) << 16 | ((unit.y / 8.0).floor() as i32 & 0xffff);
-            Some(tile)
-        });
-        let Some(position) = position else {
+        let Some(t) = dynamic_at(world, pos.unwrap_or_else(|| unit_tile_position(&unit))) else {
             continue;
         };
-        let Some(reconstructor) = dynamic_at(world, position)
-            .and_then(|tile| world.tiles.get(&tile.position).map(|t| t.clone()))
-        else {
-            continue;
-        };
-        if unit.team != reconstructor.team
-            || !reconstructor.enabled
-            || reconstructor.payload.is_some()
-            || reconstructor_recipe(reconstructor.block).is_none()
-            || reconstructor_upgrade(reconstructor.block, unit.unit_type)
-                .is_none_or(|output| world.wave_rules.read().unit_banned(output))
+        if !entry_destination(&t, &unit)
+            || t.payload.is_some()
             || !unit_allowed_in_payloads(unit.unit_type)
             || unit_spawned_by_core(unit.unit_type)
-            || !unit_on_building_footprint(world, &unit, &reconstructor)
+            || !within_entry_range(world, &unit, &t)
         {
             continue;
         }
-
-        if let Ok(frame) = encode_unit_entered_payload_frame(unit_id, reconstructor.position) {
+        unit.authority = UnitAuthority::Command;
+        unit.stored_order = Some(Box::new(UnitOrder {
+            unit_id: id,
+            stances,
+            ..Default::default()
+        }));
+        let (x, y, angle) = (unit.x, unit.y, unit.rotation);
+        let cargo = CarriedPayload::Unit(unit);
+        if !front_accepts_payload(world, &t, &t, &cargo) {
+            continue;
+        }
+        let Some(mut live) = world.tiles.get_mut(&t.position).filter(|v| {
+            v.identity() == t.identity()
+                && v.team == t.team
+                && v.block == t.block
+                && v.payload.is_none()
+        }) else {
+            continue;
+        };
+        live.payload = Some(Box::new(cargo));
+        initialize_received_unit_payload(&mut live, x, y, angle);
+        drop(live);
+        if let Ok(frame) = encode_unit_entered_payload_frame(id, t.position) {
             out.broadcast(frame);
         }
-        world.enemies.remove(&unit_id);
-        // Official `unitEnteredPayload` calls `unit.remove()`, which drops the
-        // unit from `Groups.unit` too; every other despawn path pairs the two.
-        // Leaving the id behind kept it in the snapshot order and in the unit
-        // cap after it had become a payload.
-        world.unregister_unit_group(unit_id);
-        // P0-01: control associations die with the unit-as-payload.
-        crate::network::units::detach_unit_control(world, unit_id);
-        if let Some(mut live) = world.tiles.get_mut(&reconstructor.position) {
-            let (cx, cy) = building_center(reconstructor.position, live.block);
-            let half = unit_block_half(live.block);
-            live.stored_amount = i32::from(unit.unit_type) + 1;
-            live.production_progress = 0.0;
-            live.payload_rotation = unit.rotation;
-            set_pay_vector(
-                &mut live,
-                (unit.x - cx).clamp(-half, half),
-                (unit.y - cy).clamp(-half, half),
-            );
-            live.payload = Some(Box::new(CarriedPayload::Unit(unit)));
-        }
+        world.enemies.remove(&id);
+        world.unregister_unit_group(id);
+        crate::network::units::detach_unit_control(world, id);
         changed = true;
     }
     changed

@@ -100,7 +100,7 @@ Until subclass-typed state exists:
 | Cargo unload point 282 | `config` / `stored_item` / `ammo_units` | Item selection, legacy item ID and stale flag |
 | Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0, `BuildingData::Belt` carries the matching lateral offsets and admission state |
 | Payload conveyors / routers 398-401 | `payload_progress` / `payload_rotation` / `stored_amount` | Global clock phase, cargo angle and legacy incoming direction plus one. The lane stores the last step, receipt step, animation and logic override in `building_data`. |
-| Payload facilities 402-409, 416-417 | `building_data` / `payload` / `payload_rotation` | Motion vector, held cargo and angle. The launcher keeps its own queue and turret. Deconstructors distinguish inbound and active payloads and use `payload_accum` for the fractional refund per material. |
+| Payload facilities 402-409, 416-417 | `building_data` / `payload` / `payload_rotation` | Motion vector, held cargo and angle. The launcher keeps its own queue and turret. Deconstructors distinguish inbound and active payloads, track elapsed work in `payload_progress` and use `payload_accum` for each material’s outstanding refund. |
 | Battery / BeamNode 306-307 and 317-318 | `power_stored` / `building_data` | Energy in power units. Preserve the original status fraction until the power network changes the stored charge. |
 | Payload unloader 409 | `output_liquid_amount` | Last energy extraction, the value returned by the unloader's power production query. |
 | Payload loaders 408-409 / constructors 406-407 | `production_progress` | Export flag for loaders or elapsed construction time. |

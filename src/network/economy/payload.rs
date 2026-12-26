@@ -291,30 +291,12 @@ pub(crate) fn carried_payload_requirements(
     }
 }
 
-pub(crate) const SMALL_CONSTRUCTOR_RECIPES: &[i16] = &[236, 238, 241, 243, 300, 317, 347];
-pub(crate) const LARGE_CONSTRUCTOR_RECIPES: &[i16] = &[
-    182, 184, 188, 194, 199, 200, 201, 202, 204, 206, 208, 210, 212, 213, 214, 232, 233, 248, 249,
-    252, 253, 254, 271, 281, 285, 291, 301, 307, 311, 314, 315, 316, 318, 319, 320, 321, 322, 327,
-    328, 331, 332, 334, 336, 337, 346, 348, 360, 361, 362, 363, 364, 365, 366, 367, 368, 369, 370,
-    371, 372, 373, 374, 377, 378, 379, 380, 386, 387, 388, 389, 390, 391, 398, 399, 400, 401, 402,
-    404, 406, 408, 409, 427, 428, 434, 437, 441,
-];
-pub(crate) const NEW_LARGE_CODEC_RECIPES: &[i16] = &[
-    194, 199, 200, 201, 202, 204, 206, 208, 210, 212, 213, 214, 252, 281, 301, 311, 315, 316, 318,
-    319, 320, 321, 322, 327, 328, 331, 332, 334, 336, 337, 367, 368, 369, 370, 371, 372, 373, 374,
-    386, 387, 388, 389, 390, 391, 427, 428, 434, 437, 441,
-];
-
 pub(crate) fn decode_constructor_recipe(block: i16, config: &[u8]) -> Option<i16> {
     let recipe = match config {
         [5, 1, high, low] => i16::from_be_bytes([*high, *low]),
         _ => return None,
     };
-    match block {
-        406 if SMALL_CONSTRUCTOR_RECIPES.contains(&recipe) => Some(recipe),
-        407 if LARGE_CONSTRUCTOR_RECIPES.contains(&recipe) => Some(recipe),
-        _ => None,
-    }
+    crate::game::building::construction(block, recipe).map(|record| record.block)
 }
 
 pub(crate) fn constructor_item_capacity(block: i16, config: &[u8], item: i16) -> i32 {
@@ -326,42 +308,6 @@ pub(crate) fn constructor_item_capacity(block: i16, config: &[u8], item: i16) ->
                 .map(|(_, amount)| amount.saturating_mul(2))
         })
         .unwrap_or(0)
-}
-
-pub(crate) fn dump_deconstructor_items(world: &DynamicWorld, key: i32, amount: usize) -> bool {
-    let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-        return false;
-    };
-    let mut changed = false;
-    for _ in 0..amount {
-        let Some((item, _)) = world
-            .tiles
-            .get(&key)
-            .and_then(|tile| tile.inventory.first().copied())
-        else {
-            break;
-        };
-        let mut outputs = Vec::new();
-        for occupied in &snapshot.occupied {
-            for rotation in 0..4 {
-                let target = offset_position(*occupied, rotation);
-                if !snapshot.occupied.contains(&target) && !outputs.contains(&target) {
-                    outputs.push(target);
-                }
-            }
-        }
-        if !outputs
-            .into_iter()
-            .any(|target| accept_logistics_item_from(world, target, item, Some(key), 0))
-        {
-            break;
-        }
-        if let Some(mut live) = world.tiles.get_mut(&key) {
-            inventory_remove(&mut live.inventory, item, 1);
-        }
-        changed = true;
-    }
-    changed
 }
 
 pub(crate) fn encode_picked_unit_payload_frame(

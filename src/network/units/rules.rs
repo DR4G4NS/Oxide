@@ -368,6 +368,7 @@ pub(crate) struct WaveRules {
     pub(crate) editor: bool,
     /// Rules.env (Rules.java): map environment flags for core compatibility.
     pub(crate) env: i32,
+    pub(crate) planet: String,
     pub(crate) attributes: std::collections::BTreeMap<String, f32>,
     pub(crate) unit_cost_multiplier: f32,
     pub(crate) build_cost_multiplier: f32,
@@ -472,6 +473,7 @@ impl Default for WaveRules {
             block_limits: std::collections::HashMap::new(),
             editor: false,
             env: crate::game::unit_types::RULES_ENV_DEFAULT,
+            planet: String::from("serpulo"),
             attributes: Default::default(),
             unit_cost_multiplier: 1.0,
             build_cost_multiplier: 1.0,
@@ -1963,6 +1965,11 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .get("attributes")
                 .and_then(|v| parse_attributes(v).ok())
                 .unwrap_or_default(),
+            planet: match value.get("planet") {
+                Some(serde_json::Value::Null) => "sun".into(),
+                Some(serde_json::Value::String(planet)) => planet.clone(),
+                _ => defaults.planet.clone(),
+            },
             env: value
                 .get("env")
                 .and_then(serde_json::Value::as_i64)

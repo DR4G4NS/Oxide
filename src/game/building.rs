@@ -181,3 +181,27 @@ pub fn payload(block: i16) -> Option<&'static PayloadStats> {
     let index = PAYLOADS.binary_search_by_key(&block, |s| s.block).ok()?;
     PAYLOADS.get(index)
 }
+
+/// Constructor.canProduce for a live world, with planet and visibility
+/// evaluated separately. Banned blocks depend on the current map.
+#[derive(Clone, Copy, Debug)]
+pub struct ConstructionStats {
+    pub block: i16,
+    pub producer: i16,
+    pub serpulo: bool,
+    pub erekir: bool,
+    pub normal: bool,
+    pub sandbox: bool,
+    pub fog: bool,
+    pub editor: bool,
+    pub build_time: f32,
+}
+pub static CONSTRUCTION: &[ConstructionStats] =
+    &include!(concat!(env!("OUT_DIR"), "/construction_stats.rs"));
+
+pub fn construction(producer: i16, block: i16) -> Option<&'static ConstructionStats> {
+    let index = CONSTRUCTION
+        .binary_search_by_key(&block, |s| s.block)
+        .ok()?;
+    CONSTRUCTION.get(index).filter(|s| s.producer == producer)
+}

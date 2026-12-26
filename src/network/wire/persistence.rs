@@ -322,8 +322,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         let payload_valid = tile.payload.as_deref_mut().is_none_or(|payload| {
             let accepted = if matches!(tile.block, 406 | 407) {
                 matches!(payload, CarriedPayload::Build(build)
-                    if decode_constructor_recipe(tile.block, &tile.config)
-                        == Some(build.tile.block))
+                    if crate::game::building::construction(tile.block,build.tile.block).is_some())
             } else if is_unit_payload_block(tile.block) {
                 // A save holds an existing input OR completed output. Incoming
                 // acceptPayload rejects factory output and upgraded units.
@@ -365,10 +364,9 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     carried_payload_requirements(payload).is_some_and(|(_, requirements)| {
                         (tile.payload_accum.is_empty()
                             || tile.payload_accum.len() == requirements.len())
-                            && tile
-                                .payload_accum
-                                .iter()
-                                .all(|value| value.is_finite() && (0.0..1.0002).contains(value))
+                            && tile.payload_accum.iter().all(|value| {
+                                value.is_finite() && (0.0..=1_000_000.).contains(value)
+                            })
                     })
                 })
         } else if is_unit_payload_block(tile.block) || matches!(tile.block, 393..=396) {
@@ -389,7 +387,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             400 | 401 => 35.0,
             402 => 220.0,
             403 => 230.0,
-            404 | 405 => 1.0,
+            404 | 405 => 1_000_000.0,
             408 | 409 => 1.0,
             _ => 0.0,
         };

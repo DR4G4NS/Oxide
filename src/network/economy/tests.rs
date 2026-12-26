@@ -7510,13 +7510,14 @@ fn reconstructor_rejects_move_output_face_and_core_spawned_absorb() {
 
     world.unit_orders.get_mut(&7).unwrap().command = 5;
     let mut off_face = world.enemies.get_mut(&7).unwrap();
-    off_face.x = ((output_face >> 16) as i16 as f32) * 8.0 + 4.0;
+    // The ground entry radius is 20.8, including the Dagger hitbox.
+    off_face.x = ((output_face >> 16) as i16 as f32) * 8.0 + 5.0;
     off_face.y = (output_face as i16 as f32) * 8.0 + 4.0;
     drop(off_face);
     assert!(!simulate_unit_payload_entries(&world, &connections, 1.0));
     assert!(
         world.enemies.contains_key(&7),
-        "standing past the output face is not buildOn"
+        "outside the ground entry radius"
     );
 
     world.enemies.remove(&7);
@@ -11628,5 +11629,6 @@ mod drivers;
 mod payload_drivers;
 mod payload_lines;
 mod payload_loaders;
+mod payload_production;
 mod stack_lines;
 mod unloader;

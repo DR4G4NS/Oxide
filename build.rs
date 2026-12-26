@@ -10,6 +10,7 @@ fn main() {
     generate_stats("projector", "ProjectorStats");
     generate_stats("driver", "DriverStats");
     generate_stats("payload", "PayloadStats");
+    generate_stats("construction", "ConstructionStats");
     generate_stats("transport", "TransportStats");
     generate_stats("transport1605", "TransportStats");
     generate_stats("support", "SupportStats");
