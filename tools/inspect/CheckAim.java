@@ -27,7 +27,7 @@ public final class CheckAim {
         CheckTerrain.init();
         Vars.world.tile(2,2).setBlock(Blocks.microProcessor,Team.sharded,0);
         int checked=0,cases=0;
-        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"bullet-aim-"+Version.buildString()+".bin"))))){
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"bullet-controller-aim-"+Version.buildString()+".bin"))))){
             for(var type:Vars.content.units()){
                 int n=type.weapons.count(w -> w.controllable && !w.shootOnDeath && !w.noAttack && !(w instanceof RepairBeamWeapon) && !(w instanceof PointDefenseWeapon));
                 if(n==0)continue;

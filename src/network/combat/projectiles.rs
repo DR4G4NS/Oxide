@@ -1473,93 +1473,6 @@ pub(crate) fn enemy_projectile_volley(unit_type: i16) -> Option<EnemyProjectileV
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_navanax_laser(
-    bullet_id: i16,
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    team: u8,
-    damage_multiplier: f32,
-    shooter_id: i32,
-    projectile_target_id: i32,
-    target_position: Option<i32>,
-    target_core: bool,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-) -> i32 {
-    let dx = target_x - source_x;
-    let dy = target_y - source_y;
-    let distance = dx.hypot(dy);
-    let length = distance.min(95.0);
-    let (impact_x, impact_y) = if distance > 0.001 {
-        (
-            source_x + dx / distance * length,
-            source_y + dy / distance * length,
-        )
-    } else {
-        (source_x, source_y)
-    };
-    let angle = dy.atan2(dx).to_degrees();
-    let projectile_id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-    world.projectiles.insert(
-        projectile_id,
-        Projectile {
-            target_id: projectile_target_id,
-            shooter_id,
-            team,
-            bullet_id,
-            damage: 27.0 * damage_multiplier,
-            splash_damage: 0.0,
-            splash_radius: 0.0,
-            status_effect: -1,
-            status_duration: 0.0,
-            pierce_units: u8::MAX,
-            pierce_buildings: 0,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            homing_delay: -1.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            enemy_target_position: target_position,
-            enemy_target_core: target_core,
-            apply_direct_on_impact: true,
-            armor_multiplier: 1.0,
-            remaining_ticks: 155.0,
-            total_ticks: 155.0,
-            source_x,
-            source_y,
-            target_x: impact_x,
-            target_y: impact_y,
-            lifetime_scale: 1.0,
-            source_position: None,
-            damage_interval: Some(5.0),
-            damage_timer: 0.0,
-            motion: None,
-            collided: Vec::new(),
-            aim_x: -1.0,
-            aim_y: -1.0,
-        },
-    );
-    if let Ok(payload) = encode_create_bullet_payload(
-        bullet_id,
-        team,
-        source_x,
-        source_y,
-        angle,
-        27.0 * damage_multiplier,
-        1.0,
-        1.0,
-    ) {
-        if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
-    }
-    projectile_id
-}
-
 /// Number of mounts that fire one weapon definition per reload. Vanilla
 /// `Weapon.mirror` defaults to TRUE: `UnitType.init` appends a flipped copy of
 /// every mirrored weapon (local muzzle x negated) and WeaponsComp fires every
@@ -2373,25 +2286,11 @@ pub(crate) fn simulate_projectiles(
     delta_ticks: f32,
 ) -> bool {
     prune_weapon_aims(world);
-    let mut world_changed = simulate_navanax_mounts(world, out, delta_ticks);
+    let mut world_changed = super::mounts::plasma::update(world, out, delta_ticks);
     let newly_launched = advance_pending_projectiles(world, out, delta_ticks);
-    let mut ids: Vec<_> = world.projectiles.iter().map(|entry| *entry.key()).collect();
-    ids.sort_unstable();
-    let mut next_id = world.next_projectile_id.load(Ordering::Relaxed);
-    let mut checks = Vec::new();
-    let mut index = 0;
-    loop {
-        if index == ids.len() {
-            let end = world.next_projectile_id.load(Ordering::Relaxed);
-            if end <= next_id {
-                break;
-            }
-            ids.extend(next_id..end);
-            next_id = end;
-        }
-        let id = ids[index];
-        index += 1;
-
+    let mut group = super::flight_order::Group::begin(world);
+    while let Some(slot) = group.next(world) {
+        let id = slot.id;
         let delta_ticks = newly_launched.get(&id).copied().unwrap_or(delta_ticks);
         if newly_launched.contains_key(&id) && delta_ticks <= 0.0 {
             continue;
@@ -2491,7 +2390,7 @@ pub(crate) fn simulate_projectiles(
         if let Some(projectile) = ballistic {
             if let Some(m) = projectile.motion {
                 if crate::game::bullet_catalog::bullet_collision(projectile.bullet_id).collides {
-                    checks.push((id, (m.x, m.y)));
+                    slot.from = Some((m.x, m.y));
                 }
             }
             world_changed |= simulate_ballistic_projectile(
@@ -2999,31 +2898,15 @@ pub(crate) fn simulate_projectiles(
             kill_enemy(world, out, target_id);
         }
     }
-    let mut index = 0;
-    loop {
-        if index == checks.len() {
-            let end = world.next_projectile_id.load(Ordering::Relaxed);
-            if end <= next_id {
-                break;
-            }
-            for id in next_id..end {
-                if let Some(p) = world.projectiles.get(&id) {
-                    if let Some(m) = p.motion {
-                        checks.push((id, (m.x, m.y)));
-                    }
-                }
-            }
-            next_id = end;
-            if index == checks.len() {
-                break;
-            }
-        }
-        let (id, from) = checks[index];
-        index += 1;
+    group.collide();
+    while let Some(slot) = group.next(world) {
+        let Some(from) = slot.from else { continue };
+        let id = slot.id;
         if let Some(p) = world.projectiles.get(&id).map(|p| p.clone()) {
             world_changed |= simulate_ballistic_projectile(world, out, id, p, Step::Units(from));
         }
     }
+    group.finish(world);
     world_changed
 }
 
@@ -3218,165 +3101,6 @@ pub(crate) fn weapon_target_position(
             ))
         }
     }
-}
-
-fn navanax_mount_target(world: &DynamicWorld, team: u8, x: f32, y: f32) -> Option<ProjectileHit> {
-    let mut units = Vec::new();
-    for u in world.enemies.iter() {
-        if u.team != team && u.health > 0.0 {
-            let d = (u.x - x).hypot(u.y - y);
-            if d < 102.0 {
-                units.push((d, ProjectileHit::Unit(u.id)));
-            }
-        }
-    }
-    for u in world.players.iter() {
-        if u.team != team && !u.dead && possessed_unit_id(world, *u.key()).is_none() {
-            let d = (u.x - x).hypot(u.y - y);
-            if d < 102.0 {
-                units.push((d, ProjectileHit::Player(*u.key())));
-            }
-        }
-    }
-    if let Some((_, target)) = units.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)) {
-        return Some(target);
-    }
-    let mut buildings = Vec::new();
-    for t in world.tiles.iter() {
-        if t.team != team && t.block != 0 && t.health > 0.0 {
-            let tx = (t.position >> 16) as i16 as f32 * 8.0;
-            let ty = t.position as i16 as f32 * 8.0;
-            let d = (tx - x).hypot(ty - y);
-            if d < 102.0 {
-                buildings.push((
-                    building_target_priority(t.block),
-                    d,
-                    ProjectileHit::Building(t.position),
-                ));
-            }
-        }
-    }
-    for t in world.base_buildings.iter() {
-        if t.team != team && t.health > 0.0 {
-            let tx = (t.position >> 16) as i16 as f32 * 8.0;
-            let ty = t.position as i16 as f32 * 8.0;
-            let d = (tx - x).hypot(ty - y);
-            if d < 102.0 {
-                buildings.push((
-                    building_target_priority(t.block),
-                    d,
-                    ProjectileHit::Building(t.position),
-                ));
-            }
-        }
-    }
-    buildings
-        .into_iter()
-        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)))
-        .map(|(_, _, t)| t)
-}
-
-/// One independent update of every autonomous plasma mount, regardless of
-/// whether the owning Navanax is controlled by AI, a player, or logic.
-fn simulate_navanax_mounts(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta: f32,
-) -> bool {
-    let units: Vec<_> = world
-        .enemies
-        .iter()
-        .filter(|u| u.unit_type == 34)
-        .map(|u| u.clone())
-        .collect();
-    let mut changed = false;
-    for mut unit in units {
-        let can = unit_can_shoot(&unit);
-        let reload_delta = effective_unit_reload_delta(&unit, delta);
-        let damage = effective_unit_damage_multiplier(&unit);
-        let (sin, cos) = (unit.rotation - 90.0).to_radians().sin_cos();
-        for (index, (x, y)) in [(-21.0, -29.25), (21.0, -29.25), (-21.0, 12.5), (21.0, 12.5)]
-            .into_iter()
-            .enumerate()
-        {
-            let mount_x = unit.x + x * cos - y * sin;
-            let mount_y = unit.y + x * sin + y * cos;
-            let mount = &mut unit.navanax_lasers[index];
-            mount.reload = (mount.reload - reload_delta).max(0.0);
-            mount.retarget -= delta;
-            if mount.retarget <= 0.0 {
-                mount.target = navanax_mount_target(world, unit.team, mount_x, mount_y);
-                mount.retarget = if mount.target.is_some() { 35.0 } else { 20.0 };
-            }
-            let target = mount
-                .target
-                .and_then(|t| weapon_target_position(world, t, unit.team))
-                .filter(|(x, y)| (*x - mount_x).hypot(*y - mount_y) <= 102.0);
-            if target.is_none() {
-                mount.target = None;
-            }
-            let desired =
-                target.map(|(x, y)| (y - mount_y).atan2(x - mount_x).to_degrees() - unit.rotation);
-            if can {
-                if let Some(desired) = desired {
-                    let difference = (desired - mount.rotation + 180.0).rem_euclid(360.0) - 180.0;
-                    mount.rotation += difference.clamp(-3.5 * delta, 3.5 * delta);
-                }
-            }
-            let angle = (unit.rotation + mount.rotation).to_radians();
-            let (dy, dx) = angle.sin_cos();
-            let source_x = mount_x + 7.0 * dx;
-            let source_y = mount_y + 7.0 * dy;
-            let end_x = source_x + 95.0 * dx;
-            let end_y = source_y + 95.0 * dy;
-            if let Some(id) = mount.beam {
-                if let Some(mut beam) = world.projectiles.get_mut(&id) {
-                    if beam.remaining_ticks > 0.0 {
-                        beam.source_x = source_x;
-                        beam.source_y = source_y;
-                        beam.target_x = end_x;
-                        beam.target_y = end_y;
-                        mount.reload = 170.0;
-                    } else {
-                        mount.beam = None;
-                    }
-                } else {
-                    mount.beam = None;
-                }
-            }
-            let aligned = desired.is_some_and(|a| {
-                ((a - mount.rotation + 180.0).rem_euclid(360.0) - 180.0).abs() <= 5.0
-            });
-            if can && aligned && mount.reload <= 0.0001 {
-                let (target_id, position) = match mount.target {
-                    Some(ProjectileHit::Unit(id) | ProjectileHit::Player(id)) => (id, None),
-                    Some(ProjectileHit::Building(p) | ProjectileHit::Core(_, p)) => (-1, Some(p)),
-                    None => continue,
-                };
-                mount.beam = Some(spawn_navanax_laser(
-                    61 + index as i16,
-                    world,
-                    out,
-                    unit.team,
-                    damage,
-                    unit.id,
-                    target_id,
-                    position,
-                    false,
-                    source_x,
-                    source_y,
-                    end_x,
-                    end_y,
-                ));
-                mount.reload = 170.0;
-                changed = true;
-            }
-        }
-        if let Some(mut live) = world.enemies.get_mut(&unit.id) {
-            live.navanax_lasers = unit.navanax_lasers;
-        }
-    }
-    changed
 }
 
 pub(crate) fn current_unit_weapon_aim(

@@ -148,7 +148,7 @@ pub fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
         {
             let i = usize::from(w.index);
             let command = track(&group, &u, w, &mut state.mounts[i], delta, can);
-            if trigger(&mut state.mounts, w, &u, command, delta, can, speed) {
+            if trigger(world, &mut state.mounts, w, &u, command, delta, speed) {
                 if let (Some(target), Some(stats)) =
                     (state.mounts[i].target, bullet_stats(w.bullet))
                 {

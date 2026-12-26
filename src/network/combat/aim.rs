@@ -285,13 +285,31 @@ pub(crate) fn pointer(unit: &EnemyUnit, point: Point) -> Point {
 /// Possession exposes the controlled body only once.
 pub(crate) fn acquire(world: &DynamicWorld, unit: &EnemyUnit) -> Option<Target> {
     let stats = unit_stats(unit.unit_type)?;
-    let range = stats.max_range.max(0.0);
+    acquire_at(
+        world,
+        unit.team,
+        (unit.x, unit.y),
+        stats.max_range,
+        stats.target_air,
+        stats.target_ground,
+    )
+    .map(|(_, t)| t)
+}
+
+pub(super) fn acquire_at(
+    world: &DynamicWorld,
+    team: u8,
+    at: Point,
+    range: f32,
+    air: bool,
+    ground: bool,
+) -> Option<(i32, Target)> {
     if range <= 0.0 {
         return None;
     }
     let mut best: Option<(f32, f32, i32, Target)> = None;
     let mut consider = |other: &EnemyUnit| {
-        if other.team == unit.team || other.team == 0 || other.health <= 0.0 {
+        if other.team == team || other.team == 0 || other.health <= 0.0 {
             return;
         }
         if unit_stats(other.unit_type).is_none_or(|s| {
@@ -300,14 +318,10 @@ pub(crate) fn acquire(world: &DynamicWorld, unit: &EnemyUnit) -> Option<Target> 
             return;
         }
         let t = Target::unit(other);
-        if !(if t.flying {
-            stats.target_air
-        } else {
-            stats.target_ground
-        }) {
+        if !(if t.flying { air } else { ground }) {
             return;
         }
-        let (dx, dy) = (other.x - unit.x, other.y - unit.y);
+        let (dx, dy) = (other.x - at.0, other.y - at.1);
         let d2 = dx * dx + dy * dy - (t.radius * 2.0).powi(2);
         if d2 >= range * range || dx.abs() >= range + t.radius || dy.abs() >= range + t.radius {
             return;
@@ -322,11 +336,11 @@ pub(crate) fn acquire(world: &DynamicWorld, unit: &EnemyUnit) -> Option<Target> 
     for candidate in world.enemies.iter() {
         consider(&candidate);
     }
-    if stats.target_air {
+    if air {
         let ids: Vec<_> = world
             .players
             .iter()
-            .filter(|p| !p.dead && p.team != unit.team)
+            .filter(|p| !p.dead && p.team != team)
             .map(|p| p.unit_id)
             .collect();
         for id in ids {
@@ -335,7 +349,7 @@ pub(crate) fn acquire(world: &DynamicWorld, unit: &EnemyUnit) -> Option<Target> 
             }
         }
     }
-    best.map(|(_, _, _, t)| t)
+    best.map(|(_, _, id, t)| (id, t))
 }
 
 /// Flying attack runs accelerate along the current heading while the body

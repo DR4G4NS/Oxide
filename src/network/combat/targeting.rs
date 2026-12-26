@@ -1,0 +1,152 @@
+//! Weapon searches use the hitbox edge of a building. The range check for
+//! an already locked target is independent of the index search interval.
+use super::aim::Target;
+use crate::game::content::{block_health, block_stats, block_under_bullets};
+use crate::network::{
+    buildings::{
+        construction::{building_world_center, effective_block},
+        snapshot::{dynamic_tile_health, is_core_block},
+    },
+    world::{registered_core_teams, team_core_snapshot, DynamicWorld, ProjectileHit},
+};
+
+type Point = (f32, f32);
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Structure {
+    pub pos: i32,
+    pub team: u8,
+    pub block: i16,
+    pub health: f32,
+    pub max_health: f32,
+}
+impl Structure {
+    pub fn target(self) -> Target {
+        let (x, y) = building_world_center(self.pos, self.block);
+        Target {
+            radius: f32::from(block_stats(self.block).size) * 4.0,
+            ..Target::position(x, y)
+        }
+    }
+    pub fn id(self) -> ProjectileHit {
+        if is_core_block(self.block) {
+            ProjectileHit::Core(self.team, self.pos)
+        } else {
+            ProjectileHit::Building(self.pos)
+        }
+    }
+    fn from_tile(pos: i32, team: u8, block: i16, health: f32) -> Self {
+        Self {
+            pos,
+            team,
+            block,
+            health,
+            max_health: block_health(block),
+        }
+    }
+}
+
+fn visit_cores(world: &DynamicWorld, mut emit: impl FnMut(Structure)) {
+    let default = world.wave_rules.read().default_team;
+    let mut registered = false;
+    for team in registered_core_teams(world) {
+        for core in team_core_snapshot(world, team) {
+            registered |= team == default;
+            emit(Structure {
+                pos: core.position,
+                team,
+                block: core.block,
+                health: core.health,
+                max_health: core.max_health,
+            });
+        }
+    }
+    if !registered && world.core_position >= 0 {
+        let block = effective_block(world, world.core_position);
+        emit(Structure {
+            pos: world.core_position,
+            team: default,
+            block: if is_core_block(block) { block } else { 339 },
+            health: *world.game_state.core_health.read(),
+            max_health: world.core_max_health,
+        });
+    }
+}
+
+pub(super) fn structure(world: &DynamicWorld, hit: ProjectileHit) -> Option<Structure> {
+    let s = match hit {
+        ProjectileHit::Core(team, pos) => {
+            let mut found = None;
+            visit_cores(world, |s| {
+                if s.team == team && s.pos == pos {
+                    found = Some(s)
+                }
+            });
+            found
+        }
+        ProjectileHit::Building(pos) => world
+            .tiles
+            .get(&pos)
+            .map(|t| Structure::from_tile(pos, t.team, t.block, dynamic_tile_health(&t)))
+            .or_else(|| {
+                world
+                    .base_buildings
+                    .get(&pos)
+                    .map(|t| Structure::from_tile(pos, t.team, t.block, t.health))
+            }),
+        _ => None,
+    };
+    s.filter(|t| t.health > 0.0 && t.block > 0)
+}
+
+pub(super) fn find_building(
+    world: &DynamicWorld,
+    team: u8,
+    at: Point,
+    range: f32,
+    friend: bool,
+    under: bool,
+) -> Option<Structure> {
+    let mut best: Option<(f32, f32, Structure)> = None;
+    let mut consider = |s: Structure| {
+        if s.team == 0 || (s.team == team) != friend || s.health <= 0.0 || s.block <= 0 {
+            return;
+        }
+        let b = block_stats(s.block);
+        if !b.targetable
+            || (friend && s.health >= s.max_health - 0.0001)
+            || (!friend && !under && block_under_bullets(s.block))
+        {
+            return;
+        }
+        let t = s.target();
+        let d = (t.point.0 - at.0).hypot(t.point.1 - at.1) - t.radius;
+        let priority = if friend { 0.0 } else { b.target_priority };
+        if d < range
+            && best.is_none_or(|(p, old, v)| {
+                priority > p || (priority == p && (d, s.pos) < (old, v.pos))
+            })
+        {
+            best = Some((priority, d, s));
+        }
+    };
+    let mut seen = std::collections::HashSet::new();
+    for t in world.tiles.iter() {
+        seen.insert(t.position);
+        if !is_core_block(t.block) {
+            consider(Structure::from_tile(
+                t.position,
+                t.team,
+                t.block,
+                dynamic_tile_health(&t),
+            ));
+        }
+    }
+    for t in world.base_buildings.iter() {
+        if !is_core_block(t.block) && !seen.contains(&t.position) {
+            consider(Structure::from_tile(t.position, t.team, t.block, t.health));
+        }
+    }
+    visit_cores(world, consider);
+    best.map(|(_, _, s)| s)
+}

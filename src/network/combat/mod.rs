@@ -57,6 +57,7 @@ pub(crate) use enemy::{
     overlay_at, overlay_at_tile, reregister_team_core, restore_base_buildings, spawn_wave,
     tile_is_leg_solid, world_to_tile, NavigationClass, SupportRepairTarget,
 };
+mod targeting;
 mod turrets;
 pub(crate) use turrets::{
     controlled_building_weapon_input, damaged_allied_building_on_ray, default_turret_ammo,
@@ -68,6 +69,7 @@ pub(crate) mod aim;
 pub(crate) mod avatar;
 mod beams;
 mod contact;
+mod flight_order;
 mod homing;
 mod motion;
 pub(crate) mod mounts;

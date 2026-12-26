@@ -506,7 +506,10 @@ fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
             }
         }
         assert_eq!(checked, 118 * 72);
-        save(&format!("bullet-aim-{}.bin", version.name()), data);
+        save(
+            &format!("bullet-controller-aim-{}.bin", version.name()),
+            data,
+        );
     }
 }
 
@@ -727,4 +730,133 @@ fn point_defense_follows_moving_targets_and_tracks_each_initialized_mount() {
     }
     assert_eq!(intercepted, 82);
     save("bullet-defense.bin", data);
+}
+
+#[test]
+fn navanax_plasma_tracks_live_targets_and_updates_beam_position_and_pulses() {
+    use crate::compat_target::SimulationVersion;
+    for version in [SimulationVersion::Previous, SimulationVersion::Current] {
+        trace_plasma(version);
+    }
+}
+
+fn trace_plasma(version: crate::compat_target::SimulationVersion) {
+    use crate::network::world::ProjectileHit;
+    let (mut world, _) = tests::test_world();
+    world.core_position = (3 << 16) | 3;
+    world.game_state.simulation_version = version;
+    let mut data = Vec::new();
+    let mut shots = 0;
+    for mode in 0..4 {
+        world.enemies.clear();
+        world.projectiles.clear();
+        world.game_state.extras.weapons.clear();
+        let mut u = tests::enemy_unit(42);
+        u.unit_type = 34;
+        u.team = 1;
+        u.x = 160.0;
+        u.y = 160.0;
+        u.rotation = 90.0;
+        world.enemies.insert(42, u);
+        for id in [43, 44] {
+            let mut victim = tests::enemy_unit(id);
+            victim.health = 100_000.0;
+            world.enemies.insert(id, victim);
+        }
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+        for tick in 1..=420 {
+            *world.game_state.simulation_time.write() = 240.0 + tick as f32;
+            let t = tick as f32;
+            let phase = ((tick % 120) as f32 - 60.0).abs();
+            let (x, y, rotation) = match mode {
+                0 => (160.0, 160.0, 90.0),
+                1 => (160.0 + phase * 0.06, 160.0, 90.0),
+                2 => (150.0, 140.0 + phase * 0.5, t * 0.76),
+                _ => (160.0, 160.0, 0.0),
+            };
+            for f in [x, y, rotation] {
+                data.write_f(f).unwrap();
+            }
+            {
+                let mut u = world.enemies.get_mut(&42).unwrap();
+                (u.x, u.y, u.rotation) = (x, y, rotation);
+            }
+            let pos = match mode {
+                0 => [(160.0, 210.0), (302.0, 300.0)],
+                1 => [(85.0 + phase, 195.0), (225.0 - phase * 0.4, 210.0)],
+                2 => [(84.0 + phase, 210.0), (200.0 + phase, 145.0)],
+                _ => [(158.0 + phase * 2.1, 200.0), (260.0, 140.0 - phase * 1.9)],
+            };
+            for (id, (x, y)) in [43, 44].into_iter().zip(pos) {
+                let mut victim = world.enemies.get_mut(&id).unwrap();
+                victim.velocity_x = x - victim.x;
+                victim.velocity_y = y - victim.y;
+                (victim.x, victim.y) = (x, y);
+                data.write_f(x).unwrap();
+                data.write_f(y).unwrap();
+            }
+            simulate_projectiles(&world, &NOOP, 1.0);
+            let locks = world.enemies.get(&42).unwrap().navanax_lasers.clone();
+            let state = world.game_state.extras.weapons.get(&42).unwrap().clone();
+            for (lock, m) in locks.into_iter().zip(&state.mounts[2..]) {
+                let target = match lock.target {
+                    None => 0,
+                    Some(ProjectileHit::Unit(id)) => id,
+                    _ => panic!("unexpected lock"),
+                };
+                data.write_i(target).unwrap();
+                data.write_bool(m.command.shoot).unwrap();
+                data.write_bool(m.command.rotate).unwrap();
+                for f in [
+                    m.command.aim.0,
+                    m.command.aim.1,
+                    m.reload,
+                    m.retarget,
+                    m.rotation,
+                    m.warmup,
+                ] {
+                    data.write_f(f).unwrap();
+                }
+                let projectile = m.continuous.and_then(|id| world.projectiles.get(&id));
+                data.write_bool(projectile.is_some()).unwrap();
+                if let Some(p) = projectile {
+                    let b = p.motion.unwrap();
+                    shots += usize::from(b.age == 1.0);
+                    for f in [b.x, b.y, b.age, b.initial_angle, p.aim_x, p.aim_y, p.damage] {
+                        data.write_f(f).unwrap();
+                    }
+                }
+            }
+            for id in [43, 44] {
+                data.write_f(world.enemies.get(&id).unwrap().health)
+                    .unwrap();
+            }
+            let fires = world.puddles.fire_snapshot();
+            data.write_i(fires.len() as i32).unwrap();
+            for (pos, _) in fires {
+                data.write_i(pos).unwrap();
+            }
+            data.write_l(
+                world
+                    .game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .rand
+                    .clone()
+                    .next_long(),
+            )
+            .unwrap();
+        }
+        data.write_l(world.game_state.extras.destruction.lock().rand.next_long())
+            .unwrap();
+    }
+    assert_eq!(shots, 32);
+    save(&format!("bullet-plasma-{}.bin", version.name()), data);
 }

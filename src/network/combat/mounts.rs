@@ -1,5 +1,6 @@
 //! Unit weapon origins, aim and per-round launch parameters.
 pub(crate) mod defense;
+pub(super) mod plasma;
 use super::secondary::{Owner, Shot};
 use crate::game::{
     arc_angle, arc_cos, arc_sin,
@@ -191,14 +192,15 @@ fn builder_command(unit: &EnemyUnit, w: &MountStats) -> Command {
 /// An alternating mount changes both selectors on the downward crossing of
 /// half reload. This update still uses the selector from before the crossing.
 fn trigger(
+    world: &DynamicWorld,
     mounts: &mut [Mount],
     w: &MountStats,
     unit: &EnemyUnit,
     control: Command,
     delta: f32,
-    can_fire: bool,
     speed: f32,
 ) -> bool {
+    let can_fire = super::unit_can_shoot(unit);
     let i = usize::from(w.index);
     let m = &mut mounts[i];
     let control = if w.no_attack && !w.repair_beam {
@@ -223,6 +225,16 @@ fn trigger(
         m.warmup += (target - m.warmup).clamp(-change, change);
     } else {
         m.warmup += (target - m.warmup) * change.clamp(0.0, 1.0);
+    }
+    // At the start of this update a just-expired beam still contributes
+    // to warmup. It no longer holds the reload at its maximum.
+    if m.continuous.is_some_and(|id| {
+        world
+            .projectiles
+            .get(&id)
+            .is_none_or(|p| p.bullet_id != w.bullet || p.remaining_ticks <= 0.0)
+    }) {
+        m.continuous = None;
     }
     align(m, w, unit, delta, can_fire);
     m.command.shoot |= w.always_shooting;
@@ -311,6 +323,11 @@ fn fire(
     };
     if w.continuous {
         m.continuous = Some(id);
+        if let Some(mut p) = world.projectiles.get_mut(&id) {
+            let at = (p.source_x, p.source_y);
+            let angle = direction(unit, w, m.rotation, at, m.command.aim);
+            (p.aim_x, p.aim_y) = translate(at, angle, w.shoot_y + m.last_length, 0.0);
+        }
     }
     if r.helix != 0 {
         if let Some(mut p) = world.projectiles.get_mut(&id) {
@@ -374,7 +391,7 @@ pub(crate) fn controlled(w: &MountStats) -> bool {
     w.controllable && !w.point_defense && !w.repair_beam && !w.shoot_on_death
 }
 
-fn follow_muzzle(world: &DynamicWorld, unit: &EnemyUnit, w: &MountStats, m: &Mount) {
+fn follow_muzzle(world: &DynamicWorld, unit: &EnemyUnit, w: &MountStats, m: &mut Mount) {
     let Some(id) = m.continuous else {
         return;
     };
@@ -390,6 +407,7 @@ fn follow_muzzle(world: &DynamicWorld, unit: &EnemyUnit, w: &MountStats, m: &Mou
     let angle = direction(unit, w, m.rotation, at, m.command.aim);
     let (dx, dy) = (m.command.aim.0 - at.0, m.command.aim.1 - at.1);
     let length = (dx * dx + dy * dy).sqrt().min(w.range);
+    m.last_length = length;
     let end = translate(at, angle, length, 0.0);
     (p.source_x, p.source_y) = at;
     (p.aim_x, p.aim_y) = end;
@@ -439,29 +457,23 @@ pub(super) fn update_with(
         .filter(|s| s.kind == unit.unit_type)
         .map(|s| s.clone())
         .unwrap_or_else(|| Armament::new(unit.unit_type));
-    let can = super::unit_can_shoot(unit);
     let mut changed = false;
     for w in weapons.iter().filter(|w| controlled(w)) {
         let i = usize::from(w.index);
         let m = &mut state.mounts[i];
-        if m.continuous
-            .is_some_and(|id| !world.projectiles.contains_key(&id))
-        {
-            m.continuous = None;
-        }
         let command = command_for(w, m);
         let speed = (velocity.0 * velocity.0 + velocity.1 * velocity.1).sqrt();
         let ready = trigger(
+            world,
             &mut state.mounts,
             w,
             unit,
             command,
             delta.max(0.0),
-            can,
             speed,
         );
         if w.continuous {
-            follow_muzzle(world, unit, w, &state.mounts[i]);
+            follow_muzzle(world, unit, w, &mut state.mounts[i]);
         }
         if !ready {
             continue;

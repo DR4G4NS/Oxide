@@ -11,6 +11,7 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub struct WorldExtras {
     pub(crate) destruction: Mutex<super::destruction::Destruction>,
+    pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
     pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledRound>>,
     pub(crate) laser_arcs: Mutex<Vec<super::weapons::LaserArc>>,
@@ -192,6 +193,7 @@ impl Default for WorldExtras {
             logic_controls: DashMap::new(),
             pending_mined_items: Mutex::new(Vec::new()),
             destruction: Mutex::default(),
+            projectile_order: Mutex::default(),
             weapons: DashMap::new(),
             rounds: Mutex::default(),
             laser_arcs: Mutex::default(),
@@ -425,6 +427,7 @@ impl GameState {
     pub fn start_hosting(&self, map: String, mode: GameMode) {
         self.extras.logic_transfer_times.clear();
         self.extras.weapons.clear();
+        self.extras.projectile_order.lock().clear();
         self.extras.rounds.lock().clear();
         self.extras.laser_arcs.lock().clear();
         self.extras.pending_mined_items.lock().clear();

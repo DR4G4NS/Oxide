@@ -60,6 +60,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckFlights.java"),
          str(REPO_ROOT / "tools/inspect/CheckVolleys.java"),
          str(REPO_ROOT / "tools/inspect/CheckDefense.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPlasma.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
@@ -336,6 +337,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "legacy_units_fire_authoritative_volleys_over_complete_attack_cycles",
         ], "CheckVolleys", f"OK wave volleys build={target.build} ticks=3060 shots=325")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "navanax_plasma_tracks_live_targets_and_updates_beam_position_and_pulses",
+        ], "CheckPlasma", f"OK Navanax plasma build={target.build} ticks=1680")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "point_defense_follows_moving_targets_and_tracks_each_initialized_mount",
         ], "CheckDefense", f"OK point defense build={target.build} updates=8064")
