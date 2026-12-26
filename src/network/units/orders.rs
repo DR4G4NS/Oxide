@@ -249,6 +249,7 @@ pub(crate) fn processor_lease_valid(
 /// Java's `resetController()` leaves the placement queue alone. First
 /// LogicAI acquisition clears it separately via [`clear_builder_plans`].
 pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) {
+    world.game_state.extras.logic_controls.remove(&unit_id);
     if let Some(mut order) = world.unit_orders.get_mut(&unit_id) {
         if order.target_kind >= 6 {
             order.target_kind = 0;
@@ -334,6 +335,12 @@ pub(crate) fn refresh_logic_control(
     if !was_logic {
         // First takeover — official "clear old state" (LExecutor.java:331-334).
         clear_on_first_logic_takeover(world, unit_id);
+        world
+            .game_state
+            .extras
+            .logic_controls
+            .entry(unit_id)
+            .or_default();
     }
     acquire_logic_control(world, unit_id, processor_pos, LOGIC_CONTROL_TIMEOUT_TICKS)
 }

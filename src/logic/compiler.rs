@@ -714,9 +714,11 @@ impl Assembler {
                     "getBlock" if rest.len() >= 4 => {
                         let x = self.expr(&rest[0..1]);
                         let y = self.expr(&rest[1..2]);
-                        let building = self.var(&rest[2]);
-                        let floor = self.var(&rest[3]);
-                        Instr::Ucontrol(UcOp::GetBlock(x, y, building, floor))
+                        let block = (rest.len() >= 5).then(|| self.var(&rest[2]));
+                        let offset = usize::from(block.is_some());
+                        let building = self.var(&rest[2 + offset]);
+                        let floor = self.var(&rest[3 + offset]);
+                        Instr::Ucontrol(UcOp::GetBlock(x, y, block, building, floor))
                     }
                     "flag" if !rest.is_empty() => {
                         Instr::Ucontrol(UcOp::Flag(self.expr(&rest[0..1])))
@@ -834,30 +836,38 @@ impl Assembler {
                         // real-world code writes `0` for spawn/core.
                         let group = UlocGroup::parse(&args[1]).unwrap_or(UlocGroup::All);
                         let enemy = self.expr(&args[2..3]);
-                        let ore = match kind {
-                            UlocKind::Ore => {
-                                // <ore> token is an item like @copper or "copper"
-                                args.get(3).map(|token| {
-                                    token.trim_start_matches('@').trim_matches('"').to_string()
-                                })
+                        let ore = (kind == UlocKind::Ore).then(|| self.expr(&args[3..4]));
+                        // The public grammar always carries an ore operand,
+                        // even when its value is ignored by the search.
+                        let (x, y, found, building) = if args.len() >= 8 {
+                            (
+                                self.var(&args[4]),
+                                self.var(&args[5]),
+                                Some(self.var(&args[6])),
+                                self.var(&args[7]),
+                            )
+                        } else {
+                            let offset = usize::from(kind == UlocKind::Ore);
+                            if args.len() < 6 + offset {
+                                return Instr::NoOp;
                             }
-                            _ => None,
+                            (
+                                self.var(&args[4 + offset]),
+                                self.var(&args[5 + offset]),
+                                None,
+                                self.var(&args[3 + offset]),
+                            )
                         };
-                        let offset = if kind == UlocKind::Ore { 1 } else { 0 };
-                        if args.len() >= 6 + offset {
-                            let building = self.var(&args[3 + offset]);
-                            let x = self.var(&args[4 + offset]);
-                            let y = self.var(&args[5 + offset]);
-                            return Instr::Ulocate(UlocSpec {
-                                kind,
-                                group,
-                                enemy,
-                                ore,
-                                building,
-                                x,
-                                y,
-                            });
-                        }
+                        return Instr::Ulocate(UlocSpec {
+                            kind,
+                            group,
+                            enemy,
+                            ore,
+                            building,
+                            x,
+                            y,
+                            found,
+                        });
                     }
                 }
                 self.warn_unsupported("ulocate");

@@ -16,6 +16,9 @@ pub struct WorldExtras {
     pub pending_calls: Mutex<Vec<Vec<u8>>>,
     /// LExecutor.unitTimeouts is shared by all processors, keyed by unit.
     pub(crate) logic_transfer_times: DashMap<i32, f64>,
+    /// Runtime fields of the current LogicAI instance, never shared
+    /// between successive controllers of a unit.
+    pub(crate) logic_controls: DashMap<i32, LogicControlState>,
     pub(crate) pending_mined_items: Mutex<Vec<MinedItem>>,
     pub fog_visible: DashMap<(u8, i32), ()>,
     /// Logic `setblock floor` live layer (Vec floors is otherwise read-only).
@@ -44,6 +47,34 @@ pub struct WorldExtras {
     /// Simulation tick until which `WaveSpawner.isSpawning()` is true
     /// (121 ticks after `runWave`; ASTRA W06).
     pub spawner_until: AtomicU32,
+}
+
+/// Logic lookup results live on the controller and are indexed by
+/// instruction identity (executor instance plus program counter).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LocatedTarget {
+    pub x: f32,
+    pub y: f32,
+    pub building: Option<i32>,
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct LogicControlState {
+    pub target_timer: f32,
+    pub locates: HashMap<(u64, usize), Option<LocatedTarget>>,
+    pub radars: HashMap<(u64, usize), Option<i32>>,
+}
+
+impl LogicControlState {
+    pub fn tick(&mut self, delta: f32) {
+        if self.target_timer > 0.0 {
+            self.target_timer -= delta;
+        } else {
+            self.target_timer = 40.0;
+            self.locates.clear();
+            self.radars.clear();
+        }
+    }
 }
 
 /// Per-assembler AssemblerAI bind (UnitAssemblerBuild.units + droneProgress).
@@ -129,6 +160,7 @@ impl Default for WorldExtras {
             markers_json: RwLock::new("{}".to_string()),
             pending_calls: Mutex::new(Vec::new()),
             logic_transfer_times: DashMap::new(),
+            logic_controls: DashMap::new(),
             pending_mined_items: Mutex::new(Vec::new()),
             fog_visible: DashMap::new(),
             floor_overrides: DashMap::new(),

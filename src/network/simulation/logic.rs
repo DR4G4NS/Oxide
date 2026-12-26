@@ -92,6 +92,9 @@ pub fn simulate_logic_control_leases(world: &DynamicWorld, delta_ticks: f32) -> 
             processor_generation,
         );
         if processor_valid && remaining_ticks > 0.0 {
+            if let Some(mut control) = world.game_state.extras.logic_controls.get_mut(&unit_id) {
+                control.tick(delta_ticks);
+            }
             if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
                 if let UnitAuthority::Logic {
                     processor_pos,

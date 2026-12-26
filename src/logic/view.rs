@@ -3,8 +3,7 @@
 use std::collections::HashSet;
 
 use super::executor::{
-    ExecutorState, LObject, LVar, LogicRule, RadarSort, RadarTarget, SetPropKey, UlocGroup,
-    UlocKind, UlocSpec, MAX_DISPLAY_BUFFER,
+    ExecutorState, LObject, LVar, LogicRule, RadarSort, RadarTarget, SetPropKey, MAX_DISPLAY_BUFFER,
 };
 use super::ops::LAccess;
 
@@ -399,25 +398,7 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// Team of the executor's bound unit, if any. Official UnitLocateI scans
-    /// the BOUND unit's team (`indexer.getFlagged(unit.team, flag)`); a
-    /// bound unit is always on the executor's team (or the privileged
-    /// executor chose it), so this only differs from `processor_team` for
-    /// privileged executors.
-    pub fn bound_unit_team(&self, state: &ExecutorState) -> Option<u8> {
-        state
-            .bound_unit
-            .and_then(|id| self.world.enemies.get(&id).map(|unit| unit.team))
-    }
-
-    /// P0-03 acquisition/refresh gate — official `UnitControlI.checkLogicAI`
-    /// plus the `ai.controlTimer = LogicAI.logicControlTimeout` refresh
-    /// (desktop 158.1 LExecutor.java:322-338, 238/351). Called by EVERY
-    /// `ucontrol` op (except unbind) and by `ulocate` before any effect is
-    /// applied: a unit only enters Logic control through a valid instruction,
-    /// and every valid one refreshes the 600-tick lease. Returns false (and
-    /// changes nothing) when the gate fails — the whole instruction must then
-    /// be skipped, exactly like Java's `if(... ai != null)` guard.
+    /// Acquire or refresh a controlling LogicAI instruction.
     pub fn refresh_logic_control(&self, state: &ExecutorState) -> bool {
         crate::network::units::refresh_logic_control(
             self.world,
@@ -428,28 +409,19 @@ impl<'a> WorldView<'a> {
         )
     }
 
-    /// Official `ucontrol unbind` (desktop 158.1 LExecutor.java:347-369):
-    /// `checkLogicAI` runs first — installing (and first-takeover-clearing) a
-    /// LogicAI exactly like any other ucontrol — and then the switch's
-    /// `unbind` case executes `unit.resetController()`. When checkLogicAI
-    /// fails (player-possessed or actively RTS-commanded unit, enemy team
-    /// without privilege) the unbind is a complete no-op in Java, mirrored
-    /// here. The `@unit` variable is NOT cleared: the executor keeps
-    /// pointing at the same unit after the unbind.
+    /// Reset an existing logic controller, preserving the bound reference
+    /// and the current controller of any non-logic unit.
     pub fn ucontrol_unbind(&self, state: &ExecutorState) {
-        let Some(unit_id) = state.bound_unit else {
-            return;
-        };
-        if !crate::network::units::refresh_logic_control(
-            self.world,
-            Some(unit_id),
-            self.processor_pos,
-            self.processor_team(),
-            state.privileged,
-        ) {
-            return;
+        if let Some(id) = state.bound_unit {
+            if self.world.enemies.get(&id).is_some_and(|unit| {
+                matches!(
+                    unit.authority,
+                    crate::network::world::UnitAuthority::Logic { .. }
+                )
+            }) {
+                crate::network::units::release_logic_control(self.world, id);
+            }
         }
-        crate::network::units::release_logic_control(self.world, unit_id);
     }
 
     /// Issues a move order to the bound unit (command 0, fixed target).
@@ -959,31 +931,6 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// within x y radius — distance check against the bound unit position.
-    pub fn ucontrol_within(&self, state: &ExecutorState, x: f64, y: f64, radius: f64) -> bool {
-        let Some(unit_id) = state.bound_unit else {
-            return false;
-        };
-        let Some(unit) = self.world.enemies.get(&unit_id) else {
-            return false;
-        };
-        let distance = (x - f64::from(unit.x)).hypot(y - f64::from(unit.y));
-        distance <= radius
-    }
-
-    /// getBlock x y — the building object at the tile and its floor id.
-    pub fn ucontrol_getblock(&self, x: f64, y: f64) -> (LObject, f64) {
-        let tile_x = (x / 8.0).floor() as i16;
-        let tile_y = (y / 8.0).floor() as i16;
-        let pos = ((tile_x as i32) << 16) | tile_y as i32;
-        let building = match self.world.tiles.get(&pos) {
-            Some(tile) if tile.block != 0 => LObject::Building(pos),
-            _ => LObject::Null,
-        };
-        let floor = crate::network::combat::floor_at(self.world, x as f32, y as f32) as f64;
-        (building, floor)
-    }
-
     /// Official SetBlockI.run (desktop 158.1 offsets 0-242): server-only,
     /// privileged-only; `tile = world.tile(x.numi(), y.numi())` (TILE
     /// coordinates, not pixels). The layer switch covers floor/ore/block —
@@ -1182,136 +1129,6 @@ impl<'a> WorldView<'a> {
             }
         });
         Some(candidates[0].0)
-    }
-
-    /// ulocate: find a building (by group, nearest), an ore tile, an enemy
-    /// spawn, the most damaged building, or the core. Returns (building, x, y).
-    ///
-    /// `team` is the scanning team: official UnitLocateI uses the BOUND
-    /// UNIT's team (`indexer.getFlagged(unit.team, flag)` /
-    /// `Units.findDamagedTile(unit.team, ...)`), which ubind guarantees to be
-    /// the executor's team. The old hardcoded `team == 1` scan let an enemy
-    /// processor locate team-1 buildings.
-    pub fn ulocate_find(
-        &self,
-        spec: &UlocSpec,
-        enemy: bool,
-        team: u8,
-    ) -> Option<(LObject, f64, f64)> {
-        let (origin_x, origin_y) = {
-            let pos = self.processor_pos;
-            ((pos >> 16) as i16 as f64 * 8.0, pos as i16 as f64 * 8.0)
-        };
-        let group_matches = |block: i16| -> bool {
-            let in_range = |range: std::ops::RangeInclusive<i16>| range.contains(&block);
-            match spec.group {
-                UlocGroup::Core => in_range(339..=344),
-                UlocGroup::Storage => in_range(345..=348),
-                UlocGroup::Generator => in_range(308..=316) || in_range(320..=324),
-                UlocGroup::Turret => in_range(349..=376),
-                UlocGroup::Factory => in_range(377..=397),
-                UlocGroup::Repair => matches!(block, 245 | 246 | 253 | 384 | 385 | 397),
-                UlocGroup::Battery => matches!(block, 306 | 307),
-                UlocGroup::Reactor => matches!(block, 315 | 316 | 323 | 324),
-                UlocGroup::Drill => in_range(325..=333),
-                UlocGroup::Shield => matches!(block, 244 | 249 | 253 | 254 | 255 | 256),
-                UlocGroup::Unit => in_range(377..=409),
-                UlocGroup::Resupply => block == 270,
-                UlocGroup::All => block != 0,
-            }
-        };
-        let mut best: Option<(i32, f32)> = None; // (pos, distance)
-        match spec.kind {
-            UlocKind::Building | UlocKind::Damaged => {
-                for tile in self.world.tiles.iter() {
-                    if tile.block == 0 || tile.team != team {
-                        continue;
-                    }
-                    if spec.kind == UlocKind::Damaged {
-                        // most damaged building of the scanning team
-                        // (lowest health ratio)
-                        let health =
-                            crate::network::buildings::snapshot::dynamic_tile_health(&tile);
-                        // most damaged = lowest absolute health (max health is
-                        // not exposed per block in this port).
-                        let key = health;
-                        if best.as_ref().map(|(_, b)| key < *b).unwrap_or(true) {
-                            best = Some((tile.position, key));
-                        }
-                    } else if group_matches(tile.block) {
-                        let distance = (((tile.position >> 16) as i16 as f64 * 8.0 - origin_x)
-                            .hypot(tile.position as i16 as f64 * 8.0 - origin_y))
-                            as f32;
-                        if best.as_ref().map(|(_, b)| distance < *b).unwrap_or(true) {
-                            best = Some((tile.position, distance));
-                        }
-                    }
-                }
-                if let Some((pos, _)) = best {
-                    return Some((
-                        LObject::Building(pos),
-                        (pos >> 16) as i16 as f64 * 8.0,
-                        pos as i16 as f64 * 8.0,
-                    ));
-                }
-            }
-            UlocKind::Ore => {
-                let requested = spec
-                    .ore
-                    .as_deref()
-                    .and_then(super::ops::try_item_id_from_name)?;
-                let width = self.world.width.max(1) as usize;
-                for (index, overlay) in self.world.overlays.iter().enumerate() {
-                    let item = super::ops::ore_item_id(*overlay)
-                        .or_else(|| super::ops::ore_item_id(*self.world.floors.get(index)?));
-                    if item != Some(requested) {
-                        continue;
-                    }
-                    // The overlays array is row-major (y*width + x), not a
-                    // packed position; derive tile coords from the index.
-                    let tx = (index % width) as f64;
-                    let ty = (index / width) as f64;
-                    let x = tx * 8.0;
-                    let y = ty * 8.0;
-                    let distance = ((x - origin_x).hypot(y - origin_y)) as f32;
-                    if best.as_ref().map(|(_, b)| distance < *b).unwrap_or(true) {
-                        best = Some((index as i32, distance));
-                    }
-                }
-                if let Some((pos, _)) = best {
-                    let tx = (pos as usize % width) as f64;
-                    let ty = (pos as usize / width) as f64;
-                    return Some((LObject::Null, tx * 8.0, ty * 8.0));
-                }
-            }
-            UlocKind::Spawn => {
-                let spawns = self.world.enemy_spawns.read().clone();
-                for (sx, sy) in &spawns {
-                    let x = f64::from(*sx) * 8.0;
-                    let y = f64::from(*sy) * 8.0;
-                    let distance = ((x - origin_x).hypot(y - origin_y)) as f32;
-                    if best.as_ref().map(|(_, b)| distance < *b).unwrap_or(true) {
-                        best = Some((0, distance));
-                    }
-                }
-                if let Some((_, _)) = best {
-                    let (sx, sy) = spawns[0];
-                    return Some((LObject::Null, f64::from(sx) * 8.0, f64::from(sy) * 8.0));
-                }
-            }
-            UlocKind::Core => {
-                let pos = self.world.core_position();
-                return Some((
-                    LObject::Building(pos),
-                    (pos >> 16) as i16 as f64 * 8.0,
-                    pos as i16 as f64 * 8.0,
-                ));
-            }
-        }
-        // enemy flag ignored for same-team finds in phase 2 (enemy buildings
-        // are not simulated as tile buildings in this port).
-        let _ = enemy;
-        None
     }
 
     /// setflag: store a global flag value.

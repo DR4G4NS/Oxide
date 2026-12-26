@@ -972,6 +972,7 @@ impl DynamicWorld {
 
     /// Swap-remove `id` from `Groups.unit` order (unordered Seq).
     pub fn unregister_unit_group(&self, id: i32) {
+        self.game_state.extras.logic_controls.remove(&id);
         let mut order = self.unit_group_order.lock();
         if let Some(index) = order.iter().position(|&live| live == id) {
             order.swap_remove(index);

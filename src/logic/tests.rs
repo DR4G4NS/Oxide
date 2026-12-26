@@ -499,7 +499,7 @@ fn ucontrol_subcommands_compile() {
     let program = compile("ucontrol getBlock 1 2 b f").unwrap();
     assert!(matches!(
         program.instructions[0],
-        Instr::Ucontrol(UcOp::GetBlock(_, _, _, _))
+        Instr::Ucontrol(UcOp::GetBlock(_, _, _, _, _))
     ));
     // Malformed arities still compile to NoOp without killing the program.
     let program = compile("set x 1\nucontrol approach 1 2").unwrap();
@@ -807,7 +807,7 @@ fn getblock_and_setblock_compile_and_execute() {
     let world = Arc::new(world);
     // JAR 158.1 grammar: getblock <layer> <result> <x> <y> — the
     // coordinates are TILE coordinates (GetBlockI uses Mathf.round
-    // directly, unlike ucontrol getBlock which takes pixels).
+    // directly, and returns the typed block for the block layer).
     let program = compile("getblock block b 10 10").unwrap();
     let mut state = ExecutorState::new(program, vec![]);
     state.privileged = true;
@@ -820,8 +820,8 @@ fn getblock_and_setblock_compile_and_execute() {
     let b_idx = state.program.var_index("b").unwrap();
     assert_eq!(
         state.vars[b_idx].objval,
-        LObject::Building(pos),
-        "getblock finds the building"
+        LObject::Block(349),
+        "getblock returns the block type"
     );
     // getblock is privileged-only: an unprivileged processor no-ops.
     let program = compile("getblock block b 10 10").unwrap();
@@ -903,7 +903,10 @@ fn getblock_and_setblock_compile_and_execute() {
     let mut state = ExecutorState::new(program, vec![]);
     state.privileged = true;
     state.run_tick(Some(&view), 8);
-    assert_eq!(var_num(&state, "f"), 22.0);
+    assert_eq!(
+        state.vars[state.program.var_index("f").unwrap()].objval,
+        LObject::Block(22)
+    );
     let calls = world.game_state.extras.take_calls();
     assert!(
         calls.iter().any(|frame| !frame.is_empty()),
@@ -1001,6 +1004,7 @@ fn item_id_registry_matches_official() {
     assert_eq!(item_id_from_name("thorium"), 7);
     assert_eq!(item_id_from_name("surge-alloy"), 12);
     assert_eq!(item_id_from_name("dormant-cyst"), 21);
+    let ore_item_id = |id| crate::game::content::ore_drop(id).map(|drop| drop.item);
     assert_eq!(ore_item_id(167), Some(0)); // oreCopper
     assert_eq!(ore_item_id(174), Some(17)); // oreTungsten
     assert_eq!(ore_item_id(80), None); // stone-wall
@@ -4369,3 +4373,6 @@ end",
 
 #[path = "sensor_tests.rs"]
 mod sensor_tests;
+
+#[path = "locate_tests.rs"]
+mod locate_tests;

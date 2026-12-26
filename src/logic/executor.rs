@@ -407,7 +407,8 @@ pub struct UlocSpec {
     pub kind: UlocKind,
     pub group: UlocGroup,
     pub enemy: Expr,
-    pub ore: Option<String>,
+    pub ore: Option<Expr>,
+    pub found: Option<usize>,
     pub building: usize,
     pub x: usize,
     pub y: usize,
@@ -420,8 +421,8 @@ pub enum UcOp {
     Stop,
     /// within x y radius result — pure distance check.
     Within(Expr, Expr, Expr, usize),
-    /// getBlock x y building floor — read the tile at (x, y).
-    GetBlock(Expr, Expr, usize, usize),
+    /// getBlock x y type building floor. Older Oxide programs omit type.
+    GetBlock(Expr, Expr, Option<usize>, usize, usize),
     /// flag value — set the bound unit's flag.
     Flag(Expr),
     /// boost enabled — toggle the boosting stance.
@@ -610,6 +611,8 @@ pub struct ExecutorState {
     pub graphics_buffer: Vec<u64>,
     /// Hash of the config bytes this executor was compiled from.
     pub config_hash: u64,
+    /// Per-compilation identity for the LogicAI instruction cache.
+    pub(super) instance_id: u64,
     /// Unit bound by `ubind` (id), if any.
     pub bound_unit: Option<i32>,
     /// Per-unit-type round-robin cursors (`LExecutor.binds`, indexed by
@@ -644,6 +647,10 @@ impl ExecutorState {
             text_buffer: String::new(),
             graphics_buffer: Vec::new(),
             config_hash: 0,
+            instance_id: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            },
             bound_unit: None,
             bind_cursors: Vec::new(),
             privileged: false,
@@ -1216,25 +1223,24 @@ pub fn run_instruction(
             sync_bound_unit_var(state);
         }
         Instr::Ucontrol(op) => {
-            // P0-03: official UnitControlI.run (desktop 158.1
-            // LExecutor.java:344-349) runs `checkLogicAI` BEFORE the switch
-            // and skips the WHOLE instruction when it fails. Every op except
-            // `unbind` therefore goes through the central acquisition +
-            // 600-tick lease refresh (`WorldView::refresh_logic_control`):
-            // ubind alone never controls a unit, the first valid ucontrol
-            // takes it over (clearing the old mining/build state), and every
-            // further valid one re-points/refreshes the lease.
-            if matches!(op, UcOp::Unbind) {
-                // `unbind`: checkLogicAI still runs first in Java (it may
-                // install a fresh LogicAI with the takeover cleanup), then
-                // `unit.resetController()` (LExecutor.java:366-369). @unit is
-                // NOT cleared — the executor keeps pointing at the same unit
-                // and the per-type bind cursor is untouched.
-                if let Some(w) = world {
-                    w.ucontrol_unbind(state);
+            if let Some(w) = world {
+                if !state.privileged && !w.world.wave_rules.read().logic_unit_control {
+                    return !state.yield_flag;
                 }
-            } else if let Some(w) = world {
-                if w.refresh_logic_control(state) {
+                // Within and unbind can observe an existing LogicAI but
+                // must never install one or discard an active RTS order.
+                if matches!(op, UcOp::Unbind) {
+                    w.ucontrol_unbind(state);
+                } else if let UcOp::Within(x, y, radius, dest) = op {
+                    if let Some(inside) = w.ucontrol_within(
+                        state,
+                        state.eval(x).num(),
+                        state.eval(y).num(),
+                        state.eval(radius).num(),
+                    ) {
+                        state.write_sensor(*dest, SensorValue::Num(f64::from(inside)));
+                    }
+                } else if w.refresh_logic_control(state) {
                     match op {
                         UcOp::Move(x, y) => {
                             w.ucontrol_move(state, state.eval(x).num(), state.eval(y).num());
@@ -1242,37 +1248,17 @@ pub fn run_instruction(
                         UcOp::Stop => {
                             w.ucontrol_stop(state);
                         }
-                        UcOp::Within(x, y, radius, dest) => {
-                            let x = state.eval(x).num();
-                            let y = state.eval(y).num();
-                            let radius = state.eval(radius).num();
-                            let result = w.ucontrol_within(state, x, y, radius);
-                            if let Some(v) = state.vars.get_mut(*dest) {
-                                if !v.constant {
-                                    v.isobj = false;
-                                    v.numval = result as i64 as f64;
-                                    v.objval = LObject::Null;
-                                }
+                        UcOp::GetBlock(x, y, block, building, floor) => {
+                            let values = w.ucontrol_getblock(
+                                state,
+                                state.eval(x).num(),
+                                state.eval(y).num(),
+                            );
+                            if let Some(dest) = block {
+                                state.write_sensor(*dest, SensorValue::Obj(values.0));
                             }
-                        }
-                        UcOp::GetBlock(x, y, building, floor) => {
-                            let x = state.eval(x).num();
-                            let y = state.eval(y).num();
-                            let (building_obj, floor_id) = w.ucontrol_getblock(x, y);
-                            if let Some(v) = state.vars.get_mut(*building) {
-                                if !v.constant {
-                                    v.isobj = building_obj != LObject::Null;
-                                    v.numval = 0.0;
-                                    v.objval = building_obj;
-                                }
-                            }
-                            if let Some(v) = state.vars.get_mut(*floor) {
-                                if !v.constant {
-                                    v.isobj = false;
-                                    v.numval = floor_id;
-                                    v.objval = LObject::Null;
-                                }
-                            }
+                            state.write_sensor(*building, SensorValue::Obj(values.1));
+                            state.write_sensor(*floor, SensorValue::Obj(values.2));
                         }
                         UcOp::Flag(value) => {
                             w.ucontrol_flag(state, state.eval(value).num());
@@ -1361,7 +1347,7 @@ pub fn run_instruction(
                         }
                         // Handled by the unbind branch above; a gate-passing
                         // execution never reaches this arm.
-                        UcOp::Unbind => {}
+                        UcOp::Unbind | UcOp::Within(..) => {}
                     }
                 }
             }
@@ -1388,44 +1374,36 @@ pub fn run_instruction(
             }
         }
         Instr::Ulocate(spec) => {
-            let enemy = state.eval(&spec.enemy).num() != 0.0;
-            // Official UnitLocateI scans the bound unit's team; a processor
-            // without a bound unit falls back to its own team.
-            let team = world
-                .and_then(|w| w.bound_unit_team(state))
-                .unwrap_or_else(|| world.map(|w| w.processor_team()).unwrap_or(1));
-            // P0-03: UnitLocateI runs checkLogicAI first
-            // (LExecutor.java:235-238) — a valid bound unit refreshes the
-            // Logic lease BEFORE the locate; when the gate fails Java only
-            // writes outFound=false and never scans, which the port mirrors
-            // by treating the instruction as "not found".
-            let controlled = world.is_some_and(|w| w.refresh_logic_control(state));
-            let found = if controlled {
-                world.and_then(|w| w.ulocate_find(spec, enemy, team))
-            } else {
-                None
-            };
-            let (building_obj, x, y) = found.unwrap_or((LObject::Null, 0.0, 0.0));
-            if let Some(v) = state.vars.get_mut(spec.building) {
-                if !v.constant {
-                    v.isobj = building_obj != LObject::Null;
-                    v.numval = 0.0;
-                    v.objval = building_obj;
+            if let Some(w) = world {
+                if !state.privileged && !w.world.wave_rules.read().logic_unit_control {
+                    return !state.yield_flag;
                 }
-            }
-            if let Some(v) = state.vars.get_mut(spec.x) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = x;
-                    v.objval = LObject::Null;
+                if !w.refresh_logic_control(state) {
+                    if let Some(found) = spec.found {
+                        state.write_sensor(found, SensorValue::Num(0.0));
+                    }
+                    return !state.yield_flag;
                 }
-            }
-            if let Some(v) = state.vars.get_mut(spec.y) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = y;
-                    v.objval = LObject::Null;
+                let enemy = lvar_bool(&state.eval(&spec.enemy));
+                let ore = spec
+                    .ore
+                    .as_ref()
+                    .and_then(|expr| match state.eval(expr).objval {
+                        LObject::Item(id) => Some(id),
+                        _ => None,
+                    });
+                let located = w.ulocate_find(state, spec, enemy, ore);
+                if let Some(found) = spec.found {
+                    state.write_sensor(found, SensorValue::Num(f64::from(located.is_some())));
                 }
+                let building = if let Some((object, x, y)) = located {
+                    state.write_sensor(spec.x, SensorValue::Num(x));
+                    state.write_sensor(spec.y, SensorValue::Num(y));
+                    object
+                } else {
+                    LObject::Null
+                };
+                state.write_sensor(spec.building, SensorValue::Obj(building));
             }
         }
         Instr::Lookup(kind, index, result) => {
@@ -1634,67 +1612,11 @@ pub fn run_instruction(
             }
         }
         Instr::GetBlock(layer, result, x, y) => {
-            // Official GetBlockI.run (JAR): tile = world.tile(Mathf.round(x),
-            // Mathf.round(y)); null tile -> null result; the layer selects
-            // floor/ore/block/building. Privileged-only (GetBlockStatement.
-            // privileged() == true).
-            if !state.privileged {
-                return !state.yield_flag;
-            }
-            let x = state.eval(x).num();
-            let y = state.eval(y).num();
-            let tile_x = (x as f32 + 0.5).floor() as i32;
-            let tile_y = (y as f32 + 0.5).floor() as i32;
-            let result_obj = if let Some(w) = world {
-                if tile_x < 0 || tile_y < 0 || tile_x >= w.world.width || tile_y >= w.world.height {
-                    LObject::Null
-                } else {
-                    let pos = (tile_x << 16) | tile_y;
-                    let tile = w.world.tiles.get(&pos);
-                    match layer {
-                        crate::logic::ops::TileLayer::Floor => {
-                            let floor =
-                                crate::network::combat::floor_at_tile(w.world, tile_x, tile_y);
-                            if let Some(v) = state.vars.get_mut(*result) {
-                                if !v.constant {
-                                    v.isobj = false;
-                                    v.numval = f64::from(floor);
-                                    v.objval = LObject::Null;
-                                }
-                            }
-                            return !state.yield_flag;
-                        }
-                        crate::logic::ops::TileLayer::Ore => {
-                            let overlay =
-                                crate::network::combat::overlay_at_tile(w.world, tile_x, tile_y);
-                            if let Some(v) = state.vars.get_mut(*result) {
-                                if !v.constant {
-                                    v.isobj = false;
-                                    v.numval = f64::from(overlay);
-                                    v.objval = LObject::Null;
-                                }
-                            }
-                            return !state.yield_flag;
-                        }
-                        crate::logic::ops::TileLayer::Block => match tile {
-                            Some(tile) if tile.block != 0 => LObject::Building(pos),
-                            _ => LObject::Null,
-                        },
-                        crate::logic::ops::TileLayer::Building => match tile {
-                            Some(tile) if tile.block != 0 => LObject::Building(pos),
-                            _ => LObject::Null,
-                        },
-                    }
-                }
-            } else {
-                LObject::Null
-            };
-            if let Some(v) = state.vars.get_mut(*result) {
-                if !v.constant {
-                    v.isobj = result_obj != LObject::Null;
-                    v.numval = 0.0;
-                    v.objval = result_obj;
-                }
+            if state.privileged {
+                let x = (state.eval(x).num() as f32 + 0.5).floor() as i32;
+                let y = (state.eval(y).num() as f32 + 0.5).floor() as i32;
+                let value = world.map_or(LObject::Null, |w| w.tile_layer(x, y, *layer));
+                state.write_sensor(*result, SensorValue::Obj(value));
             }
         }
         Instr::SetBlock(layer, block, x, y, team, rotation) => {

@@ -25,6 +25,7 @@
 mod compiler;
 mod container;
 mod executor;
+mod locate;
 mod lookup;
 mod ops;
 mod sensing;
@@ -53,8 +54,8 @@ pub use executor::{
 pub(crate) use ops::simplex_raw2d_seeded;
 #[allow(unused_imports)]
 pub use ops::{
-    item_id_from_name, item_name_from_id, liquid_name_from_id, ore_item_id, unit_name_from_id,
-    Cond, LAccess, LookupKind, Op,
+    item_id_from_name, item_name_from_id, liquid_name_from_id, unit_name_from_id, Cond, LAccess,
+    LookupKind, Op,
 };
 #[allow(unused_imports)]
 pub use view::{SensorValue, WorldView};

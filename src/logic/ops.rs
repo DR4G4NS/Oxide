@@ -651,11 +651,6 @@ pub fn liquid_name_from_id(id: i16) -> Option<&'static str> {
     })
 }
 
-/// The logic ore sensor uses the same loaded IDs as mining and drills.
-pub fn ore_item_id(overlay: i16) -> Option<i16> {
-    crate::game::content::ore_drop(overlay).map(|drop| drop.item)
-}
-
 #[cfg(test)]
 mod simplex_tests {
     use super::simplex_raw2d_seeded;

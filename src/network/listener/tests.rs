@@ -20177,6 +20177,10 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
     let enemy_spawns = map.enemy_spawns();
     let width = i32::from(map.width);
     let mut overlays = map.overlays.clone();
+    let mut blocks = map.blocks;
+    // Keep the first vein covered until the index is live.
+    blocks[10 * width as usize + 10] = 222;
+    blocks[20 * width as usize + 20] = 0;
     // ore-copper = 167 at (10,10); ore-lead = 168 at (20,20).
     overlays[10 * width as usize + 10] = 167;
     overlays[20 * width as usize + 20] = 168;
@@ -20189,7 +20193,7 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         core_max_health: 6_000.0,
         cores: DashMap::new(),
         team_core_lists: DashMap::new(),
-        base_blocks: map.blocks,
+        base_blocks: blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
         base_building_templates: Vec::new(),
@@ -20259,42 +20263,63 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         processor_pos: 0,
         out: &connections,
     };
+    let mut executor =
+        crate::logic::ExecutorState::new(crate::logic::compile("end").unwrap(), vec![]);
+    executor.bound_unit = Some(7777);
+    world.enemies.insert(
+        7777,
+        EnemyUnit {
+            id: 7777,
+            unit_type: 20,
+            team: 1,
+            x: 80.0,
+            y: 80.0,
+            health: 100.0,
+            ..Default::default()
+        },
+    );
     let spec = UlocSpec {
         kind: UlocKind::Ore,
         group: crate::logic::UlocGroup::All,
         enemy: crate::logic::Expr::Num(0.0),
-        ore: Some("copper".into()),
+        ore: None,
         building: 0,
+        found: None,
         x: 0,
         y: 0,
     };
-    // Origin near (10,10): must find copper at exactly (10,10) -> world (80,80).
-    let found = view
-        .ulocate_find(&spec, false, 1)
-        .expect("copper ore found");
-    let (obj, x, y) = found;
-    // Official LLocate.ore writes x/y and leaves the result null.
-    assert!(
-        matches!(obj, crate::logic::LObject::Null),
-        "ore leaves result null"
+    let covered = view.ulocate_find(&executor, &spec, false, Some(0));
+    assert_ne!(covered, Some((crate::logic::LObject::Null, 10.0, 10.0)));
+    let position = (10 << 16) | 10;
+    world.tiles.insert(
+        position,
+        DynamicTile {
+            position,
+            block: 0,
+            ..Default::default()
+        },
     );
-    assert!(
-        (x - 80.0).abs() < 0.001,
-        "copper x = 10 tiles * 8 = 80, got {x}"
+    crate::network::units::mining::update_ore_index(&world, &[position], 0);
+    // The same instruction retains its cached result until the controller
+    // refreshes its target timer.
+    assert_eq!(view.ulocate_find(&executor, &spec, false, Some(0)), covered);
+    world
+        .game_state
+        .extras
+        .logic_controls
+        .get_mut(&7777)
+        .unwrap()
+        .tick(1.0);
+    // MLog returns tile coordinates and a null building when locating ore.
+    assert_eq!(
+        view.ulocate_find(&executor, &spec, false, Some(0)),
+        Some((crate::logic::LObject::Null, 10.0, 10.0))
     );
-    assert!((y - 80.0).abs() < 0.001, "copper y = 80, got {y}");
-
-    // Requesting lead from the same origin must find (20,20) -> world (160,160).
-    let spec_lead = UlocSpec {
-        ore: Some("lead".into()),
-        ..spec
-    };
-    let found = view
-        .ulocate_find(&spec_lead, false, 1)
-        .expect("lead ore found");
-    let (_, x, y) = found;
-    assert!((x - 160.0).abs() < 0.001, "lead x = 160, got {x}");
-    assert!((y - 160.0).abs() < 0.001, "lead y = 160, got {y}");
+    executor.counter += 1;
+    assert_eq!(
+        view.ulocate_find(&executor, &spec, false, Some(1)),
+        Some((crate::logic::LObject::Null, 20.0, 20.0))
+    );
 }
 
 #[test]
