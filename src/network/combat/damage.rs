@@ -448,13 +448,8 @@ pub(crate) fn damage_player(
     if died {
         world.game_state.extras.weapons.remove(&unit_id);
         if let Some(session) = final_session {
-            if let Ok(snapshot) = encode_initial_entity_snapshot(&session, Some(&profile)) {
-                if let Ok(frame) =
-                    frame_generated_packet(ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true)
-                {
-                    out.broadcast(frame);
-                }
-            }
+            use crate::network::wire::visibility::{emit, Scope};
+            let _ = emit(world, out, Scope::Single(&session, Some(&profile)));
         }
         let mut payload = Vec::with_capacity(4);
         use crate::network::codec::Writes;

@@ -298,28 +298,10 @@ pub async fn handle_tcp(
                     true,
                 )
                 .await?;
-                for snapshot in encode_all_player_snapshots(&world)? {
-                    send_generated_packet_prefer_udp(
-                        &udp_socket,
-                        udp_endpoint,
-                        &mut writer,
-                        ENTITY_SNAPSHOT_PACKET_ID,
-                        &snapshot,
-                        true,
-                    )
-                    .await?;
-                }
-                let viewer_team = session_player.as_ref().map(|player| player_team(&world, player));
-                for payload in encode_enemy_entity_snapshots_visible_to(&world, viewer_team)? {
-                    send_generated_packet_prefer_udp(
-                        &udp_socket,
-                        udp_endpoint,
-                        &mut writer,
-                        ENTITY_SNAPSHOT_PACKET_ID,
-                        &payload,
-                        true,
-                    )
-                    .await?;
+                let team=session_player.as_ref().map(|p|player_team(&world,p));
+                use crate::network::wire::visibility::{frames,Scope};
+                for (id,payload) in frames(&world,team,Scope::All)? {
+                    send_generated_packet_prefer_udp(&udp_socket,udp_endpoint,&mut writer,id,&payload,true).await?;
                 }
                 continue;
             }
@@ -659,7 +641,7 @@ pub async fn handle_tcp(
                 })?;
                 world.player_sessions.insert(player.unit_id, player.clone());
                 send_player_spawn(&mut writer, player, &world).await?;
-                send_all_player_snapshots(&mut writer, &world).await?;
+                send_all_player_snapshots(&mut writer, &world, player_team(&world, player)).await?;
                 replay_dynamic_tiles(&mut writer, &world).await?;
                 let mut damaged_buildings: Vec<_> = world
                     .tiles
@@ -1530,15 +1512,8 @@ pub async fn handle_tcp(
                     // The controlled unit's controller tag changes from
                     // CommandAI to Player immediately; do not wait for the
                     // next 50 ms periodic entity batch.
-                    let viewer_team = player_team(&world, player);
-                    for snapshot in
-                        encode_enemy_entity_snapshots_visible_to(&world, Some(viewer_team))?
-                    {
-                        broadcast(
-                            &connections,
-                            frame_generated_packet(ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true)?,
-                        );
-                    }
+                    use crate::network::wire::visibility::{emit, Scope};
+                    emit(&world, &connections, Scope::Units)?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
             }
@@ -1811,16 +1786,7 @@ pub async fn handle_tcp(
                                 unit.team = team;
                             }
                         }
-                        if let Ok(snapshot) = encode_initial_entity_snapshot(
-                            &target_session,
-                            world.players.get(&target_session.unit_id).as_deref(),
-                        ) {
-                            if let Ok(frame) =
-                                frame_generated_packet(ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true)
-                            {
-                                broadcast(&connections, frame);
-                            }
-                        }
+                        broadcast_player_snapshot(&target_session, &world, &connections)?;
                         world.persistence_dirty.store(true, Ordering::Relaxed);
                         info!(
                             "Admin {} switched {} to team {}",

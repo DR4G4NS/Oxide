@@ -164,22 +164,11 @@ pub async fn send_generated_packet_prefer_udp(
 
 #[allow(clippy::too_many_arguments)]
 pub fn encode_all_player_snapshots(world: &DynamicWorld) -> std::io::Result<Vec<Vec<u8>>> {
-    let mut sessions: Vec<_> = world
-        .player_sessions
-        .iter()
-        .map(|session| session.value().clone())
-        .collect();
-    sessions.sort_unstable_by_key(|session| session.unit_id);
-    sessions
-        .iter()
-        .map(|session| {
-            let combat = world
-                .players
-                .get(&session.unit_id)
-                .map(|entry| entry.clone());
-            encode_initial_entity_snapshot_in(session, combat.as_ref(), Some(world))
-        })
-        .collect()
+    use crate::network::wire::visibility::{frames, Scope};
+    Ok(frames(world, None, Scope::Players)?
+        .into_iter()
+        .map(|(_, bytes)| bytes)
+        .collect())
 }
 
 pub async fn send_player_spawn(
@@ -211,9 +200,11 @@ pub async fn send_player_spawn(
 pub async fn send_all_player_snapshots(
     writer: &mut OwnedWriteHalf,
     world: &DynamicWorld,
+    team: u8,
 ) -> std::io::Result<()> {
-    for snapshot in encode_all_player_snapshots(world)? {
-        send_generated_packet(writer, ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true).await?;
+    use crate::network::wire::visibility::{frames, Scope};
+    for (id, bytes) in frames(world, Some(team), Scope::Players)? {
+        send_generated_packet(writer, id, &bytes, true).await?;
     }
     Ok(())
 }

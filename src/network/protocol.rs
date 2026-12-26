@@ -49,6 +49,7 @@ pub(crate) const SET_UNIT_COMMAND_PACKET_ID: u8 = 136;
 pub(crate) const SET_UNIT_STANCE_PACKET_ID: u8 = 137;
 pub(crate) const STATE_SNAPSHOT_PACKET_ID: u8 = 141;
 pub(crate) const ENTITY_SNAPSHOT_PACKET_ID: u8 = 49;
+pub(crate) const HIDDEN_SNAPSHOT_PACKET_ID: u8 = 55;
 pub(crate) const CREATE_BULLET_PACKET_ID: u8 = 37;
 pub(crate) const UNIT_DEATH_PACKET_ID: u8 = 159;
 pub(crate) const UNIT_DESPAWN_PACKET_ID: u8 = 160;
@@ -154,6 +155,7 @@ pub(crate) fn packet_unreliable(packet_id: u8) -> bool {
     matches!(
         packet_id,
         ENTITY_SNAPSHOT_PACKET_ID
+            | HIDDEN_SNAPSHOT_PACKET_ID
             | STATE_SNAPSHOT_PACKET_ID
             | BLOCK_SNAPSHOT_PACKET_ID
             | CREATE_BULLET_PACKET_ID

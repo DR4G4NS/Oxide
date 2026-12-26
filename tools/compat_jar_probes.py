@@ -38,6 +38,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckFog.java"),
          str(REPO_ROOT / "tools/inspect/CheckFogSave.java"),
+         str(REPO_ROOT / "tools/inspect/CheckFogWire.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
@@ -426,6 +427,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
             "fog_exploration_survives_a_checkpoint_msav_and_late_join_without_the_scout",
         ], "CheckFogSave", f"OK fog persistence build={target.build} teams=2 MSAV and NetworkIO")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
+            "fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness",
+        ], "CheckFogWire", f"OK fog network build={target.build} ticks=180 packets=454 hidden=246 returns=12 firing=28")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "initialized_buildings_consume_the_complete_sync_and_msav_body",
             "nested_buildings_preserve_unframed_cargo_and_reject_truncation",

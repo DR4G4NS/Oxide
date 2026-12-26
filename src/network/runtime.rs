@@ -562,13 +562,11 @@ pub fn spawn_runtime_commands(
                     world
                         .player_profiles
                         .insert(session.uuid.clone(), profile.clone());
-                    if let Ok(snapshot) = encode_initial_entity_snapshot(session, Some(&profile)) {
-                        if let Ok(frame) =
-                            frame_generated_packet(ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true)
-                        {
-                            broadcast(&connections, frame);
-                        }
-                    }
+                    let _ = crate::network::wire::transfer::broadcast_player_snapshot(
+                        session,
+                        &world,
+                        &connections,
+                    );
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                     info!("Assigned player '{}' to team {}", session.name, team_id);
                 }
@@ -796,19 +794,7 @@ pub fn spawn_runtime_commands(
                             .player_profiles
                             .insert(session.uuid.clone(), profile.clone());
                         if team_changed {
-                            if let Ok(snapshot) = encode_initial_entity_snapshot_in(
-                                &session,
-                                Some(&profile),
-                                Some(&world),
-                            ) {
-                                if let Ok(frame) = frame_generated_packet(
-                                    ENTITY_SNAPSHOT_PACKET_ID,
-                                    &snapshot,
-                                    true,
-                                ) {
-                                    player_snapshots.push(frame);
-                                }
-                            }
+                            player_snapshots.push(session);
                         }
                     }
                     if game_mode == GameMode::Pvp {
@@ -832,8 +818,12 @@ pub fn spawn_runtime_commands(
                     for connection in connections.iter() {
                         enqueue_outbound(&connection, rules_frame.clone(), true);
                     }
-                    for frame in player_snapshots {
-                        broadcast(&connections, frame);
+                    for session in player_snapshots {
+                        let _ = crate::network::wire::transfer::broadcast_player_snapshot(
+                            &session,
+                            &world,
+                            &connections,
+                        );
                     }
                     if removed_wave_units > 0 {
                         info!(

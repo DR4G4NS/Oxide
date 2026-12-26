@@ -492,6 +492,20 @@ pub(crate) fn encode_initial_entity_snapshot_in(
     combat: Option<&PlayerCombatState>,
     world: Option<&DynamicWorld>,
 ) -> std::io::Result<Vec<u8>> {
+    player_for_view(
+        player,
+        combat,
+        world,
+        &mut super::visibility::View::default(),
+    )
+}
+
+pub(super) fn player_for_view(
+    player: &SessionPlayer,
+    combat: Option<&PlayerCombatState>,
+    world: Option<&DynamicWorld>,
+    viewer: &mut super::visibility::View,
+) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
 
@@ -533,7 +547,16 @@ pub(crate) fn encode_initial_entity_snapshot_in(
     let mut entities = Vec::new();
 
     // UnitEntityLegacyAlpha/Beta/Gamma share UnitEntity.writeSync (ASTRA C07).
-    if core_controlled {
+    let send_avatar = core_controlled
+        && !viewer.hide_avatar(
+            world,
+            player,
+            team,
+            core_content_id,
+            (world_x, world_y),
+            player.shooting && health > 0.0,
+        );
+    if send_avatar {
         entities.write_i(player.unit_id)?;
         entities.write_b(core_class_id)?;
         entities.write_b(0)?; // abilities
@@ -619,7 +642,7 @@ pub(crate) fn encode_initial_entity_snapshot_in(
     let data_len = i16::try_from(entities.len())
         .map_err(|_| Error::new(ErrorKind::InvalidData, "entity snapshot is too large"))?;
     let mut payload = Vec::with_capacity(entities.len() + 4);
-    payload.write_s(if core_controlled { 2 } else { 1 })?;
+    payload.write_s(if send_avatar { 2 } else { 1 })?;
     payload.write_s(data_len)?; // TypeIO.writeBytes
     payload.extend_from_slice(&entities);
     Ok(payload)
@@ -646,6 +669,13 @@ pub(crate) fn encode_enemy_entity_snapshots(world: &DynamicWorld) -> std::io::Re
 pub(crate) fn encode_enemy_entity_snapshots_visible_to(
     world: &DynamicWorld,
     viewer_team: Option<u8>,
+) -> std::io::Result<Vec<Vec<u8>>> {
+    units_for_view(world, &mut super::visibility::View::new(world, viewer_team))
+}
+
+pub(super) fn units_for_view(
+    world: &DynamicWorld,
+    viewer: &mut super::visibility::View,
 ) -> std::io::Result<Vec<Vec<u8>>> {
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
@@ -676,13 +706,11 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
     let mut payloads = Vec::new();
     let mut entities = Vec::with_capacity(96);
     let mut batch_count = 0usize;
-    let viewer = viewer_team
-        .filter(|&team| crate::network::fog::applies(world, &world.wave_rules.read(), team));
     for enemy in enemies {
-        if viewer.is_some_and(|team| !crate::network::fog::visible(world, team, &enemy)) {
+        let controlling_player = controlling_session_for_unit(world, enemy.id);
+        if viewer.hide_unit(world, &enemy, controlling_player.as_ref()) {
             continue;
         }
-        let controlling_player = controlling_session_for_unit(world, enemy.id);
         let mining_position = crate::network::units::mining::active_mine_tile(
             world,
             &enemy,
@@ -1179,28 +1207,15 @@ pub(crate) fn write_unit_sync(
     output.write_d(unit.flag)?; // flag
     output.write_f(unit.health)?;
     let attacking = world
-        .and_then(|world| controlling_session_for_unit(world, unit.id))
-        .map_or_else(
-            || {
-                if let Some(shooting) = world.and_then(|world| {
-                    world
-                        .game_state
-                        .extras
-                        .logic_controls
-                        .get(&unit.id)
-                        .map(|c| c.shooting)
-                }) {
-                    shooting
-                } else if let Some((_, firing)) = command_state {
-                    firing
-                } else {
-                    unit.attack_damage > 0.0
-                        && (unit.x - aim_x).hypot(unit.y - aim_y) > 0.001
-                        && (unit.x - aim_x).hypot(unit.y - aim_y) <= unit.attack_range
-                }
-            },
-            |player| player.shooting,
-        );
+        .map(|world| {
+            let controller = controlling_session_for_unit(world, unit.id);
+            super::visibility::firing(world, unit, controller.as_ref())
+        })
+        .unwrap_or_else(|| {
+            unit.attack_damage > 0.0
+                && (unit.x - aim_x).hypot(unit.y - aim_y) > 0.001
+                && (unit.x - aim_x).hypot(unit.y - aim_y) <= unit.attack_range
+        });
     output.write_bool(attacking)?;
     if unit.entity_class == 39 {
         output.write_f(timed_kill_lifetime)?; // TimedKillUnit.lifetime

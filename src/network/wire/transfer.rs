@@ -310,13 +310,8 @@ pub(crate) fn broadcast_player_snapshot(
         .players
         .get(&player.unit_id)
         .map(|entry| entry.clone());
-    let payload = encode_initial_entity_snapshot_in(player, combat.as_ref(), Some(world))?;
-    out.broadcast(frame_generated_packet(
-        ENTITY_SNAPSHOT_PACKET_ID,
-        &payload,
-        true,
-    )?);
-    Ok(())
+    use super::visibility::{emit, Scope};
+    emit(world, out, Scope::Single(player, combat.as_ref()))
 }
 
 /// Official `InputHandler.unitClear`: if the possessed unit carries a

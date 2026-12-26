@@ -2792,3 +2792,6 @@ mod fog_tests;
 mod player_build_tests;
 #[cfg(test)]
 mod queue_tests;
+
+#[cfg(test)]
+mod visibility_tests;
