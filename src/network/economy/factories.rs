@@ -838,8 +838,11 @@ pub(crate) fn create_unit_for_block(
         y: 0.0,
         health: spec.health,
         rotation: 0.0,
-        shield: crate::game::unit_types::unit_stats(spec.unit_type)
-            .map_or(0., |s| s.initial_shield),
+        shield: crate::network::combat::abilities::initial_shield(
+            world,
+            spec.unit_type,
+            factory.team,
+        ),
         status_effect: -1,
         status_duration: f32::MAX,
         statuses: Vec::new(),
@@ -873,8 +876,15 @@ pub(crate) fn create_unit_for_block(
         status_agg: Default::default(),
         mech_base_rotation: None,
         ability_runtime: None,
-        ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
-            .map_or_else(Vec::new, |stats| stats.initial_abilities()),
+        ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
+            Vec::new,
+            |stats| {
+                stats.initial_abilities(crate::network::combat::unit_health_rule(
+                    world,
+                    factory.team,
+                ))
+            },
+        ),
         drown_progress: 0.0,
         stored_order: None,
     };

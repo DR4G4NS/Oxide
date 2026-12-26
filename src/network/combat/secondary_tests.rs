@@ -43,6 +43,8 @@ fn initialized_fragments_periodic_shots_and_arcs_match_real_child_bodies() {
                 parent.target_x = at.0;
                 parent.target_y = at.1;
                 parent.motion = Some(BulletMotion {
+                    delta: (0., 0.),
+                    building_multiplier: None,
                     x: at.0,
                     y: at.1,
                     vx: 0.0,

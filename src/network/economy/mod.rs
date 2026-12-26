@@ -104,14 +104,11 @@ mod support;
 pub(crate) use repair::simulate_repair_and_cargo;
 pub(crate) use support::PowerRole;
 pub(crate) use support::{
-    absorb_enemy_projectile, angles_within, block_can_emp_boost, block_is_suppressable,
-    building_heal_suppressed, building_time_scale, force_broken, lerp_delta,
-    oct_force_field_absorb, projectile_building_hit, projectile_in_tecta_arc, projectile_position,
-    quasar_force_field_absorb, segment_intersects_circle, set_force_broken, simulate_auto_doors,
-    simulate_force_projectors, simulate_navanax_suppression, simulate_oct_force_fields,
-    simulate_radars, simulate_regen_projectors, simulate_shield_walls, simulate_shock_mines,
-    simulate_shockwave_towers, simulate_tecta_shield_arcs, tecta_arc_origin,
-    tecta_shield_arc_absorb,
+    absorb_enemy_projectile, block_can_emp_boost, block_is_suppressable, building_heal_suppressed,
+    building_time_scale, force_broken, lerp_delta, projectile_building_hit, projectile_position,
+    segment_intersects_circle, set_force_broken, simulate_auto_doors, simulate_force_projectors,
+    simulate_navanax_suppression, simulate_radars, simulate_regen_projectors,
+    simulate_shield_walls, simulate_shock_mines, simulate_shockwave_towers,
 };
 pub(crate) use support::{
     CYANOGEN_LIQUID, FORCE_PROJECTOR_BLOCK, HYDROGEN_LIQUID, REGEN_PROJECTOR_BLOCK,

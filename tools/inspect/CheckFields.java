@@ -52,7 +52,7 @@ public final class CheckFields {
                 if(damage>0)u.health=Math.max(1f,u.health-damage);
                 if(tick%131==1)u.shield=in.readFloat();
             }
-            ability.update(owner);
+            for(var field:owner.abilities)field.update(owner);
             CheckTerrain.equal("unaffected wall",100f,site.build.health);
             String label=owner.type.name+" n="+units.length+" tick="+tick;
             for(var t:units){

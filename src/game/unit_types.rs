@@ -190,11 +190,11 @@ pub struct UnitStats {
 impl UnitStats {
     /// Only the first ability can start with nonzero data in the stock tables.
     /// The extractor checks that condition when regenerating the registry.
-    pub(crate) fn initial_abilities(&self) -> Vec<f32> {
+    pub(crate) fn initial_abilities(&self, unit_health: f32) -> Vec<f32> {
         if self.initial_ability == 0.0 {
             Vec::new()
         } else {
-            vec![self.initial_ability]
+            vec![self.initial_ability * unit_health]
         }
     }
 }

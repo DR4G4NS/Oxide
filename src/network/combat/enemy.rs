@@ -1160,7 +1160,7 @@ pub(crate) fn insert_wave_unit(
     let payloads = group
         .payloads
         .iter()
-        .filter_map(|unit_type| payload_unit_for_wave(*unit_type, team))
+        .filter_map(|unit_type| payload_unit_for_wave(world, *unit_type, team))
         .map(CarriedPayload::Unit)
         .collect();
     let mut unit = EnemyUnit {
@@ -1211,7 +1211,9 @@ pub(crate) fn insert_wave_unit(
         mech_base_rotation: None,
         ability_runtime: None,
         ability_data: crate::game::unit_types::unit_stats(group.spec.unit_type)
-            .map_or_else(Vec::new, |stats| stats.initial_abilities()),
+            .map_or_else(Vec::new, |stats| {
+                stats.initial_abilities(crate::network::combat::unit_health_rule(world, team))
+            }),
         drown_progress: 0.0,
         stored_order: None,
     };
@@ -1269,7 +1271,7 @@ fn wave_spawn_points(world: &DynamicWorld) -> Vec<(i16, i16)> {
     points
 }
 
-fn payload_unit_for_wave(unit_type: i16, team: u8) -> Option<EnemyUnit> {
+fn payload_unit_for_wave(world: &DynamicWorld, unit_type: i16, team: u8) -> Option<EnemyUnit> {
     let spec = enemy_spec(unit_type)?;
     Some(EnemyUnit {
         id: 0,
@@ -1280,8 +1282,7 @@ fn payload_unit_for_wave(unit_type: i16, team: u8) -> Option<EnemyUnit> {
         y: 0.0,
         rotation: -90.0,
         health: spec.health,
-        shield: crate::game::unit_types::unit_stats(spec.unit_type)
-            .map_or(0., |s| s.initial_shield),
+        shield: crate::network::combat::abilities::initial_shield(world, spec.unit_type, team),
         status_effect: -1,
         status_duration: f32::MAX,
         statuses: Vec::new(),
@@ -1320,7 +1321,9 @@ fn payload_unit_for_wave(unit_type: i16, team: u8) -> Option<EnemyUnit> {
         mech_base_rotation: None,
         ability_runtime: None,
         ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
-            .map_or_else(Vec::new, |stats| stats.initial_abilities()),
+            .map_or_else(Vec::new, |stats| {
+                stats.initial_abilities(crate::network::combat::unit_health_rule(world, team))
+            }),
         drown_progress: 0.0,
         stored_order: None,
     })

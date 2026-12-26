@@ -57,7 +57,9 @@ impl BulletMotion {
         target: Option<Point>,
         aim: Option<Point>,
     ) {
-        (self.x, self.y) = self.next_position(delta);
+        let next = self.next_position(delta);
+        self.delta = (next.0 - self.x, next.1 - self.y);
+        (self.x, self.y) = next;
         if !self.just_spawned {
             let drag = (1.0 - stats.drag * delta).max(0.0);
             self.vx *= drag;
@@ -107,6 +109,12 @@ impl BulletMotion {
 }
 
 impl Projectile {
+    pub(super) fn building_multiplier(&self) -> f32 {
+        self.motion
+            .and_then(|m| m.building_multiplier)
+            .unwrap_or_else(|| super::projectile_building_damage_multiplier(self.bullet_id))
+    }
+
     /// The client constructs a bullet with no owner. Encode the effective
     /// velocity here so replays and clients also inherit shooter motion.
     pub(super) fn emission(&self) -> Option<Point> {
@@ -210,6 +218,8 @@ impl Projectile {
             }
         }
         self.motion = Some(BulletMotion {
+            delta: (0., 0.),
+            building_multiplier: None,
             x: self.source_x,
             y: self.source_y,
             vx,

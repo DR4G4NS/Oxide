@@ -82,3 +82,43 @@ pub(crate) fn slide(world: &DynamicWorld, unit: &EnemyUnit, dx: f32, dy: f32) ->
     }
     (x, y)
 }
+
+/// The displacement used by arc shields and mech legs is the difference
+/// between physics samples. A velocity cannot capture slides or pushes.
+pub(crate) fn sample_motion(world: &DynamicWorld) {
+    let now = world
+        .enemies
+        .iter()
+        .map(|u| (u.id, (u.x, u.y)))
+        .chain(
+            world
+                .players
+                .iter()
+                .filter(|p| !p.dead)
+                .map(|p| (p.unit_id, (p.x, p.y))),
+        )
+        .collect::<Vec<_>>();
+    let mut samples = world.game_state.extras.unit_motion.lock();
+    let prior = std::mem::take(&mut *samples);
+    samples.reserve(now.len());
+    for (id, (x, y)) in now {
+        let last = prior.get(&id).map_or((x, y), |s| s.position);
+        samples.insert(
+            id,
+            crate::state::game_state::MotionSample {
+                position: (x, y),
+                delta: (x - last.0, y - last.1),
+            },
+        );
+    }
+}
+
+pub(crate) fn displacement(world: &DynamicWorld, id: i32) -> (f32, f32) {
+    world
+        .game_state
+        .extras
+        .unit_motion
+        .lock()
+        .get(&id)
+        .map_or((0., 0.), |s| s.delta)
+}

@@ -6,11 +6,18 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[derive(Debug)]
+pub(crate) struct MotionSample {
+    pub position: (f32, f32),
+    pub delta: (f32, f32),
+}
+
 /// Mid-game simulation extras that do not belong on `WaveRules` (weather,
 /// fog vision, map objectives, queued S→C Call packets, map-area clamp).
 #[derive(Debug)]
 pub struct WorldExtras {
     pub(crate) destruction: Mutex<super::destruction::Destruction>,
+    pub(crate) unit_motion: Mutex<HashMap<i32, MotionSample>>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
     pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledRound>>,
@@ -194,6 +201,7 @@ impl Default for WorldExtras {
             pending_mined_items: Mutex::new(Vec::new()),
             destruction: Mutex::default(),
             projectile_order: Mutex::default(),
+            unit_motion: Mutex::default(),
             weapons: DashMap::new(),
             rounds: Mutex::default(),
             laser_arcs: Mutex::default(),

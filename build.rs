@@ -11,6 +11,7 @@ fn main() {
     generate_stats("projector", "ProjectorStats");
     generate_stats("pad", "PadStats");
     generate_stats("field", "FieldStats");
+    generate_stats("barrier", "BarrierStats");
     generate_stats("driver", "DriverStats");
     generate_stats("payload", "PayloadStats");
     generate_stats("construction", "ConstructionStats");

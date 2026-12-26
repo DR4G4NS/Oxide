@@ -13,7 +13,7 @@ fn unit(id: i32, kind: i16, team: u8, x: f32, y: f32) -> EnemyUnit {
         health: info.health,
         status_effect: -1,
         shield: info.initial_shield,
-        ability_data: info.initial_abilities(),
+        ability_data: info.initial_abilities(1.),
         ..Default::default()
     }
 }
@@ -90,7 +90,13 @@ fn group(data: &mut Vec<u8>, kind: i16, crowded: bool) {
             if (t.health, t.shield, t.status_duration) != old {
                 assert_ne!(i, 4, "opposing team");
                 assert_ne!(i, 2, "exact radius");
-                assert!(t.health >= old.0 && t.shield >= old.1);
+                assert!(t.health >= old.0);
+                if t.shield < old.1 {
+                    assert_eq!((kind, i, tick % 131), (24, 0, 1));
+                    assert_eq!(t.shield, -1920. + 4. * dt);
+                } else {
+                    assert!(t.shield >= old.1);
+                }
                 touched += 1;
             }
             if i == 5 && field.kind == SHIELD {
@@ -238,3 +244,5 @@ fn team_tree_retains_traversal_order_after_subdivision_and_boundary_crossings() 
 }
 
 mod area;
+
+mod barriers;

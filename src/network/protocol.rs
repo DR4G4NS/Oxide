@@ -55,6 +55,7 @@ pub(crate) const UNIT_DESTROY_PACKET_ID: u8 = 161;
 pub(crate) const UNIT_CLEAR_PACKET_ID: u8 = 157;
 pub(crate) const UNIT_BLOCK_SPAWN_PACKET_ID: u8 = 154;
 pub(crate) const UNIT_BUILDING_CONTROL_SELECT_PACKET_ID: u8 = 155;
+pub(crate) const UNIT_SAFE_DEATH_PACKET_ID: u8 = 164;
 pub(crate) const UNIT_SPAWN_PACKET_ID: u8 = 165;
 pub(crate) const UNIT_ENTERED_PAYLOAD_PACKET_ID: u8 = 162;
 pub(crate) const LANDING_PAD_LANDED_PACKET_ID: u8 = 73;

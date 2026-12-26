@@ -1117,12 +1117,8 @@ pub(crate) const QUAD_BOMB: EnemyProjectileVolley = EnemyProjectileVolley {
 // a 30-tile maximum travel; the 15% max-health heal for allies is applied on
 // splash for team-1 projectiles.
 
-// Oct (24) has no weapons: its ForceFieldAbility(140, 4, 7000, 480, 8) is
-// modeled as a per-unit area shield (world.force_fields + oct_force_field_absorb)
-// and its RepairFieldAbility(130, 120, 140) as a support pulse in
-// apply_enemy_support_abilities. Vela (8) fires its main beam (18) through the
-// volley table and repairs allies through the support beam in
-// apply_enemy_support_abilities.
+// Unit shields and repair pulses update with the holder's abilities.
+// Vela (8) also fires its primary beam via the volley table.
 
 // Aegires (33) has no standard projectile weapon: its two point-defense mounts
 // (bullets 58/59, 30 damage) only intercept hostile bullets
@@ -2087,20 +2083,6 @@ fn simulate_ballistic_projectile(
         }
     };
     let stats = crate::game::bullet_catalog::bullet_stats(projectile.bullet_id);
-    let shield_damage = projectile.damage * stats.map_or(1.0, |b| b.shield_damage_multiplier);
-    let team = projectile.team;
-    let intercepted = |x, y| {
-        !units
-            && stats.is_none_or(|b| b.absorbable)
-            && (oct_force_field_absorb(world, team, x, y, shield_damage)
-                || quasar_force_field_absorb(world, team, x, y, shield_damage)
-                || tecta_shield_arc_absorb(world, team, x, y, shield_damage))
-    };
-    if intercepted(to.0, to.1) {
-        super::secondary::on_remove(world, out, &projectile, to, true);
-        world.projectiles.remove(&id);
-        return true;
-    }
     let mut hits = Vec::new();
     if collision.collides {
         if !units {
@@ -2153,11 +2135,6 @@ fn simulate_ballistic_projectile(
             ),
             |c| c.point,
         );
-        if intercepted(x, y) {
-            removed = true;
-            changed = true;
-            break;
-        }
         if units {
             changed |= projectile_impact_effects(world, out, &projectile, x, y, true);
         }
@@ -2273,7 +2250,7 @@ pub(super) fn projectile_impact_effects(
             p.armor_multiplier,
             p.status_effect,
             p.status_duration,
-            projectile_building_damage_multiplier(p.bullet_id),
+            p.building_multiplier(),
             collision.air && p.collides_air,
             collision.ground && p.collides_ground,
             crate::game::bullet_catalog::bullet_stats(p.bullet_id)
@@ -2574,19 +2551,6 @@ pub(crate) fn simulate_projectiles(
                 impact_y = y;
             }
         }
-        // Oct ForceFieldAbility(140, 4, 7000, 480, 8): enemy projectiles
-        // expiring inside the field's radius are absorbed by the oct's area
-        // shield (BulletComp.absorb + ForceFieldAbility.shieldConsumer). The
-        // whole projectile is consumed, so its direct/splash/frag effects are
-        // skipped. Continuous interval beams are absorbed on their first hit.
-        if oct_force_field_absorb(world, team, impact_x, impact_y, damage)
-            || quasar_force_field_absorb(world, team, impact_x, impact_y, damage)
-            || tecta_shield_arc_absorb(world, team, impact_x, impact_y, damage)
-        {
-            world.projectiles.remove(&id);
-            world_changed = true;
-            continue;
-        }
         if team == 2 {
             // SAP lifesteal gate: official SapBulletType heals the shooter
             // inside applyDamage, i.e. only when the beam actually hit a
@@ -2784,7 +2748,7 @@ pub(crate) fn simulate_projectiles(
         {
             let damage =
                 apply_incoming_unit_damage_in_world(world, &enemy, damage, armor_multiplier);
-            let absorbed = enemy.shield.min(damage);
+            let absorbed = enemy.shield.max(0.).min(damage);
             enemy.shield -= absorbed;
             enemy.health -= damage - absorbed;
             if status_effect >= 0

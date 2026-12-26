@@ -79,8 +79,7 @@ pub(crate) fn spawn_enemy_units(
                 y: base_y,
                 rotation: -90.0,
                 health: spec.health,
-                shield: crate::game::unit_types::unit_stats(spec.unit_type)
-                    .map_or(0., |s| s.initial_shield),
+                shield: crate::network::combat::abilities::initial_shield(world, spec.unit_type, 2),
                 status_effect: -1,
                 status_duration: f32::MAX,
                 statuses: Vec::new(),
@@ -124,8 +123,12 @@ pub(crate) fn spawn_enemy_units(
                 status_agg: Default::default(),
                 mech_base_rotation: None,
                 ability_runtime: None,
-                ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
-                    .map_or_else(Vec::new, |stats| stats.initial_abilities()),
+                ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
+                    Vec::new,
+                    |stats| {
+                        stats.initial_abilities(crate::network::combat::unit_health_rule(world, 2))
+                    },
+                ),
                 drown_progress: 0.0,
                 stored_order: None,
             },
@@ -163,8 +166,7 @@ pub(crate) fn spawn_unit_world(
             y,
             rotation,
             health: spec.health,
-            shield: crate::game::unit_types::unit_stats(spec.unit_type)
-                .map_or(0., |s| s.initial_shield),
+            shield: crate::network::combat::abilities::initial_shield(world, spec.unit_type, team),
             status_effect: -1,
             status_duration: f32::MAX,
             statuses: Vec::new(),
@@ -206,8 +208,12 @@ pub(crate) fn spawn_unit_world(
             status_agg: Default::default(),
             mech_base_rotation: None,
             ability_runtime: None,
-            ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
-                .map_or_else(Vec::new, |stats| stats.initial_abilities()),
+            ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
+                Vec::new,
+                |stats| {
+                    stats.initial_abilities(crate::network::combat::unit_health_rule(world, team))
+                },
+            ),
             drown_progress: 0.0,
             stored_order: None,
         },

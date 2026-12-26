@@ -1495,7 +1495,6 @@ fn erekir_test_world() -> DynamicWorld {
         weapon_aims: Default::default(),
         next_projectile_id: std::sync::atomic::AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -6068,20 +6067,26 @@ fn quasar_force_field_absorbs_regens_and_clears_on_death() {
     let x = quasar.x;
     let y = quasar.y;
     world.enemies.insert(1, quasar);
-    let (pid, projectile) = ability_projectile(4_001, 1, 9.0, x + 10.0, y);
-    world.projectiles.insert(pid, projectile);
-    assert!(simulate_projectiles(&world, &connections, 1.0));
-    assert!(!world.projectiles.contains_key(&pid));
-    assert_eq!(world.enemies.get(&1).unwrap().shield, 491.0);
-    apply_enemy_support_abilities(&world, &connections, 60.0);
-    assert!((world.enemies.get(&1).unwrap().shield - 500.0).abs() < 0.001);
-    apply_enemy_support_abilities(&world, &connections, 180.0);
-    assert_eq!(world.enemies.get(&1).unwrap().shield, 500.0);
-    world.enemies.get_mut(&1).unwrap().shield = 5.0;
-    assert!(quasar_force_field_absorb(&world, 1, x, y, 9.0));
-    assert!(world.enemies.get(&1).unwrap().shield < 0.0);
+    let fire = |dt| {
+        let (pid, projectile) = ability_projectile(4_001, 1, 9., x + 10., y);
+        world.projectiles.insert(pid, projectile);
+        apply_enemy_support_abilities(&world, &connections, dt);
+        world.projectiles.remove(&pid).is_none()
+    };
+    assert!(fire(10.));
+    assert_eq!(world.enemies.get(&1).unwrap().shield, 491.);
+    apply_enemy_support_abilities(&world, &connections, 60.);
+    // The regen step can overshoot max, then it stops.
+    assert_eq!(world.enemies.get(&1).unwrap().shield, 515.);
+    apply_enemy_support_abilities(&world, &connections, 180.);
+    assert_eq!(world.enemies.get(&1).unwrap().shield, 515.);
+    world.enemies.get_mut(&1).unwrap().shield = 5.;
+    assert!(fire(1.));
+    assert!((world.enemies.get(&1).unwrap().shield + 3.6).abs() < 0.001);
+    apply_enemy_support_abilities(&world, &connections, 1.);
+    assert!((world.enemies.get(&1).unwrap().shield + 147.2).abs() < 0.001);
     world.enemies.remove(&1);
-    assert!(!quasar_force_field_absorb(&world, 1, x, y, 9.0));
+    assert!(!fire(1.));
 }
 
 #[test]
@@ -6093,21 +6098,24 @@ fn tecta_shield_arc_absorbs_in_cone_and_stops_on_death() {
     let x = tecta.x;
     let y = tecta.y;
     world.enemies.insert(1, tecta);
-    assert!(simulate_tecta_shield_arcs(&world, 1.0));
-    assert_eq!(world.force_fields.get(&1).unwrap().hp, 2_500.0);
-    let (hit, projectile) = ability_projectile(4_010, 1, 9.0, x, y);
-    world.projectiles.insert(hit, projectile);
-    assert!(simulate_projectiles(&world, &connections, 1.0));
-    assert!(!world.projectiles.contains_key(&hit));
-    assert_eq!(world.force_fields.get(&1).unwrap().hp, 2_491.0);
-    assert!(simulate_tecta_shield_arcs(&world, 60.0));
-    assert!((world.force_fields.get(&1).unwrap().hp - 2_500.0).abs() < 0.001);
-    let (miss, behind) = ability_projectile(4_011, 1, 9.0, x - 80.0, y);
-    world.projectiles.insert(miss, behind);
-    assert!(!tecta_shield_arc_absorb(&world, 1, x - 80.0, y, 9.0));
+    let hp = || world.enemies.get(&1).unwrap().ability_data[0];
+    let fire = |offset| {
+        let (id, p) = ability_projectile(4_010, 1, 9., x + offset, y);
+        world.projectiles.insert(id, p);
+        apply_enemy_support_abilities(&world, &connections, 1.);
+        world.projectiles.remove(&id).is_none()
+    };
+    assert!(!fire(0.));
+    assert_eq!(hp(), 2500.);
+    assert!(fire(25.));
+    assert_eq!(hp(), 2491.);
+    apply_enemy_support_abilities(&world, &connections, 12.);
+    assert_eq!(hp(), 2500.);
+    assert!(!fire(-80.));
+    assert!(!fire(-65.));
+    assert!(!fire(34.));
     world.enemies.remove(&1);
-    assert!(simulate_oct_force_fields(&world, 1.0));
-    assert!(!world.force_fields.contains_key(&1));
+    assert!(!fire(25.));
 }
 
 #[test]

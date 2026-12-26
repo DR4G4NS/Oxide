@@ -375,7 +375,6 @@ mod tests {
             weapon_aims: Default::default(),
             next_projectile_id: AtomicI32::new(4_000_000),
             heal_suppression: DashMap::new(),
-            force_fields: DashMap::new(),
             tiles: DashMap::new(),
             pending_builds: DashMap::new(),
             pending_breaks: DashMap::new(),

@@ -140,8 +140,6 @@ pub fn simulate_waves_and_enemies(
     apply_enemy_support_abilities(world, out, delta_ticks);
     simulate_aegires_energy_fields(world, out, delta_ticks);
     simulate_navanax_suppression(world, delta_ticks);
-    simulate_oct_force_fields(world, delta_ticks);
-    simulate_tecta_shield_arcs(world, delta_ticks);
     simulate_enemy_point_defense(world, out, delta_ticks);
     let mut exploded = Vec::new();
     crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);

@@ -510,7 +510,6 @@ pub(crate) fn fresh_world_from_template_for_mode(
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: initial_tiles,
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),

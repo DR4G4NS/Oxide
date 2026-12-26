@@ -43,3 +43,30 @@ pub fn fields(unit: i16) -> &'static [FieldStats] {
 pub fn field(unit: i16, kind: u8) -> Option<&'static FieldStats> {
     fields(unit).iter().find(|f| f.kind == kind)
 }
+
+#[derive(Debug)]
+pub struct BarrierStats {
+    pub unit: i16,
+    pub slot: u8,
+    pub radius: f32,
+    pub regen: f32,
+    pub maximum: f32,
+    pub cooldown: f32,
+    pub sides: u8,
+    pub rotation: f32,
+    pub angle: f32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub deflect: f32,
+    pub reflect_building: f32,
+    pub reflect_speed: f32,
+    pub reflect_time: f32,
+    pub missile_damage: f32,
+}
+
+static BARRIERS: &[BarrierStats] = &include!(concat!(env!("OUT_DIR"), "/barrier_stats.rs"));
+
+pub fn barrier(unit: i16) -> Option<&'static BarrierStats> {
+    BARRIERS.iter().find(|s| s.unit == unit)
+}

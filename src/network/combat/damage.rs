@@ -307,7 +307,7 @@ pub(crate) fn damage_projectile_target(
             if let Some((destroyed, health)) = super::enemy::damage_structure(
                 world,
                 position,
-                damage * projectile_building_damage_multiplier(projectile.bullet_id),
+                damage * projectile.building_multiplier(),
                 armor_multiplier,
             ) {
                 let frame = if destroyed {
@@ -346,7 +346,7 @@ pub(crate) fn damage_projectile_target(
                 out,
                 team,
                 position,
-                damage * projectile_building_damage_multiplier(projectile.bullet_id),
+                damage * projectile.building_multiplier(),
             );
             true
         }
@@ -398,7 +398,7 @@ pub(crate) fn damage_player(
     if player.dead {
         return false;
     }
-    let absorbed = player.shield.min(damage);
+    let absorbed = player.shield.max(0.).min(damage);
     player.shield -= absorbed;
     player.health = (player.health - (damage - absorbed)).max(0.0);
     if status_effect >= 0 && status_duration > 0.0 {
@@ -712,7 +712,7 @@ pub(crate) fn apply_allied_pierce_damage_for_team(
                 let mut dead = false;
                 if let Some(mut unit) = world.enemies.get_mut(&id) {
                     let dealt = apply_incoming_unit_damage_in_world(world, &unit, damage, 1.0);
-                    let absorbed = unit.shield.min(dealt);
+                    let absorbed = unit.shield.max(0.).min(dealt);
                     unit.shield -= absorbed;
                     unit.health = (unit.health - (dealt - absorbed)).max(0.0);
                     if status_effect >= 0
@@ -1516,7 +1516,7 @@ pub(crate) fn apply_splash_damage_filtered(
                 unit.velocity_x += dx * force;
                 unit.velocity_y += dy * force;
             }
-            let absorbed = unit.shield.min(dealt);
+            let absorbed = unit.shield.max(0.).min(dealt);
             unit.shield -= absorbed;
             unit.health = (unit.health - (dealt - absorbed)).max(0.0);
             if status_effect >= 0
@@ -2104,7 +2104,6 @@ pub(crate) fn kill_enemy(
     if !world.enemies.contains_key(&target_id) {
         return;
     }
-    world.weapon_aims.remove(&(false, target_id));
     let spawn_death = world
         .enemies
         .get(&target_id)
@@ -2126,23 +2125,9 @@ pub(crate) fn kill_enemy(
             }
         }
     }
-    let Some((_, removed)) = world.enemies.remove(&target_id) else {
+    let Some(removed) = detach(world, target_id) else {
         return;
     };
-    world.mono_mining_targets.remove(&target_id);
-    world
-        .game_state
-        .extras
-        .logic_transfer_times
-        .remove(&target_id);
-    world.unregister_unit_group(target_id);
-    // P0-01: the order and any possession die with the unit; a session left
-    // pointing at the dead unit returns to its core avatar.
-    crate::network::units::detach_unit_control(world, target_id);
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
     let mut payload = Vec::with_capacity(4);
     use crate::network::codec::Writes;
     if payload.write_i(target_id).is_ok() {
@@ -2168,4 +2153,41 @@ pub(crate) fn kill_enemy(
     }
     super::destruction::unit_death(world, out, &removed);
     super::mounts::on_death(world, out, &removed);
+}
+
+/// Remove a body without triggering its weapons, explosion or death abilities.
+pub(super) fn safe_death(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    id: i32,
+) -> bool {
+    if detach(world, id).is_none() {
+        return false;
+    }
+    let mut reference = vec![2];
+    reference.extend_from_slice(&id.to_be_bytes());
+    if let Ok(frame) = frame_generated_packet(UNIT_SAFE_DEATH_PACKET_ID, &reference, false) {
+        out.broadcast(frame);
+    }
+    true
+}
+
+fn detach(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
+    let (_, removed) = world.enemies.remove(&target_id)?;
+    world.weapon_aims.remove(&(false, target_id));
+    world.mono_mining_targets.remove(&target_id);
+    world
+        .game_state
+        .extras
+        .logic_transfer_times
+        .remove(&target_id);
+    world.unregister_unit_group(target_id);
+    // P0-01: the order and any possession die with the unit; a session left
+    // pointing at the dead unit returns to its core avatar.
+    crate::network::units::detach_unit_control(world, target_id);
+    world
+        .game_state
+        .enemies_count
+        .store(hostile_unit_count(world), Ordering::Relaxed);
+    Some(removed)
 }

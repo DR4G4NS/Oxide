@@ -5274,7 +5274,6 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -6509,7 +6508,6 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -6705,7 +6703,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -8470,7 +8467,6 @@ fn navanax_suppression_blocks_allied_healing() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -8658,7 +8654,6 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -8825,7 +8820,6 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -9255,7 +9249,6 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -9682,7 +9675,6 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -11663,7 +11655,6 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -15542,10 +15533,11 @@ fn oct_force_field_absorbs_damage_and_regenerates() {
         3_024_000,
         legacy_weapons_make_enemy(3_024_000, oct, core_x, core_y, oct.health),
     );
-    // The field is created at full hp (7000) for every living oct.
-    assert!(simulate_oct_force_fields(&world, 1.0));
-    assert_eq!(world.force_fields.get(&3_024_000).unwrap().hp, 7_000.0);
-
+    world.enemies.get_mut(&3_024_000).unwrap().shield = 7_000.;
+    let advance = |dt| apply_enemy_support_abilities(&world, &connections, dt);
+    let hp = || world.enemies.get(&3_024_000).unwrap().shield;
+    advance(1.);
+    assert_eq!(hp(), 7_000.);
     let projectile = |damage: f32, x: f32, y: f32| Projectile {
         target_id: -1,
         shooter_id: -1,
@@ -15583,67 +15575,30 @@ fn oct_force_field_absorbs_damage_and_regenerates() {
         aim_x: -1.0,
         aim_y: -1.0,
     };
-    // An allied bullet expiring inside the 140 radius is absorbed by the
-    // area shield: the projectile is consumed and the field loses 9 hp.
-    world
-        .projectiles
-        .insert(4_024_001, projectile(9.0, core_x + 10.0, core_y));
-    assert!(simulate_projectiles(&world, &connections, 1.0));
-    assert!(!world.projectiles.contains_key(&4_024_001));
-    assert_eq!(
-        world.force_fields.get(&3_024_000).unwrap().hp,
-        7_000.0 - 9.0
-    );
-    // Outside the radius nothing is absorbed.
-    assert!(!oct_force_field_absorb(
-        &world,
-        1,
-        core_x + 200.0,
-        core_y,
-        9.0
-    ));
-    // Regen: 4 hp per tick back toward 7000.
-    assert!(simulate_oct_force_fields(&world, 1.0));
-    assert_eq!(
-        world.force_fields.get(&3_024_000).unwrap().hp,
-        7_000.0 - 5.0
-    );
-    // A hit exhausting the remaining pool breaks the field: 480 ticks of
-    // cooldown during which absorption and regen are both suspended.
-    // (The official ability sets the shield to -cooldown*regen on break;
-    // this port keeps the negative remainder as debt instead.)
-    world
-        .projectiles
-        .insert(4_024_002, projectile(7_000.0 - 5.0, core_x + 10.0, core_y));
-    assert!(simulate_projectiles(&world, &connections, 1.0));
-    let field = world.force_fields.get(&3_024_000).unwrap();
-    assert_eq!(field.hp, 0.0);
-    assert_eq!(field.remaining_ticks, 480.0);
-    drop(field);
-    assert!(!oct_force_field_absorb(
-        &world,
-        1,
-        core_x + 10.0,
-        core_y,
-        9.0
-    ));
-    assert!(simulate_oct_force_fields(&world, 10.0));
-    let field = world.force_fields.get(&3_024_000).unwrap();
-    assert_eq!(field.hp, 0.0);
-    assert_eq!(field.remaining_ticks, 470.0);
-    drop(field);
-    // After the cooldown expires the shield regenerates from zero.
-    assert!(simulate_oct_force_fields(&world, 470.0));
-    assert_eq!(
-        world.force_fields.get(&3_024_000).unwrap().remaining_ticks,
-        0.0
-    );
-    assert!(simulate_oct_force_fields(&world, 1.0));
-    assert_eq!(world.force_fields.get(&3_024_000).unwrap().hp, 4.0);
-    // When the oct dies its field disappears.
+    let shot = |damage, x, dt| {
+        let mut p = projectile(damage, x, core_y);
+        p.source_x = x;
+        world.projectiles.insert(4_024_001, p);
+        advance(dt);
+        world.projectiles.remove(&4_024_001).is_none()
+    };
+    // The field takes several updates to reach the first shot.
+    assert!(!shot(9., core_x + 25., 1.));
+    assert!(shot(9., core_x + 10., 1.));
+    assert_eq!(hp(), 6991.);
+    assert!(!shot(9., core_x + 200., 1.));
+    assert_eq!(hp(), 6995.);
+    // A hit that exactly exhausts the pool breaks it on the next tick.
+    assert!(shot(6999., core_x + 10., 1.));
+    assert_eq!(hp(), 0.);
+    assert!(!shot(9., core_x + 10., 10.));
+    assert_eq!(hp(), -1880.);
+    advance(470.);
+    assert_eq!(hp(), 0.);
+    advance(1.);
+    assert_eq!(hp(), 4.);
     world.enemies.remove(&3_024_000);
-    assert!(simulate_oct_force_fields(&world, 1.0));
-    assert!(!world.force_fields.contains_key(&3_024_000));
+    assert!(!shot(9., core_x, 1.));
 }
 
 #[test]
@@ -16406,7 +16361,6 @@ fn item_bridge_transfers_across_linked_endpoints() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -16616,7 +16570,6 @@ fn client_command_dispatch_votekick_requires_players() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -20903,7 +20856,6 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
@@ -21110,7 +21062,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),

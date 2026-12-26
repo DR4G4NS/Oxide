@@ -722,8 +722,6 @@ pub struct DynamicWorld {
     /// and base buildings (position -> simulation tick of last damage). Feeds
     /// the RepairBeamWeapon `wasRecentlyDamaged` window.
     pub(crate) building_last_damage: DashMap<i32, f32>,
-    /// Oct ForceFieldAbility area shields, keyed by oct unit id.
-    pub(crate) force_fields: DashMap<i32, ForceFieldState>,
     pub(crate) tiles: DashMap<i32, DynamicTile>,
     pub(crate) pending_builds: DashMap<i32, PendingBuild>,
     pub(crate) pending_breaks: DashMap<i32, PendingBreak>,
@@ -1121,14 +1119,6 @@ impl WorldStore {
     }
 }
 
-/// Oct ForceFieldAbility(140, 4, 7000, 480, 8) state: `hp` is the area shield
-/// pool and `remaining_ticks` is the cooldown after the shield breaks.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ForceFieldState {
-    pub(crate) hp: f32,
-    pub(crate) remaining_ticks: f32,
-}
-
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct PlayerCombatState {
     pub uuid: String,
@@ -1497,6 +1487,10 @@ pub(crate) struct PendingProjectile {
 /// Position, velocity and timers for a live bullet, including beam emitters.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BulletMotion {
+    /// Actual displacement across the last movement update, including drag and movers.
+    pub delta: (f32, f32),
+    /// A reflected bullet can override the multiplier of its content type.
+    pub building_multiplier: Option<f32>,
     pub x: f32,
     pub y: f32,
     pub vx: f32,

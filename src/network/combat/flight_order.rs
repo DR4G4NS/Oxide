@@ -31,7 +31,12 @@ pub(super) struct Group {
 
 impl Group {
     pub fn begin(world: &DynamicWorld) -> Self {
-        let mut ids = std::mem::take(&mut *world.game_state.extras.projectile_order.lock());
+        let previous = std::mem::take(&mut *world.game_state.extras.projectile_order.lock());
+        let ids = Self::ordered(world, previous);
+        Self::from_ids(world, ids)
+    }
+
+    pub(super) fn ordered(world: &DynamicWorld, mut ids: Vec<i32>) -> Vec<i32> {
         // Shield and defense updates can remove projectiles between passes.
         let mut i = 0;
         while i < ids.len() {
@@ -53,6 +58,10 @@ impl Group {
             );
             ids[first..].sort_unstable();
         }
+        ids
+    }
+
+    fn from_ids(world: &DynamicWorld, ids: Vec<i32>) -> Self {
         Self {
             slots: ids
                 .into_iter()

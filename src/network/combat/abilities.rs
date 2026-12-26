@@ -16,6 +16,20 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod barriers;
+
+/// Creation runs before SpawnGroup can overwrite the resulting shield.
+pub(crate) fn initial_shield(world: &DynamicWorld, kind: i16, team: u8) -> f32 {
+    let hp = unit_stats(kind).map_or(0., |s| s.initial_shield);
+    if hp > 0.
+        && world.game_state.simulation_version == crate::compat_target::SimulationVersion::Previous
+    {
+        hp * super::unit_health_rule(world, team)
+    } else {
+        hp
+    }
+}
+
 /// Vanilla units have at most one active timed field. A force or arc
 /// shield on the same unit has independent state.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
@@ -25,6 +39,8 @@ pub(crate) struct Runtime {
     unchanged: f32,
     missing: f32,
     previous: f32,
+    active: bool,
+    radius_scale: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -267,6 +283,7 @@ fn restore(world: &DynamicWorld, u: &mut EnemyUnit, s: &FieldStats, dt: f32) {
 }
 
 pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
+    let mut shots = None;
     for id in world.active_unit_ids() {
         let Some(kind) = world
             .enemies
@@ -283,11 +300,9 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
             }
             continue;
         }
-        if kind == 7 {
-            if let Some(mut u) = world.enemies.get_mut(&id) {
-                u.shield = (u.shield + 0.4 * dt).min(500.);
-            }
-            continue;
+        if let Some(s) = crate::game::abilities::barrier(kind) {
+            let ids = shots.get_or_insert_with(|| barriers::projectiles(world));
+            barriers::update(world, out, id, s, ids, dt);
         }
         for s in fields(kind) {
             let Some(mut u) = world
