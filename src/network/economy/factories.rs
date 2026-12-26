@@ -209,6 +209,13 @@ pub(crate) fn front_accepts_payload(
     source: &DynamicTile,
     payload: &CarriedPayload,
 ) -> bool {
+    if matches!(front.block, 398..=401) {
+        return crate::network::buildings::payload_conveyor::accepts(
+            front,
+            payload,
+            front.position == source.position,
+        );
+    }
     if front.block == 396 {
         return front.team == source.team
             && super::erekir::assembler_module_accepts_payload(world, front, payload);
@@ -295,42 +302,18 @@ pub(crate) fn move_out_payload(
         return true;
     }
     let front = dynamic_at(world, front_position(&snapshot));
-    let front_accepts =
-        front
-            .as_ref()
-            .zip(snapshot.payload.as_deref())
-            .is_some_and(|(front, payload)| {
-                front.team == snapshot.team
-                    && front_accepts_payload(world, front, &snapshot, payload)
-            });
-    if front_accepts {
-        if let Some(front) = front {
-            let payload = world
-                .tiles
-                .get_mut(&key)
-                .and_then(|mut tile| tile.payload.take());
-            if let Some(payload) = payload {
-                if let Some(mut receiver) = world.tiles.get_mut(&front.position) {
-                    let (sx, sy) = building_center(snapshot.position, snapshot.block);
-                    receiver.payload = Some(payload);
-                    if matches!(receiver.block, 398..=401) {
-                        receiver.payload_rotation = snapshot.payload_rotation;
-                        receiver.payload_progress = 0.;
-                    } else {
-                        initialize_received_unit_payload(
-                            &mut receiver,
-                            sx,
-                            sy,
-                            snapshot.payload_rotation,
-                        );
-                    }
-                }
-                if let Some(mut sender) = world.tiles.get_mut(&key) {
-                    sender.payload = None;
-                    sender.stored_amount = 0;
-                    sender.production_progress = 0.0;
-                }
-            }
+    let now = *world.game_state.simulation_time.read();
+    if let Some(to) = front.as_ref().filter(|to| {
+        crate::network::buildings::payload_conveyor::transfer(world, &snapshot, to, now)
+    }) {
+        crate::network::buildings::payload_conveyor::pick(world, out, to, delta_ticks);
+        if let Some(mut sender) = world
+            .tiles
+            .get_mut(&key)
+            .filter(|b| b.identity() == snapshot.identity())
+        {
+            sender.stored_amount = 0;
+            sender.production_progress = 0.;
         }
         return true;
     }

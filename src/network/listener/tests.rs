@@ -5913,7 +5913,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     let conveyor_a = ((i32::from(SPAWN_X) + 20) << 16) | (i32::from(SPAWN_Y) + 20);
     let conveyor_b = ((i32::from(SPAWN_X) + 23) << 16) | (i32::from(SPAWN_Y) + 20);
     let conveyor_c = ((i32::from(SPAWN_X) + 26) << 16) | (i32::from(SPAWN_Y) + 20);
-    let dump = crate::network::economy::payload::offset_position_by(conveyor_c, 0, 3);
+    let dump = crate::network::economy::payload::offset_position_by(conveyor_c, 0, 2);
     let dump_x = (dump >> 16) as i16 as i32;
     let dump_y = dump as i16 as i32;
     let dump_index = (dump_y * world.width + dump_x) as usize;
@@ -5950,8 +5950,9 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         Some(Box::new(CarriedPayload::Unit(carried)));
     let next_id = world.next_enemy_id.load(Ordering::Relaxed);
     let mut payload_changed = false;
-    for _ in 0..10 {
-        payload_changed |= simulate_payload_conveyors(&world, &DashMap::new(), 45.0);
+    for _ in 0..720 {
+        *world.game_state.simulation_time.write() += 1.;
+        payload_changed |= simulate_payload_conveyors(&world, &DashMap::new(), 1.);
         if [conveyor_a, conveyor_b, conveyor_c]
             .iter()
             .all(|position| world.tiles.get(position).unwrap().payload.is_none())

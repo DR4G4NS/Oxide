@@ -1051,9 +1051,7 @@ pub fn encode_payload_conveyor_sync(
             });
         output.write_b(sorted.map_or(255, |(kind, _)| kind))?;
         output.write_s(sorted.map_or(-1, |(_, id)| id))?;
-        output.write_b(
-            u8::try_from(tile.stored_amount.saturating_sub(1)).unwrap_or(tile.rotation) % 4,
-        )?;
+        output.write_b(u8::try_from(tile.stored_amount.saturating_sub(1)).unwrap_or(0) % 4)?;
     }
     Ok(())
 }

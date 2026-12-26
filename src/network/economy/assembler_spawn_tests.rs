@@ -542,6 +542,22 @@ fn empty_assembler_with_input(block: i16, tier: usize, rotation: u8) -> (Dynamic
     (world, source_position)
 }
 
+/// All senders in this fixture are reinforced conveyors. A changed
+/// animation does not imply successful delivery. Check actual custody
+/// before and after the next shared 35-tick transfer boundary.
+fn cycle_reinforced_conveyor(world: &DynamicWorld, source: i32) -> bool {
+    for _ in 0..35 {
+        assert!(world.tiles.get(&source).unwrap().payload.is_some());
+        *world.game_state.simulation_time.write() += 1.;
+        crate::network::simulation::simulate_payload_conveyors(
+            world,
+            &crate::network::outbound::NOOP,
+            1.,
+        );
+    }
+    world.tiles.get(&source).unwrap().payload.is_none()
+}
+
 #[test]
 fn assembler_real_conveyor_ingress_feeds_all_six_plans_and_rotations() {
     for block in 393..=395 {
@@ -553,11 +569,7 @@ fn assembler_real_conveyor_ingress_feeds_all_six_plans_and_rotations() {
                     for count in 1..=amount {
                         world.tiles.get_mut(&source).unwrap().payload =
                             Some(Box::new(assembler_input_payload(content, index == 0)));
-                        assert!(crate::network::simulation::simulate_payload_conveyors(
-                            &world,
-                            &DashMap::new(),
-                            35.0
-                        ));
+                        assert!(cycle_reinforced_conveyor(&world, source));
                         assert!(world.tiles.get(&source).unwrap().payload.is_none());
                         assert!(world
                             .tiles
@@ -582,11 +594,7 @@ fn assembler_real_conveyor_ingress_feeds_all_six_plans_and_rotations() {
                     // A full local requirement refuses one more real input.
                     world.tiles.get_mut(&source).unwrap().payload =
                         Some(Box::new(assembler_input_payload(content, index == 0)));
-                    assert!(!crate::network::simulation::simulate_payload_conveyors(
-                        &world,
-                        &DashMap::new(),
-                        35.0
-                    ));
+                    assert!(!cycle_reinforced_conveyor(&world, source));
                     assert!(world.tiles.get(&source).unwrap().payload.is_some());
                     world.tiles.get_mut(&source).unwrap().payload = None;
                 }
@@ -623,33 +631,17 @@ fn assembler_ingress_rejects_enemy_wrong_type_and_occupied_input() {
     world.tiles.get_mut(&source).unwrap().payload =
         Some(Box::new(assembler_input_payload(38, true)));
     world.tiles.get_mut(&source).unwrap().team = 2;
-    assert!(!crate::network::simulation::simulate_payload_conveyors(
-        &world,
-        &DashMap::new(),
-        35.0
-    ));
+    assert!(!cycle_reinforced_conveyor(&world, source));
     world.tiles.get_mut(&source).unwrap().team = 1;
     world.tiles.get_mut(&source).unwrap().payload =
         Some(Box::new(assembler_input_payload(38, false)));
-    assert!(!crate::network::simulation::simulate_payload_conveyors(
-        &world,
-        &DashMap::new(),
-        35.0
-    ));
+    assert!(!cycle_reinforced_conveyor(&world, source));
     world.tiles.get_mut(&source).unwrap().payload =
         Some(Box::new(assembler_input_payload(38, true)));
-    assert!(crate::network::simulation::simulate_payload_conveyors(
-        &world,
-        &DashMap::new(),
-        35.0
-    ));
+    assert!(cycle_reinforced_conveyor(&world, source));
     world.tiles.get_mut(&source).unwrap().payload =
         Some(Box::new(assembler_input_payload(38, true)));
-    assert!(!crate::network::simulation::simulate_payload_conveyors(
-        &world,
-        &DashMap::new(),
-        35.0
-    ));
+    assert!(!cycle_reinforced_conveyor(&world, source));
     assert!(world.tiles.get(&source).unwrap().payload.is_some());
 }
 
@@ -665,20 +657,12 @@ fn assembler_admission_and_consumption_share_unit_cost_scaling() {
         for _ in 0..amount {
             world.tiles.get_mut(&source).unwrap().payload =
                 Some(Box::new(assembler_input_payload(content, index == 0)));
-            assert!(crate::network::simulation::simulate_payload_conveyors(
-                &world,
-                &DashMap::new(),
-                35.0
-            ));
+            assert!(cycle_reinforced_conveyor(&world, source));
             simulate_erekir_assemblers(&world, &DashMap::new(), 30.0, &HashMap::new());
         }
         world.tiles.get_mut(&source).unwrap().payload =
             Some(Box::new(assembler_input_payload(content, index == 0)));
-        assert!(!crate::network::simulation::simulate_payload_conveyors(
-            &world,
-            &DashMap::new(),
-            35.0
-        ));
+        assert!(!cycle_reinforced_conveyor(&world, source));
         world.tiles.get_mut(&source).unwrap().payload = None;
     }
     seed_positioned_assembler_drones(&world, ASSEMBLER_POSITION);
@@ -828,11 +812,7 @@ fn assembler_received_unit_and_block_payloads_have_complete_in_transit_snapshots
     for (content, is_unit, name) in [(38, true, "unit"), (238, false, "block")] {
         world.tiles.get_mut(&source).unwrap().payload =
             Some(Box::new(assembler_input_payload(content, is_unit)));
-        assert!(crate::network::simulation::simulate_payload_conveyors(
-            &world,
-            &DashMap::new(),
-            35.0
-        ));
+        assert!(cycle_reinforced_conveyor(&world, source));
         let snapshot = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
         assert_eq!(snapshot.payload_accum, [-20.0, 0.0]);
         assert!(snapshot.payload.is_some());
@@ -872,11 +852,7 @@ fn assembler_module_conveyor_ingress_feeds_tier_one_plans_all_rotations() {
                 for count in 1..=amount {
                     world.tiles.get_mut(&source).unwrap().payload =
                         Some(Box::new(assembler_input_payload(content, index == 0)));
-                    assert!(crate::network::simulation::simulate_payload_conveyors(
-                        &world,
-                        &DashMap::new(),
-                        35.0
-                    ));
+                    assert!(cycle_reinforced_conveyor(&world, source));
                     assert!(world.tiles.get(&module).unwrap().payload.is_some());
                     assert!(simulate_erekir_assemblers(
                         &world,
@@ -1003,11 +979,7 @@ fn assembler_module_in_transit_snapshots_and_actual_json_checkpoint_keep_payload
         conveyor.occupied = block_footprint(&world, source, 400).unwrap();
         conveyor.payload = Some(Box::new(assembler_input_payload(content, is_unit)));
         world.tiles.insert(source, conveyor);
-        assert!(crate::network::simulation::simulate_payload_conveyors(
-            &world,
-            &DashMap::new(),
-            35.0
-        ));
+        assert!(cycle_reinforced_conveyor(&world, source));
         let mut snapshot = world.tiles.get(&module).unwrap().clone();
         assert_eq!(snapshot.payload_accum, [0.0, 20.0]);
         let mut bytes = Vec::new();

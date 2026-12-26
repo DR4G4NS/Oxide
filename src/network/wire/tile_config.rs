@@ -78,10 +78,7 @@ pub(crate) fn valid_tile_config(block: i16, config: &[u8]) -> bool {
         }
         399 | 401 => {
             config == [0]
-                || matches!(config, [5, 1, high, low]
-                    if (0..418).contains(&i16::from_be_bytes([*high, *low])))
-                || matches!(config, [5, 6, high, low]
-                    if (0..35).contains(&i16::from_be_bytes([*high, *low])))
+                || matches!(config,[5,kind @ (1|6),h,l] if crate::game::content::valid_content_id(*kind,i16::from_be_bytes([*h,*l])))
         }
         406 | 407 => config == [0] || decode_constructor_recipe(block, config).is_some(),
         // Sorter, Inverted Sorter and Unloader accept an Item or null.

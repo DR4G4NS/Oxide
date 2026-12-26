@@ -7,10 +7,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::logic::*;
-use crate::network::buildings::placement as building_placement;
 use crate::network::buildings::snapshot::{
     build_payload_version, encode_payload_build_sync, is_core_block, is_pickup_payload_supported,
 };
+use crate::network::buildings::{payload_conveyor, placement as building_placement};
 use crate::network::combat::unit_combat::unit_hit_size;
 use crate::network::economy::*;
 use crate::network::protocol::*;
@@ -197,21 +197,17 @@ pub(crate) fn insert_into_payload_conveyor(
         return false;
     };
     live.payload = Some(Box::new(payload));
-    live.payload_progress = 0.0;
-    live.payload_rotation = carrier.rotation;
-    if !matches!(live.block, 398..=401) {
+    if matches!(live.block, 398..=401) {
+        let now = *world.game_state.simulation_time.read();
+        payload_conveyor::receive(&mut live, None, now);
+        drop(live);
+        payload_conveyor::pick(world, &crate::network::outbound::NOOP, &tile, 0.);
+    } else {
+        live.payload_progress = 0.;
+        live.payload_rotation = carrier.rotation;
         initialize_received_unit_payload(&mut live, carrier.x, carrier.y, carrier.rotation);
     }
-    if matches!(live.block, 399 | 401) {
-        live.stored_amount = i32::from(live.rotation) + 1;
-    }
     true
-}
-
-pub(crate) fn payload_conveyor_move_time(block: i16) -> Option<f32> {
-    crate::game::building::payload(block)
-        .map(|s| s.move_time)
-        .filter(|&t| t > 0.)
 }
 
 pub(crate) fn offset_position_by(position: i32, rotation: u8, amount: i32) -> i32 {
@@ -224,45 +220,6 @@ pub(crate) fn offset_position_by(position: i32, rotation: u8, amount: i32) -> i3
         _ => (0, -amount),
     };
     ((x + dx) << 16) | ((y + dy) & 0xffff)
-}
-
-pub(crate) fn choose_payload_router_rotation(
-    world: &DynamicWorld,
-    router: &DynamicTile,
-    payload: &CarriedPayload,
-) -> u8 {
-    let sorted = (router.config.len() == 4 && router.config[0] == 5).then(|| {
-        (
-            router.config[1],
-            i16::from_be_bytes([router.config[2], router.config[3]]),
-        )
-    });
-    let matches = sorted.is_some_and(|(kind, id)| match payload {
-        CarriedPayload::Unit(unit) => kind == 6 && unit.unit_type == id,
-        CarriedPayload::Build(build) => kind == 1 && build.tile.block == id,
-    });
-    let receive_direction =
-        u8::try_from(router.stored_amount.saturating_sub(1)).unwrap_or(router.rotation) % 4;
-    if matches {
-        return receive_direction;
-    }
-    for offset in 1..=4 {
-        let rotation = (router.rotation + offset) % 4;
-        if sorted.is_some() && rotation == receive_direction {
-            continue;
-        }
-        let position = offset_position_by(router.position, rotation, 3);
-        let viable = dynamic_at(world, position).is_some_and(|next| {
-            matches!(next.block, 398..=401)
-                && next.team == router.team
-                && next.payload.is_none()
-                && payload_fits_limit(payload, 3.0)
-        });
-        if viable {
-            return rotation;
-        }
-    }
-    router.rotation
 }
 
 pub(crate) fn valid_payload_mass_driver_link(
@@ -299,48 +256,17 @@ pub(crate) fn transfer_payload_forward(world: &DynamicWorld, source: &DynamicTil
     let Some(target) = dynamic_at(world, target_position) else {
         return false;
     };
-    let Some(limit) = payload_block_limit(target.block) else {
-        return false;
-    };
-    if target.team != source.team
-        || (!target.enabled && !matches!(target.block, 393..=396))
-        || target.payload.is_some()
-    {
+    let now = *world.game_state.simulation_time.read();
+    if !payload_conveyor::transfer(world, source, &target, now) {
         return false;
     }
-    let Some(payload) = source.payload.as_deref() else {
-        return false;
-    };
-    if !payload_fits_limit(payload, limit) || !payload_block_accepts(target.block, payload) {
-        return false;
-    }
-    if (reconstructor_recipe(target.block).is_some() || matches!(target.block, 393..=396))
-        && !front_accepts_payload(world, &target, source, payload)
-    {
-        return false;
-    }
-    let payload = world
+    payload_conveyor::pick(world, &crate::network::outbound::NOOP, &target, 0.);
+    if let Some(mut t) = world
         .tiles
         .get_mut(&source.position)
-        .and_then(|mut tile| tile.payload.take());
-    let Some(payload) = payload else {
-        return false;
-    };
-    if let Some(mut receiver) = world.tiles.get_mut(&target.position) {
-        receiver.payload = Some(payload);
-        receiver.payload_progress = 0.0;
-        receiver.payload_rotation = f32::from(source.rotation) * 90.0;
-        if !matches!(receiver.block, 393..=396) {
-            receiver.production_progress = 0.0;
-        }
-        if !matches!(receiver.block, 398..=401) {
-            let (sx, sy) = building_center(source.position, source.block);
-            initialize_received_unit_payload(&mut receiver, sx, sy, source.payload_rotation);
-        }
-    }
-    if let Some(mut sender) = world.tiles.get_mut(&source.position) {
-        sender.payload_progress = 0.0;
-        sender.production_progress = 0.0;
+        .filter(|b| b.identity() == source.identity())
+    {
+        t.production_progress = 0.;
     }
     true
 }

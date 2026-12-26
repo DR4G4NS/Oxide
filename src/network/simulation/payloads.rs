@@ -16,12 +16,11 @@ use crate::network::combat::enemy::base_building_tombstone;
 use crate::network::combat::unit_combat::{effective_unit_speed, unit_hit_size};
 use crate::network::combat::*;
 use crate::network::economy::payload::{
-    carried_payload_requirements, choose_payload_router_rotation, decode_constructor_recipe,
-    drop_carried_build, dump_deconstructor_items, encode_payload_dropped_frame,
-    encode_picked_build_payload_frame, encode_picked_unit_payload_frame,
-    insert_into_payload_conveyor, offset_position_by, payload_block_accepts, payload_block_limit,
-    payload_capacity, payload_conveyor_move_time, payload_dump_world_clear, payload_fits_limit,
-    payload_used, refresh_build_payload_sync, transfer_payload_forward,
+    carried_payload_requirements, decode_constructor_recipe, drop_carried_build,
+    dump_deconstructor_items, encode_payload_dropped_frame, encode_picked_build_payload_frame,
+    encode_picked_unit_payload_frame, insert_into_payload_conveyor, offset_position_by,
+    payload_block_accepts, payload_block_limit, payload_capacity, payload_dump_world_clear,
+    payload_fits_limit, payload_used, refresh_build_payload_sync, transfer_payload_forward,
     valid_payload_mass_driver_link,
 };
 use crate::network::economy::spec::{
@@ -47,121 +46,7 @@ pub fn simulate_payload_conveyors(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| payload_conveyor_move_time(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(move_time) = payload_conveyor_move_time(snapshot.block) else {
-            continue;
-        };
-        if snapshot.payload.is_none() {
-            continue;
-        }
-        let ready = snapshot.payload_progress + delta_ticks.max(0.0) >= move_time;
-        if !ready {
-            if let Some(mut live) = world.tiles.get_mut(&key) {
-                live.payload_progress += delta_ticks.max(0.0);
-            }
-            changed = true;
-            continue;
-        }
-        let next_position = offset_position_by(snapshot.position, snapshot.rotation, 3);
-        let next = dynamic_at(world, next_position);
-        let can_transfer = next.as_ref().is_some_and(|next| {
-            payload_block_limit(next.block).is_some()
-                && next.team == snapshot.team
-                && next.payload.is_none()
-                && snapshot.payload.as_deref().is_some_and(|payload| {
-                    payload_block_limit(next.block)
-                        .is_some_and(|limit| payload_fits_limit(payload, limit))
-                        && payload_block_accepts(next.block, payload)
-                        && front_accepts_payload(world, next, &snapshot, payload)
-                })
-        });
-        if can_transfer {
-            let payload = world
-                .tiles
-                .get_mut(&key)
-                .and_then(|mut tile| tile.payload.take());
-            if let (Some(payload), Some(next)) = (payload, next) {
-                let mut routed = next.clone();
-                routed.stored_amount = i32::from((snapshot.rotation + 2) % 4) + 1;
-                let target_rotation = matches!(routed.block, 399 | 401)
-                    .then(|| choose_payload_router_rotation(world, &routed, &payload));
-                if let Some(mut target) = world.tiles.get_mut(&next.position) {
-                    if let Some(rotation) = target_rotation {
-                        target.rotation = rotation;
-                        target.stored_amount = i32::from((snapshot.rotation + 2) % 4) + 1;
-                    }
-                    target.payload = Some(payload);
-                    target.payload_progress = 0.0;
-                    target.payload_rotation = f32::from(snapshot.rotation) * 90.0;
-                    if is_unit_payload_block(target.block) || matches!(target.block, 393..=396) {
-                        let (x, y) = building_center(snapshot.position, snapshot.block);
-                        initialize_received_unit_payload(
-                            &mut target,
-                            x,
-                            y,
-                            snapshot.payload_rotation,
-                        );
-                    }
-                }
-                if let Some(mut source) = world.tiles.get_mut(&key) {
-                    source.payload_progress = 0.0;
-                }
-                changed = true;
-            }
-            continue;
-        }
-        if next.is_none() {
-            let Some(CarriedPayload::Unit(mut unit)) = snapshot.payload.as_deref().cloned() else {
-                continue;
-            };
-            let x = (next_position >> 16) as i16 as f32 * 8.0;
-            let y = next_position as i16 as f32 * 8.0;
-            unit.rotation = f32::from(snapshot.rotation) * 90.0;
-            if !can_create_unit(world, unit.team, unit.unit_type)
-                || !payload_dump_world_clear(world, &unit, x, y)
-            {
-                continue;
-            }
-            unit.id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
-            unit.x = x;
-            unit.y = y;
-            crate::network::economy::payload::launch_unit_payload(&mut unit);
-            // P0-01: a payload-dropped unit starts with a fresh controller.
-            unit.authority = crate::network::units::default_unit_authority(world, &unit);
-            let mut order = unit
-                .stored_order
-                .take()
-                .map(|order| *order)
-                .unwrap_or_else(|| {
-                    fresh_command_order(unit.id, default_unit_command(unit.unit_type))
-                });
-            order.unit_id = unit.id;
-            world.unit_orders.insert(unit.id, order);
-            world.register_unit_group(unit.id);
-            world.enemies.insert(unit.id, unit.clone());
-            if let Ok(payload) = encode_unit_spawn_payload(world, &unit) {
-                if let Ok(frame) = frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false) {
-                    out.broadcast(frame);
-                }
-            }
-            if let Some(mut source) = world.tiles.get_mut(&key) {
-                source.payload = None;
-                source.payload_progress = 0.0;
-            }
-            changed = true;
-        }
-    }
-    changed
+    crate::network::buildings::payload_conveyor::advance(world, out, delta_ticks.max(0.))
 }
 
 pub fn simulate_payload_mass_drivers(
