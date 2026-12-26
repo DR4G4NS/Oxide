@@ -2780,3 +2780,6 @@ mod avatar_status_tests;
 
 #[cfg(test)]
 mod site_tests;
+
+#[cfg(test)]
+mod replacement_tests;

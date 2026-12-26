@@ -3,6 +3,7 @@
 //! The listener adapter re-exports these through crate::network::listener::*.
 
 mod dismantle;
+pub(crate) mod replacement;
 mod resources;
 pub(crate) mod sites;
 pub(crate) mod work;
@@ -173,11 +174,7 @@ fn install_construct(world: &DynamicWorld, pending: &work::Site, previous: i16, 
     let previous = construct_previous_id(previous, pending.block);
     let construct = construct_block_id(pending.block);
     let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    if let Some(existing) = dynamic_at(world, pending.position) {
-        if !is_construct_block(existing.block) && existing.position == pending.position {
-            building_placement::remove_building_from_world(world, existing.position);
-        }
-    }
+    replacement::clear_covered(world, &pending.occupied);
     let mut tile = DynamicTile {
         position: pending.position,
         block: construct,
@@ -222,6 +219,7 @@ fn remove_construct_tile(world: &DynamicWorld, position: i32, occupied: &[i32]) 
         return;
     }
     world.tiles.remove(&position);
+    replacement::mark_vacant(world, occupied);
     crate::network::units::mining::update_ore_index(world, occupied, 0);
     for cell in occupied {
         world.tile_footprint.remove(cell);
@@ -501,9 +499,7 @@ pub(crate) fn apply_build_plans(
             }
             let removed_block = effective_block(world, plan.position);
             if removed_block != 0 {
-                // SOL-002: only the owning team may demolish a building.
-                let owner = effective_building_team(world, plan.position);
-                if owner != 0 && owner != player_team(world, player) {
+                if !replacement::break_allowed(world, team, plan.position) {
                     continue;
                 }
                 let dynamic = dynamic_at(world, plan.position);
@@ -539,7 +535,9 @@ pub(crate) fn apply_build_plans(
                     false,
                 )?);
                 record_break_plan_seen();
-                if construction_is_instant(world, pending.team) {
+                if construction_is_instant(world, pending.team)
+                    || crate::game::content::block_stats(pending.block).instant_deconstruct
+                {
                     if let Err(err) = finish_pending_break(world, out, pending) {
                         warn!("Could not finish instant sandbox deconstruction: {}", err);
                     }
@@ -594,22 +592,7 @@ pub(crate) fn apply_build_plans(
             ) {
                 continue;
             }
-            let mut team_building_count = live_team_building_count(world, placing_team, plan.block);
-            let replacing_same = occupied.iter().any(|&pos| {
-                world
-                    .tiles
-                    .get(&pos)
-                    .is_some_and(|t| t.block == plan.block && t.team == placing_team)
-            }) || occupied.iter().any(|&pos| {
-                let origin = base_origin(world, pos);
-                world
-                    .base_buildings
-                    .get(&origin)
-                    .is_some_and(|b| b.block == plan.block && b.team == placing_team)
-            });
-            if replacing_same && team_building_count > 0 {
-                team_building_count -= 1;
-            }
+            let team_building_count = live_team_building_count(world, placing_team, plan.block);
             if world.wave_rules.read().is_over_placement_limit(
                 plan.block,
                 team_building_count,
@@ -629,115 +612,25 @@ pub(crate) fn apply_build_plans(
                 continue;
             }
             let rotation = plan.rotation % 4;
-            let existing_block = effective_block(world, plan.position);
-            let existing_team = effective_building_team(world, plan.position);
-            let same_block_and_team = existing_block == plan.block && existing_team == placing_team;
-            if same_block_and_team && crate::game::content::block_placement(plan.block).quick_rotate
-            {
-                let existing_rotation = dynamic_at(world, plan.position)
-                    .map(|t| t.rotation)
-                    .or_else(|| {
-                        let x = (plan.position >> 16) as i16 as i32;
-                        let y = plan.position as i16 as i32;
-                        if x >= 0 && y >= 0 && x < world.width && y < world.height {
-                            let index = (y * world.width + x) as usize;
-                            world.tile_data.get(index).map(|d| d & 3)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(0);
-                if existing_rotation != rotation {
-                    if let Some(mut tile) = world.tiles.get_mut(&plan.position) {
-                        tile.rotation = rotation;
-                    } else {
-                        let origin = base_origin(world, plan.position);
-                        world.base_buildings.remove(&origin);
-                        let generation = crate::network::world::assign_new_building_generation(
-                            world,
-                            plan.position,
-                        );
-                        world.tiles.insert(
-                            plan.position,
-                            DynamicTile {
-                                logic_control: None,
-                                payload_inventory: Vec::new(),
-                                position: plan.position,
-                                block: plan.block,
-                                rotation,
-                                team: placing_team,
-                                config: plan.config.clone(),
-                                enabled: true,
-                                message: None,
-                                occupied: occupied.clone(),
-                                stored_item: -1,
-                                stored_amount: 0,
-                                production_progress: 0.0,
-                                transport_progress: 0.0,
-                                ammo_units: 0.0,
-                                inventory: Vec::new(),
-                                power_stored: 0.0,
-                                power_links: Vec::new(),
-                                liquid_inventory: Vec::new(),
-                                stored_liquid: -1,
-                                liquid_amount: 0.0,
-                                output_liquid_amount: 0.0,
-                                junction_items: Vec::new(),
-                                mass_driver_incoming: Vec::new(),
-                                mass_driver_rotation: 90.0,
-                                mass_driver_waiting: Vec::new(),
-                                payload: None,
-                                payload_progress: 0.0,
-                                payload_rotation: 0.0,
-                                payload_accum: Vec::new(),
-                                health: crate::game::content::block_health(plan.block),
-                                door_open: false,
-                                shield: crate::game::content::block_stats(plan.block).shield_health,
-                                light_color: crate::network::world::default_light_color(),
-                                modifiers: Default::default(),
-                                building_data: None,
-                                memory: Vec::new(),
-                                duct_rec_dir: 0,
-                                unloader_offset: 0,
-                                conveyor_items: Vec::new(),
-                                turret: None,
-                                factory_command: None,
-                                stack_state: 0,
-                                stack_link: -1,
-                                stack_cooldown: 0.0,
-                                generation,
-                            },
-                        );
-                    }
-                    building_placement::after_placement(world, plan.position, &plan.config);
-                    let payload = encode_begin_place_for_unit(
-                        session_builder_unit_id(player),
-                        plan.position,
-                        plan.block,
-                        rotation,
-                        placing_team,
-                        &[0],
-                    )?;
-                    out.broadcast_critical(frame_generated_packet(
-                        BEGIN_PLACE_PACKET_ID,
-                        &payload,
-                        false,
-                    )?);
-                    super::plans::placed(world, placing_team, plan.position, plan.block);
-                    world.persistence_dirty.store(true, Ordering::Relaxed);
-                }
+            if !replacement::fits(
+                world,
+                placing_team,
+                plan.position,
+                plan.block,
+                rotation,
+                &occupied,
+            ) {
                 continue;
             }
-            let replaceable =
-                placement_footprint_is_replaceable(world, &occupied, plan.block, placing_team);
-            if !replaceable {
-                let existing = dynamic_at(world, plan.position);
-                debug!(
-                    "Rejected non-replaceable placement: requested={}, dynamic={:?}, base={}",
-                    plan.block,
-                    existing,
-                    base_block(world, plan.position)
-                );
+            if replacement::reuse(
+                world,
+                out,
+                session_builder_unit_id(player),
+                placing_team,
+                plan.position,
+                plan.block,
+                rotation,
+            )? {
                 continue;
             }
             let previous_block = effective_block(world, plan.position);
@@ -1233,25 +1126,6 @@ pub(crate) fn live_team_building_count(world: &DynamicWorld, team: u8, block: i1
     count
 }
 
-pub(crate) fn placement_footprint_is_replaceable(
-    world: &DynamicWorld,
-    occupied: &[i32],
-    new_block: i16,
-    team: u8,
-) -> bool {
-    let derelict_repair = world.wave_rules.read().derelict_repair;
-    occupied.iter().all(|position| {
-        if dynamic_at(world, *position).is_some_and(|tile| is_construct_block(tile.block)) {
-            return true;
-        }
-        let existing = effective_block(world, *position);
-        let existing_team = effective_building_team(world, *position);
-        existing == 0
-            || ((existing_team == team || (existing_team == 0 && derelict_repair))
-                && crate::game::content::block_can_replace(new_block, existing))
-    })
-}
-
 pub(crate) fn building_world_center(position: i32, block: i16) -> (f32, f32) {
     let tx = (position >> 16) as i16 as f32;
     let ty = position as i16 as f32;
@@ -1295,30 +1169,46 @@ pub(crate) fn placement_blocked_by_cores(
                 continue;
             }
             let radius = rules.enemy_core_radius_for(other);
-            if radius <= 0.0 {
+            if !rules.team_rule(other).protect_cores {
                 continue;
             }
             for core in crate::network::world::team_core_snapshot(world, other) {
                 let (cx, cy) = building_world_center(core.position, core.block);
-                if (cx - px).hypot(cy - py) <= radius + 8.0 {
+                if crate::game::within(cx, cy, px, py, radius + 8.) {
                     return true;
                 }
             }
         }
     }
     if rules.place_range_check {
-        const PLACE_OVERLAP: f32 = 54.0;
-        for tile in world.tiles.iter() {
-            if tile.team == team || tile.team == 0 || tile.block == 0 {
-                continue;
+        let spec = crate::game::content::block_placement(block);
+        let x = (position >> 16) as f32 * 8. + f32::from(spec.size);
+        let y = f32::from(position as i16) * 8. + f32::from(spec.size);
+        let conflicts = |owner: u8, pos: i32, kind: i16| {
+            if owner == team
+                || (owner == 0 && !rules.core_capture)
+                || kind <= 0
+                || !rules.team_rule(owner).check_placement
+                || !crate::game::content::block_stats(kind).targetable
+            {
+                return false;
             }
-            if !rules.team_rule(tile.team).check_placement {
-                continue;
-            }
-            let (ex, ey) = building_world_center(tile.position, tile.block);
-            if (ex - px).hypot(ey - py) <= PLACE_OVERLAP {
-                return true;
-            }
+            let (cx, cy) = building_world_center(pos, kind);
+            let half = f32::from(crate::game::content::block_size(kind)) * 4.;
+            let dx = cx - x;
+            let dy = cy - y;
+            (dx * dx + dy * dy).sqrt() - half < spec.overlap + 4.
+        };
+        if world
+            .tiles
+            .iter()
+            .any(|t| conflicts(t.team, t.position, t.block))
+            || world
+                .base_buildings
+                .iter()
+                .any(|t| conflicts(t.team, t.position, t.block))
+        {
+            return true;
         }
     }
     false
@@ -1562,8 +1452,14 @@ pub(crate) fn finish_pending_build(
         world.pending_builds.insert(pending.position, pending);
         return Ok(());
     }
-    let replaceable =
-        placement_footprint_is_replaceable(world, &pending.occupied, pending.block, pending.team);
+    let replaceable = replacement::fits(
+        world,
+        pending.team,
+        pending.position,
+        pending.block,
+        pending.rotation,
+        &pending.occupied,
+    );
     if !replaceable || !resources::settle(world, &pending, &world.wave_rules.read()) {
         // Official ConstructBuild stays on the tile when checkRequired
         // fails (`canFinish = false`); REMOVE_TILE here destroyed the
@@ -1571,27 +1467,8 @@ pub(crate) fn finish_pending_build(
         world.pending_builds.insert(pending.position, pending);
         return Ok(());
     }
-    let mut dynamic_origins = HashSet::new();
-    let mut base_origins = HashSet::new();
-    for position in &pending.occupied {
-        if effective_block(world, *position) == 0 {
-            continue;
-        }
-        if let Some(tile) = dynamic_at(world, *position).filter(|tile| tile.block != 0) {
-            dynamic_origins.insert(tile.position);
-        } else {
-            base_origins.insert(base_origin(world, *position));
-        }
-    }
     let generation = crate::network::world::assign_new_building_generation(world, pending.position);
-    for origin in dynamic_origins {
-        building_placement::remove_building_from_world(world, origin);
-    }
-    for origin in base_origins {
-        world.base_buildings.remove(&origin);
-        world.building_commands.remove(&origin);
-    }
-
+    replacement::clear_covered(world, &pending.occupied);
     let mut initial_config = pending.config.clone();
     if pending.block == FORCE_PROJECTOR_BLOCK {
         if initial_config.is_empty() {
@@ -1817,113 +1694,21 @@ fn finish_removal(
         .then(|| crate::network::world::core_team_at_position(world, pending.position));
     if pending.dynamic {
         building_placement::remove_building_from_world(world, pending.position);
-        let original = base_block(world, pending.position);
-        if original != 0 {
-            let original_position = base_origin(world, pending.position);
-            let occupied = block_footprint(world, original_position, original)
-                .unwrap_or_else(|| vec![original_position]);
-            world.tiles.entry(original_position).or_insert(DynamicTile {
-                logic_control: None,
-                payload_inventory: Vec::new(),
-                position: original_position,
-                block: 0,
-                rotation: 0,
-                team: 0,
-                config: vec![0],
-                enabled: true,
-                message: None,
-                occupied,
-                stored_item: -1,
-                stored_amount: 0,
-                production_progress: 0.0,
-                transport_progress: 0.0,
-                ammo_units: 0.0,
-                inventory: Vec::new(),
-                power_stored: 0.0,
-                power_links: Vec::new(),
-                liquid_inventory: Vec::new(),
-                stored_liquid: -1,
-                liquid_amount: 0.0,
-                output_liquid_amount: 0.0,
-                junction_items: Vec::new(),
-                mass_driver_incoming: Vec::new(),
-                mass_driver_rotation: 90.0,
-                mass_driver_waiting: Vec::new(),
-                payload: None,
-                payload_progress: 0.0,
-                payload_rotation: 0.0,
-                payload_accum: Vec::new(),
-                health: f32::MAX,
-                door_open: false,
-                shield: 0.0,
-                light_color: crate::network::world::default_light_color(),
-                modifiers: Default::default(),
-                building_data: None,
-                memory: Vec::new(),
-                duct_rec_dir: 0,
-                unloader_offset: 0,
-                conveyor_items: Vec::new(),
-                turret: None,
-                factory_command: None,
-                stack_state: 0,
-                stack_link: -1,
-                stack_cooldown: 0.0,
-                generation: 0,
-            });
-        }
     } else {
         world
             .base_buildings
             .remove(&base_origin(world, pending.position));
+    }
+    replacement::mark_vacant(world, &pending.occupied);
+    if !pending.dynamic && base_block(world, pending.position) == 0 {
         world.tiles.insert(
             pending.position,
             DynamicTile {
-                logic_control: None,
-                payload_inventory: Vec::new(),
                 position: pending.position,
-                block: 0,
-                rotation: 0,
-                team: 0,
-                config: vec![0],
-                enabled: true,
-                message: None,
                 occupied: pending.occupied.clone(),
-                stored_item: -1,
-                stored_amount: 0,
-                production_progress: 0.0,
-                transport_progress: 0.0,
-                ammo_units: 0.0,
-                inventory: Vec::new(),
-                power_stored: 0.0,
-                power_links: Vec::new(),
-                liquid_inventory: Vec::new(),
-                stored_liquid: -1,
-                liquid_amount: 0.0,
-                output_liquid_amount: 0.0,
-                junction_items: Vec::new(),
-                mass_driver_incoming: Vec::new(),
-                mass_driver_rotation: 90.0,
-                mass_driver_waiting: Vec::new(),
-                payload: None,
-                payload_progress: 0.0,
-                payload_rotation: 0.0,
-                payload_accum: Vec::new(),
                 health: f32::MAX,
-                door_open: false,
-                shield: 0.0,
-                light_color: crate::network::world::default_light_color(),
-                modifiers: Default::default(),
-                building_data: None,
-                memory: Vec::new(),
-                duct_rec_dir: 0,
-                unloader_offset: 0,
-                conveyor_items: Vec::new(),
-                turret: None,
-                factory_command: None,
-                stack_state: 0,
-                stack_link: -1,
-                stack_cooldown: 0.0,
-                generation: 0,
+                config: vec![0],
+                ..Default::default()
             },
         );
     }

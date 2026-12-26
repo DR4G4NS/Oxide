@@ -279,6 +279,7 @@ fn block_limit_at_capacity_rejects_third() {
 #[test]
 fn block_limit_ai_team_bypass() {
     let world = block_limit_world();
+    world.wave_rules.write().waves_enabled = true;
     let block = 257;
     world.wave_rules.write().block_limits.insert(block, 1);
     world.base_buildings.insert(
@@ -296,6 +297,13 @@ fn block_limit_ai_team_bypass() {
         .wave_rules
         .read()
         .is_over_placement_limit(block, 99, 2));
+    let mut rules = world.wave_rules.write();
+    assert!(!rules.is_over_placement_limit(block, 99, 4));
+    rules.pvp = true;
+    assert!(rules.is_over_placement_limit(block, 99, 2));
+    rules.pvp = false;
+    rules.waves_enabled = false;
+    assert!(rules.is_over_placement_limit(block, 99, 2));
 }
 
 #[test]

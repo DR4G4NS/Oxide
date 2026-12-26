@@ -368,3 +368,117 @@ fn player_drill_rechecks_live_ground_ore_and_planet_before_installing_a_site() {
     assert_eq!(site.stored_amount, 325);
     assert_eq!(site.occupied.len(), 4);
 }
+
+#[test]
+fn bigger_replacement_retires_all_old_centers_and_keeps_map_tiles_empty_after_removal() {
+    use crate::network::buildings::construction::{dynamic_at, effective_block};
+    for immediate in [false, true] {
+        let (mut world, mut owner, mut wall, mut remove) = setup();
+        let admin = test_admin();
+        let events = Events::default();
+        wall.block = 217;
+        let cells = [ORIGIN, ORIGIN + 1, ORIGIN + 65536, ORIGIN + 65537];
+        let w = Arc::get_mut(&mut world).unwrap();
+        w.wave_rules.write().instant_build = immediate;
+        for (i, &p) in cells.iter().enumerate() {
+            let index = ((p as i16 as i32) * w.width + (p >> 16)) as usize;
+            w.base_blocks[index] = if i < 2 { 216 } else { 0 };
+            w.base_centers[index] = true;
+            w.floors[index] = 33;
+            if i < 2 {
+                w.base_buildings.insert(
+                    p,
+                    BaseBuildingState {
+                        position: p,
+                        block: 216,
+                        team: 1,
+                        health: 320.,
+                        occupied: vec![p],
+                        inventory: vec![],
+                    },
+                );
+            } else {
+                w.tiles.insert(
+                    p,
+                    DynamicTile {
+                        position: p,
+                        block: 216,
+                        team: 1,
+                        occupied: vec![p],
+                        health: 320.,
+                        ..Default::default()
+                    },
+                );
+                w.tile_footprint.insert(p, p);
+            }
+        }
+        apply_build_plans(&mut owner, &[wall], &world, &events, &admin, true).unwrap();
+        assert!(world.base_buildings.is_empty());
+        assert_eq!(world.tiles.len(), 1);
+        for &p in &cells {
+            assert_eq!(dynamic_at(&world, p).unwrap().position, ORIGIN);
+        }
+        if !immediate {
+            assert_eq!(world.tiles.get(&ORIGIN).unwrap().block, 6);
+            world.wave_rules.write().infinite_resources = true;
+            simulate_constructions(&world, &events, 1.);
+        }
+        assert_eq!(world.tiles.get(&ORIGIN).unwrap().block, 217);
+        remove.position = cells[3];
+        apply_build_plans(&mut owner, &[remove], &world, &events, &admin, true).unwrap();
+        assert!(world.pending_breaks.is_empty());
+        assert!(world.pending_builds.is_empty());
+        assert_eq!(world.tiles.len(), 2);
+        for p in cells {
+            assert_eq!(effective_block(&world, p), 0, "map block reappeared at {p}");
+            assert!(!world.tile_footprint.contains_key(&p));
+        }
+    }
+}
+
+#[test]
+fn rotating_and_reclaiming_retain_instance_damage_and_items_without_charging_a_build() {
+    for previous_team in [0, 1] {
+        let (world, mut owner, mut plan, _) = setup();
+        *world.game_state.core_items.write() = vec![0; 22];
+        plan.block = 257;
+        plan.rotation = 2;
+        world.tiles.insert(
+            ORIGIN,
+            DynamicTile {
+                position: ORIGIN,
+                block: 257,
+                team: previous_team,
+                rotation: 0,
+                occupied: vec![ORIGIN],
+                health: 37.,
+                inventory: vec![(0, 1)],
+                generation: 5678,
+                enabled: previous_team != 0,
+                ..Default::default()
+            },
+        );
+        let admin = test_admin();
+        let events = Events::default();
+        apply_build_plans(
+            &mut owner,
+            std::slice::from_ref(&plan),
+            &world,
+            &events,
+            &admin,
+            true,
+        )
+        .unwrap();
+        apply_build_plans(&mut owner, &[plan], &world, &events, &admin, true).unwrap();
+        assert!(world.pending_builds.is_empty());
+        let t = world.tiles.get(&ORIGIN).unwrap();
+        assert_eq!(
+            (t.team, t.rotation, t.health, t.generation),
+            (1, 2, 37., 5678)
+        );
+        assert!(t.enabled);
+        assert_eq!(t.inventory, vec![(0, 1)]);
+        assert_eq!(events.0.borrow().as_slice(), [BEGIN_PLACE_PACKET_ID]);
+        assert_eq!(world.game_state.core_items.read()[0], 0);
+    }
+}

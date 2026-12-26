@@ -156,6 +156,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckPlanOverlap.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicBuilders.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlacement.java"),
+         str(REPO_ROOT / "tools/inspect/CheckReplacement.java"),
+         str(REPO_ROOT / "tools/inspect/InspectBlockPlacement.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssistOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLiquidCrafterSnapshots.java"),
          str(REPO_ROOT / "tools/inspect/CheckOxynoeRepair.java"),
@@ -289,6 +291,13 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
+    placement = subprocess.run(
+        ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "InspectBlockPlacement"],
+        capture_output=True, text=True,
+    )
+    if placement.returncode or placement.stdout != (REPO_ROOT / "src/game/block_placement.tsv").read_text():
+        fail(f"Placement rules differ from initialized target JAR. {placement.stderr}")
+    print("OK initialized placement groups")
     for family in ("block_requirements", "block_build_times", "unit_requirements"):
         costs = subprocess.run(
             ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportCosts", family],
@@ -693,6 +702,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "placement_on_every_floor_respects_shorelines_resources_borders_and_visibility",
         ], "CheckPlacement", f"OK placement build={target.build} maps=304 cases=86032 allowed=25605")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
+            "initialized_replacement_groups_and_live_footprints_obey_ownership",
+        ], "CheckReplacement", f"OK replacement build={target.build} pairs=13479 cases=49320 allowed=17113 breaks=399")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")

@@ -19,8 +19,7 @@ fn begin(
     pos: i32,
 ) -> Option<Site> {
     let block = effective_block(world, pos);
-    let team = effective_building_team(world, pos);
-    if block <= 0 || matches!(block, 339..=344) || team != 0 && team != u.team {
+    if !replacement::break_allowed(world, u.team, pos) {
         return None;
     }
     let occupied = block_footprint(world, pos, block)?;

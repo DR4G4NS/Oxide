@@ -385,6 +385,7 @@ pub(crate) struct WaveRules {
     pub(crate) limit_y: i32,
     pub(crate) limit_width: i32,
     pub(crate) limit_height: i32,
+    pub(crate) allow_environment_deconstruct: bool,
     pub(crate) allow_edit_world_processors: bool,
     pub(crate) disable_world_processors: bool,
     pub(crate) world_processor_player_link: bool,
@@ -493,6 +494,7 @@ impl Default for WaveRules {
             limit_y: 0,
             limit_width: 1,
             limit_height: 1,
+            allow_environment_deconstruct: false,
             allow_edit_world_processors: false,
             disable_world_processors: false,
             world_processor_player_link: true,
@@ -665,9 +667,9 @@ impl WaveRules {
         false
     }
 
-    /// Official `Team.isAI()` (Team.java:112): derelict (0) or wave AI team.
+    /// Team.isAI depends on live Rules, including a change to PvP.
     pub(crate) fn is_ai_team(&self, team: u8) -> bool {
-        team == 0 || team == 2 || (self.wave_team == team && self.wave_team != self.default_team)
+        (self.waves_enabled || self.attack_mode) && team != self.default_team && !self.pvp
     }
 }
 
@@ -952,6 +954,7 @@ impl WaveRules {
             "limitY" => self.limit_y = integer()?,
             "limitWidth" => self.limit_width = integer()?,
             "limitHeight" => self.limit_height = integer()?,
+            "allowEnvironmentDeconstruct" => self.allow_environment_deconstruct = flag()?,
             "allowEditWorldProcessors" => self.allow_edit_world_processors = flag()?,
             "disableWorldProcessors" => self.disable_world_processors = flag()?,
             "worldProcessorPlayerLink" => self.world_processor_player_link = flag()?,
@@ -1403,6 +1406,11 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     insert_bool(&mut root, "staticFog", rules.static_fog);
     insert_bool(&mut root, "ghostBlocks", rules.ghost_blocks);
     root.insert("loadout".into(), serialize_loadout(&rules.loadout));
+    insert_bool(
+        &mut root,
+        "allowEnvironmentDeconstruct",
+        rules.allow_environment_deconstruct,
+    );
     insert_bool(&mut root, "hideBannedBlocks", rules.hide_banned_blocks);
     for (key, blocks) in [
         ("bannedBlocks", &rules.banned_blocks),
@@ -2053,6 +2061,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .and_then(serde_json::Value::as_i64)
                 .and_then(|v| i32::try_from(v).ok())
                 .unwrap_or(1),
+            allow_environment_deconstruct: flag("allowEnvironmentDeconstruct", false),
             allow_edit_world_processors: flag(
                 "allowEditWorldProcessors",
                 defaults.allow_edit_world_processors,

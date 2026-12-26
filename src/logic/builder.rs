@@ -5,11 +5,9 @@ use super::{
     view::WorldView,
 };
 use crate::{
-    game::content::{block_size, is_player_buildable},
+    game::content::block_size,
     network::{
-        buildings::construction::{
-            dynamic_at, effective_block, effective_building_team, is_construct_block,
-        },
+        buildings::construction::{dynamic_at, replacement::break_allowed},
         combat::{effective_unit_build_speed, world_to_tile},
         world::UnitBuildPlan,
     },
@@ -106,18 +104,7 @@ impl WorldView<'_> {
             return;
         };
         let plan = self.plan_position(x, y, 0.).and_then(|position| {
-            let mut block = effective_block(self.world, position);
-            let owner = effective_building_team(self.world, position);
-            if owner != team && owner != 0 {
-                return None;
-            }
-            if is_construct_block(block) {
-                block = dynamic_at(self.world, position)?
-                    .stored_amount
-                    .try_into()
-                    .ok()?;
-            }
-            if !is_player_buildable(block, true) || matches!(block, 339..=344) {
+            if !break_allowed(self.world, team, position) {
                 return None;
             }
             Some(UnitBuildPlan {

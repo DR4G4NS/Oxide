@@ -72,12 +72,7 @@ pub(crate) fn contribute(
         if let Some(site) = world.pending_builds.get(&p.position) {
             return site.team == u.team && (p.breaking || site.block == p.block);
         }
-        let block = effective_block(world, p.position);
-        if p.breaking {
-            block != 0
-        } else {
-            block != p.block
-        }
+        construction::replacement::pending(world, u.team, p)
     });
     if !u.update_building {
         return false;

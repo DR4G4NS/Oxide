@@ -262,7 +262,8 @@ pub async fn replay_dynamic_tiles(
         .iter()
         .map(|tile| tile.value().clone())
         .collect();
-    snapshot.sort_unstable_by_key(|tile| tile.position);
+    // Clear the original map buildings before installing their replacements.
+    snapshot.sort_unstable_by_key(|tile| (tile.block != 0, tile.position));
     for tile in snapshot {
         if tile.block == 0 {
             let mut payload = Vec::new();

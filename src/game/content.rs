@@ -286,6 +286,18 @@ pub fn block_pathing(block: i16) -> BlockPathing {
         .unwrap_or(&BlockPathing::default())
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Replacement {
+    #[default]
+    Ordinary,
+    Core,
+    Conveyor,
+    Stack,
+    StaticWall,
+    ClearWall,
+    ClearOre,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct BlockPlacement {
     pub size: u8,
@@ -295,6 +307,14 @@ pub struct BlockPlacement {
     pub rotate: bool,
     pub quick_rotate: bool,
     pub privileged: bool,
+    any_replace: bool,
+    family: i16,
+    kind: Replacement,
+    synthetic: bool,
+    pub allow_repair: bool,
+    pub instant_build: bool,
+    pub breakable: bool,
+    pub overlap: f32,
 }
 
 pub fn block_placement(block: i16) -> BlockPlacement {
@@ -337,6 +357,23 @@ pub fn block_placement(block: i16) -> BlockPlacement {
                             rotate,
                             quick_rotate,
                             privileged,
+                            any_replace: fields.next().unwrap().parse().unwrap(),
+                            family: fields.next().unwrap().parse().unwrap(),
+                            kind: match fields.next().unwrap() {
+                                "ordinary" => Replacement::Ordinary,
+                                "core" => Replacement::Core,
+                                "belt" => Replacement::Conveyor,
+                                "stack" => Replacement::Stack,
+                                "wall" => Replacement::StaticWall,
+                                "clearWall" => Replacement::ClearWall,
+                                "clearOre" => Replacement::ClearOre,
+                                other => panic!("invalid replacement rule {other}"),
+                            },
+                            synthetic: fields.next().unwrap().parse().unwrap(),
+                            allow_repair: fields.next().unwrap().parse().unwrap(),
+                            instant_build: fields.next().unwrap().parse().unwrap(),
+                            breakable: fields.next().unwrap().parse().unwrap(),
+                            overlap: fields.next().unwrap().parse().unwrap(),
                         },
                     )
                 })
@@ -346,25 +383,33 @@ pub fn block_placement(block: i16) -> BlockPlacement {
         .unwrap_or(&BlockPlacement::default())
 }
 
-fn group_any_replace(group: u8) -> bool {
-    matches!(group, 1 | 2 | 3 | 4 | 6 | 9 | 10 | 11)
-}
-
-/// Exact data-driven equivalent of `Block.canReplace` for vanilla 158.1.
+/// Vanilla replacement groups plus the block-specific exceptions. The
+/// family is the first content ID sharing a non-anonymous base class.
 pub fn block_can_replace(new_block: i16, existing_block: i16) -> bool {
+    use Replacement::*;
     let new = block_placement(new_block);
-    let existing = block_placement(existing_block);
-    if existing.always_replace {
+    let old = block_placement(existing_block);
+    match (new.kind, old.kind) {
+        (ClearOre, _) | (StaticWall, StaticWall) => return true,
+        (ClearWall, _) => return existing_block != 0 && !old.synthetic,
+        (Core, Core) if new_block != existing_block && new.size >= old.size => return true,
+        (Conveyor, Stack) => return false,
+        _ => {}
+    }
+    if old.always_replace {
         return true;
     }
-    if existing.privileged || !existing.replaceable {
+    if old.privileged || !old.replaceable {
         return false;
     }
-    let same_or_group =
-        new_block == existing_block || (new.group != 0 && new.group == existing.group);
-    same_or_group
-        && (new.size == existing.size
-            || (new.size >= existing.size && group_any_replace(new.group)))
+    if new_block == existing_block {
+        return new.rotate && new.quick_rotate;
+    }
+    new.group != 0
+        && new.group == old.group
+        && (new.size == old.size
+            || (new.size > old.size
+                && (new.any_replace || new.family >= 0 && new.family == old.family)))
 }
 
 #[derive(Clone, Copy, Default)]

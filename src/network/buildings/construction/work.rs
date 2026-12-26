@@ -57,9 +57,6 @@ pub(crate) fn valid(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
         if is_construct_block(t.block) {
             return matches_plan(&t, team, p);
         }
-        if t.block == p.block {
-            return false;
-        }
     }
     if !allowed(world, team, p.block)
         || placement_blocked_by_cores(world, p.position, p.block, team)
@@ -68,7 +65,7 @@ pub(crate) fn valid(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
     }
     block_footprint(world, p.position, p.block).is_some_and(|cells| {
         sites::terrain(world, team, p.block, p.position, p.rotation, &cells)
-            && placement_footprint_is_replaceable(world, &cells, p.block, team)
+            && replacement::fits(world, team, p.position, p.block, p.rotation, &cells)
             && cells
                 .iter()
                 .all(|&cell| !is_construct_block(effective_block(world, cell)))
@@ -118,7 +115,7 @@ fn begin(
         config: p.config.clone(),
         occupied: cells,
     };
-    install_construct(world, &site, 0, 0.);
+    install_construct(world, &site, effective_block(world, p.position), 0.);
     if let Ok(frame) =
         encode_begin_place_for_unit(u.id, p.position, p.block, p.rotation, u.team, &[0])
             .and_then(|data| frame_generated_packet(BEGIN_PLACE_PACKET_ID, &data, false))
@@ -232,6 +229,11 @@ pub(crate) fn advance(
         }
         if occupied_by_ground_unit(world, p) {
             return Progress::Blocked;
+        }
+        if replacement::reuse(world, out, u.id, u.team, p.position, p.block, p.rotation)
+            .unwrap_or(false)
+        {
+            return Progress::Building;
         }
         if !free {
             let inventory = items_for_team(world, u.team);
