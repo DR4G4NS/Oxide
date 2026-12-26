@@ -489,7 +489,12 @@ fn units_overlap_building(world: &DynamicWorld, position: i32, block: i16) -> bo
 /// Logic toggles share the cooldown across a connected chain. The server
 /// checks the requested door before consuming the interval, then skips any
 /// occupied neighbours when applying a close.
-pub(crate) fn control_door(world: &DynamicWorld, tile: &DynamicTile, open: bool) -> bool {
+pub(crate) fn control_door(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    tile: &DynamicTile,
+    open: bool,
+) -> bool {
     use crate::network::buildings::data::BuildingData;
     if !matches!(tile.block, 228 | 229)
         || tile.door_open == open
@@ -518,11 +523,14 @@ pub(crate) fn control_door(world: &DynamicWorld, tile: &DynamicTile, open: bool)
         }
         root.building_data = Some(Box::new(BuildingData::DoorTimer(now)));
     }
-    apply_manual_door_config(
-        world,
-        tile.position,
-        &[building_config::TYPEIO_BOOLEAN, u8::from(open)],
-    )
+    let config = [building_config::TYPEIO_BOOLEAN, u8::from(open)];
+    if !apply_manual_door_config(world, tile.position, &config) {
+        return false;
+    }
+    if let Ok(frame) = encode_tile_config_broadcast(-1, tile.position, &config) {
+        out.broadcast(frame);
+    }
+    true
 }
 
 fn apply_manual_door_config(world: &DynamicWorld, origin: i32, config: &[u8]) -> bool {

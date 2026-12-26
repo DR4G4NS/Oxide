@@ -124,15 +124,8 @@ impl WorldView<'_> {
                 changed = true;
             }
         }
-        if door && control_door(self.world, &tile, enable) {
+        if door && control_door(self.world, self.out, &tile, enable) {
             changed = true;
-            if let Ok(frame) = crate::network::wire::tile_config::encode_tile_config_broadcast(
-                -1,
-                tile.position,
-                &[config::TYPEIO_BOOLEAN, u8::from(enable)],
-            ) {
-                self.out.broadcast(frame);
-            }
         }
         if changed {
             self.changed()
