@@ -1658,6 +1658,13 @@ fn unit_block_snapshot_efficiency(
     power_status: f32,
     world: Option<&DynamicWorld>,
 ) -> f32 {
+    if matches!(tile.block, 382 | 383 | 389..=392) {
+        return if tile.enabled {
+            tile.payload_progress.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
     let ready = if let Some(world) = world {
         unit_block_consumption_ready(
             tile,
@@ -1707,7 +1714,7 @@ fn encode_unit_factory_sync_in_world(
     }
     write_power_module(output, tile, power_status)?;
     output.write_b((efficiency * 255.0) as u8)?;
-    output.write_b(255)?; // optional efficiency
+    output.write_b((efficiency * 255.0) as u8)?;
 
     // PayloadBlockBuild.write: payVector, payRotation, Payload.write.
     super::unit_block::write_tail(output, tile, world)
@@ -1773,7 +1780,7 @@ fn encode_reconstructor_sync_in_world(
     // (that slot previously leaked the command, so the client always decoded
     // command=null and a ~1% optionalEfficiency).
     output.write_b((efficiency.clamp(0.0, 1.0) * 255.0) as u8)?;
-    output.write_b(255)?; // optionalEfficiency: nominal 1.0
+    output.write_b((efficiency.clamp(0.0, 1.0) * 255.0) as u8)?;
     super::unit_block::write_tail(output, tile, world)
 }
 
@@ -1791,7 +1798,9 @@ pub fn is_snapshot_item_turret(block: i16) -> bool {
 pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    if matches!(tile.block, 200 | 201 | 335 | 336) && !tile.liquid_inventory.is_empty() {
+    if matches!(tile.block, 200 | 201 | 335 | 336 | 382 | 383 | 389..=392)
+        && !tile.liquid_inventory.is_empty()
+    {
         let liquids: Vec<_> = tile
             .liquid_inventory
             .iter()

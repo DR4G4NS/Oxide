@@ -637,12 +637,12 @@ pub(crate) fn unit_block_consumption_ready(
         let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref() else {
             return false;
         };
-        return reconstructor_upgrade(tile.block, unit.unit_type)
-            .is_some_and(|output| !rules.unit_banned(output))
+        return reconstructor_upgrade(tile.block, unit.unit_type).is_some()
+            && !rules.unit_banned(unit.unit_type)
             && has_items(recipe.items)
             && (recipe.liquid_rate <= 0.0
                 || cost == 0.0
-                || (tile.stored_liquid == recipe.liquid_id && tile.liquid_amount > 0.000_001));
+                || stored_liquid_amount(tile, recipe.liquid_id) > 0.0);
     }
     tile.payload.is_none()
         && unit_factory_recipe(tile.block, &tile.config)
@@ -1251,30 +1251,31 @@ pub(crate) fn simulate_reconstructors(
         let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
         };
-        if !snapshot.enabled {
-            continue;
-        }
         let Some(recipe) = reconstructor_recipe(snapshot.block) else {
             continue;
         };
-        let rules = world.wave_rules.read();
-        let tick = *world.game_state.simulation_time.read();
-        if !rules.activate_unit_factories(snapshot.team, tick) {
-            continue;
-        }
         let Some(CarriedPayload::Unit(held)) = snapshot.payload.as_deref() else {
             continue;
         };
+        let rules = world.wave_rules.read();
         let input_type = held.unit_type;
-        let Some(output_type) = reconstructor_upgrade(snapshot.block, input_type) else {
-            // Official: no remaining upgrade → `moveOutPayload` every tick.
-            changed |= move_out_unit_payload(world, out, key, delta_ticks);
+        let time_scale = building_time_scale(world, key);
+        let delta = delta_ticks.max(0.0) * time_scale;
+        // acceptPayload checks the output ban at insertion. A payload
+        // already in the machine uses hasUpgrade, which checks the input.
+        let upgrade = reconstructor_upgrade(snapshot.block, input_type)
+            .filter(|_| !rules.unit_banned(input_type));
+        let Some(output_type) = upgrade else {
+            drop(rules);
+            if let Some(mut tile) = world.tiles.get_mut(&key) {
+                tile.payload_progress = 0.0;
+            }
+            changed |= move_out_unit_payload(world, out, key, delta);
             continue;
         };
-        if rules.unit_banned(output_type) {
-            changed |= move_out_unit_payload(world, out, key, delta_ticks);
-            continue;
-        }
+        let active = snapshot.enabled
+            && rules
+                .activate_unit_factories(snapshot.team, *world.game_state.simulation_time.read());
         let cost_multiplier = rules.unit_cost_multiplier.max(0.0)
             * rules.team_rule(snapshot.team).unit_cost_multiplier;
         let requirements: Vec<(i16, i32)> = recipe
@@ -1290,51 +1291,48 @@ pub(crate) fn simulate_reconstructors(
         let has_items = requirements
             .iter()
             .all(|(item, amount)| inventory_count(&snapshot.inventory, *item) >= *amount);
-        let efficiency = power.get(&key).copied().unwrap_or(0.0);
         let build_speed_multiplier = rules.unit_build_speed_for(snapshot.team).max(0.0);
-        let time_scale = building_time_scale(world, key);
-        let edelta = delta_ticks.max(0.0) * time_scale * efficiency.max(0.0);
-        let consume_scale = edelta * cost_multiplier.max(0.0);
-        let have_liquid = if recipe.liquid_rate <= 0.0 {
-            f32::MAX
-        } else if snapshot.stored_liquid == recipe.liquid_id {
-            snapshot.liquid_amount
+        drop(rules);
+        // Building.updateConsumption first computes all fractions with
+        // unit efficiency, then applies the minimum (including power).
+        let need = recipe.liquid_rate * delta * cost_multiplier;
+        let available = stored_liquid_amount(&snapshot, recipe.liquid_id);
+        let liquid_fraction = if need > 0.0 {
+            (available / need).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let efficiency = if active && has_items {
+            power
+                .get(&key)
+                .copied()
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0)
+                .min(liquid_fraction)
         } else {
             0.0
         };
-        let liquid_need = recipe.liquid_rate * consume_scale;
-        // ASTRA F07: ConsumeLiquid.efficiency is the available fraction, not a
-        // boolean "enough for a full tick".
-        let liquid_frac = if recipe.liquid_rate <= 0.0 || liquid_need <= 1e-9 {
-            1.0
-        } else {
-            (have_liquid / liquid_need).clamp(0.0, 1.0)
-        };
-        let arrived = if let Some(mut reconstructor) = world.tiles.get_mut(&key) {
-            apply_move_in(&mut reconstructor, delta_ticks.max(0.0))
-        } else {
-            false
-        };
-        changed = true;
-        if !arrived {
-            continue;
-        }
-        if !has_items || liquid_frac <= 0.0 || efficiency <= 0.0 {
-            continue;
-        }
+        let edelta = delta * efficiency;
         if let Some(mut reconstructor) = world.tiles.get_mut(&key) {
-            let progress_delta =
-                delta_ticks * time_scale * efficiency * liquid_frac * build_speed_multiplier;
-            reconstructor.production_progress += progress_delta;
+            changed = true;
             if recipe.liquid_rate > 0.0 {
-                reconstructor.liquid_amount = (reconstructor.liquid_amount
-                    - recipe.liquid_rate * consume_scale * liquid_frac)
-                    .max(0.0);
-                if reconstructor.liquid_amount <= 0.0001 {
-                    reconstructor.liquid_amount = 0.0;
-                    reconstructor.stored_liquid = -1;
+                reconstructor.payload_progress = efficiency;
+                if efficiency > 0.0 {
+                    // Consumption precedes updateTile, including the ticks
+                    // that move the input from the edge to the centre.
+                    let remaining =
+                        (available - recipe.liquid_rate * edelta * cost_multiplier).max(0.0);
+                    super::liquids::set_crafter_liquid(
+                        &mut reconstructor,
+                        recipe.liquid_id,
+                        remaining,
+                    );
                 }
             }
+            if !apply_move_in(&mut reconstructor, delta) {
+                continue;
+            }
+            reconstructor.production_progress += edelta * build_speed_multiplier;
             if reconstructor.production_progress >= recipe.build_time {
                 // Official: replace `payload.unit`, `progress %= 1f`, consume.
                 // The upgraded type has no further upgrade, so later ticks

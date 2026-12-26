@@ -87,6 +87,7 @@ Until subclass-typed state exists:
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_accum` | official `payVector.x`, `payVector.y` (length 2); empty means the origin |
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_rotation` | official `payRotation` (degrees) |
 | UnitAssembler 393-395 / Module 396 | `payload` / `payload_inventory` | one incoming UnitPayload/BuildPayload sliding to the centre; assembler stores deposited local plan stacks, while powered modules forward to their linked assembler |
+| Liquid-fed Reconstructor 382-383 / 389-392 | `payload_progress` | efficiency of the last consumption pass (0..=1), including the tick that exhausts a tank. The construction timer is independent. |
 | Reconstructor | `stored_amount` | legacy held-unit type + 1 marker; never authoritative for consumption or snapshot efficiency (use `payload`) |
 | ConstructBlock 5..=20 | `production_progress` | `ConstructBuild.progress` (0..=1) |
 | ConstructBlock 5..=20 | `stored_item` | `ConstructBuild.previous.id` (air = 0) |

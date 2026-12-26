@@ -74,14 +74,16 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         360 => Some(40.0),
         369 => Some(50.0),
         373 => Some(20.0),
-        382 | 383 => Some(80.0),
-        389..=391 => Some(10.0),
+        // Block.init sizes these tanks for ten seconds of consumption.
+        382 | 383 | 389..=392 => {
+            reconstructor_recipe(block).map(|recipe| (recipe.liquid_rate * 600.0).round())
+        }
         408 | 409 => Some(100.0),
         // 298 reinforced-bridge-conduit is a DirectionLiquidBridge with an
         // explicit liquidCapacity override; verified against the v159.7 JAR:
         // Blocks$243 sets liquidCapacity = 120.0f and range = 4 (javap).
         298 => Some(120.0),
-        192 | 198 | 209 | 392..=397 => Some(10.0),
+        192 | 198 | 209 | 393..=397 => Some(10.0),
         195 | 197 => Some(60.0),
         211 => Some(80.0),
         215 => Some(10.0),
@@ -121,7 +123,7 @@ pub(crate) fn set_crafter_liquid(tile: &mut DynamicTile, liquid: i16, amount: f3
     } else {
         tile.liquid_inventory.push((liquid, amount.max(0.0)));
     }
-    let threshold = if matches!(tile.block, 335 | 336) {
+    let threshold = if matches!(tile.block, 335 | 336 | 382 | 383 | 389..=392) {
         0.0
     } else {
         0.000001
@@ -130,6 +132,7 @@ pub(crate) fn set_crafter_liquid(tile: &mut DynamicTile, liquid: i16, amount: f3
     tile.stored_liquid = match tile.block {
         200 => 0,
         335 | 336 => 8,
+        382 | 383 | 389..=392 => liquid,
         _ => 9,
     };
     tile.liquid_amount = tile
@@ -157,8 +160,7 @@ pub(crate) fn liquid_can_output(block: i16, liquid: i16) -> bool {
             | 360
             | 382
             | 383
-            | 408
-            | 415
+            | 389..=392 | 408 | 415
     ) && (block != 189 || liquid == 3)
 }
 
@@ -455,6 +457,17 @@ pub(crate) fn accept_liquid_from(
     let Some(capacity) = liquid_capacity(target.block) else {
         return 0.0;
     };
+    if let Some(recipe) = reconstructor_recipe(target.block) {
+        if recipe.liquid_id != liquid || recipe.liquid_rate <= 0.0 {
+            return 0.0;
+        }
+        let current = stored_liquid_amount(&target, liquid);
+        let accepted = amount.max(0.0).min((capacity - current).max(0.0));
+        if accepted > 0.0 {
+            set_crafter_liquid(&mut target, liquid, current + accepted);
+        }
+        return accepted;
+    }
     if matches!(target.block, 200 | 201 | 335 | 336) {
         // Only consumed liquids enter these buildings. Each liquid has
         // independent storage up to block.liquidCapacity.
@@ -512,9 +525,6 @@ pub(crate) fn accept_liquid_from(
         return 0.0;
     }
     if target.block == SHOCKWAVE_TOWER_BLOCK && liquid != CYANOGEN_LIQUID {
-        return 0.0;
-    }
-    if matches!(target.block, 382 | 383) && liquid != 3 {
         return 0.0;
     }
     if matches!(target.block, 315 | 316) && liquid != 3 {

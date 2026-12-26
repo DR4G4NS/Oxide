@@ -249,6 +249,7 @@ def main() -> int:
         ], "CheckAssemblerSemantics", "ASSEMBLER_CLIENT_480_TICKS_SNAPSHOT_PASS")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
             "survival_conveyor_delivery_reconstructor_consumes_power_from_actual_payload",
+            "reconstructor_supply_limits_inputs_and_liquids_across_480_ticks",
             "f03_unit_factory_plan_minus_one_deselects",
         ], "CheckReconstructorSnapshots", "OK reconstructor complete snapshots")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [

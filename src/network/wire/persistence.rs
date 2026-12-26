@@ -336,6 +336,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             tile.payload_accum.is_empty()
         };
         let payload_progress_limit = match tile.block {
+            382 | 383 | 389..=392 => 1.0,
             398 | 399 => 45.0,
             400 | 401 => 35.0,
             402 => 220.0,

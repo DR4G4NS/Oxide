@@ -1412,10 +1412,12 @@ fn write_building_base(
             out.extend_from_slice(&amount.to_be_bytes());
         }
     }
-    // DynamicWorld does not model time scaling/disablers, so their optional
-    // module bits remain clear and these are full efficiency values.
-    out.push(255);
-    out.push(255);
+    let efficiency = match tile.block {
+        382 | 383 | 389..=392 => (tile.payload_progress.clamp(0.0, 1.0) * 255.0) as u8,
+        _ => 255,
+    };
+    out.push(efficiency);
+    out.push(efficiency);
     Ok(())
 }
 

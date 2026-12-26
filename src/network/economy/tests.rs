@@ -11113,3 +11113,113 @@ fn carrier_release_keeps_passenger_at_walls_and_avoids_counting_cap_twice() {
     assert!(!can_create_unit(&world, 1, 0));
     assert_eq!(world.enemies.len(), 3);
 }
+
+#[test]
+fn reconstructor_supply_limits_inputs_and_liquids_across_480_ticks() {
+    use crate::network::codec::{read_tcp_packet, Writes};
+    let mut trace = Vec::new();
+    let scenarios = [
+        (382, 2),
+        (383, 3),
+        (389, 38),
+        (390, 49),
+        (391, 43),
+        (392, 39),
+        (392, 44),
+        (392, 50),
+    ];
+    trace.write_i(scenarios.len() as i32).unwrap();
+    for (block, unit_type) in scenarios {
+        let world = erekir_test_world();
+        let key = (10 << 16) | 10;
+        let mut tile = erekir_tile(key, block, 0);
+        let mut unit = ground_unit_on_tile(45, unit_type, key, 100.0, 0.0);
+        unit.team = 1;
+        tile.team = 1;
+        tile.payload = Some(Box::new(CarriedPayload::Unit(unit)));
+        tile.payload_accum = vec![-12.0, 0.0];
+        let recipe = reconstructor_recipe(block).unwrap();
+        let liquid = recipe.liquid_id;
+        let cost = 1.25;
+        world.wave_rules.write().unit_cost_multiplier = cost;
+        world.wave_rules.write().unit_build_speed_multiplier = 1.5;
+        world.tiles.insert(key, tile);
+        let out = DashMap::new();
+        trace.write_s(block).unwrap();
+        trace.write_s(unit_type).unwrap();
+        trace.write_s(liquid).unwrap();
+        trace.write_f(liquid_capacity(block).unwrap()).unwrap();
+        for id in 0..11 {
+            let accepted = accept_liquid(&world, key, id, 1.0);
+            assert_eq!(accepted > 0.0, id == liquid);
+            trace.write_bool(accepted > 0.0).unwrap();
+            let mut tile = world.tiles.get_mut(&key).unwrap();
+            tile.stored_liquid = -1;
+            tile.liquid_amount = 0.0;
+            tile.liquid_inventory.clear();
+        }
+        for item in 0..22 {
+            let mut count = 0;
+            while accept_logistics_item_from(&world, key, item, None, 0) {
+                count += 1;
+                assert!(count <= 3000);
+            }
+            trace.write_i(count).unwrap();
+        }
+        let mut progress = 0.0;
+        for tick in 1..=480 {
+            let supply = match tick {
+                1 | 160..=180 | 306..=359 => 0.0,
+                360 => 0.25,
+                _ => [0.25, 1.20, 0.75, 0.20, 0.0, 0.51, 1.40][tick % 7],
+            };
+            let offered = recipe.liquid_rate * cost * supply;
+            let delivered = accept_liquid(&world, key, liquid, offered);
+            trace.write_f(offered).unwrap();
+            trace.write_f(delivered).unwrap();
+            let status = if tick == 360 {
+                1.0
+            } else {
+                [1.0, 0.625, 0.25, 0.0, 0.875][tick % 5]
+            };
+            let power = HashMap::from([(key, status)]);
+            trace.write_f(status).unwrap();
+            simulate_reconstructors(&world, &out, 1.0, &power);
+            let tile = world.tiles.get(&key).unwrap().clone();
+            assert!(
+                tile.production_progress >= progress
+                    && tile.production_progress <= progress + 1.501
+            );
+            progress = tile.production_progress;
+            trace.write_f(progress).unwrap();
+            trace.write_f(tile.liquid_amount).unwrap();
+            trace.write_f(unit_block_pay_vector(&tile).0).unwrap();
+            if [12, 160, 360, 480].contains(&tick) {
+                let reply = crate::network::wire::encode_block_snapshot(&world, &tile, &power)
+                    .unwrap()
+                    .unwrap();
+                let packet = read_tcp_packet(reply.as_slice()).unwrap();
+                assert_eq!(&packet[5..9], &key.to_be_bytes());
+                assert_eq!(&packet[9..11], &block.to_be_bytes());
+                trace.write_i((packet.len() - 11) as i32).unwrap();
+                trace.extend_from_slice(&packet[11..]);
+            }
+            if tick == 480 {
+                let save = crate::engine::save_io::write_msav_building_chunk_for_version(&tile, 13)
+                    .unwrap();
+                trace.extend_from_slice(&save);
+            }
+        }
+        assert!(
+            (progress - 346.71).abs() < 0.001,
+            "block {block}, {progress}"
+        );
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+        std::fs::write(
+            std::path::PathBuf::from(dir).join("reconstructor-supply.bin"),
+            trace,
+        )
+        .unwrap();
+    }
+}
