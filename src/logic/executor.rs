@@ -2146,19 +2146,20 @@ impl ExecutorState {
     pub(crate) fn update_processor(
         &mut self,
         view: &WorldView,
-        default: usize,
+        stats: crate::game::logic_blocks::LogicStats,
         delta: f32,
         efficiency: f32,
     ) {
         if self.rejected || self.program.instructions.is_empty() {
             return;
         }
+        let default = stats.ipt as usize;
         self.tick_delta = delta;
         let rate = self.current_rate(default);
         let ipt = &mut self.vars[self.program.ipt_var];
         ipt.isobj = false;
         ipt.numval = rate as f64;
-        self.accumulator = self.accumulator.min((5 * rate) as f32);
+        self.accumulator = self.accumulator.min((stats.scale * rate) as f32);
         let ran = self.run_steps(Some(view), self.accumulator as usize);
         self.accumulator -= ran as f32;
         // setrate can change the amount deposited for the next tick.

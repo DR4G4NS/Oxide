@@ -12,11 +12,8 @@ use dashmap::DashMap;
 use super::*;
 
 pub(crate) fn memory_capacity(block: i16) -> Option<usize> {
-    match block {
-        435 => Some(64),
-        436 | 444 => Some(512),
-        _ => None,
-    }
+    let size = crate::game::logic_blocks::logic_stats(block).memory;
+    (size > 0).then_some(size)
 }
 
 pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {

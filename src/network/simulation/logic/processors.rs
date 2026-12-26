@@ -144,7 +144,7 @@ fn process(world: &DynamicWorld, tile: &ProgramTile, out: &dyn FrameEmit, delta:
         };
         state.update_processor(
             &view,
-            processor::budget(tile.block) as usize,
+            crate::game::logic_blocks::logic_stats(tile.block),
             delta,
             efficiency * scale,
         );

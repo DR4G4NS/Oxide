@@ -1240,32 +1240,18 @@ pub fn encode_memory_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::
 }
 
 pub fn encode_canvas_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
     // CanvasBuild.write: i32 data.length + raw bytes. The configured pixels
     // arrive as a TypeIO byte[] object config (tag 14 + i32 length + data).
     encode_simple_wall_sync(output, tile)?;
-    if let Some(data) = canvas_data(tile) {
-        output.write_i(data.len() as i32)?;
-        output.extend_from_slice(data);
-    } else {
-        output.write_i(0)?; // zero-length canvas; the client keeps its own buffer.
-    }
-    Ok(())
+    super::logic_io::write_canvas(output, tile)
 }
 
 /// The packed pixel buffer of a configured canvas block, if any.
 pub(crate) fn canvas_data(tile: &DynamicTile) -> Option<&[u8]> {
-    if !matches!(tile.block, 440 | 441) {
+    if !super::logic_io::valid_canvas(tile.block, &tile.config) {
         return None;
     }
-    match tile.config.as_slice() {
-        [14, a, b, c, d, rest @ ..]
-            if rest.len() == i32::from_be_bytes([*a, *b, *c, *d]) as usize =>
-        {
-            Some(rest)
-        }
-        _ => None,
-    }
+    building_config::byte_array_payload(&tile.config)
 }
 
 pub fn encode_payload_conveyor_sync(
@@ -1564,14 +1550,8 @@ pub fn encode_logic_processor_sync(
 }
 
 pub fn encode_logic_display_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
     encode_simple_wall_sync(output, tile)?;
-    if matches!(tile.block, 437..=439) {
-        output.write_bool(false)?; // no transform matrix
-    } else {
-        output.write_i(0)?; // empty canvas data; the client retains its zero-filled buffer
-    }
-    Ok(())
+    super::logic_io::write_display(output, tile)
 }
 
 pub fn encode_unit_factory_sync(

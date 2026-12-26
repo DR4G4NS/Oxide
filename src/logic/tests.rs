@@ -1,3 +1,4 @@
+mod io;
 mod memory;
 mod processor;
 use super::view::{

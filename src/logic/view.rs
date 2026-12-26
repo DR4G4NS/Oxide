@@ -126,12 +126,25 @@ impl<'a> WorldView<'a> {
         };
         let team = self.processor_team();
         let tile = self.world.tiles.get(&pos)?;
+        if matches!(tile.block, 430 | 442 | 445) {
+            let index = usize::try_from(addr.num() as i32).ok()?;
+            return tile
+                .message
+                .as_deref()?
+                .encode_utf16()
+                .nth(index)
+                .map(|c| SensorValue::Num(f64::from(c)));
+        }
         if !privileged && (tile.team != team || matches!(tile.block, 443 | 444)) {
             return None;
         }
         if matches!(tile.block, 432..=434 | 443) {
             drop(tile);
             return self.world.logic_executors.get(&pos)?.read_processor(addr);
+        }
+        if matches!(tile.block, 440 | 441) {
+            return crate::network::buildings::logic_io::pixel(&tile, addr.num() as i32)
+                .map(|c| SensorValue::Num(f64::from(c)));
         }
         tile.memory_value(i64::from(addr.num() as i32))
     }
@@ -157,7 +170,16 @@ impl<'a> WorldView<'a> {
             }
             return;
         }
-        if tile.set_memory_value(i64::from(addr.num() as i32), value) {
+        let changed = if matches!(tile.block, 440 | 441) {
+            crate::network::buildings::logic_io::set_pixel(
+                &mut tile,
+                addr.num() as i32,
+                value.num() as i32,
+            )
+        } else {
+            tile.set_memory_value(i64::from(addr.num() as i32), value)
+        };
+        if changed {
             self.world
                 .persistence_dirty
                 .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -183,9 +205,12 @@ impl<'a> WorldView<'a> {
                 if owned {
                     // PrintFlushI appends min(textBuffer.length,
                     // maxTextLength) — a UTF-16 code-unit cap.
-                    let mut capped: String = String::new();
+                    let max = crate::game::logic_blocks::logic_stats(tile.block).text;
+                    let mut length = 0;
+                    let mut capped = String::new();
                     for character in text.chars() {
-                        if capped.encode_utf16().count() + character.len_utf16() > 400 {
+                        length += character.len_utf16();
+                        if length > max {
                             break;
                         }
                         capped.push(character);
@@ -209,12 +234,15 @@ impl<'a> WorldView<'a> {
         let Some(tile) = self.world.tiles.get(&pos) else {
             return;
         };
+        let block = tile.block;
         let owned = matches!(tile.block, 437..=439) && (privileged || tile.team == team);
         drop(tile);
         if !owned || commands.is_empty() {
             return;
         }
-        let mut queue = self.world.logic_display_commands.entry(pos).or_default();
+        let (root, _, _) =
+            crate::network::buildings::logic_io::display_layout(self.world, pos, block);
+        let mut queue = self.world.logic_display_commands.entry(root).or_default();
         let room = MAX_DISPLAY_BUFFER.saturating_sub(queue.len());
         queue.extend_from_slice(&commands[..commands.len().min(room)]);
     }

@@ -8,7 +8,8 @@ use crate::network::world::{DynamicTile, DynamicWorld, SessionPlayer};
 
 use crate::network::buildings::construction::{block_footprint, dynamic_at};
 use crate::network::buildings::{
-    config as building_config, placement as building_placement, power as power_nodes, processor,
+    config as building_config, logic_io, placement as building_placement, power as power_nodes,
+    processor,
 };
 use crate::network::decoders::decode_unit_command_config;
 use crate::network::economy::payload::decode_constructor_recipe;
@@ -111,25 +112,10 @@ pub(crate) fn valid_tile_config(block: i16, config: &[u8]) -> bool {
             config,
             [building_config::TYPEIO_BOOLEAN, 0] | [building_config::TYPEIO_BOOLEAN, 1]
         ),
-        // SwitchBlock is configured with a TypeIO Boolean (tapped to toggle).
-        431 => matches!(config, [1, 0] | [1, 1] | [10, 0] | [10, 1]),
-        // Message blocks accept a TypeIO String (tag 4 + u16 length + utf8).
-        430 | 442 => {
-            matches!(config, [4, high, low, rest @ ..]
-                if rest.len() == i16::from_be_bytes([*high, *low]) as usize)
-        }
-        // CanvasBuild.config(byte[]): TypeIO tag 14 + i32 length + packed
-        // pixels; the length MUST equal the block's fixed buffer
-        // (canvasSize^2 * log2(palette=8) bits -> 54 / 216 bytes,
-        // CanvasBlock.init + Blocks.java canvasSize 12 / 24).
-        440 | 441 => {
-            matches!(config, [14, a, b, c, d, rest @ ..]
-                if rest.len() == i32::from_be_bytes([*a, *b, *c, *d]) as usize)
-                && match block {
-                    440 => config.len() == 59,
-                    _ => config.len() == 221,
-                }
-        }
+        // A historical Oxide boolean occupied two bytes with tag 1.
+        431 | 446 => matches!(config, [1 | 10, 0 | 1]),
+        430 | 442 | 445 => logic_io::message_config(block, config).is_some(),
+        440 | 441 => logic_io::valid_canvas(block, config),
         // Processor program, link toggle, or privileged display tag.
         432..=434 | 443 => processor::links::valid_config(block, config),
         // Sandbox source selection is a nullable typed Content object.
@@ -255,6 +241,12 @@ pub(crate) fn apply_tile_config(
     {
         return false;
     }
+    if matches!(tile.block, 445 | 446) {
+        let rules = world.wave_rules.read();
+        if !rules.editor && !rules.allow_edit_world_processors {
+            return false;
+        }
+    }
     if processor::budget(tile.block) > 0 {
         return processor::links::apply_config(world, &tile, config);
     }
@@ -305,24 +297,14 @@ pub(crate) fn apply_tile_config(
             live.production_progress = 0.0;
         }
     }
-    if live.block == 431 {
+    if matches!(live.block, 431 | 446) {
         match config {
             [1, value] | [10, value] => live.enabled = *value != 0,
             _ => {}
         }
     }
-    if matches!(live.block, 430 | 442) {
-        if let [4, high, low, rest @ ..] = config {
-            let len = i16::from_be_bytes([*high, *low]) as usize;
-            if rest.len() == len {
-                live.message = Some(String::from_utf8_lossy(rest).into_owned());
-            }
-        }
-    }
-    // CanvasBuild.config: the raw byte[] payload lands in `config` (tag 14 +
-    // i32 length + pixels) and encode_canvas_sync re-emits it verbatim.
-    if matches!(live.block, 440 | 441) {
-        live.payload_progress = 0.0; // invalidated -> repaint on clients
+    if matches!(live.block, 430 | 442 | 445) {
+        live.message = logic_io::message_config(live.block, config);
     }
     let factory_command = configured_unit_command(&live);
     live.config.clear();

@@ -356,6 +356,7 @@ impl WorldView<'_> {
                     Size => num(content::block_size(id)),
                     Solid => num(content::block_navigation(id).solid),
                     ItemCapacity => num(stats.item_capacity),
+                    MemoryCapacity => economy::memory_capacity(id).map_or(NULL, |n| num(n as f64)),
                     LiquidCapacity => num(stats.liquid_capacity),
                     PowerCapacity => num(stats.power_capacity),
                     _ => NULL,
@@ -429,6 +430,36 @@ impl WorldView<'_> {
                 stats.items
             }),
             LiquidCapacity => num(stats.liquids),
+            DisplayWidth | DisplayHeight if matches!(block, 437..=441) => {
+                let (_, w, h) = crate::network::buildings::logic_io::display_layout(
+                    self.world,
+                    tile.position,
+                    block,
+                );
+                num(if item == DisplayWidth {
+                    w as f64
+                } else {
+                    h as f64
+                })
+            }
+            BufferSize if matches!(block, 430 | 442 | 445) => num(tile
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .encode_utf16()
+                .count() as f64),
+            BufferSize if matches!(block, 437..=439) => {
+                let (root, _, _) = crate::network::buildings::logic_io::display_layout(
+                    self.world,
+                    tile.position,
+                    block,
+                );
+                num(self
+                    .world
+                    .logic_display_commands
+                    .get(&root)
+                    .map_or(0, |commands| commands.len()) as f64)
+            }
             MemoryCapacity => economy::memory_capacity(block).map_or(NULL, |n| num(n as f64)),
             TotalPower => num(tile.power_stored),
             PayloadCount => num(tile.payload_inventory.iter().map(|&(_, n)| n).sum::<i32>()

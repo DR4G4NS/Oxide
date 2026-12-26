@@ -1652,6 +1652,11 @@ pub fn apply_msav_building_tail(
         return turret::read_tail(tile, extra, turret::revision(stats), stats);
     }
     match tile.block {
+        430 | 431 | 437..=442 | 445 | 446 => crate::network::buildings::logic_io::read_tail(
+            tile,
+            extra,
+            crate::game::content::block_stats(tile.block).revision,
+        ),
         435 | 436 | 444 => crate::network::buildings::data::read_memory(
             tile,
             extra,

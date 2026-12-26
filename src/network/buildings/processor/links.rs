@@ -25,12 +25,7 @@ impl LinkAccess {
         let rules = world.wave_rules.read();
         Self {
             center: building_world_center(position, block),
-            range: match block {
-                432 => 80.,
-                433 => 176.,
-                434 => 336.,
-                _ => f32::MAX,
-            },
+            range: crate::game::logic_blocks::logic_stats(block).range,
             team,
             privileged: block == 443,
             excluded: (!rules.world_processor_player_link).then_some(rules.default_team),

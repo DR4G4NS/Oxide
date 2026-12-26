@@ -1,6 +1,7 @@
 pub mod block_names;
 pub mod bullet_catalog;
 pub mod content;
+pub(crate) mod logic_blocks;
 pub mod mounts;
 pub mod status;
 pub mod turrets;

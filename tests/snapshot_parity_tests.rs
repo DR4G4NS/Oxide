@@ -1199,7 +1199,11 @@ fn logic_display_and_canvas_snapshots_match_build_write() {
         let mut input = decode(encode(block, |_| {}));
         assert_eq!(input.read_b().unwrap(), 8);
         read_base_tail(&mut input, 255, 255);
-        assert_eq!(input.read_i().unwrap(), 0, "canvas data length");
+        let bytes = if block == 440 { 54 } else { 288 };
+        assert_eq!(input.read_i().unwrap(), bytes, "canvas data length");
+        for _ in 0..bytes {
+            assert_eq!(input.read_b().unwrap(), 0);
+        }
         assert_consumed(&mut input);
     }
 }

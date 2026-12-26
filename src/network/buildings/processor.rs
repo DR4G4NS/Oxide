@@ -33,20 +33,11 @@ fn invalid() -> Error {
 }
 
 pub(crate) fn budget(block: i16) -> i16 {
-    match block {
-        432 => 2,
-        433 | 443 => 8,
-        434 => 25,
-        _ => 0,
-    }
+    crate::game::logic_blocks::logic_stats(block).ipt
 }
 
 pub(crate) fn limit(block: i16) -> i16 {
-    if block == 443 {
-        1000
-    } else {
-        budget(block)
-    }
+    crate::game::logic_blocks::logic_stats(block).maximum
 }
 
 fn saved_rate(block: i16, rate: i16) -> i16 {

@@ -28,6 +28,7 @@ pub(crate) use plans::{
 };
 pub(crate) mod config;
 pub mod data;
+pub(crate) mod logic_io;
 pub mod placement;
 pub mod power;
 pub(crate) mod processor;

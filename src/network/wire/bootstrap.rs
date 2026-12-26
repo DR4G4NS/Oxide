@@ -163,6 +163,17 @@ fn network_building_state(
                 tile.position, err
             ),
         }
+    } else if matches!(tile.block, 430 | 431 | 437..=442 | 445 | 446) {
+        if let Err(err) = crate::network::buildings::logic_io::read_tail(
+            &mut tile,
+            &building.extra_data,
+            building.revision,
+        ) {
+            warn!(
+                "Ignored invalid logic I/O data at {}: {}",
+                tile.position, err
+            );
+        }
     } else if matches!(tile.block, 432..=434 | 443) {
         if let Err(err) = crate::network::buildings::processor::read_tail(
             &mut tile,
