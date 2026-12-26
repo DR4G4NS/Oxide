@@ -3,6 +3,7 @@ pub mod bullet_catalog;
 pub mod content;
 pub mod mounts;
 pub mod status;
+pub mod turrets;
 pub mod unit_types;
 
 /// Arc Position.within compares squared distances and excludes the boundary.

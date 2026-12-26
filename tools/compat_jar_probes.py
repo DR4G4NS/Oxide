@@ -42,6 +42,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportLiquidStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBulletStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportMountStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportTurretStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLogicIds.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
@@ -208,9 +209,12 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
-    for family in ("Unit", "Block", "Item", "Liquid", "Bullet", "Mount"):
+    for family in ("Unit", "Block", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+        exporter = [f"Export{family}Stats"]
+        if family in ("Barrel", "Ordnance"):
+            exporter = ["ExportTurretStats", family.lower()]
         stats = subprocess.run(
-            ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", f"Export{family}Stats"],
+            ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", *exporter],
             capture_output=True, text=True,
         )
         source = REPO_ROOT / f"src/game/{family.lower()}_stats.tsv"
