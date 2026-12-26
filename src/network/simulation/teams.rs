@@ -1,5 +1,6 @@
 //! Global rules for active teams run before individual controllers.
 //! Keep the ordering intact when multiple providers can create core ships.
+mod growth;
 use crate::{
     game::{content::item_stats, unit_types::core_block_unit_type},
     network::{
@@ -114,7 +115,8 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
         }
         if design {
             let spawn = {
-                let mut base = world.strategy.bases.entry(team).or_default();
+                let mut entries = world.strategy.bases.lock();
+                let base = entries.entry(team).or_default();
                 rule.ai_core_spawn
                     && crate::network::combat::aim::command::support::due(
                         &mut base.last_spawn,
@@ -125,6 +127,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
             if spawn {
                 changed |= reinforce(world, team, 2);
             }
+            changed |= growth::update(world, team, &cores, rule.build_ai_tier, now);
         }
         if rule.rts_ai {
             changed |= rts::update_team(world, team, &rule, now);

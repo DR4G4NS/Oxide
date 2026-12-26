@@ -21,13 +21,24 @@ pub(crate) enum Progress {
 }
 
 fn allowed(world: &DynamicWorld, team: u8, block: i16) -> bool {
-    let count = live_team_building_count(world, team, block);
     let rules = world.wave_rules.read();
     let sandbox =
         rules.infinite_resources || world.game_state.infinite_resources.load(Ordering::Relaxed);
-    is_player_buildable(block, sandbox)
-        && !rules.block_banned(block)
-        && !rules.is_over_placement_limit(block, count, team)
+    let wave = rules.waves_enabled && team == rules.wave_team;
+    if !is_player_buildable(block, sandbox) || (rules.block_banned(block) && !wave) {
+        return false;
+    }
+    // Checking every building for every tile of a proposed design is
+    // unnecessary unless the team actually has a placement limit.
+    if !rules.is_over_placement_limit(block, usize::MAX, team) {
+        return true;
+    }
+    drop(rules);
+    let count = live_team_building_count(world, team, block);
+    !world
+        .wave_rules
+        .read()
+        .is_over_placement_limit(block, count, team)
 }
 
 fn matches_plan(tile: &DynamicTile, team: u8, p: &UnitBuildPlan) -> bool {
@@ -66,7 +77,7 @@ pub(crate) fn valid(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
     })
 }
 
-fn occupied_by_ground_unit(world: &DynamicWorld, p: &UnitBuildPlan) -> bool {
+pub(crate) fn occupied_by_ground_unit(world: &DynamicWorld, p: &UnitBuildPlan) -> bool {
     if !crate::game::content::building_check_solid(p.block, false) {
         return false;
     }

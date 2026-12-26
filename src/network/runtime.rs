@@ -344,7 +344,7 @@ pub fn spawn_runtime_commands(
                         world.unit_orders.clear();
                         world.strategy.units.clear();
                         world.strategy.commanders.clear();
-                        world.strategy.bases.clear();
+                        world.strategy.bases.lock().clear();
                         for order in loaded.unit_orders {
                             world.unit_orders.insert(order.unit_id, order);
                         }

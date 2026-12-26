@@ -3,6 +3,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
     generate_stats("unit", "UnitStats");
+    generate_stats("environment", "EnvironmentStats");
     generate_stats("block", "BlockStats");
     generate_stats("item", "ItemStats");
     generate_stats("color", "ColorStats");

@@ -6,13 +6,21 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Default)]
 pub(crate) struct Strategy {
     pub commanders: DashMap<u8, Commander>,
-    pub bases: DashMap<u8, Base>,
+    pub bases: parking_lot::Mutex<HashMap<u8, Base>>,
     pub units: DashMap<i32, Orders>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Base {
     pub last_spawn: f32,
+    pub refresh: f32,
+    pub step: f32,
+    pub started: bool,
+    pub scanning: bool,
+    pub cursor: Option<(i32, i32)>,
+    pub steps: i32,
+    pub corridor: HashSet<i32>,
+    pub path_progress: HashSet<i32>,
 }
 
 #[derive(Debug, Default)]

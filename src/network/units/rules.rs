@@ -378,6 +378,7 @@ pub(crate) struct WaveRules {
     pub(crate) air_use_spawns: bool,
     pub(crate) random_wave_ai: bool,
     pub(crate) limit_map_area: bool,
+    pub(crate) border_darkness: bool,
     pub(crate) limit_x: i32,
     pub(crate) limit_y: i32,
     pub(crate) limit_width: i32,
@@ -483,6 +484,7 @@ impl Default for WaveRules {
             air_use_spawns: false,
             random_wave_ai: false,
             limit_map_area: false,
+            border_darkness: true,
             limit_x: 0,
             limit_y: 0,
             limit_width: 1,
@@ -940,6 +942,7 @@ impl WaveRules {
             }
             "airUseSpawns" => self.air_use_spawns = flag()?,
             "randomWaveAI" => self.random_wave_ai = flag()?,
+            "borderDarkness" => self.border_darkness = flag()?,
             "limitMapArea" => self.limit_map_area = flag()?,
             "limitX" => self.limit_x = integer()?,
             "limitY" => self.limit_y = integer()?,
@@ -1329,6 +1332,7 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     );
     insert_bool(&mut root, "airUseSpawns", rules.air_use_spawns);
     insert_bool(&mut root, "randomWaveAI", rules.random_wave_ai);
+    insert_bool(&mut root, "borderDarkness", rules.border_darkness);
     insert_bool(&mut root, "limitMapArea", rules.limit_map_area);
     insert_i64(&mut root, "limitX", i64::from(rules.limit_x));
     insert_i64(&mut root, "limitY", i64::from(rules.limit_y));
@@ -1999,6 +2003,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             unit_crash_damage_multiplier: mult("unitCrashDamageMultiplier", 1.0),
             air_use_spawns: flag("airUseSpawns", false),
             random_wave_ai: flag("randomWaveAI", false),
+            border_darkness: flag("borderDarkness", true),
             limit_map_area: flag("limitMapArea", false),
             limit_x: value
                 .get("limitX")

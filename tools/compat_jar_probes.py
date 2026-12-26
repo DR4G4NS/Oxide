@@ -43,6 +43,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportUnitStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBlockStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportItemStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportEnvironmentStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportColorStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLiquidStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBulletStats.java"),
@@ -98,6 +99,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckDeployment.java"),
          str(REPO_ROOT / "tools/inspect/CheckTeamCores.java"),
          str(REPO_ROOT / "tools/inspect/CheckBaseParts.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBaseGrowth.java"),
          str(REPO_ROOT / "tools/inspect/CheckSquads.java"),
          str(REPO_ROOT / "tools/inspect/CheckSquadOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckMissileFlight.java"),
@@ -289,7 +291,7 @@ def main() -> int:
         if costs.returncode or costs.stdout != (REPO_ROOT / f"src/game/{family}.tsv").read_text():
             fail(f"{family} differ from initialized target JAR: {costs.stderr}")
         print(f"OK initialized {family}")
-    for family in ("Unit", "Block", "Logic", "Status", "Support", "Projector", "Transport", "Field", "Barrier", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Environment", "Logic", "Status", "Support", "Projector", "Transport", "Field", "Barrier", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
         if family in ("Barrel", "Ordnance"):
             exporter = ["ExportTurretStats", family.lower()]
@@ -460,6 +462,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [
             "base_designs_sort_anchors_rotate_multiblocks_and_transform_relative_links",
         ], "CheckBaseParts", f"OK base designs build={target.build} parts=168 tiles=50680")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [
+            "base_growth_queues_complete_designs_and_reserves_a_ground_route",
+        ], "CheckBaseGrowth", f"OK base growth build={target.build} cases=72 ticks=25920 routes=36 designs=1134 tiles=57804")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "team_core_rules_refill_respawn_and_respect_pvp_and_editor",
         ], "CheckTeamCores", f"OK team rules build={target.build} cases=84 ticks=72072 units=157467 stocks=192192 packets=150")

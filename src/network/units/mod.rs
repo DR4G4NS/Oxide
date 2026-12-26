@@ -30,6 +30,8 @@ mod cargo_tests;
 pub(crate) mod formation;
 #[cfg(test)]
 mod formation_tests;
+#[cfg(test)]
+mod growth_tests;
 pub(crate) mod mining;
 pub(crate) mod nearby;
 pub(crate) mod physics;

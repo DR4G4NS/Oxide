@@ -146,8 +146,8 @@ pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bo
         .destruction
         .lock()
         .rand
-        .below(cores.len() as u32);
-    let core = cores[index as usize];
+        .sequence_index(cores.len());
+    let core = cores[index];
     if let Some(mut u) = world.enemies.get_mut(&id) {
         (u.x, u.y) = building_world_center(core.position, core.block);
     }

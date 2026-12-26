@@ -56,6 +56,16 @@ impl ArcRand {
         }
     }
 
+    /// Seq.random uses Rand.random(0, size - 1). A singleton never
+    /// advances the random stream, unlike a direct nextInt(1) call.
+    pub(crate) fn sequence_index(&mut self, size: usize) -> usize {
+        if size <= 1 {
+            0
+        } else {
+            self.below(size as u32) as usize
+        }
+    }
+
     pub fn range(&mut self, magnitude: f32) -> f32 {
         self.next_float() * magnitude * 2.0 - magnitude
     }

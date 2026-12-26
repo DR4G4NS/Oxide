@@ -5,7 +5,7 @@
 mod deployment;
 #[cfg(test)]
 pub(crate) use deployment::flyer_origin;
-pub(crate) use deployment::{spawn_effect, spawn_wave, spawn_wave_at};
+pub(crate) use deployment::{last_ground_spawn, spawn_effect, spawn_wave, spawn_wave_at};
 
 use crate::network::buildings::power as power_nodes;
 use dashmap::DashMap;

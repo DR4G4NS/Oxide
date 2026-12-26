@@ -84,7 +84,15 @@ pub(crate) fn flyer_origin(world: &DynamicWorld, tile: (i16, i16), air_use_spawn
     )
 }
 
-fn origins(world: &DynamicWorld, out: &dyn FrameEmit) -> (Vec<Origin>, Vec<Origin>) {
+/// Base planning consults the same ground entries without triggering
+/// the drop-zone damage associated with an actual wave.
+pub(crate) fn last_ground_spawn(world: &DynamicWorld) -> Option<(i32, i32)> {
+    let ground = origins(world, None).0;
+    let at = ground.last()?.point;
+    let (x, y) = (world_to_tile(at.0), world_to_tile(at.1));
+    super::navigation_index(world, x, y).map(|_| (x, y))
+}
+fn origins(world: &DynamicWorld, out: Option<&dyn FrameEmit>) -> (Vec<Origin>, Vec<Origin>) {
     let (waves, air, cores, wave_team, default_team, radius) = {
         let r = world.wave_rules.read();
         (
@@ -109,6 +117,7 @@ fn origins(world: &DynamicWorld, out: &dyn FrameEmit) -> (Vec<Origin>, Vec<Origi
             let point = (f32::from(tile.0) * 8., f32::from(tile.1) * 8.);
             ground.push(Origin { key, point });
             // Shockwaves belong to overlays and execute before any unit adds.
+            let Some(out) = out else { continue };
             apply_allied_splash_damage_for_team(
                 world,
                 out,
@@ -165,7 +174,7 @@ pub(crate) fn spawn_wave(world: &DynamicWorld, out: &dyn FrameEmit) {
         .extras
         .spawner_until
         .store((now + 121.).to_bits(), Ordering::Relaxed);
-    let (ground, flyers) = origins(world, out);
+    let (ground, flyers) = origins(world, Some(out));
     let mut spawned = 0;
     for group in groups(world) {
         let air = unit_movement(group.spec.unit_type).flying;
