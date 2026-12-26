@@ -195,7 +195,7 @@ pub(crate) fn initial_base(kind: i16) -> Option<f32> {
 /// Remember only deliberate movement. A conveyor, push or knockback can
 /// displace a stationary unit without changing the direction of its feet.
 pub(crate) fn walked(world: &DynamicWorld, u: &EnemyUnit) {
-    if !unit_stats(u.unit_type).is_some_and(|s| s.mech) {
+    if !unit_stats(u.unit_type).is_some_and(|s| s.mech || s.tank) {
         return;
     }
     if let Some(sample) = world.game_state.extras.unit_motion.lock().get_mut(&u.id) {

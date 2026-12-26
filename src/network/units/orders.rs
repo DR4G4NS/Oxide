@@ -279,9 +279,7 @@ pub(crate) fn clear_builder_plans(world: &DynamicWorld, unit_id: i32) {
 /// `unit.clearBuilding()`, and a brand-new LogicAI (empty control/plan/
 /// aim). Maps to dropping kinds 6-9, `mine_progress`, and `build_plans`.
 pub(crate) fn clear_on_first_logic_takeover(world: &DynamicWorld, unit_id: i32) {
-    world.game_state.extras.builders.remove(&unit_id);
-    world.mono_mining_targets.remove(&unit_id);
-    clear_transient_logic_orders(world, unit_id);
+    clear_controller_memory(world, unit_id);
     clear_builder_plans(world, unit_id);
 }
 
@@ -384,10 +382,22 @@ pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
     }
 }
 
-pub(super) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
+fn clear_controller_memory(world: &DynamicWorld, unit_id: i32) {
     world.game_state.extras.builders.remove(&unit_id);
     world.mono_mining_targets.remove(&unit_id);
+    if let Some(mut weapons) = world.game_state.extras.weapons.get_mut(&unit_id) {
+        // A new AI must acquire its own target. The physical mounts
+        // and any in-progress volleys stay on the body.
+        weapons.tracking = Default::default();
+        weapons.guidance = Default::default();
+        weapons.support = Default::default();
+        weapons.turning_away = false;
+    }
     clear_transient_logic_orders(world, unit_id);
+}
+
+pub(super) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
+    clear_controller_memory(world, unit_id);
     let default_command = world
         .enemies
         .get(&unit_id)

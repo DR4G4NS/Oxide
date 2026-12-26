@@ -35,6 +35,8 @@ public final class CheckFlights {
         Vars.world.resize(128,128).fill();
         var tile=Vars.world.tile(64,64);
         tile.setBlock(Blocks.coreShard,Team.sharded,0);
+        Vars.indexer.addIndex(tile);
+        Vars.state.teams.registerCore((mindustry.world.blocks.storage.CoreBlock.CoreBuild)tile.build);
         tile.build.health=50000;
         int total=0;
         try(var stream=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"bullet-flights.bin"))))){

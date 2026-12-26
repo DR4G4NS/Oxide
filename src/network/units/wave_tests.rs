@@ -1,0 +1,458 @@
+use super::{authority_tests::authority_world, *};
+use crate::{
+    compat_target::SimulationVersion,
+    game::{
+        mounts::weapon_mounts,
+        unit_types::{unit_stats, WaveAI, UNIT_COUNT},
+    },
+    network::{
+        buildings::construction::block_footprint,
+        codec::Writes,
+        combat::{aim::command::wave, mounts},
+        outbound::NOOP,
+        world::{register_team_core, DynamicTile, ProjectileHit, TeamCore},
+    },
+    state::weapons::Armament,
+};
+
+fn place(world: &DynamicWorld, at: i32, block: i16, team: u8) {
+    let occupied = block_footprint(world, at, block).unwrap();
+    for p in &occupied {
+        world.tile_footprint.insert(*p, at);
+    }
+    let health = crate::game::content::block_health(block);
+    if block == 339 {
+        register_team_core(
+            world,
+            team,
+            TeamCore {
+                position: at,
+                block,
+                health,
+                max_health: health,
+            },
+        );
+    }
+    world.tiles.insert(
+        at,
+        DynamicTile {
+            position: at,
+            block,
+            team,
+            occupied,
+            health,
+            inventory: if matches!(block, 308 | 315 | 182) {
+                vec![(0, 1)]
+            } else {
+                vec![]
+            },
+            ..Default::default()
+        },
+    );
+}
+
+fn target_key(hit: Option<ProjectileHit>) -> i32 {
+    match hit {
+        None => -1,
+        Some(ProjectileHit::Building(p) | ProjectileHit::Core(_, p)) => p,
+        Some(ProjectileHit::Unit(id) | ProjectileHit::Player(id)) => id,
+    }
+}
+
+#[test]
+fn wave_controllers_track_chassis_mounts_flag_priorities_and_escorts() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        compare(version);
+    }
+}
+
+fn compare(version: SimulationVersion) {
+    let mut data = Vec::new();
+    let (mut routes, mut ticks, mut shots, mut triggers) = (0, 0, 0, 0);
+    for kind in 0..UNIT_COUNT as i16 {
+        let s = unit_stats(kind).unwrap();
+        if s.internal
+            || matches!(
+                s.wave_ai,
+                WaveAI::No | WaveAI::Cargo | WaveAI::Assembler | WaveAI::Missile
+            )
+        {
+            continue;
+        }
+        let selected: Vec<_> = weapon_mounts(kind)
+            .iter()
+            .filter(|w| mounts::controlled(w) && w.ai_controllable && !w.no_attack)
+            .collect();
+        for mode in 0..5 {
+            if matches!(mode, 2 | 3)
+                && !matches!(
+                    s.wave_ai,
+                    WaveAI::Flying | WaveAI::FlyingFollow | WaveAI::Builder
+                )
+            {
+                continue;
+            }
+            if mode == 4 && !matches!(s.wave_ai, WaveAI::FlyingFollow | WaveAI::Defender) {
+                continue;
+            }
+            let mut world = authority_world();
+            world.game_state.simulation_version = version;
+            let floor = if s.water_move { 22 } else { 33 };
+            world.width = 72;
+            world.height = 72;
+            world.floors = vec![floor; 72 * 72];
+            world.base_blocks = vec![0; 72 * 72];
+            world.base_centers = vec![false; 72 * 72];
+            world.overlays = vec![0; 72 * 72];
+            world.core_position = (58 << 16) | 36;
+            world.wave_rules.write().waves_enabled = true;
+            world.wave_rules.write().random_wave_ai = mode == 3;
+            world.game_state.wave.store(17, Ordering::Relaxed);
+            let mut buildings = vec![(58, 36, 339, 1)];
+            if mode == 1 {
+                buildings.extend((21..=36).map(|y| (32, y, 216, 1)));
+                buildings.push((25, 36, 217, 1));
+            }
+            if matches!(mode, 2 | 3) {
+                buildings.extend([
+                    (42, 19, 308, 1),
+                    (32, 17, 345, 1),
+                    (51, 46, 182, 1),
+                    (31, 51, 306, 1),
+                    (27, 8, 426, 1),
+                    (45, 56, 315, 1),
+                    (26, 47, 325, 1),
+                ]);
+            }
+            let id = spawn_unit_world(&world, kind, 2, 96., 207., 137.).unwrap();
+            let mut state = Armament::new(kind);
+            // Isolate controller requests from weapon damage and knockback.
+            // The independent live-volley fixture checks launches and hits.
+            for m in &mut state.mounts {
+                m.reload = 1_000_000.;
+            }
+            world.game_state.extras.weapons.insert(id, state);
+            let mobile = matches!(mode, 1 | 2 | 4);
+            let mut other = -1;
+            if mobile {
+                let (k, team) = match mode {
+                    4 => (3, 2),
+                    2 => (15, 1),
+                    _ => (0, 1),
+                };
+                other = spawn_unit_world(&world, k, team, 240., 244., 0.).unwrap();
+                world.enemies.get_mut(&other).unwrap().health = 1_000_000.;
+                if mode == 4 {
+                    spawn_unit_world(&world, 0, 2, 115., 175., 0.).unwrap();
+                }
+            }
+            data.write_s(kind).unwrap();
+            data.write_i(id).unwrap();
+            data.write_s(floor).unwrap();
+            data.write_i(mode).unwrap();
+            data.write_i(other).unwrap();
+            data.write_i(buildings.len() as i32).unwrap();
+            for (x, y, block, team) in buildings {
+                let pos = (x << 16) | y;
+                place(&world, pos, block, team);
+                data.write_i(pos).unwrap();
+                data.write_s(block).unwrap();
+                data.write_b(team).unwrap();
+            }
+            data.write_i(selected.len() as i32).unwrap();
+            for w in &selected {
+                data.write_b(w.index).unwrap();
+            }
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(4810);
+            let mut frames = Vec::new();
+            let mut duration = 0;
+            for tick in 1..=480 {
+                *world.game_state.simulation_time.write() = 1000. + tick as f32;
+                world
+                    .game_state
+                    .world_ticks
+                    .store(tick as u64, Ordering::Relaxed);
+                if mobile {
+                    let x = 243. + ((tick - 145) as f32).abs() * 0.31;
+                    let y = 192. + ((tick % 150) - 75i32).abs() as f32 * 0.44;
+                    frames.write_f(x).unwrap();
+                    frames.write_f(y).unwrap();
+                    if mode != 4 && tick == 285 {
+                        world.enemies.remove(&other);
+                    } else if let Some(mut unit) = world.enemies.get_mut(&other) {
+                        unit.x = x;
+                        unit.y = y;
+                    }
+                }
+                collision::sample_motion(&world, 1.);
+                let pulse =
+                    crate::game::abilities::field(kind, crate::game::abilities::STATUS).is_some();
+                if pulse {
+                    let mut unit = world.enemies.get_mut(&id).unwrap();
+                    tick_unit_statuses_with_floor(&mut unit, &world, 1.);
+                }
+                let u = world.enemies.get(&id).unwrap().clone();
+                let mut lanes = wave::Lanes::new(&world);
+                let detonate = wave::drive(&world, &NOOP, &mut lanes, u, 1.);
+                if pulse {
+                    crate::network::combat::enemy::apply_enemy_support_abilities(&world, &NOOP, 1.);
+                }
+                let u = world.enemies.get(&id).unwrap();
+                for v in [
+                    u.x,
+                    u.y,
+                    u.velocity_x,
+                    u.velocity_y,
+                    u.rotation,
+                    u.elevation,
+                ] {
+                    assert!(v.is_finite());
+                    frames.write_f(v).unwrap();
+                }
+                let state = world.game_state.extras.weapons.get(&id).unwrap();
+                frames
+                    .write_i(target_key(state.tracking.main.map(|t| t.hit)))
+                    .unwrap();
+                frames.write_i(state.guidance.leader.unwrap_or(-1)).unwrap();
+                frames.write_bool(detonate).unwrap();
+                for w in &selected {
+                    let m = state.mounts[w.index as usize];
+                    frames.write_i(target_key(m.lock.map(|t| t.hit))).unwrap();
+                    frames.write_bool(m.command.rotate).unwrap();
+                    frames.write_bool(m.command.shoot).unwrap();
+                    frames.write_f(m.command.aim.0).unwrap();
+                    frames.write_f(m.command.aim.1).unwrap();
+                    shots += i32::from(m.command.shoot);
+                }
+                duration += 1;
+                if detonate {
+                    triggers += 1;
+                    break;
+                }
+            }
+            data.write_i(duration).unwrap();
+            data.extend(frames);
+            ticks += duration;
+            routes += 1;
+        }
+    }
+    eprintln!(
+        "wave controllers {} routes={routes} ticks={ticks} shots={shots} triggers={triggers}",
+        version.name()
+    );
+    assert_eq!((routes, ticks, shots, triggers), (157, 74_947, 99_367, 2));
+    if let Some(dir) = std::env::var_os("OXIDE_WAVE_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join(format!("wave-ai-{}.bin", version.name())),
+            data,
+        )
+        .unwrap();
+    }
+}
+
+/// Integrate the actual wave pass, facing, mount reloads and launches.
+/// Clear rounds after emission, before travel can kill the target core.
+#[test]
+fn mobile_wave_attackers_launch_after_steering_and_apply_instant_damage() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        live(version);
+    }
+}
+
+fn live(version: SimulationVersion) {
+    use crate::network::{combat::advance_destruction, simulation::simulate_waves_and_enemies};
+    let mut data = Vec::new();
+    let (mut routes, mut ticks, mut launches, mut missiles) = (0, 0, 0, 0);
+    for kind in 0..UNIT_COUNT as i16 {
+        let s = unit_stats(kind).unwrap();
+        if s.internal || !matches!(s.wave_ai, WaveAI::Ground | WaveAI::Flying) || !s.can_attack {
+            continue;
+        }
+        let mut world = authority_world();
+        world.game_state.simulation_version = version;
+        let floor = if s.water_move { 22 } else { 33 };
+        world.width = 128;
+        world.height = 128;
+        world.floors = vec![floor; 128 * 128];
+        world.base_blocks = vec![0; 128 * 128];
+        world.base_centers = vec![false; 128 * 128];
+        world.overlays = vec![0; 128 * 128];
+        world.core_position = (64 << 16) | 64;
+        world.wave_rules.write().waves_enabled = true;
+        *world.game_state.wave_time.write() = 9999.;
+        *world.game_state.core_health.write() = 50_000.;
+        world.core_max_health = 50_000.;
+        place(&world, world.core_position, 339, 1);
+        register_team_core(
+            &world,
+            1,
+            TeamCore {
+                block: 339,
+                position: world.core_position,
+                health: 50_000.,
+                max_health: 50_000.,
+            },
+        );
+        let id = spawn_unit_world(&world, kind, 2, 632., 522., 157.).unwrap();
+        data.write_s(kind).unwrap();
+        data.write_i(id).unwrap();
+        data.write_s(floor).unwrap();
+        let duration = 360;
+        data.write_i(duration).unwrap();
+        for t in 1..=duration {
+            *world.game_state.simulation_time.write() = 240. + t as f32;
+            world
+                .game_state
+                .world_ticks
+                .store(t as u64, Ordering::Relaxed);
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(7000 + i64::from(t));
+            advance_destruction(&world, &NOOP, 1.);
+            mounts::advance_scheduled(&world, &NOOP, 1.);
+            collision::sample_motion(&world, 1.);
+            {
+                let mut unit = world.enemies.get_mut(&id).unwrap();
+                tick_unit_statuses_with_floor(&mut unit, &world, 1.);
+            }
+            assert!(simulate_waves_and_enemies(&world, &NOOP, 1.).0);
+            // First stage of simulate_projectiles, before any travel.
+            mounts::plasma::update(&world, &NOOP, 1.);
+            let u = world.enemies.get(&id).unwrap().clone();
+            let health = *world.game_state.core_health.read();
+            for f in [u.x, u.y, u.velocity_x, u.velocity_y, u.rotation, health] {
+                assert!(f.is_finite());
+                data.write_f(f).unwrap();
+            }
+            let mut rounds: Vec<_> = world
+                .projectiles
+                .iter()
+                .map(|p| (*p.key(), p.clone()))
+                .collect();
+            rounds.sort_by_key(|(id, _)| *id);
+            launches += rounds.len();
+            data.write_s(rounds.len() as i16).unwrap();
+            for (_, p) in rounds {
+                data.write_s(p.bullet_id).unwrap();
+                let m = p.motion.unwrap();
+                for f in [m.x, m.y, m.vx, m.vy, p.damage, p.total_ticks] {
+                    data.write_f(f).unwrap();
+                }
+            }
+            world.projectiles.clear();
+            let mut spawned: Vec<_> = world
+                .enemies
+                .iter()
+                .filter(|u| u.entity_class == 39)
+                .map(|u| u.clone())
+                .collect();
+            spawned.sort_by_key(|u| u.id);
+            data.write_b(spawned.len() as u8).unwrap();
+            missiles += spawned.len();
+            for m in spawned {
+                data.write_s(m.unit_type).unwrap();
+                data.write_i(m.id).unwrap();
+                for f in [m.x, m.y, m.rotation, m.velocity_x, m.velocity_y] {
+                    data.write_f(f).unwrap();
+                }
+                world.enemies.remove(&m.id);
+                world.unregister_unit_group(m.id);
+            }
+            ticks += 1;
+        }
+        routes += 1;
+    }
+    assert_eq!(
+        (routes, ticks, launches, missiles),
+        (
+            45,
+            16200,
+            if version == SimulationVersion::Current {
+                1219
+            } else {
+                1216
+            },
+            6
+        )
+    );
+    eprintln!(
+        "Mobile volleys {} routes={routes} ticks={ticks} launches={launches} missiles={missiles}",
+        version.name()
+    );
+    if let Some(dir) = std::env::var_os("OXIDE_WAVE_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join(format!("wave-live-{}.bin", version.name())),
+            data,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn e02_fortress_skips_air_and_picks_ground() {
+    let mut world = authority_world();
+    world.core_position = -1;
+    let id = spawn_unit_world(&world, 2, 2, 128., 128., 0.).unwrap();
+    spawn_unit_world(&world, 15, 1, 142., 128., 0.).unwrap();
+    let ground = spawn_unit_world(&world, 0, 1, 208., 128., 0.).unwrap();
+    let body = world.enemies.get(&id).unwrap().clone();
+    let hit = wave::first_target(&world, body);
+    assert_eq!(hit, Some(ProjectileHit::Unit(ground)));
+}
+
+#[test]
+fn wave_avoidance_uses_rounded_tiles_and_excludes_players_and_rts_teams() {
+    let world = authority_world();
+    world.wave_rules.write().waves_enabled = true;
+    world
+        .wave_rules
+        .write()
+        .team_rules
+        .entry(4)
+        .or_default()
+        .rts_ai = true;
+    // Unit at a half-tile on both axes rounds up. Its radius does not
+    // cover the diagonal tile that flooring would have selected.
+    let id = spawn_unit_world(&world, 0, 3, 84., 84., 0.).unwrap();
+    spawn_unit_world(&world, 0, 4, 40., 40., 0.).unwrap();
+    spawn_unit_world(&world, 0, 1, 16., 16., 0.).unwrap();
+    spawn_unit_world(&world, 15, 2, 152., 152., 0.).unwrap();
+    let requests = unit_avoidance_requests(&world);
+    assert_eq!(requests.len(), 1);
+    assert!(mining::navigation_tile_avoided(&requests, id + 1, 11, 11));
+    assert!(!mining::navigation_tile_avoided(&requests, id + 1, 10, 10));
+    assert!(!mining::navigation_tile_avoided(&requests, id, 11, 11));
+    world.wave_rules.write().pvp = true;
+    assert!(unit_avoidance_requests(&world).is_empty());
+}
+
+#[test]
+fn wave_controller_replacement_discards_escort_but_keeps_gun_state() {
+    let world = authority_world();
+    let id = spawn_unit_world(&world, 52, 2, 128., 128., 0.).unwrap();
+    let ally = spawn_unit_world(&world, 3, 2, 184., 192., 0.).unwrap();
+    let unit = world.enemies.get(&id).unwrap().clone();
+    wave::first_target(&world, unit);
+    {
+        let mut state = world.game_state.extras.weapons.get_mut(&id).unwrap();
+        assert_eq!(state.guidance.leader, Some(ally));
+        state.mounts[0].reload = 21.;
+        state.turning_away = true;
+    }
+    orders::clear_on_first_logic_takeover(&world, id);
+    let state = world.game_state.extras.weapons.get(&id).unwrap();
+    assert_eq!(state.guidance.leader, None);
+    assert!(!state.turning_away);
+    assert!(state.tracking.main.is_none());
+    assert_eq!(state.mounts[0].reload, 21.);
+}

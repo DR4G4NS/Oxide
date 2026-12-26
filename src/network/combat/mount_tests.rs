@@ -515,7 +515,9 @@ fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
 
 #[test]
 fn beam_kill_before_the_victims_turn_survives_the_wave_pass() {
-    let (world, _) = tests::test_world();
+    let (mut world, _) = tests::test_world();
+    // Keep the enemy core outside the radius that redirects the chassis.
+    world.core_position = (34 << 16) | 34;
     world.wave_rules.write().waves_enabled = true;
     *world.game_state.wave_time.write() = 900.0;
     let mut quasar = tests::enemy_unit(42);
@@ -558,9 +560,16 @@ fn flying_attack_runs_turn_past_the_target_and_obey_release_windows() {
     use crate::network::combat::aim;
     let (mut world, _) = tests::test_world();
     world.core_position = (64 << 16) | 64;
+    world.width = 128;
+    world.height = 128;
+    world.floors = vec![33; 128 * 128];
+    world.base_blocks = vec![0; 128 * 128];
+    world.base_centers = vec![false; 128 * 128];
+    world.overlays = vec![0; 128 * 128];
     let mut data = Vec::new();
     let mut total = 0;
     for kind in [15, 16, 23] {
+        world.game_state.extras.unit_motion.lock().clear();
         world.enemies.clear();
         world.game_state.extras.weapons.clear();
         world.game_state.extras.rounds.lock().clear();
@@ -581,15 +590,13 @@ fn flying_attack_runs_turn_past_the_target_and_obey_release_windows() {
         u.y = 512.0;
         u.rotation = 180.0;
         world.enemies.insert(1450, u);
-        let t = aim::Target {
-            radius: 12.0,
-            ..aim::Target::position(512.0, 512.0)
-        };
+        let mut lanes = aim::command::wave::Lanes::new(&world);
         for tick in 1..=480 {
             *world.game_state.simulation_time.write() = 240.0 + tick as f32;
             mounts::advance_scheduled(&world, &NOOP, 1.0);
             let u = world.enemies.get(&1450).unwrap().clone();
-            aim::attack_run(&world, &NOOP, u, t, 1.0);
+            crate::network::units::collision::sample_motion(&world, 1.);
+            aim::command::wave::drive(&world, &NOOP, &mut lanes, u, 1.);
             let u = world.enemies.get(&1450).unwrap().clone();
             let m = world.game_state.extras.weapons.get(&1450).unwrap().mounts[0];
             for f in [

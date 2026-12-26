@@ -236,8 +236,10 @@ fn tile_at_pos(position: i32, block: i16) -> DynamicTile {
 }
 
 fn parity_bare_world(save_name: &str) -> DynamicWorld {
-    let width = 16i32;
-    let height = 16i32;
+    parity_world_sized(save_name, 16, 16)
+}
+
+fn parity_world_sized(save_name: &str, width: i32, height: i32) -> DynamicWorld {
     DynamicWorld {
         game_state: GameState::new(),
         width,

@@ -392,6 +392,14 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
                 .find(|session| session.id == player_id)
                 .map(|session| session.boosting)
         });
+        // GroundAI controls descent itself. Its current elevation is held
+        // over a solid tile and it does not request a new boost there.
+        if controlled_boosting.is_none()
+            && matches!(snapshot.authority, UnitAuthority::DefaultAi)
+            && !unit_uses_command_ai(Some(world), &snapshot)
+        {
+            continue;
+        }
         let builder_boost = world
             .game_state
             .extras

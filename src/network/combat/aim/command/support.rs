@@ -47,6 +47,7 @@ pub(crate) fn retreat(
             world,
             unit: u,
             attack: None,
+            flying_ai: false,
             building: false,
             dt,
         }
@@ -173,6 +174,7 @@ impl Defense {
             unit: &view,
             dt,
             attack: None,
+            flying_ai: false,
             building: !view.build_plans.is_empty(),
         };
         let mut tracking = world
@@ -232,6 +234,7 @@ impl Defense {
             world,
             unit: &self.view,
             attack: None,
+            flying_ai: false,
             building: !self.view.build_plans.is_empty(),
             dt: self.dt,
         };

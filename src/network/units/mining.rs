@@ -14,7 +14,7 @@ use crate::network::world::{
 };
 
 use crate::network::buildings::construction::dynamic_at;
-use crate::network::combat::enemy::{base_building_at, navigation_index, nearest_player_building};
+use crate::network::combat::enemy::{base_building_at, navigation_index};
 use crate::network::combat::terrain_speed;
 use crate::network::combat::unit_combat::unit_collision_layer;
 
@@ -563,20 +563,22 @@ pub(crate) struct UnitAvoidanceRequest {
 }
 
 pub(crate) fn unit_avoidance_requests(world: &DynamicWorld) -> Vec<UnitAvoidanceRequest> {
+    let mode = *world.game_state.mode.read();
+    let rules = world.wave_rules.read();
+    let pvp = rules.pvp || mode == crate::state::game_state::GameMode::Pvp;
     world
         .enemies
         .iter()
-        .filter(|unit| {
-            unit.team == world.wave_rules.read().wave_team && unit_collision_layer(unit) == 0
+        .filter(|u| {
+            rules.team_is_ai(u.team, mode, pvp)
+                && !rules.team_rule(u.team).rts_ai
+                && unit_collision_layer(u) == 0
         })
-        .filter_map(|unit| {
-            let movement = crate::game::content::unit_movement(unit.unit_type);
-            movement.physics.then_some(UnitAvoidanceRequest {
-                id: unit.id,
-                tile_x: (unit.x / 8.0).floor() as i32,
-                tile_y: (unit.y / 8.0).floor() as i32,
-                radius: movement.hit_size * 0.6 / 8.0 * 2.0,
-            })
+        .map(|u| UnitAvoidanceRequest {
+            id: u.id,
+            tile_x: crate::network::combat::enemy::world_to_tile(u.x),
+            tile_y: crate::network::combat::enemy::world_to_tile(u.y),
+            radius: crate::game::content::unit_movement(u.unit_type).hit_size * 0.6 / 8. * 2.,
         })
         .collect()
 }
@@ -597,171 +599,13 @@ pub(crate) fn navigation_tile_avoided(
     })
 }
 
-#[derive(Clone, Copy)]
-enum WaveBlockFlag {
-    Core,
-    Storage,
-    Generator,
-    LaunchPad,
-    Factory,
-    Repair,
-    Battery,
-    Reactor,
-    Drill,
-    Any,
-}
-
-fn block_has_wave_flag(block: i16, flag: WaveBlockFlag) -> bool {
-    match flag {
-        WaveBlockFlag::Core => crate::network::buildings::snapshot::is_core_block(block),
-        WaveBlockFlag::Storage => matches!(block, 345..=348),
-        WaveBlockFlag::Generator => matches!(block, 308 | 311 | 313 | 314 | 315 | 316 | 320..=322),
-        WaveBlockFlag::LaunchPad => matches!(block, 426 | 427),
-        WaveBlockFlag::Factory => matches!(block, 182..=191 | 377..=392),
-        WaveBlockFlag::Repair => matches!(block, 245..=249),
-        WaveBlockFlag::Battery => matches!(block, 306 | 307 | 317 | 318),
-        WaveBlockFlag::Reactor => matches!(block, 315 | 316),
-        WaveBlockFlag::Drill => matches!(block, 325..=328 | 337 | 338),
-        WaveBlockFlag::Any => block != 0,
-    }
-}
-
-fn flying_target_flags(unit_type: i16) -> &'static [WaveBlockFlag] {
-    match unit_type {
-        15 => &[WaveBlockFlag::Generator, WaveBlockFlag::Any],
-        16 => &[WaveBlockFlag::Factory, WaveBlockFlag::Any],
-        17 => &[
-            WaveBlockFlag::LaunchPad,
-            WaveBlockFlag::Storage,
-            WaveBlockFlag::Battery,
-            WaveBlockFlag::Any,
-        ],
-        18 => &[WaveBlockFlag::Generator, WaveBlockFlag::Core],
-        19 => &[
-            WaveBlockFlag::Reactor,
-            WaveBlockFlag::Battery,
-            WaveBlockFlag::Core,
-        ],
-        23 => &[
-            WaveBlockFlag::Battery,
-            WaveBlockFlag::Factory,
-            WaveBlockFlag::Any,
-        ],
-        _ => &[WaveBlockFlag::Any],
-    }
-}
-
-const RANDOM_WAVE_FLAGS: &[WaveBlockFlag] = &[
-    WaveBlockFlag::Core,
-    WaveBlockFlag::Storage,
-    WaveBlockFlag::Generator,
-    WaveBlockFlag::LaunchPad,
-    WaveBlockFlag::Factory,
-    WaveBlockFlag::Repair,
-    WaveBlockFlag::Battery,
-    WaveBlockFlag::Reactor,
-    WaveBlockFlag::Drill,
-];
-
-fn nearest_flagged_building(
-    world: &DynamicWorld,
-    enemy: &EnemyUnit,
-    flag: WaveBlockFlag,
-) -> Option<(i32, f32, f32)> {
-    let defender = world.wave_rules.read().default_team;
-    let dynamic = world.tiles.iter().filter_map(|tile| {
-        if tile.block == 0 || tile.team != defender || !block_has_wave_flag(tile.block, flag) {
-            return None;
-        }
-        let x = (tile.position >> 16) as i16 as f32 * 8.0;
-        let y = tile.position as i16 as f32 * 8.0;
-        Some(((x - enemy.x).hypot(y - enemy.y), tile.position, x, y))
-    });
-    let base = world.base_buildings.iter().filter_map(|building| {
-        if building.team != defender || !block_has_wave_flag(building.block, flag) {
-            return None;
-        }
-        let x = (building.position >> 16) as i16 as f32 * 8.0;
-        let y = building.position as i16 as f32 * 8.0;
-        Some(((x - enemy.x).hypot(y - enemy.y), building.position, x, y))
-    });
-    dynamic
-        .chain(base)
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-        .map(|(_, position, x, y)| (position, x, y))
-}
-
-fn flying_ai_navigation_target(
-    world: &DynamicWorld,
-    enemy: &EnemyUnit,
-    core_x: f32,
-    core_y: f32,
-) -> EnemyNavigationTarget {
-    let core_distance = (core_x - enemy.x).hypot(core_y - enemy.y);
-    if core_distance <= enemy.attack_range {
-        return EnemyNavigationTarget {
-            building: None,
-            movement: (core_x, core_y),
-        };
-    }
-    let random = world.wave_rules.read().random_wave_ai;
-    let waves = world.wave_rules.read().waves_enabled;
-    let wave = world
-        .game_state
-        .wave
-        .load(std::sync::atomic::Ordering::Relaxed);
-    if random {
-        let seed = u64::from(enemy.unit_type as u16)
-            + if waves {
-                u64::from(wave)
-            } else {
-                u64::from(enemy.id as u32)
-            };
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(1);
-        for _ in 0..5 {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let flag = RANDOM_WAVE_FLAGS[(state as usize) % RANDOM_WAVE_FLAGS.len()];
-            if let Some((position, x, y)) = nearest_flagged_building(world, enemy, flag) {
-                return EnemyNavigationTarget {
-                    building: Some((position, x, y)),
-                    movement: (x, y),
-                };
-            }
-        }
-        if let Some((position, x, y)) = nearest_player_building(world, enemy.x, enemy.y) {
-            return EnemyNavigationTarget {
-                building: Some((position, x, y)),
-                movement: (x, y),
-            };
-        }
-    } else {
-        for flag in flying_target_flags(enemy.unit_type) {
-            if let Some((position, x, y)) = nearest_flagged_building(world, enemy, *flag) {
-                return EnemyNavigationTarget {
-                    building: Some((position, x, y)),
-                    movement: (x, y),
-                };
-            }
-        }
-    }
-    EnemyNavigationTarget {
-        building: None,
-        movement: (core_x, core_y),
-    }
-}
-
+/// Inspect the first obstruction on a ground route for pathfinding tests.
+#[cfg(test)]
 pub(crate) fn enemy_navigation_target(
     world: &DynamicWorld,
     enemy: &EnemyUnit,
-    core_x: f32,
-    core_y: f32,
     avoidance: &[UnitAvoidanceRequest],
 ) -> EnemyNavigationTarget {
-    let flying =
-        crate::game::content::unit_movement(enemy.unit_type).flying || enemy.elevation >= 0.09;
-    if flying {
-        return flying_ai_navigation_target(world, enemy, core_x, core_y);
-    }
     let class = crate::network::combat::enemy::NavigationClass::for_unit(enemy.unit_type);
     let legs = class == crate::network::combat::enemy::NavigationClass::Legs;
     let costs = crate::network::combat::navigation_field_class(world, class);

@@ -38,10 +38,11 @@ mod physics_tests;
 #[cfg(test)]
 mod repair_tests;
 pub(crate) mod steering;
+#[cfg(test)]
+pub(crate) use mining::enemy_navigation_target;
 pub(crate) use mining::{
-    choose_navigation_step, choose_navigation_step_with, enemy_navigation_target,
-    heal_building_for_team, move_unit_toward, navigation_tile_avoided, nearest_mineable_ore,
-    unit_avoidance_requests, UnitAvoidanceRequest,
+    choose_navigation_step, choose_navigation_step_with, heal_building_for_team, move_unit_toward,
+    navigation_tile_avoided, nearest_mineable_ore, unit_avoidance_requests, UnitAvoidanceRequest,
 };
 pub(crate) mod controller;
 pub(crate) mod unit_fields;
@@ -69,6 +70,8 @@ mod status;
 pub(crate) mod terrain;
 #[cfg(test)]
 mod terrain_tests;
+#[cfg(test)]
+mod wave_tests;
 pub(crate) use status::{
     apply_status_in_world, floor_id_under_unit, immune_to_status, reapply_floor_status,
     scaled_damage, status_kind, status_multipliers_composite, tick_unit_statuses_with_floor,
@@ -2564,27 +2567,17 @@ mod p2b1_unit_ai_breadth_tests {
     #[test]
     fn p2b1_flying_navigation_targets_core_directly() {
         let world = nav_world(5, 5, 0, 0);
-        let core_x = 4.0;
-        let core_y = 4.0;
         let enemy = wave_enemy(1, FLARE.unit_type, 4, 4);
-        let avoidance = unit_avoidance_requests(&world);
-        let nav = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
-        assert!(nav.building.is_none());
-        assert!(
-            (nav.movement.0 - core_x).abs() < 0.01 && (nav.movement.1 - core_y).abs() < 0.01,
-            "flying units fly direct to core, got {:?}",
-            nav.movement
-        );
+        let lock = crate::network::combat::aim::command::wave::first_target(&world, enemy);
+        assert_eq!(lock, Some(crate::network::world::ProjectileHit::Core(1, 0)));
     }
 
     #[test]
     fn p2b1_grounded_flow_field_steps_toward_core() {
         let world = nav_world(5, 5, 0, 2);
-        let core_x = 4.0;
-        let core_y = 20.0;
         let enemy = wave_enemy(1, DAGGER.unit_type, 4, 2);
         let avoidance = unit_avoidance_requests(&world);
-        let nav = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
+        let nav = enemy_navigation_target(&world, &enemy, &avoidance);
         assert!(
             nav.movement.0 < enemy.x,
             "ground unit east of core must step west toward lower cost, got {:?}",
@@ -2598,13 +2591,11 @@ mod p2b1_unit_ai_breadth_tests {
         // Ground cannot traverse the wall; legs treat it as costly but passable.
         let mut world = nav_world(3, 1, 0, 0);
         world.base_blocks[1] = 4;
-        let core_x = 4.0;
-        let core_y = 4.0;
         let avoidance = unit_avoidance_requests(&world);
         let ground = wave_enemy(1, DAGGER.unit_type, 2, 0);
         let legs = wave_enemy(2, ATRAX.unit_type, 2, 0);
-        let ground_nav = enemy_navigation_target(&world, &ground, core_x, core_y, &avoidance);
-        let legs_nav = enemy_navigation_target(&world, &legs, core_x, core_y, &avoidance);
+        let ground_nav = enemy_navigation_target(&world, &ground, &avoidance);
+        let legs_nav = enemy_navigation_target(&world, &legs, &avoidance);
         assert!(
             (ground_nav.movement.0 - ground.x).abs() < 0.01,
             "ground unit blocked by solid base wall, got {:?}",
@@ -2620,11 +2611,9 @@ mod p2b1_unit_ai_breadth_tests {
     #[test]
     fn p2b1_naval_unit_uses_ground_flow_field() {
         let world = nav_world(5, 5, 0, 2);
-        let core_x = 4.0;
-        let core_y = 20.0;
         let enemy = wave_enemy(1, RISSO.unit_type, 4, 2);
         let avoidance = unit_avoidance_requests(&world);
-        let nav = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
+        let nav = enemy_navigation_target(&world, &enemy, &avoidance);
         assert_eq!(
             (nav.movement.0, nav.movement.1),
             (enemy.x, enemy.y),
@@ -2634,10 +2623,8 @@ mod p2b1_unit_ai_breadth_tests {
 
     #[test]
     fn p2b1_horizon_targets_nearest_player_building() {
-        let world = nav_world(7, 5, 0, 2);
-        let core_x = 4.0;
-        let core_y = 20.0;
-        let wall_pos = (3 << 16) | 2;
+        let world = nav_world(60, 5, 0, 2);
+        let wall_pos = (43 << 16) | 2;
         world.tiles.insert(
             wall_pos,
             crate::network::world::DynamicTile {
@@ -2654,15 +2641,12 @@ mod p2b1_unit_ai_breadth_tests {
         world
             .navigation_revision
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut enemy = wave_enemy(1, HORIZON.unit_type, 6, 2);
-        // Core at (4,20) is 48 wu away; vanilla findMainTarget uses the core
-        // when it is inside attack range. Shrink range so flag selection runs.
-        enemy.attack_range = 10.0;
-        let avoidance = unit_avoidance_requests(&world);
-        let nav = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
-        assert!(
-            nav.building.is_some(),
-            "horizon must prefer a nearby player building over the core"
+        // The wall is in range but the core is not.
+        let enemy = wave_enemy(1, HORIZON.unit_type, 46, 2);
+        let lock = crate::network::combat::aim::command::wave::first_target(&world, enemy);
+        assert_eq!(
+            lock,
+            Some(crate::network::world::ProjectileHit::Building(wall_pos))
         );
     }
 

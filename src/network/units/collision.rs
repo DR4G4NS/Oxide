@@ -114,6 +114,7 @@ pub(crate) fn sample_motion(world: &DynamicWorld, dt: f32) {
                 position: (x, y),
                 delta,
                 walked: false,
+                previous_walk: prior.get(&id).is_some_and(|s| s.walked),
             },
         );
     }

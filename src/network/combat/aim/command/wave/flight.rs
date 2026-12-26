@@ -1,0 +1,308 @@
+//! Flying units can navigate to a remote production building and still
+//! use the nearest in-range enemy for individual multi-target weapons.
+use super::*;
+use crate::network::{
+    economy::{generator_efficiency, logic_unit_drop_payload},
+    units::nearby::{order, Entry},
+    world::CarriedPayload,
+};
+
+/// A generator with no input drops out of strategic selection. A disabled
+/// generator or one with stored items stays visible to targetFlagActive.
+fn available(world: &DynamicWorld, b: Structure) -> bool {
+    let stats = block_stats(b.block);
+    if !stats.targetable {
+        return false;
+    }
+    let Some(t) = world.tiles.get(&b.pos).map(|t| t.clone()) else {
+        return true;
+    };
+    if stats.flags & (1 << 6) != 0 && stats.power_capacity > 0. {
+        return t.power_stored / stats.power_capacity > 0.001;
+    }
+    if !t.enabled || t.stored_amount > 0 || t.inventory.iter().any(|&(_, n)| n > 0) {
+        return true;
+    }
+    if stats.power_production > 0. {
+        return generator_efficiency(world, &t, 1.) > 0.;
+    }
+    true
+}
+
+fn flagged(search: &Search<'_>, at: Point, flag: u8, active: bool) -> Option<Sight> {
+    let world = search.world;
+    let team = search.unit.team;
+    if team == 0 || flag >= 32 {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    let mut collect = |b: Structure| {
+        if b.team != 0
+            && b.team != team
+            && b.health > 0.
+            && block_stats(b.block).flags & (1 << flag) != 0
+        {
+            candidates.push(b);
+        }
+    };
+    if flag == 0 {
+        targeting::visit_cores(world, &mut collect);
+    } else {
+        targeting::visit_structures(world, &mut collect);
+    }
+    // Visit callbacks may be holding a tile guard. Query inventories only
+    // after completing the index scan.
+    let b = candidates
+        .into_iter()
+        .filter(|&b| !active || available(world, b))
+        .min_by(|a, b| {
+            distance2(at, a.target().point)
+                .total_cmp(&distance2(at, b.target().point))
+                .then(a.pos.cmp(&b.pos))
+        })?;
+    Some(Sight {
+        lock: Lock {
+            hit: b.id(),
+            generation: generation(world, b.id()),
+        },
+        target: b.target(),
+    })
+}
+
+pub(in super::super) fn flying_target(
+    search: &Search<'_>,
+    at: Point,
+    range: f32,
+    air: bool,
+    ground: bool,
+) -> Option<Sight> {
+    let u = search.unit;
+    let world = search.world;
+    let core = flagged(search, at, 0, false);
+    if core.is_some_and(|c| distance2(at, c.target.point) < range * range) {
+        return core;
+    }
+    let (random, waves) = {
+        let rules = world.wave_rules.read();
+        (rules.random_wave_ai, rules.waves_enabled)
+    };
+    if random {
+        // Seed per type and wave, even for each independent mount search.
+        let base = if waves {
+            world
+                .game_state
+                .wave
+                .load(std::sync::atomic::Ordering::Relaxed) as i32
+        } else {
+            u.id
+        };
+        let mut rand = crate::engine::arc_rand::ArcRand::new(i64::from(
+            base.wrapping_add(i32::from(u.unit_type)),
+        ));
+        const FLAGS: [u8; 9] = [0, 1, 2, 11, 4, 5, 6, 7, 9];
+        for _ in 0..5 {
+            let flag = FLAGS[rand.below(FLAGS.len() as u32) as usize];
+            if let Some(t) = flagged(search, at, flag, true) {
+                return Some(t);
+            }
+        }
+        return search.choose(at, range, air, ground).or(core);
+    }
+    for byte in unit_stats(u.unit_type)?.target_flags.to_le_bytes() {
+        let target = match byte {
+            0 => break,
+            255 => search.choose(at, range, air, ground),
+            b if ground => flagged(search, at, b - 1, true),
+            _ => None,
+        };
+        if target.is_some() {
+            return target;
+        }
+    }
+    core
+}
+
+pub(super) fn drop_passenger(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &EnemyUnit,
+    s: &UnitStats,
+    main: Option<Sight>,
+) {
+    if matches!(u.payloads.last(), Some(CarriedPayload::Unit(_)))
+        && main.is_some_and(|t| {
+            matches!(
+                t.lock.hit,
+                ProjectileHit::Core(..) | ProjectileHit::Building(_)
+            ) && distance2((u.x, u.y), t.target.point) < (s.range + 1.).max(75.).powi(2)
+        })
+    {
+        if let Some(frame) = logic_unit_drop_payload(world, u.id) {
+            out.broadcast(frame);
+        }
+    }
+}
+
+pub(super) fn fly(
+    world: &DynamicWorld,
+    lanes: &Lanes,
+    u: &mut EnemyUnit,
+    s: &UnitStats,
+    main: Option<Sight>,
+    away: &mut bool,
+    dt: f32,
+) {
+    if let Some(t) = main {
+        if s.circle_target {
+            attack_circle(world, u, t.target, away, dt);
+        } else {
+            let (x, y) = t.target.point;
+            steering::approach(world, u, (x, y), s.range * 0.8, 100., true, dt);
+            steering::look(u, arc_angle(x - u.x, y - u.y), dt);
+        }
+    } else if lanes.waves && u.team == lanes.default_team {
+        if let Some(p) = lanes.spawn(u) {
+            steering::approach(world, u, p, lanes.exclusion + 130., 100., true, dt);
+        }
+    }
+}
+
+fn choose_ally(world: &DynamicWorld, u: &EnemyUnit, defender: bool) -> Option<i32> {
+    let s = unit_stats(u.unit_type)?;
+    let range = 400f32.max(if defender { s.max_range } else { s.range });
+    let mut candidates = Vec::new();
+    let mut consider = |t: &EnemyUnit| {
+        if t.team != u.team || t.health <= 0. {
+            return;
+        }
+        let Some(b) = unit_stats(t.unit_type) else {
+            return;
+        };
+        let allowed = t.unit_type != u.unit_type
+            && if defender {
+                b.player_controllable
+                    && (b.targetable || b.vulnerable_with_payloads && !t.payloads.is_empty())
+            } else {
+                b.wave_ai != WaveAI::FlyingFollow
+            };
+        candidates.push(Entry {
+            x: t.x,
+            y: t.y,
+            size: unit_hit_size(t.unit_type),
+            value: (t.id, allowed, b.health),
+        });
+    };
+    for id in world.active_unit_ids() {
+        if let Some(t) = world.enemies.get(&id) {
+            consider(&t);
+        }
+    }
+    let ids: Vec<_> = world
+        .players
+        .iter()
+        .filter(|p| !p.dead && p.team == u.team)
+        .map(|p| p.unit_id)
+        .collect();
+    for id in ids {
+        if let Some(t) = crate::network::combat::avatar::body(world, id) {
+            consider(&t);
+        }
+    }
+    let mut result = None;
+    let mut best = f32::INFINITY;
+    for t in order(world, candidates) {
+        let (id, allowed, health) = t.value;
+        let d = distance2((t.x, t.y), (u.x, u.y));
+        let cost = -health + d / 6400.;
+        if allowed && d < (range + t.size * 0.5).powi(2) && cost < best {
+            result = Some(id);
+            best = cost;
+        }
+    }
+    result
+}
+
+fn escort(world: &DynamicWorld, u: &mut EnemyUnit, goal: Target, dt: f32) {
+    let distance = goal.radius * 1.1 + unit_hit_size(u.unit_type) * 0.5 + 15.;
+    steering::approach(world, u, goal.point, distance, 50., true, dt);
+}
+
+pub(super) fn should_face(
+    world: &DynamicWorld,
+    u: &EnemyUnit,
+    g: &WaveGuidance,
+    lock: Option<Lock>,
+    s: &UnitStats,
+    dt: f32,
+) -> bool {
+    lock.and_then(|l| Sight::get(world, u.team, l, dt))
+        .is_some_and(|t| {
+            g.leader.is_none() || distance2((u.x, u.y), t.target.point) < s.max_range * s.max_range
+        })
+}
+
+pub(super) fn follow(
+    world: &DynamicWorld,
+    u: &mut EnemyUnit,
+    s: &UnitStats,
+    main: Option<Sight>,
+    g: &mut WaveGuidance,
+    now: f32,
+    dt: f32,
+) {
+    let leader = g.leader.and_then(|id| Target::lookup(world, id));
+    if let Some(t) = leader {
+        escort(world, u, t, dt);
+    } else if let Some(t) = main {
+        steering::approach(world, u, t.target.point, 80., 100., true, dt);
+    }
+    let facing = main
+        .filter(|t| {
+            leader.is_none() || distance2((u.x, u.y), t.target.point) < s.max_range * s.max_range
+        })
+        .map(|t| t.target)
+        .or(leader);
+    if let Some(t) = facing {
+        steering::look(u, arc_angle(t.point.0 - u.x, t.point.1 - u.y), dt);
+    }
+    if support::due(&mut g.follow_scan, now, 30.) {
+        g.leader = choose_ally(world, u, false);
+    }
+}
+
+pub(super) fn defend(
+    world: &DynamicWorld,
+    lanes: &Lanes,
+    u: &mut EnemyUnit,
+    tracking: &mut Tracking,
+    now: f32,
+    dt: f32,
+) -> Option<Sight> {
+    if due(&mut tracking.scan_time, now, tracking.main.is_some()) {
+        tracking.main = choose_ally(world, u, true)
+            .map(|id| Lock {
+                hit: ProjectileHit::Unit(id),
+                generation: 0,
+            })
+            .or_else(|| {
+                lanes
+                    .core(u, true)
+                    .or_else(|| {
+                        if lanes.waves && u.team == lanes.wave_team {
+                            lanes.core(u, false)
+                        } else {
+                            None
+                        }
+                    })
+                    .map(|t| t.lock)
+            });
+    }
+    let lock = tracking.main?;
+    let t = match lock.hit {
+        ProjectileHit::Unit(id) | ProjectileHit::Player(id) => Target::lookup(world, id)?,
+        hit => targeting::structure(world, hit)?.target(),
+    };
+    escort(world, u, t, dt);
+    steering::look(u, arc_angle(t.point.0 - u.x, t.point.1 - u.y), dt);
+    Some(Sight { lock, target: t })
+}

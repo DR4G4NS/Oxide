@@ -38,6 +38,8 @@ public final class CheckVolleys {
         Vars.world.resize(128,128).fill();
         var tile=Vars.world.tile(40,100);
         tile.setBlock(Blocks.coreShard,Team.sharded,0);
+        Vars.indexer.addIndex(tile);
+        Vars.state.teams.registerCore((mindustry.world.blocks.storage.CoreBlock.CoreBuild)tile.build);
         int total=0;
         Path path=Path.of(args[0],"bullet-volleys-"+Version.buildString()+".bin");
         try(var stream=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){

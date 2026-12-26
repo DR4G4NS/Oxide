@@ -36,45 +36,6 @@ pub(crate) fn hostile_unit_count(world: &DynamicWorld) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
-pub(crate) fn nearest_player_building(
-    world: &DynamicWorld,
-    x: f32,
-    y: f32,
-) -> Option<(i32, f32, f32)> {
-    let dynamic = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block != 0 && tile.team == 1)
-        .map(|tile| {
-            let target_x = (tile.position >> 16) as i16 as f32 * 8.0;
-            let target_y = tile.position as i16 as f32 * 8.0;
-            (
-                (target_x - x).hypot(target_y - y),
-                tile.position,
-                target_x,
-                target_y,
-            )
-        });
-    let base = world
-        .base_buildings
-        .iter()
-        .filter(|building| building.team == 1)
-        .map(|building| {
-            let target_x = (building.position >> 16) as i16 as f32 * 8.0;
-            let target_y = building.position as i16 as f32 * 8.0;
-            (
-                (target_x - x).hypot(target_y - y),
-                building.position,
-                target_x,
-                target_y,
-            )
-        });
-    dynamic
-        .chain(base)
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-        .map(|(_, position, target_x, target_y)| (position, target_x, target_y))
-}
-
 fn packed_tile(tx: i32, ty: i32) -> i32 {
     (tx << 16) | (ty & 0xFFFF)
 }
@@ -956,72 +917,6 @@ pub(crate) fn dynamic_building_tombstone(building: &DynamicTile) -> DynamicTile 
         stack_cooldown: 0.0,
         generation: 0,
     }
-}
-
-/// AI stand-in for FlyingFollowAI (quell 52 / disrupt 54) and HugAI
-/// (renale 56 / latum 57): shadow the nearest friendly unit whose
-/// `EnemySpec.health` ("large" proxy; hitSize is not tabulated for the
-/// Erekir ids) is strictly greater than the follower's own, staying within
-/// `TETHER_FOLLOW_DISTANCE` world units. Movement-only preference: attacks,
-/// abilities and player/logic authority are unchanged. Deterministic:
-/// distance ties break on unit id.
-pub(crate) const TETHER_FOLLOW_UNITS: &[i16] = &[52, 54, 56, 57];
-pub(crate) const TETHER_FOLLOW_DISTANCE: f32 = 40.0;
-
-/// Precomputed follower -> ally-position map for one simulation tick. Runs
-/// as a read-only pass so callers never hold an enemies write guard while it
-/// iterates (DashMap DM rule).
-pub(crate) fn tether_follow_targets(world: &DynamicWorld) -> HashMap<i32, (f32, f32)> {
-    let followers: Vec<_> = world
-        .enemies
-        .iter()
-        .filter(|unit| TETHER_FOLLOW_UNITS.contains(&unit.unit_type))
-        .filter(|unit| {
-            !crate::network::units::unit_is_player_controlled(world, unit.id)
-                && !crate::network::units::unit_bound_to_logic(world, unit.id)
-        })
-        .map(|unit| (unit.id, unit.team, unit.x, unit.y, unit.unit_type))
-        .collect();
-    let mut targets = HashMap::new();
-    for (id, team, x, y, unit_type) in followers {
-        let Some(own) = enemy_spec(unit_type) else {
-            continue;
-        };
-        let mut best: Option<(f32, i32, f32, f32)> = None;
-        let mut already_close = false;
-        for other in world.enemies.iter() {
-            if other.team != team || other.id == id || other.entity_class == 39 {
-                continue;
-            }
-            let Some(spec) = enemy_spec(other.unit_type) else {
-                continue;
-            };
-            if spec.health <= own.health {
-                continue;
-            }
-            let distance = (other.x - x).hypot(other.y - y);
-            if distance <= TETHER_FOLLOW_DISTANCE {
-                // Already shadowing a large ally: hold this spot.
-                already_close = true;
-                break;
-            }
-            let better = match best {
-                None => true,
-                Some((best_distance, best_id, _, _)) => {
-                    distance < best_distance || (distance == best_distance && other.id < best_id)
-                }
-            };
-            if better {
-                best = Some((distance, other.id, other.x, other.y));
-            }
-        }
-        if already_close {
-            targets.insert(id, (x, y));
-        } else if let Some((_, _, ally_x, ally_y)) = best {
-            targets.insert(id, (ally_x, ally_y));
-        }
-    }
-    targets
 }
 
 pub(crate) fn apply_enemy_support_abilities(

@@ -1,36 +1,17 @@
 //! Enemy/wave status + attack passes.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::network::{
+    combat::{
+        aim, attack_elimination_winner,
+        enemy::{apply_enemy_support_abilities, hostile_unit_count, spawn_wave},
+        kill_enemy,
+    },
+    economy::simulate_navanax_suppression,
+    wire::bootstrap::emit_game_over_packet_with_winner,
+    world::DynamicWorld,
+};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
-
-use crate::logic::*;
-use crate::network::buildings::power as power_nodes;
-use crate::network::buildings::snapshot::dynamic_tile_health;
-use crate::network::buildings::snapshot::*;
-use crate::network::combat::enemy::{
-    apply_enemy_support_abilities, damage_building, enemy_max_health, hostile_unit_count,
-    spawn_wave, tether_follow_targets,
-};
-use crate::network::combat::unit_combat::{
-    effective_unit_damage_multiplier, effective_unit_reload_delta, effective_unit_speed,
-    scaled_projectile_volley,
-};
-use crate::network::combat::*;
-use crate::network::economy::*;
-use crate::network::protocol::*;
-use crate::network::units::mining::{
-    enemy_navigation_target, heal_building_for_team, unit_avoidance_requests,
-};
-use crate::network::units::*;
-use crate::network::wire::bootstrap::emit_game_over_packet_with_winner;
-use crate::network::wire::encode::encode_build_health_update_frame;
-use crate::network::world::*;
-use crate::state::game_state::GameState;
-use dashmap::DashMap;
-use tracing::{debug, error, info, warn};
-
-use super::*;
 
 pub use crate::network::combat::abilities::energy::advance as simulate_aegires_energy_fields;
 
@@ -136,60 +117,16 @@ pub fn simulate_waves_and_enemies(
         }
     }
 
-    let (target_x, target_y) = core_world_for_team(world, world.wave_rules.read().default_team);
     apply_enemy_support_abilities(world, out, delta_ticks);
     simulate_aegires_energy_fields(world, out, delta_ticks);
     simulate_navanax_suppression(world, delta_ticks);
     simulate_enemy_point_defense(world, out, delta_ticks);
     let mut exploded = Vec::new();
-    crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);
-    // RtsAI.assignSquads/handleSquad (RtsAI.java): same-type units within
-    // squadRadius (60 + hitSize*1.5) form a squad and share ONE target -
-    // the team-1 building nearest the squad centroid. Snapshot first; no
-    // guards held while probing tiles (DashMap DM rule).
-    // RtsAI.assignSquads runs on a 60*2-tick timer, not every tick; cache
-    // the assignments between recomputes (the O(units^2) flood fill is the
-    // dominant per-tick cost otherwise).
-    type SquadTargets = HashMap<i32, (i32, f32, f32)>;
-    thread_local! {
-        static SQUAD_CACHE: std::cell::RefCell<Option<(u64, SquadTargets)>> =
-            const { std::cell::RefCell::new(None) };
-    }
-    let rts_ai = {
-        let rules = world.wave_rules.read();
-        rules.team_rule(rules.wave_team).rts_ai
-    };
-    let squad_targets = if rts_ai {
-        SQUAD_CACHE.with(|cache| {
-            let bucket = world
-                .game_state
-                .world_ticks
-                .load(std::sync::atomic::Ordering::Relaxed)
-                / 120;
-            let mut cache = cache.borrow_mut();
-            if let Some((cached_bucket, targets)) = cache.as_ref() {
-                if *cached_bucket == bucket {
-                    return targets.clone();
-                }
-            }
-            let targets = squad_target_assignments(world);
-            *cache = Some((bucket, targets.clone()));
-            targets
-        })
-    } else {
-        HashMap::new()
-    };
-    // Snapshot before acquiring DashMap shard write guards; iterating the map
-    // from path selection while holding `iter_mut()` can deadlock on a shard.
-    let avoidance = unit_avoidance_requests(world);
-    // FlyingFollowAI / HugAI stand-in targets are precomputed read-only so
-    // the write pass below never holds an enemies guard across an enemies
-    // iteration (DashMap DM rule).
-    let tether_targets = tether_follow_targets(world);
+    let mut lanes = aim::command::wave::Lanes::new(world);
     // A beam may destroy another unit immediately. Re-read each body
     // when its turn arrives so an earlier kill is never undone by a stale copy.
     for id in world.active_unit_ids() {
-        let Some(mut enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
+        let Some(enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
             continue;
         };
         if enemy.entity_class == 39 {
@@ -210,107 +147,14 @@ pub fn simulate_waves_and_enemies(
         if crate::network::units::unit_uses_command_ai(Some(world), &enemy) {
             continue;
         }
-        let navigation = enemy_navigation_target(world, &enemy, target_x, target_y, &avoidance);
-        // Squad members focus the shared squad target when their own path
-        // has not surfaced a building yet (RtsAI.handleSquad).
-        let building_target = navigation
-            .building
-            .or_else(|| squad_targets.get(&enemy.id).copied());
-        // quell/disrupt (FlyingFollowAI) and renale/latum (HugAI) shadow the
-        // nearest friendly large unit instead of pushing the core path alone;
-        // attacks and abilities below stay untouched.
-        let mut movement_target = navigation.movement;
-        if let Some((_, bx, by)) = building_target {
-            // Pathfinder PositionTarget (audit H13): walk the destination
-            // field toward the squad/engaged building instead of the core
-            // field, so concave walls do not stall the order. Close in, RtsAI
-            // spreads the squad on a ring (audit H12 formation offsets).
-            let range = enemy.attack_range.max(8.0);
-            let dist = (bx - enemy.x).hypot(by - enemy.y);
-            let slot = (enemy.id as u32 % 8) as f32 / 8.0 * std::f32::consts::TAU;
-            let radius = 12.0 + crate::network::combat::unit_hit_size(enemy.unit_type) * 0.5;
-            let form_x = bx + slot.cos() * radius;
-            let form_y = by + slot.sin() * radius;
-            movement_target = if enemy.unit_type == CRAWLER.unit_type || dist > range + 16.0 {
-                crate::network::units::mining::first_flow_step_toward(
-                    world, &enemy, bx, by, &avoidance,
-                )
-            } else {
-                (form_x, form_y)
-            };
+        let id = enemy.id;
+        if aim::command::wave::drive(world, out, &mut lanes, enemy, delta_ticks) {
+            exploded.push(id);
         }
-        if let Some((tether_x, tether_y)) = tether_targets.get(&enemy.id) {
-            movement_target = (*tether_x, *tether_y);
-        }
-        let victim = if enemy.unit_type == CRAWLER.unit_type {
-            None
-        } else {
-            aim::acquire(world, &enemy)
-        };
-        let target = victim
-            .or_else(|| building_target.map(|(pos, x, y)| aim::Target::building(world, pos, x, y)))
-            .unwrap_or_else(|| {
-                aim::Target::building(world, world.core_position, target_x, target_y)
-            });
-        if crate::game::unit_types::unit_stats(enemy.unit_type).is_some_and(|s| s.circle_target) {
-            aim::attack_run(world, out, enemy, target, delta_ticks);
-            continue;
-        }
-        let shooting =
-            target.within((enemy.x, enemy.y), enemy.attack_range) && unit_can_shoot(&enemy);
-        if shooting {
-            if enemy.unit_type == CRAWLER.unit_type {
-                exploded.push(enemy.id);
-                continue;
-            }
-            enemy.velocity_x = 0.0;
-            enemy.velocity_y = 0.0;
-        } else {
-            let move_dx = movement_target.0 - enemy.x;
-            let move_dy = movement_target.1 - enemy.y;
-            let move_distance = move_dx.hypot(move_dy);
-            if move_distance > 0.001 {
-                crate::network::units::steering::walked(world, &enemy);
-                let speed = terrain_speed(world, &enemy);
-                if delta_ticks <= 2.0 {
-                    let desired_x = move_dx / move_distance * speed;
-                    let desired_y = move_dy / move_distance * speed;
-                    let (_, accel, _, _, _) =
-                        crate::network::units::unit_move_physics(enemy.unit_type);
-                    let dvx = desired_x - enemy.velocity_x;
-                    let dvy = desired_y - enemy.velocity_y;
-                    let limit = accel * speed * delta_ticks;
-                    let change = dvx.hypot(dvy).min(limit);
-                    if change > 0.0 {
-                        let scale = change / dvx.hypot(dvy).max(0.0001);
-                        enemy.velocity_x += dvx * scale;
-                        enemy.velocity_y += dvy * scale;
-                    }
-                    let drag_mul = terrain_drag(world, &enemy);
-                    crate::network::units::integrate_world_velocity(
-                        world,
-                        &mut enemy,
-                        delta_ticks,
-                        drag_mul,
-                    );
-                    enemy.rotation = move_dy.atan2(move_dx).to_degrees();
-                } else {
-                    let step = (speed * delta_ticks).min(move_distance);
-                    enemy.velocity_x = move_dx / move_distance * speed;
-                    enemy.velocity_y = move_dy / move_distance * speed;
-                    (enemy.x, enemy.y) = crate::network::units::collision::slide(
-                        world,
-                        &enemy,
-                        move_dx / move_distance * step,
-                        move_dy / move_distance * step,
-                    );
-                    enemy.rotation = move_dy.atan2(move_dx).to_degrees();
-                }
-            }
-        }
-        world.enemies.insert(enemy.id, enemy.clone());
-        aim::drive(world, out, &enemy, aim::Orders::attack(target), delta_ticks);
     }
+    // A missile created by a weapon joins the tail of the current
+    // entity group. Both immediate and delayed shots move in this tick.
+    crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);
     for id in exploded {
         kill_enemy(world, out, id);
     }
@@ -320,74 +164,6 @@ pub fn simulate_waves_and_enemies(
         .store(hostile_unit_count(world), Ordering::Relaxed);
     // Hits dispatch their own health and destruction frames.
     (true, Vec::new(), Vec::new())
-}
-
-/// RtsAI-style squad assignment: same-type enemies within
-/// `60 + hitSize*1.5` of each other share one attack target - the team-1
-/// building nearest the squad centroid. Deterministic: groups form in id
-/// order and ties break on position.
-/// Official GroundAI/FlyingAI unit priority (audit H12): when an opposing
-/// PLAYER-CONTROLLED unit is inside attack range it takes aim precedence
-/// Weapon.collidesAir / collidesGround for the attacker's primary mount.
-/// Horizon (16) and quad (23) are ground bombers (ASTRA E02).
-fn unit_weapon_air_ground(unit_type: i16) -> (bool, bool) {
-    crate::game::unit_types::unit_stats(unit_type)
-        .map_or((true, true), |s| (s.target_air, s.target_ground))
-}
-
-/// Snapshot-backed hostile lookup (ASTRA E02).
-pub(crate) fn nearest_hostile_from_snapshot(
-    targets: &[(i32, u8, f32, f32, f32, f32, bool)],
-    self_id: i32,
-    enemy_x: f32,
-    enemy_y: f32,
-    team: u8,
-    range: f32,
-    attacker_type: i16,
-) -> Option<(i32, f32, f32, f32, f32)> {
-    let (target_air, target_ground) = unit_weapon_air_ground(attacker_type);
-    targets
-        .iter()
-        .filter(|&&(id, target_team, _, _, _, _, flying)| {
-            id != self_id
-                && target_team != team
-                && ((flying && target_air) || (!flying && target_ground))
-        })
-        .filter_map(|&(id, _, x, y, vx, vy, _)| {
-            let distance = (x - enemy_x).hypot(y - enemy_y);
-            (distance <= range).then_some((distance, id, x, y, vx, vy))
-        })
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-        .map(|(_, id, x, y, vx, vy)| (id, x, y, vx, vy))
-}
-
-/// over buildings (`Units.closestTarget` scans units before buildings).
-/// Returns (player_id, x, y, velocity_x, velocity_y) of the closest target.
-pub(crate) fn nearest_player_unit_in_range(
-    world: &DynamicWorld,
-    enemy_x: f32,
-    enemy_y: f32,
-    team: u8,
-    range: f32,
-) -> Option<(i32, f32, f32, f32, f32)> {
-    world
-        .players
-        .iter()
-        .filter(|player| !player.dead && player.team != team)
-        .filter_map(|player| {
-            let distance = (player.x - enemy_x).hypot(player.y - enemy_y);
-            if distance > range {
-                return None;
-            }
-            let (vx, vy) = world
-                .player_sessions
-                .get(player.key())
-                .map(|session| (session.velocity_x, session.velocity_y))
-                .unwrap_or((0.0, 0.0));
-            Some((distance, *player.key(), player.x, player.y, vx, vy))
-        })
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-        .map(|(_, id, x, y, vx, vy)| (id, x, y, vx, vy))
 }
 
 pub(crate) fn squad_target_assignments(world: &DynamicWorld) -> HashMap<i32, (i32, f32, f32)> {
@@ -585,23 +361,4 @@ pub(crate) fn squad_target_assignments(world: &DynamicWorld) -> HashMap<i32, (i3
         }
     }
     assignments
-}
-
-#[cfg(test)]
-mod e02_target_air_tests {
-    use super::nearest_hostile_from_snapshot;
-
-    #[test]
-    fn e02_fortress_skips_air_and_picks_ground() {
-        let targets = [
-            (1, 1u8, 0.0, 0.0, 0.0, 0.0, true),
-            (2, 1u8, 10.0, 0.0, 0.0, 0.0, false),
-        ];
-        let hit = nearest_hostile_from_snapshot(&targets, 9, 0.0, 0.0, 2, 200.0, 2);
-        assert_eq!(
-            hit.map(|h| h.0),
-            Some(2),
-            "fortress targetAir=false must ignore a closer flyer"
-        );
-    }
 }

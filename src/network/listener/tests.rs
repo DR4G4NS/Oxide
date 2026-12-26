@@ -2834,6 +2834,7 @@ fn wave_launches(
     for _ in 0..ticks {
         *world.game_state.simulation_time.write() += 1.0;
         crate::network::combat::mounts::advance_scheduled(world, out, 1.0);
+        crate::network::units::collision::sample_motion(world, 1.);
         result = simulate_waves_and_enemies(world, out, 1.0);
     }
     result
@@ -6892,6 +6893,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert_eq!(apply_unit_armor(2.0, enemy_armor(REIGN.unit_type)), 0.2);
     assert_eq!(projectile_armor_multiplier(129), 4.0);
 
+    crate::network::units::collision::sample_motion(&world, 1.);
     {
         let mut horizon = world.enemies.get_mut(&2).unwrap();
         horizon.x = core_x + 14.0;
@@ -8901,6 +8903,13 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(9821);
     let core_x = SPAWN_X as f32 * 8.0;
     let core_y = SPAWN_Y as f32 * 8.0;
     let wall_x = i32::from(SPAWN_X) + 5;
@@ -9013,18 +9022,18 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     assert!(destroyed.is_empty());
     assert!(health_updates.is_empty());
     assert_eq!(world.projectiles.len(), 2);
-    let projectile = world.projectiles.iter().next().unwrap();
-    assert_eq!(projectile.bullet_id, 6);
-    let attacked_position =
-        (world_to_tile(projectile.aim_x) << 16) | world_to_tile(projectile.aim_y);
-    drop(projectile);
+    assert!(world.projectiles.iter().all(|bolt| bolt.bullet_id == 6));
+    // With the core at 100 units GroundAI redirects both mounts to it.
+    // The line of walls still has to intercept the shots in flight.
+    let weapons = world.game_state.extras.weapons.get(&1).unwrap().clone();
+    assert_eq!(
+        weapons.tracking.main.unwrap().hit,
+        crate::network::world::ProjectileHit::Core(1, world.core_position)
+    );
+    assert!(weapons.mounts.iter().all(|mount| mount.lock.is_some_and(
+        |lock| lock.hit == crate::network::world::ProjectileHit::Core(1, world.core_position)
+    )));
     assert!(fly_projectiles(&world, &DashMap::new(), 26));
-    assert_eq!((attacked_position >> 16) as i16 as i32, wall_x);
-    // Official in-flight collision: the dagger's bullet (slightly
-    // randomized angle) hits the first wall of the column its segment
-    // crosses — the originally-targeted wall or a neighbour in the same
-    // column. Either way one wall in column wall_x must be damaged and
-    // the bullet consumed.
     assert!(world.projectiles.is_empty(), "bullet consumed by collision");
     let damaged = (0..world.height)
         .map(|wall_y| (wall_x << 16) | wall_y)
@@ -9070,20 +9079,9 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         total_wall_damage, 18.0,
         "both mirrored bolts hit the column"
     );
-    // Either mirrored bolt can hit this wall or its neighbour. The total
-    // above must remain exactly two hits regardless of the chosen target.
-    assert!(
-        [302.0, 311.0, 320.0].contains(&world.tiles.get(&attacked_position).unwrap().health),
-        "targeted wall {} must receive zero, one or two bolts, got {}",
-        attacked_position,
-        world.tiles.get(&attacked_position).unwrap().health
-    );
     assert_eq!(*world.game_state.core_health.read(), 6000.0);
 
-    // Continue the destroy-and-reroute phase with the wall that ACTUALLY
-    // took the hit (hit_pos): with the official inaccuracy the bullet may
-    // have landed on a neighbour of the originally-targeted wall, so the
-    // wall to weaken and destroy is the one that ended at 311 HP.
+    // Weaken the wall at the actual impact tile for the next volley.
     world.tiles.get_mut(&hit_pos).unwrap().health = 5.0;
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
     let (_, destroyed, health_updates) = wave_launches(&world, &DashMap::new(), 26);
@@ -9103,10 +9101,12 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     assert_eq!(tombstone.block, 0);
     assert_eq!(tombstone.stored_amount, 217);
     drop(tombstone);
-    assert_eq!(*world.game_state.core_health.read(), 6000.0);
+    // The first bolt destroyed the wall. The next bolt travelled
+    // through the opening to its intended target for nine damage.
+    assert_eq!(*world.game_state.core_health.read(), 5991.0);
     let avoidance = unit_avoidance_requests(&world);
     let enemy = world.enemies.get(&1).unwrap().clone();
-    let navigation = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
+    let navigation = enemy_navigation_target(&world, &enemy, &avoidance);
     assert!(
         navigation.building.is_none(),
         "the rebuilt field must route through the destroyed wall's gap"
@@ -9141,13 +9141,10 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     let (_, destroyed, health_updates) = wave_launches(&world, &DashMap::new(), 26);
     assert!(destroyed.is_empty());
     assert!(health_updates.is_empty());
-    let base_position = world.projectiles.iter().next().unwrap().clone();
-    let base_position =
-        (world_to_tile(base_position.aim_x) << 16) | world_to_tile(base_position.aim_y);
+    assert_eq!(world.projectiles.len(), 2);
     assert!(fly_projectiles(&world, &DashMap::new(), 26));
-    // Same official in-flight collision rule as the dynamic-wall phase:
-    // the bullet may land on a neighbour of the targeted base building.
-    let base_hit = (0..world.height)
+    // Base buildings must likewise absorb the shots aimed at the core.
+    let base_position = (0..world.height)
         .map(|wall_y| (wall_x << 16) | wall_y)
         .find(|pos| {
             world
@@ -9156,12 +9153,10 @@ fn ground_enemies_damage_and_remove_route_buildings() {
                 .is_some_and(|building| building.health < 320.0)
         })
         .unwrap();
-    assert_eq!(world.base_buildings.get(&base_hit).unwrap().health, 302.0);
-    assert!(
-        world.base_buildings.get(&base_position).unwrap().health == 302.0
-            || world.base_buildings.get(&base_position).unwrap().health == 320.0
+    assert_eq!(
+        world.base_buildings.get(&base_position).unwrap().health,
+        302.0
     );
-
     world.base_buildings.get_mut(&base_position).unwrap().health = 5.0;
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
     let (_, destroyed, _) = wave_launches(&world, &DashMap::new(), 26);
@@ -9193,12 +9188,17 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     let enemy = world.enemies.get(&1).unwrap().clone();
     let blocked_x = enemy.x;
     let blocked_y = enemy.y;
-    let navigation = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
+    let navigation = enemy_navigation_target(&world, &enemy, &avoidance);
     assert_eq!(navigation.movement, (blocked_x, blocked_y));
     drop(enemy);
     simulate_waves_and_enemies(&world, &DashMap::new(), 60.0);
     let enemy = world.enemies.get(&1).unwrap().clone();
-    assert_eq!((enemy.x, enemy.y), (blocked_x, blocked_y));
+    // The previous volley left westward momentum. Integrate that
+    // velocity, but stop with the 5.28-unit tile hitbox flush to the wall.
+    assert_eq!(
+        (enemy.x, enemy.y),
+        (wall_x as f32 * 8. + 4. + 2.64, blocked_y)
+    );
     drop(enemy);
     world.base_buildings.clear();
     let mut stacked = world.enemies.get(&1).unwrap().clone();
@@ -9210,8 +9210,8 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     let second = world.enemies.get(&2).unwrap();
     let separation = (first.x - second.x).hypot(first.y - second.y);
     assert!((separation - 7.68).abs() < 0.001);
-    let first_tile_x = (first.x / 8.0).floor() as i32;
-    let first_tile_y = (first.y / 8.0).floor() as i32;
+    let first_tile_x = crate::network::combat::enemy::world_to_tile(first.x);
+    let first_tile_y = crate::network::combat::enemy::world_to_tile(first.y);
     let avoidance = unit_avoidance_requests(&world);
     assert!(navigation_tile_avoided(
         &avoidance,
@@ -15019,7 +15019,27 @@ fn legacy_units_fire_authoritative_volleys_over_complete_attack_cycles() {
                 .set_seed(1111);
             let mut counts = std::collections::BTreeMap::new();
             for tick in 1..=180 {
-                wave_launches(&world, &out, 1);
+                // CheckVolleys fixes the firing line and the target for
+                // non-circling weapons. The wave controller replay separately
+                // exercises steering, target changes and independent pivots.
+                if crate::game::unit_types::unit_stats(kind)
+                    .unwrap()
+                    .circle_target
+                {
+                    wave_launches(&world, &out, 1);
+                } else {
+                    use crate::network::combat::aim::{self, Orders, Target};
+                    *world.game_state.simulation_time.write() += 1.;
+                    crate::network::combat::mounts::advance_scheduled(&world, &out, 1.);
+                    let body = world.enemies.get(&1450).unwrap().clone();
+                    aim::drive(
+                        &world,
+                        &out,
+                        &body,
+                        Orders::attack(Target::building(&world, world.core_position, x, y)),
+                        1.,
+                    );
+                }
                 let health = *world.game_state.core_health.read();
                 data.write_f(health).unwrap();
                 if final_health == 6000.0 {

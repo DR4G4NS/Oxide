@@ -1,6 +1,6 @@
 //! Unit weapon origins, aim and per-round launch parameters.
 pub(crate) mod defense;
-pub(super) mod plasma;
+pub(crate) mod plasma;
 pub(crate) mod repair;
 use super::secondary::{Owner, Shot};
 use crate::game::{

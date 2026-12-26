@@ -93,6 +93,9 @@ pub struct BlockStats {
     pub suppressable: bool,
     pub unit_move_breakable: bool,
     pub rebuildable: bool,
+    pub conveyor_or_conduit: bool,
+    pub crush_fragile: bool,
+    pub crush_damage_multiplier: f32,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

@@ -85,6 +85,22 @@ pub const UNIT_NAMES: &[(i16, &str)] = &[
 /// Number of registered unit content ids in the v160.9 target.
 pub const UNIT_COUNT: usize = UNIT_NAMES.len();
 
+/// Controller assigned to a unit spawned on the wave team.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaveAI {
+    Ground,
+    Flying,
+    FlyingFollow,
+    Defender,
+    Suicide,
+    Hug,
+    Builder,
+    Missile,
+    Cargo,
+    Assembler,
+    No,
+}
+
 /// Values after content initialization, including mirrored weapons. Regenerate
 /// with tools/inspect/ExportUnitStats.java. Both pinned JARs verify the TSV.
 #[derive(Clone, Copy, Debug)]
@@ -191,6 +207,13 @@ pub struct UnitStats {
     pub boost_when_building: bool,
     pub rotate_to_building: bool,
     pub can_attack: bool,
+    pub wave_ai: WaveAI,
+    /// Ordered BlockFlag ordinals plus one, least significant first.
+    /// Byte 255 invokes the regular local search and zero terminates the list.
+    pub target_flags: u32,
+    pub bounded: bool,
+    pub crush_damage: f32,
+    pub crush_fragile: bool,
 }
 
 impl UnitStats {

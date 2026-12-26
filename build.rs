@@ -48,6 +48,14 @@ fn generate_stats(name: &str, ty: &str) {
         write!(&mut rows, "{ty} {{").unwrap();
         for key in &keys {
             let value = values.next().expect("missing content stat");
+            if name == "unit" && *key == "wave_ai" {
+                let kind = value
+                    .strip_suffix("AI")
+                    .expect("unexpected unit controller");
+                assert!(!kind.is_empty() && kind.bytes().all(|c| c.is_ascii_alphabetic()));
+                write!(&mut rows, "wave_ai: WaveAI::{kind},").unwrap();
+                continue;
+            }
             // A zero-speed spawnUnit carrier can have an unbounded nominal lifetime.
             if name == "bullet" && *key == "lifetime" && value == "Infinity" {
                 rows.push_str("lifetime: f32::INFINITY,");

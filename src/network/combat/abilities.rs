@@ -239,6 +239,11 @@ impl Runtime {
         for t in targets {
             applied |= t.apply(world, owner, s);
         }
+        // Even on headless servers sound pitch draws from the shared
+        // random stream before a mount can fire in this frame.
+        if applied && matches!(s.kind, SHIELD | REPAIR) {
+            world.game_state.extras.destruction.lock().rand.next_float();
+        }
         if applied || s.kind != REPAIR {
             self.timer = 0.;
         }

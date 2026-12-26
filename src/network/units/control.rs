@@ -111,6 +111,9 @@ pub(crate) fn integrate_world_velocity(
         unit.velocity_y * delta_ticks,
     );
     finish_velocity(unit, unit.unit_type, pos, delta_ticks, drag_multiplier);
+    if crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.bounded) {
+        bounds(world, unit, delta_ticks);
+    }
     super::terrain::sample_chassis(world, unit, delta_ticks);
     if unit.elevation < 0.09
         && crate::network::combat::boost_properties(unit.unit_type).is_some()
@@ -118,6 +121,39 @@ pub(crate) fn integrate_world_velocity(
     {
         unit.elevation = 1.;
     }
+}
+
+/// Units may fly one tile past the border. Apply the inward push before
+/// the controller chooses a new course and keep ground bodies on the map.
+fn bounds(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
+    let mode = *world.game_state.mode.read();
+    let rules = world.wave_rules.read();
+    let (left, bottom, width, height) =
+        if rules.limit_map_area && !rules.team_is_ai(unit.team, mode, rules.pvp) {
+            (
+                rules.limit_x,
+                rules.limit_y,
+                rules.limit_width,
+                rules.limit_height,
+            )
+        } else {
+            (0, 0, world.width, world.height)
+        };
+    drop(rules);
+    let grounded = super::unit_is_grounded(unit.elevation);
+    let push = |position: &mut f32, velocity: &mut f32, start: i32, extent: i32| {
+        let min = start as f32 * 8.;
+        let max = min + (extent.max(1) - 1) as f32 * 8.;
+        let correction = position.clamp(min, max) - *position;
+        if correction != 0. {
+            let cap = 10. / dt.max(1.);
+            *velocity += (correction / 8. * dt).clamp(-cap, cap);
+            let margin = if grounded { 0. } else { 8. };
+            *position = position.clamp(min - margin, max + margin);
+        }
+    };
+    push(&mut unit.x, &mut unit.velocity_x, left, width);
+    push(&mut unit.y, &mut unit.velocity_y, bottom, height);
 }
 
 fn finish_velocity(

@@ -829,11 +829,6 @@ pub(crate) fn simulate_missile_units(
         let Some(spec) = crate::game::unit_types::unit_missile_spec(missile.unit_type) else {
             continue;
         };
-        missile.missile_time -= delta.max(0.0);
-        if missile.missile_time <= 0.0 {
-            super::kill_enemy(world, out, missile.id);
-            continue;
-        }
         let aim = if let Some(owner) = missile.missile_shooter {
             world
                 .enemies
@@ -864,15 +859,14 @@ pub(crate) fn simulate_missile_units(
             delta,
             world.wave_rules.read().drag_multiplier,
         );
+        // MissileAI inherits the flight visuals step. Wobble changes the
+        // actual impact position, and prefRotation follows the dragged velocity.
+        crate::network::units::steering::visuals(world, &mut missile, None, delta);
         let elapsed = (spec.lifetime - missile.missile_time).max(0.0);
         if elapsed >= spec.homing_delay {
             if let Some((x, y)) = aim {
-                let desired = (y - missile.y).atan2(x - missile.x).to_degrees();
-                missile.rotation = crate::network::units::unit_move_toward_angle(
-                    missile.rotation,
-                    desired,
-                    spec.rotate_speed * delta,
-                );
+                let desired = crate::game::arc_angle(x - missile.x, y - missile.y);
+                crate::network::units::steering::look(&mut missile, desired, delta);
             }
         }
         let acceleration = if spec.acceleration_time > 0.0 {
@@ -884,8 +878,8 @@ pub(crate) fn simulate_missile_units(
         let radians = missile.rotation.to_radians();
         crate::network::units::logic_move_at(
             &mut missile,
-            radians.cos() * speed,
-            radians.sin() * speed,
+            crate::game::arc_cos(radians) * speed,
+            crate::game::arc_sin(radians) * speed,
             delta,
         );
         let position = ((super::world_to_tile(missile.x)) << 16)
@@ -943,9 +937,13 @@ pub(crate) fn simulate_missile_units(
             .is_some_and(|b| b.block != 0 && hittable(b.block, b.team, b.position))
             || super::base_building_at(world, position)
                 .is_some_and(|b| hittable(b.block, b.team, b.position));
+        // TimedKill runs last. Include the final displacement in the
+        // explosion and expose the pre-update age to homing and acceleration.
+        missile.missile_time -= delta.max(0.);
+        let expired = missile.missile_time <= 0.;
         let id = missile.id;
         world.enemies.insert(id, missile);
-        if contact || proximity {
+        if expired || contact || proximity {
             super::kill_enemy(world, out, id);
         }
     }

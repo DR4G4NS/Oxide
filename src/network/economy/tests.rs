@@ -5536,8 +5536,9 @@ fn two_builders_do_not_share_plan_progress() {
 fn builder_outside_build_range_does_not_advance() {
     let world = erekir_test_world();
     *world.game_state.core_items.write() = vec![100; 22];
-    let site = (10 << 16) | 10;
-    let far = (10 << 16) | 50; // 40 tiles * 8 = 320 > 220
+    // Both positions are inside the map, initially over 350 units apart.
+    let site = (3 << 16) | 3;
+    let far = (36 << 16) | 36;
     world.tiles.insert(site, wall_tombstone(site, 216));
     world.enemies.insert(1, builder_poly(1, far, site, 216));
     apply_set_unit_command(&world, &[1], 2);
@@ -6081,54 +6082,35 @@ fn repair_field_table_respects_team_range_and_max_health() {
 }
 
 #[test]
-fn tether_follow_targets_pick_nearest_larger_ally_deterministically() {
+fn flying_escorts_choose_by_max_health_and_distance_while_hug_ai_acts_alone() {
+    use crate::network::combat::aim::command::wave::first_target;
     let world = erekir_test_world();
-    let follower_tile = (10 << 16) | 10;
-    let left_tile = (2 << 16) | 10;
-    let right_tile = (18 << 16) | 10;
-    world
-        .enemies
-        .insert(10, ground_unit_on_tile(10, 56, follower_tile, 500.0, 0.0));
-    // Alone on the team: no tether preference.
-    assert!(crate::network::combat::enemy::tether_follow_targets(&world).is_empty());
-    // Two larger allies at identical distance: the lower id wins.
-    let right = ground_unit_on_tile(12, 57, right_tile, 20_000.0, 0.0);
-    let left = ground_unit_on_tile(11, 57, left_tile, 20_000.0, 0.0);
-    let left_pos = (left.x, left.y);
-    world.enemies.insert(12, right);
-    world.enemies.insert(11, left);
-    assert_eq!(
-        crate::network::combat::enemy::tether_follow_targets(&world)
-            .get(&10)
-            .copied(),
-        Some(left_pos)
-    );
-    // A strictly closer large ally wins over distance ties.
-    let close = ground_unit_on_tile(13, 41, (16 << 16) | 10, 11_000.0, 0.0);
-    let close_pos = (close.x, close.y);
-    world.enemies.insert(13, close);
-    assert_eq!(
-        crate::network::combat::enemy::tether_follow_targets(&world)
-            .get(&10)
-            .copied(),
-        Some(close_pos)
-    );
-    // Within TETHER_FOLLOW_DISTANCE of every large ally: hold position.
-    world.enemies.remove(&11);
-    world.enemies.remove(&12);
-    let adjacent = ground_unit_on_tile(14, 57, (12 << 16) | 10, 20_000.0, 0.0);
-    world.enemies.insert(14, adjacent);
-    let targets = crate::network::combat::enemy::tether_follow_targets(&world);
-    let follower = ground_unit_on_tile(10, 56, follower_tile, 500.0, 0.0);
-    assert_eq!(targets.get(&10).copied(), Some((follower.x, follower.y)));
-    // Non-tether units never appear as followers.
-    world
-        .enemies
-        .insert(15, ground_unit_on_tile(15, 57, left_tile, 20_000.0, 0.0));
-    world
-        .enemies
-        .insert(16, ground_unit_on_tile(16, 0, follower_tile, 150.0, 0.0));
-    assert!(!crate::network::combat::enemy::tether_follow_targets(&world).contains_key(&16));
+    let unit = |id, ty, x| ground_unit_on_tile(id, ty, (x << 16) | 10, 1., 0.);
+    let leader = |id| {
+        world
+            .game_state
+            .extras
+            .weapons
+            .get(&id)
+            .unwrap()
+            .guidance
+            .leader
+    };
+    first_target(&world, unit(10, 52, 10));
+    assert_eq!(leader(10), None);
+    // Quell and Disrupt ignore other escorts. A more distant high-health
+    // ally beats a nearby Dagger even when it has only one hit point left.
+    for (id, ty, x) in [(11, 0, 6), (12, 57, 30), (13, 57, 20), (14, 54, 11)] {
+        world.enemies.insert(id, unit(id, ty, x));
+        world.register_unit_group(id);
+    }
+    first_target(&world, unit(15, 52, 10));
+    assert_eq!(leader(15), Some(13));
+    world.enemies.remove(&13);
+    first_target(&world, unit(16, 54, 10));
+    assert_eq!(leader(16), Some(12));
+    first_target(&world, unit(17, 56, 10));
+    assert_eq!(leader(17), None);
 }
 
 #[test]
@@ -9857,12 +9839,18 @@ fn e04_doors_and_teams_gate_ground_costs() {
 #[test]
 fn e03_flare_prefers_generator_over_nearer_core() {
     let world = erekir_test_world();
-    let core = (12 << 16) | 12;
+    let core = (22 << 16) | 22;
     let generator = (30 << 16) | 30;
     world.tiles.insert(core, erekir_tile(core, 339, 0));
     world
         .tiles
         .insert(generator, erekir_tile(generator, 308, 0));
+    world
+        .tiles
+        .get_mut(&generator)
+        .unwrap()
+        .inventory
+        .push((3, 1));
     crate::network::world::register_team_core(
         &world,
         1,
@@ -9875,12 +9863,11 @@ fn e03_flare_prefers_generator_over_nearer_core() {
     );
     let mut flare = ground_unit_on_tile(9, 15, (2 << 16) | 2, 70.0, 1.0);
     flare.team = 2;
-    flare.attack_range = 40.0;
-    let core_x = 12.0 * 8.0;
-    let core_y = 12.0 * 8.0;
-    let target =
-        crate::network::units::enemy_navigation_target(&world, &flare, core_x, core_y, &[]);
-    assert_eq!(target.building.map(|(p, _, _)| p), Some(generator));
+    let lock = crate::network::combat::aim::command::wave::first_target(&world, flare);
+    assert_eq!(
+        lock,
+        Some(crate::network::world::ProjectileHit::Building(generator))
+    );
 }
 
 #[test]
@@ -9900,11 +9887,18 @@ fn e03_random_wave_ai_is_deterministic_for_type_and_wave() {
         .insert((25 << 16) | 25, erekir_tile((25 << 16) | 25, 345, 0));
     let mut flare = ground_unit_on_tile(9, 15, (2 << 16) | 2, 70.0, 1.0);
     flare.team = 2;
-    flare.attack_range = 20.0;
-    let a = crate::network::units::enemy_navigation_target(&world, &flare, 160.0, 160.0, &[]);
-    let b = crate::network::units::enemy_navigation_target(&world, &flare, 160.0, 160.0, &[]);
-    assert_eq!(a.building.map(|(p, _, _)| p), b.building.map(|(p, _, _)| p));
-    assert!(a.building.is_some());
+    world
+        .tiles
+        .get_mut(&((8 << 16) | 8))
+        .unwrap()
+        .inventory
+        .push((3, 1));
+    use crate::network::combat::aim::command::wave::first_target;
+    let a = first_target(&world, flare.clone());
+    flare.id += 1;
+    let b = first_target(&world, flare);
+    assert_eq!(a, b);
+    assert!(a.is_some());
 }
 
 #[test]
@@ -9915,9 +9909,13 @@ fn e03_quad_wave_team_uses_flying_ai() {
         .insert((8 << 16) | 8, erekir_tile((8 << 16) | 8, 182, 0));
     let mut quad = ground_unit_on_tile(12, 23, (2 << 16) | 2, 6000.0, 1.0);
     quad.team = world.wave_rules.read().wave_team;
-    quad.attack_range = 20.0;
-    let target = crate::network::units::enemy_navigation_target(&world, &quad, 160.0, 160.0, &[]);
-    assert_eq!(target.building.map(|(p, _, _)| p), Some((8 << 16) | 8));
+    let target = crate::network::combat::aim::command::wave::first_target(&world, quad);
+    assert_eq!(
+        target,
+        Some(crate::network::world::ProjectileHit::Building(
+            (8 << 16) | 8
+        ))
+    );
 }
 
 #[test]

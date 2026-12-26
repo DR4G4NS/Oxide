@@ -109,8 +109,7 @@ use crate::network::protocol::*;
 use crate::network::runtime::save_slot_path;
 use crate::network::units::controller::{controlling_player_for_unit, unit_is_player_controlled};
 use crate::network::units::mining::{
-    enemy_navigation_target, heal_building_for_team, move_unit_toward, nearest_mineable_ore,
-    unit_avoidance_requests,
+    heal_building_for_team, move_unit_toward, nearest_mineable_ore, unit_avoidance_requests,
 };
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,

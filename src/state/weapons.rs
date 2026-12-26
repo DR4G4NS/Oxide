@@ -65,14 +65,25 @@ pub(crate) struct Support {
     pub idle: f32,
 }
 
+/// Navigation memory belongs to the active wave controller. It also
+/// exists for units that follow an ally without any controllable mounts.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WaveGuidance {
+    pub leader: Option<i32>,
+    pub follow_scan: f32,
+    pub anchor: Option<(f32, f32)>,
+    pub stuck: f32,
+    pub initialized: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Armament {
     pub kind: i16,
     pub mounts: Vec<Mount>,
-    pub last_position: Option<(f32, f32)>,
     pub turning_away: bool,
     pub tracking: Tracking,
     pub support: Support,
+    pub guidance: WaveGuidance,
 }
 
 impl Armament {
@@ -87,10 +98,10 @@ impl Armament {
         Self {
             kind,
             mounts,
-            last_position: None,
             turning_away: false,
             tracking: Tracking::default(),
             support: Support::default(),
+            guidance: WaveGuidance::default(),
         }
     }
 }

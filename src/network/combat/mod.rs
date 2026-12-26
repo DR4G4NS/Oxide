@@ -46,9 +46,9 @@ pub(crate) use enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone,
     build_navigation_field_class, cancel_transient_world_actions, damage_building,
     dynamic_building_tombstone, enemy_max_health, floor_at, floor_at_tile, hostile_unit_count,
-    navigation_field_class, navigation_field_toward, navigation_index, nearest_player_building,
-    overlay_at, overlay_at_tile, reregister_team_core, restore_base_buildings, spawn_wave,
-    tile_is_leg_solid, world_to_tile, NavigationClass,
+    navigation_field_class, navigation_field_toward, navigation_index, overlay_at, overlay_at_tile,
+    reregister_team_core, restore_base_buildings, spawn_wave, tile_is_leg_solid, world_to_tile,
+    NavigationClass,
 };
 mod targeting;
 mod turrets;
@@ -64,6 +64,8 @@ mod beams;
 mod contact;
 mod flight_order;
 mod homing;
+#[cfg(test)]
+mod missile_tests;
 mod motion;
 pub(crate) mod mounts;
 mod projectiles;
@@ -105,7 +107,10 @@ pub(crate) use damage::{
     simulate_player_combat, unit_effective_armor, unit_health_rule, unit_immune_to_status,
     AlliedPierceTarget, EnemyPierceTarget, EnemyRailTarget,
 };
-pub(crate) use destruction::{advance_destruction, fireball, footfall};
+pub(crate) use destruction::{advance_destruction, crush, fireball, footfall};
+pub(crate) fn unit_damage_rule(world: &crate::network::world::DynamicWorld, team: u8) -> f32 {
+    projectiles::fire_damage_rule(world, team, false)
+}
 
 #[cfg(test)]
 mod tests {

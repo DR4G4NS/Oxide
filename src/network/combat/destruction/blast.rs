@@ -254,6 +254,33 @@ pub(in crate::network::combat) fn splash_structures(
     )
 }
 
+/// Treads apply damage per occupied cell. A large building can take
+/// more than one hit, but a cell vacated by an earlier hit is harmless.
+pub(crate) fn crush(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    team: u8,
+    pos: i32,
+    damage: f32,
+) -> bool {
+    let Some(s) = crate::network::combat::targeting::at_tile(world, pos).filter(|b| b.team != team)
+    else {
+        return false;
+    };
+    damage_structure(
+        world,
+        out,
+        Obstacle {
+            pos: s.pos,
+            block: s.block,
+            team: s.team,
+            health: s.health,
+        },
+        damage,
+    );
+    true
+}
+
 fn damage_structure(world: &DynamicWorld, out: &dyn FrameEmit, tile: Obstacle, damage: f32) {
     if damage <= 0.0 {
         return;

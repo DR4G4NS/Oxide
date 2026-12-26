@@ -3,8 +3,8 @@
 //! advance on the simulation thread, outside the live-unit map.
 
 mod blast;
-pub(crate) use blast::footfall;
 pub(super) use blast::splash_structures;
+pub(crate) use blast::{crush, footfall};
 mod hazards;
 
 use crate::game::content::{block_stats, item_stats, liquid_stats, unit_movement};

@@ -6,7 +6,7 @@ use crate::game::unit_types::{unit_stats, UnitStats};
 use crate::network::combat::{floor_at_tile, kill_enemy, navigation_index, world_to_tile};
 use crate::network::outbound::FrameEmit;
 use crate::network::world::{DynamicWorld, EnemyUnit};
-use crate::state::game_state::GroundContact;
+use crate::state::game_state::{GroundContact, TrackContact};
 
 use super::{floor_id_under_unit, unit_is_grounded};
 
@@ -129,13 +129,14 @@ impl Body {
         Some(Self {
             id: unit.id,
             team: unit.team,
-            disarmed: stats.leg_splash_damage > 0. && unit.status_aggregate().disarmed,
+            disarmed: (stats.leg_splash_damage > 0. || stats.tank)
+                && unit.status_aggregate().disarmed,
             x: unit.x,
             y: unit.y,
             rotation: unit.rotation,
             moving: unit.velocity_x * unit.velocity_x + unit.velocity_y * unit.velocity_y >= 0.01,
             hit: unit_movement(unit.unit_type).hit_size,
-            speed_multiplier: if stats.leg_continuous {
+            speed_multiplier: if stats.leg_continuous || stats.tank {
                 unit.status_aggregate().speed
             } else {
                 1.0
@@ -222,6 +223,7 @@ impl Body {
             feet,
             foot_groups: vec![0; usize::from(self.stats.leg_count)],
             footfalls: Vec::new(),
+            tracks: Vec::new(),
         }
     }
 
@@ -233,6 +235,40 @@ impl Body {
             self.hit * 0.75 / 8.0
         } as i32;
         let (cx, cy) = (world_to_tile(self.x), world_to_tile(self.y));
+        // A tracked chassis can keep applying pressure while its wheels
+        // turn against a wall. Use last tick's accepted movement command
+        // as well as the measured displacement, even when speed is zero.
+        let drive = self.stats.tank
+            && !self.disarmed
+            && world
+                .game_state
+                .extras
+                .unit_motion
+                .lock()
+                .get(&self.id)
+                .is_some_and(|m| {
+                    m.previous_walk || m.delta.0 * m.delta.0 + m.delta.1 * m.delta.1 >= 0.0001
+                });
+        state.tracks.clear();
+        if self.stats.crush_fragile && !self.disarmed {
+            for (dx, dy) in [
+                (1, 0),
+                (1, 1),
+                (0, 1),
+                (-1, 1),
+                (-1, 0),
+                (-1, -1),
+                (0, -1),
+                (1, -1),
+            ] {
+                let (x, y) = (cx + dx, cy + dy);
+                if surface_block(world, x, y)
+                    .is_some_and(|(block, _)| block_stats(block).crush_fragile)
+                {
+                    state.tracks.push(TrackContact::Fragile((x << 16) | y));
+                }
+            }
+        }
         let mut total = 0;
         let mut deep = 0;
         let mut solid = 0;
@@ -249,6 +285,28 @@ impl Body {
                     solid += 1;
                     continue;
                 };
+                if block > 0
+                    && self.stats.crush_damage > 0.
+                    && (crawl || drive && dx.abs().max(dy.abs()) < extent)
+                {
+                    let mut damage = self.stats.crush_damage * delta;
+                    if !crawl {
+                        damage *= block_stats(block).crush_damage_multiplier;
+                    }
+                    if crawl || !block_stats(block).unit_move_breakable {
+                        damage *= crate::network::combat::unit_damage_rule(world, self.team);
+                        if !crawl {
+                            damage *= (self.speed_multiplier - 1.) / 5. + 1.;
+                        }
+                        if damage > 0. {
+                            state
+                                .tracks
+                                .push(TrackContact::Damage((x << 16) | y, damage));
+                        }
+                    } else {
+                        state.tracks.push(TrackContact::Scenery((x << 16) | y));
+                    }
+                }
                 let floor = floor_at_tile(world, x, y);
                 if building_check_solid(block, open) || block_navigation(floor).solid {
                     solid += 1;
@@ -395,6 +453,29 @@ pub(crate) fn resolve_footfalls(
     stats: &UnitStats,
 ) -> bool {
     let mut changed = false;
+    if stats.crush_fragile || stats.crush_damage > 0. {
+        let contacts = world
+            .game_state
+            .extras
+            .ground_contacts
+            .get_mut(&id)
+            .map(|mut c| std::mem::take(&mut c.tracks))
+            .unwrap_or_default();
+        for hit in contacts {
+            changed |= match hit {
+                TrackContact::Fragile(pos) => {
+                    crate::network::combat::crush(world, out, team, pos, 1_000_000_000.)
+                }
+                TrackContact::Damage(pos, damage) => {
+                    crate::network::combat::crush(world, out, team, pos, damage)
+                }
+                TrackContact::Scenery(pos) => {
+                    crate::network::buildings::construction::break_prop(world, out, pos, id);
+                    true
+                }
+            };
+        }
+    }
     if stats.leg_splash_damage > 0. {
         let steps = world
             .game_state

@@ -2,6 +2,7 @@
 //! tracking different targets. The last completed displacement drives
 //! lead calculations. Chassis movement only changes the following step.
 pub(crate) mod support;
+pub(crate) mod wave;
 use super::{mounts, predict, Point, Target};
 use crate::{
     game::{
@@ -108,6 +109,7 @@ struct Search<'a> {
     unit: &'a EnemyUnit,
     attack: Option<Sight>,
     building: bool,
+    flying_ai: bool,
     dt: f32,
 }
 
@@ -117,12 +119,7 @@ impl Search<'_> {
             return (if t.target.flying { air } else { ground }).then_some(t);
         }
         let u = self.unit;
-        let hit = targeting::enemy_unit(self.world, u.team, air, ground, |_, _, t| {
-            let (dx, dy) = (t.point.0 - at.0, t.point.1 - at.1);
-            let d = dx * dx + dy * dy - (t.radius * 2.).powi(2);
-            (d < range * range && dx.abs() < range + t.radius && dy.abs() < range + t.radius)
-                .then_some(d)
-        });
+        let hit = self.choose_unit(at, range, air, ground);
         let hit = hit.or_else(|| {
             if !ground {
                 return None;
@@ -131,6 +128,16 @@ impl Search<'_> {
             targeting::find_building(self.world, u.team, at, range, false, under).map(|b| b.id())
         })?;
         Sight::new(self.world, u.team, hit, self.dt)
+    }
+
+    fn choose_unit(&self, at: Point, range: f32, air: bool, ground: bool) -> Option<ProjectileHit> {
+        let u = self.unit;
+        targeting::enemy_unit(self.world, u.team, air, ground, |_, _, t| {
+            let (dx, dy) = (t.point.0 - at.0, t.point.1 - at.1);
+            let d = dx * dx + dy * dy - (t.radius * 2.).powi(2);
+            (d < range * range && dx.abs() < range + t.radius && dy.abs() < range + t.radius)
+                .then_some(d)
+        })
     }
 
     fn recall(&self, lock: Option<Lock>) -> Option<Sight> {
@@ -181,6 +188,7 @@ impl Search<'_> {
             world: self.world,
             unit: u,
             attack: None,
+            flying_ai: false,
             building: false,
             dt: self.dt,
         }
@@ -221,10 +229,14 @@ impl Search<'_> {
                     main
                 } else {
                     let mask = bullet_collision(w.bullet);
-                    let chosen = if scan {
-                        self.choose(axis, w.range, mask.air, mask.ground)
-                    } else {
+                    let chosen = if !scan {
                         self.recall(m.lock)
+                    } else if self.flying_ai {
+                        wave::flying_target(self, axis, w.range, mask.air, mask.ground)
+                            .filter(|t| t.target.within(axis, w.range))
+                            .or_else(|| self.choose(axis, w.range, mask.air, mask.ground))
+                    } else {
+                        self.choose(axis, w.range, mask.air, mask.ground)
                     };
                     chosen.filter(|t| t.target.within(axis, w.range))
                 };
@@ -409,6 +421,7 @@ pub(crate) fn drive(
         world,
         unit: &view,
         attack,
+        flying_ai: false,
         building: false,
         dt,
     };

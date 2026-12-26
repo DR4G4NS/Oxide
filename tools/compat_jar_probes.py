@@ -92,6 +92,9 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckAim.java"),
          str(REPO_ROOT / "tools/inspect/CheckFlights.java"),
          str(REPO_ROOT / "tools/inspect/CheckVolleys.java"),
+         str(REPO_ROOT / "tools/inspect/CheckWaveAI.java"),
+         str(REPO_ROOT / "tools/inspect/CheckWaveLive.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMissileFlight.java"),
          str(REPO_ROOT / "tools/inspect/CheckDefense.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlasma.java"),
          str(REPO_ROOT / "tools/inspect/CheckRepairBeams.java"),
@@ -433,6 +436,15 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "legacy_units_fire_authoritative_volleys_over_complete_attack_cycles",
         ], "CheckVolleys", f"OK wave volleys build={target.build} ticks=3060 shots=325")
+        fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
+            "wave_controllers_track_chassis_mounts_flag_priorities_and_escorts",
+        ], "CheckWaveAI", f"OK wave AI build={target.build} routes=157 ticks=74947 shots=99367 triggers=2")
+        fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
+            "mobile_wave_attackers_launch_after_steering_and_apply_instant_damage",
+        ], "CheckWaveLive", f"OK mobile volleys build={target.build} routes=45 ticks=16200 launches={1219 if target.build == '160.9' else 1216} missiles=6")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss",
+        ], "CheckMissileFlight", f"OK missile flights build={target.build} routes=28 frames=6130")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "all_initialized_turrets_track_live_reload_barrels_consumption_and_launches",
         ], "CheckTurretFire", f"OK turret firing build={target.build} ticks=56280")

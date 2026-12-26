@@ -46,7 +46,7 @@ impl Structure {
     }
 }
 
-fn visit_cores(world: &DynamicWorld, mut emit: impl FnMut(Structure)) {
+pub(super) fn visit_cores(world: &DynamicWorld, mut emit: impl FnMut(Structure)) {
     let default = world.wave_rules.read().default_team;
     let mut registered = false;
     for team in registered_core_teams(world) {
@@ -211,16 +211,26 @@ pub(super) fn find_building(
     friend: bool,
     under: bool,
 ) -> Option<Structure> {
+    building_matching(world, team, at, range, friend, |s| {
+        friend || under || !block_under_bullets(s.block)
+    })
+}
+
+pub(super) fn building_matching(
+    world: &DynamicWorld,
+    team: u8,
+    at: Point,
+    range: f32,
+    friend: bool,
+    eligible: impl Fn(Structure) -> bool,
+) -> Option<Structure> {
     let mut best: Option<(f32, f32, Structure)> = None;
     let consider = |s: Structure| {
         if s.team == 0 || (s.team == team) != friend || s.health <= 0.0 || s.block <= 0 {
             return;
         }
         let b = block_stats(s.block);
-        if !b.targetable
-            || (friend && s.health >= s.max_health - 0.0001)
-            || (!friend && !under && block_under_bullets(s.block))
-        {
+        if !b.targetable || (friend && s.health >= s.max_health - 0.0001) || !eligible(s) {
             return;
         }
         let t = s.target();

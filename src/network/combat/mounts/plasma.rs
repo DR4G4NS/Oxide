@@ -28,11 +28,7 @@ fn acquire(
     targeting::find_building(world, unit.team, at, range, false, under).map(|s| s.id())
 }
 
-pub(in crate::network::combat) fn update(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    delta: f32,
-) -> bool {
+pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut units: Vec<_> = world
         .enemies
         .iter()
