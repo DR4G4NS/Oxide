@@ -336,7 +336,7 @@ def main() -> int:
         )
         if generated.returncode or "1 passed; 0 failed" not in generated.stdout:
             fail(f"Liquid fixture generation failed:\n{generated.stdout}\n{generated.stderr}")
-    for probe, args, marker in [
+    for probe, probe_args, marker in [
         ("CheckLiquidCrafterSnapshots", [str(REPO_ROOT / "target/liquid-crafter-fixtures")], "LIQUID_CRAFTER_ORACLE_PASS"),
         ("CheckOxynoeRepair", [], "OXYNOE_REPAIR_WEAPON_ORACLE_PASS"),
         ("TraceNavanax", [], "OK TraceNavanax "),
@@ -347,7 +347,7 @@ def main() -> int:
         ("CheckMissileMetadata", [str(REPO_ROOT / "src/game/unit_missiles.tsv")], "OK initialized missile metadata rows=7"),
     ]:
         checked = subprocess.run(
-            ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", probe, *args],
+            ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", probe, *probe_args],
             capture_output=True, text=True,
         )
         if checked.returncode or marker not in checked.stdout:
