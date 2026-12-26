@@ -276,7 +276,7 @@ pub(super) fn act(
     if !u.update_building {
         gather(world, out, u, state, now, dt);
     } else if let Some(plan) = u.build_plans.first() {
-        if !work::valid(world, u.team, plan) {
+        if cancelled(world, u, state, plan) || !work::valid(world, u.team, plan) {
             u.build_plans.remove(0);
         } else {
             let at = live_center(world, plan.position);
@@ -303,6 +303,7 @@ pub(super) fn act(
                 state.prebuild.last_item = None;
                 state.prebuild.ore = None;
             }
+            state.blueprint = Some(p.position);
             u.build_plans.push(p);
         }
     }

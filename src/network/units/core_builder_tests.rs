@@ -202,3 +202,78 @@ fn core_builder_retreat_queue_delivery_and_payments() {
     }
     assert_eq!(totals, [6, 6, 6, 0, 0, 6, 0, 6, 6]);
 }
+
+#[test]
+fn player_deletion_cancels_the_plan_a_core_ship_is_approaching() {
+    let world = scenario(true);
+    let at = destroyed(&world, 2, 112, 59);
+    let id = spawn_unit_world(&world, 35, 2, 480., 445., 137.).unwrap();
+    step(&world, 11);
+    assert_eq!(world.enemies.get(&id).unwrap().build_plans[0].position, at);
+    crate::network::buildings::construction::remove_team_plan(&world, 2, 112, 59);
+    step(&world, 1);
+    assert!(world.enemies.get(&id).unwrap().build_plans.is_empty());
+    step(&world, 300);
+    let site = world.tiles.get(&at).unwrap().clone();
+    assert_eq!((site.block, site.stored_amount), (0, 0));
+    assert_eq!(world.game_state.team_items.get(&2).unwrap()[0], 500);
+}
+
+#[test]
+fn building_and_payload_footprints_clear_only_intersecting_team_plans() {
+    use crate::{
+        engine::typeio::{TeamBlockPlan, TeamPlans},
+        network::{buildings::plans, codec::Writes},
+    };
+    let world = scenario(true);
+    let mut trace = Vec::new();
+    let mut removed = 0;
+    // One example of each vanilla footprint, including odd/even anchors.
+    let blocks = [216, 217, 182, 233, 323, 344, 382, 383];
+    for build in blocks {
+        for planned in blocks {
+            let mut grid = Vec::new();
+            for x in 11..=29 {
+                for y in 11..=29 {
+                    grid.push(TeamBlockPlan {
+                        x,
+                        y,
+                        block: planned,
+                        rotation: 0,
+                        config: vec![0],
+                    });
+                }
+            }
+            world.team_build_plans.write().teams = vec![
+                TeamPlans {
+                    team: 1,
+                    plans: grid.clone(),
+                },
+                TeamPlans {
+                    team: 2,
+                    plans: grid.clone(),
+                },
+            ];
+            plans::placed(&world, 2, (20 << 16) | 20, build);
+            let plans = world.team_build_plans.read();
+            assert_eq!(plans.teams[0].plans, grid);
+            let own = &plans.teams[1].plans;
+            let dim = |id| usize::from(crate::game::content::block_size(id));
+            let expected = (dim(build) + dim(planned) - 1).pow(2);
+            assert_eq!(grid.len() - own.len(), expected);
+            removed += expected;
+            trace.write_s(build).unwrap();
+            trace.write_s(planned).unwrap();
+            trace.write_i(own.len() as i32).unwrap();
+            for p in own {
+                trace.write_s(p.x).unwrap();
+                trace.write_s(p.y).unwrap();
+            }
+        }
+    }
+    assert_eq!(removed, 5154);
+    if let Ok(dir) = std::env::var("OXIDE_BUILDER_FIXTURES") {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(format!("{dir}/plan-overlap.bin"), trace).unwrap();
+    }
+}

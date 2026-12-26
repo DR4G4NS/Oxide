@@ -309,27 +309,14 @@ pub(crate) fn remove_team_plan_from(
     entry.plans.len() != before
 }
 
-/// Mirrors the official removal of a `BlockPlan` once its building completes
-/// (BuildingComp.java:355-361) or the tile is broken (InputHandler break).
-/// The removal is scoped to a single `team`: every official caller iterates
-/// `player.team().data().plans` (InputHandler.deletePlans deletes only the
-/// acting player's own team plans), so one actor must never be able to erase
-/// another team's ghost plans.
+/// Player deletion and breaking refer to a single plan anchor. Placement
+/// has a separate overlap check that can retire several blueprints.
 pub(crate) fn remove_team_plan(world: &DynamicWorld, team: u8, x: i16, y: i16) {
     let mut plans = world.team_build_plans.write();
     let removed = remove_team_plan_from(&mut plans, team, x, y);
     drop(plans);
     if removed {
-        // Do not resurrect a manually deleted plan when migrating
-        // tombstone-only checkpoints. Leave paid constructions intact.
-        let pos = (i32::from(x) << 16) | i32::from(y as u16);
-        if let Some(mut tile) = world
-            .tiles
-            .get_mut(&pos)
-            .filter(|t| t.team == team && t.block == 0)
-        {
-            tile.stored_amount = 0;
-        }
+        super::plans::clear_marker(world, team, x, y);
         world.persistence_dirty.store(true, Ordering::Relaxed);
     }
 }
@@ -733,12 +720,7 @@ pub(crate) fn apply_build_plans(
                         &payload,
                         false,
                     )?);
-                    remove_team_plan(
-                        world,
-                        placing_team,
-                        (plan.position >> 16) as i16,
-                        plan.position as i16,
-                    );
+                    super::plans::placed(world, placing_team, plan.position, plan.block);
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
                 continue;
@@ -1674,15 +1656,7 @@ pub(crate) fn finish_pending_build(
         .map(|tile| tile.config.clone())
         .unwrap_or_else(|| pending.config.clone());
     invalidate_navigation_for_block(world, pending.block);
-    // The construction completed; the ghost plan disappears (official
-    // BuildingComp.java:355-361 removes plans whose building is done). The
-    // plan was registered under the placing player's team (`pending.team`).
-    remove_team_plan(
-        world,
-        pending.team,
-        (pending.position >> 16) as i16,
-        pending.position as i16,
-    );
+    super::plans::placed(world, pending.team, pending.position, pending.block);
     // Round 74e: the world loop persists dirty state every <=1 s
     // through the async PersistenceWorker — a synchronous
     // serde+fsync save here ran INSIDE the tick under

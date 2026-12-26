@@ -405,7 +405,10 @@ pub(crate) fn drop_carried_build_at(
     let tile_x = crate::network::combat::world_to_tile(x - offset);
     let tile_y = crate::network::combat::world_to_tile(y - offset);
     let position = (tile_x << 16) | (tile_y & 0xffff);
-    building_placement::attach_building_to_world(world, payload.tile, position)
+    let (team, block) = (payload.tile.team, payload.tile.block);
+    let changes = building_placement::attach_building_to_world(world, payload.tile, position)?;
+    crate::network::buildings::plans::placed(world, team, position, block);
+    Some(changes)
 }
 
 pub(crate) fn payload_carrier(world: &DynamicWorld, player: &SessionPlayer) -> Option<EnemyUnit> {

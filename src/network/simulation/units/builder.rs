@@ -122,6 +122,14 @@ fn queue(world: &DynamicWorld, team: u8) -> Vec<TeamBlockPlan> {
     if !plans.is_empty() {
         return plans;
     }
+    // Old saves can lack the plan section entirely. A live destruction
+    // always inserts a plan, so an empty queue only needs this scan once.
+    {
+        let mut bases = world.strategy.bases.lock();
+        if std::mem::replace(&mut bases.entry(team).or_default().recovered_plans, true) {
+            return Vec::new();
+        }
+    }
     let mut recovered: Vec<_> = world
         .tiles
         .iter()
@@ -144,6 +152,22 @@ fn queue(world: &DynamicWorld, team: u8) -> Vec<TeamBlockPlan> {
         construction::add_team_plan(world, team, b.clone());
     }
     recovered
+}
+
+fn cancelled(world: &DynamicWorld, u: &EnemyUnit, state: &BuilderState, p: &UnitBuildPlan) -> bool {
+    if state.blueprint != Some(p.position) {
+        return false;
+    }
+    let plans = world.team_build_plans.read();
+    !plans
+        .teams
+        .iter()
+        .filter(|g| g.team == i32::from(u.team))
+        .any(|g| {
+            g.plans.iter().any(|b| {
+                b.x == (p.position >> 16) as i16 && b.y == p.position as i16 && b.block == p.block
+            })
+        })
 }
 
 fn acquire(
@@ -187,6 +211,7 @@ fn acquire(
                 || hold
                 || !threatened_site(world, u, unit_plan_world(p.position)))
         {
+            state.blueprint = Some(p.position);
             u.build_plans.push(p);
         } else if hold {
             continue;
@@ -398,6 +423,9 @@ fn drive(
         u.update_building = true;
         work_order(world, &mut u, &mut state, hold, unlimited, now, dt)
     };
+    if u.build_plans.is_empty() {
+        state.blueprint = None;
+    }
     // Losing the builder we were assisting ends movement for this frame.
     state.boosting = (!lost).then_some(ground && (stats.boost_when_building || moving));
     waypoint::commit(world, &u);
@@ -432,6 +460,7 @@ fn work_order(
     let mut lost = false;
     if let Some(leader) = state.primary {
         state.retreat.retreat = 0.;
+        state.blueprint = None;
         u.build_plans.clear();
         if let Some((_, plan)) = helper_target(world, u, Some(leader)) {
             u.build_plans.push(plan);
@@ -446,7 +475,8 @@ fn work_order(
         if !core {
             state.retreat.retreat = 0.;
         }
-        if !work::valid(world, u.team, p)
+        if cancelled(world, u, state, p)
+            || !work::valid(world, u.team, p)
             || hold && !unlimited && !at_goal(u, p, stats.build_range - 8.)
         {
             u.build_plans.remove(0);

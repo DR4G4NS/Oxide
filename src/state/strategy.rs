@@ -16,6 +16,7 @@ pub(crate) struct Base {
     pub refresh: f32,
     pub step: f32,
     pub started: bool,
+    pub recovered_plans: bool,
     pub scanning: bool,
     pub cursor: Option<(i32, i32)>,
     pub steps: i32,

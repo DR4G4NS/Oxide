@@ -39,6 +39,7 @@ pub(crate) struct BuilderState {
     pub build_scan: f32,
     pub assist_scan: f32,
     pub primary: Option<BuilderLead>,
+    pub blueprint: Option<i32>,
     pub player: Option<i32>,
     pub retreat: super::weapons::Support,
     pub boosting: Option<bool>,

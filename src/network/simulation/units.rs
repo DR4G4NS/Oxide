@@ -510,12 +510,7 @@ pub(crate) fn finish_ai_reconstruction(
             },
         );
     }
-    crate::network::buildings::construction::remove_team_plan(
-        world,
-        team,
-        (position >> 16) as i16,
-        position as i16,
-    );
+    crate::network::buildings::plans::placed(world, team, position, block);
     let placement_changes = building_placement::after_placement(world, position, &config);
     let final_config = world
         .tiles
