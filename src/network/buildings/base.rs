@@ -104,3 +104,24 @@ pub(crate) fn generator_state(tile: &DynamicTile) -> Option<(f32, f32)> {
         _ => None,
     }
 }
+
+pub(crate) fn set_liquid(tile: &mut DynamicTile, id: i16, amount: f32) {
+    if tile.stored_liquid >= 0
+        && tile.stored_liquid != id
+        && tile.liquid_amount > 0.0
+        && !tile
+            .liquid_inventory
+            .iter()
+            .any(|&(l, _)| l == tile.stored_liquid)
+    {
+        tile.liquid_inventory
+            .push((tile.stored_liquid, tile.liquid_amount));
+    }
+    tile.liquid_inventory.retain(|&(l, _)| l != id);
+    if amount > 0.0 {
+        tile.liquid_inventory.push((id, amount));
+        tile.liquid_inventory.sort_unstable_by_key(|e| e.0);
+    }
+    tile.stored_liquid = id;
+    tile.liquid_amount = amount.max(0.0);
+}

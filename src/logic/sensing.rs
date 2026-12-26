@@ -412,6 +412,9 @@ impl WorldView<'_> {
             PowerCapacity => num(stats.power_capacity),
             Dead => num(0),
             MaxHealth => num(content::block_health(block)),
+            Progress if matches!(tile.block, 426 | 427) => {
+                num(crate::network::buildings::landing::progress(tile))
+            }
             Progress => num(tile.production_progress),
             Ammo => num(tile.ammo_units),
             FirstItem if economy::drill_parameters(block).is_some() => {

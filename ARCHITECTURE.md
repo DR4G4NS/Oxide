@@ -84,6 +84,7 @@ Until subclass-typed state exists:
 | HeatSource 418 | `production_progress` / `transport_progress` / `output_liquid_amount` | Craft fraction, warmup and heat output. The heat network also reads the output via `mass_driver_rotation`. |
 | Radar 251 | `production_progress` | Discovery progress shared by saves and snapshots. |
 | Light 420 | `light_color` | Raw RGBA8888 including transparent black. |
+| LaunchPad 426/427 | `production_progress` / `building_data` | Elapsed launch ticks and sampled efficiency. The launch counter persists from MSAV revision 1. |
 | LandingPad 428 | `building_data` / `config` | Selected item and independent incoming item, arrival clock, water use, priority and cooldown. Older JSON with only a priority starts idle. |
 | Door 228/229 | `building_data` | Last successful manual or logic toggle, in world ticks. |
 | Door 228/229 / AutoDoor 239 | `door_open` | `Building.checkSolid() == !open`; tap-toggle (228/229) and AutoDoor proximity (239) |

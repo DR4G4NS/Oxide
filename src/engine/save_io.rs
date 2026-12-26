@@ -1704,6 +1704,7 @@ pub(crate) fn apply_msav_building_tail_revision(
             Ok(())
         }
         432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
+        426 | 427 if revision >= 1 => crate::network::buildings::landing::read_launch(tile, extra),
         428 if !extra.is_empty() => crate::network::buildings::landing::read(tile, extra, revision),
         308..=314 | 320..=322 if extra.len() >= 8 => {
             let efficiency = f32::from_be_bytes(extra[..4].try_into().unwrap());

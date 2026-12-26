@@ -90,8 +90,7 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         336 => Some(30.0),
         338 => Some(40.0),
         385 => Some(40.0),
-        427 => Some(40.0),
-        428 => Some(3_000.0),
+        427 | 428 => Some(crate::game::content::block_stats(block).liquid_capacity),
         434 => Some(10.0),
         _ => None,
     }
@@ -144,7 +143,7 @@ pub(crate) fn liquid_can_output(block: i16, liquid: i16) -> bool {
     !matches!(
         block,
         182 | 186 | 200 | 201 | 315 | 316 | 321 | 322 | 324 | 330 | 335 | 336 | 382 | 383 | 389
-            ..=392 | 408 | 415
+            ..=392 | 408 | 415 | 427 | 428
     ) && (block != 189 || liquid == 3)
 }
 
@@ -455,6 +454,18 @@ pub(crate) fn accept_liquid_from(
             liquid,
             amount,
         );
+    }
+    if matches!(target.block, 427 | 428) {
+        let Some(s) = crate::game::building::pad(target.block).filter(|s| s.liquid == liquid)
+        else {
+            return 0.;
+        };
+        let current = stored_liquid_amount(&target, s.liquid);
+        let accepted = amount.max(0.).min((capacity - current).max(0.));
+        if accepted > 0. {
+            crate::network::buildings::base::set_liquid(&mut target, s.liquid, current + accepted);
+        }
+        return accepted;
     }
     if let Some(recipe) = reconstructor_recipe(target.block) {
         if recipe.liquid_id != liquid || recipe.liquid_rate <= 0.0 {

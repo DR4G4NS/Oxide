@@ -57,6 +57,7 @@ pub(crate) const UNIT_BLOCK_SPAWN_PACKET_ID: u8 = 154;
 pub(crate) const UNIT_BUILDING_CONTROL_SELECT_PACKET_ID: u8 = 155;
 pub(crate) const UNIT_SPAWN_PACKET_ID: u8 = 165;
 pub(crate) const UNIT_ENTERED_PAYLOAD_PACKET_ID: u8 = 162;
+pub(crate) const LANDING_PAD_LANDED_PACKET_ID: u8 = 73;
 pub(crate) const PICKED_UNIT_PAYLOAD_PACKET_ID: u8 = 83;
 pub(crate) const PICKED_BUILD_PAYLOAD_PACKET_ID: u8 = 82;
 pub(crate) const PAYLOAD_DROPPED_PACKET_ID: u8 = 81;

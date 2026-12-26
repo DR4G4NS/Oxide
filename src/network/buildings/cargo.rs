@@ -57,7 +57,8 @@ fn maximum(world: &DynamicWorld, t: &DynamicTile, id: i16) -> i32 {
     match t.block {
         262 | 263 | 271 | 281 | 408 | 426 | 427 => {
             if inventory_total(&t.inventory) >= cap
-                || (t.block == 427 && t.inventory.iter().any(|&(item, n)| item != id && n > 0))
+                || (crate::game::building::pad(t.block).is_some_and(|s| !s.mixed)
+                    && t.inventory.iter().any(|&(item, n)| item != id && n > 0))
             {
                 0
             } else {

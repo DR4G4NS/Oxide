@@ -17,6 +17,7 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 pub enum BuildingData {
     Battery(f32),
     Generation { efficiency: f32, time: f32 },
+    LaunchEfficiency(f32),
     LandingPriority(i32),
     Landing(super::landing::Landing),
     DoorTimer(f32),
@@ -177,6 +178,9 @@ impl DynamicTile {
                     matches!(self.block,308..=314|320..=322)
                         && efficiency.is_finite()
                         && time.is_finite()
+                }
+                Some(BuildingData::LaunchEfficiency(sample)) => {
+                    matches!(self.block, 426 | 427) && (0. ..=1.).contains(sample)
                 }
                 Some(BuildingData::LandingPriority(_)) => self.block == 428,
                 Some(BuildingData::Landing(state)) => self.block == 428 && state.valid(),

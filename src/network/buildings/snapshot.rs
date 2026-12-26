@@ -1199,7 +1199,8 @@ pub fn encode_basic_modules_sync_with_items(
             0.
         }
         // Unpowered liquid consumers cannot run without their input.
-        209 | 428 | 434 if !super::base::has_liquid_input(tile) => 0.,
+        209 | 434 if !super::base::has_liquid_input(tile) => 0.,
+        426..=428 => super::landing::sample(tile, efficiency),
         323 | 324 => f32::from(super::base::generator_running(tile)),
         404..=407 => super::payload::Motion::get(tile).sample.unwrap_or(0.),
         408 | 409 => super::payload::Motion::get(tile).sample.unwrap_or_else(|| {
@@ -1286,15 +1287,8 @@ pub fn encode_campaign_pad_sync(
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    if tile.block == 427 {
-        encode_basic_modules_sync(output, tile, power, true, true, true)?;
-        output.write_f(tile.production_progress.max(0.0))?;
-    } else {
-        encode_basic_modules_sync(output, tile, power, true, false, true)?;
-        super::landing::write(output, tile)?;
-    }
-    Ok(())
+    encode_basic_modules_sync(output, tile, power, true, false, true)?;
+    super::landing::write(output, tile)
 }
 
 /// Validates a LogicBlock config: a zlib stream decoding to exactly
@@ -1474,8 +1468,10 @@ pub fn is_snapshot_item_turret(block: i16) -> bool {
 pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    if (matches!(tile.block, 200 | 201 | 335 | 336 | 382 | 383 | 389..=392)
-        || crate::game::turrets::turret(tile.block).is_some())
+    if (matches!(
+        tile.block,
+        200 | 201 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
+    ) || crate::game::turrets::turret(tile.block).is_some())
         && !tile.liquid_inventory.is_empty()
     {
         let liquids: Vec<_> = tile

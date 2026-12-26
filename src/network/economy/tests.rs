@@ -11629,6 +11629,7 @@ mod routing;
 mod stacks;
 
 mod drivers;
+mod pads;
 mod payload_drivers;
 mod payload_lines;
 mod payload_loaders;

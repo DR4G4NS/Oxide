@@ -229,3 +229,20 @@ pub fn source(kind: u8, content: i16) -> Option<&'static SourceStats> {
         .ok()?;
     SOURCES.get(index)
 }
+
+/// The liquid amount is a rate for launches and a reservoir requirement for arrivals.
+#[derive(Clone, Copy, Debug)]
+pub struct PadStats {
+    pub block: i16,
+    pub duration: f32,
+    pub cooldown: f32,
+    pub mixed: bool,
+    pub liquid: i16,
+    pub amount: f32,
+}
+
+static PADS: &[PadStats] = &include!(concat!(env!("OUT_DIR"), "/pad_stats.rs"));
+
+pub fn pad(block: i16) -> Option<&'static PadStats> {
+    PADS.iter().find(|s| s.block == block)
+}

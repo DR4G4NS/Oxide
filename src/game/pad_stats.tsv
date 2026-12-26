@@ -1,0 +1,4 @@
+# id block duration cooldown mixed liquid amount
+0	426	1200.0	0.0	true	-1	0.0
+1	427	1800.0	0.0	false	2	0.15
+2	428	150.0	150.0	false	0	1500.0

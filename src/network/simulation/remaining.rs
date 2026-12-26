@@ -103,7 +103,7 @@ pub(crate) fn simulate_remaining(
     changed |= tick_fog(world);
     changed |= tick_objectives(world, out, delta);
     changed |= clamp_map_area(world);
-    changed |= simulate_campaign_pads(world, delta, power);
+    changed |= crate::network::buildings::landing::advance(world, out, delta, power);
     for id in world.game_state.extras.take_unit_kills() {
         crate::network::combat::kill_enemy(world, out, id);
         changed = true;
@@ -498,70 +498,6 @@ fn ghost_tile(position: i32, block: i16, team: u8) -> DynamicTile {
         "config": []
     }))
     .expect("DynamicTile serde defaults")
-}
-
-const LAUNCH_PAD: i16 = 426;
-const ADVANCED_LAUNCH_PAD: i16 = 427;
-const LANDING_PAD: i16 = 428;
-
-fn simulate_campaign_pads(
-    world: &DynamicWorld,
-    delta: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<(i32, i16, u8)> = world
-        .tiles
-        .iter()
-        .filter(|tile| matches!(tile.block, LAUNCH_PAD | ADVANCED_LAUNCH_PAD | LANDING_PAD))
-        .map(|tile| (*tile.key(), tile.block, tile.team))
-        .collect();
-    let mut changed = false;
-    let mut launched: Vec<(u8, Vec<(i16, i32)>)> = Vec::new();
-    for (key, block, team) in &keys {
-        let efficiency = power.get(key).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-        let Some(mut tile) = world.tiles.get_mut(key) else {
-            continue;
-        };
-        match *block {
-            LAUNCH_PAD | ADVANCED_LAUNCH_PAD => {
-                if efficiency <= 0.01 {
-                    continue;
-                }
-                let launch_time = if *block == LAUNCH_PAD { 1200.0 } else { 1800.0 };
-                tile.production_progress =
-                    (tile.production_progress + delta * efficiency).min(launch_time);
-                let full = crate::network::economy::spec::inventory_total(&tile.inventory) >= 100;
-                if tile.production_progress >= launch_time && full {
-                    launched.push((*team, tile.inventory.clone()));
-                    tile.inventory.clear();
-                    tile.production_progress = 0.0;
-                    changed = true;
-                }
-            }
-            LANDING_PAD if tile.liquid_amount > 0.0 => {
-                tile.production_progress = (tile.production_progress + delta).min(180.0);
-                changed = true;
-            }
-            _ => {}
-        }
-    }
-    for (team, cargo) in launched {
-        let Some(pad) = keys
-            .iter()
-            .find(|(_, block, pad_team)| *block == LANDING_PAD && *pad_team == team)
-            .map(|(position, _, _)| *position)
-        else {
-            continue;
-        };
-        if let Some(mut tile) = world.tiles.get_mut(&pad) {
-            for (item, amount) in cargo {
-                crate::network::economy::spec::inventory_add(&mut tile.inventory, item, amount);
-            }
-            tile.production_progress = 0.0;
-            changed = true;
-        }
-    }
-    changed
 }
 
 pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
