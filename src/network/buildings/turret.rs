@@ -73,13 +73,7 @@ pub(crate) struct Beam {
 }
 
 pub(crate) fn revision(stats: &TurretStats) -> u8 {
-    if stats.continuous {
-        3
-    } else if stats.item_turret() {
-        2
-    } else {
-        1
-    }
+    crate::game::content::block_stats(stats.block).revision
 }
 
 pub(crate) fn item_ammo(block: i16, item: i16) -> Option<&'static OrdnanceStats> {

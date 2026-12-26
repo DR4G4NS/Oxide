@@ -1305,23 +1305,6 @@ pub fn write_msav_complete(
     encoder.finish()
 }
 
-fn building_version(block: i16) -> u8 {
-    if let Some(stats) = crate::game::turrets::turret(block) {
-        return crate::network::buildings::turret::revision(stats);
-    }
-    // Leading chunk byte is `Building.version()` of the *subclass*, used as
-    // `read(Reads, byte revision)`. Confirmed against desktop.jar 158.1:
-    // Building.version()=0 (no-op read), GeneratorBuild=1, LogicBuild=4.
-    // The writeBase format version (the byte *inside* writeAll) stays 3.
-    match block {
-        308..=323 => 1,
-        377..=383 | 386..=392 => 3,
-        5..=20 | 335 | 336 | 384 | 385 | 393..=395 => 1,
-        432..=434 | 443 => 4,
-        _ => 0,
-    }
-}
-
 /// Official Building.writeBase (v11): health f32, rotation|0x80 byte, team
 /// byte, version byte (3), enabled byte, moduleBitmask byte, then the present
 /// modules and efficiency bytes.  `writeAll` additionally emits the
@@ -1457,8 +1440,6 @@ fn write_building_tail(
             out.extend_from_slice(&0.0f32.to_be_bytes());
             out.extend_from_slice(&0.0f32.to_be_bytes());
         }
-        432..=434 | 443 => write_logic_build_tail(out, tile)?,
-        398..=401 => write_payload_conveyor_tail(out, tile)?,
         228 | 229 | 239 => out.push(u8::from(tile.door_open)),
         5..=20 => write_construct_build_tail(out, tile)?,
         244 => out.extend_from_slice(&tile.shield.to_be_bytes()),
@@ -1491,46 +1472,6 @@ fn write_building_tail(
                 crate::network::units::controller::write_carried_payload(out, payload)?;
             }
         }
-    }
-    Ok(())
-}
-
-/// LogicBuild.write (desktop.jar 158.1, revision 4): compressed program,
-/// non-null vars, unused memory count, optional privileged ipt, tag/icon,
-/// wait timers, accumulator.
-fn write_logic_build_tail(
-    out: &mut Vec<u8>,
-    tile: &crate::network::world::DynamicTile,
-) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    let compressed = crate::network::buildings::config::logic_payload(&tile.config)
-        .map(|payload| payload.to_vec())
-        .unwrap_or_default();
-    out.write_i(i32::try_from(compressed.len()).unwrap_or(i32::MAX))?;
-    out.extend_from_slice(&compressed);
-    out.write_i(0)?; // no executor vars (recompiled from source on load)
-    out.write_i(0)?; // memory unused
-    if tile.block == 443 {
-        out.write_s(8)?; // world-processor default ipt
-    }
-    out.write_typeio_string(None)?;
-    out.write_s(0)?; // iconTag
-    out.write_us(0)?; // wait count
-    out.write_f(0.0)?; // accumulator
-    Ok(())
-}
-
-/// PayloadConveyorBuild.write (158.1): progress, itemRotation, Payload.write.
-fn write_payload_conveyor_tail(
-    out: &mut Vec<u8>,
-    tile: &crate::network::world::DynamicTile,
-) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    out.write_f(tile.payload_progress)?;
-    out.write_f(tile.payload_rotation)?;
-    match tile.payload.as_deref() {
-        Some(payload) => crate::network::units::controller::write_carried_payload(out, payload)?,
-        None => out.write_bool(false)?,
     }
     Ok(())
 }
@@ -1626,13 +1567,36 @@ fn apply_build_tower_tail(
     Ok(())
 }
 
+/// Use the live subclass codec for buildings whose sync and save bodies
+/// coincide. Dedicated save codecs retain construction, injected modules,
+/// production state and unit links independently of a connected client.
+fn write_building_state(
+    out: &mut Vec<u8>,
+    tile: &crate::network::world::DynamicTile,
+    world: Option<&crate::network::world::DynamicWorld>,
+) -> std::io::Result<()> {
+    let stats = crate::game::content::block_stats(tile.block);
+    if !stats.has_building
+        || matches!(tile.block,
+        5..=20 | 200 | 201 | 228 | 229 | 239 | 244..=249 | 251 | 252 | 281 | 282 |
+        308..=316 | 320..=323 | 335 | 336 | 377..=396)
+        || crate::game::turrets::turret(tile.block).is_some()
+        || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
+    {
+        write_building_base(out, tile)?;
+        write_building_tail(out, tile, world)
+    } else {
+        let power = std::collections::HashMap::from([(tile.position, tile.power_stored)]);
+        crate::network::buildings::snapshot::encode_dynamic_tile_sync(out, tile, &power, world)
+    }
+}
+
 /// Building.writeAll body (without the map's leading Building.version byte).
 pub(crate) fn write_building_all_body(
     tile: &crate::network::world::DynamicTile,
 ) -> std::io::Result<Vec<u8>> {
     let mut body = Vec::new();
-    write_building_base(&mut body, tile)?;
-    write_building_tail(&mut body, tile, None)?;
+    write_building_state(&mut body, tile, None)?;
     Ok(body)
 }
 
@@ -1658,9 +1622,8 @@ fn write_building_chunk(
     version: i32,
     world: Option<&crate::network::world::DynamicWorld>,
 ) -> std::io::Result<Vec<u8>> {
-    let mut body = vec![building_version(tile.block)];
-    write_building_base(&mut body, tile)?;
-    write_building_tail(&mut body, tile, world)?;
+    let mut body = vec![crate::game::content::block_stats(tile.block).revision];
+    write_building_state(&mut body, tile, world)?;
     let mut chunk = Vec::new();
     if (4..=9).contains(&version) {
         // ShortChunkSaveVersion.readLegacyShortChunk = readUnsignedShort.

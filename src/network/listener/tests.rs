@@ -657,26 +657,34 @@ fn periodic_block_snapshot_skips_live_block_while_breaking() {
 fn parallel_block_snapshots_match_sequential_bytes_and_are_deterministic() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let mut power = std::collections::HashMap::new();
-    // Memory banks (436) are not selected for periodic snapshots. Use the
-    // supported 64-cell codec (435) with enough real encoding work to test
-    // parallel participation, rather than timing 85 tiny crafter entries.
+    // Standalone memory cells are requested on demand. Carry them on
+    // synced payload conveyors to exercise the entire nested codec.
     for index in 0..1024i32 {
         let x = 2 + index % 32;
         let y = 2 + index / 32;
         let position = (x << 16) | y;
         let mut tile = DynamicTile {
             position,
-            block: if index % 3 == 0 { 435 } else { 181 },
+            block: if index % 3 == 0 { 398 } else { 181 },
             rotation: (index % 4) as u8,
             team: 1,
             occupied: vec![position],
-            health: crate::game::content::block_health(if index % 3 == 0 { 435 } else { 181 }),
+            health: crate::game::content::block_health(if index % 3 == 0 { 398 } else { 181 }),
             production_progress: index as f32,
             inventory: vec![(0, index + 1)],
             ..DynamicTile::default()
         };
-        if tile.block == 435 {
-            tile.memory = (0..64).map(|cell| f64::from(index * 64 + cell)).collect();
+        if tile.block == 398 {
+            tile.payload = Some(Box::new(CarriedPayload::Build(CarriedBuildPayload {
+                tile: DynamicTile {
+                    block: 435,
+                    team: 1,
+                    memory: (0..64).map(|cell| f64::from(index * 64 + cell)).collect(),
+                    ..Default::default()
+                },
+                version: build_payload_version(435),
+                sync: Vec::new(),
+            })));
         }
         power.insert(position, (index % 10) as f32 / 10.0);
         world.tiles.insert(position, tile);
@@ -684,7 +692,7 @@ fn parallel_block_snapshots_match_sequential_bytes_and_are_deterministic() {
     // Interleave codecs that intentionally stay on the caller because
     // they consult topology/simulation state. The hybrid merge must still
     // retain the single globally sorted wire order.
-    for (offset, block) in [302, 261, 262, 345].into_iter().enumerate() {
+    for (offset, block) in [271, 402, 377, 345].into_iter().enumerate() {
         let position = ((36 + offset as i32) << 16) | 12;
         world.tiles.insert(
             position,

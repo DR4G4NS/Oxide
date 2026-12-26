@@ -503,12 +503,15 @@ pub(crate) fn write_carried_payload(
             output.write_bool(true)?;
             output.write_b(1)?; // Payload.payloadBlock
             output.write_s(build.tile.block)?;
-            output.write_b(build.version)?;
             if build.sync.is_empty() {
+                output.write_b(crate::game::content::block_stats(build.tile.block).revision)?;
                 output.extend_from_slice(&crate::engine::save_io::write_building_all_body(
                     &build.tile,
                 )?);
             } else {
+                // Stored bodies, including old saves, retain the version
+                // under which their exact bytes were encoded.
+                output.write_b(build.version)?;
                 output.extend_from_slice(&build.sync);
             }
             Ok(())

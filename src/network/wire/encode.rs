@@ -11,7 +11,7 @@ use crate::network::world::*;
 use crate::network::buildings::plans::assist_visual_plan;
 use crate::network::buildings::snapshot::{
     encode_dynamic_tile_sync, encode_factory_snapshot_tiles, is_batch_snapshot_supported,
-    is_block_snapshot_supported, is_core_block, is_snapshot_item_turret,
+    is_block_snapshot_supported, is_core_block,
 };
 use crate::network::economy::spec::storage_capacity;
 use crate::network::units::controller::{controlling_session_for_unit, valid_item_stack};
@@ -150,9 +150,8 @@ pub(crate) fn encode_block_snapshots_with_threshold(
 pub(crate) fn block_snapshot_requires_world(block: i16) -> bool {
     matches!(
         block,
-        261 | 262 | 263 | 271 | 293 | 294 | 302..=304 | 377..=383 | 386..=395 | 402 | 403 | 410
-    ) || is_snapshot_item_turret(block)
-        || matches!(block, 353 | 354 | 355 | 360 | 366 | 369 | 372 | 373 | 376)
+        261 | 262 | 263 | 271 | 293 | 294 | 302..=304 | 377..=383 | 386..=395 | 402 | 403 | 410 | 416
+    ) || crate::game::turrets::turret(block).is_some()
         || storage_capacity(block).is_some()
 }
 

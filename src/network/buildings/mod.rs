@@ -36,3 +36,6 @@ pub mod snapshot;
 pub(crate) mod spills;
 pub mod turret;
 pub(crate) mod unit_block;
+
+#[cfg(test)]
+mod body_tests;

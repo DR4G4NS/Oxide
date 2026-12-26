@@ -6948,8 +6948,9 @@ fn test_batch_snapshot_excludes_client_predicted_blocks_and_includes_synced_bloc
         302, 303, 304, 410, // power nodes
         295, 296, 297, 299, 300, 301, // conduits and liquid tanks
         261, 264, 265, 266, 267, 268, 269, 270, 274, 278, // routers, sorters, junctions
-        411, 412, 413, 414, 415, 418, // sandbox sources and voids
-        430, 431, 432, 433, 434, 436, 440, 441, 442, 443, // logic, switch, memory, display
+        411, 412, 413, 414, 415, // sandbox sources and voids
+        430, 431, 432, 433, 434, 435, 436, 437, 438, 439, 440, 441, 442, 443, 252, 281, 329, 384,
+        385, 426, 427, 428, // logic, switch, memory, display
     ];
     for block in client_predicted {
         assert!(
@@ -6965,12 +6966,12 @@ fn test_batch_snapshot_excludes_client_predicted_blocks_and_includes_synced_bloc
 
     // Official BlockFlag.synced blocks MUST be in periodic batch snapshots:
     let synced_blocks = [
-        308, 309, 310, 311, 312, 315, 316, 320, 321, 322,
-        329, // generators, reactors, water extractor
+        308, 309, 310, 311, 312, 313, 314, 315, 316, 320, 321, 322, 323,
+        324, // generators and reactors
         201, 202, 203, 204, 205, 210, 212, 213, 214, 215, 330, 332, // crafters, cultivator
         193, 194, // separators
         271, // mass driver
-        252, 281, 427, 428, // pads and towers
+        416, 417, 418, // payload source, payload void and heat source
         345, 346, 347, 348, // storage blocks (container, vault, reinforced container/vault)
         353, 354, 355, 360, 366, 369, 372, 373, 376, // turrets
         377, 378, 379, 380, 381, 382, 383, 386, 387, 388, // unit factories and reconstructors

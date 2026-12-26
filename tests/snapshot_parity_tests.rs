@@ -254,7 +254,7 @@ fn duct_bridge_modules_follow_block_flags() {
 fn reinforced_liquid_blocks_carry_liquids_only() {
     for block in [295, 296, 297, 299, 300, 301] {
         let mut input = decode(encode(block, |_| {}));
-        assert_eq!(input.read_b().unwrap(), 4);
+        assert_eq!(input.read_b().unwrap(), 4 | 8);
         read_liquid_module(&mut input, &[]);
         read_base_tail(&mut input, 255, 255);
         assert_consumed(&mut input);
@@ -271,7 +271,7 @@ fn liquid_tank_snapshot_preserves_amount_and_type() {
             t.stored_liquid = liquid;
             t.liquid_amount = amount;
         }));
-        assert_eq!(input.read_b().unwrap(), 4, "LiquidModule only");
+        assert_eq!(input.read_b().unwrap(), 4 | 8, "LiquidModule only");
         read_liquid_module(&mut input, &[(liquid, amount)]);
         read_base_tail(&mut input, 255, 255);
         assert_consumed(&mut input);
@@ -668,7 +668,7 @@ fn power_node_snapshot_writes_configured_links_in_power_module() {
     let mut config = vec![8, 1];
     config.extend_from_slice(&packed.to_be_bytes());
     let mut input = decode(encode(302, |t| t.config = config));
-    assert_eq!(input.read_b().unwrap(), 2);
+    assert_eq!(input.read_b().unwrap(), 2 | 8);
     read_power_module(&mut input, &[((45 + 2) << 16) | (100 + 3)], 0.0);
     read_base_tail_passive(&mut input);
     assert_consumed(&mut input);
@@ -680,7 +680,7 @@ fn power_node_snapshot_single_point2_config() {
     config.extend_from_slice(&(-1i32).to_be_bytes());
     config.extend_from_slice(&2i32.to_be_bytes());
     let mut input = decode(encode(303, |t| t.config = config));
-    assert_eq!(input.read_b().unwrap(), 2);
+    assert_eq!(input.read_b().unwrap(), 2 | 8);
     read_power_module(&mut input, &[((45 - 1) << 16) | (100 + 2)], 0.0);
     read_base_tail_passive(&mut input);
     assert_consumed(&mut input);
@@ -690,7 +690,11 @@ fn power_node_snapshot_single_point2_config() {
 fn sandbox_sources_serialize_authoritative_selection_and_runtime_state() {
     let linked = (47 << 16) | 100;
     let mut input = decode(encode(410, |t| t.power_links = vec![linked]));
-    assert_eq!(input.read_b().unwrap(), 2, "PowerSource has PowerModule");
+    assert_eq!(
+        input.read_b().unwrap(),
+        2 | 8,
+        "PowerSource has PowerModule"
+    );
     read_power_module(&mut input, &[linked], 1.0);
     read_base_tail_passive(&mut input);
     assert_consumed(&mut input);
@@ -844,7 +848,7 @@ fn heater_generator_appends_heat_after_generator_fields() {
 #[test]
 fn core_snapshot_writes_item_module_and_null_command_pos() {
     let mut input = decode(encode(339, |_| {}));
-    assert_eq!(input.read_b().unwrap(), 1, "item module only");
+    assert_eq!(input.read_b().unwrap(), 1 | 8, "item module only");
     read_item_module(&mut input, &[]);
     read_base_tail(&mut input, 255, 255);
     assert!(input.read_f().unwrap().is_nan(), "commandPos x");
@@ -1020,15 +1024,14 @@ fn logic_processor_snapshots_match_logic_build_write() {
         assert!(compressed_len > 0 && compressed_len < 1024);
         let mut compressed = vec![0u8; compressed_len as usize];
         input.read_exact(&mut compressed).unwrap();
-        // variables, memory, [privileged ipt], tag, iconTag, waits, accumulator
+        // variables, memory, ipt, tag, iconTag, waits, accumulator
         assert_eq!(input.read_i().unwrap(), 0, "variables");
         assert_eq!(input.read_i().unwrap(), 0, "memory");
-        // Official LogicBuild.write (158.1): only privileged processors
-        // serialize instructionsPerTick. Hyper (434) is not privileged and
-        // must NOT write the field (VerifyProtocol158 full run).
-        if block == 443 {
-            assert_eq!(input.read_s().unwrap(), 8, "world-processor ipt");
-        }
+        assert_eq!(
+            input.read_s().unwrap(),
+            if block == 443 { 8 } else { 0 },
+            "revision 5 instruction budget"
+        );
         assert_eq!(input.read_b().unwrap(), 0, "null tag");
         assert_eq!(input.read_s().unwrap(), 0, "iconTag");
         assert_eq!(input.read_s().unwrap(), 0, "waits");
@@ -1039,16 +1042,10 @@ fn logic_processor_snapshots_match_logic_build_write() {
 
 #[test]
 fn world_only_logic_buildings_match_official_subclass_tails() {
-    // Blocks.worldProcessor/worldCell/worldMessage/worldSwitch (443-446) are
-    // the same Java build classes as their public counterparts, but their
-    // IDs were previously falling through to the generator codec. The local
-    // 158.1 sources define the exact tails: privileged LogicBuild writes ipt,
-    // MemoryBuild writes its full capacity, and Message/Switch append their
-    // normal fields. Byte lengths match a desktop.jar 158.1 Building.writeAll
-    // fixture (health=40, team=sharded, empty program/memory/message):
-    // 443=45, 444=4111, 445=13, 446=12.
+    // Revision 5 processors include their budget and revision 1 memory
+    // uses 512 tagged doubles. Check full lengths with empty contents.
     assert_eq!(encode(443, |_| {}).len(), 45);
-    assert_eq!(encode(444, |_| {}).len(), 4111);
+    assert_eq!(encode(444, |_| {}).len(), 4623);
     assert_eq!(encode(445, |_| {}).len(), 13);
     assert_eq!(encode(446, |_| {}).len(), 12);
 
@@ -1072,9 +1069,12 @@ fn world_only_logic_buildings_match_official_subclass_tails() {
     assert_eq!(input.read_b().unwrap(), 8, "world cell module bits");
     read_base_tail(&mut input, 255, 255);
     assert_eq!(input.read_i().unwrap(), 512, "world-cell capacity");
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), 1.5f64.to_bits() as i64);
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), (-2.0f64).to_bits() as i64);
     for _ in 2..512 {
+        assert_eq!(input.read_b().unwrap(), 11, "double type tag");
         assert_eq!(input.read_l().unwrap(), 0.0f64.to_bits() as i64);
     }
     assert_consumed(&mut input);
@@ -1138,9 +1138,11 @@ fn logic_processor_passes_client_program_through_verbatim() {
         assert_eq!(received, program, "program bytes verbatim");
         assert_eq!(input.read_i().unwrap(), 0, "variables");
         assert_eq!(input.read_i().unwrap(), 0, "memory");
-        if block == 443 {
-            assert_eq!(input.read_s().unwrap(), 8, "world-processor ipt");
-        }
+        assert_eq!(
+            input.read_s().unwrap(),
+            if block == 443 { 8 } else { 0 },
+            "revision 5 instruction budget"
+        );
         assert_eq!(input.read_b().unwrap(), 0, "null tag");
         assert_eq!(input.read_s().unwrap(), 0, "iconTag");
         assert_eq!(input.read_s().unwrap(), 0, "waits");
@@ -1152,16 +1154,19 @@ fn logic_processor_passes_client_program_through_verbatim() {
 #[test]
 fn memory_snapshot_writes_cell_count_and_values() {
     // MemoryBuild.write always emits the FULL capacity (64 for memory-cell,
-    // 512 for memory-bank): `i memory.length + f64*length`. Unwritten cells
+    // 512 for memory-bank). Revision 1 tags each value. Unwritten cells
     // are zeros (regression: empty tile.memory used to emit length 0, so the
     // client built a 0-length memory and all logic read/write was a no-op).
     let mut input = decode(encode(435, |t| t.memory = vec![1.5, -2.0]));
     assert_eq!(input.read_b().unwrap(), 8);
     read_base_tail(&mut input, 255, 255);
     assert_eq!(input.read_i().unwrap(), 64, "memory-cell capacity");
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), 1.5f64.to_bits() as i64);
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), (-2.0f64).to_bits() as i64);
     for _ in 2..64 {
+        assert_eq!(input.read_b().unwrap(), 11, "double type tag");
         assert_eq!(input.read_l().unwrap(), 0.0f64.to_bits() as i64);
     }
     assert_consumed(&mut input);
@@ -1170,8 +1175,10 @@ fn memory_snapshot_writes_cell_count_and_values() {
     assert_eq!(input.read_b().unwrap(), 8);
     read_base_tail(&mut input, 255, 255);
     assert_eq!(input.read_i().unwrap(), 512, "memory-bank capacity");
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), 7.0f64.to_bits() as i64);
     for _ in 1..512 {
+        assert_eq!(input.read_b().unwrap(), 11, "double type tag");
         assert_eq!(input.read_l().unwrap(), 0.0f64.to_bits() as i64);
     }
     assert_consumed(&mut input);
@@ -1321,12 +1328,7 @@ fn every_constructible_block_has_a_snapshot_codec() {
 
 #[test]
 fn memory_bank_snapshot_fits_arcnet_frame_limit() {
-    // A memory-bank (436) serializes 512 f64 cells (~4.1 KB per snapshot).
-    // The official client reads block snapshots sequentially and the ArcNet
-    // frame is capped at 32 KiB; a batch that exceeds it is silently dropped.
-    // The full per-tile payload (pos + block + writeSync) must stay far below
-    // 32 KiB so batching (official maxSnapshotSize=800 B) never overflows.
-    use std::io::Read;
+    // Full numeric banks are 512 TypeIO doubles with one tag per cell.
     let mut input = decode(encode(436, |t| {
         t.memory = vec![0.0; 512];
         t.memory[0] = 1.0;
@@ -1336,13 +1338,15 @@ fn memory_bank_snapshot_fits_arcnet_frame_limit() {
     read_base_tail(&mut input, 255, 255);
     let cells = input.read_i().unwrap();
     assert_eq!(cells, 512);
-    let mut buf = vec![0u8; 512 * 8];
-    input.read_exact(&mut buf).unwrap();
-    assert_eq!(buf[0..8], 1.0f64.to_bits().to_be_bytes());
-    assert_eq!(buf[512 * 8 - 8..], (-1.0f64).to_bits().to_be_bytes());
+    for index in 0..cells {
+        let expected: f64 = match index {
+            0 => 1.,
+            511 => -1.,
+            _ => 0.,
+        };
+        assert_eq!(input.read_b().unwrap(), 11);
+        assert_eq!(input.read_l().unwrap(), expected.to_bits() as i64);
+    }
+    assert!(input.position() + 6 < 32 * 1024);
     assert_consumed(&mut input);
-    // pos(4) + block(2) + base header(9) + i(4) + 4096 payload: the per-tile
-    // payload (~4.1 KB) is one order of magnitude below the 32 KiB ArcNet
-    // frame cap, so byte-based batching (maxSnapshotSize=800 B) can never
-    // overflow a frame even with several memory banks per batch.
 }
