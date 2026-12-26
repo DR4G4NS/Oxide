@@ -683,7 +683,7 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
         }
         return;
     }
-    if order.stances & (1_u32 << 3) != 0 {
+    if order.command == 9 || order.stances & (1_u32 << 3) != 0 {
         if let (Some(x), Some(y)) = (order.target_x, order.target_y) {
             // prev is targetPos — a Vec2 — so the re-queued entry is a
             // position target, not the original attack target.

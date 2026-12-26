@@ -93,209 +93,166 @@ pub fn simulate_payload_deconstructors(
 pub fn simulate_payload_carriers(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
+    dt: f32,
 ) -> bool {
-    let carriers: Vec<_> = world
-        .unit_orders
-        .iter()
-        .filter(|order| {
-            matches!(order.command, 6..=9) && !unit_is_player_controlled(world, order.unit_id)
-        })
-        .map(|order| (order.unit_id, order.clone()))
-        .collect();
+    use crate::network::economy::payload::{pickup_nearest, pickup_underneath};
+    use crate::network::units::unit_orders::waypoint;
     let mut changed = false;
-
-    for (carrier_id, order) in carriers {
-        if order.command == 9 && order.payload_cooldown > 0.0 {
-            if let Some(mut live_order) = world.unit_orders.get_mut(&carrier_id) {
-                live_order.payload_cooldown =
-                    (live_order.payload_cooldown - delta_ticks.max(0.0)).max(0.0);
-            }
-        }
-        let Some(carrier) = world.enemies.get(&carrier_id).map(|unit| unit.clone()) else {
+    for id in world.active_unit_ids() {
+        let Some(mut order) = world
+            .unit_orders
+            .get(&id)
+            .filter(|o| matches!(o.command, 6..=9))
+            .map(|o| o.clone())
+        else {
             continue;
         };
-        if payload_capacity(carrier.unit_type) <= 0.0 {
+        let Some(mut carrier) = world.enemies.get(&id).map(|u| u.clone()) else {
             continue;
-        }
-        let at_target = order
-            .target_x
-            .zip(order.target_y)
-            .is_none_or(|(x, y)| (x - carrier.x).hypot(y - carrier.y) <= 10.0);
-        let cooldown_ready = world
-            .unit_orders
-            .get(&carrier_id)
-            .is_none_or(|order| order.payload_cooldown <= 0.0);
-        if order.command == 8
-            || (order.command == 9 && !carrier.payloads.is_empty() && at_target && cooldown_ready)
+        };
+        if unit_is_player_controlled(world, id)
+            || unit_bound_to_logic(world, id)
+            || payload_capacity(carrier.unit_type) <= 0.
+            || carrier.health <= 0.
         {
-            let Some(payload) = carrier.payloads.last().cloned() else {
-                continue;
-            };
-            let mut placement_changes = None;
-            let dropped = if insert_into_payload_conveyor(world, &carrier, payload.clone()) {
-                true
-            } else {
-                match payload {
-                    CarriedPayload::Unit(payload) => {
-                        crate::network::economy::payload::drop_passenger(world, &carrier, payload)
-                    }
-                    CarriedPayload::Build(build) => {
-                        placement_changes = drop_carried_build(world, &carrier, build);
-                        placement_changes.is_some()
-                    }
+            continue;
+        }
+        if order.payload_cooldown > 0. {
+            order.payload_cooldown = (order.payload_cooldown - dt.max(0.)).max(0.);
+            if let Some(mut live) = world.unit_orders.get_mut(&id) {
+                live.payload_cooldown = order.payload_cooldown;
+            }
+        }
+        let drag = terrain_drag(world, &carrier);
+        integrate_world_velocity(world, &mut carrier, dt, drag);
+        if let Some(mut live) = world.enemies.get_mut(&id) {
+            (live.x, live.y) = (carrier.x, carrier.y);
+            (live.velocity_x, live.velocity_y) = (carrier.velocity_x, carrier.velocity_y);
+        }
+        let close = order.target_x.zip(order.target_y).is_none_or(|(x, y)| {
+            let (dx, dy) = (x - carrier.x, y - carrier.y);
+            dx * dx + dy * dy < 1.
+        });
+        match order.command {
+            6 => {
+                if let Some(frame) = pickup_nearest(world, id, 1.) {
+                    out.broadcast(frame);
                 }
-            };
-            if !dropped {
-                continue;
             }
-            if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
-                live.payloads.pop();
-            }
-            if let Ok(frame) = encode_payload_dropped_frame(carrier_id, carrier.x, carrier.y) {
-                out.broadcast(frame);
-            }
-            if let Some(changes) = placement_changes {
-                let actor_id = world
-                    .player_sessions
-                    .iter()
-                    .next()
-                    .map(|session| session.id)
-                    .unwrap_or(1);
-                let _ = broadcast_placement_power_configs(out, actor_id, &changes);
-            }
-            if order.command == 9
-                && world
-                    .enemies
-                    .get(&carrier_id)
-                    .is_some_and(|unit| unit.payloads.is_empty())
-            {
-                if let Some(mut live_order) = world.unit_orders.get_mut(&carrier_id) {
-                    live_order.payload_cooldown = 60.0;
+            7 if close => {
+                if let Some(frame) = pickup_underneath(world, id, true) {
+                    out.broadcast(frame);
                 }
-                advance_unit_order(world, carrier_id);
             }
-            changed = true;
-            continue;
+            8 => {
+                unload_one(world, out, &carrier);
+            }
+            _ => {}
         }
-
-        if let (Some(target_x), Some(target_y)) = (order.target_x, order.target_y) {
-            let distance = (target_x - carrier.x).hypot(target_y - carrier.y);
-            let stop = if order.command == 7 { 1.0 } else { 10.0 };
-            if distance > stop {
-                if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
-                    let speed = effective_unit_speed(&live);
-                    let step = (speed * delta_ticks.max(0.0)).min(distance - stop);
-                    live.velocity_x = (target_x - carrier.x) / distance * speed;
-                    live.velocity_y = (target_y - carrier.y) / distance * speed;
-                    live.x += (target_x - carrier.x) / distance * step;
-                    live.y += (target_y - carrier.y) / distance * step;
-                    live.rotation = (target_y - carrier.y)
-                        .atan2(target_x - carrier.x)
-                        .to_degrees();
-                }
-                changed = true;
-                continue;
+        let arrived = waypoint::cargo(world, carrier, &order, dt);
+        if arrived {
+            if order.command == 9 {
+                transfer(world, out, &order);
+            } else if order.target_x.is_some() || !order.queue.is_empty() {
+                advance_unit_order(world, id);
             }
         }
-        if order.command == 9 && !cooldown_ready {
-            continue;
-        }
-
-        if order.command == 7 {
-            let position = if order.target_kind == 1 {
-                order.target_id
-            } else {
-                let x = (carrier.x / 8.0).floor() as i32;
-                let y = (carrier.y / 8.0).floor() as i32;
-                (x << 16) | (y & 0xffff)
-            };
-            let Some(tile) = dynamic_at(world, position) else {
-                continue;
-            };
-            let block_area = f32::from(crate::game::content::block_size(tile.block) * 8).powi(2);
-            if tile.team != carrier.team
-                || !is_pickup_payload_supported(tile.block)
-                || block_area > payload_capacity(carrier.unit_type) - payload_used(&carrier) + 0.001
-            {
-                continue;
-            }
-            let Some(tile) = building_placement::detach_building_from_world(world, tile.position)
-            else {
-                continue;
-            };
-            let power = compute_power_efficiency(world);
-            let mut sync = Vec::new();
-            if encode_payload_build_sync(&mut sync, &tile, &power, world).is_err() {
-                let _ = building_placement::attach_building_to_world(world, tile, position);
-                continue;
-            }
-            if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
-                live.payloads
-                    .push(CarriedPayload::Build(CarriedBuildPayload {
-                        version: build_payload_version(tile.block),
-                        tile: tile.clone(),
-                        sync,
-                    }));
-            }
-            if let Ok(frame) = encode_picked_build_payload_frame(carrier_id, tile.position, true) {
-                out.broadcast(frame);
-            }
-            changed = true;
-            continue;
-        }
-
-        if !matches!(order.command, 6 | 9) {
-            continue;
-        }
-
-        let capacity = payload_capacity(carrier.unit_type);
-        let mut used = payload_used(&carrier);
-        let pickup_range = unit_hit_size(carrier.unit_type) * 2.0;
-        let mut targets: Vec<_> = world
-            .enemies
-            .iter()
-            .filter(|target| {
-                target.id != carrier_id && target.team == carrier.team && target.elevation <= 0.001
-            })
-            .filter_map(|target| {
-                let distance = (target.x - carrier.x).hypot(target.y - carrier.y);
-                (distance <= pickup_range
-                    && distance
-                        <= unit_hit_size(target.unit_type) + unit_hit_size(carrier.unit_type))
-                .then_some((distance, target.id, unit_hit_size(target.unit_type).powi(2)))
-            })
-            .collect();
-        targets.sort_by(|left, right| left.0.total_cmp(&right.0));
-        let mut picked = false;
-        for (_, target_id, area) in targets {
-            if used + area > capacity + 0.001 {
-                continue;
-            }
-            let Some(target) = world.enemies.remove(&target_id).map(|(_, unit)| unit) else {
-                continue;
-            };
-            world.unregister_unit_group(target_id);
-            crate::network::units::detach_unit_control(world, target_id);
-            if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
-                live.payloads.push(CarriedPayload::Unit(target));
-            }
-            if let Ok(frame) = encode_picked_unit_payload_frame(carrier_id, target_id) {
-                out.broadcast(frame);
-            }
-            used += area;
-            picked = true;
-            changed = true;
-            if order.command == 6 {
-                break;
-            }
-        }
-        if order.command == 9 && picked {
-            if let Some(mut live_order) = world.unit_orders.get_mut(&carrier_id) {
-                live_order.payload_cooldown = 60.0;
-            }
-            advance_unit_order(world, carrier_id);
-        }
+        changed = true;
     }
     changed
+}
+
+fn unload_one(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    carrier: &EnemyUnit,
+) -> bool {
+    let Some(payload) = carrier.payloads.last().cloned() else {
+        return false;
+    };
+    let mut placement_changes = None;
+    if !insert_into_payload_conveyor(world, carrier, payload.clone()) {
+        match payload {
+            CarriedPayload::Unit(passenger) => {
+                if !crate::network::economy::payload::drop_passenger(world, carrier, passenger) {
+                    return false;
+                }
+            }
+            CarriedPayload::Build(build) => {
+                placement_changes = drop_carried_build(world, carrier, build);
+                if placement_changes.is_none() {
+                    return false;
+                }
+            }
+        }
+    }
+    if let Some(mut live) = world.enemies.get_mut(&carrier.id) {
+        live.payloads.pop();
+    }
+    if let Ok(frame) = encode_payload_dropped_frame(carrier.id, carrier.x, carrier.y) {
+        out.broadcast(frame);
+    }
+    if let Some(changes) = placement_changes {
+        let actor_id = world
+            .player_sessions
+            .iter()
+            .next()
+            .map(|s| s.id)
+            .unwrap_or(1);
+        let _ = broadcast_placement_power_configs(out, actor_id, &changes);
+    }
+    true
+}
+
+/// Stay in the same transfer phase until all cargo is released or
+/// at least one passenger has boarded. The next endpoint may be
+/// reached before the cooldown expires, especially on short routes.
+fn transfer(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    order: &UnitOrder,
+) {
+    use crate::state::game_state::PayloadTransfer::{Load, Unload};
+    let id = order.unit_id;
+    let loaded = || {
+        world
+            .enemies
+            .get(&id)
+            .is_some_and(|u| !u.payloads.is_empty())
+    };
+    let initial = if loaded() { Unload } else { Load };
+    let transfers = &world.game_state.extras.payload_transfers;
+    let stage = *transfers.entry(id).or_insert(initial);
+    if order.payload_cooldown > 0. {
+        return;
+    }
+    match stage {
+        Load => {
+            while let Some(frame) = crate::network::economy::payload::pickup_nearest(world, id, 1.)
+            {
+                out.broadcast(frame);
+            }
+            if !loaded() {
+                return;
+            }
+        }
+        Unload => loop {
+            let Some(carrier) = world.enemies.get(&id).map(|u| u.clone()) else {
+                return;
+            };
+            if carrier.payloads.is_empty() {
+                break;
+            }
+            if !unload_one(world, out, &carrier) {
+                return;
+            }
+        },
+    }
+    if let Some(mut o) = world.unit_orders.get_mut(&id) {
+        o.payload_cooldown = 60.;
+    }
+    if !order.queue.is_empty() {
+        transfers.remove(&id);
+        advance_unit_order(world, id);
+    }
 }

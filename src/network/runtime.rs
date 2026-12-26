@@ -353,6 +353,7 @@ pub fn spawn_runtime_commands(
                         world.game_state.extras.unit_motion.lock().clear();
                         world.game_state.extras.command_batches.lock().clear();
                         world.game_state.extras.formation_slots.clear();
+                        world.game_state.extras.payload_transfers.clear();
                         world.game_state.extras.logic_transfer_times.clear();
                         world.game_state.extras.pending_mined_items.lock().clear();
                         world.puddles.clear();

@@ -680,6 +680,7 @@ pub fn spawn_world_simulation(
             // before `Groups.build.update()`. Allied movement therefore uses
             // last tick's `ucontrol` / CommandAI orders; this tick's logic
             // processors assign the next tick's destination.
+            dirty |= simulate_payload_carriers(&world, &connections, delta);
             dirty |= simulate_allied_units(&world, &connections, delta);
             dirty |= simulate_logic(&world, &connections, delta);
             if world.game_state.rules_dirty.swap(false, Ordering::Relaxed) {
@@ -763,7 +764,6 @@ pub fn spawn_world_simulation(
             dirty |= simulate_drowning(&world, &connections, delta);
             dirty |= simulate_player_combat(&world, &connections, delta);
             dirty |= simulate_auto_doors(&world, &connections, delta);
-            dirty |= simulate_payload_carriers(&world, &connections, delta);
             dirty |= simulate_assist_units(&world, delta);
             dirty |= simulate_builder_units(&world, &connections, delta);
             dirty |= simulate_team_build_ai(&world, &connections, delta);

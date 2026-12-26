@@ -33,9 +33,12 @@ pub(crate) fn idle(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32) -> bool {
     true
 }
 
-fn at_goal(u: &EnemyUnit, goal: (f32, f32)) -> bool {
+fn at_goal(u: &EnemyUnit, goal: (f32, f32), exact: bool) -> bool {
     let (dx, dy) = (goal.0 - u.x, goal.1 - u.y);
     let distance2 = dx * dx + dy * dy;
+    if exact {
+        return distance2 < 1.;
+    }
     let threshold = 5f32.max(unit_hit_size(u.unit_type) * 0.5);
     if distance2 < threshold * threshold {
         return true;
@@ -59,13 +62,37 @@ pub(super) fn follow(
 ) {
     let mut u = snapshot.clone();
     begin(world, &mut u, dt);
+    if steer(world, u, order, goal, dt) {
+        advance_unit_order(world, snapshot.id);
+    }
+}
+
+/// Cargo pickup takes place between velocity integration and the visual
+/// update. A looping carrier may remain at a waypoint for multiple ticks.
+pub(crate) fn cargo(world: &DynamicWorld, mut u: EnemyUnit, order: &UnitOrder, dt: f32) -> bool {
+    steering::visuals(world, &mut u, None, dt);
+    if let Some(goal) = order.target_x.zip(order.target_y) {
+        return steer(world, u, order, goal, dt);
+    }
+    commit(world, &u);
+    true
+}
+
+fn steer(
+    world: &DynamicWorld,
+    mut u: EnemyUnit,
+    order: &UnitOrder,
+    goal: (f32, f32),
+    dt: f32,
+) -> bool {
     let goal = crate::network::units::formation::destination(world, u.id, goal);
     let mut dest = goal;
-    let mut moving = true;
+    let mut moving = order.command != 9
+        || (goal.0 - u.x) * (goal.0 - u.x) + (goal.1 - u.y) * (goal.1 - u.y) >= 100.;
     let mut arrive = order.queue.is_empty();
     if unit_is_grounded(u.elevation) && order.stances & (1 << 4) == 0 {
         let path = ordered_unit_path(world, &u, goal.0, goal.1);
-        moving = path.should_move;
+        moving &= path.should_move;
         if moving {
             dest = (path.dest_x, path.dest_y);
         }
@@ -75,6 +102,9 @@ pub(super) fn follow(
         );
         arrive &= (goal.0 - dest.0).abs() <= 4.1 && (goal.1 - dest.1).abs() <= 4.1;
         arrive |= (center.0 - dest.0).abs() <= 1e-6 && (center.1 - dest.1).abs() <= 1e-6;
+    }
+    if order.command == 9 {
+        arrive = true;
     }
     if moving {
         steering::toward(
@@ -100,7 +130,5 @@ pub(super) fn follow(
         }
     }
     commit(world, &u);
-    if at_goal(&u, goal) {
-        advance_unit_order(world, u.id);
-    }
+    at_goal(&u, goal, order.command == 7 && order.queue.is_empty())
 }

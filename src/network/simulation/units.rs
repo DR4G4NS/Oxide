@@ -171,7 +171,13 @@ pub fn simulate_allied_units(
                 }
             }
         }
-        let ordered_movement = apply_ordered_unit_movement(world, &snapshot, delta_ticks);
+        // Cargo commands already integrated velocity before the load/drop pass.
+        let carrier_motion = world
+            .unit_orders
+            .get(&allied_id)
+            .is_some_and(|o| matches!(o.command, 6..=9));
+        let ordered_movement =
+            carrier_motion || apply_ordered_unit_movement(world, &snapshot, delta_ticks);
         if ordered_movement {
             changed = true;
             if let Some(current) = world.enemies.get(&allied_id) {

@@ -13,6 +13,12 @@ pub(crate) struct CommandBatch {
     pub members: Vec<i32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PayloadTransfer {
+    Load,
+    Unload,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FormationSlot {
     pub original: (f32, f32),
@@ -35,6 +41,7 @@ pub struct WorldExtras {
     pub(crate) unit_motion: Mutex<HashMap<i32, MotionSample>>,
     pub(crate) physics: Mutex<super::physics::Physics>,
     pub(crate) command_batches: Mutex<HashMap<(i32, u8), CommandBatch>>,
+    pub(crate) payload_transfers: DashMap<i32, PayloadTransfer>,
     pub(crate) formation_slots: DashMap<i32, FormationSlot>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
@@ -222,6 +229,7 @@ impl Default for WorldExtras {
             unit_motion: Mutex::default(),
             physics: Mutex::default(),
             command_batches: Mutex::default(),
+            payload_transfers: DashMap::new(),
             formation_slots: DashMap::new(),
             weapons: DashMap::new(),
             rounds: Mutex::default(),
