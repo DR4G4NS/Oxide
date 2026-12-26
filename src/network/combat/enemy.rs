@@ -1294,6 +1294,7 @@ pub(crate) fn enemy_max_health(enemy: &EnemyUnit) -> f32 {
 pub(crate) fn cancel_transient_world_actions(world: &DynamicWorld) {
     world.projectiles.clear();
     world.pending_projectiles.clear();
+    *world.game_state.extras.destruction.lock() = Default::default();
     world.weapon_aims.clear();
     world.pending_builds.clear();
     world.pending_breaks.clear();

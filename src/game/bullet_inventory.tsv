@@ -11,6 +11,7 @@
 1	Bullets.damageLightning	IMPLEMENTED	—	—	—	—	—	IMPLEMENTED	—	—	—	—
 2	Bullets.damageLightningGround	IMPLEMENTED	—	—	—	—	—	IMPLEMENTED	—	—	—	—
 3	Bullets.damageLightningAir	IMPLEMENTED	—	—	—	—	—	IMPLEMENTED	—	—	—	—
+4	Bullets.fireball	—	—	—	IMPLEMENTED	—	—	—	—	—	—	—
 6	dagger,large-weapon	IMPLEMENTED	—	—	—	—	—	—	—	—	—	—
 7	mace,flamethrower	IMPLEMENTED	—	IMPLEMENTED	IMPLEMENTED	—	—	—	—	—	—	—
 8	fortress,artillery	IMPLEMENTED	IMPLEMENTED	—	—	—	—	—	—	—	—	—

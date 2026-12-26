@@ -48,6 +48,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
+         str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckPuddles.java"),
          str(REPO_ROOT / "tools/inspect/CheckSensors.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
@@ -307,6 +308,11 @@ def main() -> int:
             "arc_gameplay_random_streams_match_signed_seeds_and_resume",
             "walkers_cross_two_channels_with_seeded_stride_phases",
         ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DEATH_FIXTURES", [
+            "unit_inventory_destruction_matches_every_item_and_damage_rules",
+            "aircraft_fall_before_impact_and_only_carried_buildings_detonate",
+            "fireball_uses_drag_and_expires_without_direct_damage",
+        ], "CheckDeath", "OK fireball trajectory and ignition ticks=40")
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
         ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")

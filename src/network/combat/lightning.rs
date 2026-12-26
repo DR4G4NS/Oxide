@@ -148,7 +148,7 @@ fn unit_matches_target(unit_type: i16, target: LightningTarget) -> bool {
 
 /// Furthest un-hit enemy inside the official 30 u box around `(x, y)`.
 /// Ties break on the lowest unit id so chains stay deterministic.
-fn furthest_chain_enemy(
+pub(super) fn furthest_chain_enemy(
     world: &DynamicWorld,
     team: u8,
     x: f32,
@@ -170,10 +170,14 @@ fn furthest_chain_enemy(
         }
         let dx = unit.x - x;
         let dy = unit.y - y;
-        if dx.abs() > CHAIN_HIT_RANGE || dy.abs() > CHAIN_HIT_RANGE {
+        let half = (CHAIN_HIT_RANGE + unit_hit_size(unit.unit_type)) * 0.5;
+        if dx.abs() >= half || dy.abs() >= half {
             continue;
         }
         let distance = dx.hypot(dy);
+        if distance >= CHAIN_HIT_RANGE * 2.0 {
+            continue;
+        }
         let better = match best {
             None => true,
             Some((_, _, _, best_distance)) => {

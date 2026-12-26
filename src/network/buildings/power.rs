@@ -110,14 +110,18 @@ fn block_at(world: &DynamicWorld, position: i32) -> i16 {
 }
 
 pub(crate) fn is_insulated_block(block: i16) -> bool {
-    // block_power.tsv generated from the local 158.1 JAR: plastanium walls
-    // and PowerDiode are the only vanilla blocks with Block.insulated=true.
-    matches!(block, 220 | 221 | 305)
+    crate::game::content::block_stats(block).insulated
 }
 
 /// Exact integer Bresenham used by `World.raycast`/`PowerNode.insulated`.
 /// Both endpoints are visited, matching the Java implementation.
 pub(crate) fn insulated_between(world: &DynamicWorld, left: i32, right: i32) -> bool {
+    raycast_tiles(left, right, |position| {
+        is_insulated_block(block_at(world, position))
+    })
+}
+
+pub(crate) fn raycast_tiles(left: i32, right: i32, mut visit: impl FnMut(i32) -> bool) -> bool {
     let mut x = (left >> 16) as i16 as i32;
     let mut y = left as i16 as i32;
     let target_x = (right >> 16) as i16 as i32;
@@ -129,7 +133,7 @@ pub(crate) fn insulated_between(world: &DynamicWorld, left: i32, right: i32) -> 
     let mut error = dx - dy;
     loop {
         let position = (x << 16) | (y as u16 as i32);
-        if is_insulated_block(block_at(world, position)) {
+        if visit(position) {
             return true;
         }
         if x == target_x && y == target_y {

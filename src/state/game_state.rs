@@ -10,6 +10,7 @@ use std::sync::Arc;
 /// fog vision, map objectives, queued S→C Call packets, map-area clamp).
 #[derive(Debug)]
 pub struct WorldExtras {
+    pub(crate) destruction: Mutex<super::destruction::Destruction>,
     pub weather: RwLock<Vec<WeatherEntry>>,
     pub objectives: RwLock<Vec<MapObjective>>,
     pub markers_json: RwLock<String>,
@@ -189,6 +190,7 @@ impl Default for WorldExtras {
             logic_transfer_times: DashMap::new(),
             logic_controls: DashMap::new(),
             pending_mined_items: Mutex::new(Vec::new()),
+            destruction: Mutex::default(),
             fog_visible: DashMap::new(),
             floor_overrides: DashMap::new(),
             overlay_overrides: DashMap::new(),

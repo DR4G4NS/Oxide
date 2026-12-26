@@ -40,13 +40,14 @@ pub(crate) fn in_regular_hexagon(
 
 pub(crate) fn force_projector_absorbs_explosion(
     world: &DynamicWorld,
+    source_team: u8,
     x: f32,
     y: f32,
     damage: f32,
 ) -> bool {
     let mut hit = None;
     for tile in world.tiles.iter() {
-        if tile.block != FORCE_PROJECTOR_BLOCK {
+        if tile.block != FORCE_PROJECTOR_BLOCK || tile.team == source_team {
             continue;
         }
         if crate::network::economy::force_broken(&tile) {

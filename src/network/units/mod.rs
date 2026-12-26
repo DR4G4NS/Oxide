@@ -45,6 +45,8 @@ pub(crate) use spawn::{
     QUASAR, REIGN, RETUSA, RISSO, SCEPTER, SPIROCT, TOXOPID, VELA, ZENITH,
 };
 pub(crate) use spawn::{repair_field_spec, EnemySpec};
+#[cfg(test)]
+mod death_tests;
 /// Official `SpawnGroup.getSpawned(wave)` (SpawnGroup.java v158.1):
 /// `min(unitAmount + (int)(((wave - begin) / spacing) / unitScaling), max)`,
 /// where `unitScaling == Integer.MAX_VALUE` (`never`) contributes 0 so the

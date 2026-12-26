@@ -51,6 +51,7 @@ pub(crate) const ENTITY_SNAPSHOT_PACKET_ID: u8 = 49;
 pub(crate) const CREATE_BULLET_PACKET_ID: u8 = 37;
 pub(crate) const UNIT_DEATH_PACKET_ID: u8 = 159;
 pub(crate) const UNIT_DESPAWN_PACKET_ID: u8 = 160;
+pub(crate) const UNIT_DESTROY_PACKET_ID: u8 = 161;
 pub(crate) const UNIT_CLEAR_PACKET_ID: u8 = 157;
 pub(crate) const UNIT_BLOCK_SPAWN_PACKET_ID: u8 = 154;
 pub(crate) const UNIT_BUILDING_CONTROL_SELECT_PACKET_ID: u8 = 155;

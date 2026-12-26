@@ -125,6 +125,20 @@ fn neighbors(tile: i32) -> [i32; 4] {
     })
 }
 
+/// New fires sample their three timers once. Re-ignition restores lifetime
+/// while retaining those timers, and requires oxygen in the current map.
+pub(crate) fn ignite(world: &crate::network::world::DynamicWorld, tile: i32) -> bool {
+    {
+        let rules = world.wave_rules.read();
+        if !rules.fires_enabled || rules.env & (1 << 7) == 0 {
+            return false;
+        }
+    }
+    let mut state = world.game_state.extras.destruction.lock();
+    world.puddles.start_fire(tile, Some(&mut state.rand));
+    true
+}
+
 impl PuddleSystem {
     pub fn new() -> Self {
         Self::default()
@@ -270,19 +284,34 @@ impl PuddleSystem {
     /// Official `Fires.create(tile)`: spawn or refresh lifetime
     /// (refresh resets BOTH time and lifetime per Fires.java).
     pub fn create_fire(&self, tile: i32) {
+        self.start_fire(tile, None);
+    }
+
+    fn start_fire(&self, tile: i32, rng: Option<&mut crate::engine::arc_rand::ArcRand>) {
         if let Some(mut existing) = self.fires.get_mut(&tile) {
             existing.lifetime = FIRE_BASE_LIFETIME;
             existing.time = 0.0;
             return;
         }
+        let (damage_timer, spread_timer, fireball_timer) = if let Some(rand) = rng {
+            let times = (
+                rand.next_float() * 40.0,
+                rand.next_float() * FIRE_SPREAD_DELAY,
+                rand.next_float() * FIRE_FIREBALL_DELAY,
+            );
+            rand.below(40); // initial animation frame
+            times
+        } else {
+            (0.0, 0.0, 0.0)
+        };
         self.fires.insert(
             tile,
             FireState {
                 time: 0.0,
                 lifetime: FIRE_BASE_LIFETIME,
-                damage_timer: 0.0,
-                spread_timer: 0.0,
-                fireball_timer: 0.0,
+                damage_timer,
+                spread_timer,
+                fireball_timer,
                 entity_id: self.allocate_entity_id(),
             },
         );

@@ -1,0 +1,366 @@
+//! Unit death and destruction occur at different times for aircraft.
+//! Keep only inert remains after UnitDeath. The fall and scheduled effects
+//! advance on the simulation thread, outside the live-unit map.
+
+mod blast;
+mod hazards;
+
+use crate::game::content::{block_stats, item_stats, liquid_stats, unit_movement};
+use crate::game::unit_types::unit_stats;
+use crate::network::combat::terrain_drag;
+use crate::network::outbound::FrameEmit;
+use crate::network::protocol::UNIT_DESTROY_PACKET_ID;
+use crate::network::units::unit_fields::unit_stack;
+use crate::network::wire::encode::frame_generated_packet;
+use crate::network::world::{CarriedPayload, DynamicTile, DynamicWorld, EnemyUnit};
+use crate::state::destruction::{
+    CargoExplosion, DeathEffect, Destruction, Explosion, Remains, TimedEffect, Wreck,
+};
+
+pub(crate) use hazards::fireball;
+pub(super) use hazards::tick_fireball;
+
+fn crash_multiplier(world: &DynamicWorld, team: u8) -> f32 {
+    let rules = world.wave_rules.read();
+    let local = rules.team_rule(team);
+    rules.unit_damage_multiplier
+        * local.unit_damage_multiplier
+        * rules.unit_crash_damage_multiplier
+        * local.unit_crash_damage_multiplier
+}
+
+fn stack_explosion(unit: &EnemyUnit) -> Option<Explosion> {
+    let (kind, count) = unit_stack(unit)?;
+    let material = item_stats(kind)?;
+    let stats = unit_stats(unit.unit_type)?;
+    let amount = count as f32;
+    Some(Explosion {
+        ignore: Some(unit.team),
+        radius: unit_movement(unit.unit_type).hit_size + stats.leg_length / 3.4,
+        explosive: 2.0 + material.explosiveness * amount * 1.53,
+        fuel: if material.flammability > 1.0 {
+            material.flammability * amount / 1.9
+        } else {
+            0.0
+        },
+        charge: material.charge * (f64::from(amount).powf(f64::from(1.11f32)) as f32) * 160.0,
+    })
+}
+
+fn building_explosion(tile: &DynamicTile) -> CargoExplosion {
+    let content = block_stats(tile.block);
+    let mut explosive = content.base_explosiveness;
+    let mut fuel = 0.0;
+    let mut charge = if content.buffered_power {
+        tile.power_stored
+    } else {
+        0.0
+    };
+    if content.has_items {
+        for &(kind, count) in &tile.inventory {
+            let Some(material) = item_stats(kind) else {
+                continue;
+            };
+            let amount = count.clamp(0, content.explosion_item_cap.max(0)) as f32;
+            explosive += material.explosiveness * amount;
+            fuel += material.flammability * amount;
+            charge += material.charge * (f64::from(amount).powf(f64::from(1.1f32)) as f32) * 150.0;
+        }
+    }
+    let mut liquids = Vec::new();
+    if content.has_liquids {
+        liquids.extend_from_slice(&tile.liquid_inventory);
+        if tile.stored_liquid >= 0 {
+            if let Some((_, value)) = liquids.iter_mut().find(|(id, _)| *id == tile.stored_liquid) {
+                *value = tile.liquid_amount;
+            } else {
+                liquids.push((tile.stored_liquid, tile.liquid_amount));
+            }
+        }
+        liquids.retain(|(kind, amount)| {
+            *amount > 0.0 && amount.is_finite() && liquid_stats(*kind).is_some()
+        });
+        for &(kind, amount) in &liquids {
+            let Some(liquid) = liquid_stats(kind) else {
+                continue;
+            };
+            fuel += liquid.flammability * amount * 0.5;
+            explosive += liquid.explosiveness * amount * 0.5;
+        }
+    }
+    CargoExplosion {
+        blast: Explosion {
+            ignore: None,
+            radius: f32::from(content.size) * 4.0,
+            explosive: explosive * 3.5 * content.explosiveness_scale,
+            fuel: fuel * content.flammability_scale,
+            charge,
+        },
+        liquids,
+    }
+}
+
+pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
+    let Some(stats) = unit_stats(unit.unit_type) else {
+        return;
+    };
+    let movement = unit_movement(unit.unit_type);
+    let remains = Remains {
+        id: unit.id,
+        kind: unit.unit_type,
+        team: unit.team,
+        x: unit.x,
+        y: unit.y,
+        stack: stack_explosion(unit),
+        // UnitPayload has no destroyed() effect. BuildPayload invokes
+        // Building.onDestroyed for the contents of the carried building.
+        cargo: unit
+            .payloads
+            .iter()
+            .filter_map(|payload| match payload {
+                CarriedPayload::Unit(_) => None,
+                CarriedPayload::Build(build) => Some(building_explosion(&build.tile)),
+            })
+            .collect(),
+    };
+    if movement.flying && stats.create_wreck {
+        let wreck = Wreck {
+            unit: remains,
+            elevation: if unit.health <= -stats.health * stats.wreck_health_multiplier {
+                0.0
+            } else {
+                unit.elevation
+            },
+            vx: unit.velocity_x,
+            vy: unit.velocity_y,
+            drag: stats.drag * terrain_drag(world, unit),
+        };
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .wrecks
+            .push(wreck);
+    } else {
+        destroy(world, out, remains, false);
+    }
+}
+
+fn destroy(world: &DynamicWorld, out: &dyn FrameEmit, unit: Remains, crashed: bool) {
+    let (x, y) = (unit.x, unit.y);
+    let multiplier = crash_multiplier(world, unit.team);
+    let (allow, payloads) = {
+        let rules = world.wave_rules.read();
+        (rules.damage_explosions, rules.unit_payload_explode)
+    };
+    if crashed {
+        if let Ok(frame) =
+            frame_generated_packet(UNIT_DESTROY_PACKET_ID, &unit.id.to_be_bytes(), false)
+        {
+            out.broadcast(frame);
+        }
+    }
+    if allow {
+        let mut queue = world.game_state.extras.destruction.lock();
+        if payloads {
+            for cargo in unit.cargo {
+                for (liquid, amount) in cargo.liquids {
+                    for i in 0..(amount / 5.0).ceil().min(30.0) as i32 {
+                        queue.effects.push(TimedEffect {
+                            x,
+                            y,
+                            delay: i as f32 * 0.5,
+                            action: DeathEffect::Spill {
+                                liquid,
+                                amount: (amount / 4.0).min(10.0),
+                                radius: cargo.blast.radius as i32,
+                            },
+                        });
+                    }
+                }
+                schedule(&mut queue, x, y, cargo.blast);
+            }
+        }
+        if multiplier > 0.0 {
+            if let Some(stack) = unit.stack {
+                schedule(&mut queue, x, y, stack);
+            }
+        }
+    }
+    if crashed && multiplier > 0.0 {
+        if let Some(stats) = unit_stats(unit.kind) {
+            let size = f64::from(unit_movement(unit.kind).hit_size);
+            let damage = size.powf(0.75) as f32 * stats.crash_damage_multiplier * 2.5 * multiplier;
+            let radius = size.powf(f64::from(0.94f32)) as f32 * 1.25;
+            blast::impact(
+                world,
+                out,
+                blast::Impact {
+                    ignore: Some(unit.team),
+                    x,
+                    y,
+                    damage,
+                    radius,
+                    crash: true,
+                },
+            );
+        }
+    }
+}
+
+fn schedule(queue: &mut Destruction, x: f32, y: f32, source: Explosion) {
+    let Explosion {
+        ignore,
+        radius,
+        explosive,
+        fuel,
+        charge,
+    } = source;
+    if charge > 0.0 {
+        let length =
+            5 + ((f64::from(charge).powf(f64::from(0.98f32)) as f32 / 500.0) as i32).clamp(1, 18);
+        let damage = 3.0 + f64::from(charge).powf(f64::from(0.35f32)) as f32;
+        for i in 0..(charge / 700.0).ceil().min(8.0) as u8 {
+            queue.effects.push(TimedEffect {
+                x,
+                y,
+                delay: f32::from(i) * 0.8 + queue.rand.next_float() * 4.0,
+                action: DeathEffect::Bolt { damage, length },
+            });
+        }
+    }
+    for i in 0..(fuel / 4.0).ceil().min(30.0) as u8 {
+        queue.effects.push(TimedEffect {
+            x,
+            y,
+            delay: f32::from(i) / 2.0,
+            action: DeathEffect::Fireball,
+        });
+    }
+    if explosive > 2.0 {
+        let count = (explosive / 11.0).clamp(1.0, 25.0) as u8;
+        for i in 0..count {
+            let wave = (radius + explosive).min(50.0) * (f32::from(i + 1) / f32::from(count));
+            queue.effects.push(TimedEffect {
+                x,
+                y,
+                delay: f32::from(i) * 2.0,
+                action: DeathEffect::Wave {
+                    ignore,
+                    damage: explosive * 0.5,
+                    radius: wave,
+                },
+            });
+        }
+    }
+}
+
+pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
+    if !delta.is_finite() || delta <= 0.0 {
+        return false;
+    }
+    let mut landed = Vec::new();
+    let mut ready = Vec::new();
+    {
+        let mut state = world.game_state.extras.destruction.lock();
+        if state.effects.is_empty() && state.wrecks.is_empty() {
+            return false;
+        }
+        // A blast can cause additional deaths. Release the queue before
+        // dispatching and leave newly scheduled effects for the next tick.
+        let mut pending = std::mem::take(&mut state.effects);
+        for effect in &mut pending {
+            effect.delay -= delta;
+        }
+        for event in pending {
+            if event.delay <= 0.0 {
+                ready.push(event);
+            } else {
+                state.effects.push(event);
+            }
+        }
+        for mut wreck in std::mem::take(&mut state.wrecks) {
+            let Some(stats) = unit_stats(wreck.unit.kind) else {
+                continue;
+            };
+            wreck.unit.x += wreck.vx * delta;
+            wreck.unit.y += wreck.vy * delta;
+            let slow = (1.0 - wreck.drag * delta).max(0.0);
+            wreck.vx *= slow;
+            wreck.vy *= slow;
+            wreck.drag = 0.01;
+            // Smoke and engine particle draws precede the landing. They also
+            // influence which tiles will be ignited by the payload.
+            if state.rand.next_float() < 0.1 * delta {
+                state.rand.next_float();
+                state.rand.next_float();
+            }
+            if state.rand.next_float() < 0.2 * delta {
+                for _ in 0..4 {
+                    state.rand.next_float();
+                }
+            }
+            wreck.elevation -= stats.fall_speed * delta;
+            if wreck.elevation < 0.001 {
+                landed.push(wreck.unit);
+            } else {
+                state.wrecks.push(wreck);
+            }
+        }
+    }
+    let changed = !landed.is_empty() || !ready.is_empty();
+    for TimedEffect { x, y, action, .. } in ready {
+        match action {
+            DeathEffect::Wave {
+                ignore,
+                damage,
+                radius,
+            } => {
+                blast::impact(
+                    world,
+                    out,
+                    blast::Impact {
+                        ignore,
+                        x,
+                        y,
+                        damage,
+                        radius,
+                        crash: false,
+                    },
+                );
+                // The two offsets sampled for explosion smoke advance the
+                // shared RNG even on headless servers.
+                let mut state = world.game_state.extras.destruction.lock();
+                state.rand.next_float();
+                state.rand.next_float();
+            }
+            DeathEffect::Fireball => hazards::fireball(world, out, x, y),
+            DeathEffect::Bolt { damage, length } => {
+                hazards::lightning(world, out, x, y, damage, length)
+            }
+            DeathEffect::Spill {
+                liquid,
+                amount,
+                radius,
+            } => {
+                let (tx, ty) = {
+                    let mut state = world.game_state.extras.destruction.lock();
+                    let mut offset =
+                        || (state.rand.below((2 * radius + 1) as u32) as i32 - radius) as f32;
+                    (
+                        super::world_to_tile(x + offset()),
+                        super::world_to_tile(y + offset()),
+                    )
+                };
+                if super::navigation_index(world, tx, ty).is_some() {
+                    world.puddles.deposit((tx << 16) | ty, liquid, amount);
+                }
+            }
+        }
+    }
+    for unit in landed {
+        destroy(world, out, unit, true);
+    }
+    changed
+}

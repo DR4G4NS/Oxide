@@ -888,8 +888,7 @@ pub(crate) fn simulate_fires(
     delta_ticks: f32,
 ) -> bool {
     use crate::network::buildings::puddles::{
-        liquid_flammability, FIRE_BALL_BULLET_ID, FIRE_BALL_DAMAGE, FIRE_BALL_LIFETIME_TICKS,
-        FIRE_BALL_SPEED, FIRE_FIREBALL_DELAY, FIRE_SPREAD_DELAY,
+        liquid_flammability, FIRE_FIREBALL_DELAY, FIRE_SPREAD_DELAY,
     };
 
     if world.puddles.fires.is_empty() {
@@ -977,7 +976,7 @@ pub(crate) fn simulate_fires(
             // Spread timer still advances when rules disable fire? Official
             // Fires.create re-checks rules; keep timers frozen when off.
         }
-        // Fireball emission (visual + small damage projectile).
+        // Fireballs can ignite their path, but do not collide.
         if flammability > 0.0 {
             let rate = (flammability / 10.0).clamp(0.0, 0.5);
             let fire_x = (tile >> 16) as i16 as f32 * 8.0;
@@ -987,28 +986,7 @@ pub(crate) fn simulate_fires(
                 if entry.fireball_timer >= FIRE_FIREBALL_DELAY {
                     entry.fireball_timer = 0.0;
                     drop(entry);
-                    // Team derelict (0); angle from the same deterministic hash.
-                    let angle = (((tile ^ (ticks as i32).wrapping_mul(0x9E37_79B9u32 as i32)) >> 7)
-                        as u32
-                        % 360) as f32;
-                    let target_x = fire_x + angle.to_radians().cos() * 40.0;
-                    let target_y = fire_y + angle.to_radians().sin() * 40.0;
-                    crate::network::combat::spawn_projectile_for_team(
-                        world,
-                        out,
-                        None,
-                        -1,
-                        FIRE_BALL_BULLET_ID,
-                        fire_x,
-                        fire_y,
-                        target_x,
-                        target_y,
-                        FIRE_BALL_DAMAGE,
-                        FIRE_BALL_SPEED,
-                        FIRE_BALL_SPEED * FIRE_BALL_LIFETIME_TICKS,
-                        1.0,
-                        0,
-                    );
+                    crate::network::combat::fireball(world, out, fire_x, fire_y);
                     changed = true;
                 }
             }

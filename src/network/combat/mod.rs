@@ -89,6 +89,7 @@ pub(crate) use lightning::{
 };
 
 mod damage;
+mod destruction;
 pub(crate) use damage::{
     apply_allied_pierce_damage, apply_allied_pierce_damage_for_team, apply_allied_splash_damage,
     apply_allied_splash_damage_for_team, apply_emp_bullet_effects, apply_enemy_direct_damage,
@@ -103,6 +104,7 @@ pub(crate) use damage::{
     EnemyPierceTarget, EnemyRailTarget, EMP_HEAL_PERCENT, EMP_POWER_DAMAGE_SCL, EMP_TIME_DURATION,
     EMP_TIME_INCREASE,
 };
+pub(crate) use destruction::{advance_destruction, fireball};
 
 #[cfg(test)]
 mod tests {

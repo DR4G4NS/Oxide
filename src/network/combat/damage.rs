@@ -1534,8 +1534,9 @@ pub(crate) fn apply_splash_damage_filtered(
         })
         .map(|unit| unit.id)
         .collect();
-    if crate::network::simulation::remaining::force_projector_absorbs_explosion(world, x, y, damage)
-    {
+    if crate::network::simulation::remaining::force_projector_absorbs_explosion(
+        world, team, x, y, damage,
+    ) {
         return true;
     }
     let mut dead = Vec::new();
@@ -2197,20 +2198,6 @@ pub(crate) fn kill_enemy(
         return;
     }
     world.weapon_aims.remove(&(false, target_id));
-    let loot = world
-        .enemies
-        .get(&target_id)
-        .map(|unit| (unit.team, unit.x, unit.y, unit.items.clone()));
-    let crash = world.enemies.get(&target_id).and_then(|unit| {
-        let movement = crate::game::content::unit_movement(unit.unit_type);
-        if !movement.flying
-            || unit.entity_class == 39
-            || matches!(unit.unit_type, 35..=37 | 58..=60)
-        {
-            return None;
-        }
-        Some((unit.team, unit.x, unit.y, movement.hit_size))
-    });
     let spawn_death = world
         .enemies
         .get(&target_id)
@@ -2251,9 +2238,9 @@ pub(crate) fn kill_enemy(
             }
         }
     }
-    if world.enemies.remove(&target_id).is_none() {
+    let Some((_, removed)) = world.enemies.remove(&target_id) else {
         return;
-    }
+    };
     world.mono_mining_targets.remove(&target_id);
     world
         .game_state
@@ -2377,56 +2364,5 @@ pub(crate) fn kill_enemy(
         }
         spawn_scathe_artillery_frags(world, out, target_id, unit_type, team, x, y, rotation);
     }
-    if let Some((team, x, y, hit_size)) = crash {
-        let rules = world.wave_rules.read();
-        let crash_mult = rules.unit_crash_damage_multiplier
-            * rules.team_rule(team).unit_crash_damage_multiplier
-            * rules.unit_damage_multiplier
-            * rules.team_rule(team).unit_damage_multiplier;
-        drop(rules);
-        if crash_mult > 0.0 {
-            let damage = hit_size.powf(0.75) * 2.5 * crash_mult;
-            let radius = hit_size.powf(0.94) * 1.25;
-            apply_allied_splash_damage_for_team(
-                world, out, team, x, y, damage, radius, 1.0, -1, 0.0, 1.0,
-            );
-        }
-    }
-    if let Some((team, x, y, items)) = loot {
-        let rules = world.wave_rules.read();
-        let explode = rules.damage_explosions;
-        drop(rules);
-        let mut explosiveness = 0.0;
-        let mut flammability = 0.0;
-        for (item, amount) in items {
-            if amount <= 0 {
-                continue;
-            }
-            explosiveness += crate::network::economy::item_explosiveness(item) * amount as f32;
-            flammability += crate::network::economy::item_flammability(item) * amount as f32;
-        }
-        // ASTRA E07: UnitComp.destroy feeds stack explosiveness into
-        // Damage.dynamicExplosion. It does not spawn recoverable ground items.
-        if explode && explosiveness > 0.0 {
-            let damage = 14.0 + explosiveness * 5.0;
-            let radius = 8.0 + explosiveness * 3.5;
-            apply_allied_splash_damage_for_team(
-                world, out, team, x, y, damage, radius, 1.0, -1, 0.0, 1.0,
-            );
-        }
-        if explode && flammability > 0.0 {
-            let radius = 8.0 + flammability * 2.5;
-            let burned: Vec<i32> = world
-                .enemies
-                .iter()
-                .filter(|enemy| (enemy.x - x).hypot(enemy.y - y) <= radius)
-                .map(|enemy| enemy.id)
-                .collect();
-            for id in burned {
-                if let Some(mut live) = world.enemies.get_mut(&id) {
-                    crate::network::units::StatusContainer::apply_status(&mut *live, 1, 240.0);
-                }
-            }
-        }
-    }
+    super::destruction::unit_death(world, out, &removed);
 }
