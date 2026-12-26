@@ -1235,16 +1235,8 @@ pub fn encode_shield_sync(
 
 pub fn encode_memory_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
     use crate::network::codec::Writes;
-    // Revision 1 writes each cell as a TypeIO object, including numbers.
     encode_simple_wall_sync(output, tile)?;
-    let capacity = crate::network::economy::memory_capacity(tile.block).unwrap_or(0);
-    output.write_i(i32::try_from(capacity).unwrap_or(i32::MAX))?;
-    for index in 0..capacity {
-        let value = tile.memory.get(index).copied().unwrap_or(0.0);
-        output.write_b(11)?; // TypeIO double
-        output.write_l(value.to_bits() as i64)?;
-    }
-    Ok(())
+    super::data::write_memory(output, tile)
 }
 
 pub fn encode_canvas_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {

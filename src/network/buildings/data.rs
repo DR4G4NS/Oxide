@@ -1,0 +1,251 @@
+//! Variable-size data present only on buildings that need it. A memory
+//! cell keeps its numeric array for old JSON saves. An entry in the sparse
+//! map overrides the number at the same address, including an explicit null.
+
+use crate::logic::{LObject, LVar, SensorValue};
+use crate::network::{
+    codec::{Reads, Writes},
+    decoders::{read_typeio_object_raw, skip_typeio_object},
+    economy::memory_capacity,
+    world::DynamicTile,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::{Cursor, Error, ErrorKind, Result};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub enum BuildingData {
+    Memory(#[serde(deserialize_with = "read_slots")] BTreeMap<u16, Object>),
+}
+
+// PersistedWorldCompat is untagged. Its buffered JSON representation
+// retains string map keys, even when deserializing integer addresses.
+fn read_slots<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<BTreeMap<u16, Object>, D::Error> {
+    use serde::de::Error;
+    let mut slots = BTreeMap::new();
+    for (key, value) in BTreeMap::<String, Object>::deserialize(input)? {
+        let address = key.parse::<u16>().map_err(D::Error::custom)?;
+        if address >= 512 || slots.insert(address, value).is_some() {
+            return Err(D::Error::custom("invalid memory address"));
+        }
+    }
+    Ok(slots)
+}
+
+/// One complete TypeIO object. Preserve save values outside the current
+/// logic instruction set, without exposing unchecked bytes to a client.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(try_from = "Vec<u8>")]
+pub struct Object(Vec<u8>);
+
+fn invalid(text: &'static str) -> Error {
+    Error::new(ErrorKind::InvalidData, text)
+}
+
+impl TryFrom<Vec<u8>> for Object {
+    type Error = Error;
+    fn try_from(raw: Vec<u8>) -> Result<Self> {
+        let mut cursor = Cursor::new(raw.as_slice());
+        skip_typeio_object(&mut cursor, 0)?;
+        if cursor.position() != raw.len() as u64 {
+            return Err(invalid("trailing bytes after saved object"));
+        }
+        let obj = Self(raw);
+        obj.decode()?;
+        Ok(obj)
+    }
+}
+
+impl Object {
+    pub(crate) fn encode(value: &LObject) -> Result<Self> {
+        let mut raw = Vec::new();
+        match value {
+            LObject::Null => raw.write_b(0)?,
+            LObject::Str(s) => {
+                raw.write_b(4)?;
+                raw.write_typeio_string(Some(s))?;
+            }
+            LObject::Block(id)
+            | LObject::UnitType(id)
+            | LObject::Item(id)
+            | LObject::Liquid(id) => {
+                raw.write_b(5)?;
+                raw.write_b(match value {
+                    LObject::Item(_) => 0,
+                    LObject::Block(_) => 1,
+                    LObject::Liquid(_) => 4,
+                    LObject::UnitType(_) => 6,
+                    _ => unreachable!(),
+                })?;
+                raw.write_s(*id)?;
+            }
+            LObject::Building(position) => {
+                raw.write_b(12)?;
+                raw.write_i(*position)?;
+            }
+            LObject::Unit(id) => {
+                raw.write_b(17)?;
+                raw.write_i(*id)?;
+            }
+            LObject::Team(team) => {
+                raw.write_b(20)?;
+                raw.write_b(*team)?;
+            }
+        }
+        Ok(Self(raw))
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub(crate) fn decode(&self) -> Result<LObject> {
+        let mut input = Cursor::new(self.0.as_slice());
+        Ok(match input.read_b()? {
+            4 => input
+                .read_typeio_string()?
+                .map_or(LObject::Null, LObject::Str),
+            5 => {
+                let kind = input.read_b()?;
+                let id = input.read_s()?;
+                match kind {
+                    0 => LObject::Item(id),
+                    1 => LObject::Block(id),
+                    4 => LObject::Liquid(id),
+                    6 => LObject::UnitType(id),
+                    _ => LObject::Null,
+                }
+            }
+            12 => LObject::Building(input.read_i()?),
+            17 => LObject::Unit(input.read_i()?),
+            20 => LObject::Team(input.read_b()?),
+            _ => LObject::Null,
+        })
+    }
+}
+
+impl DynamicTile {
+    pub(crate) fn valid_building_data(&self) -> bool {
+        let capacity = memory_capacity(self.block).unwrap_or(0);
+        self.memory.len() <= capacity
+            && self.memory.iter().all(|n| n.is_finite())
+            && match self.building_data.as_deref() {
+                Some(BuildingData::Memory(objects)) => {
+                    capacity != 0
+                        && objects
+                            .keys()
+                            .all(|&address| usize::from(address) < capacity)
+                }
+                None => true,
+            }
+    }
+
+    pub(crate) fn memory_value(&self, address: i64) -> Option<SensorValue> {
+        let index = usize::try_from(address).ok()?;
+        if index >= memory_capacity(self.block)? {
+            return None;
+        }
+        if let Some(BuildingData::Memory(objects)) = self.building_data.as_deref() {
+            if let Some(value) = objects.get(&(index as u16)) {
+                return Some(SensorValue::Obj(value.decode().ok()?));
+            }
+        }
+        Some(SensorValue::Num(
+            self.memory.get(index).copied().unwrap_or_default(),
+        ))
+    }
+
+    pub(crate) fn set_memory_value(&mut self, address: i64, value: &LVar) -> bool {
+        let (Some(capacity), Ok(index)) = (memory_capacity(self.block), usize::try_from(address))
+        else {
+            return false;
+        };
+        if index >= capacity {
+            return false;
+        }
+        if value.isobj {
+            let Ok(object) = Object::encode(&value.objval) else {
+                return false;
+            };
+            let data = self
+                .building_data
+                .get_or_insert_with(|| Box::new(BuildingData::Memory(BTreeMap::new())));
+            match data.as_mut() {
+                BuildingData::Memory(objects) => {
+                    objects.insert(index as u16, object);
+                }
+            }
+        } else {
+            if let Some(BuildingData::Memory(objects)) = self.building_data.as_deref_mut() {
+                objects.remove(&(index as u16));
+                if objects.is_empty() {
+                    self.building_data = None;
+                }
+            }
+            self.memory.resize(capacity, 0.0);
+            self.memory[index] = value.num();
+        }
+        true
+    }
+}
+
+pub(crate) fn write_memory(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()> {
+    let capacity = memory_capacity(tile.block).ok_or_else(|| invalid("not a memory block"))?;
+    out.write_i(capacity as i32)?;
+    let objects = match tile.building_data.as_deref() {
+        Some(BuildingData::Memory(values)) => Some(values),
+        _ => None,
+    };
+    for index in 0..capacity {
+        if let Some(obj) = objects.and_then(|values| values.get(&(index as u16))) {
+            out.extend_from_slice(obj.bytes());
+        } else {
+            out.write_b(11)?;
+            out.write_l(
+                tile.memory
+                    .get(index)
+                    .copied()
+                    .unwrap_or_default()
+                    .to_bits() as i64,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Revision 0 used a plain array of doubles. The following revision
+/// prepends a value tag to each slot. Decode off-tile before committing.
+pub(crate) fn read_memory(tile: &mut DynamicTile, raw: &[u8], revision: u8) -> Result<()> {
+    let capacity = memory_capacity(tile.block).ok_or_else(|| invalid("not a memory block"))?;
+    let mut input = Cursor::new(raw);
+    let count = usize::try_from(input.read_i()?).map_err(|_| invalid("negative memory size"))?;
+    if count > 512 || revision > 1 {
+        return Err(invalid("invalid memory shape"));
+    }
+    let mut numbers = vec![0.0; capacity];
+    let mut objects = BTreeMap::new();
+    for index in 0..count {
+        if revision == 0 || raw.get(input.position() as usize) == Some(&11) {
+            if revision != 0 {
+                input.read_b()?;
+            }
+            let value = f64::from_bits(input.read_l()? as u64);
+            if let Some(slot) = numbers.get_mut(index) {
+                *slot = value;
+            }
+        } else {
+            let object = Object::try_from(read_typeio_object_raw(&mut input)?)?;
+            if index < capacity {
+                objects.insert(index as u16, object);
+            }
+        }
+    }
+    if input.position() != raw.len() as u64 {
+        return Err(invalid("trailing memory data"));
+    }
+    tile.memory = numbers;
+    tile.building_data = (!objects.is_empty()).then(|| Box::new(BuildingData::Memory(objects)));
+    Ok(())
+}

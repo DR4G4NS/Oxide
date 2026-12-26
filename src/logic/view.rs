@@ -101,58 +101,42 @@ impl<'a> WorldView<'a> {
             .unwrap_or(1)
     }
 
-    /// Official `MemoryBuild.readable(executor)` (desktop 158.1): valid
+    /// Official `MemoryBuild.readable(executor)` (160.5 and 160.9): valid
     /// building AND (executor privileged OR (same team AND block not
     /// privileged)). `worldCell` (444) is a privileged block; the port's
     /// privileged executors are world processors (443).
-    fn memory_readable(&self, pos: i32, privileged: bool) -> bool {
-        let Some(tile) = self.world.tiles.get(&pos) else {
-            return false;
-        };
-        if privileged {
-            return true;
-        }
-        tile.team == self.processor_team() && tile.block != 444
-    }
-
-    pub fn read_memory(&self, cell: &LVar, addr: i64, privileged: bool) -> Option<f64> {
+    pub(crate) fn read_value(
+        &self,
+        cell: &LVar,
+        addr: i64,
+        privileged: bool,
+    ) -> Option<SensorValue> {
         let LObject::Building(pos) = cell.objval else {
             return None;
         };
-        if !self.memory_readable(pos, privileged) {
-            return None;
-        }
+        let team = self.processor_team();
         let tile = self.world.tiles.get(&pos)?;
-        let capacity = crate::network::economy::memory_capacity(tile.block)?;
-        if addr >= 0 && (addr as usize) < capacity {
-            Some(tile.memory.get(addr as usize).copied().unwrap_or(0.0))
-        } else {
-            None
+        if !privileged && (tile.team != team || tile.block == 444) {
+            return None;
         }
+        tile.memory_value(addr)
     }
 
-    pub fn write_memory(&self, cell: &LVar, addr: i64, value: f64, privileged: bool) {
+    pub(crate) fn write_value(&self, cell: &LVar, addr: i64, value: &LVar, privileged: bool) {
         let LObject::Building(pos) = cell.objval else {
             return;
         };
-        if addr < 0 || !self.memory_readable(pos, privileged) {
+        let team = self.processor_team();
+        let Some(mut tile) = self.world.tiles.get_mut(&pos) else {
+            return;
+        };
+        if !privileged && (tile.team != team || tile.block == 444) {
             return;
         }
-        if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-            let capacity = crate::network::economy::memory_capacity(tile.block);
-            let Some(capacity) = capacity else {
-                return;
-            };
-            if (addr as usize) >= capacity {
-                return;
-            }
-            // Lazy-initialize the cell array to its official capacity so
-            // writes are not discarded on a fresh tile (regression: memory
-            // was born Vec::new() and every write/read was a no-op).
-            if tile.memory.len() != capacity {
-                tile.memory = vec![0.0; capacity];
-            }
-            tile.memory[addr as usize] = value;
+        if tile.set_memory_value(addr, value) {
+            self.world
+                .persistence_dirty
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 

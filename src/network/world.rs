@@ -210,6 +210,8 @@ pub struct DynamicTile {
     pub light_color: i32,
     #[serde(default)]
     pub memory: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building_data: Option<Box<crate::network::buildings::data::BuildingData>>,
     #[serde(default)]
     pub duct_rec_dir: u8,
     /// Logic turret control (`control shoot x y shoot` / `shootp`):
@@ -303,6 +305,7 @@ impl Default for DynamicTile {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,

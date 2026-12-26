@@ -36,6 +36,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckPartialBuild.java"),
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitBodies.java"),
          str(REPO_ROOT / "tools/inspect/ExportUnitStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBlockStats.java"),
@@ -309,6 +310,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "initialized_buildings_consume_the_complete_sync_and_msav_body",
         ], "CheckBuildingBodies", f"OK building bodies build={target.build} frames=564")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "typed_memory_preserves_objects_numbers_and_permissions_across_480_ticks",
+        ], "CheckMemory", f"OK typed memory build={target.build} ticks=1440 reads=4320 saves=24")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "all_unit_classes_preserve_complete_save_and_sync_bodies",
         ], "CheckUnitBodies", "OK unit bodies types=70 complete save and sync",

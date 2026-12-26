@@ -924,24 +924,23 @@ pub fn run_instruction(
         }
         Instr::Read(dest, cell, addr) => {
             let cell_obj = state.eval(cell);
-            let addr = state.eval(addr).num() as i64;
-            let value = world
-                .map(|w| w.read_memory(&cell_obj, addr, state.privileged))
-                .unwrap_or(None);
-            if let Some(v) = state.vars.get_mut(*dest) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = value.unwrap_or(0.0);
-                    v.objval = LObject::Null;
-                }
-            }
+            let address = state.eval(addr).num() as i32;
+            let value = match &cell_obj.objval {
+                LObject::Str(text) => usize::try_from(address)
+                    .ok()
+                    .and_then(|index| text.encode_utf16().nth(index))
+                    .map(|c| SensorValue::Num(f64::from(c))),
+                _ => world
+                    .and_then(|w| w.read_value(&cell_obj, i64::from(address), state.privileged)),
+            };
+            state.write_sensor(*dest, value.unwrap_or(SensorValue::Obj(LObject::Null)));
         }
         Instr::Write(cell, addr, value) => {
             let cell_obj = state.eval(cell);
-            let addr = state.eval(addr).num() as i64;
-            let value = state.eval(value).num();
+            let address = state.eval(addr).num() as i32;
+            let value = state.eval(value);
             if let Some(w) = world {
-                w.write_memory(&cell_obj, addr, value, state.privileged);
+                w.write_value(&cell_obj, i64::from(address), &value, state.privileged);
             }
         }
         Instr::Jump(target, cond, a, b) => {

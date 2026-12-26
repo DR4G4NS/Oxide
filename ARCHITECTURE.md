@@ -73,8 +73,8 @@ Until subclass-typed state exists:
 |---|---|---|
 | Electrolyzer 200 / AtmosphericConcentrator 201 | `liquid_inventory` | authoritative per-liquid storage; primary fields mirror water (200) or nitrogen (201) |
 | Turrets 349–376 with a firing pattern | `production_progress` / `ammo_units` / `stored_item` / `stored_amount` | Reload counter, total ammunition and a view of the active stack. `turret.magazine` holds ordered ammunition by item. Rotation and continuous beam length live in `turret`. |
+| MemoryCell 435 / MemoryBank 436 / WorldCell 444 | `memory` / `building_data` | The numeric vector accepts older checkpoints. Each sparse `Memory` entry overrides its address with a typed object, including explicit null. |
 | NuclearReactor 315 | `production_progress` | fuel timer |
-| Turrets 349–376 with a firing pattern | `production_progress` / `ammo_units` / `stored_item` / `stored_amount` | Reload counter, total ammunition and a view of the active stack. `turret.magazine` holds ordered ammunition by item. Rotation and continuous beam length live in `turret`. |
 | NuclearReactor 315 | `output_liquid_amount` | heat; never cryofluid |
 | ImpactReactor 316 | `output_liquid_amount` | warmup |
 | ItemSource 412 | `transport_progress` / `unloader_offset` | emit counter / round-robin |

@@ -59,6 +59,7 @@ fn tile(block: i16) -> DynamicTile {
         door_open: false,
         shield: 0.0,
         light_color: -1_900_545,
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,

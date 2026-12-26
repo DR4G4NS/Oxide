@@ -141,6 +141,7 @@ fn network_building_state(
         door_open: false,
         shield: crate::game::content::block_stats(building.block).shield_health,
         light_color: -1_900_545,
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
@@ -160,6 +161,14 @@ fn network_building_state(
                 "Ignored invalid unit building data at {}: {}",
                 tile.position, err
             ),
+        }
+    } else if matches!(tile.block, 435 | 436 | 444) {
+        if let Err(err) = crate::network::buildings::data::read_memory(
+            &mut tile,
+            &building.extra_data,
+            building.revision,
+        ) {
+            warn!("Ignored invalid memory at {}: {}", tile.position, err);
         }
     } else if let Some(stats) = crate::game::turrets::turret(tile.block) {
         if !building.extra_data.is_empty() {

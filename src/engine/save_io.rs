@@ -1652,6 +1652,11 @@ pub fn apply_msav_building_tail(
         return turret::read_tail(tile, extra, turret::revision(stats), stats);
     }
     match tile.block {
+        435 | 436 | 444 => crate::network::buildings::data::read_memory(
+            tile,
+            extra,
+            crate::game::content::block_stats(tile.block).revision,
+        ),
         200 | 201 => {
             if extra.len() < 8 {
                 return Err(Error::new(
@@ -2403,6 +2408,7 @@ mod tests {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
@@ -2861,6 +2867,7 @@ mod tests {
                     door_open: false,
                     shield: 0.0,
                     light_color: -1,
+                    building_data: None,
                     memory: vec![],
                     duct_rec_dir: 0,
                     unloader_offset: 0,
@@ -3341,6 +3348,7 @@ mod tests {
                 door_open: false,
                 shield: 0.0,
                 light_color: -1,
+                building_data: None,
                 memory: vec![],
                 duct_rec_dir: 0,
                 unloader_offset: 0,
