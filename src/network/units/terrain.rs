@@ -6,7 +6,7 @@ use crate::game::unit_types::{unit_stats, UnitStats};
 use crate::network::combat::{floor_at_tile, kill_enemy, navigation_index, world_to_tile};
 use crate::network::outbound::FrameEmit;
 use crate::network::world::{DynamicWorld, EnemyUnit};
-use crate::state::game_state::{GroundContact, TrackContact};
+use crate::state::game_state::GroundContact;
 
 use super::{floor_id_under_unit, unit_is_grounded};
 
@@ -30,10 +30,19 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
     if let Some(base) = world.base_buildings.get(&position) {
         return Some((if base.health > 0.0 { base.block } else { 0 }, false));
     }
-    Some((
-        world.base_blocks.get(index).copied().unwrap_or_default(),
-        false,
-    ))
+    let block = world.base_blocks.get(index).copied().unwrap_or_default();
+    // Map buildings only store their live state at the origin. Destruction
+    // writes a single tombstone, including for the rest of a large footprint.
+    if block > 0
+        && block_stats(block).size > 1
+        && !world.base_centers.get(index).copied().unwrap_or(false)
+    {
+        let root = crate::network::buildings::construction::base_origin(world, position);
+        if root != position && world.tiles.get(&root).is_some_and(|tile| tile.block == 0) {
+            return Some((0, false));
+        }
+    }
+    Some((block, false))
 }
 
 /// Geometry.circle clips to the map bounds for wave core clearance.
@@ -111,11 +120,39 @@ pub(super) fn initial_stride(world: &DynamicWorld, u: &EnemyUnit, distance: f32)
 
 /// Treads and crawling segments sample the surrounding tiles after
 /// velocity integration and before the controller chooses its next speed.
-pub(super) fn sample_chassis(world: &DynamicWorld, unit: &EnemyUnit, delta: f32) {
+pub(super) fn sample_chassis(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+    delta: f32,
+) {
     if unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl || s.leg_count > 0) {
         if let Some(body) = Body::sample(unit) {
-            body.supporting_floor(world, delta, true);
+            body.supporting_floor(world, out, delta, true);
         }
+    }
+    if unit_is_grounded(unit.elevation)
+        && unit_stats(unit.unit_type).is_some_and(|s| s.walk_sound && !s.hovering)
+    {
+        walk_sound(world, unit.id, unit_movement(unit.unit_type).hit_size);
+    }
+}
+
+/// Footstep pitch is sampled on headless servers too. UnitComp uses the
+/// previous physics displacement, including pushes and blocked movement.
+fn walk_sound(world: &DynamicWorld, id: i32, hit: f32) {
+    let mut motion = world.game_state.extras.unit_motion.lock();
+    let Some(m) = motion.get_mut(&id) else {
+        return;
+    };
+    if std::mem::replace(&mut m.splash_sampled, true) {
+        return;
+    }
+    m.splash_distance += (m.delta.0 * m.delta.0 + m.delta.1 * m.delta.1).sqrt();
+    if m.splash_distance >= 7. + hit / 8. {
+        m.splash_distance = 0.;
+        drop(motion);
+        world.game_state.extras.destruction.lock().rand.next_float();
     }
 }
 
@@ -124,6 +161,7 @@ struct Body {
     id: i32,
     team: u8,
     disarmed: bool,
+    walk_sound: bool,
     x: f32,
     y: f32,
     rotation: f32,
@@ -149,6 +187,7 @@ impl Body {
         Some(Self {
             id: unit.id,
             team: unit.team,
+            walk_sound: unit_is_grounded(unit.elevation) && stats.walk_sound && !stats.hovering,
             disarmed: (stats.leg_splash_damage > 0. || stats.tank)
                 && unit.status_aggregate().disarmed,
             x: unit.x,
@@ -165,7 +204,13 @@ impl Body {
         })
     }
 
-    fn supporting_floor(&self, world: &DynamicWorld, delta: f32, controller: bool) -> i16 {
+    fn supporting_floor(
+        &self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        delta: f32,
+        controller: bool,
+    ) -> i16 {
         let stats = self.stats;
         if stats.tank || stats.crawl || stats.leg_count != 0 {
             let contacts = &world.game_state.extras.ground_contacts;
@@ -192,7 +237,7 @@ impl Body {
             if stats.leg_count != 0 {
                 self.step_legs(world, &mut contact, delta);
             } else if stats.tank || self.moving {
-                self.track_contact(world, &mut contact, delta);
+                self.track_contact(world, out, &mut contact, delta);
             }
             contact.x = self.x;
             contact.y = self.y;
@@ -243,11 +288,17 @@ impl Body {
             feet,
             foot_groups: vec![0; usize::from(self.stats.leg_count)],
             footfalls: Vec::new(),
-            tracks: Vec::new(),
+            tracks_changed: false,
         }
     }
 
-    fn track_contact(&self, world: &DynamicWorld, state: &mut GroundContact, delta: f32) {
+    fn track_contact(
+        &self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        state: &mut GroundContact,
+        delta: f32,
+    ) {
         let crawl = self.stats.crawl;
         let extent = if crawl {
             self.hit / 4.0
@@ -269,7 +320,11 @@ impl Body {
                 .is_some_and(|m| {
                     m.previous_walk || m.delta.0 * m.delta.0 + m.delta.1 * m.delta.1 >= 0.0001
                 });
-        state.tracks.clear();
+        // The body is a snapshot and the contact was removed from its map.
+        // Apply each hit immediately. A later cell in this scan can be part
+        // of the same building and must observe its destruction.
+        let crush = |pos, damage| crate::network::combat::crush(world, out, self.team, pos, damage);
+        state.tracks_changed = false;
         if self.stats.crush_fragile && !self.disarmed {
             for (dx, dy) in [
                 (1, 0),
@@ -285,7 +340,7 @@ impl Body {
                 if surface_block(world, x, y)
                     .is_some_and(|(block, _)| block_stats(block).crush_fragile)
                 {
-                    state.tracks.push(TrackContact::Fragile((x << 16) | y));
+                    state.tracks_changed |= crush((x << 16) | y, 1_000_000_000.);
                 }
             }
         }
@@ -318,14 +373,23 @@ impl Body {
                         if !crawl {
                             damage *= (self.speed_multiplier - 1.) / 5. + 1.;
                         }
-                        if damage > 0. {
-                            state
-                                .tracks
-                                .push(TrackContact::Damage((x << 16) | y, damage));
+                        if damage > 0. && block_stats(block).has_building {
+                            state.tracks_changed |= crush((x << 16) | y, damage);
                         }
                     } else {
-                        state.tracks.push(TrackContact::Scenery((x << 16) | y));
+                        crate::network::buildings::construction::break_prop(
+                            world,
+                            out,
+                            (x << 16) | y,
+                            self.id,
+                        );
+                        state.tracks_changed = true;
                     }
+                }
+                if crawl {
+                    // Crawl dust rolls once per in-bounds tile even on a
+                    // headless server. Later unit and weapon RNG depends on it.
+                    world.game_state.extras.destruction.lock().rand.next_float();
                 }
                 let floor = floor_at_tile(world, x, y);
                 if building_check_solid(block, open) || block_navigation(floor).solid {
@@ -474,27 +538,12 @@ pub(crate) fn resolve_footfalls(
 ) -> bool {
     let mut changed = false;
     if stats.crush_fragile || stats.crush_damage > 0. {
-        let contacts = world
+        changed = world
             .game_state
             .extras
             .ground_contacts
             .get_mut(&id)
-            .map(|mut c| std::mem::take(&mut c.tracks))
-            .unwrap_or_default();
-        for hit in contacts {
-            changed |= match hit {
-                TrackContact::Fragile(pos) => {
-                    crate::network::combat::crush(world, out, team, pos, 1_000_000_000.)
-                }
-                TrackContact::Damage(pos, damage) => {
-                    crate::network::combat::crush(world, out, team, pos, damage)
-                }
-                TrackContact::Scenery(pos) => {
-                    crate::network::buildings::construction::break_prop(world, out, pos, id);
-                    true
-                }
-            };
-        }
+            .is_some_and(|mut c| std::mem::take(&mut c.tracks_changed));
     }
     if stats.leg_splash_damage > 0. {
         let steps = world
@@ -542,7 +591,10 @@ pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, delta
         else {
             continue;
         };
-        let floor = block_stats(body.supporting_floor(world, delta, false));
+        let floor = block_stats(body.supporting_floor(world, out, delta, false));
+        if body.walk_sound {
+            walk_sound(world, body.id, body.hit);
+        }
         changed |= resolve_footfalls(world, out, id, body.team, body.stats);
         let Some(mut unit) = world.enemies.get_mut(&body.id) else {
             continue;

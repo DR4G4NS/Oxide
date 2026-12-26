@@ -225,6 +225,8 @@ pub struct UnitStats {
     pub death_amount_scale: f32,
     pub death_noise_mag: f32,
     pub death_noise_scl: f32,
+    pub walk_sound: bool,
+    pub dps_estimate: f32,
 }
 
 impl UnitStats {

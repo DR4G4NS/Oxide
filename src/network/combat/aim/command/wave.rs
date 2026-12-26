@@ -176,7 +176,7 @@ pub(crate) fn drive(
         lanes.prepare(world, &u);
     }
     let drag = terrain_drag(world, &u);
-    integrate_world_velocity(world, &mut u, dt, drag);
+    integrate_world_velocity(world, out, &mut u, dt, drag);
     crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, stats);
     if ai == WaveAI::FlyingFollow
         && flight::should_face(world, &u, &guidance, tracking.main, stats, dt)

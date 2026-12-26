@@ -86,7 +86,7 @@ pub(crate) fn repair(
         .map(|w| w.support)
         .unwrap_or_default();
     let mut u = snapshot.clone();
-    waypoint::begin(world, &mut u, dt);
+    waypoint::begin(world, out, &mut u, dt);
     let now = *world.game_state.simulation_time.read();
     if due(&mut state.scan_time, now, 15.) {
         state.goal = repair_site(world, &u);

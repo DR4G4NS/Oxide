@@ -198,9 +198,23 @@ pub(crate) fn walked(world: &DynamicWorld, u: &EnemyUnit) {
     if !unit_stats(u.unit_type).is_some_and(|s| s.mech || s.tank) {
         return;
     }
-    if let Some(sample) = world.game_state.extras.unit_motion.lock().get_mut(&u.id) {
-        sample.walked = true;
-    }
+    // A player or processor can start driving before the first physics
+    // sample. Record that input even if the hull never moved.
+    world
+        .game_state
+        .extras
+        .unit_motion
+        .lock()
+        .entry(u.id)
+        .or_insert(crate::state::game_state::MotionSample {
+            position: (u.x, u.y),
+            delta: (0., 0.),
+            walked: false,
+            previous_walk: false,
+            splash_distance: 0.,
+            splash_sampled: false,
+        })
+        .walked = true;
 }
 
 pub(super) fn step_legs(u: &mut EnemyUnit, (dx, dy): Point, dt: f32) {

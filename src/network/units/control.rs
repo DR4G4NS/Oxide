@@ -100,6 +100,7 @@ pub(crate) fn integrate_unit_velocity_drag(
 
 pub(crate) fn integrate_world_velocity(
     world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
     unit: &mut EnemyUnit,
     delta_ticks: f32,
     drag_multiplier: f32,
@@ -114,7 +115,7 @@ pub(crate) fn integrate_world_velocity(
     if crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.bounded) {
         bounds(world, unit, delta_ticks);
     }
-    super::terrain::sample_chassis(world, unit, delta_ticks);
+    super::terrain::sample_chassis(world, out, unit, delta_ticks);
     if unit.elevation < 0.09
         && crate::network::combat::boost_properties(unit.unit_type).is_some()
         && !crate::network::combat::collision_position_passable(world, unit, unit.x, unit.y)
@@ -246,7 +247,13 @@ pub(crate) fn apply_logic_unit_movement(
     snapshot: &EnemyUnit,
     delta_ticks: f32,
 ) -> bool {
-    update_logic_controller(world, snapshot, delta_ticks, None)
+    update_logic_controller(
+        world,
+        &crate::network::outbound::NOOP,
+        snapshot,
+        delta_ticks,
+        None,
+    )
 }
 
 /// AIController.updateVisuals applies a small translation between velocity
@@ -263,6 +270,7 @@ pub(crate) fn update_flight_wobble(unit: &mut EnemyUnit, time: f32, delta: f32) 
 
 pub(crate) fn update_logic_controller(
     world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
     snapshot: &EnemyUnit,
     delta_ticks: f32,
     time: Option<f32>,
@@ -279,7 +287,7 @@ pub(crate) fn update_logic_controller(
     };
     let drag = crate::network::combat::terrain_drag(world, snapshot);
     let mut unit = snapshot.clone();
-    integrate_world_velocity(world, &mut unit, delta_ticks, drag);
+    integrate_world_velocity(world, out, &mut unit, delta_ticks, drag);
     let (mining, shoot) = world
         .game_state
         .extras

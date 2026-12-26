@@ -412,7 +412,7 @@ pub(crate) fn drive(
         .unwrap_or_default();
     pursue(world, snapshot, &mut order, tracking.main, dt);
     let mut u = snapshot.clone();
-    waypoint::begin(world, &mut u, dt);
+    waypoint::begin(world, out, &mut u, dt);
     let stepped = crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, s);
     let mut view = u.clone();
     (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);

@@ -10,9 +10,14 @@ use crate::{
     },
 };
 
-pub(crate) fn begin(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32) {
+pub(crate) fn begin(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    u: &mut EnemyUnit,
+    dt: f32,
+) {
     let drag = terrain_drag(world, u);
-    integrate_world_velocity(world, u, dt, drag);
+    integrate_world_velocity(world, out, u, dt, drag);
     steering::visuals(world, u, None, dt);
 }
 
@@ -30,7 +35,7 @@ pub(crate) fn idle(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32) -> bool {
     if u.elevation < 0.09 && u.velocity_x == 0. && u.velocity_y == 0. {
         return false;
     }
-    begin(world, u, dt);
+    begin(world, &crate::network::outbound::NOOP, u, dt);
     commit(world, u);
     true
 }
@@ -224,7 +229,7 @@ pub(super) fn enter(
 ) {
     let mut u = snapshot.clone();
     let drag = terrain_drag(world, &u);
-    integrate_world_velocity(world, &mut u, dt, drag);
+    integrate_world_velocity(world, out, &mut u, dt, drag);
     // At a named destination the controller uses the building selected
     // by the preceding update. Without a destination, buildOn is immediate.
     let targets = &world.game_state.extras.entry_targets;

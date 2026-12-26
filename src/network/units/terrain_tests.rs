@@ -617,6 +617,7 @@ fn run_flow(logic: bool) {
                 if logic {
                     assert!(update_logic_controller(
                         &world,
+                        &crate::network::outbound::NOOP,
                         &u,
                         1.,
                         Some(1000. + tick as f32)
@@ -745,6 +746,7 @@ fn logic_auto_path_uses_core_fields_and_wave_exclusion_radius() {
                 let u = world.enemies.get(&id).unwrap().clone();
                 assert!(update_logic_controller(
                     &world,
+                    &crate::network::outbound::NOOP,
                     &u,
                     1.,
                     Some(1000. + tick as f32)
@@ -933,7 +935,7 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
                 u.velocity_x = dx;
                 u.velocity_y = dy;
                 let drag = terrain_drag(&world, &u);
-                integrate_world_velocity(&world, &mut u, 1., drag);
+                integrate_world_velocity(&world, &NOOP, &mut u, 1., drag);
                 unit_orders::waypoint::commit(&world, &u);
                 terrain::resolve_footfalls(&world, &NOOP, source, 1, unit_stats(kind).unwrap());
                 if kind == 47 {

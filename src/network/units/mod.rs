@@ -73,6 +73,8 @@ pub(crate) mod terrain;
 #[cfg(test)]
 mod terrain_tests;
 #[cfg(test)]
+mod track_tests;
+#[cfg(test)]
 mod wave_tests;
 pub(crate) use status::{
     apply_status_in_world, floor_id_under_unit, immune_to_status, reapply_floor_status,

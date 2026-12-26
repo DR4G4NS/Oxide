@@ -64,6 +64,8 @@ pub(crate) struct MotionSample {
     pub delta: (f32, f32),
     pub walked: bool,
     pub previous_walk: bool,
+    pub splash_distance: f32,
+    pub splash_sampled: bool,
 }
 
 /// Mid-game simulation extras that do not belong on `WaveRules` (weather,
@@ -122,14 +124,6 @@ pub struct WorldExtras {
     pub spawner_until: AtomicU32,
 }
 
-/// A contact is resolved after the body and terrain locks are released.
-#[derive(Debug)]
-pub(crate) enum TrackContact {
-    Fragile(i32),
-    Damage(i32, f32),
-    Scenery(i32),
-}
-
 #[derive(Debug)]
 pub(crate) struct GroundContact {
     pub sampled: bool,
@@ -143,7 +137,7 @@ pub(crate) struct GroundContact {
     pub feet: Vec<(f32, f32)>,
     pub foot_groups: Vec<u8>,
     pub footfalls: Vec<(f32, f32)>,
-    pub tracks: Vec<TrackContact>,
+    pub tracks_changed: bool,
 }
 
 /// Logic lookup results live on the controller and are indexed by

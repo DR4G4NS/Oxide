@@ -123,6 +123,7 @@ pub fn simulate_allied_units(
             let now = *world.game_state.simulation_time.read();
             if crate::network::units::update_logic_controller(
                 world,
+                out,
                 &snapshot,
                 delta_ticks,
                 Some(now),

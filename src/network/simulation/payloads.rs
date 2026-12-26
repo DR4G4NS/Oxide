@@ -124,7 +124,7 @@ pub fn simulate_payload_carriers(
             }
         }
         let drag = terrain_drag(world, &carrier);
-        integrate_world_velocity(world, &mut carrier, dt, drag);
+        integrate_world_velocity(world, out, &mut carrier, dt, drag);
         if let Some(mut live) = world.enemies.get_mut(&id) {
             (live.x, live.y) = (carrier.x, carrier.y);
             (live.velocity_x, live.velocity_y) = (carrier.velocity_x, carrier.velocity_y);

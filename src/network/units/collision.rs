@@ -115,6 +115,8 @@ pub(crate) fn sample_motion(world: &DynamicWorld, dt: f32) {
                 delta,
                 walked: false,
                 previous_walk: prior.get(&id).is_some_and(|s| s.walked),
+                splash_distance: prior.get(&id).map_or(0., |s| s.splash_distance),
+                splash_sampled: false,
             },
         );
     }

@@ -309,7 +309,7 @@ pub(crate) fn update(
     let unlimited = work::unrestricted(world);
     let mut u = snapshot.clone();
     let drag = terrain_drag(world, &u);
-    integrate_world_velocity(world, &mut u, dt, drag);
+    integrate_world_velocity(world, out, &mut u, dt, drag);
     let built = contribute(world, out, &mut u, &mut state, dt, unlimited);
     if u.elevation >= 0.09 {
         update_flight_wobble(&mut u, now, dt);
