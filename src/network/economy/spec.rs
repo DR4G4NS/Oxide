@@ -12,8 +12,6 @@ use crate::network::wire::auth::player_team;
 use std::sync::Arc;
 
 use crate::network::buildings::construction::base_block;
-use crate::network::buildings::reactor;
-use crate::network::economy::payload::constructor_item_capacity;
 use crate::network::simulation::power::simulate_reactors_with_network;
 use crate::network::wire::raw_mine_result;
 use dashmap::DashMap;
@@ -220,7 +218,7 @@ fn offer(
         262 | 263 => bridge::insert(slot, item, *world.game_state.simulation_time.read()),
         266 | 267 => router::insert(slot, source, item),
         272..=277 | 280 => crate::network::buildings::duct::insert(slot, item, dir),
-        _ => insert_inventory(world, slot, item),
+        _ => crate::network::buildings::cargo::add_inputs(world, slot, item, 1) == 1,
     };
     if send {
         world
@@ -231,139 +229,6 @@ fn offer(
     } else {
         apply(&mut t)
     }
-}
-
-fn insert_inventory(world: &DynamicWorld, target: &mut DynamicTile, item: i16) -> bool {
-    if matches!(target.block, 271 | 408) {
-        if inventory_total(&target.inventory)
-            >= crate::game::content::block_stats(target.block).item_capacity
-        {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if let Some(capacity) = storage_capacity(target.block) {
-        if inventory_count(&target.inventory, item) >= capacity {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if crate::game::turrets::turret(target.block).is_some() {
-        return crate::network::buildings::turret::insert(target, item);
-    }
-    if let Some(s) = crate::game::building::projector(target.block) {
-        if !s.items().any(|id| id == item)
-            || inventory_count(&target.inventory, item)
-                >= crate::game::content::block_stats(target.block).item_capacity
-        {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if target.block == FORCE_PROJECTOR_BLOCK {
-        if item != 11 || inventory_total(&target.inventory) >= 10 {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if target.block == REGEN_PROJECTOR_BLOCK {
-        if item != 11 || inventory_total(&target.inventory) >= 10 {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if target.block == 308 {
-        if generator_fuel(item).is_none() || inventory_total(&target.inventory) >= 10 {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if target.block == 315 {
-        if item != reactor::THORIUM_ITEM
-            || inventory_count(&target.inventory, item) >= reactor::ITEM_CAPACITY
-        {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if target.block == 316 {
-        if item != 14 || inventory_total(&target.inventory) >= 10 {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if let Some(plan) = unit_factory_recipe(target.block, &target.config) {
-        let rules = world.wave_rules.read();
-        let cost_multiplier =
-            rules.unit_cost_multiplier.max(0.) * rules.team_rule(target.team).unit_cost_multiplier;
-        let capacity = (unit_factory_item_capacity(target.block, item) as f32 * cost_multiplier)
-            .round() as i32;
-        if capacity == 0
-            || !plan
-                .requirements
-                .iter()
-                .any(|(accepted, _)| *accepted == item)
-            || inventory_count(&target.inventory, item) >= capacity
-        {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if let Some(recipe) = reconstructor_recipe(target.block) {
-        let rules = world.wave_rules.read();
-        let cost_multiplier =
-            rules.unit_cost_multiplier.max(0.) * rules.team_rule(target.team).unit_cost_multiplier;
-        let capacity = (reconstructor_item_capacity(target.block, item) as f32
-            * cost_multiplier.max(0.0))
-        .round() as i32;
-        if capacity == 0
-            || !recipe.items.iter().any(|(accepted, _)| *accepted == item)
-            || inventory_count(&target.inventory, item) >= capacity
-        {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if matches!(target.block, 406 | 407) {
-        let capacity = constructor_item_capacity(target.block, &target.config, item);
-        if capacity == 0 || inventory_count(&target.inventory, item) >= capacity {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if let Some(recipe) = factory_recipe(target.block) {
-        if !recipe.inputs.iter().any(|(accepted, _)| *accepted == item)
-            || inventory_total(&target.inventory) >= recipe.capacity
-        {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    let Some(recipe) = liquid_factory_recipe(target.block) else {
-        return false;
-    };
-    if !recipe
-        .item_inputs
-        .iter()
-        .any(|(accepted, _)| *accepted == item)
-        || inventory_total(&target.inventory) >= recipe.item_capacity
-    {
-        return false;
-    }
-    inventory_add(&mut target.inventory, item, 1);
-    true
 }
 
 pub(crate) fn simulate_junctions(world: &DynamicWorld, delta_ticks: f32) -> bool {

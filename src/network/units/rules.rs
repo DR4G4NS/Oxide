@@ -395,6 +395,8 @@ pub(crate) struct WaveRules {
     pub(crate) waves_spawn_at_cores: bool,
     /// Rules.onlyDepositCore (Rules.java:131, default false).
     pub(crate) only_deposit_core: bool,
+    /// Per-player deposit cooldown in seconds, including live Rules updates.
+    pub(crate) item_deposit_cooldown: f32,
     /// Rules.coreDestroyClear (Rules.java:137, default false).
     pub(crate) core_destroy_clear: bool,
     pub(crate) core_capture: bool,
@@ -492,6 +494,7 @@ impl Default for WaveRules {
             drag_multiplier: 1.0,
             waves_spawn_at_cores: true,
             only_deposit_core: false,
+            item_deposit_cooldown: 0.5,
             core_destroy_clear: false,
             core_capture: false,
             damage_explosions: true,
@@ -949,6 +952,9 @@ impl WaveRules {
             }
             "wavesSpawnAtCores" => self.waves_spawn_at_cores = flag()?,
             "onlyDepositCore" => self.only_deposit_core = flag()?,
+            "itemDepositCooldown" => {
+                self.item_deposit_cooldown = number().ok_or("expected a finite number")?
+            }
             "coreDestroyClear" => self.core_destroy_clear = flag()?,
             "coreCapture" => self.core_capture = flag()?,
             "damageExplosions" => self.damage_explosions = flag()?,
@@ -1348,6 +1354,11 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     insert_f32(&mut root, "dragMultiplier", rules.drag_multiplier);
     insert_bool(&mut root, "wavesSpawnAtCores", rules.waves_spawn_at_cores);
     insert_bool(&mut root, "onlyDepositCore", rules.only_deposit_core);
+    insert_f32(
+        &mut root,
+        "itemDepositCooldown",
+        rules.item_deposit_cooldown,
+    );
     insert_bool(&mut root, "coreDestroyClear", rules.core_destroy_clear);
     insert_bool(&mut root, "coreCapture", rules.core_capture);
     insert_bool(&mut root, "damageExplosions", rules.damage_explosions);
@@ -2016,6 +2027,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             drag_multiplier: mult("dragMultiplier", 1.0),
             waves_spawn_at_cores: flag("wavesSpawnAtCores", true),
             only_deposit_core: flag("onlyDepositCore", false),
+            item_deposit_cooldown: mult("itemDepositCooldown", defaults.item_deposit_cooldown),
             core_destroy_clear: flag("coreDestroyClear", false),
             core_capture: flag("coreCapture", false),
             damage_explosions: flag("damageExplosions", true),

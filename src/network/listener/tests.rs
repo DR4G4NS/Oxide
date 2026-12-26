@@ -2096,10 +2096,13 @@ fn possessed_router_holds_items_until_the_player_aims_and_fires() {
     actor.mouse_y = 370.;
     actor.carried_item = 0;
     actor.carried_amount = 3;
-    assert!(
-        crate::network::wire::transfer::deposit_player_inventory(&mut actor, &world, position)
-            .is_none()
-    );
+    assert!(crate::network::wire::transfer::deposit_player_inventory(
+        &mut actor,
+        &world,
+        position,
+        &mut ChatRateLimiter::new()
+    )
+    .is_none());
     assert_eq!(actor.carried_amount, 3);
     actor.controlled_unit = ControlledUnit::Building(position);
     world.player_sessions.insert(actor.id, actor);
@@ -22342,7 +22345,7 @@ fn possession_keeps_stacks_on_their_owners_and_respects_each_units_capacity() {
     );
     assert_eq!(world.enemies.get(&3100002).unwrap().items, vec![(1, 60)]);
     assert_eq!(
-        deposit_player_inventory(&mut session, &world, pos),
+        deposit_player_inventory(&mut session, &world, pos, &mut ChatRateLimiter::new()),
         Some((pos, 1, 60))
     );
     assert!(world.enemies.get(&3100002).unwrap().items.is_empty());
@@ -22532,4 +22535,57 @@ fn factory_two_rallies_cross_door_cap_checkpoint_snapshot_and_full_save() {
     assert_eq!(world.enemies.len(), 2);
     assert_eq!(world.unit_orders.len(), 2);
     export("factory-cycle.bin", &trace);
+}
+
+#[test]
+fn core_only_deposits_do_not_restrict_withdrawals_or_consume_the_deposit_window() {
+    let (world, _, _, _) = legacy_weapons_test_world();
+    let mut actor = player();
+    actor.x = 320.;
+    actor.y = 320.;
+    actor.carried_item = 0;
+    actor.carried_amount = 1;
+    let pos = (40 << 16) | 40;
+    world.tiles.insert(
+        pos,
+        DynamicTile {
+            position: pos,
+            block: 345,
+            team: 1,
+            inventory: vec![(0, 3)],
+            occupied: vec![pos],
+            generation: 17,
+            ..Default::default()
+        },
+    );
+    world.wave_rules.write().only_deposit_core = true;
+    let mut limiter = ChatRateLimiter::new();
+    let deposit = |p: &mut SessionPlayer, l: &mut ChatRateLimiter| {
+        deposit_player_inventory(p, &world, pos, l)
+    };
+    for _ in 0..3 {
+        assert!(deposit(&mut actor, &mut limiter).is_none());
+    }
+    assert_eq!(
+        withdraw_items_to_player(&mut actor, &world, pos, 0, 2),
+        Some((pos, 2))
+    );
+    world.wave_rules.write().only_deposit_core = false;
+    world.wave_rules.write().item_deposit_cooldown = 60.;
+    assert_eq!(deposit(&mut actor, &mut limiter), Some((pos, 0, 3)));
+    for n in [true, false] {
+        assert_eq!(
+            withdraw_items_to_player(&mut actor, &world, pos, 0, 1),
+            Some((pos, 1))
+        );
+        assert_eq!(deposit(&mut actor, &mut limiter).is_some(), n);
+    }
+    assert_eq!(actor.carried_amount, 1);
+    world.wave_rules.write().item_deposit_cooldown = 0.;
+    assert_eq!(deposit(&mut actor, &mut limiter), Some((pos, 0, 1)));
+    let target = crate::network::wire::transfer::item_storage_target(&world, pos).unwrap();
+    world.tiles.get_mut(&pos).unwrap().generation = 18;
+    assert_eq!(target.deposit(&world, 0, 1), 0);
+    assert!(crate::network::wire::transfer::withdraw_storage_items(&world, target, 0, 1).is_none());
+    assert_eq!(world.tiles.get(&pos).unwrap().inventory, vec![(0, 4)]);
 }

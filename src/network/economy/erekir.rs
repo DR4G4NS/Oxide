@@ -683,15 +683,8 @@ pub(crate) fn heat_apply_craft(world: &DynamicWorld, key: i32, spec: &HeatBlockS
     if !heat_inputs_available(&snapshot, spec) {
         return false;
     }
-    let output_fits = spec.item_output.is_none_or(|(_, amount)| {
-        inventory_total(&snapshot.inventory)
-            - spec
-                .item_inputs
-                .iter()
-                .map(|(_, amount)| *amount)
-                .sum::<i32>()
-            + amount
-            <= spec.item_capacity
+    let output_fits = spec.item_output.is_none_or(|(item, amount)| {
+        inventory_count(&snapshot.inventory, item) <= spec.item_capacity - amount
     }) && spec.liquid_output.is_none_or(|(_, amount)| {
         snapshot.liquid_amount + amount <= liquid_capacity(snapshot.block).unwrap_or(0.0)
     });
@@ -1560,7 +1553,7 @@ pub(crate) fn simulate_erekir_crafters(
                     }
                     continue;
                 }
-                if inventory_total(&snapshot.inventory) - 5 + 4 > 30 {
+                if inventory_count(&snapshot.inventory, 9) > 26 {
                     continue;
                 }
                 if efficiency <= 0.0 {
@@ -1601,7 +1594,7 @@ pub(crate) fn simulate_erekir_crafters(
                 if inventory_count(&snapshot.inventory, 16) < 1 {
                     continue;
                 }
-                if inventory_total(&snapshot.inventory) - 1 + 1 > 10 {
+                if inventory_count(&snapshot.inventory, 18) >= 10 {
                     continue;
                 }
                 if efficiency <= 0.0 {

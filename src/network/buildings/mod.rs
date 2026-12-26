@@ -10,6 +10,7 @@
 pub(crate) mod base;
 pub mod bridge;
 pub(crate) mod buffer;
+pub(crate) mod cargo;
 pub(crate) mod construction;
 #[cfg(test)]
 mod construction_tests;

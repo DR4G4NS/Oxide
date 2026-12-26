@@ -4,7 +4,7 @@ use crate::{
     engine::save_io::{apply_msav_building_tail_revision, write_msav_building_chunk_for_version},
     network::{
         buildings::{
-            conveyor::{deposit, withdraw, Belt},
+            conveyor::{deposit_on_belt, withdraw, Belt},
             snapshot::encode_dynamic_tile_sync,
         },
         codec::{read_tcp_packet, Writes},
@@ -79,7 +79,7 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, block: i16) {
         data.write_i(taken).unwrap();
         let item = (tick / 11 % 3) as i16;
         let amount = if tick % 89 == 1 {
-            deposit(&mut world.tiles.get_mut(&a).unwrap(), item, 4)
+            deposit_on_belt(&mut world.tiles.get_mut(&a).unwrap(), item, 4)
         } else if tick % 11 == 0 {
             i32::from(accept_plain_conveyor_item(
                 &world,

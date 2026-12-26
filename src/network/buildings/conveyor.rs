@@ -148,7 +148,7 @@ impl Belt {
     }
 }
 
-pub(crate) fn deposit(t: &mut DynamicTile, item: i16, requested: i32) -> i32 {
+pub(crate) fn deposit_on_belt(t: &mut DynamicTile, item: i16, requested: i32) -> i32 {
     let mut items = normalized_conveyor_items(t);
     let mut belt = Belt::of(t, &items);
     let amount = requested

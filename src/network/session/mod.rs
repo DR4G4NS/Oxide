@@ -166,6 +166,7 @@ pub async fn handle_tcp(
     let mut last_tcp_read = std::time::Instant::now();
     let mut last_udp_comm = std::time::Instant::now();
     let mut packet_rate = crate::network::listener::ChatRateLimiter::new();
+    let mut deposit_rate = crate::network::listener::ChatRateLimiter::new();
     let connection_state = connections
         .get(&connection_id)
         .map(|connection| connection.value().clone())
@@ -1229,7 +1230,7 @@ pub async fn handle_tcp(
                     }
                 }
                 if let Some((origin, item, transferred)) =
-                    deposit_player_inventory(player, &world, position)
+                    deposit_player_inventory(player, &world, position, &mut deposit_rate)
                 {
                     world.player_sessions.insert(player.unit_id, player.clone());
                     broadcast(

@@ -107,6 +107,11 @@ fn facing(world: &DynamicWorld, t: &DynamicTile, source: i32) -> Option<u8> {
     aligned_direction(t.position, edge)
 }
 
+/// A self offer has relative direction -1 and tests occupied slot 1.
+pub(crate) fn allows_stack(world: &DynamicWorld, t: &DynamicTile) -> bool {
+    link(world, t).is_some() && Duct::current(t).is_none_or(|d| d.occupied[1].is_none())
+}
+
 pub(crate) fn accepts_liquid(world: &DynamicWorld, t: &DynamicTile, source: i32) -> bool {
     let Some(sender) = dynamic_at(world, source) else {
         return false;
@@ -406,36 +411,12 @@ pub(crate) fn available(t: &DynamicTile, item: i16) -> bool {
 }
 
 pub(crate) fn remove(world: &DynamicWorld, from: &DynamicTile, item: i16) -> bool {
-    let Some(mut live) = world
-        .tiles
-        .get_mut(&from.position)
-        .filter(|q| q.block == from.block && q.generation == from.generation)
-    else {
+    let Some(mut live) = world.tiles.get_mut(&from.position).filter(|q| {
+        q.block == from.block && q.team == from.team && q.identity() == from.identity()
+    }) else {
         return false;
     };
-    if matches!(live.block, 259 | 279) {
-        if let Some(i) = live.conveyor_items.iter().position(|e| e.0 == item) {
-            live.conveyor_items.remove(i);
-            live.stored_amount = live.conveyor_items.len() as i32;
-            live.stored_item = live.conveyor_items.first().map_or(-1, |e| e.0);
-            if live.conveyor_items.is_empty() {
-                live.stack_link = -1;
-            }
-            return true;
-        }
-        return false;
-    }
-    if inventory_remove(&mut live.inventory, item, 1) {
-        return true;
-    }
-    if live.stored_item == item && live.stored_amount > 0 {
-        live.stored_amount -= 1;
-        if live.stored_amount == 0 {
-            live.stored_item = -1;
-        }
-        return true;
-    }
-    false
+    super::cargo::withdraw(&mut live, item, 1) == 1
 }
 
 fn unload(world: &DynamicWorld, t: &DynamicTile) -> Option<i16> {

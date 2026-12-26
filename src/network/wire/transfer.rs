@@ -11,10 +11,7 @@ use crate::network::protocol::*;
 
 use crate::network::buildings::construction::{base_block, base_origin, dynamic_at};
 use crate::network::economy::inventory::items_for_team_mut;
-use crate::network::economy::spec::{
-    inventory_add, inventory_count, inventory_remove, inventory_total, storage_capacity,
-    storage_linked_to_core,
-};
+
 use crate::network::wire::auth::player_team;
 use crate::network::wire::encode::{encode_initial_entity_snapshot_in, frame_generated_packet};
 
@@ -37,49 +34,47 @@ pub(crate) fn enemy_weapon_mount_count(unit_type: i16) -> u8 {
     crate::game::unit_types::unit_stats(unit_type).map_or(1, |stats| stats.mounts)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum ItemStorageTarget {
-    Core {
-        position: i32,
-        team: u8,
-    },
-    Dynamic {
-        position: i32,
-        linked_to_core: bool,
-        capacity: i32,
-        team: u8,
-    },
-    Conveyor {
-        position: i32,
-        team: u8,
-    },
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ItemStorageTarget {
+    identity: BuildingIdentity,
+    team: u8,
+    block: i16,
+    shared: bool,
 }
 
 impl ItemStorageTarget {
     pub(crate) fn team(self) -> u8 {
-        match self {
-            Self::Core { team, .. } | Self::Dynamic { team, .. } | Self::Conveyor { team, .. } => {
-                team
-            }
-        }
+        self.team
     }
-
-    pub(crate) fn shared_inventory(self) -> bool {
-        matches!(
-            self,
-            Self::Core { .. }
-                | Self::Dynamic {
-                    linked_to_core: true,
-                    ..
-                }
-        )
-    }
-
     pub(crate) fn position(self) -> i32 {
-        match self {
-            Self::Core { position, .. }
-            | Self::Dynamic { position, .. }
-            | Self::Conveyor { position, .. } => position,
+        self.identity.position
+    }
+    pub(crate) fn shared_inventory(self) -> bool {
+        self.shared
+    }
+    pub(crate) fn allow_deposit(self, world: &DynamicWorld) -> bool {
+        self.shared
+            || crate::game::content::block_stats(self.block).always_allow_deposit
+            || !world.wave_rules.read().only_deposit_core
+    }
+    pub(crate) fn deposit(self, world: &DynamicWorld, item: i16, n: i32) -> i32 {
+        if n <= 0 || !self.allow_deposit(world) {
+            return 0;
+        }
+        if self.shared {
+            if item_storage_target(world, self.position()) != Some(self) {
+                return 0;
+            }
+            crate::network::core_inventory::deposit_core_items(world, self.team, item, n)
+        } else {
+            crate::network::buildings::cargo::deposit(
+                world,
+                self.identity,
+                self.block,
+                self.team,
+                item,
+                n,
+            )
         }
     }
 }
@@ -88,40 +83,31 @@ pub(crate) fn item_storage_target(
     world: &DynamicWorld,
     requested: i32,
 ) -> Option<ItemStorageTarget> {
-    let base_origin = base_origin(world, requested);
-    let base_block_id = base_block(world, base_origin);
-    if matches!(base_block_id, 339..=344) {
-        let team = crate::network::world::core_team_at_position(world, base_origin)
-            .or_else(|| world.base_buildings.get(&base_origin).map(|b| b.team))
+    let origin = base_origin(world, requested);
+    let block = base_block(world, origin);
+    if matches!(block, 339..=344) && !world.tiles.contains_key(&origin) {
+        let team = crate::network::world::core_team_at_position(world, origin)
+            .or_else(|| world.base_buildings.get(&origin).map(|b| b.team))
             .unwrap_or(1);
-        return Some(ItemStorageTarget::Core {
-            position: base_origin,
+        return Some(ItemStorageTarget {
+            identity: BuildingIdentity {
+                position: origin,
+                generation: 0,
+            },
             team,
+            block,
+            shared: true,
         });
     }
-    let storage = dynamic_at(world, requested)?;
-    if matches!(storage.block, 339..=344) {
-        return Some(ItemStorageTarget::Core {
-            position: storage.position,
-            team: storage.team,
-        });
+    let t = dynamic_at(world, requested)?;
+    if !crate::game::content::block_stats(t.block).has_items {
+        return None;
     }
-    if is_plain_conveyor(storage.block) || matches!(storage.block, 259 | 272 | 273 | 279) {
-        return Some(ItemStorageTarget::Conveyor {
-            position: storage.position,
-            team: storage.team,
-        });
-    }
-    let capacity = storage_capacity(storage.block).unwrap_or_else(|| match storage.block {
-        261 | 264..=270 => 0,
-        262 | 263 | 271 => crate::game::content::block_stats(storage.block).item_capacity,
-        _ => 30,
-    });
-    Some(ItemStorageTarget::Dynamic {
-        position: storage.position,
-        linked_to_core: storage_linked_to_core(world, &storage),
-        capacity,
-        team: storage.team,
+    Some(ItemStorageTarget {
+        identity: t.identity(),
+        team: t.team,
+        block: t.block,
+        shared: matches!(t.block, 339..=344) || storage_linked_to_core(world, &t),
     })
 }
 
@@ -168,9 +154,7 @@ pub(crate) fn player_can_transfer(
             }
         }
     }
-    let position = target.position();
-    let x = (position >> 16) as i16 as f32 * 8.0;
-    let y = position as i16 as f32 * 8.0;
+    let (x, y) = building_center(target.position(), target.block);
     (player.x - x).hypot(player.y - y) <= ITEM_TRANSFER_RANGE
         && world
             .players
@@ -181,99 +165,27 @@ pub(crate) fn player_can_transfer(
             let owner = target.team();
             owner == 0 || owner == player_team(world, player)
         }
-        && {
-            // BuildingComp.allowDeposit: cores always accept; otherwise
-            // `!state.rules.onlyDepositCore`.
-            if world.wave_rules.read().only_deposit_core {
-                matches!(target, ItemStorageTarget::Core { .. })
-            } else {
-                true
-            }
-        }
 }
 
 pub(crate) fn deposit_player_inventory(
     player: &mut SessionPlayer,
     world: &DynamicWorld,
     requested: i32,
+    limiter: &mut super::outbound::ChatRateLimiter,
 ) -> Option<(i32, i16, i32)> {
     let target = item_storage_target(world, requested)?;
     if !player_can_transfer(player, world, target)
         || !(0..22).contains(&player.carried_item)
         || player.carried_amount <= 0
+        || !target.allow_deposit(world)
+        // The server groups two consecutive packets to tolerate network jitter.
+        || !super::outbound::ChatRateLimiter::allow(limiter, (world.wave_rules.read().item_deposit_cooldown * 2000.) as u64, 2)
     {
         return None;
     }
     let item = player.carried_item;
     let requested_amount = player.carried_amount;
-    let accepted = match target {
-        ItemStorageTarget::Core { team, .. }
-        | ItemStorageTarget::Dynamic {
-            linked_to_core: true,
-            team,
-            ..
-        } => {
-            crate::network::core_inventory::deposit_core_items(world, team, item, requested_amount)
-        }
-        ItemStorageTarget::Conveyor { position, .. } => {
-            let mut conveyor = world.tiles.get_mut(&position)?;
-            if is_plain_conveyor(conveyor.block) {
-                crate::network::buildings::conveyor::deposit(&mut conveyor, item, requested_amount)
-            } else {
-                let max_capacity: usize = if matches!(conveyor.block, 259 | 279) {
-                    10
-                } else {
-                    4
-                };
-                let space = max_capacity.saturating_sub(conveyor.conveyor_items.len());
-                let accepted = (requested_amount as usize).min(space) as i32;
-                for _ in 0..accepted {
-                    conveyor.conveyor_items.push((item, 0.0));
-                }
-                if accepted > 0 {
-                    let front = conveyor.conveyor_items.first().copied();
-                    conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
-                    conveyor.stored_amount =
-                        i32::try_from(conveyor.conveyor_items.len()).unwrap_or(0);
-                    conveyor.transport_progress =
-                        front.map(|(_, progress)| progress).unwrap_or(0.0);
-                    if matches!(conveyor.block, 259 | 279) && conveyor.stack_link == -1 {
-                        conveyor.stack_link = position;
-                    }
-                }
-                accepted
-            }
-        }
-        ItemStorageTarget::Dynamic {
-            position, capacity, ..
-        } => {
-            if capacity <= 0 {
-                return None;
-            }
-            let snapshot = world.tiles.get(&position)?.clone();
-            let linked = match snapshot.block {
-                262 | 263 => crate::network::buildings::bridge::accepts(world, &snapshot, position),
-                271 => valid_mass_driver_link(world, &snapshot).is_some(),
-                _ => true,
-            };
-            if !linked {
-                return None;
-            }
-            let mut storage = world.tiles.get_mut(&position)?;
-            if storage.block != snapshot.block || storage.generation != snapshot.generation {
-                return None;
-            }
-            let total = inventory_total(&storage.inventory);
-            let used = if matches!(storage.block, 262 | 263 | 271) && total < capacity {
-                inventory_count(&storage.inventory, item)
-            } else {
-                total
-            };
-            let accepted = requested_amount.min(capacity.saturating_sub(used)).max(0);
-            inventory_add(&mut storage.inventory, item, accepted);
-            accepted
-        }
-    };
+    let accepted = target.deposit(world, item, requested_amount);
     if accepted <= 0 {
         return None;
     }
@@ -333,103 +245,20 @@ pub(crate) fn withdraw_storage_items(
     if !(0..crate::network::core_inventory::ITEM_COUNT as i16).contains(&item) || wanted <= 0 {
         return None;
     }
-    let taken = match target {
-        ItemStorageTarget::Core { team, .. }
-        | ItemStorageTarget::Dynamic {
-            linked_to_core: true,
-            team,
-            ..
-        } => {
-            let mut items = items_for_team_mut(world, team);
-            let stored = items.get_mut(item as usize)?;
-            let taken = wanted.min(*stored);
-            *stored -= taken;
-            taken
+    let taken = if target.shared_inventory() {
+        if item_storage_target(world, target.position()) != Some(target) {
+            return None;
         }
-        ItemStorageTarget::Conveyor { position, .. } => {
-            let mut conveyor = world.tiles.get_mut(&position)?;
-            if is_plain_conveyor(conveyor.block) {
-                crate::network::buildings::conveyor::withdraw(&mut conveyor, item, wanted)
-            } else {
-                // Materialize the legacy stack before removing items. Otherwise
-                // rebuilding the counters from an empty queue erases the remainder.
-                if conveyor.conveyor_items.is_empty() && matches!(conveyor.block, 259 | 279) {
-                    let items = if conveyor.inventory.is_empty() {
-                        vec![(conveyor.stored_item, conveyor.stored_amount)]
-                    } else {
-                        std::mem::take(&mut conveyor.inventory)
-                    };
-                    for (stored, count) in items {
-                        if stored >= 0 {
-                            let progress = conveyor.transport_progress;
-                            conveyor.conveyor_items.extend(std::iter::repeat_n(
-                                (stored, progress),
-                                count.clamp(0, 10) as usize,
-                            ));
-                        }
-                    }
-                }
-                let mut taken = 0;
-                conveyor.conveyor_items.retain(|&(conveyor_item, _)| {
-                    if conveyor_item == item && taken < wanted {
-                        taken += 1;
-                        false
-                    } else {
-                        true
-                    }
-                });
-                if taken == 0 && !conveyor.inventory.is_empty() {
-                    let available = inventory_count(&conveyor.inventory, item);
-                    let count = wanted.min(available);
-                    if count > 0 {
-                        inventory_remove(&mut conveyor.inventory, item, count);
-                        taken = count;
-                    }
-                } else if taken == 0 && conveyor.stored_item == item && conveyor.stored_amount > 0 {
-                    let count = wanted.min(conveyor.stored_amount);
-                    conveyor.stored_amount -= count;
-                    if conveyor.stored_amount == 0 {
-                        conveyor.stored_item = -1;
-                    }
-                    taken = count;
-                }
-                if taken > 0
-                    && (is_plain_conveyor(conveyor.block) || matches!(conveyor.block, 259 | 279))
-                {
-                    let front = conveyor.conveyor_items.first().copied();
-                    conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
-                    conveyor.stored_amount =
-                        i32::try_from(conveyor.conveyor_items.len()).unwrap_or(0);
-                    conveyor.transport_progress =
-                        front.map(|(_, progress)| progress).unwrap_or(0.0);
-                    if conveyor.conveyor_items.is_empty()
-                        && conveyor.inventory.is_empty()
-                        && conveyor.stored_amount <= 0
-                    {
-                        conveyor.stack_link = -1;
-                        conveyor.stack_cooldown = 0.0;
-                    }
-                }
-                taken
-            }
-        }
-        ItemStorageTarget::Dynamic { position, .. } => {
-            let mut storage = world.tiles.get_mut(&position)?;
-            let available = inventory_count(&storage.inventory, item);
-            let mut taken = wanted.min(available);
-            if taken > 0 {
-                let removed = inventory_remove(&mut storage.inventory, item, taken);
-                debug_assert!(removed);
-            } else if storage.stored_item == item && storage.stored_amount > 0 {
-                let count = wanted.min(storage.stored_amount);
-                storage.stored_amount -= count;
-                if storage.stored_amount == 0 {
-                    storage.stored_item = -1;
-                }
-                taken = count;
-            }
-            taken
-        }
+        let mut items = items_for_team_mut(world, target.team());
+        let stored = items.get_mut(item as usize)?;
+        let n = wanted.min(*stored);
+        *stored -= n;
+        n
+    } else {
+        let mut t = world.tiles.get_mut(&target.position()).filter(|t| {
+            t.identity() == target.identity && t.team == target.team && t.block == target.block
+        })?;
+        crate::network::buildings::cargo::withdraw(&mut t, item, wanted)
     };
     (taken > 0).then_some(taken)
 }

@@ -7,7 +7,7 @@ use crate::network::buildings::construction::{block_footprint, dynamic_at};
 use crate::network::buildings::snapshot::*;
 use crate::network::economy::spec::{
     accept_logistics_item_from, factory_recipe, inventory_add, inventory_count, inventory_remove,
-    inventory_total, offset_position,
+    offset_position,
 };
 use crate::network::units::*;
 use crate::network::wire::encode::{encode_unit_spawn_payload, frame_generated_packet};
@@ -391,10 +391,11 @@ pub(crate) fn simulate_factories(
             .inputs
             .iter()
             .all(|(item, amount)| inventory_count(&snapshot.inventory, *item) >= *amount);
-        let final_total = inventory_total(&snapshot.inventory)
-            - recipe.inputs.iter().map(|(_, amount)| *amount).sum::<i32>()
-            + recipe.output.1;
-        if has_inputs && final_total <= recipe.capacity {
+        // GenericCrafter checks each output independently. Inputs may
+        // occupy all slots of their own type while output is still empty.
+        let fits = inventory_count(&snapshot.inventory, recipe.output.0)
+            <= recipe.capacity - recipe.output.1;
+        if snapshot.enabled && has_inputs && fits {
             let efficiency = power.get(&key).copied().unwrap_or(1.0);
             if efficiency > 0.0 {
                 let boost = attribute_crafter_boost(world, snapshot.block, snapshot.position);
@@ -1493,19 +1494,12 @@ pub(crate) fn simulate_liquid_factories(
         let has_liquid = recipe.liquid_input.1 <= 0.0
             || (snapshot.stored_liquid == recipe.liquid_input.0
                 && snapshot.liquid_amount + 0.0001 >= recipe.liquid_input.1);
-        let output_fits = recipe.item_output.is_none_or(|(_, amount)| {
-            inventory_total(&snapshot.inventory)
-                - recipe
-                    .item_inputs
-                    .iter()
-                    .map(|(_, amount)| *amount)
-                    .sum::<i32>()
-                + amount
-                <= recipe.item_capacity
+        let output_fits = recipe.item_output.is_none_or(|(item, amount)| {
+            inventory_count(&snapshot.inventory, item) <= recipe.item_capacity - amount
         }) && recipe.liquid_output.is_none_or(|(_, amount)| {
             snapshot.output_liquid_amount + amount <= liquid_capacity(snapshot.block).unwrap_or(0.0)
         });
-        if !has_items || !has_liquid || !output_fits {
+        if !snapshot.enabled || !has_items || !has_liquid || !output_fits {
             if let Some((item, _)) = recipe.item_output {
                 changed |= dump_factory_output(world, key, item);
             }

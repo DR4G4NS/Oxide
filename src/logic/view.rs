@@ -869,13 +869,10 @@ impl<'a> WorldView<'a> {
         let pos = target.position();
         let block = crate::network::buildings::construction::effective_block(self.world, pos);
         let stats = crate::game::content::block_stats(block);
-        if block == 0 || (stats.items <= 0 && !target.shared_inventory()) {
+        if block == 0 || (!stats.has_items && !target.shared_inventory()) {
             return None;
         }
-        if depositing
-            && self.world.wave_rules.read().only_deposit_core
-            && !(stats.always_allow_deposit || target.shared_inventory())
-        {
+        if depositing && !target.allow_deposit(self.world) {
             return None;
         }
         let size = crate::game::content::block_size(block);
@@ -911,21 +908,7 @@ impl<'a> WorldView<'a> {
             return;
         }
         let pos = target.position();
-        let accepted = if target.shared_inventory() {
-            crate::network::core_inventory::deposit_core_items(
-                self.world,
-                snapshot.team,
-                item,
-                amount,
-            )
-        } else {
-            // Use each block's real item filters and its per-item capacity.
-            (0..amount)
-                .take_while(|_| {
-                    crate::network::economy::accept_logistics_item(self.world, pos, item)
-                })
-                .count() as i32
-        };
+        let accepted = target.deposit(self.world, item, amount);
         if accepted <= 0 {
             return;
         }
