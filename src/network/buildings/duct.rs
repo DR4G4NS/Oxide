@@ -401,13 +401,10 @@ fn advance_sorter(world: &DynamicWorld, t: &DynamicTile, speed: f32, power: f32)
     moved != 0 || progress != t.transport_progress
 }
 
-pub(crate) fn available(t: &DynamicTile, item: i16) -> bool {
-    if matches!(t.block, 259 | 279) {
-        return t.stack_state != super::stack::LOAD && t.conveyor_items.iter().any(|e| e.0 == item);
-    }
+fn available(world: &DynamicWorld, t: &DynamicTile, item: i16) -> bool {
     block_stats(t.block).unloadable
-        && (inventory_count(&t.inventory, item) > 0
-            || (t.stored_item == item && t.stored_amount > 0))
+        && (!super::stack::is_stack(t.block) || super::stack::state(world, t) != super::stack::LOAD)
+        && super::unloader::count(t, item) > 0
 }
 
 pub(crate) fn remove(world: &DynamicWorld, from: &DynamicTile, item: i16) -> bool {
@@ -432,7 +429,7 @@ fn unload(world: &DynamicWorld, t: &DynamicTile) -> Option<i16> {
     let start = filter.unwrap_or(t.unloader_offset).rem_euclid(22);
     for step in 0..if filter.is_some() { 1 } else { 22 } {
         let id = (start + step) % 22;
-        if available(&back, id)
+        if available(world, &back, id)
             && can_receive(world, front, id, Some(t.position), 0)
             && send(world, t, front, id)
         {

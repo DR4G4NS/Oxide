@@ -50,6 +50,7 @@ pub(crate) mod spills;
 pub(crate) mod stack;
 pub mod turret;
 pub(crate) mod unit_block;
+pub mod unloader;
 
 #[cfg(test)]
 mod body_tests;

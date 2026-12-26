@@ -395,6 +395,8 @@ pub(crate) struct WaveRules {
     pub(crate) waves_spawn_at_cores: bool,
     /// Rules.onlyDepositCore (Rules.java:131, default false).
     pub(crate) only_deposit_core: bool,
+    /// Includes storage blocks belonging to the shared team inventory.
+    pub(crate) allow_core_unloaders: bool,
     /// Per-player deposit cooldown in seconds, including live Rules updates.
     pub(crate) item_deposit_cooldown: f32,
     /// Rules.coreDestroyClear (Rules.java:137, default false).
@@ -494,6 +496,7 @@ impl Default for WaveRules {
             drag_multiplier: 1.0,
             waves_spawn_at_cores: true,
             only_deposit_core: false,
+            allow_core_unloaders: true,
             item_deposit_cooldown: 0.5,
             core_destroy_clear: false,
             core_capture: false,
@@ -952,6 +955,7 @@ impl WaveRules {
             }
             "wavesSpawnAtCores" => self.waves_spawn_at_cores = flag()?,
             "onlyDepositCore" => self.only_deposit_core = flag()?,
+            "allowCoreUnloaders" => self.allow_core_unloaders = flag()?,
             "itemDepositCooldown" => {
                 self.item_deposit_cooldown = number().ok_or("expected a finite number")?
             }
@@ -1354,6 +1358,7 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     insert_f32(&mut root, "dragMultiplier", rules.drag_multiplier);
     insert_bool(&mut root, "wavesSpawnAtCores", rules.waves_spawn_at_cores);
     insert_bool(&mut root, "onlyDepositCore", rules.only_deposit_core);
+    insert_bool(&mut root, "allowCoreUnloaders", rules.allow_core_unloaders);
     insert_f32(
         &mut root,
         "itemDepositCooldown",
@@ -2027,6 +2032,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             drag_multiplier: mult("dragMultiplier", 1.0),
             waves_spawn_at_cores: flag("wavesSpawnAtCores", true),
             only_deposit_core: flag("onlyDepositCore", false),
+            allow_core_unloaders: flag("allowCoreUnloaders", defaults.allow_core_unloaders),
             item_deposit_cooldown: mult("itemDepositCooldown", defaults.item_deposit_cooldown),
             core_destroy_clear: flag("coreDestroyClear", false),
             core_capture: flag("coreCapture", false),

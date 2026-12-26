@@ -19,6 +19,33 @@ fn scaled_cost(world: &DynamicWorld, team: u8, count: i32) -> i32 {
     (count as f32 * scale.max(0.)).round() as i32
 }
 
+/// getMaximumAccepted is also used to compare load fractions, even
+/// for materials that cannot currently enter through a belt.
+pub(crate) fn item_limit(world: &DynamicWorld, t: &DynamicTile, id: i16) -> i32 {
+    match t.block {
+        377..=379 | 386..=388 => {
+            scaled_cost(world, t.team, unit_factory_item_capacity(t.block, id))
+        }
+        380..=383 | 389..=392 => {
+            scaled_cost(world, t.team, reconstructor_item_capacity(t.block, id))
+        }
+        406 | 407 => constructor_item_capacity(t.block, &t.config, id),
+        429 => {
+            let required = block_requirements(341)
+                .iter()
+                .find(|e| e.0 == id as usize)
+                .map_or(0, |e| e.1);
+            required
+                + if t.production_progress >= 1. {
+                    block_stats(341).item_capacity
+                } else {
+                    0
+                }
+        }
+        _ => block_stats(t.block).item_capacity,
+    }
+}
+
 /// Return the per-item maximum once acceptItem would succeed. Some
 /// buildings first test the shared total, then apply a per-item stack cap.
 fn maximum(world: &DynamicWorld, t: &DynamicTile, id: i16) -> i32 {
@@ -44,24 +71,9 @@ fn maximum(world: &DynamicWorld, t: &DynamicTile, id: i16) -> i32 {
             {
                 return 0;
             }
-            scaled_cost(world, t.team, unit_factory_item_capacity(t.block, id))
+            item_limit(world, t, id)
         }
-        380..=383 | 389..=392 => {
-            scaled_cost(world, t.team, reconstructor_item_capacity(t.block, id))
-        }
-        406 | 407 => constructor_item_capacity(t.block, &t.config, id),
-        429 => {
-            let required = block_requirements(341)
-                .iter()
-                .find(|e| e.0 == id as usize)
-                .map_or(0, |e| e.1);
-            required
-                + if t.production_progress >= 1. {
-                    block_stats(341).item_capacity
-                } else {
-                    0
-                }
-        }
+        380..=383 | 389..=392 | 406 | 407 | 429 => item_limit(world, t, id),
         _ if stats.item_filter & (1 << id) != 0 => cap,
         _ => 0,
     }
