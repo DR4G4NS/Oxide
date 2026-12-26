@@ -69,8 +69,10 @@ public final class CheckMounts {
                     u.deltaX=u.vel.x;u.deltaY=u.vel.y;
                     float aimX=in.readFloat(),aimY=in.readFloat();
                     boolean shoot=in.readBoolean(),rotate=in.readBoolean();
-                    for(int j:indices){
-                        var m=u.mounts[j];
+                    // The same manual trigger also drives a controllable
+                    // repair beam. TypeIO writes all mounts in index order.
+                    for(var m:u.mounts){
+                        if(!controlled(m.weapon) && !(m.weapon.controllable && m.weapon instanceof RepairBeamWeapon))continue;
                         m.aimX=aimX;
                         m.aimY=aimY;
                         m.rotate=rotate;
