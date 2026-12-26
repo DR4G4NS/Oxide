@@ -50,6 +50,12 @@ public final class CheckPhysics {
             units[i]=u;
         }
         for(int tick=0;tick<100;tick++){
+            // 160.5 inserts newly added bodies directly into the live layer.
+            // Let its worker finish before mutating the roster, or the same
+            // input races with a previous frame. 160.9 queues adds itself.
+            if(Version.build==160 && Version.revision==5){
+                Vars.mainExecutor.submit(()->{}).get(5,TimeUnit.SECONDS);
+            }
             for(var u:units){
                 int action=in.readByte();
                 if(action==1)u.add();
