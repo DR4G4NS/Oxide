@@ -401,3 +401,109 @@ fn mech_feet_follow_commanded_walks_without_turning_on_external_displacements() 
         std::fs::write(std::path::Path::new(&dir).join("mech-feet.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn command_waypoints_preserve_inertia_brake_and_finish_in_order() {
+    let mut data = Vec::new();
+    let mut cases = 0;
+    let mut finishes = 0;
+    for kind in 0..UNIT_COUNT as i16 {
+        let Some(stats) =
+            unit_stats(kind).filter(|s| s.command_ai && s.commands & 1 != 0 && !s.internal)
+        else {
+            continue;
+        };
+        let mut world = authority_world();
+        let floor = if stats.water_move { 22 } else { 33 };
+        world.floors.fill(floor);
+        for route in 0..if stats.water_move || stats.can_boost {
+            3
+        } else {
+            2
+        } {
+            // A large ship can keep circling a point inside its turning radius.
+            // Follow the full arc and also check an unobstructed straight course.
+            let rotation = if route == 2 { 0. } else { 137. };
+            let ticks = if stats.water_move && route == 0 {
+                3840
+            } else {
+                960
+            };
+            let id = spawn_unit_world(&world, kind, 1, 160., 160., rotation).unwrap();
+            let mut order = fresh_command_order(id, 0);
+            let boost = route == 2 && stats.can_boost;
+            if boost {
+                world.enemies.get_mut(&id).unwrap().elevation = 1.;
+                order.stances = 1 << 5;
+            }
+            data.write_bool(boost).unwrap();
+            let points = if route == 0 {
+                [(204., 184.), (216., 115.), (110., 142.)]
+            } else if route == 2 {
+                [(188.5, 160.), (220.25, 160.), (274.25, 160.)]
+            } else {
+                [(105.5, 180.75), (128., 243.), (211.25, 204.75)]
+            };
+            order.target_x = Some(points[0].0);
+            order.target_y = Some(points[0].1);
+            for (x, y) in &points[1..] {
+                order.queue.push(UnitOrderTarget {
+                    kind: 0,
+                    id: -1,
+                    x: *x,
+                    y: *y,
+                });
+            }
+            world.unit_orders.insert(id, order);
+            data.write_s(kind).unwrap();
+            data.write_i(id).unwrap();
+            data.write_s(floor).unwrap();
+            data.write_f(rotation).unwrap();
+            data.write_i(ticks as i32).unwrap();
+            for (x, y) in points {
+                data.write_f(x).unwrap();
+                data.write_f(y).unwrap();
+            }
+            let mut clock = 1000.;
+            let mut remaining = 3;
+            for tick in 0..ticks {
+                let dt = if route == 0 {
+                    1.
+                } else {
+                    [0.25, 1., 1.25, 0.5, 1.75, 2.][tick % 6]
+                };
+                clock += dt;
+                *world.game_state.simulation_time.write() = clock;
+                let mut u = world.enemies.get(&id).unwrap().clone();
+                if kind == 0 && route == 0 {
+                    crate::network::simulation::simulate_allied_units(
+                        &world,
+                        &crate::network::outbound::NOOP,
+                        dt,
+                    );
+                } else if !apply_ordered_unit_movement(&world, &u, dt) {
+                    unit_orders::waypoint::idle(&world, &mut u, dt);
+                }
+                let next = world.unit_orders.get(&id).map_or(0, |o| {
+                    i32::from(unit_order_has_active_rts_target(&o)) + o.queue.len() as i32
+                });
+                assert!((remaining - 1..=remaining).contains(&next));
+                remaining = next;
+                let u = world.enemies.get(&id).unwrap();
+                for v in [dt, u.x, u.y, u.velocity_x, u.velocity_y, u.rotation] {
+                    assert!(v.is_finite());
+                    data.write_f(v).unwrap();
+                }
+                data.write_i(next).unwrap();
+            }
+            finishes += i32::from(remaining == 0);
+            cases += 1;
+            world.enemies.remove(&id);
+        }
+    }
+    eprintln!("waypoints cases={cases} finishes={finishes}");
+    assert_eq!((cases, finishes), (124, 120));
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("waypoints.bin"), data).unwrap();
+    }
+}

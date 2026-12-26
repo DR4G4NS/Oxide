@@ -25,6 +25,8 @@ use crate::network::wire::{
     broadcast_placement_power_configs, encode_block_snapshot, nearest_opposing_unit,
 };
 
+pub(crate) mod waypoint;
+
 #[derive(Debug)]
 pub(crate) struct PathfindResult {
     pub should_move: bool,
@@ -525,6 +527,10 @@ pub(crate) fn apply_ordered_unit_movement(
         (Some(x), Some(y)) => (x, y),
         _ => return false,
     };
+    if order.command == 0 && order.target_kind == 0 {
+        waypoint::follow(world, snapshot, &order, (target_x, target_y), delta_ticks);
+        return true;
+    }
     if order.target_kind == 2 {
         // Read the target's team through a short-lived guard: advancing the
         // order may reset the unit's authority, which takes an `enemies`

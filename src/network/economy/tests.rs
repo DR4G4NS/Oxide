@@ -10125,7 +10125,9 @@ fn c03_hold_fire_still_moves_and_hold_position_stops_repair() {
         },
     );
     let out = DashMap::new();
-    crate::network::simulation::simulate_allied_units(&world, &out, 8.0);
+    for _ in 0..8 {
+        crate::network::simulation::simulate_allied_units(&world, &out, 1.0);
+    }
     let moved = world.enemies.get(&7).unwrap().clone();
     assert!(moved.x > start.0 + 1.0, "holdFire is not a movement stop");
     assert!(world.projectiles.is_empty());

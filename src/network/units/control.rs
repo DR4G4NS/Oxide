@@ -63,20 +63,19 @@ pub(crate) fn logic_rotate_move(
     desired_vy: f32,
     delta_ticks: f32,
 ) {
-    let (_, _, _, _, rotate_speed) = unit_move_physics(unit.unit_type);
-    let desired_len = desired_vx.hypot(desired_vy);
-    if desired_len <= 0.0001 {
+    use crate::game::{arc_angle, arc_cos, arc_sin};
+    let desired_len = (desired_vx * desired_vx + desired_vy * desired_vy).sqrt();
+    if desired_len == 0. {
         return;
     }
     let rot_rad = unit.rotation.to_radians();
     logic_move_at(
         unit,
-        rot_rad.cos() * desired_len,
-        rot_rad.sin() * desired_len,
+        arc_cos(rot_rad) * desired_len,
+        arc_sin(rot_rad) * desired_len,
         delta_ticks,
     );
-    let target_angle = desired_vy.atan2(desired_vx).to_degrees();
-    unit.rotation = unit_move_toward_angle(unit.rotation, target_angle, rotate_speed * delta_ticks);
+    super::steering::look(unit, arc_angle(desired_vx, desired_vy), delta_ticks);
 }
 
 /// VelComp.update() (VelComp.java:21-33): integrate existing velocity,

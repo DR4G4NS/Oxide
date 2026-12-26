@@ -394,6 +394,12 @@ pub fn simulate_allied_units(
                     }
                 }
                 changed = true;
+            } else if !ordered_movement && command == 0 {
+                changed |= crate::network::units::unit_orders::waypoint::idle(
+                    world,
+                    &mut snapshot,
+                    delta_ticks,
+                );
             } else if !ordered_movement && !matches!(command, 1..=4) {
                 if let Some(mut u) = world.enemies.get_mut(&allied_id) {
                     u.velocity_x = 0.0;

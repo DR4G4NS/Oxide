@@ -5427,8 +5427,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     ));
     assert_eq!(world.unit_orders.get(&ally.id).unwrap().queue.len(), 1);
     assert!(apply_set_unit_stance(&world, &[ally.id], 3, true));
-    assert!(simulate_allied_units(&world, &DashMap::new(), 1_000.0));
-    for _ in 0..100 {
+    // Patrol turns are discrete controller decisions at each update.
+    for _ in 0..1_000 {
         assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
         if world.unit_orders.get(&ally.id).unwrap().target_x == Some(second_order_x) {
             break;
@@ -5699,6 +5699,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     nova.x = (i32::from(SPAWN_X) as f32 + 4.0) * 8.0;
     nova.y = (i32::from(SPAWN_Y) as f32 + 10.0) * 8.0;
     nova.move_speed = NOVA.speed;
+    nova.velocity_x = 0.;
+    nova.velocity_y = 0.;
     world.enemies.insert(nova.id, nova.clone());
     assert!(apply_command_units(
         &world,
@@ -5716,15 +5718,19 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(apply_set_unit_stance(&world, &[nova.id], 5, true));
     assert!(simulate_unit_elevation(&world, 20.0));
     assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 1.0);
-    let nova_x = world.enemies.get(&nova.id).unwrap().x;
-    let nova_y = world.enemies.get(&nova.id).unwrap().y;
-    assert!(simulate_allied_units(&world, &DashMap::new(), 10.0));
+    for tick in 1..=10 {
+        *world.game_state.simulation_time.write() = tick as f32;
+        assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
+    }
     let routed_nova = world.enemies.get(&nova.id).unwrap();
-    let nova_distance = (routed_nova.x - nova_x).hypot(routed_nova.y - nova_y);
-    // Unit.speed(): Nova at full elevation travels 0.55 * 2.0 per tick.
+    // Boost multiplies the speed limit. Acceleration precedes the
+    // first full-speed displacement, and flight also adds a wobble.
+    let speed = routed_nova.velocity_x.hypot(routed_nova.velocity_y);
+    assert!((speed - 1.1).abs() < 1e-5, "boosted speed {speed}");
+    let distance = (routed_nova.x - nova.x).hypot(routed_nova.y - nova.y);
     assert!(
-        (nova_distance - 11.0).abs() < 0.001,
-        "boosted distance {nova_distance}"
+        (8.0..10.5).contains(&distance),
+        "boosted distance {distance}"
     );
     drop(routed_nova);
     let nova_snapshot = world.enemies.get(&nova.id).unwrap().clone();
@@ -22062,17 +22068,38 @@ fn astra_review_ordered_unit_keeps_course_while_firing() {
             3_900_011,
             legacy_weapons_make_enemy(3_900_011, DAGGER, x + 60.0, y + offset, DAGGER.health),
         );
-        for _ in 0..10 {
+        // Compare against the same moving aircraft with no target.
+        // Its idle wobble depends on both the entity ID and clock.
+        let (route, _, _, _) = legacy_weapons_test_world();
+        route.enemies.insert(ally.id, ally.clone());
+        route
+            .unit_orders
+            .insert(ally.id, world.unit_orders.get(&ally.id).unwrap().clone());
+        for tick in 1..=10 {
+            *world.game_state.simulation_time.write() = tick as f32;
+            *route.game_state.simulation_time.write() = tick as f32;
+            let before = route.enemies.get(&ally.id).unwrap().clone();
+            assert!(crate::network::units::apply_ordered_unit_movement(
+                &route, &before, 1.
+            ));
             simulate_allied_units(&world, &out, 1.0);
+            let expected = route.enemies.get(&ally.id).unwrap();
+            let live = world.enemies.get(&ally.id).unwrap();
+            assert_eq!(
+                (live.x, live.y, live.velocity_x, live.velocity_y),
+                (
+                    expected.x,
+                    expected.y,
+                    expected.velocity_x,
+                    expected.velocity_y
+                ),
+                "combat must not integrate a second movement"
+            );
         }
         let current = world.enemies.get(&ally.id).unwrap();
         assert!(
             current.x > x && current.velocity_x > 0.0,
             "combat must not stop a move order"
-        );
-        assert!(
-            (current.y - y).abs() < 0.1,
-            "combat must not integrate a second movement"
         );
         assert_eq!(world.projectiles.is_empty(), hold_fire || offset != 0.0);
     }

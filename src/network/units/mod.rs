@@ -966,7 +966,7 @@ mod command_queue_tests {
             .enemies
             .insert(id, unit(id, ACTOR, UnitAuthority::Command));
         let mut order = default_order(id);
-        set_order_active_target(&mut order, position(8.0, 0.0)); // within stop distance
+        set_order_active_target(&mut order, position(4.0, 0.0)); // inside the five-unit arrival radius
         order.queue = vec![position(64.0, 0.0), position(128.0, 0.0)];
         world.unit_orders.insert(id, order);
         let snapshot = world.enemies.get(&id).unwrap().clone();
@@ -1003,9 +1003,14 @@ mod command_queue_tests {
             .enemies
             .insert(id, unit(id, ACTOR, UnitAuthority::Command));
         let mut order = default_order(id);
-        set_order_active_target(&mut order, position(8.0, 0.0));
+        set_order_active_target(&mut order, position(5.0, 0.0));
         world.unit_orders.insert(id, order);
         assert!(!unit_is_logic_controllable(&world, id));
+        let at_boundary = world.enemies.get(&id).unwrap().clone();
+        assert!(apply_ordered_unit_movement(&world, &at_boundary, 1.));
+        assert!(!unit_is_logic_controllable(&world, id));
+        assert_eq!(order_of(&world, id).target_x, Some(5.));
+        assert!(world.enemies.get(&id).unwrap().velocity_x > 0.);
         let snapshot = world.enemies.get(&id).unwrap().clone();
         assert!(apply_ordered_unit_movement(&world, &snapshot, 1.0));
         let order = order_of(&world, id);
@@ -2705,6 +2710,10 @@ mod p2b1_unit_ai_breadth_tests {
         );
         let snapshot = world.enemies.get(&2).unwrap().clone();
         assert!(apply_ordered_unit_movement(&world, &snapshot, 1.0));
+        let accelerated = world.enemies.get(&2).unwrap().clone();
+        assert_eq!(accelerated.x, cmd_unit.x);
+        assert_eq!(accelerated.velocity_x, 0.5);
+        assert!(apply_ordered_unit_movement(&world, &accelerated, 1.));
         assert!(
             world.enemies.get(&2).unwrap().x > cmd_unit.x,
             "CommandAI unit must move toward its order target"

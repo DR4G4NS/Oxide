@@ -77,6 +77,52 @@ pub(crate) fn approach(
     keep: bool,
     dt: f32,
 ) {
+    toward(
+        world,
+        u,
+        target,
+        Approach {
+            radius,
+            smooth,
+            keep,
+            arrive: false,
+        },
+        dt,
+    )
+}
+
+#[derive(Default)]
+pub(crate) struct Approach {
+    pub radius: f32,
+    pub smooth: f32,
+    pub keep: bool,
+    pub arrive: bool,
+}
+
+fn limit(v: Point, magnitude: f32) -> Point {
+    if v.0 * v.0 + v.1 * v.1 > magnitude * magnitude {
+        scale(v, magnitude)
+    } else {
+        v
+    }
+}
+
+/// Brake against the velocity that survived drag. A unit that cannot
+/// strafe or turn in place needs a separate impulse along the braking
+/// vector so the course adjustment doesn't make it face backwards.
+pub(crate) fn toward(
+    world: &DynamicWorld,
+    u: &mut EnemyUnit,
+    target: Point,
+    options: Approach,
+    dt: f32,
+) {
+    let Approach {
+        radius,
+        smooth,
+        keep,
+        arrive,
+    } = options;
     let dx = target.0 - u.x;
     let dy = target.1 - u.y;
     let distance = (dx * dx + dy * dy).sqrt();
@@ -88,7 +134,22 @@ pub(crate) fn approach(
     if stretch < 0. && (!keep || stretch >= -0.5) {
         return;
     }
-    let mut vec = scale((dx, dy), terrain_speed(world, u) * stretch);
+    let speed = terrain_speed(world, u) * stretch;
+    let mut vec = scale((dx, dy), speed);
+    if arrive && stretch > 0. {
+        if let Some(stats) = unit_stats(u.unit_type).filter(|s| s.accel > 0.) {
+            let coast = (
+                -u.velocity_x / stats.accel * 2. + dx,
+                -u.velocity_y / stats.accel * 2. + dy,
+            );
+            if stats.omni_movement || stats.rotate_move_first {
+                vec = limit((vec.0 + coast.0, vec.1 + coast.1), speed);
+            } else {
+                let brake = limit(coast, speed);
+                logic_move_at(u, brake.0, brake.1, dt);
+            }
+        }
+    }
     if stretch < 0. {
         vec = rotate(vec, 180.);
     }
