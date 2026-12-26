@@ -284,9 +284,9 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             accepted && sanitize_standalone_payload(payload, tile.team)
         });
         let payload_accum_valid = if matches!(tile.block, 404 | 405) {
-            tile.payload.as_deref().map_or_else(
-                || tile.payload_accum.is_empty(),
-                |payload| {
+            tile.payload
+                .as_deref()
+                .map_or(tile.payload_accum.is_empty(), |payload| {
                     carried_payload_requirements(payload).is_some_and(|(_, requirements)| {
                         (tile.payload_accum.is_empty()
                             || tile.payload_accum.len() == requirements.len())
@@ -295,8 +295,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                                 .iter()
                                 .all(|value| value.is_finite() && (0.0..1.0002).contains(value))
                     })
-                },
-            )
+                })
         } else if is_unit_payload_block(tile.block) || matches!(tile.block, 393..=396) {
             tile.payload_accum.is_empty()
                 || (tile.payload_accum.len() == 2

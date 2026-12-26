@@ -222,23 +222,6 @@ fn simplex_fastfloor(x: f64) -> i32 {
     }
 }
 
-#[cfg(test)]
-mod simplex_tests {
-    use super::simplex_raw2d_seeded;
-
-    #[test]
-    fn raw2d_is_deterministic_and_bounded() {
-        let a = simplex_raw2d_seeded(0, 12.0, 34.0);
-        let b = simplex_raw2d_seeded(0, 12.0, 34.0);
-        assert_eq!(a, b);
-        assert!(a.abs() <= 1.0001);
-        assert_ne!(
-            simplex_raw2d_seeded(0, 0.5, 0.25),
-            simplex_raw2d_seeded(0, 1.5, 0.25)
-        );
-    }
-}
-
 /// Jump conditions (ConditionOp.java).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cond {
@@ -679,4 +662,21 @@ pub fn ore_item_id(overlay: i16) -> Option<i16> {
         80 => 17, // oreTungsten
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod simplex_tests {
+    use super::simplex_raw2d_seeded;
+
+    #[test]
+    fn raw2d_is_deterministic_and_bounded() {
+        let a = simplex_raw2d_seeded(0, 12.0, 34.0);
+        let b = simplex_raw2d_seeded(0, 12.0, 34.0);
+        assert_eq!(a, b);
+        assert!(a.abs() <= 1.0001);
+        assert_ne!(
+            simplex_raw2d_seeded(0, 0.5, 0.25),
+            simplex_raw2d_seeded(0, 1.5, 0.25)
+        );
+    }
 }

@@ -2814,8 +2814,8 @@ pub fn encode_mass_driver_sync(
             configured_link(tile, width, height)
         })
         .unwrap_or(-1);
-    let state = world.map_or_else(
-        || {
+    let state = world.map_or(
+        {
             if !tile.mass_driver_waiting.is_empty() {
                 1
             } else if link >= 0 {
