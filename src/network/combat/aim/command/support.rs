@@ -224,8 +224,18 @@ pub(crate) struct Defense {
 }
 
 impl Defense {
-    pub(crate) fn prepare(world: &DynamicWorld, u: &EnemyUnit, now: f32, dt: f32) -> Self {
+    pub(crate) fn prepare(
+        world: &DynamicWorld,
+        u: &EnemyUnit,
+        now: f32,
+        dt: f32,
+        prebuild: bool,
+    ) -> Self {
         let mut view = u.clone();
+        // PrebuildAI uses the default shooting predicate, even on a queued plan.
+        if prebuild {
+            view.build_plans.clear();
+        }
         (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
         let search = Search {
             world,
@@ -271,7 +281,7 @@ impl Defense {
     }
 
     pub(crate) fn face(&self, u: &mut EnemyUnit) -> bool {
-        if let Some(t) = self.main.filter(|_| u.build_plans.is_empty()) {
+        if let Some(t) = self.main.filter(|_| self.view.build_plans.is_empty()) {
             let (x, y) = t.target.point;
             let heading = arc_angle(x - u.x, y - u.y);
             steering::look(u, heading, self.dt);

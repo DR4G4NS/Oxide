@@ -32,9 +32,17 @@ pub(crate) fn active_mine_tile(
         logic_mine_tile(world, enemy.id)
     } else {
         world
-            .mono_mining_targets
+            .game_state
+            .extras
+            .builders
             .get(&enemy.id)
-            .and_then(|target| target.mine_tile)
+            .and_then(|builder| builder.prebuild.beam)
+            .or_else(|| {
+                world
+                    .mono_mining_targets
+                    .get(&enemy.id)
+                    .and_then(|target| target.mine_tile)
+            })
     }
     .filter(|&position| {
         let Some(stats) = crate::game::unit_types::unit_stats(enemy.unit_type) else {
@@ -234,6 +242,12 @@ impl OreIndex {
                 ore.insert(Self::cell(pos), pos, hardness);
             }
         }
+    }
+
+    pub(crate) fn has_floor_ore(&self, item: usize) -> bool {
+        self.floor
+            .get(item)
+            .is_some_and(|layer| !layer.quadrants.is_empty())
     }
 
     pub(crate) fn can_mine(&self, stats: &UnitStats, item: i16) -> bool {

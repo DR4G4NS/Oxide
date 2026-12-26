@@ -348,11 +348,17 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
             .builders
             .get(&id)
             .filter(|s| {
-                world
+                use crate::state::game_state::BuilderMode;
+                let command = world
                     .unit_orders
                     .get(&id)
-                    .map_or_else(|| default_unit_command(snapshot.unit_type), |o| o.command)
-                    == s.command
+                    .map_or_else(|| default_unit_command(snapshot.unit_type), |o| o.command);
+                matches!(
+                    (command, s.mode),
+                    (2, BuilderMode::Rebuild)
+                        | (3, BuilderMode::Assist)
+                        | (2 | 3, BuilderMode::Prebuild)
+                )
             })
             .map(|s| s.boosting);
         if builder_boost == Some(None) && controlled_boosting.is_none() {

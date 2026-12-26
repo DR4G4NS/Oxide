@@ -546,6 +546,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
         crate::network::buildings::unit_block::restore_links(&world, position, links);
     }
     crate::network::core_inventory::initialize_loadout(&world);
+    crate::network::simulation::units::builder::prebuild::sort_plans(&world);
     Ok(world)
 }
 

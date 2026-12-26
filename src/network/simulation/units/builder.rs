@@ -1,5 +1,6 @@
 //! Builders perform work on their previous plan before looking
 //! for a leader, returning to safety or choosing the next team blueprint.
+pub(crate) mod prebuild;
 use super::*;
 use crate::{
     engine::typeio::TeamBlockPlan,
@@ -11,7 +12,7 @@ use crate::{
         units::{steering, unit_orders::waypoint},
         world::UnitBuildPlan,
     },
-    state::game_state::{BuilderLead, BuilderState},
+    state::game_state::{BuilderLead, BuilderMode, BuilderState},
 };
 
 fn at_goal(u: &EnemyUnit, p: &UnitBuildPlan, range: f32) -> bool {
@@ -26,7 +27,7 @@ fn live_center(world: &DynamicWorld, pos: i32) -> (f32, f32) {
 }
 
 /// Visual rotation and the hold-position check follow the planned block.
-fn preferred(u: &mut EnemyUnit, unlimited: bool, dt: f32) {
+fn preferred(u: &mut EnemyUnit, unlimited: bool, beam: Option<i32>, dt: f32) {
     let Some(s) = unit_stats(u.unit_type) else {
         return;
     };
@@ -35,6 +36,9 @@ fn preferred(u: &mut EnemyUnit, unlimited: bool, dt: f32) {
     });
     let angle = if let Some(plan) = active {
         let (x, y) = building_world_center(plan.position, plan.block);
+        arc_angle(x - u.x, y - u.y)
+    } else if let Some(p) = beam {
+        let (x, y) = unit_plan_world(p);
         arc_angle(x - u.x, y - u.y)
     } else if s.omni_movement && u.velocity_x * u.velocity_x + u.velocity_y * u.velocity_y >= 0.01 {
         arc_angle(u.velocity_x, u.velocity_y)
@@ -68,6 +72,9 @@ fn contribute(
             block != p.block
         }
     });
+    if !u.update_building {
+        return false;
+    }
     state.credit = (state.credit + dt).clamp(0., 10.);
     let mut changed = false;
     while state.credit >= 1. && !u.build_plans.is_empty() {
@@ -176,7 +183,7 @@ fn acquire(
             return;
         }
         if work::valid(world, u.team, &p)
-            && (state.command != CORE
+            && (state.mode != BuilderMode::Core
                 || hold
                 || !threatened_site(world, u, unit_plan_world(p.position)))
         {
@@ -286,7 +293,11 @@ fn follow_player(world: &DynamicWorld, u: &mut EnemyUnit, id: i32, dt: f32) {
     steering::approach(world, u, (x, y), d, 100., u.elevation >= 0.09, dt);
 }
 
-const CORE: u8 = 255;
+fn prebuilding(world: &DynamicWorld, u: &EnemyUnit) -> bool {
+    let mode = *world.game_state.mode.read();
+    let rules = world.wave_rules.read();
+    rules.team_rule(u.team).prebuild_ai && rules.team_is_ai(u.team, mode, rules.pvp)
+}
 
 /// Core ships without an explicit controller can build for their own team.
 /// Wave teams without an RTS commander use the normal flight controller.
@@ -301,13 +312,17 @@ pub(crate) fn autonomous(
     {
         return false;
     }
+    if prebuilding(world, u) {
+        drive(world, out, u, BuilderMode::Prebuild, dt);
+        return true;
+    }
     let rules = world.wave_rules.read();
     let team = rules.team_rule(u.team);
     if rules.waves_enabled && rules.wave_team == u.team && !team.rts_ai {
         return false;
     }
     drop(rules);
-    update(world, out, u, CORE, dt);
+    drive(world, out, u, BuilderMode::Core, dt);
     true
 }
 
@@ -318,82 +333,71 @@ pub(crate) fn update(
     command: u8,
     dt: f32,
 ) -> bool {
-    let core = command == CORE;
-    if !snapshot.update_building && !core {
+    let mode = if prebuilding(world, snapshot) {
+        BuilderMode::Prebuild
+    } else if command == 3 {
+        BuilderMode::Assist
+    } else {
+        BuilderMode::Rebuild
+    };
+    drive(world, out, snapshot, mode, dt)
+}
+
+fn drive(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    snapshot: &EnemyUnit,
+    mode: BuilderMode,
+    dt: f32,
+) -> bool {
+    let core = mode == BuilderMode::Core;
+    let prebuild = mode == BuilderMode::Prebuild;
+    if !snapshot.update_building && !core && !prebuild {
         return false;
     }
     let Some(stats) = unit_stats(snapshot.unit_type) else {
         return false;
     };
     let controls = &world.game_state.extras.builders;
-    let mut state = controls
+    let state = controls
         .get(&snapshot.id)
-        .filter(|s| s.command == command)
-        .map(|s| *s)
-        .unwrap_or(BuilderState {
-            command,
-            ..Default::default()
-        });
+        .filter(|s| s.mode == mode)
+        .map(|s| *s);
     let now = *world.game_state.simulation_time.read();
+    if prebuild && state.is_none() {
+        prebuild::initialize(world, snapshot, now);
+    }
+    let mut state = state.unwrap_or(BuilderState {
+        mode,
+        ..Default::default()
+    });
     let hold = !core && unit_has_stance(world, snapshot.id, 6);
     let unlimited = work::unrestricted(world);
     let mut u = snapshot.clone();
     let drag = terrain_drag(world, &u);
     integrate_world_velocity(world, out, &mut u, dt, drag);
-    let built = u.update_building && contribute(world, out, &mut u, &mut state, dt, unlimited);
-    u.update_building = true;
+    let built = contribute(world, out, &mut u, &mut state, dt, unlimited);
+    if prebuild {
+        prebuild::advance(world, &u, &mut state.prebuild, dt);
+    }
     if u.elevation >= 0.09 {
         update_flight_wobble(&mut u, now, dt);
-        preferred(&mut u, unlimited, dt);
+        preferred(&mut u, unlimited, state.prebuild.beam, dt);
     }
-    let aim = Defense::prepare(world, &u, now, dt);
+    let aim = Defense::prepare(world, &u, now, dt, prebuild);
     let ground = !unit_movement(u.unit_type).flying;
     if !aim.face(&mut u) && ground {
-        preferred(&mut u, unlimited, dt);
+        preferred(&mut u, unlimited, state.prebuild.beam, dt);
     }
-    let mut moving = false;
-    let mut lost = false;
-    if let Some(leader) = state.primary {
-        state.retreat.retreat = 0.;
-        u.build_plans.clear();
-        if let Some((_, plan)) = helper_target(world, &u, Some(leader)) {
-            u.build_plans.push(plan);
-        } else {
-            state.primary = None;
-            lost = true;
-        }
-    } else if (core || u.build_plans.is_empty()) && !hold {
-        moving = retreat(world, &mut u, &mut state.retreat, now, dt, true);
-    }
-    if let Some(p) = u.build_plans.first() {
-        if !core {
-            state.retreat.retreat = 0.;
-        }
-        if !work::valid(world, u.team, p)
-            || hold && !unlimited && !at_goal(&u, p, stats.build_range - 8.)
-        {
-            u.build_plans.remove(0);
-        } else if !hold {
-            let target = live_center(world, p.position);
-            let range = (stats.build_range - 2. * unit_hit_size(u.unit_type)).min(1500.);
-            let flying = u.elevation >= 0.09;
-            steering::approach(world, &mut u, target, range, 20., flying, dt);
-            moving = !within(u.x, u.y, target.0, target.1, range);
-        }
-    } else if !lost {
-        if let Some(player) = state.player.filter(|_| !hold) {
-            follow_player(world, &mut u, player, dt);
-        }
-        if due(&mut state.assist_scan, now, 20.) {
-            state.primary = helper_target(world, &u, None).map(|(leader, _)| leader);
-            if command == 3 {
-                state.player = nearest_player(world, &u);
-            }
-        }
-        if (core || command == 2) && state.primary.is_none() {
-            acquire(world, &mut u, &mut state, hold, unlimited, now);
-        }
-    }
+    let (moving, lost) = if prebuild {
+        (
+            prebuild::act(world, out, &mut u, &mut state, now, dt),
+            false,
+        )
+    } else {
+        u.update_building = true;
+        work_order(world, &mut u, &mut state, hold, unlimited, now, dt)
+    };
     // Losing the builder we were assisting ends movement for this frame.
     state.boosting = (!lost).then_some(ground && (stats.boost_when_building || moving));
     waypoint::commit(world, &u);
@@ -409,4 +413,63 @@ pub(crate) fn update(
         || !u.build_plans.is_empty()
         || u.build_plans != snapshot.build_plans
         || (u.x, u.y, u.rotation) != (snapshot.x, snapshot.y, snapshot.rotation)
+}
+
+fn work_order(
+    world: &DynamicWorld,
+    u: &mut EnemyUnit,
+    state: &mut BuilderState,
+    hold: bool,
+    unlimited: bool,
+    now: f32,
+    dt: f32,
+) -> (bool, bool) {
+    let core = state.mode == BuilderMode::Core;
+    let Some(stats) = unit_stats(u.unit_type) else {
+        return (false, false);
+    };
+    let mut moving = false;
+    let mut lost = false;
+    if let Some(leader) = state.primary {
+        state.retreat.retreat = 0.;
+        u.build_plans.clear();
+        if let Some((_, plan)) = helper_target(world, u, Some(leader)) {
+            u.build_plans.push(plan);
+        } else {
+            state.primary = None;
+            lost = true;
+        }
+    } else if (core || u.build_plans.is_empty()) && !hold {
+        moving = retreat(world, u, &mut state.retreat, now, dt, true);
+    }
+    if let Some(p) = u.build_plans.first() {
+        if !core {
+            state.retreat.retreat = 0.;
+        }
+        if !work::valid(world, u.team, p)
+            || hold && !unlimited && !at_goal(u, p, stats.build_range - 8.)
+        {
+            u.build_plans.remove(0);
+        } else if !hold {
+            let target = live_center(world, p.position);
+            let range = (stats.build_range - 2. * unit_hit_size(u.unit_type)).min(1500.);
+            let flying = u.elevation >= 0.09;
+            steering::approach(world, u, target, range, 20., flying, dt);
+            moving = !within(u.x, u.y, target.0, target.1, range);
+        }
+    } else if !lost {
+        if let Some(player) = state.player.filter(|_| !hold) {
+            follow_player(world, u, player, dt);
+        }
+        if due(&mut state.assist_scan, now, 20.) {
+            state.primary = helper_target(world, u, None).map(|(leader, _)| leader);
+            if state.mode == BuilderMode::Assist {
+                state.player = nearest_player(world, u);
+            }
+        }
+        if (core || state.mode == BuilderMode::Rebuild) && state.primary.is_none() {
+            acquire(world, u, state, hold, unlimited, now);
+        }
+    }
+    (moving, lost)
 }

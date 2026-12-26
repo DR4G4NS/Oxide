@@ -139,31 +139,9 @@ fn dark(world: &DynamicWorld, x: i32, y: i32) -> bool {
         || y >= oy.saturating_add(h).saturating_sub(1)
 }
 
-fn terrain_allows(
-    world: &DynamicWorld,
-    team: u8,
-    block: i16,
-    cells: &[i32],
-    ore: Option<i16>,
-) -> bool {
+fn terrain_allows(world: &DynamicWorld, block: i16, cells: &[i32], ore: Option<i16>) -> bool {
     let b = block_stats(block);
     let spec = environment(block);
-    let rules = world.wave_rules.read();
-    let env = rules.env;
-    if matches!(rules.planet.as_str(), "serpulo") && !spec.serpulo
-        || matches!(rules.planet.as_str(), "erekir") && !spec.erekir
-    {
-        return false;
-    }
-    let wave = rules.waves_enabled && rules.wave_team == team;
-    drop(rules);
-    if !wave
-        && (b.env_enabled & env == 0
-            || b.env_disabled & env != 0
-            || b.env_required & env != b.env_required)
-    {
-        return false;
-    }
     let mut supported = 0.;
     let mut attributes = 0.;
     let mut liquid = None;
@@ -265,7 +243,7 @@ fn fit(
         let key = pack(x, y);
         let cells = block_footprint(world, key, block)?;
         if (block_navigation(block).solid && cells.iter().any(|pos| path.contains(pos)))
-            || !terrain_allows(world, team, block, &cells, item)
+            || !terrain_allows(world, block, &cells, item)
         {
             return None;
         }

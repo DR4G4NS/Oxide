@@ -6,7 +6,7 @@ use super::{
 };
 use crate::network::{outbound::NOOP, simulation::simulate_waves_and_enemies};
 
-fn scenario(fast: bool) -> DynamicWorld {
+pub(super) fn scenario(fast: bool) -> DynamicWorld {
     let world = builder_world();
     {
         let mut rules = world.wave_rules.write();

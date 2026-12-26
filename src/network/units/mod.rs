@@ -40,6 +40,8 @@ pub(crate) mod physics;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
+mod prebuild_tests;
+#[cfg(test)]
 mod repair_tests;
 pub(crate) mod steering;
 #[cfg(test)]

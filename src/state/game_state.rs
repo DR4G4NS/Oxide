@@ -12,10 +12,29 @@ pub(crate) enum BuilderLead {
     Unit(i32),
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Prebuild {
+    pub collecting: Option<i16>,
+    pub mining: bool,
+    pub last_item: Option<i16>,
+    pub ore: Option<i32>,
+    pub beam: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum BuilderMode {
+    #[default]
+    Rebuild,
+    Assist,
+    Core,
+    Prebuild,
+}
+
 /// Per-unit timers and leader locks for assist and rebuild orders.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct BuilderState {
-    pub command: u8,
+    pub mode: BuilderMode,
+    pub prebuild: Prebuild,
     pub credit: f32,
     pub build_scan: f32,
     pub assist_scan: f32,
