@@ -52,6 +52,7 @@ fn initialized_fragments_periodic_shots_and_arcs_match_real_child_bodies() {
                     initial_angle: angle,
                     launched: 240.0,
                     last_interval: 0.0,
+                    beam_length: 0.0,
                     detonate: None,
                     just_spawned: true,
                     helix: None,

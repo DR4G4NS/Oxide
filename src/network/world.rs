@@ -1475,8 +1475,7 @@ pub(crate) struct PendingProjectile {
     pub(crate) pattern: [f32; 3],
 }
 
-/// Integrator state for a live moving bullet. Continuous effects and
-/// zero-speed hits do not have a velocity or a first movement frame.
+/// Position, velocity and timers for a live bullet, including beam emitters.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BulletMotion {
     pub x: f32,
@@ -1488,6 +1487,8 @@ pub(crate) struct BulletMotion {
     pub initial_angle: f32,
     pub launched: f32,
     pub last_interval: f32,
+    /// Distance actually traversed by a ray after piercing and absorption.
+    pub beam_length: f32,
     pub detonate: Option<f32>,
     pub just_spawned: bool,
     /// ShootHelix scale, signed magnitude and phase offset.

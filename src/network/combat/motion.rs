@@ -218,6 +218,7 @@ impl Projectile {
             initial_angle: angle,
             launched: *world.game_state.simulation_time.read(),
             last_interval: 0.0,
+            beam_length: 0.0,
             detonate: None,
             just_spawned: true,
             helix: None,

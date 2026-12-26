@@ -66,6 +66,7 @@ pub(crate) use turrets::{
     ManualAim,
 };
 pub(crate) mod avatar;
+mod beams;
 mod contact;
 mod homing;
 mod motion;
@@ -2173,5 +2174,7 @@ mod wall_tests;
 #[cfg(test)]
 mod secondary_tests;
 
+#[cfg(test)]
+mod beam_tests;
 #[cfg(test)]
 mod mount_tests;

@@ -2147,11 +2147,17 @@ fn simulate_ballistic_projectile(
     collision.ground &= projectile.collides_ground;
     let units = matches!(step, Step::Units(_));
     let physical = projectile.motion.is_some();
+    let mut changed = false;
     let (from, to) = match step {
         Step::Units(from) => (from, projectile.segment(0.0).0),
         Step::Update(delta, aim) => {
             let (from, to) = projectile.segment(delta);
             if physical {
+                if let Some(beam) = crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
+                    .filter(|b| b.continuous_length > 0.0)
+                {
+                    changed |= super::beams::pulse(world, out, &mut projectile, beam);
+                }
                 if projectile.advance_motion(world, delta.max(0.0), aim) {
                     super::secondary::interval(world, out, &projectile, to);
                 }
@@ -2201,7 +2207,7 @@ fn simulate_ballistic_projectile(
         projectile.damage,
         projectile.splash_damage,
     );
-    let mut changed = false;
+
     let mut removed = false;
     for (fraction, target) in hits {
         if projectile.collided.contains(&target) {
@@ -2245,6 +2251,11 @@ fn simulate_ballistic_projectile(
             }
         }
         if !units {
+            if let Some(c) =
+                contact.filter(|c| c.team != projectile.team && stats.is_some_and(|b| b.make_fire))
+            {
+                changed |= crate::network::buildings::puddles::ignite(world, c.pos);
+            }
             changed |= projectile_impact_effects(world, out, &projectile, x, y, true);
         }
         projectile.collided.push(target);
@@ -2273,7 +2284,7 @@ fn simulate_ballistic_projectile(
     changed
 }
 
-fn projectile_impact_effects(
+pub(super) fn projectile_impact_effects(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     p: &Projectile,
@@ -2294,6 +2305,24 @@ fn projectile_impact_effects(
     }) {
         changed |=
             super::secondary::fragments(world, out, super::secondary::Owner::of(p), b, at, angle);
+    }
+    if let Some(b) = stats.filter(|b| b.incend_amount > 0 && b.incend_chance > 0.0) {
+        if b.incend_chance >= 1.0
+            || world.game_state.extras.destruction.lock().rand.next_float() < b.incend_chance
+        {
+            for _ in 0..b.incend_amount {
+                let (tx, ty) = {
+                    let mut state = world.game_state.extras.destruction.lock();
+                    (
+                        world_to_tile(x + state.rand.range(b.incend_spread)),
+                        world_to_tile(y + state.rand.range(b.incend_spread)),
+                    )
+                };
+                if navigation_index(world, tx, ty).is_some() {
+                    changed |= crate::network::buildings::puddles::ignite(world, (tx << 16) | ty);
+                }
+            }
+        }
     }
     if p.splash_damage > 0.0 && p.splash_radius > 0.0 {
         let collision = crate::game::bullet_catalog::bullet_collision(p.bullet_id);

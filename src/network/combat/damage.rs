@@ -204,6 +204,59 @@ fn building_line_entry(from: (f32, f32), to: (f32, f32), position: i32, block: i
     )
 }
 
+fn apply_bullet_impulse(world: &DynamicWorld, target: ProjectileHit, p: &Projectile) {
+    let Some(m) = p.motion else {
+        return;
+    };
+    let Some(b) =
+        crate::game::bullet_catalog::bullet_stats(p.bullet_id).filter(|s| s.knockback != 0.0)
+    else {
+        return;
+    };
+    let impulse = |kind, x: f32, y: f32| {
+        let k = crate::game::unit_types::unit_stats(kind)?.knockback_multiplier;
+        let weight = unit_hit_size(kind).powi(2) * std::f32::consts::PI;
+        let force = b.knockback * 80.0 * k;
+        let (dx, dy) = (x - m.x, y - m.y);
+        let length = (dx * dx + dy * dy).sqrt();
+        if length == 0.0 || k <= 0.0 {
+            return None;
+        }
+        let (fx, fy) = if b.impact {
+            let a = (m.heading().0 + if force < 0.0 { 180.0 } else { 0.0 }).to_radians();
+            (
+                crate::game::arc_cos(a) * force.abs(),
+                crate::game::arc_sin(a) * force.abs(),
+            )
+        } else {
+            (dx / length * force, dy / length * force)
+        };
+        Some((fx / weight, fy / weight))
+    };
+    match target {
+        ProjectileHit::Unit(id) => {
+            if let Some(mut u) = world.enemies.get_mut(&id) {
+                if let Some((x, y)) = impulse(u.unit_type, u.x, u.y) {
+                    u.velocity_x += x;
+                    u.velocity_y += y;
+                }
+            }
+        }
+        ProjectileHit::Player(id) => {
+            let Some(u) = super::avatar::body(world, id) else {
+                return;
+            };
+            if let Some((x, y)) = impulse(u.unit_type, u.x, u.y) {
+                if let Some(mut session) = world.player_sessions.get_mut(&id) {
+                    session.velocity_x += x;
+                    session.velocity_y += y;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn damage_projectile_target(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -211,6 +264,7 @@ pub(crate) fn damage_projectile_target(
     projectile: &Projectile,
 ) -> bool {
     let damage = projectile.damage;
+    apply_bullet_impulse(world, target, projectile);
     match target {
         ProjectileHit::Player(id) => super::avatar::damage_avatar(
             world,
@@ -268,6 +322,23 @@ pub(crate) fn damage_projectile_target(
             } else {
                 false
             }
+        }
+        ProjectileHit::Core(team, position) if team == projectile.team => {
+            let Some(percent) = projectile_direct_heal_percent(projectile.bullet_id) else {
+                return false;
+            };
+            world.game_state.extras.destruction.lock().rand.next_float();
+            let maximum = team_core_snapshot(world, team)
+                .into_iter()
+                .find(|c| c.position == position)
+                .map_or(world.core_max_health, |c| c.max_health);
+            if let Some(health) = heal_core_at(world, team, position, maximum * percent / 100.0) {
+                if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
+                    out.broadcast(frame);
+                }
+                return true;
+            }
+            false
         }
         ProjectileHit::Core(team, position) => {
             damage_core_at(
@@ -1153,24 +1224,42 @@ pub(crate) fn damage_core_at(
 /// Heals `team`'s core by `amount` (clamped to its maximum). Mirrors
 /// `GameState.core_health` for team 1. Returns whether health changed.
 pub(crate) fn heal_team_core(world: &DynamicWorld, team: u8, amount: f32) -> bool {
+    let position = team_core_snapshot(world, team)
+        .first()
+        .map_or(world.core_position, |core| core.position);
+    heal_core_at(world, team, position, amount).is_some()
+}
+
+fn heal_core_at(world: &DynamicWorld, team: u8, pos: i32, amount: f32) -> Option<f32> {
     if amount <= 0.0 {
-        return false;
+        return None;
     }
-    if team == 1 {
-        let mut health = world.game_state.core_health.write();
-        let previous = *health;
-        *health = (*health + amount).min(world.core_max_health);
-        if let Some(mut entry) = world.cores.get_mut(&1) {
-            entry.health = *health;
-        }
-        *health > previous
-    } else if let Some(mut entry) = world.cores.get_mut(&team) {
-        let previous = entry.health;
-        entry.health = (entry.health + amount).min(entry.max_health);
-        entry.health > previous
+    let cores = team_core_snapshot(world, team);
+    let primary = team == 1 && cores.first().map_or(world.core_position, |c| c.position) == pos;
+    let (previous, max) = if primary {
+        (*world.game_state.core_health.read(), world.core_max_health)
     } else {
-        false
+        let core = cores.iter().find(|c| c.position == pos)?;
+        (core.health, core.max_health)
+    };
+    let health = (previous + amount).min(max);
+    if previous <= 0.0 || health <= previous {
+        return None;
     }
+    if primary {
+        *world.game_state.core_health.write() = health;
+    }
+    if let Some(mut entry) = world.cores.get_mut(&team) {
+        if entry.position == pos {
+            entry.health = health;
+        }
+    }
+    if let Some(mut list) = world.team_core_lists.get_mut(&team) {
+        if let Some(core) = list.iter_mut().find(|c| c.position == pos) {
+            core.health = health;
+        }
+    }
+    Some(health)
 }
 
 fn core_world_xy(position: i32) -> (f32, f32) {

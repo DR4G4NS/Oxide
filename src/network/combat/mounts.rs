@@ -94,14 +94,9 @@ impl Round {
         w: &MountStats,
     ) -> Option<i32> {
         let shot = self.sample(world, unit, w)?;
-        let id = shot.create_from_unit(world, out, unit);
+        let id = shot.create_from_unit(world, out, unit, self.aim);
         // Projectile creation precedes the pitch sample, even on a headless server.
         world.game_state.extras.destruction.lock().rand.next_float();
-        if let Some(id) = id {
-            if let Some(mut p) = world.projectiles.get_mut(&id) {
-                (p.aim_x, p.aim_y) = self.aim;
-            }
-        }
         id
     }
 }

@@ -138,6 +138,9 @@ pub struct BulletStats {
     pub sap_random: f32,
     pub sap_strength: f32,
     pub laser_absorb: bool,
+    pub beam_fade: f32,
+    pub beam_slope: bool,
+    pub beam_timescale: bool,
 }
 
 pub fn bullet_stats(id: i16) -> Option<&'static BulletStats> {

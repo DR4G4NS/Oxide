@@ -89,21 +89,23 @@ pub(super) struct Shot {
 
 impl Shot {
     pub(super) fn create(self, world: &DynamicWorld, out: &dyn FrameEmit) -> Option<i32> {
-        self.launch(world, out, None)
+        self.launch(world, out, None, (-1.0, -1.0))
     }
     pub(super) fn create_from_unit(
         self,
         world: &DynamicWorld,
         out: &dyn FrameEmit,
         unit: &crate::network::world::EnemyUnit,
+        aim: Point,
     ) -> Option<i32> {
-        self.launch(world, out, Some(unit))
+        self.launch(world, out, Some(unit), aim)
     }
     fn launch(
         self,
         world: &DynamicWorld,
         out: &dyn FrameEmit,
         unit: Option<&crate::network::world::EnemyUnit>,
+        aim: Point,
     ) -> Option<i32> {
         let Self {
             owner,
@@ -171,8 +173,8 @@ impl Shot {
             damage_timer: 0.0,
             motion: None,
             collided: Vec::new(),
-            aim_x: -1.0,
-            aim_y: -1.0,
+            aim_x: aim.0,
+            aim_y: aim.1,
         };
         p.initialize_motion(world, id, angle, speed, velocity, b);
         // init() runs before inherited velocity is added to the parent's vector.
@@ -226,11 +228,9 @@ impl Shot {
                 life: 1.0,
                 damage: None,
             }
-            .launch(world, out, unit);
+            .launch(world, out, unit, (-1.0, -1.0));
         }
-        if b.lightning_spacing > 0.0 {
-            super::lightning::laser_arcs(world, id, b, kind, at, heading, b.laser_length);
-        }
+        super::beams::fire(world, out, id, b, heading);
         if b.lightning_bullet {
             super::lightning::strike(world, out, owner, b, at, angle);
         }
