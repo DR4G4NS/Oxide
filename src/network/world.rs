@@ -1587,6 +1587,11 @@ pub enum RuntimeCommand {
     SetMode {
         mode: String,
     },
+    /// An absent value removes the override for subsequent plays.
+    SetRule {
+        key: String,
+        value: Option<serde_json::Value>,
+    },
 }
 
 #[derive(Clone)]

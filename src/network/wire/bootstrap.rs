@@ -193,117 +193,28 @@ pub fn fresh_world_from_template(
     fresh_world_from_template_for_mode(state, network_template, map_name, save_path, mode)
 }
 
-/// P2: applies the Administration global rules overrides (official `rules`
-/// command backed by `Core.settings` "globalrules") to the live `WaveRules`
-/// after the map rules + Gamemode preset have been resolved. Unknown keys
-/// warn instead of failing so a newer server's overrides stay loadable.
+/// Persisted global rules are applied after map and Gamemode defaults.
+pub(crate) fn apply_global_rules(
+    rules: &mut WaveRules,
+    admin: &crate::state::administration::Administration,
+) {
+    for (key, value) in admin.rules_overrides_snapshot() {
+        if let Err(error) = rules.set_global_rule(&key, &value) {
+            warn!("Ignored global rule '{key}': {error}");
+        }
+    }
+}
+
 pub(crate) fn apply_wave_rules_overrides(
     world: &DynamicWorld,
     admin: &crate::state::administration::Administration,
 ) {
-    let overrides = admin.rules_overrides_snapshot();
-    if overrides.is_empty() {
-        return;
-    }
     let mut rules = world.wave_rules.write();
-    for (key, value) in overrides {
-        let key = key.as_str();
-        let flag = |key: &str, field: &mut bool| match value.as_bool() {
-            Some(v) => {
-                *field = v;
-                true
-            }
-            None => {
-                warn!("Rules override '{}' expects a boolean", key);
-                false
-            }
-        };
-        let mult = |key: &str, field: &mut f32| match value.as_f64() {
-            Some(v) if v.is_finite() => {
-                *field = v as f32;
-                true
-            }
-            _ => {
-                warn!("Rules override '{}' expects a finite number", key);
-                false
-            }
-        };
-        let applied = match key {
-            "buildSpeedMultiplier" => mult(key, &mut rules.build_speed_multiplier),
-            "unitMineSpeedMultiplier" => mult(key, &mut rules.unit_mine_speed_multiplier),
-            "blockHealthMultiplier" => mult(key, &mut rules.block_health_multiplier),
-            "blockDamageMultiplier" => mult(key, &mut rules.block_damage_multiplier),
-            "unitDamageMultiplier" => mult(key, &mut rules.unit_damage_multiplier),
-            "unitHealthMultiplier" => mult(key, &mut rules.unit_health_multiplier),
-            "infiniteResources" => flag(key, &mut rules.infinite_resources),
-            "reactorExplosions" => flag(key, &mut rules.reactor_explosions),
-            "canGameOver" => flag(key, &mut rules.can_game_over),
-            "instantBuild" => flag(key, &mut rules.instant_build),
-            "allowEditRules" => flag(key, &mut rules.allow_edit_rules),
-            "pvp" => flag(key, &mut rules.pvp),
-            "waves" => flag(key, &mut rules.waves_enabled),
-            "waveTimer" => flag(key, &mut rules.wave_timer),
-            "waveSending" => flag(key, &mut rules.wave_sending),
-            "waitEnemies" => flag(key, &mut rules.wait_enemies),
-            "possessionAllowed" => flag(key, &mut rules.possession_allowed),
-            "winWave" => match value.as_i64().and_then(|v| i32::try_from(v).ok()) {
-                Some(v) => {
-                    rules.win_wave = v;
-                    true
-                }
-                None => {
-                    warn!("Rules override 'winWave' expects an integer");
-                    false
-                }
-            },
-            "waveTeam" => match value.as_u64().and_then(|v| u8::try_from(v).ok()) {
-                Some(v) => {
-                    rules.wave_team = v;
-                    true
-                }
-                None => {
-                    warn!("Rules override 'waveTeam' expects a team id");
-                    false
-                }
-            },
-            "defaultTeam" => match value.as_u64().and_then(|v| u8::try_from(v).ok()) {
-                Some(v) => {
-                    rules.default_team = v;
-                    true
-                }
-                None => {
-                    warn!("Rules override 'defaultTeam' expects a team id");
-                    false
-                }
-            },
-            "fog" => flag(key, &mut rules.fog),
-            "loadout" => match crate::network::units::parse_loadout(&value) {
-                Some(loadout) => {
-                    rules.loadout = loadout;
-                    true
-                }
-                None => {
-                    warn!("Rules override 'loadout' expects an ItemStack array or 'copper-20/lead-10'");
-                    false
-                }
-            },
-            _ => {
-                warn!("Unknown rules override '{}' ignored", key);
-                false
-            }
-        };
-        if applied {
-            debug!("Rules override applied: {} = {}", key, value);
-        }
-    }
-    // `construction_is_instant` also reads the mirrored atomic; keep it
-    // aligned so an admin `infiniteResources` edit is not silently ignored.
-    let infinite = rules.infinite_resources;
-    drop(rules);
+    apply_global_rules(&mut rules, admin);
     world
         .game_state
         .infinite_resources
-        .store(infinite, Ordering::Relaxed);
+        .store(rules.infinite_resources, Ordering::Relaxed);
 }
 
 /// P0-7: strict-mode gate for unsupported map spawn groups. In strict mode
@@ -333,17 +244,15 @@ pub(crate) fn enforce_strict_spawn_groups(
 /// P0-6: computes the authoritative `WaveRules` for a runtime mode switch.
 /// The map's base rules are re-derived from the world template (so switching
 /// back to survival restores the map's original `infiniteResources`, wave
-/// timer and possession values instead of inheriting the sandbox preset),
-/// then the `Gamemode` preset is applied on top. Returns an error when the
+/// timer and possession values instead of inheriting the sandbox preset).
+/// Explicit map values override the preset. Returns an error when the
 /// template cannot be inspected so the caller aborts BEFORE any mutation.
 pub(crate) fn mode_transition_rules(
     world: &DynamicWorld,
     mode: GameMode,
 ) -> std::io::Result<WaveRules> {
     let metadata = crate::engine::world_stream::inspect_metadata(&world.network_template)?;
-    let mut rules = crate::network::units::parse_wave_rules(&metadata.rules);
-    apply_game_mode_to_wave_rules(&mut rules, mode);
-    Ok(rules)
+    Ok(hosted_map_rules(&metadata, mode).0)
 }
 
 /// The rules JSON a joining client must receive: the map's own rules with
@@ -360,9 +269,23 @@ pub(crate) fn client_visible_rules_json(
     ))
 }
 
-/// Applies the subset of the official `Gamemode` preset represented by
-/// `WaveRules`. Mode presets are applied after map rules: a Survival map
-/// hosted as Sandbox must not be allowed to turn infinite resources back off.
+/// Resolve a fresh Gamemode preset, the map and stock dedicated-server
+/// defaults. Global operator overrides are reapplied after loading saves.
+fn hosted_map_rules(
+    metadata: &crate::engine::world_stream::NetworkMetadata,
+    mode: GameMode,
+) -> (WaveRules, Vec<String>) {
+    let mut preset = WaveRules::default();
+    apply_game_mode_to_wave_rules(&mut preset, mode);
+    let (mut rules, warnings) =
+        crate::network::units::rules::parse_wave_rules_with_defaults(&metadata.rules, &preset);
+    // ServerControl applies its stock global rules on PlayEvent.
+    rules.reactor_explosions = false;
+    rules.logic_unit_build = false;
+    rules.logic_unit_deconstruct = false;
+    (rules, warnings)
+}
+
 pub(crate) fn apply_game_mode_to_wave_rules(rules: &mut WaveRules, mode: GameMode) {
     match mode {
         GameMode::Sandbox => {
@@ -390,23 +313,23 @@ pub(crate) fn apply_game_mode_to_wave_rules(rules: &mut WaveRules, mode: GameMod
             rules.pvp = true;
             rules.attack_mode = true;
             rules.enemy_core_build_radius = 600.0;
+            rules.build_cost_multiplier = 1.0;
             rules.build_speed_multiplier = 1.0;
             rules.unit_build_speed_multiplier = 2.0;
         }
         GameMode::Attack => {
-            // Gamemode.attack (v159.7): attackMode=true, waveTimer=true with
-            // a 2-minute spacing, and the wave team builds for free
-            // (waveTeam.rules().infiniteResources = true).
+            // Team.rules() in Gamemode.attack refers to the previously
+            // active state, not the freshly constructed map Rules.
             rules.attack_mode = true;
             rules.wave_timer = true;
-            rules.wave_spacing = 2.0 * 60.0;
-            let mut wave_team_rule = rules
-                .team_rules
-                .get(&rules.wave_team)
-                .cloned()
-                .unwrap_or_else(|| crate::network::units::rules::DEFAULT_TEAM_RULE.clone());
-            wave_team_rule.infinite_resources = true;
-            rules.team_rules.insert(rules.wave_team, wave_team_rule);
+            rules.wave_spacing = crate::network::units::rules::DEFAULT_WAVE_SPACING;
+        }
+        GameMode::Editor => {
+            rules.infinite_resources = true;
+            rules.instant_build = true;
+            rules.editor = true;
+            rules.waves_enabled = false;
+            rules.wave_timer = false;
         }
     }
 }
@@ -431,14 +354,12 @@ pub(crate) fn fresh_world_from_template_for_mode(
     // waveTeam are map configuration, not fixed sharded/crux IDs.
     // P0-7: unsupported spawn groups warn in normal mode but reject the map
     // in strict mode with the full diagnostic list.
-    let (mut wave_rules, spawn_diagnostics) =
-        crate::network::units::parse_wave_rules_report(&metadata.rules);
+    let (wave_rules, spawn_diagnostics) = hosted_map_rules(&metadata, mode);
     enforce_strict_spawn_groups(
         &map_name,
         &spawn_diagnostics,
         state.strict_mode.load(Ordering::Relaxed),
     )?;
-    apply_game_mode_to_wave_rules(&mut wave_rules, mode);
     // Coreless custom maps are valid in the official server; retain the
     // legacy origin only as a spawn fallback rather than rejecting the map.
     let core_position = base_map
@@ -762,16 +683,9 @@ pub fn host_map(
             crate::engine::world_stream::embedded_template(),
             msav,
         )?,
-        HostMapSource::EmbeddedTemplate => {
-            crate::engine::world_stream::embedded_template().to_vec()
-        }
+        HostMapSource::EmbeddedTemplate => crate::engine::world_stream::embedded_map_template()?,
     };
-    let game_mode = match mode {
-        "pvp" => GameMode::Pvp,
-        "attack" => GameMode::Attack,
-        "sandbox" => GameMode::Sandbox,
-        _ => GameMode::Survival,
-    };
+    let game_mode = GameMode::from_name(mode).unwrap_or(GameMode::Survival);
 
     let old_world = store.load();
     // Snapshot player state before the swap; DashMap entries are cloned so no

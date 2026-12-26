@@ -352,7 +352,7 @@ impl NetworkListener {
             (template, map_name, Some(msav))
         } else {
             (
-                include_bytes!("../../dummy_world.dat").to_vec(),
+                crate::engine::world_stream::embedded_map_template()?,
                 self.state.map_name.read().clone(),
                 None,
             )
@@ -1475,6 +1475,7 @@ pub fn encode_server_info(
         GameMode::Sandbox => 1,
         GameMode::Attack => 2,
         GameMode::Pvp => 3,
+        GameMode::Editor => 4,
     });
     out.extend_from_slice(&(admin.get_player_limit() as i32).to_be_bytes());
     write_discovery_string(&mut out, &info.description, 100);

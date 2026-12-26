@@ -50,7 +50,7 @@ Valid handler: decode with limits → authenticate → delegate **without** hold
 8. `reliable`/`unreliable` includes channel, ordering, loss, coalescing, and fallback.
 9. Unknown packets are diagnosed (id, peer, phase, length). **This server logs a warning and keeps the session** (official 158.1 closes). Documented operational deviation.
 10. A baseline change needs an explicit version plus new JAR, hash, registry, and fixtures.
-11. `GameMode` is applied **after** map rules; the world-stream `Rules` JSON must match simulation.
+11. On a fresh play, apply the `Gamemode` preset, then the map's explicit fields, then the dedicated server's global overrides. The world stream, `SetRules` and save must expose the same `Rules`. Preserve the configured `initialWaveSpacing` on the wire even when `Logic.play` derives a countdown of twice `waveSpacing`.
 12. Interpolated `writeSync` fields (drill `progress`/`warmup`, conveyor items) are gameplay state.
 13. Cadence: entity snapshots ~50 ms; `blockSyncTime` = **6 s**. Do not speed snapshots to hide rollback.
 14. A loaded building is simulated on one authoritative path only.

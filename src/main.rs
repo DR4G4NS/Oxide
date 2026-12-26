@@ -65,12 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     admin.set_player_limit(config.max_players);
 
     // Auto-start hosting on configured map and game mode
-    let mode = match config.mode.as_str() {
-        "pvp" => GameMode::Pvp,
-        "attack" => GameMode::Attack,
-        "sandbox" => GameMode::Sandbox,
-        _ => GameMode::Survival,
-    };
+    let mode = GameMode::from_name(&config.mode).unwrap_or(GameMode::Survival);
     state.start_hosting(config.map_name, mode);
 
     // Initialize Multithreaded Fixed Tick Engine

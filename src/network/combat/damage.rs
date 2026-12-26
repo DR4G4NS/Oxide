@@ -1277,7 +1277,10 @@ pub(crate) fn damage_core_at(
         return false;
     }
     info!("Core of team {} destroyed", team);
-    if *world.game_state.mode.read() == crate::state::game_state::GameMode::Sandbox {
+    if matches!(
+        *world.game_state.mode.read(),
+        crate::state::game_state::GameMode::Sandbox | crate::state::game_state::GameMode::Editor
+    ) {
         // Round 74d: sandbox has no game over (official Gamemode.sandbox
         // never rotates maps). The legacy port set game_over here, so a
         // sandbox session re-hosted the map every round_wait_ticks (12 s) —

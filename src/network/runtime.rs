@@ -106,7 +106,10 @@ pub(crate) fn apply_mode_switch_world_state(
     // cores as spawn points, leaving Attack drops them again.
     *world.enemy_spawns.write() = next_enemy_spawns;
     let mut removed_wave_units = 0usize;
-    if matches!(game_mode, GameMode::Pvp | GameMode::Sandbox) {
+    if matches!(
+        game_mode,
+        GameMode::Pvp | GameMode::Sandbox | GameMode::Editor
+    ) {
         // PvP/Sandbox never run the enemy simulation
         // (`simulate_waves_and_enemies` early-outs), so wave units carried
         // over from the previous mode would freeze in place as invulnerable
@@ -580,14 +583,68 @@ pub fn spawn_runtime_commands(
                         if paused { "paused" } else { "resumed" }
                     );
                 }
-                RuntimeCommand::SetMode { mode } => {
-                    let game_mode = match mode.as_str() {
-                        "survival" => Some(GameMode::Survival),
-                        "sandbox" => Some(GameMode::Sandbox),
-                        "pvp" => Some(GameMode::Pvp),
-                        "attack" => Some(GameMode::Attack),
-                        _ => None,
+                RuntimeCommand::SetRule { key, value } => {
+                    // Encode first. An invalid rule or an oversized snapshot
+                    // must leave both the live world and the override file intact.
+                    let frame = {
+                        let mut current = world.wave_rules.write();
+                        let mut next = current.clone();
+                        if let Some(value) = value.as_ref() {
+                            if let Err(error) = next.set_global_rule(&key, value) {
+                                warn!("Cannot change rule '{key}': {error}");
+                                continue;
+                            }
+                        }
+                        let encoded = crate::network::wire::bootstrap::client_visible_rules_json(
+                            &world, &next,
+                        )
+                        .and_then(|json| {
+                            if json.len() > u16::MAX as usize {
+                                return Err(Error::new(
+                                    ErrorKind::InvalidInput,
+                                    "rules exceed world UTF limit",
+                                ));
+                            }
+                            crate::network::wire::encode_set_rules_frame(&json)
+                        });
+                        let frame = match encoded {
+                            Ok(frame) => frame,
+                            Err(error) => {
+                                warn!("Cannot broadcast rule '{key}': {error}");
+                                continue;
+                            }
+                        };
+                        match value {
+                            Some(value) => {
+                                if let Err(error) = admin.apply_rules_override(&key, value) {
+                                    warn!("Cannot store rule '{key}': {error}");
+                                    continue;
+                                }
+                            }
+                            None => {
+                                // ServerControl.rules removes the global entry.
+                                // Its current value lasts until the next play.
+                                if !admin.remove_rules_override(&key) {
+                                    warn!("No global rule '{key}' to remove");
+                                    continue;
+                                }
+                            }
+                        }
+                        world
+                            .game_state
+                            .infinite_resources
+                            .store(next.infinite_resources, Ordering::Relaxed);
+                        *current = next;
+                        world.persistence_dirty.store(true, Ordering::Relaxed);
+                        frame
                     };
+                    for connection in connections.iter() {
+                        enqueue_outbound(&connection, frame.clone(), true);
+                    }
+                    info!("Updated global rule '{key}'");
+                }
+                RuntimeCommand::SetMode { mode } => {
+                    let game_mode = GameMode::from_name(&mode);
                     let Some(game_mode) = game_mode else {
                         warn!("Unknown game mode '{}'; leaving mode unchanged", mode);
                         continue;
@@ -598,7 +655,7 @@ pub fn spawn_runtime_commands(
                     // sandbox session), teams are recomputed, every client is
                     // re-streamed with the same personalized Rules, and any
                     // error aborts BEFORE the first mutation.
-                    let next_rules = match mode_transition_rules(&world, game_mode) {
+                    let mut next_rules = match mode_transition_rules(&world, game_mode) {
                         Ok(rules) => rules,
                         Err(err) => {
                             warn!(
@@ -608,6 +665,7 @@ pub fn spawn_runtime_commands(
                             continue;
                         }
                     };
+                    crate::network::wire::bootstrap::apply_global_rules(&mut next_rules, &admin);
                     // Mode-specific spawn set, decoded from the same map
                     // template as the rules so an unreadable template aborts
                     // before any mutation.

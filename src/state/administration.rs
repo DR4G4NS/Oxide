@@ -755,8 +755,16 @@ impl Administration {
         Ok(())
     }
 
-    /// Removes every global rule override (the official `rules remove <name>`
-    /// per-key form is a console-layer loop over `rules_overrides_snapshot()`).
+    /// Remove a single rule without writing an intermediate empty ruleset.
+    pub fn remove_rules_override(&self, key: &str) -> bool {
+        let removed = self.rules_overrides.write().remove(key).is_some();
+        if removed {
+            self.persist_quiet();
+        }
+        removed
+    }
+
+    /// Removes every global rule override.
     pub fn clear_rules_overrides(&self) {
         self.rules_overrides.write().clear();
         self.persist_quiet();
@@ -790,12 +798,7 @@ impl Administration {
     // - console commands (ServerControl.java): `nextmap <name>` (set
     //   map_list/set_map_index or a one-shot override), `shuffle
     //   <none|all|custom|builtin>` (ShuffleMode), `roundtime <seconds>`,
-    //   `rules [add/remove] <name> <value>` (parse the value as JSON, then
-    //   apply_rules_override; broadcast `Call.setRules` on change),
     //   `autosave <on|off>` + `autosaveSpacing` config.
-    // - apply `rules_overrides_snapshot()` to the live Rules struct on every
-    //   world load (ServerControl `rules` command reads Core.settings
-    //   "globalrules" and calls Call.setRules — ServerControl.java:567-616).
 
     // --- persistence ---
 

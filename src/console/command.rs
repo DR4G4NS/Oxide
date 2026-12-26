@@ -360,7 +360,7 @@ impl ServerCommand {
                 },
                 _ => None,
             },
-            // `mode <survival|sandbox|pvp|attack>` switches GameMode in vivo.
+            // `mode <survival|sandbox|pvp|attack|editor>` switches GameMode in vivo.
             "mode" => args.first().map(|mode| ServerCommand::Mode {
                 mode: (*mode).to_string(),
             }),
@@ -376,6 +376,11 @@ impl ServerCommand {
                     key: Some((*key).to_string()),
                     value: None,
                 }),
+                ["add", key, value @ ..] if !value.is_empty() => Some(ServerCommand::Rules {
+                    key: Some((*key).to_string()),
+                    value: Some(value.join(" ")),
+                }),
+                ["add", ..] => None,
                 [key, value @ ..] => Some(ServerCommand::Rules {
                     key: Some((*key).to_string()),
                     value: Some(value.join(" ")),
@@ -439,6 +444,11 @@ mod tests {
             }
             other => panic!("rules set: {other:?}"),
         }
+        assert!(matches!(
+            ServerCommand::parse(r#"rules add loadout [{"item":"copper", "amount":42}]"#),
+            Some(ServerCommand::Rules { key: Some(key), value: Some(value) })
+                if key == "loadout" && value == r#"[{"item":"copper", "amount":42}]"#
+        ));
         match ServerCommand::parse("rules remove buildSpeedMultiplier") {
             Some(ServerCommand::Rules {
                 key: Some(key),

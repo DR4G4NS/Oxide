@@ -176,6 +176,20 @@ pub enum GameMode {
     Sandbox,
     Attack,
     Pvp,
+    Editor,
+}
+
+impl GameMode {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "survival" => Self::Survival,
+            "sandbox" => Self::Sandbox,
+            "attack" => Self::Attack,
+            "pvp" => Self::Pvp,
+            "editor" => Self::Editor,
+            _ => return None,
+        })
+    }
 }
 
 /// Official `GameStats` (GameStats.java): counters persisted in the save

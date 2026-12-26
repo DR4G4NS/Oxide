@@ -105,10 +105,10 @@ impl ConsoleHandler {
         println!("gameover           - Trigger game over");
         println!("waves [n]          - Dispatch next wave, or set wave counter to n");
         println!("spawn <u> <n> [x y]- Spawn n enemy units");
-        println!("mode <mode>        - Switch GameMode live (survival/sandbox/pvp/attack)");
+        println!("mode <mode>        - Switch GameMode live (survival/sandbox/pvp/attack/editor)");
         println!("time <n> [s]       - Set wave countdown in ticks (or seconds with s)");
         println!("version            - Print the advertised protocol build and type");
-        println!("rules [k [v]]      - Inspect/set global rules overrides (rules remove <k>)");
+        println!("rules [add k v]    - Inspect/set global rules (rules remove <k>)");
         println!("nextmap            - Advance to the next map in the rotation");
         println!("saves              - List save slots");
         println!("loadautosave       - Load the autosave1 slot");
@@ -287,27 +287,19 @@ impl ConsoleHandler {
                     .send(RuntimeCommand::SpawnEnemy { unit, count, x, y });
             }
             ServerCommand::Mode { mode } => {
-                let game_mode = match mode.as_str() {
-                    "survival" => Some(GameMode::Survival),
-                    "sandbox" => Some(GameMode::Sandbox),
-                    "pvp" => Some(GameMode::Pvp),
-                    "attack" => Some(GameMode::Attack),
-                    _ => None,
-                };
+                let game_mode = GameMode::from_name(&mode);
                 match game_mode {
                     Some(game_mode) => {
                         self.network
                             .send(RuntimeCommand::SetMode { mode: mode.clone() });
                         info!("Game mode switched to {:?}", game_mode);
                         println!("Game mode switched to {:?}.", game_mode);
-                        println!(
-                            "Sandbox/PvP/Attack apply the Gamemode preset via SetRules (no world reload)."
-                        );
+                        println!("SetRules applies the game mode without reloading the world.");
                     }
                     None => {
                         warn!("Unknown game mode '{}'; leaving mode unchanged", mode);
                         println!(
-                            "Unknown mode '{}'. Valid: survival, sandbox, pvp, attack.",
+                            "Unknown mode '{}'. Valid: survival, sandbox, pvp, attack, editor.",
                             mode
                         );
                     }
@@ -408,34 +400,25 @@ impl ConsoleHandler {
                 }
             }
             (Some("remove"), Some(target)) => {
-                // Remove one key: rebuild the map without it.
-                let mut kept = self.admin.rules_overrides_snapshot();
-                let before = kept.len();
-                kept.retain(|(key, _)| key != target);
-                if kept.len() == before {
-                    println!("No override '{}' to remove.", target);
-                    return;
-                }
-                self.admin.clear_rules_overrides();
-                for (key, value) in kept {
-                    let _ = self.admin.apply_rules_override(&key, value);
-                }
-                println!("Removed rules override '{}'.", target);
+                self.network.send(RuntimeCommand::SetRule {
+                    key: target.to_string(),
+                    value: None,
+                });
             }
             (Some(key), Some(raw_value)) => {
-                let parsed: serde_json::Value = if raw_value.eq_ignore_ascii_case("true") {
-                    serde_json::json!(true)
-                } else if raw_value.eq_ignore_ascii_case("false") {
-                    serde_json::json!(false)
-                } else if let Ok(number) = raw_value.parse::<f64>() {
-                    serde_json::json!(number)
-                } else {
-                    serde_json::json!(raw_value)
-                };
-                match self.admin.apply_rules_override(key, parsed) {
-                    Ok(()) => println!("Rules override '{}' set.", key),
-                    Err(err) => println!("Rules error: {}", err),
-                }
+                let value = serde_json::from_str(raw_value).unwrap_or_else(|_| {
+                    if raw_value.eq_ignore_ascii_case("true") {
+                        serde_json::Value::Bool(true)
+                    } else if raw_value.eq_ignore_ascii_case("false") {
+                        serde_json::Value::Bool(false)
+                    } else {
+                        serde_json::Value::String(raw_value.to_string())
+                    }
+                });
+                self.network.send(RuntimeCommand::SetRule {
+                    key: key.to_string(),
+                    value: Some(value),
+                });
             }
             (Some(_), None) => {
                 println!("Usage: rules [key [value]] | rules remove <key>");

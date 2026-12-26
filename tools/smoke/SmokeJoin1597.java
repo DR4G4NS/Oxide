@@ -90,6 +90,81 @@ public final class SmokeJoin1597 {
         }
     }
 
+    /** Compare the complete official Rules serializer output to the live
+     * client state. Build expectations from the map tags, not the server's
+     * top-level live rules, so preset and global override ordering matters. */
+    private static final class RuleTrace {
+        final String[] states;
+        final CountDownLatch updates;
+        int next;
+        volatile Throwable failure;
+
+        RuleTrace(String[] args) {
+            states = java.util.Arrays.copyOfRange(args, 2, args.length);
+            updates = new CountDownLatch(states.length);
+        }
+
+        private static void compare(String key, arc.util.serialization.JsonValue want,
+                                    arc.util.serialization.JsonValue got, java.util.List<String> errors) {
+            if (want == null || got == null) {
+                if (want != got) errors.add(key + " expected=" + want + " got=" + got);
+            } else if (want.isObject() && got.isObject()) {
+                for (var entry : want) compare(key + "." + entry.name, entry, got.get(entry.name), errors);
+                for (var entry : got) if (!want.has(entry.name)) compare(key + "." + entry.name, null, entry, errors);
+            } else if (want.isArray() && got.isArray()) {
+                if (want.size != got.size) errors.add(key + " length " + want.size + " != " + got.size);
+                for (int i = 0; i < Math.min(want.size, got.size); i++) {
+                    compare(key + "[" + i + "]", want.get(i), got.get(i), errors);
+                }
+            } else if (!(want.isNumber() && got.isNumber() && want.asDouble() == got.asDouble())
+                    && (want.type() != got.type() || !want.toString().equals(got.toString()))) {
+                errors.add(key + " expected=" + want + " got=" + got);
+            }
+        }
+
+        void check(mindustry.game.Rules live) {
+            try {
+                String[] spec = states[next].split(":", 2);
+                // Gamemode.attack looks at Team.rules() through Vars.state.
+                // Keep the observed object separate from the reference run.
+                var saved = Vars.state.rules;
+                mindustry.game.Rules expected;
+                try {
+                    Vars.state.rules = new mindustry.game.Rules();
+                    expected = Vars.state.map.applyRules(mindustry.game.Gamemode.valueOf(spec[0]));
+                    expected.reactorExplosions = false;
+                    expected.logicUnitBuild = false;
+                    expected.logicUnitDeconstruct = false;
+                    if (spec.length > 1) mindustry.io.JsonIO.read(expected, spec[1]);
+                } finally {
+                    Vars.state.rules = saved;
+                }
+                // TeamRules is lazily allocated. Compare each team's actual
+                // values regardless of which teams the client has touched.
+                for (var team : mindustry.game.Team.all) {
+                    expected.teams.get(team);
+                    live.teams.get(team);
+                }
+                var reader = new arc.util.serialization.JsonReader();
+                var errors = new java.util.ArrayList<String>();
+                var want = reader.parse(mindustry.io.JsonIO.write(expected));
+                var got = reader.parse(mindustry.io.JsonIO.write(live));
+                compare("rules", want, got, errors);
+                if (!errors.isEmpty()) {
+                    throw new AssertionError(states[next] + " differences=" + errors.size()
+                        + " " + errors.subList(0, Math.min(12, errors.size())));
+                }
+                System.out.println("RULES_MATCH " + next + " " + states[next]
+                    + " teams=" + mindustry.game.Team.all.length + " client=" + Version.buildString());
+                next++;
+                updates.countDown();
+            } catch (Throwable error) {
+                failure = error;
+                while (updates.getCount() > 0) updates.countDown();
+            }
+        }
+    }
+
     /** The seeded processor takes a Dagger through ubind/ucontrol, including
      * a flag that cannot be produced by the default controller. */
     private static final class Possession {
@@ -202,8 +277,11 @@ public final class SmokeJoin1597 {
         boolean breaker = args.length > 1 && args[1].equals("mixed-breaker");
         boolean mixed = builder || breaker;
         Possession possession = args.length > 1 && args[1].equals("possession") ? new Possession() : null;
+        boolean oldClient = args.length > 1 && args[1].equals("rules-previous");
+        RuleTrace trace = args.length > 2 && (oldClient || args[1].equals("rules-current"))
+            ? new RuleTrace(args) : null;
         Version.init();
-        String name = mixed ? "oxide-" + Version.buildString() : "smoke-join";
+        String name = mixed || trace != null ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -212,6 +290,7 @@ public final class SmokeJoin1597 {
         Vars.state = new mindustry.core.GameState();
         Vars.content.init();
         Vars.world = new mindustry.core.World();
+        Vars.waves = new mindustry.game.Waves();
         Vars.player = mindustry.gen.Player.create();
         Vars.net = clientNet();
         Vars.net.setClientConnected();
@@ -252,7 +331,7 @@ public final class SmokeJoin1597 {
                 packet.mods = new Seq<>();
                 packet.name = name;
                 packet.locale = "en";
-                packet.uuid = breaker ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=";
+                packet.uuid = breaker || oldClient ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=";
                 packet.usid = "";
                 packet.mobile = false;
                 packet.color = 0xffa665ff;
@@ -274,6 +353,10 @@ public final class SmokeJoin1597 {
                         connection.sendTCP(new ConnectConfirmCallPacket());
                         if (possession != null && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
                             mindustry.gen.Groups.player.add(Vars.player);
+                        }
+                        if (trace != null) {
+                            trace.check(Vars.state.rules);
+                            return;
                         }
                         if (joinOnly || consoleMode || mixed || possession != null) {
                             return;
@@ -300,6 +383,9 @@ public final class SmokeJoin1597 {
                         chat.message = "smoke-chat-158";
                         connection.sendTCP(chat);
                     }
+                } else if (trace != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
+                    rpc.handled();
+                    trace.check(rpc.rules);
                 } else if (object instanceof PlayerSpawnCallPacket) {
                     joinedTraffic.countDown();
                     if (playerSpawns.incrementAndGet() >= 2) {
@@ -307,6 +393,7 @@ public final class SmokeJoin1597 {
                     }
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
                     joinedTraffic.countDown();
+                    if (trace != null) return;
                     if (possession != null) {
                         possession.accept(connection, entities);
                         return;
@@ -433,6 +520,15 @@ public final class SmokeJoin1597 {
                         + " confirmed=" + confirmed.get()
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
+            }
+            if (trace != null) {
+                if (trace.failure != null) throw new AssertionError("initial rules", trace.failure);
+                System.out.println("RULES_READY " + Version.buildString());
+                if (!trace.updates.await(60, TimeUnit.SECONDS) || trace.failure != null || !client.isConnected()) {
+                    throw new AssertionError("rules stage=" + trace.next, trace.failure);
+                }
+                System.out.println("SMOKE_OK rules client=" + Version.buildString() + " states=" + trace.next);
+                return;
             }
             if (possession != null) {
                 if (!possession.playerFrames.await(12, TimeUnit.SECONDS) || !client.isConnected()

@@ -11,6 +11,19 @@ pub fn embedded_template() -> &'static [u8] {
     include_bytes!("../dummy_world.dat")
 }
 
+/// Prepare the embedded map for a new play. Its captured top-level
+/// survival rules belong to the previous session, while the map tag is
+/// independent of the requested mode. Explicitly edited templates and
+/// imported MSAVs already carry their intended rules at the top level.
+pub(crate) fn embedded_map_template() -> std::io::Result<Vec<u8>> {
+    let template = embedded_template();
+    let metadata = inspect_metadata(template)?;
+    match metadata.tags.iter().find(|(name, _)| name == "rules") {
+        Some((_, rules)) => replace_rules(template, rules),
+        None => Ok(template.to_vec()),
+    }
+}
+
 const MAX_WORLD_STREAM_SIZE: u64 = 64 * 1024 * 1024;
 const PLAYER_REVISION: u16 = 2;
 

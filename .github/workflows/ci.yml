@@ -254,6 +254,9 @@ jobs:
         run: |
           OXIDE_SMOKE_SCENARIO=possession bash tools/smoke/smoke_join_1597.sh 6601
           OXIDE_SMOKE_SCENARIO=possession MINDUSTRY_CURRENT_JAR="$MINDUSTRY_PREVIOUS_JAR" bash tools/smoke/smoke_join_1597.sh 6603
+      - name: Match live rules and rejoin across all five modes
+        timeout-minutes: 5
+        run: python3 tools/smoke/smoke_rules.py
       - name: Cross-version building and demolition in a shared world
         timeout-minutes: 3
         run: python3 tools/smoke/smoke_mixed_clients.py
