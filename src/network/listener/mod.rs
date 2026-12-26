@@ -211,6 +211,38 @@ use crate::network::buildings::construction::{
     simulate_breaks, simulate_constructions,
 };
 
+/// ArcNetProvider shares the five replies per address between LAN
+/// multicast and direct UDP discovery. Keep the table bounded under churn.
+struct DiscoveryWindow {
+    started: std::time::Instant,
+    replies: HashMap<IpAddr, u8>,
+}
+
+impl DiscoveryWindow {
+    fn new() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            replies: HashMap::new(),
+        }
+    }
+
+    fn allow(&mut self, ip: IpAddr, now: std::time::Instant) -> bool {
+        if now.duration_since(self.started) > std::time::Duration::from_secs(1) {
+            self.started = now;
+            self.replies.clear();
+        }
+        if self.replies.len() >= 8192 && !self.replies.contains_key(&ip) {
+            return false;
+        }
+        let replies = self.replies.entry(ip).or_default();
+        if *replies >= 5 {
+            return false;
+        }
+        *replies += 1;
+        true
+    }
+}
+
 pub struct NetworkListener {
     pub port: u16,
     pub state: GameState,
@@ -507,8 +539,9 @@ impl NetworkListener {
             self.tps,
             self.admin.clone(),
         );
-        self.spawn_udp(udp.clone(), connections.clone());
-        self.spawn_multicast_discovery();
+        let discovery = Arc::new(parking_lot::Mutex::new(DiscoveryWindow::new()));
+        self.spawn_udp(udp.clone(), connections.clone(), discovery.clone());
+        self.spawn_multicast_discovery(discovery);
         self.spawn_tcp(tcp, connections, store, udp, std_udp);
         Ok(())
     }
@@ -519,7 +552,7 @@ impl NetworkListener {
         self.start().await
     }
 
-    fn spawn_multicast_discovery(&self) {
+    fn spawn_multicast_discovery(&self, discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>) {
         const MULTICAST_GROUP: std::net::Ipv4Addr = std::net::Ipv4Addr::new(227, 2, 7, 7);
         const MULTICAST_PORT: u16 = 20151;
 
@@ -570,7 +603,11 @@ impl NetworkListener {
                         continue;
                     }
                 };
-                if len > 0 {
+                if len > 0
+                    && discovery
+                        .lock()
+                        .allow(source.ip(), std::time::Instant::now())
+                {
                     let response = encode_server_info(&info, &state, &admin, port);
                     if let Err(err) = tokio_socket.send_to(&response, source).await {
                         warn!(
@@ -583,7 +620,12 @@ impl NetworkListener {
         });
     }
 
-    fn spawn_udp(&self, socket: Arc<UdpSocket>, connections: Arc<DashMap<i32, PendingConnection>>) {
+    fn spawn_udp(
+        &self,
+        socket: Arc<UdpSocket>,
+        connections: Arc<DashMap<i32, PendingConnection>>,
+        discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>,
+    ) {
         let state = self.state.clone();
         let admin = self.admin.clone();
         let info = self.server_info.clone();
@@ -602,6 +644,12 @@ impl NetworkListener {
                 if len >= 2 && buf[0] as i8 == FRAMEWORK_MESSAGE_ID {
                     match buf[1] {
                         DISCOVER_HOST => {
+                            if !discovery
+                                .lock()
+                                .allow(source.ip(), std::time::Instant::now())
+                            {
+                                continue;
+                            }
                             let response = encode_server_info(&info, &state, &admin, port);
                             if let Err(err) = socket.send_to(&response, source).await {
                                 warn!(

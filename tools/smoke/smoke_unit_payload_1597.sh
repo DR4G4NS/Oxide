@@ -4,20 +4,18 @@ set -euo pipefail
 # Current-target production smoke: enterPayload or finite-resource survival chains,
 # client unit counts, plastanium withdrawal, and optional survival waves.
 # Reads streamed Rules without NetworkIO.readWorld.
-# Skips when the JAR is absent.
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-desktop_jar="${MINDUSTRY_CURRENT_JAR:-$project_dir/.cache/mindustry/160.5.jar}"
+desktop_jar="${MINDUSTRY_CURRENT_JAR:-$project_dir/.cache/mindustry/160.9.jar}"
 smoke_port="${1:-6599}"
-class_dir="$project_dir/target/protocol-1605-classes"
+class_dir="$project_dir/target/protocol-160-classes"
 
 if [[ ! -f "$desktop_jar" ]]; then
-    echo "skip: current-target JAR not found at $desktop_jar (set MINDUSTRY_CURRENT_JAR)"
-    exit 0
+    echo "current-target JAR not found at $desktop_jar (set MINDUSTRY_CURRENT_JAR)" >&2
+    exit 1
 fi
 
 cd "$project_dir"
-cargo() { (exec -a cargo "$HOME/.cargo/bin/cargo" "$@"); }
 case "${OXIDE_SMOKE_PROFILE:-release}" in
     release) cargo build --release; oxide_binary=target/release/oxide ;;
     debug) cargo build; oxide_binary=target/debug/oxide ;;
@@ -25,7 +23,7 @@ case "${OXIDE_SMOKE_PROFILE:-release}" in
 esac
 mkdir -p "$class_dir"
 javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SmokeUnitPayload1597.java
-run_dir="$(mktemp -d "$project_dir/target/smoke-unit-payload-1605.XXXXXX")"
+run_dir="$(mktemp -d "$project_dir/target/smoke-unit-payload-160.XXXXXX")"
 server_log="$run_dir/server.log"
 client_log="$run_dir/client.log"
 save_file="$run_dir/world.json"
@@ -51,7 +49,7 @@ if [[ "${OXIDE_SMOKE_WAVES:-0}" == 1 ]]; then
     java_args+=(-Doxide.smoke.waves=true)
 fi
 if [[ -n "${OXIDE_SMOKE_MAP_FILE:-}" ]]; then
-    server_args+=(--map-file "$OXIDE_SMOKE_MAP_FILE")
+    server_args+=(--map-file "$(realpath "$OXIDE_SMOKE_MAP_FILE")")
 fi
 python3 - "$save_file" <<'PY'
 import json, os, sys
@@ -95,13 +93,13 @@ if os.environ.get("OXIDE_SMOKE_SCENARIO") == "survival-air-cycle":
 path.write_text(json.dumps(world))
 PY
 
-"$oxide_binary" \
+(cd "$run_dir" && exec "$project_dir/$oxide_binary" \
     --port "$smoke_port" \
     --no-tui \
     --mode "$smoke_mode" \
     --save-file "$save_file" \
     "${server_args[@]}" \
-    >"$server_log" 2>&1 &
+    >"$server_log" 2>&1) &
 server_pid=$!
 
 cleanup() {
@@ -123,4 +121,4 @@ if ! grep -q "$success_marker" "$client_log"; then
     echo "Unit payload smoke did not assert success. Artifacts: $run_dir" >&2
     exit 1
 fi
-echo "160.5 unit payload smoke passed. Artifacts: $run_dir"
+echo "$desktop_jar unit payload smoke passed. Artifacts: $run_dir"

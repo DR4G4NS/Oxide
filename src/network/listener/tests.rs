@@ -814,9 +814,14 @@ fn generated_packet_ids_match_exact_desktop_160_registry() {
 }
 
 #[test]
-fn rust_packet_ids_match_committed_160_5_packets_json() {
+fn rust_packet_ids_match_supported_clients() {
     let doc: serde_json::Value =
+        serde_json::from_str(include_str!("../../../compat/160.9/packets.json")).unwrap();
+    let previous: serde_json::Value =
         serde_json::from_str(include_str!("../../../compat/160.5/packets.json")).unwrap();
+    assert_eq!(doc["build"], crate::compat_target::CURRENT_BUILD_NAME);
+    assert_eq!(previous["build"], "160.5");
+    assert_eq!(doc["packets"], previous["packets"]);
     assert_eq!(doc["schema_version"], 2);
     let packets = doc["packets"].as_array().unwrap();
     assert_eq!(packets.len(), 173);
@@ -882,6 +887,39 @@ fn construct_finish_wrapper_preserves_the_building_team() {
     };
     let payload = encode_construct_finish(&player(), &plan, 3, 5).unwrap();
     assert_eq!(payload[12], 5, "ConstructFinish team byte");
+}
+
+#[test]
+fn discovery_shares_one_second_quota_across_source_ports() {
+    let mut window = DiscoveryWindow::new();
+    let start = window.started;
+    let ip = "127.0.0.1".parse().unwrap();
+    for _ in 0..5 {
+        assert!(window.allow(ip, start));
+    }
+    assert!(!window.allow(ip, start + std::time::Duration::from_millis(1000)));
+    assert!(window.allow("127.0.0.2".parse().unwrap(), start));
+    assert!(window.allow(ip, start + std::time::Duration::from_millis(1001)));
+}
+
+#[test]
+fn preview_plans_are_normalized_and_only_carry_client_config_types() {
+    // group 7, one conveyor, position (45,100), rotation -1, copper.
+    let mut bytes = vec![0, 0, 0, 7, 0, 1, 0, 45, 0, 100, 1, 1, 255, 5, 0, 0, 0];
+    let (group, plans) = decode_client_plan_snapshot(&bytes).unwrap();
+    assert_eq!(group, 7);
+    assert_eq!(plans, [0, 1, 0, 45, 0, 100, 1, 1, 3, 5, 0, 0, 0]);
+    bytes[16] = 22; // unknown item
+    assert!(decode_client_plan_snapshot(&bytes).is_err());
+    bytes[14] = 18; // unknown ContentType
+    assert!(decode_client_plan_snapshot(&bytes).is_err());
+    bytes.truncate(13);
+    bytes.extend_from_slice(&[4, 0]); // null string isn't a preview config
+    assert!(decode_client_plan_snapshot(&bytes).is_err());
+    bytes[10] = 2; // unknown block
+    bytes.truncate(14);
+    bytes[13] = 0;
+    assert!(decode_client_plan_snapshot(&bytes).is_err());
 }
 
 #[test]
@@ -2783,6 +2821,8 @@ fn build_plan_with_null_config_is_decoded() {
         bytes.write_f(value).unwrap();
     }
 
+    let rotation = bytes.len() - 19;
+    bytes[rotation] = 254; // -2, normalized to 2 by TypeIO.readPlan
     let snapshot = decode_client_snapshot(&bytes).unwrap();
     assert_eq!(
         snapshot.plans,
@@ -2794,6 +2834,11 @@ fn build_plan_with_null_config_is_decoded() {
             config: vec![0],
         }]
     );
+    bytes.push(0);
+    assert!(decode_client_snapshot(&bytes).is_err());
+    bytes.pop();
+    bytes[33..37].copy_from_slice(&f32::NAN.to_be_bytes());
+    assert!(decode_client_snapshot(&bytes).is_err());
 }
 
 #[test]
@@ -13290,6 +13335,9 @@ fn attack_mode_suppresses_wave_count_victory_and_uses_last_team_standing() {
     *world.game_state.mode.write() = GameMode::Pvp;
     world.game_state.wave.store(5, Ordering::Relaxed);
 
+    core_at(&world, 1, 40, 100, 339);
+    core_at(&world, 2, 60, 100, 339);
+    core_at(&world, 0, 80, 100, 339);
     // Wave 5 >= winWave 3 with an enemy still alive: NO wave-count victory
     // (Logic.checkGameState gates it on !attackMode and no enemies).
     world.enemies.insert(
@@ -13302,8 +13350,20 @@ fn attack_mode_suppresses_wave_count_victory_and_uses_last_team_standing() {
         "attackMode must suppress wave-count victory"
     );
 
-    // Last team standing: clear every team-2 unit -> team 1 wins.
+    // Empty intervals between waves do not eliminate a base (Frontier).
     world.enemies.clear();
+    simulate_waves_and_enemies(&world, &connections, 1.0);
+    assert!(!world.game_state.game_over.load(Ordering::Relaxed));
+    world.team_core_lists.remove(&2);
+    world.wave_rules.write().can_game_over = false;
+    simulate_waves_and_enemies(&world, &connections, 1.0);
+    assert!(!world.game_state.game_over.load(Ordering::Relaxed));
+    // A surviving enemy unit and derelict core cannot keep the match alive.
+    world.enemies.insert(
+        1,
+        legacy_weapons_make_enemy(1, DAGGER, core_x + 100.0, core_y, DAGGER.health),
+    );
+    world.wave_rules.write().can_game_over = true;
     simulate_waves_and_enemies(&world, &connections, 1.0);
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
 }

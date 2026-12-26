@@ -1285,42 +1285,29 @@ pub(crate) fn damage_core_at(
         // and the world stream encode stalled the tick (ping spikes).
         return true;
     }
-    if *world.game_state.mode.read() == crate::state::game_state::GameMode::Pvp
-        && crate::network::world::team_core_snapshot(world, team).is_empty()
-    {
-        if let Some(winner) = pvp_elimination_winner(world) {
-            if world.wave_rules.read().can_game_over {
-                world.game_state.game_over.store(true, Ordering::Relaxed);
-                emit_game_over_packet_with_winner(world, out, winner);
-            }
-        }
-    } else if !crate::network::world::team_core_snapshot(world, team).is_empty() {
-        // Destroying one of several cores is not team elimination and cannot
-        // trigger game-over (the remaining cores retain TeamData.active).
+    let mode = *world.game_state.mode.read();
+    let (can_end, attack, default_team, wave_team) = {
+        let rules = world.wave_rules.read();
+        (
+            rules.can_game_over,
+            rules.attack_mode,
+            rules.default_team,
+            rules.wave_team,
+        )
+    };
+    if !can_end || !team_core_snapshot(world, team).is_empty() {
         return true;
-    } else if team == 1 {
-        // Player (sharded) is defeated only after its last core is destroyed.
-        if world.wave_rules.read().can_game_over {
-            world.game_state.game_over.store(true, Ordering::Relaxed);
-        }
-        emit_game_over_packet_with_winner(world, out, 2);
-    } else if *world.game_state.mode.read() == crate::state::game_state::GameMode::Attack
-        && !registered_core_teams(world)
-            .into_iter()
-            .any(|t| t != 0 && t != 1 && core_health_for_team(world, t) > 0.0)
-    {
-        // Attack: the last registered enemy core fell -> player victory.
-        if world.wave_rules.read().can_game_over {
-            world.game_state.game_over.store(true, Ordering::Relaxed);
-        }
-        emit_game_over_packet_with_winner(world, out, 1);
+    }
+    use crate::state::game_state::GameMode;
+    let winner = if attack || matches!(mode, GameMode::Pvp | GameMode::Attack) {
+        attack_elimination_winner(world)
     } else {
-        // Any other non-PvP core destruction (including the shared-core
-        // fallback for maps without enemy cores) is the player-side defeat.
-        if world.wave_rules.read().can_game_over {
-            world.game_state.game_over.store(true, Ordering::Relaxed);
+        (team == default_team).then_some(wave_team)
+    };
+    if let Some(winner) = winner {
+        if !world.game_state.game_over.swap(true, Ordering::Relaxed) {
+            emit_game_over_packet_with_winner(world, out, winner);
         }
-        emit_game_over_packet_with_winner(world, out, 2);
     }
     true
 }
@@ -1348,11 +1335,6 @@ pub(crate) fn heal_team_core(world: &DynamicWorld, team: u8, amount: f32) -> boo
     }
 }
 
-/// PvP elimination check after a team's core was destroyed: the game is over
-/// when at most one player team still has a live core. The winner is that
-/// surviving team; when no player team survives (shared-core fallback) the
-/// wave team (2) is reported so every client shows the defeat dialog.
-/// Returns `None` while two or more player teams remain alive.
 fn core_world_xy(position: i32) -> (f32, f32) {
     let tx = (position >> 16) as i16 as f32;
     let ty = position as i16 as f32;
@@ -1402,31 +1384,35 @@ pub(crate) fn apply_core_destroy_clear(world: &DynamicWorld, team: u8, core_posi
     }
 }
 
-pub(crate) fn pvp_elimination_winner(world: &DynamicWorld) -> Option<u8> {
-    let mut teams: HashSet<u8> = world
-        .players
-        .iter()
-        .map(|entry| entry.value().team)
-        .filter(|team| *team != 0)
-        .collect();
+/// Logic.checkGameState uses TeamData.isAlive (a core), independent of
+/// connected players and wave units. Ignore derelict and count each team once.
+pub(crate) fn attack_elimination_winner(world: &DynamicWorld) -> Option<u8> {
+    let (pvp, default_team, wave_team) = {
+        let rules = world.wave_rules.read();
+        (rules.pvp, rules.default_team, rules.wave_team)
+    };
+    let pvp = pvp || *world.game_state.mode.read() == crate::state::game_state::GameMode::Pvp;
+    let mut teams = registered_core_teams(world);
+    teams.retain(|&team| {
+        team != 0
+            && team_core_snapshot(world, team)
+                .iter()
+                .any(|c| c.health > 0.0)
+    });
+    // Legacy single-core worlds have only GameState.core_health. When
+    // that shared core falls, keep their wave-team defeat convention.
     if teams.is_empty() {
-        // No connected players: every registered core team counts (the wave
-        // enemy team 2 is excluded — it is not a player team in PvP).
-        teams.extend(
-            registered_core_teams(world)
-                .into_iter()
-                .filter(|team| *team != 0 && *team != 2),
-        );
+        return Some(if *world.game_state.core_health.read() > 0.0 {
+            1
+        } else {
+            wave_team
+        });
     }
-    let alive: Vec<u8> = teams
-        .iter()
-        .copied()
-        .filter(|team| core_health_for_team(world, *team) > 0.0)
-        .collect();
-    if alive.len() > 1 {
-        return None;
+    if teams.len() == 1 || (!pvp && !teams.contains(&default_team)) {
+        Some(teams[0])
+    } else {
+        None
     }
-    alive.first().copied().or(Some(2))
 }
 
 pub(crate) fn apply_enemy_direct_damage(

@@ -20,6 +20,27 @@ static UNIT_REQUIREMENTS: OnceLock<HashMap<i16, UnitRecipe>> = OnceLock::new();
 static UNIT_WEAPONS: OnceLock<HashMap<i16, Vec<UnitWeapon>>> = OnceLock::new();
 static UNIT_INVENTORY: OnceLock<HashMap<i16, UnitInventoryEntry>> = OnceLock::new();
 
+/// ContentType ordinal and ID in the initialized vanilla registry.
+pub(crate) fn valid_content_id(kind: u8, id: i16) -> bool {
+    static COUNTS: OnceLock<Vec<i16>> = OnceLock::new();
+    let counts = COUNTS.get_or_init(|| {
+        include_str!("content_counts.tsv")
+            .lines()
+            .skip(1)
+            .enumerate()
+            .map(|(index, line)| {
+                let mut fields = line.split('\t');
+                assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), index);
+                fields.nth(1).unwrap().parse().unwrap()
+            })
+            .collect()
+    });
+    id >= 0
+        && counts
+            .get(usize::from(kind))
+            .is_some_and(|&limit| id < limit)
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct BlockNavigation {
     pub solid: bool,

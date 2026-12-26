@@ -1,4 +1,12 @@
 [target]
+build = "160.9"
+source_tag = "v160.9"
+source_commit = "160c049424cf6f5e78b7876b3be70c1ae336b544"
+jar_filename = "160.9.jar"
+jar_size_bytes = 88584607
+jar_sha256 = "6ba1e7d9464d212eba7b1aa1808a1812b9924c0be766faa4a54a2f1511fb31a1"
+
+[previous]
 build = "160.5"
 source_tag = "v160.5"
 source_commit = "067c720a8817c1c9fb586c03898a7d948caaed56"

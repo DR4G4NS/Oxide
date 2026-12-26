@@ -93,12 +93,13 @@ pub(crate) use damage::{
     apply_enemy_pierce_building_damage, apply_enemy_pierce_player_damage, apply_enemy_rail_damage,
     apply_enemy_shared_pierce_damage, apply_enemy_splash_damage, apply_incoming_unit_damage,
     apply_incoming_unit_damage_in_world, apply_quad_bomb_heal, apply_quad_bomb_heal_for_team,
-    apply_splash_building_heal_for_team, apply_unit_armor, building_exists, damage_player,
-    damage_team_core, enemy_armor, heal_team_core, kill_enemy, nearest_player_building_in_range,
-    point_hits_segment, point_segment_distance, pvp_elimination_winner, simulate_player_combat,
-    spawn_cyerce_fragments, spawn_reign_fragments, spawn_toxopid_fragments, unit_effective_armor,
-    unit_health_rule, unit_immune_to_status, AlliedPierceTarget, EnemyPierceTarget,
-    EnemyRailTarget, EMP_HEAL_PERCENT, EMP_POWER_DAMAGE_SCL, EMP_TIME_DURATION, EMP_TIME_INCREASE,
+    apply_splash_building_heal_for_team, apply_unit_armor, attack_elimination_winner,
+    building_exists, damage_player, damage_team_core, enemy_armor, heal_team_core, kill_enemy,
+    nearest_player_building_in_range, point_hits_segment, point_segment_distance,
+    simulate_player_combat, spawn_cyerce_fragments, spawn_reign_fragments, spawn_toxopid_fragments,
+    unit_effective_armor, unit_health_rule, unit_immune_to_status, AlliedPierceTarget,
+    EnemyPierceTarget, EnemyRailTarget, EMP_HEAL_PERCENT, EMP_POWER_DAMAGE_SCL, EMP_TIME_DURATION,
+    EMP_TIME_INCREASE,
 };
 
 #[cfg(test)]

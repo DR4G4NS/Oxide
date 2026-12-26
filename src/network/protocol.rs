@@ -1,6 +1,6 @@
-//! Official 160.5 network protocol constants (packet ids).
+//! Official 160.9 network protocol constants (packet ids).
 //!
-//! Verified against official Mindustry v8 Build 160.5 desktop JAR bytecode
+//! Verified against official Mindustry v8 Build 160.9 desktop JAR bytecode
 //! and the Call.registerPackets generated registry.
 
 pub(crate) const REGISTER_UDP: u8 = 3;
@@ -9,7 +9,7 @@ pub(crate) const KEEP_ALIVE: u8 = 2;
 pub(crate) const DISCOVER_HOST: u8 = 1;
 pub(crate) const FRAMEWORK_PACKET_LEN: usize = 6;
 
-/// Packet ID from the generated registry bundled with desktop build 160.5.
+/// Packet ID from the generated registry bundled with desktop build 160.9.
 pub const CONNECT_CONFIRM_PACKET_ID: u8 = 34;
 
 pub(crate) const ADMIN_REQUEST_PACKET_ID: u8 = 7;
@@ -113,7 +113,7 @@ pub(crate) const UNIT_CONTROL_PACKET_ID: u8 = 158;
 pub(crate) const PLAYER_CLASS_ID: u8 = 12;
 pub(crate) const ALPHA_CLASS_ID: u8 = 0;
 pub(crate) const ALPHA_CONTENT_ID: i16 = 35;
-/// `UnitEntityLegacyBeta` / `UnitEntityLegacyGamma` classIds (compat/160.5/entities.json).
+/// `UnitEntityLegacyBeta` / `UnitEntityLegacyGamma` classIds (compat/160.9/entities.json).
 pub(crate) const BETA_CLASS_ID: u8 = 30;
 pub(crate) const GAMMA_CLASS_ID: u8 = 31;
 pub(crate) const BETA_CONTENT_ID: i16 = 36;
@@ -144,7 +144,7 @@ pub(crate) const MAP_HEIGHT: i32 = 300;
 pub(crate) const BUILD_RANGE: f32 = 220.0;
 pub(crate) const FACTORY_COMMAND_MARKER: u8 = 254;
 
-/// Packets annotated `unreliable = true` in desktop 160.5 that this server
+/// Packets annotated `unreliable = true` in desktop 160.9 that this server
 /// emits or accepts.
 pub(crate) fn packet_unreliable(packet_id: u8) -> bool {
     matches!(

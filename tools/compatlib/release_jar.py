@@ -59,9 +59,9 @@ class CurrentTarget:
     jar_sha256: str
 
     @classmethod
-    def from_current(cls, current: Mapping[str, Any]) -> "CurrentTarget":
+    def from_current(cls, current: Mapping[str, Any], section: str = "target") -> "CurrentTarget":
         try:
-            target = current["target"]
+            target = current[section]
             values = {
                 "build": str(target["build"]),
                 "source_tag": str(target["source_tag"]),
@@ -72,7 +72,7 @@ class CurrentTarget:
             }
         except (KeyError, TypeError, ValueError) as exc:
             raise ReleaseResolutionError(
-                "compat/current.toml is missing a required current target field"
+                f"compat/current.toml is missing a required [{section}] field"
             ) from exc
         if not values["build"] or not values["source_tag"] or not values["source_commit"]:
             raise ReleaseResolutionError("current target build/tag/commit must be non-empty")
@@ -117,10 +117,10 @@ class ItchDownload:
     archive_url: str
 
 
-def target_from_file(path: Path) -> CurrentTarget:
+def target_from_file(path: Path, section: str = "target") -> CurrentTarget:
     """Load and validate the current target from a TOML file."""
 
-    return CurrentTarget.from_current(load_current(Path(path)))
+    return CurrentTarget.from_current(load_current(Path(path)), section)
 
 
 def _urlopen(request: urllib.request.Request | str, timeout: int = 60):
@@ -836,6 +836,7 @@ def resolve_current_jar(
     *,
     current_path: Path,
     output_dir: Path,
+    section: str = "target",
     repository: str = DEFAULT_REPOSITORY,
     opener: Callable[..., Any] = _urlopen,
     itch_landing_html: str | None = None,
@@ -852,7 +853,7 @@ def resolve_current_jar(
     to a newer build.
     """
 
-    target = target_from_file(Path(current_path))
+    target = target_from_file(Path(current_path), section)
     output_dir = Path(output_dir)
     destination = output_dir / target.jar_filename
     # A cache hit still gets an exact tag-ref check.  The release asset/token
@@ -899,6 +900,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=Path(".cache/mindustry"),
         help="download/cache directory",
     )
+    parser.add_argument("--previous", action="store_true", help="verify and fetch the pinned previous client")
     parser.add_argument("--repository", default=DEFAULT_REPOSITORY, help="GitHub owner/repository")
     parser.add_argument(
         "--itch-landing-file",
@@ -935,9 +937,11 @@ def main(argv: list[str] | None = None) -> int:
             if args.itch_landing_file is not None
             else None
         )
-        target = target_from_file(args.current)
+        section = "previous" if args.previous else "target"
+        target = target_from_file(args.current, section)
         path = resolve_current_jar(
             current_path=args.current,
+            section=section,
             output_dir=args.output_dir,
             repository=args.repository,
             itch_landing_html=landing_html,
@@ -946,7 +950,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not args.quiet:
             print(
-                f"current target {target.build} verified: {path} "
+                f"{section} {target.build} verified: {path} "
                 f"size={target.jar_size_bytes} sha256={target.jar_sha256}",
                 file=sys.stderr,
             )

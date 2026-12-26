@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
@@ -12,8 +13,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-from compatlib.current import current_build, current_jar_sha256, load_current
-from compatlib.jar_identity import check_jar_sha256, sha256_file
+from compatlib.release_jar import ReleaseResolutionError, target_from_file, verify_current_jar
 
 PATCH_SAVE12_EMPTY = bytes(12)
 PATCH_SAVE13_EMPTY = bytes([0, 0, 0, 2, 0, 0, 0, 0])
@@ -31,6 +31,8 @@ def compile_probe(jar: Path) -> None:
     TOOLS_CLASSES.mkdir(parents=True, exist_ok=True)
     res = subprocess.run(
         ["javac", "-d", str(TOOLS_CLASSES), "-cp", str(jar), str(PROBE_SRC),
+         str(REPO_ROOT / "tools/inspect/ExportContentCounts.java"),
+         str(REPO_ROOT / "tools/inspect/CheckArmoredConveyor.java"),
          str(REPO_ROOT / "tools/inspect/InspectBulletCollision.java"),
          str(REPO_ROOT / "tools/inspect/InspectUnitProduction.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitReload.java"),
@@ -66,22 +68,58 @@ def run_probe(jar: Path, *args: str) -> None:
     print(res.stdout.strip())
 
 
+def fixture_probe(jar: Path, directory: Path, env_key: str, tests: list[str],
+                  probe: str, marker: str) -> None:
+    env = dict(os.environ, CARGO_TERM_COLOR="never", **{env_key: str(directory)})
+    for test in tests:
+        generated = subprocess.run(
+            ["cargo", "test", "--lib", test, "--", "--test-threads=1"],
+            cwd=REPO_ROOT, env=env, capture_output=True, text=True,
+        )
+        if generated.returncode or "1 passed; 0 failed" not in generated.stdout:
+            fail(f"{test} fixture generation failed:\n{generated.stdout}\n{generated.stderr}")
+    checked = subprocess.run(
+        ["java", "-cp", f"{jar}:{TOOLS_CLASSES}", probe, str(directory)],
+        capture_output=True, text=True,
+    )
+    if checked.returncode or marker not in checked.stdout:
+        fail(f"{probe} failed:\n{checked.stdout}\n{checked.stderr}")
+    print(checked.stdout.strip())
+
+
 def main() -> int:
-    doc = load_current()
-    build = current_build(doc)
-    want_sha = current_jar_sha256(doc)
-    jar = os.environ.get("MINDUSTRY_CURRENT_JAR") or os.environ.get("MINDUSTRY_DESKTOP_JAR")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--previous", action="store_true")
+    parser.add_argument("--check-manifest", action="store_true")
+    args = parser.parse_args()
+    target = target_from_file(REPO_ROOT / "compat/current.toml", "previous" if args.previous else "target")
+    key = "MINDUSTRY_PREVIOUS_JAR" if args.previous else "MINDUSTRY_CURRENT_JAR"
+    jar = os.environ.get(key)
+    if not args.previous and not jar:
+        jar = os.environ.get("MINDUSTRY_DESKTOP_JAR")
     if not jar:
-        fail("Set MINDUSTRY_CURRENT_JAR")
-    jar_path = Path(jar)
-    if not jar_path.exists():
-        fail(f"JAR not found: {jar}")
-    sha_err = check_jar_sha256(jar_path, want_sha)
-    if sha_err:
-        fail(sha_err)
-    got = sha256_file(jar_path)
-    print(f"== JAR behavioral probes Build {build} sha={got[:12]}... ==")
+        fail(f"Set {key}")
+    jar_path = Path(jar).resolve()
+    try:
+        identity = verify_current_jar(jar_path, target)
+    except ReleaseResolutionError as exc:
+        fail(str(exc))
+    print(f"JAR identity OK for {target.build} sha={identity.sha256}", flush=True)
+    if args.check_manifest:
+        subprocess.run([
+            sys.executable, "tools/mindustry_manifest.py",
+            "--build", target.build, "--jar", str(jar_path),
+            "--source-ref", target.source_tag, "--source-commit", target.source_commit,
+            "--check",
+        ], cwd=REPO_ROOT, check=True)
     compile_probe(jar_path)
+    counts = subprocess.run(
+        ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportContentCounts"],
+        capture_output=True, text=True,
+    )
+    if counts.returncode or counts.stdout != (REPO_ROOT / "src/game/content_counts.tsv").read_text():
+        fail(f"TypeIO content bounds differ from initialized JAR: {counts.stderr}")
+    print("OK initialized TypeIO content bounds")
     collision = subprocess.run(
         ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "InspectBulletCollision"],
         capture_output=True, text=True,
@@ -159,55 +197,22 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="jar-probes-") as tmp:
         tmp_path = Path(tmp)
-        assembler_env = dict(os.environ, OXIDE_ASSEMBLER_FIXTURE_DIR=str(tmp_path))
-        for test in ["assembler_progress_and_typed_payloads_survive_480_tick_snapshot_window",
-                     "assembler_received_unit_and_block_payloads_have_complete_in_transit_snapshots",
-                     "assembler_module_in_transit_snapshots_and_actual_json_checkpoint_keep_payloads"]:
-            assembler_fixture = subprocess.run(
-                ["cargo", "test", "--lib", test, "--", "--test-threads=1"],
-                cwd=REPO_ROOT, env=assembler_env, capture_output=True, text=True,
-            )
-            if assembler_fixture.returncode or "1 passed; 0 failed" not in assembler_fixture.stdout:
-                fail(f"Assembler fixture generation failed:\n{assembler_fixture.stdout}\n{assembler_fixture.stderr}")
-        assembler = subprocess.run(
-            ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "CheckAssemblerSemantics", str(tmp_path)],
-            capture_output=True, text=True,
-        )
-        if assembler.returncode or "ASSEMBLER_CLIENT_480_TICKS_SNAPSHOT_PASS" not in assembler.stdout:
-            fail(f"Assembler oracle failed:\n{assembler.stdout}\n{assembler.stderr}")
-        print(assembler.stdout.strip())
-        fixture_env = dict(os.environ, OXIDE_RECONSTRUCTOR_FIXTURE_DIR=str(tmp_path))
-        for test in ["survival_conveyor_delivery_reconstructor_consumes_power_from_actual_payload",
-                     "f03_unit_factory_plan_minus_one_deselects"]:
-            fixtures = subprocess.run(
-                ["cargo", "test", "--lib", test, "--", "--test-threads=1"],
-                cwd=REPO_ROOT, env=fixture_env, capture_output=True, text=True,
-            )
-            if fixtures.returncode or "1 passed; 0 failed" not in fixtures.stdout:
-                fail(f"Production fixture generation failed:\n{fixtures.stdout}\n{fixtures.stderr}")
-        snapshots = subprocess.run(
-            ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "CheckReconstructorSnapshots", str(tmp_path)],
-            capture_output=True, text=True,
-        )
-        if snapshots.returncode or "OK reconstructor complete snapshots" not in snapshots.stdout:
-            fail(f"Reconstructor snapshot read failed:\n{snapshots.stdout}\n{snapshots.stderr}")
-        print(snapshots.stdout.strip())
-        support_env = dict(os.environ, OXIDE_SUPPORT_FIXTURES=str(tmp_path))
-        for test in ["plastanium_line_fed_by_multitile_drill_survives_inspection",
-                     "support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact"]:
-            fixtures = subprocess.run(
-                ["cargo", "test", "--lib", test, "--", "--test-threads=1"],
-                cwd=REPO_ROOT, env=support_env, capture_output=True, text=True,
-            )
-            if fixtures.returncode or "1 passed; 0 failed" not in fixtures.stdout:
-                fail(f"Support fixture generation failed:\n{fixtures.stdout}\n{fixtures.stderr}")
-        support = subprocess.run(
-            ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "CheckSupportSnapshots", str(tmp_path)],
-            capture_output=True, text=True,
-        )
-        if support.returncode or "OK plastanium drill input and actual draw" not in support.stdout:
-            fail(f"Support snapshot probe failed:\n{support.stdout}\n{support.stderr}")
-        print(support.stdout.strip())
+        fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
+            "armored_conveyor_progress_across_requested_snapshot",
+        ], "CheckArmoredConveyor", f"OK armored conveyor client={target.build} ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_ASSEMBLER_FIXTURE_DIR", [
+            "assembler_progress_and_typed_payloads_survive_480_tick_snapshot_window",
+            "assembler_received_unit_and_block_payloads_have_complete_in_transit_snapshots",
+            "assembler_module_in_transit_snapshots_and_actual_json_checkpoint_keep_payloads",
+        ], "CheckAssemblerSemantics", "ASSEMBLER_CLIENT_480_TICKS_SNAPSHOT_PASS")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
+            "survival_conveyor_delivery_reconstructor_consumes_power_from_actual_payload",
+            "f03_unit_factory_plan_minus_one_deselects",
+        ], "CheckReconstructorSnapshots", "OK reconstructor complete snapshots")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SUPPORT_FIXTURES", [
+            "plastanium_line_fed_by_multitile_drill_survives_inspection",
+            "support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact",
+        ], "CheckSupportSnapshots", "OK plastanium drill input and actual draw")
         save12_patch = tmp_path / "save12-empty.patch"
         save13_patch = tmp_path / "save13-empty.patch"
         save12_patch.write_bytes(PATCH_SAVE12_EMPTY)
@@ -254,7 +259,7 @@ def main() -> int:
         fail("javap PlayerComp.bestCore missing size/distance ranking")
     print("OK javap PlayerComp.bestCore ranking present")
 
-    print(f"== JAR behavioral probes PASSED for Build {build} ==")
+    print(f"== JAR behavioral probes PASSED for Build {target.build} ==")
     return 0
 
 

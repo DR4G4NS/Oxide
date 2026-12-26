@@ -57,7 +57,7 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
     let mouse_x = input.read_f()?;
     let mouse_y = input.read_f()?;
     let rotation = input.read_f()?;
-    let _base_rotation = input.read_f()?;
+    let base_rotation = input.read_f()?;
     let velocity_x = input.read_f()?;
     let velocity_y = input.read_f()?;
     let mining_tile = input.read_i()?;
@@ -88,9 +88,16 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
             });
         } else {
             let block = input.read_s()?;
-            let rotation = input.read_b()?;
-            let _has_config = input.read_b()?;
-            let config = read_typeio_object_raw(&mut input)?;
+            if !crate::game::content::valid_content_id(1, block) {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "unknown build plan block",
+                ));
+            }
+            let rotation = input.read_b()? % 4;
+            let has_config = input.read_b()? == 1;
+            let raw = read_typeio_object_raw(&mut input)?;
+            let config = if has_config { raw } else { vec![0] };
             plans.push(BuildPlan {
                 breaking,
                 position,
@@ -105,12 +112,21 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
     let view_width = input.read_f()?;
     let view_height = input.read_f()?;
 
+    if input.position() != payload.len() as u64 {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "trailing ClientSnapshot bytes",
+        ));
+    }
     if [
         x,
         y,
         mouse_x,
         mouse_y,
         rotation,
+        base_rotation,
+        velocity_x,
+        velocity_y,
         view_x,
         view_y,
         view_width,
@@ -1129,9 +1145,8 @@ pub fn decode_building_control_select(payload: &[u8]) -> std::io::Result<i32> {
 
 /// Decodes a ClientPlanSnapshot: `i groupId` + `TypeIO.writeClientPlans`
 /// (s count + per plan: us x, us y, us blockId, [b rotation if the block
-/// rotates], TypeIO config object). Returns the group id and the RAW plan
-/// bytes (after the group id) so the server can forward them verbatim as
-/// ClientPlanSnapshotReceived (whose plan section is byte-identical).
+/// rotates], TypeIO preview config). Validate the narrower client preview
+/// grammar and normalize rotations before forwarding to either revision.
 pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<u8>)> {
     use crate::network::codec::Reads;
 
@@ -1148,14 +1163,44 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
             "invalid ClientPlanSnapshot amount",
         ));
     }
+    let mut plans = payload[plan_start..].to_vec();
     for _ in 0..amount {
         let _x = input.read_us()?;
         let _y = input.read_us()?;
-        let block = input.read_us()?;
-        if crate::game::content::block_placement(block as i16).rotate {
-            input.read_b()?;
+        let block = input.read_s()?;
+        if !crate::game::content::valid_content_id(1, block) {
+            return Err(Error::new(ErrorKind::InvalidData, "unknown preview block"));
         }
-        read_typeio_object_raw(&mut input)?;
+        if crate::game::content::block_placement(block).rotate {
+            let offset = input.position() as usize - plan_start;
+            plans[offset] = input.read_b()? % 4;
+        }
+        // TypeIO.readClientPlanConfig accepts only scalar or content values.
+        match input.read_b()? {
+            0 => (),
+            1 => {
+                input.read_i()?;
+            }
+            2 => {
+                input.read_l()?;
+            }
+            3 if input.read_f()?.is_finite() => (),
+            5 => {
+                let kind = input.read_b()?;
+                let id = input.read_s()?;
+                if !crate::game::content::valid_content_id(kind, id) {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "invalid preview content",
+                    ));
+                }
+            }
+            10 => {
+                input.read_bool()?;
+            }
+            11 if input.read_d()?.is_finite() => (),
+            _ => return Err(Error::new(ErrorKind::InvalidData, "invalid preview config")),
+        }
     }
     if input.position() != payload.len() as u64 {
         return Err(Error::new(
@@ -1163,8 +1208,7 @@ pub fn decode_client_plan_snapshot(payload: &[u8]) -> std::io::Result<(i32, Vec<
             "trailing bytes in ClientPlanSnapshot packet",
         ));
     }
-    let plans_raw = payload[plan_start..].to_vec();
-    Ok((group_id, plans_raw))
+    Ok((group_id, plans))
 }
 
 /// Builds the S2C forward for DeletePlans: `i player_id + s count + i pos[]`.
@@ -1214,7 +1258,7 @@ pub fn encode_unit_control_forward(
 }
 
 /// Builds the S2C forward for ClientPlanSnapshotReceived:
-/// `i player_id + i groupId + plan bytes` (verbatim from the sender).
+/// `i player_id + i groupId + plan bytes` (validated preview data).
 pub fn encode_client_plan_snapshot_received(
     player_id: i32,
     group_id: i32,

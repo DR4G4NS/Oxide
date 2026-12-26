@@ -42,22 +42,27 @@ import mindustry.net.Packets;
 import mindustry.world.Tile;
 
 /**
- * Real-socket smoke client using Mindustry desktop 158.1's exact serializer.
+ * Exercises the official JAR on real ArcNet TCP/UDP sockets.
  */
 public final class SmokeJoin1597 {
-    private static void validateStreamedRules(byte[] compressed) {
-        try (var input = new java.io.DataInputStream(new java.util.zip.InflaterInputStream(
-                new java.io.ByteArrayInputStream(compressed)))) {
-            if (input.readInt() != 2 || input.readInt() != 0) {
-                throw new AssertionError("unexpected current-target data-patch header");
+    private static void loadWorld(byte[] compressed, String expectedName) {
+        // NetworkIO closes its input. Keep the inflated bytes available to
+        // ensure the client's reader consumed the entire world stream.
+        try (var input = new java.util.zip.InflaterInputStream(
+                new java.io.ByteArrayInputStream(compressed))) {
+            var world = new java.io.ByteArrayInputStream(input.readAllBytes());
+            mindustry.net.NetworkIO.loadWorld(world);
+            if (world.available() != 0 || Vars.world.width() <= 0 || Vars.world.height() <= 0
+                    || !expectedName.equals(Vars.player.name) || Vars.state.rules.loadout == null) {
+                throw new AssertionError("invalid streamed world, player=" + Vars.player.name
+                    + " trailing=" + world.available());
             }
-            // A generic JSON parser accepts a string loadout; the real client cannot.
-            mindustry.game.Rules rules = mindustry.io.JsonIO.read(
-                mindustry.game.Rules.class, input.readUTF());
-            if (rules.loadout == null) throw new AssertionError("null loadout");
-            System.out.println("SMOKE_OK typed-rules loadout=" + rules.loadout);
+            System.out.println("SMOKE_OK load-world client=" + Version.buildString()
+                + " map=" + Vars.world.width() + "x" + Vars.world.height()
+                + " player=" + Vars.player.name + " trailing=0");
+            System.out.println("SMOKE_OK typed-rules loadout=" + Vars.state.rules.loadout);
         } catch (Exception error) {
-            throw new AssertionError("client cannot deserialize streamed Rules", error);
+            throw new AssertionError("client cannot load the complete world", error);
         }
     }
     private static final Field ENTITY_PACKET_DATA;
@@ -149,19 +154,36 @@ public final class SmokeJoin1597 {
         int port = args.length == 0 ? 6567 : Integer.parseInt(args[0]);
         boolean joinOnly = args.length > 1 && args[1].equals("join-only");
         boolean consoleMode = args.length > 1 && args[1].equals("console");
-        Version.build = 160;
+        boolean builder = args.length > 1 && args[1].equals("mixed-builder");
+        boolean breaker = args.length > 1 && args[1].equals("mixed-breaker");
+        boolean mixed = builder || breaker;
+        Version.init();
+        String name = mixed ? "oxide-" + Version.buildString() : "smoke-join";
+        Vars.headless = true;
+        arc.Core.app = new arc.mock.MockApplication();
+        arc.Core.settings = new arc.Settings();
         Vars.content = new ContentLoader();
         Vars.content.createBaseContent();
+        Vars.state = new mindustry.core.GameState();
+        Vars.content.init();
         Vars.world = new mindustry.core.World();
-        Vars.world.resize(300, 300).fill();
-        mindustry.gen.Groups.init();
+        Vars.player = mindustry.gen.Player.create();
         Vars.net = clientNet();
+        Vars.net.setClientConnected();
+        Vars.netClient = new mindustry.core.NetClient();
+        Vars.customMapDirectory = new arc.files.Fi("target");
+        mindustry.gen.Groups.init();
+        Vars.indexer = new mindustry.ai.BlockIndexer();
+        Vars.controlPath = new mindustry.ai.ControlPathfinder();
+        Vars.pathfinder = new mindustry.ai.Pathfinder();
 
         Client client = new Client(16384, 16384, new ArcNetProvider.PacketSerializer());
         CountDownLatch joinedTraffic = new CountDownLatch(3);
         CountDownLatch interactionResponses = new CountDownLatch(2);
         CountDownLatch constructionResponses = new CountDownLatch(2);
         CountDownLatch deconstructionResponses = new CountDownLatch(2);
+        AtomicBoolean beginPlaceSeen = new AtomicBoolean();
+        AtomicBoolean constructFinishSeen = new AtomicBoolean();
         AtomicBoolean beginBreakSeen = new AtomicBoolean();
         AtomicBoolean deconstructFinishSeen = new AtomicBoolean();
         CountDownLatch combatResponses = new CountDownLatch(2);
@@ -181,12 +203,11 @@ public final class SmokeJoin1597 {
             @Override
             public void connected(Connection connection) {
                 Packets.ConnectPacket packet = new Packets.ConnectPacket();
-                packet.version = 158;
-                packet.versionType = "official";
+                packet.versionType = Version.type;
                 packet.mods = new Seq<>();
-                packet.name = "smoke-158";
+                packet.name = name;
                 packet.locale = "en";
-                packet.uuid = "AQIDBAUGBwg=";
+                packet.uuid = breaker ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=";
                 packet.usid = "";
                 packet.mobile = false;
                 packet.color = 0xffa665ff;
@@ -204,9 +225,9 @@ public final class SmokeJoin1597 {
                     world.writeBytes(chunk.data);
                     if (world.size() == streamTotal.get()
                             && confirmed.compareAndSet(false, true)) {
-                        validateStreamedRules(world.toByteArray());
+                        loadWorld(world.toByteArray(), name);
                         connection.sendTCP(new ConnectConfirmCallPacket());
-                        if (joinOnly || consoleMode) {
+                        if (joinOnly || consoleMode || mixed) {
                             return;
                         }
                         connection.sendUDP(snapshot(connection, 1, 1));
@@ -219,7 +240,7 @@ public final class SmokeJoin1597 {
                             } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                             }
-                        }, "smoke-158-build-updates");
+                        }, "smoke-join-build-updates");
                         buildUpdates.setDaemon(true);
                         buildUpdates.start();
 
@@ -265,11 +286,12 @@ public final class SmokeJoin1597 {
                 } else if (object instanceof BeginPlaceCallPacket packet) {
                     packet.handled();
                     if (packet.x != 45 || packet.y != 100 || packet.result.id != 216) return;
-                    constructionResponses.countDown();
+                    if (beginPlaceSeen.compareAndSet(false, true)) constructionResponses.countDown();
                 } else if (object instanceof ConstructFinishCallPacket packet) {
                     packet.handled();
                     if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != 100 || packet.block.id != 216) return;
-                    constructionResponses.countDown();
+                    if (constructFinishSeen.compareAndSet(false, true)) constructionResponses.countDown();
+                    if (mixed) return;
                     if (breakingStarted.compareAndSet(false, true)) {
                         Thread breakUpdates = new Thread(() -> {
                             try {
@@ -280,20 +302,19 @@ public final class SmokeJoin1597 {
                             } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                             }
-                        }, "smoke-158-break-updates");
+                        }, "smoke-join-break-updates");
                         breakUpdates.setDaemon(true);
                         breakUpdates.start();
                     }
                 } else if (object instanceof BeginBreakCallPacket packet) {
                     packet.handled();
                     if (packet.x != 45 || packet.y != 100) return;
-                    beginBreakSeen.set(true);
-                    deconstructionResponses.countDown();
+                    if (beginBreakSeen.compareAndSet(false, true)) deconstructionResponses.countDown();
                 } else if (object instanceof DeconstructFinishCallPacket packet) {
                     packet.handled();
                     if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != 100 || packet.block.id != 216) return;
-                    deconstructFinishSeen.set(true);
-                    deconstructionResponses.countDown();
+                    if (deconstructFinishSeen.compareAndSet(false, true)) deconstructionResponses.countDown();
+                    if (mixed) return;
                     if (miningStarted.compareAndSet(false, true)) {
                         Thread miningUpdates = new Thread(() -> {
                             try {
@@ -308,7 +329,7 @@ public final class SmokeJoin1597 {
                             } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                             }
-                        }, "smoke-158-mining-updates");
+                        }, "smoke-join-mining-updates");
                         miningUpdates.setDaemon(true);
                         miningUpdates.start();
                     }
@@ -333,7 +354,7 @@ public final class SmokeJoin1597 {
                                 } catch (InterruptedException interrupted) {
                                     Thread.currentThread().interrupt();
                                 }
-                            }, "smoke-158-dead-build");
+                            }, "smoke-join-dead-build");
                             deadBuild.setDaemon(true);
                             deadBuild.start();
                         }
@@ -360,6 +381,23 @@ public final class SmokeJoin1597 {
                         + " confirmed=" + confirmed.get()
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
+            }
+            if (mixed) {
+                if (!Vars.state.rules.infiniteResources) throw new AssertionError("not sandbox");
+                System.out.println("MIXED_READY " + Version.buildString());
+                if (builder) client.sendUDP(snapshot(client, 1, 1));
+                if (!constructionResponses.await(30, TimeUnit.SECONDS)) {
+                    throw new AssertionError("missing place events, begin=" + beginPlaceSeen
+                        + " finish=" + constructFinishSeen);
+                }
+                if (breaker) client.sendUDP(snapshot(client, 1, 2));
+                if (!deconstructionResponses.await(10, TimeUnit.SECONDS) || !client.isConnected()) {
+                    throw new AssertionError("missing break events, begin=" + beginBreakSeen
+                        + " finish=" + deconstructFinishSeen);
+                }
+                System.out.println("SMOKE_OK mixed client=" + Version.buildString()
+                    + " role=" + args[1] + " place=true break=true");
+                return;
             }
             if (joinOnly) {
                 Thread.sleep(1200);

@@ -572,19 +572,24 @@ pub async fn handle_tcp(
                 world.player_profiles.insert(uuid.clone(), combat.clone());
                 world.persistence_dirty.store(true, Ordering::Relaxed);
                 let template = network_template_with_plans(&world)?;
-                let world_stream =
-                    crate::engine::world_stream::personalize_current_with_state_mode_and_rand(
-                        &template,
-                        player_id,
-                        &connect.name,
-                        connect.color,
-                        (combat.x, combat.y),
+                let is_admin_player = admin.is_admin(&connect.uuid);
+                let world_stream = crate::engine::world_stream::personalize_for_session(
+                    &template,
+                    crate::engine::world_stream::StreamPlayer {
+                        id: player_id,
+                        name: &connect.name,
+                        color: connect.color,
+                        position: Some((combat.x, combat.y)),
+                        team,
+                        admin: is_admin_player,
+                    },
+                    (
                         world.game_state.wave.load(Ordering::Relaxed),
                         *world.game_state.wave_time.read(),
                         f64::from(*world.game_state.simulation_time.read()),
-                        world.game_state.extras.rand_seeds(),
-                    )?;
-                let is_admin_player = admin.is_admin(&connect.uuid);
+                    ),
+                    world.game_state.extras.rand_seeds(),
+                )?;
                 let session = SessionPlayer {
                     id: player_id,
                     controlled_unit: crate::network::world::ControlledUnit::Core,
@@ -2007,18 +2012,23 @@ pub async fn handle_tcp(
                 let player = session_player.as_ref().ok_or_else(|| {
                     Error::new(ErrorKind::InvalidData, "RequestWorld before ConnectPacket")
                 })?;
-                let world_stream =
-                    crate::engine::world_stream::personalize_current_with_state_mode_and_rand(
-                        &template,
-                        player.id,
-                        &player.name,
-                        player.color,
-                        (player.x, player.y),
+                let world_stream = crate::engine::world_stream::personalize_for_session(
+                    &template,
+                    crate::engine::world_stream::StreamPlayer {
+                        id: player.id,
+                        name: &player.name,
+                        color: player.color,
+                        position: Some((player.x, player.y)),
+                        team: player_team(&world, player),
+                        admin: admin.is_admin(&player.uuid),
+                    },
+                    (
                         world.game_state.wave.load(Ordering::Relaxed),
                         *world.game_state.wave_time.read(),
                         f64::from(*world.game_state.simulation_time.read()),
-                        world.game_state.extras.rand_seeds(),
-                    )?;
+                    ),
+                    world.game_state.extras.rand_seeds(),
+                )?;
                 send_world_stream(&mut writer, &world_stream).await?;
             }
             Ok(Packet::Unknown {

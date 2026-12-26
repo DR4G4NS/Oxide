@@ -3,13 +3,13 @@ set -euo pipefail
 
 # Real-socket join smoke against the official current-target desktop JAR.
 # Uses the same battle-tested client flow as smoke_join_158.sh, compiled
-# against the 160.5 JAR so every packet is produced by the official
+# against the selected JAR so every packet is produced by the official
 # serializer, and announces Version.build = 160 like a real 160.x client.
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-desktop_jar="${MINDUSTRY_CURRENT_JAR:-$project_dir/.cache/mindustry/160.5.jar}"
+desktop_jar="${MINDUSTRY_CURRENT_JAR:-$project_dir/.cache/mindustry/160.9.jar}"
 smoke_port="${1:-6597}"
-class_dir="$project_dir/target/protocol-1605-classes"
+class_dir="$project_dir/target/protocol-160-classes"
 
 cd "$project_dir"
 case "${OXIDE_SMOKE_PROFILE:-release}" in
@@ -19,13 +19,13 @@ case "${OXIDE_SMOKE_PROFILE:-release}" in
 esac
 mkdir -p "$class_dir"
 javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SmokeJoin1597.java
-run_dir="$(mktemp -d "$project_dir/target/smoke-join-1605.XXXXXX")"
+run_dir="$(mktemp -d "$project_dir/target/smoke-join-160.XXXXXX")"
 server_log="$run_dir/server.log"
 save_file="$run_dir/world.json"
 server_args=(--no-tui)
 client_args=()
 if [[ -n "${OXIDE_SMOKE_MAP_FILE:-}" ]]; then
-    server_args+=(--map-file "$OXIDE_SMOKE_MAP_FILE" --mode "${OXIDE_SMOKE_MODE:-survival}")
+    server_args+=(--map-file "$(realpath "$OXIDE_SMOKE_MAP_FILE")" --mode "${OXIDE_SMOKE_MODE:-survival}")
     client_args+=(join-only)
 else
     cp "$project_dir/tools/smoke/smoke-world-158.json" "$save_file"
@@ -41,11 +41,11 @@ path.write_text(json.dumps(world))
 PY
 fi
 
-"$oxide_binary" \
+(cd "$run_dir" && exec "$project_dir/$oxide_binary" \
     --port "$smoke_port" \
     --save-file "$save_file" \
     "${server_args[@]}" \
-    >"$server_log" 2>&1 &
+    >"$server_log" 2>&1) &
 server_pid=$!
 
 cleanup() {
@@ -64,4 +64,4 @@ if ! grep -q "finished loading the world" "$server_log"; then
     echo "Server did not confirm the joined state. Log: $server_log" >&2
     exit 1
 fi
-echo "160.5 join smoke passed."
+echo "$desktop_jar join smoke passed."

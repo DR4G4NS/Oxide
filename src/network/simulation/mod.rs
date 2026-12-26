@@ -1051,6 +1051,11 @@ pub fn spawn_world_simulation(
                     );
                 }
             }
+            // An overdue interval is immediately ready. Give socket tasks
+            // a turn even when every step on a large map exceeds the period.
+            if iteration.elapsed() >= interval.period() {
+                tokio::task::yield_now().await;
+            }
         }
     });
 }

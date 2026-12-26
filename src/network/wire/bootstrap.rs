@@ -789,12 +789,11 @@ pub fn host_map(
 
     // Players keep their identity; their combat state respawns at the new
     // map's core of their own team (PvP maps carry one core per team).
-    let (spawn_x, spawn_y) = core_world_for_team(&world, 1);
     let mut restreamed = 0usize;
     let mut kicked = 0usize;
     let mut next_player_unit_id = world.next_player_unit_id.load(Ordering::Relaxed);
     for connection in connections.iter() {
-        let player_id = 1_000_000 + *connection.key();
+        let player_id = 1_000_000i32.wrapping_add(*connection.key());
         let Some(session) = sessions
             .iter()
             .find(|session| session.id == player_id)
@@ -912,19 +911,22 @@ pub fn host_map(
     let tick = f64::from(*world.game_state.simulation_time.read());
     let begin_frame = frame_generated_packet(WORLD_DATA_BEGIN_PACKET_ID, &[], false)?;
     for connection in connections.iter() {
-        let player_id = 1_000_000 + *connection.key();
+        let player_id = 1_000_000i32.wrapping_add(*connection.key());
         let Some(session) = sessions.iter().find(|session| session.id == player_id) else {
             continue;
         };
-        let stream = crate::engine::world_stream::personalize_current_with_state_mode_and_rand(
+        let team = crate::network::wire::auth::player_team(&world, session);
+        let stream = crate::engine::world_stream::personalize_for_session(
             &network_template_with_plans(&world)?,
-            player_id,
-            &session.name,
-            session.color,
-            (spawn_x, spawn_y),
-            wave,
-            wave_time,
-            tick,
+            crate::engine::world_stream::StreamPlayer {
+                id: player_id,
+                name: &session.name,
+                color: session.color,
+                position: Some(core_world_for_team(&world, team)),
+                team,
+                admin: session.admin,
+            },
+            (wave, wave_time, tick),
             world.game_state.extras.rand_seeds(),
         )?;
         enqueue_outbound(&connection, begin_frame.clone(), true);

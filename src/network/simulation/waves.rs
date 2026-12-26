@@ -356,25 +356,14 @@ pub fn simulate_waves_and_enemies(
         emit_game_over_packet_with_winner(world, out, world.wave_rules.read().default_team);
     }
 
-    // attackMode (Pvp/Attack): last-team-standing wins; a team loses when its
-    // cores are all destroyed (core-destruction paths already fire game over).
-    if attack_mode {
-        let mut alive: Vec<u8> = Vec::new();
-        if crate::network::world::core_health_for_team(world, 1) > 0.0
-            || world.players.iter().any(|p| p.team == 1 && !p.dead)
-        {
-            alive.push(1);
-        }
-        let enemy_teams: std::collections::HashSet<u8> =
-            world.enemies.iter().map(|e| e.team).collect();
-        for team in enemy_teams {
-            alive.push(team);
-        }
-        alive.sort_unstable();
-        alive.dedup();
-        if alive.len() == 1 && !world.game_state.game_over.load(Ordering::Relaxed) {
-            world.game_state.game_over.store(true, Ordering::Relaxed);
-            emit_game_over_packet_with_winner(world, out, alive[0]);
+    if attack_mode
+        && can_game_over
+        && *world.game_state.mode.read() != crate::state::game_state::GameMode::Sandbox
+    {
+        if let Some(winner) = attack_elimination_winner(world) {
+            if !world.game_state.game_over.swap(true, Ordering::Relaxed) {
+                emit_game_over_packet_with_winner(world, out, winner);
+            }
         }
     }
 

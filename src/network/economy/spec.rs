@@ -37,13 +37,10 @@ pub(crate) const MONO_MINE_RANGE: f32 = 70.0;
 
 pub(crate) fn item_transport_speed(block: i16) -> Option<f32> {
     match block {
-        // Blocks.java 158.1: conveyor 0.046, titanium-conveyor 0.0801,
-        // armored-conveyor 0.08. The client animates at these rates between
-        // 6 s block snapshots; a slower server speed makes every correction
-        // teleport items backward.
+        // Build 160.9 brings the armored conveyor up to titanium speed.
+        // The server simulates one shared world even with 160.5 peers.
         257 => Some(0.046),
-        258 => Some(0.0801),
-        260 => Some(0.08),
+        258 | 260 => Some(0.0801),
         262 => Some(1.0 / 74.0),
         263 => Some(0.5),
         // Router.java:14 speed = 8f with time += 1/speed * delta(): one

@@ -12,6 +12,18 @@ pub const MAX_BASELINE_SAVE_VERSION: i32 = crate::compat_target::CURRENT_SAVE_VE
 const MAX_REGION_SIZE: usize = 64 * 1024 * 1024;
 const MAX_MAP_TILES: usize = 4_000_000;
 
+/// SaveVersion bounds each side, including the legacy readers. Retain the
+/// server's independent allocation budget for dense maps.
+pub(crate) fn checked_map_area(width: usize, height: usize) -> std::io::Result<usize> {
+    const MAX_SIDE: usize = 8192;
+    width
+        .checked_mul(height)
+        .filter(|&area| {
+            width <= MAX_SIDE && height <= MAX_SIDE && area > 0 && area <= MAX_MAP_TILES
+        })
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "map dimensions exceed safety limit"))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaveMeta {
     pub version: i32,
@@ -210,12 +222,7 @@ impl SaveIO {
         let _map_len = zlib.read_i32::<BigEndian>()?;
         let width = zlib.read_u16::<BigEndian>()?;
         let height = zlib.read_u16::<BigEndian>()?;
-        let total = (width as usize)
-            .checked_mul(height as usize)
-            .filter(|total| *total <= MAX_MAP_TILES)
-            .ok_or_else(|| {
-                Error::new(ErrorKind::InvalidData, "map dimensions exceed safety limit")
-            })?;
+        let total = checked_map_area(width.into(), height.into())?;
         let mut tiles = vec![Tile::default(); total];
 
         Self::read_map_floors(zlib, total, &mut tiles)?;
@@ -814,10 +821,10 @@ pub fn write_msav_map_region(
     dynamic_tiles: &dashmap::DashMap<i32, crate::network::world::DynamicTile>,
     version: i32,
 ) -> std::io::Result<Vec<u8>> {
+    let total = checked_map_area(width, height)?;
     let mut out = Vec::new();
     out.extend_from_slice(&(width as u16).to_be_bytes());
     out.extend_from_slice(&(height as u16).to_be_bytes());
-    let total = width * height;
     // floors + overlays with consecutive-run compression.
     let mut i = 0usize;
     while i < total {

@@ -126,10 +126,53 @@ fn conveyor_handoff_removes_only_fifo_head() {
 }
 
 #[test]
-fn conveyor_257_speed_matches_blocks_java_158_1() {
+fn conveyor_speed_matches_current_client() {
     assert_eq!(item_transport_speed(257), Some(0.046));
     assert_eq!(item_transport_speed(258), Some(0.0801));
-    assert_eq!(item_transport_speed(260), Some(0.08));
+    assert_eq!(item_transport_speed(260), Some(0.0801));
+}
+
+#[test]
+fn armored_conveyor_progress_across_requested_snapshot() {
+    use crate::network::codec::read_tcp_packet;
+    use crate::network::protocol::BLOCK_SNAPSHOT_PACKET_ID;
+    use crate::network::wire::encode_block_snapshot;
+    let world = erekir_test_world();
+    let pos = (10 << 16) | 10;
+    world.tiles.insert(pos, erekir_tile(pos, 260, 0));
+    let power = HashMap::new();
+    for tick in 1..=480 {
+        if tick == 353 {
+            let mut tile = world.tiles.get_mut(&pos).unwrap();
+            tile.conveyor_items = vec![(0, 0.0)];
+            tile.stored_item = 0;
+            tile.stored_amount = 1;
+        }
+        simulate_logistics(&world, 1.0, &power);
+        if matches!(tick, 360 | 480) {
+            let tile = world.tiles.get(&pos).unwrap().clone();
+            let expected = if tick == 360 { 8.0 * 0.0801 } else { 1.0 };
+            assert_eq!(tile.conveyor_items.len(), 1);
+            assert!((tile.conveyor_items[0].1 - expected).abs() < 0.00001);
+            // Belts are client-predicted. A request uses the single-tile
+            // BlockSnapshot path, even though the periodic batch skips it.
+            let frame = encode_block_snapshot(&world, &tile, &power)
+                .unwrap()
+                .unwrap();
+            let packet = read_tcp_packet(frame.as_slice()).unwrap();
+            assert_eq!(packet[0], BLOCK_SNAPSHOT_PACKET_ID);
+            assert_eq!(&packet[1..3], &1_i16.to_be_bytes());
+            assert_eq!(&packet[5..9], &pos.to_be_bytes());
+            assert_eq!(&packet[9..11], &260_i16.to_be_bytes());
+            if let Some(dir) = std::env::var_os("OXIDE_CLIENT_FIXTURES") {
+                std::fs::write(
+                    std::path::PathBuf::from(dir).join(format!("armored-{tick}.bin")),
+                    &packet[1..],
+                )
+                .unwrap();
+            }
+        }
+    }
 }
 
 fn decode_conveyor_sync_items(tile: &DynamicTile) -> Vec<(i16, f32)> {
