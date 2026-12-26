@@ -159,37 +159,15 @@ fn logic_move_to(
     smooth: f32,
     delta_ticks: f32,
 ) {
-    let (_, _, _, omni, _) = unit_move_physics(unit.unit_type);
-    let speed = crate::network::combat::terrain_speed(world, unit);
-    let dx = target_x - unit.x;
-    let dy = target_y - unit.y;
-    let length_sq = dx * dx + dy * dy;
-    if length_sq == 0.0 {
-        return;
-    }
-    let length = if circle_length <= 0.001 {
-        1.0
-    } else {
-        ((length_sq.sqrt() - circle_length) / smooth).clamp(-1.0, 1.0)
-    };
-    let desired = speed * length;
-    let scale = (desired * desired / length_sq).sqrt();
-    let (mut desired_x, mut desired_y) = (dx * scale, dy * scale);
-    if length < 0.0 {
-        if length >= -0.5 || (unit.elevation < 0.09 && circle_length == 1.0) {
-            return;
-        }
-        desired_x = -desired_x;
-        desired_y = -desired_y;
-    }
-    if desired_x == 0.0 && desired_y == 0.0 {
-        return;
-    }
-    if omni {
-        logic_move_at(unit, desired_x, desired_y, delta_ticks);
-    } else {
-        logic_rotate_move(unit, desired_x, desired_y, delta_ticks);
-    }
+    super::steering::approach(
+        world,
+        unit,
+        (target_x, target_y),
+        circle_length,
+        smooth,
+        unit.elevation >= 0.09 || circle_length != 1.,
+        delta_ticks,
+    );
 }
 
 /// `Unit.closestEnemyCore()` (desktop 159.7 LogicAI autoPathfind): nearest

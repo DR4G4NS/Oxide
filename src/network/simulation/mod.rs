@@ -762,7 +762,6 @@ pub fn spawn_world_simulation(
             dirty |= simulate_drowning(&world, &connections, delta);
             dirty |= simulate_player_combat(&world, &connections, delta);
             dirty |= simulate_auto_doors(&world, &connections, delta);
-            dirty |= simulate_unit_elevation(&world, delta);
             dirty |= simulate_payload_carriers(&world, &connections, delta);
             dirty |= simulate_assist_units(&world, delta);
             dirty |= simulate_builder_units(&world, &connections, delta);
@@ -773,6 +772,7 @@ pub fn spawn_world_simulation(
                 dirty |= simulate_breaks(&world, &connections, delta);
             }
             dirty |= simulate_support_units(&world, &connections, delta);
+            dirty |= simulate_unit_elevation(&world, delta);
             dirty |= simulate_erekir_builder_repair(&world, &connections, delta);
             dirty |= simulate_unit_collisions(&world);
             if !health_updates.is_empty() {

@@ -23,6 +23,7 @@ pub(crate) use unit_orders::{
 };
 pub(crate) mod mining;
 pub(crate) mod nearby;
+pub(crate) mod steering;
 pub(crate) use mining::{
     choose_navigation_step, choose_navigation_step_with, enemy_navigation_target,
     heal_building_for_team, move_repair_unit, move_unit_toward, navigation_tile_avoided,

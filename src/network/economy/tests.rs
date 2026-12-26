@@ -11576,6 +11576,14 @@ fn miner_transfer_ticks_and_command_queue_match_client() {
     let out = DashMap::new();
     let mut data = Vec::new();
     for tick in 1..=800 {
+        // Same fixed starting point as CheckOrders, independent of flight.
+        {
+            let mut mono = world.enemies.get_mut(&1).unwrap();
+            mono.x = 16.;
+            mono.y = 8.;
+            mono.velocity_x = 0.;
+            mono.velocity_y = 0.;
+        }
         advance_mining_transfers(&world, 1.);
         simulate_mono_mining(&world, &out, 1, 1.);
         let target = world.mono_mining_targets.get(&1).unwrap().mine_tile;
@@ -11633,6 +11641,7 @@ mod routing;
 mod stacks;
 
 mod drivers;
+mod miner_flight;
 mod pads;
 mod payload_drivers;
 mod payload_lines;
