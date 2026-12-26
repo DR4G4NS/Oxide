@@ -49,7 +49,7 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         // JAR dump: LiquidJunction carries a nominal 10f capacity (never
         // used for storage - junctions route and reject accepts).
         292 | 297 => Some(10.0),
-        293 | 294 => Some(100.0),
+        293 | 294 => Some(crate::game::content::block_stats(block).liquid_capacity),
         300 => Some(1_000.0),
         301 => Some(2_700.0),
         311 => Some(10.0),
@@ -347,6 +347,14 @@ pub(crate) fn accept_liquid_from(
     // 949-953: `next.team == team` before any flow): read BEFORE taking the
     // target guard — dynamic_at iterates world.tiles and must never run while
     // a get_mut guard on the same map is alive (DashMap shard deadlock).
+    if let Some(t) = dynamic_at(world, target_key).filter(|t| matches!(t.block, 293 | 294)) {
+        if !t.enabled
+            || source
+                .is_some_and(|from| !crate::network::buildings::bridge::accepts(world, &t, from))
+        {
+            return 0.;
+        }
+    }
     let target_team = dynamic_at(world, target_key)
         .map(|tile| tile.team)
         .unwrap_or(255);
@@ -521,12 +529,13 @@ pub(crate) fn simulate_liquids(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world
+    let mut keys: Vec<_> = world
         .tiles
         .iter()
         .filter(|tile| liquid_capacity(tile.block).is_some())
         .map(|tile| *tile.key())
         .collect();
+    keys.sort_unstable();
     let mut changed = false;
     for key in &keys {
         let Some(snapshot) = world.tiles.get(key).map(|tile| tile.clone()) else {
@@ -551,9 +560,25 @@ pub(crate) fn simulate_liquids(
         }
     }
     for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
+        let Some(mut snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
         };
+        let bridge = matches!(snapshot.block, 293 | 294);
+        if bridge {
+            changed |= crate::network::buildings::bridge::advance(
+                world,
+                snapshot,
+                delta_ticks,
+                power.get(&key).copied().unwrap_or(0.),
+            );
+            let Some(updated) = world.tiles.get(&key).map(|t| t.clone()) else {
+                continue;
+            };
+            snapshot = updated;
+            if !crate::network::buildings::bridge::can_flow(&snapshot, None) {
+                continue;
+            }
+        }
         let (source_liquid, source_amount, separate_output) = if snapshot.block == 189 {
             (3, snapshot.output_liquid_amount, true)
         } else {
@@ -571,7 +596,7 @@ pub(crate) fn simulate_liquids(
         // The flow itself has NO delta scaling: each simulate_liquids call
         // applies ONE discrete pressure step (+ leak), exactly like one
         // official updateTile call on a laggy frame with delta > 1.
-        if source_amount <= 0.0001 {
+        if source_amount <= if bridge { 0. } else { 0.0001 } {
             continue;
         }
         if !liquid_can_output(snapshot.block, source_liquid) {
@@ -619,7 +644,10 @@ pub(crate) fn simulate_liquids(
                 (delta_ticks * snapshot.modifiers.time_scale * 1.2 * efficiency).min(source_amount)
             };
         for target in targets {
-            if remaining_transfer <= 0.0001 {
+            if bridge && !crate::network::buildings::bridge::can_flow(&snapshot, Some(target)) {
+                continue;
+            }
+            if remaining_transfer <= 0. {
                 break;
             }
             let dest = resolve_liquid_destination(world, key, target);
@@ -639,14 +667,11 @@ pub(crate) fn simulate_liquids(
                     .map(|tile| tile.liquid_amount)
                     .unwrap_or(0.0)
             };
-            if live_amount <= 0.0001 {
+            if live_amount <= 0. {
                 break;
             }
             let mut offered = remaining_transfer.min(live_amount);
             if conduit || bridge_link.is_some() {
-                if snapshot.block == 294 && bridge_link.is_some() && efficiency <= 0.0001 {
-                    continue;
-                }
                 let pressure = match snapshot.block {
                     287 | 288 => 1.025,
                     296 => 1.03,
@@ -665,7 +690,7 @@ pub(crate) fn simulate_liquids(
                 // so pressure > 1 can never offer more than one full source
                 // capacity per step (BuildingComp.java:951-953).
                 offered = ((fract - ofract).clamp(0.0, 1.0) * capacity).min(live_amount);
-                if offered <= 0.0001 {
+                if offered <= 0. {
                     continue;
                 }
             } else if is_liquid_source {
@@ -684,7 +709,7 @@ pub(crate) fn simulate_liquids(
                     .unwrap_or(0.0);
                 offered = dump_liquid_offer(live_amount, capacity, dest_amount, dest_cap, 2.0)
                     .min(remaining_transfer);
-                if offered <= 0.0001 {
+                if offered <= 0. {
                     continue;
                 }
             } else if let Some(scaling) = dump_scaling {
@@ -698,7 +723,7 @@ pub(crate) fn simulate_liquids(
                     .map(|next| same_liquid_amount(next, source_liquid))
                     .unwrap_or(0.0);
                 offered = dump_liquid_offer(live_amount, capacity, dest_amount, dest_cap, scaling);
-                if offered <= 0.0001 {
+                if offered <= 0. {
                     continue;
                 }
             }
@@ -706,12 +731,15 @@ pub(crate) fn simulate_liquids(
             if accepted > 0.0 {
                 remaining_transfer -= accepted;
                 if let Some(mut source) = world.tiles.get_mut(&key) {
+                    if bridge {
+                        crate::network::buildings::bridge::mark_flow(&mut source, accepted);
+                    }
                     if separate_output {
                         source.output_liquid_amount =
                             (source.output_liquid_amount - accepted).max(0.0);
                     } else {
                         source.liquid_amount = (source.liquid_amount - accepted).max(0.0);
-                        if source.liquid_amount <= 0.0001 {
+                        if source.liquid_amount <= 0. {
                             source.liquid_amount = 0.0;
                             source.stored_liquid = -1;
                         }
@@ -735,7 +763,7 @@ pub(crate) fn simulate_liquids(
                     if leaked > 0.0001 {
                         let liquid = source.stored_liquid;
                         source.liquid_amount = (source.liquid_amount - leaked).max(0.0);
-                        if source.liquid_amount <= 0.0001 {
+                        if source.liquid_amount <= 0. {
                             source.liquid_amount = 0.0;
                             source.stored_liquid = -1;
                         }

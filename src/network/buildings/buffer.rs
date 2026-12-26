@@ -102,7 +102,12 @@ impl Buffer {
         if n > len || len > 127 || usize::from(n) > capacity {
             return Err(invalid("invalid transport buffer length"));
         }
-        b.used = n;
+        // ItemBuffer.read clamps a completely full queue to length - 1.
+        // DirectionalItemBuffer keeps its full index across a reload.
+        b.used = match format {
+            Format::Bridge => n.min(len.saturating_sub(1)),
+            Format::Junction => n,
+        };
         for i in 0..usize::from(len) {
             let word = r.read_l()?;
             if let Some(slot) = b.words.get_mut(i) {

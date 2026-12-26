@@ -8,6 +8,7 @@
 //! tail are all byte arrays, but they are not interchangeable protocols.
 
 pub(crate) mod base;
+pub mod bridge;
 pub(crate) mod buffer;
 pub(crate) mod construction;
 #[cfg(test)]

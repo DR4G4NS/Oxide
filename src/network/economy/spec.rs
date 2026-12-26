@@ -9,7 +9,6 @@ use crate::network::world::*;
 use super::{dynamic_at, frame_generated_packet};
 use crate::network::wire::auth::player_team;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::network::buildings::construction::base_block;
@@ -40,15 +39,6 @@ pub(crate) fn item_transport_speed(
         257 | 258 | 260 => Some(s.speed),
         262 | 266 | 267 => Some(1.0 / s.speed),
         263 => Some(1.0 / s.transport_time),
-        _ => None,
-    }
-}
-
-pub(crate) fn item_transport_capacity(block: i16) -> Option<i32> {
-    let s = crate::game::building::transport(block)?;
-    match block {
-        257..=260 | 263 | 266 | 267 => Some(s.capacity),
-        262 => Some(s.buffer as i32),
         _ => None,
     }
 }
@@ -221,48 +211,18 @@ pub(crate) fn accept_logistics_item_from(
     if is_plain_conveyor(snapshot.block) {
         return accept_plain_conveyor_item(world, target_key, item, source);
     }
+    if matches!(snapshot.block, 262 | 263) {
+        return crate::network::buildings::bridge::accept_item(world, &snapshot, source, item);
+    }
     let Some(mut target) = world.tiles.get_mut(&target_key) else {
         return false;
     };
-    if let Some(capacity) = item_transport_capacity(target.block) {
-        // Conveyors and bridges queue items with individual positions (the
-        // official ConveyorBuild keeps ids/xs/ys per item); routers keep the
-        // legacy single-slot fields.
-        if matches!(target.block, 266 | 267) {
-            if target.stored_amount >= capacity
-                || (target.stored_amount > 0 && target.stored_item != item)
-            {
-                return false;
-            }
-            target.stored_item = item;
-            target.stored_amount += 1;
-            return true;
-        }
-        let legacy_amount = if target.conveyor_items.is_empty() {
-            target.stored_amount.max(0)
-        } else {
-            0
-        };
-        let legacy_item = target.stored_item;
-        let legacy_progress = target.transport_progress;
-        let front_item = target
-            .conveyor_items
-            .first()
-            .map(|(stored, _)| *stored)
-            .unwrap_or(legacy_item);
-        if target.conveyor_items.len() + legacy_amount as usize >= capacity as usize
-            || (legacy_amount > 0 && legacy_item != item)
-            || (!target.conveyor_items.is_empty() && front_item != item)
-        {
+    if matches!(target.block, 266 | 267) {
+        if target.stored_amount > 0 {
             return false;
         }
-        if legacy_amount > 0 {
-            // Migrate the legacy shared slot into the per-item list.
-            target.conveyor_items.push((legacy_item, legacy_progress));
-        }
-        target.conveyor_items.push((item, 0.0));
         target.stored_item = item;
-        target.stored_amount = i32::try_from(target.conveyor_items.len()).unwrap_or(i32::MAX);
+        target.stored_amount = 1;
         return true;
     }
     if crate::game::turrets::turret(target.block).is_some() {
@@ -815,8 +775,8 @@ pub(crate) fn configured_link(tile: &DynamicTile, width: i32, height: i32) -> Op
         [7, rest @ ..] if rest.len() >= 8 => {
             let dx = i32::from_be_bytes(rest[0..4].try_into().ok()?);
             let dy = i32::from_be_bytes(rest[4..8].try_into().ok()?);
-            let x = (tile.position >> 16) as i16 as i32 + dx;
-            let y = tile.position as i16 as i32 + dy;
+            let x = (tile.position >> 16).checked_add(dx)?;
+            let y = i32::from(tile.position as i16).checked_add(dy)?;
             ((0..width).contains(&x) && (0..height).contains(&y))
                 .then_some((x << 16) | (y as u16 as i32))
         }
@@ -850,37 +810,14 @@ pub(crate) fn valid_bridge_link(
         return None;
     }
     let target = configured_link(tile, world.width, world.height)?;
-    let tx = (target >> 16) as i16 as i32;
-    let ty = target as i16 as i32;
-    let x = (tile.position >> 16) as i16 as i32;
-    let y = tile.position as i16 as i32;
-    let distance = (tx - x).abs() + (ty - y).abs();
-    if distance <= 1
-        || distance > range
-        || (tx != x && ty != y)
-        || dynamic_at(world, target)
-            .is_none_or(|other| other.block != tile.block || other.team != tile.team)
-    {
+    if crate::network::buildings::bridge::distance(tile.position, target)? > range {
         return None;
     }
-    Some(target)
-}
-
-pub(crate) fn incoming_bridge_sources(
-    world: &DynamicWorld,
-    receiver: &DynamicTile,
-) -> HashSet<i32> {
-    let range = if receiver.block == 262 { 4 } else { 12 };
-    world
-        .tiles
-        .iter()
-        .filter(|source| {
-            source.block == receiver.block
-                && source.team == receiver.team
-                && valid_bridge_link(world, source, range) == Some(receiver.position)
-        })
-        .map(|source| source.position)
-        .collect()
+    let other = dynamic_at(world, target)?;
+    (other.block == tile.block
+        && other.team == tile.team
+        && configured_link(&other, world.width, world.height) != Some(tile.position))
+    .then_some(target)
 }
 
 pub(crate) fn offset_position(position: i32, rotation: u8) -> i32 {

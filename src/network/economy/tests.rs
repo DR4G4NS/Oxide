@@ -4667,6 +4667,15 @@ fn liquid_bridge_crosses_official_span_and_rejects_beyond() {
     dest.occupied = vec![in_range];
     world.tiles.insert(src, source);
     world.tiles.insert(in_range, dest);
+    for _ in 0..8 {
+        simulate_liquids(
+            &world,
+            &crate::network::outbound::NOOP,
+            1.,
+            &std::collections::HashMap::new(),
+        );
+        assert_eq!(world.tiles.get(&in_range).unwrap().liquid_amount, 0.);
+    }
     simulate_liquids(
         &world,
         &crate::network::outbound::NOOP,
@@ -11582,5 +11591,6 @@ fn miner_transfer_ticks_and_command_queue_match_client() {
 }
 
 mod belts;
+mod bridges;
 mod junction;
 mod projectors;

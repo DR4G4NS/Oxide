@@ -57,8 +57,12 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         314 => (1.6, 0.0, 0.0, 0.0),
         284 => (0.0, 0.3, 0.0, 0.0),
         285 => (0.0, 1.3, 0.0, 0.0),
-        294 => (0.0, 0.3, 0.0, 0.0),
-        263 => (0.0, 0.3, 0.0, 0.0),
+        263 | 294 => (
+            0.0,
+            crate::game::content::block_stats(block).power_usage,
+            0.0,
+            0.0,
+        ),
         271 => (0.0, 1.75, 0.0, 0.0),
         329 => (0.0, 1.5, 0.0, 0.0),
         330 => (0.0, 80.0 / 60.0, 0.0, 0.0), // consumePower(80f/60f)
@@ -340,6 +344,9 @@ pub(crate) fn output_item_fits(
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     if !tile.enabled {
         return false;
+    }
+    if matches!(tile.block, 263 | 294) {
+        return crate::network::buildings::bridge::consumes_power(tile);
     }
     if let Some(s) = crate::game::building::projector(tile.block) {
         return s.has_boost || crate::network::buildings::projector::supplied(tile, s);

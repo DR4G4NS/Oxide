@@ -15,8 +15,7 @@ use crate::network::economy::items_for_team;
 use crate::network::economy::payload::{decode_constructor_recipe, valid_payload_mass_driver_link};
 use crate::network::economy::spec::{
     configured_item, configured_link, factory_recipe, generator_fuel, inventory_count,
-    mass_driver_state, storage_capacity, storage_linked_to_core, valid_bridge_link,
-    valid_mass_driver_link,
+    mass_driver_state, storage_capacity, storage_linked_to_core, valid_mass_driver_link,
 };
 use crate::network::economy::*;
 use crate::network::protocol::*;
@@ -1649,10 +1648,10 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
         return Ok(());
     }
     let mut liquids = Vec::<(i16, f32)>::new();
-    if tile.stored_liquid >= 0 && tile.liquid_amount > 0.0001 {
+    if tile.stored_liquid >= 0 && tile.liquid_amount > 0. {
         liquids.push((tile.stored_liquid, tile.liquid_amount));
     }
-    if tile.output_liquid_amount > 0.0001 {
+    if tile.output_liquid_amount > 0. {
         if let Some((_, amount)) = liquids.iter_mut().find(|(liquid, _)| *liquid == 3) {
             *amount += tile.output_liquid_amount;
         } else {
@@ -1918,61 +1917,7 @@ pub fn encode_liquid_bridge_sync(
     power: &std::collections::HashMap<i32, f32>,
     world: Option<&DynamicWorld>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    let range = if tile.block == 293 { 4 } else { 12 };
-    let (width, height) =
-        world.map_or((MAP_WIDTH, MAP_HEIGHT), |world| (world.width, world.height));
-    let link = configured_link(tile, width, height).unwrap_or(-1);
-    let valid_link = world.and_then(|world| valid_bridge_link(world, tile, range));
-    let efficiency = if tile.block == 294 {
-        power.get(&tile.position).copied().unwrap_or(0.0)
-    } else {
-        1.0
-    }
-    .clamp(0.0, 1.0);
-    let incoming: Vec<i32> = world
-        .map(|world| {
-            let mut incoming: Vec<_> = world
-                .tiles
-                .iter()
-                .filter(|other| {
-                    other.block == tile.block
-                        && other.team == tile.team
-                        && valid_bridge_link(world, other, range) == Some(tile.position)
-                })
-                .map(|other| other.position)
-                .take(i8::MAX as usize)
-                .collect();
-            incoming.sort_unstable();
-            incoming
-        })
-        .unwrap_or_default();
-
-    super::base::header(output, tile, if tile.block == 294 { 14 } else { 12 })?;
-    if tile.block == 294 {
-        output.write_s(0)?;
-        output.write_f(efficiency)?;
-    }
-    write_liquid_module(output, tile)?;
-    let active = if valid_link.is_some() || (world.is_none() && link != -1) {
-        efficiency
-    } else {
-        0.
-    };
-    super::base::finish(output, tile, (active * 255.) as u8, 255)?;
-    output.write_i(link)?;
-    output.write_f(if valid_link.is_some() && efficiency > 0.0 {
-        1.0
-    } else {
-        0.0
-    })?;
-    output.write_b(i8::try_from(incoming.len()).unwrap_or(i8::MAX) as u8)?;
-    for source in incoming {
-        output.write_i(source)?;
-    }
-    output.write_bool(false)?; // wasMoved/moved is transient and resets every update.
-    Ok(())
+    super::bridge::write_sync(output, tile, power, world)
 }
 
 pub fn encode_item_logistics_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
@@ -2014,101 +1959,7 @@ pub fn encode_item_bridge_sync(
     power: &std::collections::HashMap<i32, f32>,
     world: Option<&DynamicWorld>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    let range = if tile.block == 262 { 4 } else { 12 };
-    let (width, height) =
-        world.map_or((MAP_WIDTH, MAP_HEIGHT), |world| (world.width, world.height));
-    let link = configured_link(tile, width, height).unwrap_or(-1);
-    let valid_link = world.and_then(|world| valid_bridge_link(world, tile, range));
-    let efficiency = if tile.block == 263 {
-        power.get(&tile.position).copied().unwrap_or(0.0)
-    } else {
-        1.0
-    }
-    .clamp(0.0, 1.0);
-    let incoming: Vec<i32> = world
-        .map(|world| {
-            let mut incoming: Vec<_> = world
-                .tiles
-                .iter()
-                .filter(|other| {
-                    other.block == tile.block
-                        && other.team == tile.team
-                        && valid_bridge_link(world, other, range) == Some(tile.position)
-                })
-                .map(|other| other.position)
-                .take(i8::MAX as usize)
-                .collect();
-            incoming.sort_unstable();
-            incoming
-        })
-        .unwrap_or_default();
-
-    super::base::header(output, tile, if tile.block == 263 { 11 } else { 9 })?;
-    if tile.stored_item >= 0 && tile.stored_amount > 0 {
-        output.write_s(1)?;
-        output.write_s(tile.stored_item)?;
-        output.write_i(tile.stored_amount)?;
-    } else {
-        output.write_s(0)?;
-    }
-    if tile.block == 263 {
-        // PowerModule.write: s links.size, i*links, f status.
-        output.write_s(0)?;
-        output.write_f(efficiency)?;
-    }
-    let active = if valid_link.is_some() || (world.is_none() && link != -1) {
-        efficiency
-    } else {
-        0.
-    };
-    super::base::finish(output, tile, (active * 255.) as u8, 255)?;
-    output.write_i(link)?;
-    output.write_f(if valid_link.is_some() && efficiency > 0.0 {
-        1.0
-    } else {
-        0.0
-    })?;
-    output.write_b(i8::try_from(incoming.len()).unwrap_or(i8::MAX) as u8)?;
-    for source in incoming {
-        output.write_i(source)?;
-    }
-    output.write_bool(false)?;
-    if tile.block == 262 {
-        // BufferedItemBridgeBuild.write() appends its ItemBuffer after the
-        // base ItemBridgeBuild.write(): b index, b capacity (14), then
-        // capacity longs. Each long is a TimeItem: (time << 32) | (item << 16)
-        // | (data & 0xffff) with data=-1 for ordinary accepts. Without these
-        // bytes the official client reads the next block snapshot as its
-        // buffer, corrupting the whole stream (ArrayIndexOutOfBounds in
-        // ItemBuffer.accept).
-        let now = world
-            .map(|w| *w.game_state.simulation_time.read())
-            .unwrap_or(0.0);
-        let items: Vec<(i16, f32)> = if tile.conveyor_items.is_empty() {
-            if tile.stored_amount > 0 && tile.stored_item >= 0 {
-                vec![(tile.stored_item, 1.0)]
-            } else {
-                Vec::new()
-            }
-        } else {
-            tile.conveyor_items.clone()
-        };
-        let index = items.len().min(14);
-        output.write_b(index as u8)?;
-        output.write_b(14)?;
-        for slot in 0..14 {
-            if let Some((item, _)) = items.get(slot) {
-                let time_bits = now.to_bits() as u64;
-                let long = (time_bits << 32) | ((*item as u16 as u64) << 16) | 0xFFFF;
-                output.write_l(long as i64)?;
-            } else {
-                output.write_l(0)?;
-            }
-        }
-    }
-    Ok(())
+    super::bridge::write_sync(output, tile, power, world)
 }
 
 pub fn encode_turret_sync(

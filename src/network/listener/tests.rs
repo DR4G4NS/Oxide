@@ -2403,6 +2403,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
 
     let phase_position = (25 << 16) | 30;
     let phase_bridge = DynamicTile {
+        inventory: vec![],
         logic_control: None,
         position: phase_position,
         block: 263,
@@ -2439,6 +2440,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.position() as usize, input.get_ref().len());
 
     let buffered_bridge = DynamicTile {
+        inventory: vec![],
         logic_control: None,
         block: 262,
         config: vec![0],
@@ -2478,14 +2480,10 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_b().unwrap(), 0);
     assert!(!input.read_bool().unwrap());
-    // ItemBuffer: one in-transit item (stored_item 0), capacity 14.
-    assert_eq!(input.read_b().unwrap(), 1);
+    // Legacy stored amounts are staged only once. Empty slots stay zero.
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.read_b().unwrap(), 14);
-    let first = input.read_l().unwrap() as u64;
-    // time=0 (no world) << 32 | item 0 << 16 | data 0xffff (-1).
-    assert_eq!(first & 0xFFFF, 0xFFFF);
-    assert_eq!((first >> 16) & 0xFFFF, 0);
-    for _ in 1..14 {
+    for _ in 0..14 {
         assert_eq!(input.read_l().unwrap(), 0);
     }
     assert_eq!(input.position() as usize, input.get_ref().len());
@@ -10005,8 +10003,10 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         Some(junction_source),
         0
     ));
+    *world.game_state.simulation_time.write() += 25.;
     simulate_junctions(&world, 25.0);
     assert_eq!(world.tiles.get(&junction_output).unwrap().stored_amount, 0);
+    *world.game_state.simulation_time.write() += 1.;
     simulate_junctions(&world, 1.0);
     assert_eq!(world.tiles.get(&junction_output).unwrap().stored_item, 3);
     assert!(world
@@ -10806,15 +10806,22 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         );
     }
     let power = compute_power_efficiency(&world);
-    simulate_logistics(&world, 74.0, &power);
+    // One update admits the legacy item into ItemBuffer. A poll can
+    // release it after 74 more ticks, at the next four-tick interval.
+    simulate_logistics(&world, 1., &power);
+    let receiver_key = (53 << 16) | 40;
+    assert!(world.tiles.get(&receiver_key).unwrap().inventory.is_empty());
+    simulate_logistics(&world, 74., &power);
     assert_eq!(
-        world.tiles.get(&((53 << 16) | 40)).unwrap().stored_amount,
+        inventory_count(&world.tiles.get(&receiver_key).unwrap().inventory, 0),
         1
     );
     let bridge_output = (54 << 16) | 40;
     let mut bridge_output_tile = world.tiles.get(&((53 << 16) | 40)).unwrap().clone();
     bridge_output_tile.position = bridge_output;
     bridge_output_tile.block = 257;
+    bridge_output_tile.building_data = None;
+    bridge_output_tile.inventory.clear();
     bridge_output_tile.rotation = 0;
     bridge_output_tile.config = vec![0];
     bridge_output_tile.occupied = vec![bridge_output];
@@ -10824,10 +10831,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     bridge_output_tile.conveyor_items = Vec::new();
     world.tiles.insert(bridge_output, bridge_output_tile);
     assert!(simulate_logistics(&world, 74.0, &power));
-    assert_eq!(
-        world.tiles.get(&((53 << 16) | 40)).unwrap().stored_amount,
-        0
-    );
+    assert!(world.tiles.get(&receiver_key).unwrap().inventory.is_empty());
     assert_eq!(world.tiles.get(&bridge_output).unwrap().stored_amount, 1);
 
     // A receiver must not dump back into a bridge that links to it.
@@ -10848,6 +10852,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     let mut north_conveyor = world.tiles.get(&((53 << 16) | 40)).unwrap().clone();
     north_conveyor.position = north_output;
     north_conveyor.block = 257;
+    north_conveyor.building_data = None;
     north_conveyor.rotation = 1;
     north_conveyor.config = vec![0];
     north_conveyor.occupied = vec![north_output];
@@ -10856,12 +10861,15 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     world.tiles.insert(north_output, north_conveyor);
     {
         let mut receiver = world.tiles.get_mut(&((53 << 16) | 40)).unwrap();
-        receiver.stored_item = 0;
-        receiver.stored_amount = 1;
-        receiver.transport_progress = 0.0;
+        receiver.inventory = vec![(0, 1)];
     }
     assert!(simulate_logistics(&world, 5.0, &power));
-    assert_eq!(world.tiles.get(&reverse_source).unwrap().stored_amount, 0);
+    assert!(world
+        .tiles
+        .get(&reverse_source)
+        .unwrap()
+        .inventory
+        .is_empty());
     assert_eq!(world.tiles.get(&north_output).unwrap().stored_amount, 1);
 
     let replacement_position = (100 << 16) | 40;
@@ -10897,7 +10905,9 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     assert_eq!(world.tiles.get(&replacement_position).unwrap().block, 261);
     assert_eq!(world.game_state.core_items.read()[0], 97);
 
-    simulate_liquids(&world, &crate::network::outbound::NOOP, 6.0, &power);
+    for _ in 0..3 {
+        simulate_liquids(&world, &crate::network::outbound::NOOP, 6.0, &power);
+    }
     assert!(world.tiles.get(&((63 << 16) | 40)).unwrap().liquid_amount > 0.0);
 
     let press = (200 << 16) | 10;

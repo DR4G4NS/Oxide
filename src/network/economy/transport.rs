@@ -18,9 +18,8 @@ use super::*;
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::economy::spec::{
     accept_logistics_item_from, dominant_drill_ore, drill_parameters, dump_drill_item,
-    factory_recipe, incoming_bridge_sources, inventory_count, inventory_remove,
-    item_transport_speed, offset_position, simulate_junctions, simulate_unloaders,
-    valid_bridge_link,
+    factory_recipe, inventory_count, inventory_remove, item_transport_speed, offset_position,
+    simulate_junctions, simulate_unloaders,
 };
 use crate::network::economy::{items_for_team, items_for_team_mut};
 pub(crate) fn is_plain_conveyor(block: i16) -> bool {
@@ -587,18 +586,19 @@ pub(crate) fn simulate_logistics(
         let Some(tile) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
         };
-        let Some(mut speed) = item_transport_speed(tile.block, world.game_state.simulation_version)
+        if matches!(tile.block, 262 | 263) {
+            changed |= crate::network::buildings::bridge::advance(
+                world,
+                tile,
+                delta_ticks,
+                power.get(&key).copied().unwrap_or(0.),
+            );
+            continue;
+        }
+        let Some(speed) = item_transport_speed(tile.block, world.game_state.simulation_version)
         else {
             continue;
         };
-        if matches!(tile.block, 262 | 263) {
-            let range = if tile.block == 262 { 4 } else { 12 };
-            if valid_bridge_link(world, &tile, range).is_none() {
-                // Unlinked bridge endpoints call Building.dump(), not the
-                // bridge transport buffer. Vanilla dumpTime is five ticks.
-                speed = 1.0 / 5.0;
-            }
-        }
         if is_plain_conveyor(tile.block) {
             let mut moved_items = normalized_conveyor_items(&tile);
             let mut belt = Belt::of(&tile, &moved_items);
@@ -644,67 +644,13 @@ pub(crate) fn simulate_logistics(
             changed = true;
             continue;
         }
-        // Per-item transport: conveyors 257/258/260 and bridges 262/263 keep
-        // each item's own progress (conveyor_items), mirroring the official
-        // ConveyorBuild `ids/xs/ys` arrays. The client animates those offsets
-        // locally, so one shared progress made items jump in place. Routers
-        // (266/267) keep the legacy single-slot behaviour.
-        let is_router = matches!(tile.block, 266 | 267);
-        let items_now: Vec<(i16, f32)> = if is_router {
-            if tile.stored_amount > 0 {
-                vec![(tile.stored_item, tile.transport_progress)]
-            } else {
-                Vec::new()
-            }
-        } else if !tile.conveyor_items.is_empty() {
-            tile.conveyor_items.clone()
-        } else if tile.stored_amount > 0 && tile.stored_item >= 0 {
-            // Legacy save / seed: migrate the shared fields into per-item
-            // positions, evenly spaced along the belt.
-            let amount = tile.stored_amount.clamp(0, 14);
-            (0..amount)
-                .map(|i| {
-                    let progress = (tile.transport_progress - i as f32 * 0.4).rem_euclid(1.0);
-                    (tile.stored_item, progress)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if items_now.is_empty() {
+        if !tile.enabled || tile.stored_amount <= 0 || !matches!(tile.block, 266 | 267) {
             continue;
         }
-        let efficiency = power.get(&key).copied().unwrap_or(1.0);
-        let step = delta_ticks * tile.modifiers.time_scale * speed * efficiency;
-        // Advance every queued item; the first one that reaches the end is
-        // delivered while the items queued behind it stay on the belt.
-        let ready_index = items_now
-            .iter()
-            .position(|(_, progress)| progress + step >= 1.0);
-        let mut moved_items: Vec<(i16, f32)> = Vec::with_capacity(items_now.len());
-        let mut ready: Option<(i16, f32)> = None;
-        for (index, (item, progress)) in items_now.into_iter().enumerate() {
-            if Some(index) == ready_index {
-                ready = Some((item, progress + step));
-            } else {
-                moved_items.push((item, progress + step));
-            }
-        }
-        changed = true;
-        if let Some((item, _)) = ready {
-            // Deliver the front item, then keep the rest queued.
-            let targets: Vec<(i32, Option<u8>)> = if matches!(tile.block, 262 | 263) {
-                let range = if tile.block == 262 { 4 } else { 12 };
-                if let Some(link) = valid_bridge_link(world, &tile, range) {
-                    vec![(link, None)]
-                } else {
-                    let incoming = incoming_bridge_sources(world, &tile);
-                    (0..4)
-                        .map(|rotation| (offset_position(tile.position, rotation), Some(rotation)))
-                        .filter(|(position, _)| !incoming.contains(position))
-                        .collect()
-                }
-            } else if tile.block == 267 {
+        let progress = tile.transport_progress + speed * (delta_ticks * tile.modifiers.time_scale);
+        let mut delivered = None;
+        if progress >= 1. {
+            let targets: Vec<(i32, u8)> = if tile.block == 267 {
                 let mut outputs = Vec::new();
                 for occupied in &tile.occupied {
                     for rotation in 0..4 {
@@ -712,9 +658,9 @@ pub(crate) fn simulate_logistics(
                         if !tile.occupied.contains(&target)
                             && !outputs
                                 .iter()
-                                .any(|(position, _): &(i32, Option<u8>)| *position == target)
+                                .any(|(position, _): &(i32, u8)| *position == target)
                         {
-                            outputs.push((target, Some(rotation)));
+                            outputs.push((target, rotation));
                         }
                     }
                 }
@@ -723,63 +669,26 @@ pub(crate) fn simulate_logistics(
                     outputs.rotate_left(start);
                 }
                 outputs
-            } else if tile.block == 266 {
+            } else {
                 (0..4)
                     .map(|step| (tile.rotation + step) % 4)
-                    .map(|rotation| (offset_position(tile.position, rotation), Some(rotation)))
+                    .map(|rotation| (offset_position(tile.position, rotation), rotation))
                     .collect()
-            } else {
-                vec![(
-                    offset_position(tile.position, tile.rotation),
-                    Some(tile.rotation),
-                )]
             };
-            let delivered = targets.into_iter().find(|(output, _)| {
-                accept_logistics_item_from(world, *output, item, Some(tile.position), 0)
+            delivered = targets.into_iter().find(|(out, _)| {
+                accept_logistics_item_from(world, *out, tile.stored_item, Some(tile.position), 0)
             });
-            if let Some((_, rotation)) = delivered {
-                if is_router {
-                    if let Some(mut router) = world.tiles.get_mut(&key) {
-                        router.stored_amount -= 1;
-                        if let Some(rotation) = rotation {
-                            router.rotation = (rotation + 1) % 4;
-                        }
-                        if router.stored_amount == 0 {
-                            router.stored_item = -1;
-                        }
-                    }
-                }
-            } else {
-                // Could not hand off: keep the front item at the far end and
-                // let the rest advance behind it (next tick retries).  The
-                // ready item was removed from `moved_items` above, so it must
-                // be restored at index 0.  Appending it rotated a blocked
-                // StackConveyor queue and allowed items behind the jam to
-                // overtake its front.
-                moved_items.insert(0, (item, 1.0 - f32::EPSILON));
-            }
         }
-        if is_router {
-            if let Some(mut router) = world.tiles.get_mut(&key) {
-                if !moved_items.is_empty() {
-                    router.stored_item = moved_items[0].0;
-                    router.stored_amount = 1;
-                    router.transport_progress = moved_items[0].1;
-                } else {
-                    router.stored_item = -1;
-                    router.stored_amount = 0;
-                    router.transport_progress = 0.0;
-                }
+        if let Some(mut router) = world.tiles.get_mut(&key) {
+            if let Some((_, rotation)) = delivered {
+                router.rotation = (rotation + 1) % 4;
+                router.stored_item = -1;
+                router.stored_amount = 0;
+                router.transport_progress = 0.;
+            } else {
+                router.transport_progress = progress.min(1. - f32::EPSILON);
             }
-        } else if let Some(mut conveyor) = world.tiles.get_mut(&key) {
-            // Trim leading delivered items; the loop above stops at the first
-            // ready item so moved_items holds everything still in transit.
-            let front = moved_items.first().copied();
-            conveyor.conveyor_items = moved_items;
-            conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
-            conveyor.stored_amount =
-                i32::try_from(conveyor.conveyor_items.len()).unwrap_or(i32::MAX);
-            conveyor.transport_progress = front.map(|(_, p)| p).unwrap_or(0.0);
+            changed = true;
         }
     }
     changed
