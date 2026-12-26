@@ -157,13 +157,13 @@ fn offer(
     if matches!(t.block, 198 | 413) {
         return t.enabled;
     }
-    if matches!(t.block, 259 | 279 | 272..=277 | 280) {
+    if matches!(t.block, 259 | 279) {
         let from = source.unwrap_or(position);
         if !duct_accept_item(world, key, item, from) {
             return false;
         }
         if send {
-            duct_store_item(world, key, item);
+            store_stack_item(world, key, item);
         }
         return true;
     }
@@ -188,6 +188,14 @@ fn offer(
         return false;
     }
     let mut dir = 0;
+    if matches!(t.block, 272..=277 | 280) {
+        let Some(edge) =
+            source.and_then(|p| crate::network::buildings::duct::admission(world, &t, item, p))
+        else {
+            return false;
+        };
+        dir = edge;
+    }
     if t.block == 261 {
         let Some(origin) = source else {
             return false;
@@ -211,6 +219,7 @@ fn offer(
         261 => junction::accept(slot, dir, item, *world.game_state.simulation_time.read()),
         262 | 263 => bridge::insert(slot, item, *world.game_state.simulation_time.read()),
         266 | 267 => router::insert(slot, source, item),
+        272..=277 | 280 => crate::network::buildings::duct::insert(slot, item, dir),
         _ => insert_inventory(world, slot, item),
     };
     if send {
@@ -693,23 +702,7 @@ pub(crate) fn valid_bridge_link(
     range: i32,
 ) -> Option<i32> {
     if tile.block == 298 {
-        // DirectionBridgeBuild.findLink (DirectionBridge.java:252-260): the
-        // reinforced bridge has NO config - it auto-links to the FIRST same
-        // block/team tile along its rotation, distance 1..=range.
-        for i in 1..=range {
-            // Sign-safe step: positions pack x/y as i16 halves.
-            let dx = [1i32, -1, 0, 0][usize::from(tile.rotation)];
-            let dy = [0i32, 0, 1, -1][usize::from(tile.rotation)];
-            let px = ((tile.position >> 16) as i16 as i32) + dx * i;
-            let py = (tile.position as i16 as i32) + dy * i;
-            let target = (px << 16) | (py as u16 as i32);
-            if let Some(other) = dynamic_at(world, target) {
-                if other.block == tile.block && other.team == tile.team {
-                    return Some(target);
-                }
-            }
-        }
-        return None;
+        return crate::network::buildings::duct::link(world, tile);
     }
     let target = configured_link(tile, world.width, world.height)?;
     if crate::network::buildings::bridge::distance(tile.position, target)? > range {

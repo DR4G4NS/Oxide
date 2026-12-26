@@ -57,7 +57,7 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         314 => (1.6, 0.0, 0.0, 0.0),
         284 => (0.0, 0.3, 0.0, 0.0),
         285 => (0.0, 1.3, 0.0, 0.0),
-        263 | 294 => (
+        263 | 279 | 280 | 294 => (
             0.0,
             crate::game::content::block_stats(block).power_usage,
             0.0,
@@ -124,8 +124,7 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         197 => (0.0, 0.7, 0.0, 0.0),
         211 => (0.0, 2.0 / 60.0, 0.0, 0.0),
         251 => (0.0, 0.6, 0.0, 0.0),
-        279 => (0.0, 1.0 / 60.0, 0.0, 0.0),
-        280 => (0.0, 3.0 / 60.0, 0.0, 0.0),
+
         333 => (0.0, 11.0 / 60.0, 0.0, 0.0),
         335 => (0.0, 0.15, 0.0, 0.0),
         id if crate::game::turrets::support(id).is_some() => (
@@ -1073,21 +1072,3 @@ pub(crate) fn power_connected(
     (left.1.node_range > 0.0 && distance <= left.1.node_range)
         || (right.1.node_range > 0.0 && distance <= right.1.node_range)
 }
-
-// ===========================================================================
-// EREKIR: DUCTS (272-278, 280) — item transport
-// ===========================================================================
-// Official semantics (core/src/mindustry/world/blocks/distribution/):
-//   Duct/DuctRouter/OverflowDuct keep a single `current` item with a progress
-//   that advances `edelta()/speed*2f` per tick and is handed off when it
-//   reaches `1 - 1/speed` (DuctBuild.updateTile). DuctBridge uses a 4-slot
-//   buffer and moves one item every `speed` ticks to a linked bridge ahead.
-//   StackConveyor (surge-conveyor) stacks up to 10 items and reels them as a
-//   block; SOL-010 implements the official link/cooldown/state machine
-//   (stateLoad docks, stateMove line conveyors, stateUnload front-only
-//   unload) on top of per-item progress at `5/60` tiles per tick.
-//   StackRouter (surge-router) stacks 10 and unloads the whole
-//   stack once its offload timer reaches `speed` (6).
-// Speeds from Blocks.java v158.1: duct/armoredDuct/ductRouter/overflowDuct/
-// underflowDuct/ductBridge/ductUnloader all `speed = 4f`; surgeRouter 6f;
-// surgeConveyor `speed = 5f/60f`.

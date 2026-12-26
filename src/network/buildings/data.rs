@@ -19,6 +19,7 @@ pub enum BuildingData {
     Junction(super::junction::Junction),
     Bridge(super::bridge::Bridge),
     Router(super::router::Router),
+    Duct(super::duct::Duct),
     Display([f32; 9]),
     Projector(super::projector::Projector),
     Processor(super::processor::Processor),
@@ -166,6 +167,7 @@ impl DynamicTile {
                 Some(BuildingData::Junction(j)) => j.valid(self.block),
                 Some(BuildingData::Bridge(b)) => b.valid(self.block),
                 Some(BuildingData::Router(r)) => r.valid(self.block),
+                Some(BuildingData::Duct(d)) => d.valid(self.block),
                 Some(BuildingData::Projector(p)) => p.valid(self.block),
                 Some(BuildingData::Processor(p)) => p.valid(self.block),
                 Some(BuildingData::Display(m)) => {

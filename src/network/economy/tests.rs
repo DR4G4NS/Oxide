@@ -1784,9 +1784,9 @@ fn erekir_ducts_hand_off_items_to_adjacent_duct() {
 }
 
 #[test]
-fn erekir_ducts_pull_ready_items_from_conveyors() {
-    // A conveyor in front of an empty duct leaves its front item at the far
-    // end when the Serpulo funnel cannot deliver; the duct picks it up.
+fn conveyor_pushes_a_ready_item_directly_into_an_erekir_duct() {
+    // The conveyor owns this transfer. A second pull pass on the duct
+    // would bypass the belt's lateral offsets and front bounds.
     let world = erekir_test_world();
     let duct = (11 << 16) | 10;
     let conveyor = (10 << 16) | 10;
@@ -1797,6 +1797,7 @@ fn erekir_ducts_pull_ready_items_from_conveyors() {
     world.tiles.insert(conveyor, belt);
     world.tiles.insert(duct, erekir_tile(duct, 272, 0));
     let power = std::collections::HashMap::new();
+    simulate_logistics(&world, 6., &power);
     simulate_erekir_ducts(&world, 6.0, &power);
     let duct_tile = world.tiles.get(&duct).unwrap();
     assert_eq!(duct_tile.stored_amount, 1);
@@ -1852,8 +1853,15 @@ fn erekir_duct_unloader_runs_at_official_speed() {
         assert_eq!(front_tile.conveyor_items[0].0, 0, "copper unloaded");
     }
 
-    // 16 more ticks -> 4 more unloads (16/4), the remaining 4 items.
-    simulate_erekir_ducts(&world, 16.0, &power);
+    // A single long frame can transfer only once and keeps the remainder.
+    simulate_erekir_ducts(&world, 16., &power);
+    assert_eq!(
+        inventory_count(&world.tiles.get(&back).unwrap().inventory, 0),
+        3
+    );
+    for _ in 0..3 {
+        simulate_erekir_ducts(&world, 4., &power);
+    }
     assert_eq!(
         inventory_count(&world.tiles.get(&back).unwrap().inventory, 0),
         0,
@@ -1883,11 +1891,11 @@ fn erekir_duct_bridge_transfers_to_link_without_guard_deadlock() {
     world.tiles.insert(b, erekir_tile(b, 277, 0));
     world.tiles.insert(c, erekir_tile(c, 277, 0));
     let power = std::collections::HashMap::new();
-    // One item hops per 4 ticks; two calls move both buffered items out of
-    // the source. DashMap iteration order decides whether the mid bridge
-    // forwards further inside the same call, so only totals are asserted.
-    simulate_erekir_ducts(&world, 4.0, &power);
-    simulate_erekir_ducts(&world, 4.0, &power);
+    simulate_erekir_ducts(&world, 4., &power);
+    assert_eq!(inventory_total(&world.tiles.get(&a).unwrap().inventory), 2);
+    for _ in 0..5 {
+        simulate_erekir_ducts(&world, 1., &power);
+    }
     let buffered = |pos: i32| {
         world
             .tiles
@@ -1917,6 +1925,7 @@ fn erekir_duct_bridge_acceptance_respects_front_and_occupied_input() {
     world.tiles.insert(inbound, erekir_tile(inbound, 277, 0));
     world.tiles.insert(back, erekir_tile(back, 272, 0));
 
+    simulate_erekir_ducts(&world, 1., &HashMap::new());
     assert!(
         !duct_accept_item(&world, target, 0, output),
         "a bridge must reject its front/output side"
@@ -1927,6 +1936,7 @@ fn erekir_duct_bridge_acceptance_respects_front_and_occupied_input() {
     );
 
     world.tiles.remove(&inbound);
+    simulate_erekir_ducts(&world, 1., &HashMap::new());
     assert!(
         duct_accept_item(&world, target, 0, back),
         "the back side accepts once its occupied slot is free"
@@ -1960,6 +1970,7 @@ fn erekir_stack_conveyor_routes_only_from_its_back() {
     world.tiles.insert(stack, erekir_tile(stack, 279, 0));
 
     simulate_erekir_ducts(&world, 1.0, &std::collections::HashMap::new());
+    simulate_logistics(&world, 1., &HashMap::new());
 
     assert_eq!(
         world.tiles.get(&front).unwrap().stored_amount,
@@ -1985,6 +1996,7 @@ fn erekir_stack_conveyor_routes_only_from_its_back() {
     world.tiles.insert(back, back_tile);
 
     simulate_erekir_ducts(&world, 1.0, &std::collections::HashMap::new());
+    simulate_logistics(&world, 1., &HashMap::new());
 
     assert_eq!(world.tiles.get(&back).unwrap().stored_amount, 0);
     let stack_tile = world.tiles.get(&stack).unwrap();
@@ -2447,7 +2459,7 @@ fn stack_conveyor_279_head_fed_by_duct_establishes_link_and_transfers() {
 
 #[test]
 fn stack_conveyor_279_head_fed_by_conveyor_establishes_link() {
-    // P1-1 regression via the phase-2 pull (conveyor family -> duct
+    // P1-1 regression via conveyor output (conveyor family -> duct
     // family): a plain conveyor (257) with a ready item feeds the head; the
     // empty-stack receive must poofIn (stack_link = tile.pos()).
     let world = erekir_test_world();
@@ -2464,9 +2476,10 @@ fn stack_conveyor_279_head_fed_by_conveyor_establishes_link() {
     // and the official acceptItem rejects it (state != stateLoad).
     world.tiles.insert(front, erekir_tile(front, 279, 0));
 
-    // Phase 2 always runs after phase 1, so the head's state (stateLoad:
+    // The head's state (stateLoad:
     // front/back topology) is already derived within this single tick.
     simulate_erekir_ducts(&world, 1.0, &std::collections::HashMap::new());
+    simulate_logistics(&world, 1., &HashMap::new());
 
     let head_tile = world.tiles.get(&head).unwrap().clone();
     assert_eq!(
@@ -2476,7 +2489,7 @@ fn stack_conveyor_279_head_fed_by_conveyor_establishes_link() {
     );
     assert_eq!(
         head_tile.stack_link, head,
-        "poofIn on the phase-2 pull path too"
+        "poofIn after the conveyor hand-off"
     );
     let conveyor_tile = world.tiles.get(&conveyor).unwrap().clone();
     assert_eq!(
@@ -11599,6 +11612,7 @@ fn miner_transfer_ticks_and_command_queue_match_client() {
 
 mod belts;
 mod bridges;
+mod ducts;
 mod junction;
 mod projectors;
 mod routing;

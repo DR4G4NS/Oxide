@@ -39,65 +39,6 @@ pub(crate) fn erekir_offset_by(position: i32, rotation: u8, amount: i32) -> i32 
     ((x + dx) << 16) | ((y + dy) & 0xffff)
 }
 
-/// Direction from `source` to `position` for 1x1 blocks (the rotation index
-/// whose offset lands on `source`).
-pub(crate) fn relative_direction(source: i32, position: i32) -> Option<u8> {
-    (0..4u8).find(|rotation| offset_position(position, *rotation) == source)
-}
-
-/// DuctBridge link search (DirectionBridge.findLink): first duct-bridge of
-/// the same team within range 4 straight ahead.
-pub(crate) fn duct_bridge_link(world: &DynamicWorld, tile: &DynamicTile) -> Option<i32> {
-    if tile.block != 277 {
-        return None;
-    }
-    let x = (tile.position >> 16) as i16 as i32;
-    let y = tile.position as i16 as i32;
-    let (dx, dy) = match tile.rotation % 4 {
-        0 => (1, 0),
-        1 => (0, 1),
-        2 => (-1, 0),
-        _ => (0, -1),
-    };
-    for step in 1..=4 {
-        let position = ((x + dx * step) << 16) | ((y + dy * step) as u16 as i32);
-        if let Some(other) = world.tiles.get(&position) {
-            if other.block == 277 && other.team == tile.team {
-                return Some(position);
-            }
-        }
-    }
-    None
-}
-
-/// Whether a DuctBridge input side already has a linked bridge feeding it.
-///
-/// `DirectionBridgeBuild.occupied` is a four-slot runtime array.  Its slot is
-/// written by the *source* bridge (`link.occupied[rotation] = this`) while
-/// updating, so DynamicTile does not carry that transient field.  Reconstruct
-/// the same occupied side from live links.  Snapshot the candidates before
-/// asking `duct_bridge_link` to avoid nested DashMap iteration/get guards.
-pub(crate) fn duct_bridge_input_occupied(
-    world: &DynamicWorld,
-    target: &DynamicTile,
-    incoming_rotation: u8,
-) -> bool {
-    let candidates: Vec<DynamicTile> = world
-        .tiles
-        .iter()
-        .filter(|candidate| {
-            candidate.block == 277
-                && candidate.team == target.team
-                && candidate.rotation % 4 == incoming_rotation % 4
-                && candidate.position != target.position
-        })
-        .map(|candidate| candidate.value().clone())
-        .collect();
-    candidates
-        .iter()
-        .any(|candidate| duct_bridge_link(world, candidate) == Some(target.position))
-}
-
 /// Official accept rules of the Erekir duct family (Duct.acceptItem,
 /// DuctRouter.acceptItem, OverflowDuct.acceptItem, DuctBridge.acceptItem,
 /// StackConveyor.acceptItem, StackRouter.acceptItem).
@@ -133,286 +74,27 @@ pub(crate) fn duct_accept_item(
             && snapshot.stack_cooldown <= 1.0
             && source != front_origin;
     }
-    let Some(rel) = relative_direction(source, position) else {
-        return false;
-    };
-    let back = (snapshot.rotation + 2) % 4;
-    match snapshot.block {
-        // Duct.acceptItem: reject only when the source is our front side
-        // (relativeTo(source.tile, tile) - rotation != 2, i.e. the source
-        // must not be in front). Armored duct: any side (the official
-        // armored rule also allows the front from a duct pointing at us;
-        // approximated as accept-any).
-        272 => snapshot.stored_amount == 0 && rel != snapshot.rotation,
-        273 => snapshot.stored_amount == 0,
-        // DuctRouter/OverflowDuct/UnderflowDuct: only from the back side
-        // (the feed direction: relativeTo(source.tile, tile) == rotation).
-        274..=276 => snapshot.stored_amount == 0 && rel == back,
-        // DuctBridgeBuild.acceptItem: require an output link, reject the
-        // output/front side, and allow only one bridge source per occupied
-        // input side (itemCapacity = 4).
-        277 => {
-            duct_bridge_link(world, &snapshot).is_some()
-                && rel != snapshot.rotation
-                && !duct_bridge_input_occupied(world, &snapshot, (rel + 2) % 4)
-                && inventory_total(&snapshot.inventory) < 4
+    crate::network::buildings::duct::admission(world, &snapshot, item, source).is_some()
+}
+
+pub(crate) fn store_stack_item(world: &DynamicWorld, position: i32, item: i16) {
+    if let Some(mut tile) = world
+        .tiles
+        .get_mut(&position)
+        .filter(|t| matches!(t.block, 259 | 279))
+    {
+        let was_empty = tile.conveyor_items.is_empty();
+        tile.conveyor_items.push((item, 0.0));
+        if was_empty {
+            tile.stack_link = position;
         }
-        // StackRouter: only from the back (feed) side, single type, not
-        // unloading, capacity 10.
-        280 => {
-            rel == back
-                && snapshot.production_progress < duct_speed(280)
-                && inventory_total(&snapshot.inventory) < 10
-                && (inventory_total(&snapshot.inventory) == 0 || snapshot.inventory[0].0 == item)
-        }
-        _ => false,
+        tile.stored_item = item;
+        tile.stored_amount = i32::try_from(tile.conveyor_items.len()).unwrap_or(i32::MAX);
     }
 }
 
-/// Stores one item into a duct-family tile (mirrors handleItem: ducts start
-/// their progress at -1, bridges/conveyors append to their stack).
-pub(crate) fn duct_store_item(world: &DynamicWorld, position: i32, item: i16) {
-    if let Some(mut tile) = world.tiles.get_mut(&position) {
-        match tile.block {
-            272..=276 => {
-                tile.stored_item = item;
-                tile.stored_amount = 1;
-                tile.transport_progress = -1.0;
-            }
-            277 | 280 => inventory_add(&mut tile.inventory, item, 1),
-            259 | 279 => {
-                // poofIn: the official StackConveyorBuild.handleItem sets
-                // `link = tile.pos()` when the stack was empty (bytecode
-                // 158.1), so the machine gate (link != -1 && cooldown <= 0)
-                // can fire. Without it every 259/279 fed by a duct/conveyor
-                // stagnates forever with link == -1 (P1-1 adversarial QA).
-                let was_empty = tile.conveyor_items.is_empty();
-                tile.conveyor_items.push((item, 0.0));
-                if was_empty {
-                    tile.stack_link = position;
-                }
-                tile.stored_item = item;
-                tile.stored_amount = i32::try_from(tile.conveyor_items.len()).unwrap_or(i32::MAX);
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Ammo acceptance for the Erekir item turrets (367/368/370/371/374/375).
-/// Items arrive through the duct network; ammo_units counts bullet rounds
-/// (one item = `ammoMultiplier` rounds, official ItemTurret ammo).
-pub(crate) fn erekir_turret_accept_ammo(world: &DynamicWorld, position: i32, item: i16) -> bool {
-    world.tiles.get_mut(&position).is_some_and(|mut tile| {
-        is_erekir_turret_block(tile.block)
-            && crate::network::buildings::turret::insert(&mut tile, item)
-    })
-}
-
-/// Unified delivery funnel for Erekir systems: ducts and Erekir turrets are
-/// handled with their own accept rules first; everything else falls back to
-/// the Serpulo logistics funnel (accept_logistics_item_from).
 pub(crate) fn deliver_item_to(world: &DynamicWorld, target: i32, item: i16, source: i32) -> bool {
-    if world
-        .tiles
-        .get(&target)
-        .is_some_and(|tile| is_erekir_duct_block(tile.block) || matches!(tile.block, 259 | 279))
-    {
-        // The stack conveyors (plastanium 259, surge 279) belong to the duct
-        // family (duct_accept_item/duct_store_item implement them) but are
-        // excluded from is_erekir_duct_block; route them explicitly so
-        // ducts, unloaders and drills can deposit into a stack conveyor.
-        return duct_accept_item(world, target, item, source) && {
-            duct_store_item(world, target, item);
-            true
-        };
-    }
-    if world
-        .tiles
-        .get(&target)
-        .is_some_and(|tile| matches!(tile.block, 367 | 368 | 370 | 371 | 374 | 375))
-    {
-        return erekir_turret_accept_ammo(world, target, item);
-    }
     accept_logistics_item_from(world, target, item, Some(source), 0)
-}
-
-/// Front item of a conveyor-family tile ready for hand-off (progress >= 1),
-/// or None. Mirrors the "keep at the far end and retry" state that
-/// simulate_logistics leaves when the target did not accept.
-pub(crate) fn ready_source_item(
-    world: &DynamicWorld,
-    source: i32,
-    duct_position: i32,
-) -> Option<i16> {
-    let snapshot = world.tiles.get(&source).map(|tile| tile.value().clone())?;
-    if !is_erekir_conveyor_block(snapshot.block)
-        || offset_position(source, snapshot.rotation) != duct_position
-    {
-        return None;
-    }
-    if matches!(snapshot.block, 266 | 267) {
-        return (snapshot.stored_amount > 0 && snapshot.transport_progress >= 1.0 - 0.01)
-            .then_some(snapshot.stored_item);
-    }
-    snapshot
-        .conveyor_items
-        .first()
-        .filter(|(_, progress)| *progress >= 1.0 - 0.01)
-        .map(|(item, _)| *item)
-}
-
-pub(crate) fn remove_source_item(world: &DynamicWorld, source: i32, item: i16) {
-    if let Some(mut tile) = world.tiles.get_mut(&source) {
-        if matches!(tile.block, 266 | 267) {
-            tile.stored_amount -= 1;
-            if tile.stored_amount <= 0 {
-                tile.stored_amount = 0;
-                tile.stored_item = -1;
-            }
-        } else if tile
-            .conveyor_items
-            .first()
-            .is_some_and(|(stored, _)| *stored == item)
-        {
-            tile.conveyor_items.remove(0);
-            tile.stored_amount = i32::try_from(tile.conveyor_items.len()).unwrap_or(i32::MAX);
-            tile.stored_item = tile
-                .conveyor_items
-                .first()
-                .map(|(stored, _)| *stored)
-                .unwrap_or(-1);
-        }
-    }
-}
-
-/// Candidate hand-off targets of a single-slot duct (272-276) following the
-/// official target() selection order.
-pub(crate) fn duct_output_targets(
-    _world: &DynamicWorld,
-    snapshot: &DynamicTile,
-    item: i16,
-) -> Vec<i32> {
-    let front = offset_position(snapshot.position, snapshot.rotation);
-    match snapshot.block {
-        272 | 273 => vec![front],
-        274 => {
-            // DuctRouterBuild.target: round-robin over all neighbours except
-            // the back; a configured sortItem forces the item forward when it
-            // matches and sideways otherwise.
-            let sort_item = configured_item_local(&snapshot.config);
-            let dump = (snapshot.unloader_offset as i32).rem_euclid(4);
-            let mut targets = Vec::new();
-            for step in 0..4 {
-                let rel = ((step + dump) % 4) as u8;
-                if rel == (snapshot.rotation + 2) % 4 {
-                    continue;
-                }
-                if let Some(sort) = sort_item {
-                    if (item == sort) != (rel == snapshot.rotation) {
-                        continue;
-                    }
-                }
-                targets.push(offset_position(snapshot.position, rel));
-            }
-            targets
-        }
-        275 => {
-            // OverflowDuct: front first, then the two sides round-robin.
-            let front_ok = front;
-            let mut targets = vec![front_ok];
-            let cdump = (snapshot.unloader_offset as i32).rem_euclid(3);
-            for step in 0..3 {
-                let dir =
-                    (snapshot.rotation as i32 + ((step + cdump + 1) % 3) - 1).rem_euclid(4) as u8;
-                if dir == snapshot.rotation {
-                    continue;
-                }
-                targets.push(offset_position(snapshot.position, dir));
-            }
-            targets
-        }
-        276 => {
-            // UnderflowDuct: sides first (with cdump toggle), then front.
-            let mut targets = Vec::new();
-            for side in [1u8, 3u8] {
-                let rel = (snapshot.rotation + side) % 4;
-                targets.push(offset_position(snapshot.position, rel));
-            }
-            if snapshot.unloader_offset % 2 == 0 {
-                targets.reverse();
-            }
-            targets.push(front);
-            targets
-        }
-        _ => vec![],
-    }
-}
-
-pub(crate) fn configured_item_local(config: &[u8]) -> Option<i16> {
-    (config.len() == 4 && config[0] == 5 && config[1] == 0)
-        .then(|| i16::from_be_bytes([config[2], config[3]]))
-        .filter(|item| (0..22).contains(item))
-}
-
-/// Peek the item a duct-unloader (278) would pull from its back neighbour,
-/// without removing it yet (DirectionalUnloader.updateTile: unloads one item
-/// per `speed` tick from `back.items`; speed=1 -> 60/s).
-pub(crate) fn peek_unloader_item(
-    world: &DynamicWorld,
-    back: i32,
-    unload_item: Option<i16>,
-    offset: i16,
-) -> Option<i16> {
-    let snapshot = world.tiles.get(&back).map(|tile| tile.value().clone())?;
-    if is_erekir_conveyor_block(snapshot.block) {
-        return None;
-    }
-    let mut candidates: Vec<i16> = Vec::new();
-    for (item, amount) in &snapshot.inventory {
-        if *amount > 0 {
-            candidates.push(*item);
-        }
-    }
-    if snapshot.stored_amount > 0 && snapshot.stored_item >= 0 {
-        candidates.push(snapshot.stored_item);
-    }
-    if candidates.is_empty() {
-        return None;
-    }
-    if let Some(item) = unload_item {
-        return candidates.contains(&item).then_some(item);
-    }
-    let index = (offset as i32).rem_euclid(candidates.len() as i32) as usize;
-    Some(candidates[index])
-}
-
-pub(crate) fn take_unloader_item(world: &DynamicWorld, back: i32, item: i16) -> bool {
-    let Some(snapshot) = world.tiles.get(&back).map(|tile| tile.value().clone()) else {
-        return false;
-    };
-    if snapshot.block == 408 {
-        return false;
-    }
-    if inventory_count(&snapshot.inventory, item) > 0 {
-        // Keep the mutable guard in a local expression and release it before
-        // returning.  The caller may immediately write the destination tile,
-        // which can share a DashMap shard with `back`.
-        return world
-            .tiles
-            .get_mut(&back)
-            .is_some_and(|mut tile| inventory_remove(&mut tile.inventory, item, 1));
-    }
-    if snapshot.stored_amount > 0 && snapshot.stored_item == item {
-        if let Some(mut tile) = world.tiles.get_mut(&back) {
-            tile.stored_amount -= 1;
-            if tile.stored_amount <= 0 {
-                tile.stored_item = -1;
-            }
-            return true;
-        }
-    }
-    false
 }
 
 pub(crate) fn simulate_erekir_ducts(
@@ -423,173 +105,29 @@ pub(crate) fn simulate_erekir_ducts(
     // The stack conveyors (plastanium 259, surge 279) belong to the duct
     // family (the branch below implements StackConveyorBuild) even though
     // is_erekir_duct_block excludes them.
-    let keys: Vec<_> = world
+    let mut keys: Vec<_> = world
         .tiles
         .iter()
         .filter(|tile| is_erekir_duct_block(tile.block) || matches!(tile.block, 259 | 279))
         .map(|tile| *tile.key())
         .collect();
+    keys.sort_unstable();
     let mut changed = false;
 
-    // Phase 1: advance progress and hand off ready items.
+    // Items enter through the shared source-side admission path.
     for key in &keys {
         let Some(snapshot) = world.tiles.get(key).map(|tile| tile.value().clone()) else {
             continue;
         };
         let efficiency = power.get(key).copied().unwrap_or(1.0);
         match snapshot.block {
-            272..=276 => {
-                if snapshot.stored_amount <= 0 {
-                    continue;
-                }
-                let speed = duct_speed(snapshot.block);
-                let step = delta_ticks * snapshot.modifiers.time_scale * efficiency * (2.0 / speed);
-                let threshold = 1.0 - 1.0 / speed;
-                if snapshot.transport_progress + step < threshold {
-                    if let Some(mut tile) = world.tiles.get_mut(key) {
-                        tile.transport_progress += step;
-                    }
-                    changed = true;
-                    continue;
-                }
-                let item = snapshot.stored_item;
-                let mut delivered = false;
-                for target in duct_output_targets(world, &snapshot, item) {
-                    if deliver_item_to(world, target, item, *key) {
-                        delivered = true;
-                        break;
-                    }
-                }
-                if let Some(mut tile) = world.tiles.get_mut(key) {
-                    if delivered {
-                        tile.stored_amount = 0;
-                        tile.stored_item = -1;
-                        tile.transport_progress = 0.0;
-                        if matches!(snapshot.block, 274..=276) {
-                            // cdump alternation after a successful hand-off
-                            // (OverflowDuct toggles 0/2; the router advances).
-                            tile.unloader_offset = if snapshot.block == 274 {
-                                tile.unloader_offset.wrapping_add(1)
-                            } else if tile.unloader_offset == 0 {
-                                2
-                            } else {
-                                0
-                            };
-                        }
-                    } else {
-                        // Keep the item at the far end; retry next tick.
-                        tile.transport_progress = threshold - 0.0001;
-                    }
-                    changed = true;
-                }
-            }
-            277 => {
-                // DuctBridge: buffer transfer to the linked bridge.
-                if snapshot.inventory.is_empty() {
-                    continue;
-                }
-                let Some(link) = duct_bridge_link(world, &snapshot) else {
-                    // No link: move the front item forward like a duct.
-                    let item = snapshot.inventory[0].0;
-                    if deliver_item_to(world, offset_position(*key, snapshot.rotation), item, *key)
-                    {
-                        if let Some(mut tile) = world.tiles.get_mut(key) {
-                            inventory_remove(&mut tile.inventory, item, 1);
-                        }
-                        changed = true;
-                    }
-                    continue;
-                };
-                let mut progress = snapshot.production_progress + delta_ticks;
-                let mut moved_any = false;
-                loop {
-                    if progress < duct_speed(277) {
-                        break;
-                    }
-                    // Read the live front item each round; the snapshot
-                    // inventory goes stale once items have been moved out.
-                    let Some(item) = world
-                        .tiles
-                        .get(key)
-                        .and_then(|tile| tile.inventory.first().map(|(item, _)| *item))
-                    else {
-                        break;
-                    };
-                    // DirectionBridgeBuild.updateTile calls link.handleItem
-                    // directly, bypassing link.acceptItem.  In particular, do
-                    // not apply the receiver's occupied-input guard here: the
-                    // source bridge already owns that input slot.  Check only
-                    // the receiver's live capacity before the hand-off.
-                    if world
-                        .tiles
-                        .get(&link)
-                        .is_none_or(|target| inventory_total(&target.inventory) >= 4)
-                    {
-                        break;
-                    }
-                    // Remove from the source bridge and DROP the guard before
-                    // touching the link: holding a DashMap get_mut on `key`
-                    // while duct_store_item takes get_mut on `link` deadlocks
-                    // when both keys land in the same shard.
-                    if let Some(mut tile) = world.tiles.get_mut(key) {
-                        inventory_remove(&mut tile.inventory, item, 1);
-                    }
-                    duct_store_item(world, link, item);
-                    progress -= duct_speed(277);
-                    moved_any = true;
-                }
-                if moved_any {
-                    if let Some(mut tile) = world.tiles.get_mut(key) {
-                        tile.production_progress = progress % duct_speed(277);
-                    }
-                    changed = true;
-                }
-            }
-            278 => {
-                // Duct-unloader (DirectionalUnloader.updateTile): unloadTimer
-                // accumulates edelta() (delta * timeScale) and unloads ONE
-                // item whenever it reaches `speed`; ductUnloader speed = 4f
-                // (Blocks.java v158.1) -> 60/4 = 15 items/s. Regression: the
-                // port used a 1.0 threshold (one item per tick, 4x too fast).
-                let mut timer =
-                    snapshot.transport_progress + delta_ticks * snapshot.modifiers.time_scale;
-                let unload_item = configured_item_local(&snapshot.config);
-                let mut offset = snapshot.unloader_offset;
-                while timer >= duct_speed(278) {
-                    timer -= duct_speed(278);
-                    let front = offset_position(*key, snapshot.rotation);
-                    let back = offset_position(*key, (snapshot.rotation + 2) % 4);
-                    let front_exists = world.tiles.get(&front).is_some();
-                    if !front_exists {
-                        continue;
-                    }
-                    let Some(item) = peek_unloader_item(world, back, unload_item, offset) else {
-                        continue;
-                    };
-                    if !take_unloader_item(world, back, item) {
-                        continue;
-                    }
-                    if deliver_item_to(world, front, item, *key) {
-                        if unload_item.is_none() {
-                            offset = item.wrapping_add(1);
-                        }
-                    } else {
-                        // The front rejected the item: put it back.
-                        if let Some(mut tile) = world.tiles.get_mut(&back) {
-                            if !tile.inventory.is_empty() {
-                                inventory_add(&mut tile.inventory, item, 1);
-                            } else {
-                                tile.stored_item = item;
-                                tile.stored_amount += 1;
-                            }
-                        }
-                    }
-                }
-                if let Some(mut tile) = world.tiles.get_mut(key) {
-                    tile.transport_progress = timer;
-                    tile.unloader_offset = offset;
-                }
-                changed = true;
+            272..=278 | 280 => {
+                changed |= crate::network::buildings::duct::advance(
+                    world,
+                    &snapshot,
+                    delta_ticks,
+                    power.get(key).copied().unwrap_or(0.),
+                );
             }
             259 | 279 => {
                 // P1: official StackConveyorBuild machine, verified against
@@ -740,87 +278,7 @@ pub(crate) fn simulate_erekir_ducts(
                 }
                 changed = true;
             }
-            280 => {
-                // StackRouter: when full, charge the offload timer; then dump
-                // the whole stack to round-robin targets.
-                if inventory_total(&snapshot.inventory) < 10 {
-                    continue;
-                }
-                let mut progress = snapshot.production_progress
-                    + delta_ticks * snapshot.modifiers.time_scale * efficiency;
-                if progress >= duct_speed(280) {
-                    progress %= duct_speed(280);
-                    let items: Vec<i16> = snapshot
-                        .inventory
-                        .iter()
-                        .flat_map(|(item, amount)| vec![*item; *amount as usize])
-                        .collect();
-                    for item in items {
-                        let dump = (snapshot.unloader_offset as i32).rem_euclid(4);
-                        let mut done = false;
-                        for step in 0..4 {
-                            let rel = ((step + dump) % 4) as u8;
-                            if rel == (snapshot.rotation + 2) % 4 {
-                                continue;
-                            }
-                            if deliver_item_to(world, offset_position(*key, rel), item, *key) {
-                                if let Some(mut tile) = world.tiles.get_mut(key) {
-                                    inventory_remove(&mut tile.inventory, item, 1);
-                                    tile.unloader_offset = tile.unloader_offset.wrapping_add(1);
-                                }
-                                done = true;
-                                break;
-                            }
-                        }
-                        if !done {
-                            break;
-                        }
-                    }
-                }
-                if let Some(mut tile) = world.tiles.get_mut(key) {
-                    tile.production_progress = progress;
-                }
-                changed = true;
-            }
             _ => {}
-        }
-    }
-
-    // Phase 2: pull ready items from conveyor-family neighbours into empty
-    // duct slots. Conveyors that cannot deliver leave their front item at
-    // progress 1-eps (simulate_logistics); ducts pick it up here.
-    for key in &keys {
-        let Some(snapshot) = world.tiles.get(key).map(|tile| tile.value().clone()) else {
-            continue;
-        };
-        let has_slot = match snapshot.block {
-            272..=276 => snapshot.stored_amount == 0,
-            277 => {
-                duct_bridge_link(world, &snapshot).is_some()
-                    && inventory_total(&snapshot.inventory) < 4
-            }
-            279 => snapshot.conveyor_items.len() < 10,
-            280 => {
-                snapshot.production_progress < duct_speed(280)
-                    && inventory_total(&snapshot.inventory) < 10
-            }
-            _ => false,
-        };
-        if !has_slot {
-            continue;
-        }
-        for rotation in 0..4 {
-            let source = offset_position(*key, rotation);
-            let Some(item) = ready_source_item(world, source, *key) else {
-                continue;
-            };
-            if !duct_accept_item(world, *key, item, source) {
-                continue;
-            }
-            remove_source_item(world, source, item);
-            duct_store_item(world, *key, item);
-            changed = true;
-            break;
         }
     }
     changed

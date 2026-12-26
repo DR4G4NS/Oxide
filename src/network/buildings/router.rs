@@ -49,7 +49,7 @@ pub(crate) fn insert(t: &mut DynamicTile, source: Option<i32>, item: i16) -> boo
 }
 
 pub(crate) fn instant(block: i16) -> bool {
-    matches!(block, 264 | 265 | 268 | 269)
+    block_stats(block).instant_transfer
 }
 
 /// Only an actual tie advances a side selector. A single open side and a

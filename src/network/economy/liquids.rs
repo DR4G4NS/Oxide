@@ -358,19 +358,11 @@ pub(crate) fn accept_liquid_from(
     let target_team = dynamic_at(world, target_key)
         .map(|tile| tile.team)
         .unwrap_or(255);
-    // DirectionLiquidBridge.acceptLiquid (DirectionLiquidBridge.java:74-77):
-    // without an outgoing findLink the bridge accepts liquid ONLY from
-    // another reinforced bridge whose own link resolves here (its feeder).
-    // Both probes run before the target guard per the DashMap rule.
-    let bridge_out_link = dynamic_at(world, target_key)
-        .filter(|tile| tile.block == 298)
-        .map(|tile| valid_bridge_link(world, &tile, 4));
-    let source_is_feeder = source.is_some_and(|source_pos| {
-        dynamic_at(world, source_pos)
-            .filter(|tile| tile.block == 298)
-            .map(|tile| valid_bridge_link(world, &tile, 4))
-            .is_some_and(|link| link == Some(target_key))
-    });
+    if let Some(t) = dynamic_at(world, target_key).filter(|q| q.block == 298) {
+        if !source.is_some_and(|p| crate::network::buildings::duct::accepts_liquid(world, &t, p)) {
+            return 0.;
+        }
+    }
     if matches!(
         dynamic_at(world, target_key)
             .map(|tile| tile.block)
@@ -481,10 +473,6 @@ pub(crate) fn accept_liquid_from(
             return 0.0;
         }
     }
-    if target.block == 298 && bridge_out_link.is_none() && !source_is_feeder {
-        // No output point: only a feeder bridge may pour in.
-        return 0.0;
-    }
     let switch_threshold = if is_conduit(target.block)
         || is_liquid_router(target.block)
         || is_liquid_bridge(target.block)
@@ -563,6 +551,12 @@ pub(crate) fn simulate_liquids(
         let Some(mut snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
         };
+        if snapshot.block == 298 {
+            if !snapshot.enabled {
+                continue;
+            }
+            crate::network::buildings::duct::update_link(world, &snapshot);
+        }
         let bridge = matches!(snapshot.block, 293 | 294);
         if bridge {
             changed |= crate::network::buildings::bridge::advance(
@@ -672,11 +666,7 @@ pub(crate) fn simulate_liquids(
             }
             let mut offered = remaining_transfer.min(live_amount);
             if conduit || bridge_link.is_some() {
-                let pressure = match snapshot.block {
-                    287 | 288 => 1.025,
-                    296 => 1.03,
-                    _ => 1.0,
-                };
+                let pressure = crate::game::content::block_stats(snapshot.block).liquid_pressure;
                 let fract = (live_amount / capacity) * pressure;
                 let ofract = dynamic_at(world, dest).map_or(1.0, |next| {
                     liquid_capacity(next.block)

@@ -409,7 +409,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 || tile.block == 366 && tile.production_progress >= -100.0)
             && tile.transport_progress.is_finite()
             && (tile.transport_progress >= 0.0
-                || (matches!(tile.block, 272..=276) && tile.transport_progress >= -1.0))
+                || (matches!(tile.block, 272..=276 | 280) && tile.transport_progress >= -1.0))
             && tile.ammo_units.is_finite()
             && (0.0..=1000.0).contains(&tile.ammo_units)
             && tile.inventory.len() <= 64

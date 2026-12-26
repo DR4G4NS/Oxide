@@ -72,6 +72,12 @@ pub struct BlockStats {
     pub power_usage: f32,
     /// Building.version for MSAV, BuildPayload and world streams.
     pub revision: u8,
+    pub unloadable: bool,
+    pub is_duct: bool,
+    pub no_update_disabled: bool,
+    pub liquid_pressure: f32,
+    pub instant_transfer: bool,
+    pub output_items: bool,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));
