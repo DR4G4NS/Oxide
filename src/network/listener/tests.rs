@@ -2365,7 +2365,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 12.5);
     assert_eq!(input.read_b().unwrap(), 191);
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 191);
     assert_eq!(input.position() as usize, input.get_ref().len());
 
     let bridge_position = (24 << 16) | 30;
@@ -2431,7 +2431,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 0.5);
     assert_eq!(input.read_b().unwrap(), 127);
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 127);
     assert_eq!(input.read_i().unwrap(), (31 << 16) | 30);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_b().unwrap(), 0);
@@ -2472,8 +2472,8 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 1);
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_i().unwrap(), 4);
-    assert_eq!(input.read_b().unwrap(), 255);
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 0);
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.read_i().unwrap(), -1);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_b().unwrap(), 0);
@@ -2550,7 +2550,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0); // empty ItemModule
     assert_eq!(input.read_s().unwrap(), 0); // empty LiquidModule
     assert_eq!(input.read_b().unwrap(), 255); // efficiency 1 (has ammo)
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 10.0);
     assert_eq!(input.read_f().unwrap(), 90.0);
     assert_eq!(input.read_b().unwrap(), 1);
@@ -2583,7 +2583,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_f().unwrap(), 0.75);
     assert_eq!(input.read_s().unwrap(), 0); // empty LiquidModule
     assert_eq!(input.read_b().unwrap(), 191);
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 20.0);
     assert_eq!(input.read_f().unwrap(), 90.0);
     assert_eq!(input.position() as usize, input.get_ref().len());
@@ -2612,8 +2612,8 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0); // power links
     assert_eq!(input.read_f().unwrap(), 0.8);
     assert_eq!(input.read_s().unwrap(), 0); // empty LiquidModule
-    assert_eq!(input.read_b().unwrap(), 204);
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 0);
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 60.0);
     assert_eq!(input.read_f().unwrap(), 90.0);
     assert_eq!(input.position() as usize, input.get_ref().len());

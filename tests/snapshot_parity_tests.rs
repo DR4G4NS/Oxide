@@ -152,7 +152,7 @@ fn read_base_tail(input: &mut Cursor<Vec<u8>>, efficiency: u8, optional: u8) {
 
 /// Powered blocks with an empty power map serialize 0 efficiency.
 fn read_base_tail_powered(input: &mut Cursor<Vec<u8>>) {
-    read_base_tail(input, 0, 255);
+    read_base_tail(input, 0, 0);
 }
 
 /// Blocks without a power module serialize 1.0 efficiency.
@@ -221,7 +221,7 @@ fn slag_incinerator_carries_liquids_only() {
     let mut input = decode(encode(209, |_| {}));
     assert_eq!(input.read_b().unwrap(), 4 | 8);
     read_liquid_module(&mut input, &[]);
-    read_base_tail(&mut input, 255, 255);
+    read_base_tail(&mut input, 0, 0);
     assert_consumed(&mut input);
 }
 
@@ -258,7 +258,8 @@ fn reinforced_liquid_blocks_carry_liquids_only() {
         let mut input = decode(encode(block, |_| {}));
         assert_eq!(input.read_b().unwrap(), 4 | 8);
         read_liquid_module(&mut input, &[]);
-        read_base_tail(&mut input, 255, 255);
+        let active = if block == 295 { 0 } else { 255 };
+        read_base_tail(&mut input, active, active);
         assert_consumed(&mut input);
     }
 }
@@ -603,17 +604,14 @@ fn heat_producer_snapshot_appends_heat_after_warmup() {
             // cryofluid (id 3) until the client consumes it.
             read_liquid_module(&mut input, &[(3, 0.5)]);
         }
-        if has_power {
-            read_base_tail_powered(&mut input);
-        } else {
-            read_base_tail_passive(&mut input);
-        }
+        // All five lack at least one required input.
+        read_base_tail(&mut input, 0, 0);
         let craft_time = if block == 202 { 120.0 } else { 80.0 };
         assert!(
             (input.read_f().unwrap() - 40.0 / craft_time).abs() < 0.001,
             "progress"
         );
-        let warmup = if has_power { 0.0 } else { 1.0 };
+        let warmup = 0.0;
         assert!((input.read_f().unwrap() - warmup).abs() < 0.001, "warmup");
         assert!((input.read_f().unwrap() - 0.5).abs() < 0.001, "heat");
         assert_consumed(&mut input);
@@ -739,8 +737,8 @@ fn generator_snapshots_follow_block_module_flags() {
     assert_eq!(input.read_b().unwrap(), 1 | 2 | 8);
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 1.0);
-    read_base_tail_passive(&mut input);
-    assert_eq!(input.read_f().unwrap(), 1.0);
+    read_base_tail(&mut input, 0, 0);
+    assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_consumed(&mut input);
 
@@ -749,8 +747,8 @@ fn generator_snapshots_follow_block_module_flags() {
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 1.0);
     read_liquid_module(&mut input, &[]);
-    read_base_tail_passive(&mut input);
-    assert_eq!(input.read_f().unwrap(), 1.0);
+    read_base_tail(&mut input, 0, 0);
+    assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_consumed(&mut input);
 }
@@ -780,7 +778,7 @@ fn nuclear_and_impact_reactors_append_heat_or_warmup() {
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 1.0);
     read_liquid_module(&mut input, &[]);
-    read_base_tail_passive(&mut input);
+    read_base_tail(&mut input, 0, 0);
     assert_eq!(input.read_f().unwrap(), 1.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert!((input.read_f().unwrap() - 9.0).abs() < 0.001, "warmup");
@@ -869,7 +867,7 @@ fn turret_snapshots_include_liquid_module_per_1581() {
     assert_eq!(input.read_b().unwrap(), 1 | 4 | 8, "items + liquids");
     read_item_module(&mut input, &[]);
     read_liquid_module(&mut input, &[]);
-    read_base_tail_passive(&mut input); // item turret efficiency comes from ammo
+    read_base_tail(&mut input, 255, 0); // ammunition is available, coolant is absent
     assert!(
         (input.read_f().unwrap() - 10.0).abs() < 0.001,
         "reloadCounter"
@@ -1020,7 +1018,8 @@ fn logic_processor_snapshots_match_logic_build_write() {
         if bits & 4 != 0 {
             read_liquid_module(&mut input, &[]);
         }
-        read_base_tail(&mut input, 255, 255);
+        let active = if block == 434 { 0 } else { 255 };
+        read_base_tail(&mut input, active, active);
         // compressed program length + payload
         let compressed_len = input.read_i().unwrap();
         assert!(compressed_len > 0 && compressed_len < 1024);
@@ -1090,7 +1089,7 @@ fn world_only_logic_buildings_match_official_subclass_tails() {
     let mut input = decode_base_manual(encode(446, |t| t.enabled = false), 0);
     assert_eq!(input.read_b().unwrap(), 8, "world switch module bits");
     // SwitchBuild writes enabled in the base header and appends it again.
-    read_base_tail(&mut input, 255, 255);
+    read_base_tail(&mut input, 0, 0);
     assert!(!input.read_bool().unwrap(), "world switch disabled");
     assert_consumed(&mut input);
 
@@ -1132,7 +1131,8 @@ fn logic_processor_passes_client_program_through_verbatim() {
         if expected_bits & 4 != 0 {
             read_liquid_module(&mut input, &[]);
         }
-        read_base_tail(&mut input, 255, 255);
+        let active = if block == 434 { 0 } else { 255 };
+        read_base_tail(&mut input, active, active);
         let compressed_len = input.read_i().unwrap() as usize;
         assert_eq!(compressed_len, program.len(), "program length");
         let mut received = vec![0u8; compressed_len];
@@ -1227,7 +1227,7 @@ fn message_and_switch_snapshots_match_build_write() {
     // and the trailing bool (SwitchBlock.java write/readBase share `enabled`).
     let mut input = decode_base_manual(encode(431, |t| t.enabled = false), 0);
     assert_eq!(input.read_b().unwrap(), 8, "no modules");
-    read_base_tail(&mut input, 255, 255);
+    read_base_tail(&mut input, 0, 0);
     assert!(!input.read_bool().unwrap(), "switch disabled");
     assert_consumed(&mut input);
 }

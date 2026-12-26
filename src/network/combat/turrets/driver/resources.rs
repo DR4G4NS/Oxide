@@ -1,5 +1,4 @@
 use super::*;
-use crate::game::content::block_stats;
 
 impl Gun<'_> {
     fn drain(&mut self, id: i16, amount: f32) {
@@ -11,61 +10,13 @@ impl Gun<'_> {
     /// A powered idle turret still has a potential turning speed.
     pub(super) fn supply(&mut self, power: f32) {
         let s = self.stats;
-        let c = &self.control;
-        let needs = if s.continuous {
-            c.shooting && (s.liquid_cost == 0.0 || c.active)
-        } else if s.duration > 0.0 {
-            c.shooting || c.fired || c.beam.is_some() || c.target.is_some()
-        } else {
-            c.shooting || self.tile.production_progress < s.reload
-        };
-        let mut available = if s.power > 0.0 {
-            power.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        if s.item_turret()
-            && self
-                .tile
-                .turret
-                .as_ref()
-                .and_then(|t| t.magazine.last())
-                .is_none_or(|e| e.1 < s.ammo_per_shot)
-        {
-            available = 0.0;
-        }
+        let sample =
+            store::consumption(&self.tile, s, &self.control, power, self.scaled, self.cheat);
+        self.potential = sample.potential;
+        self.efficiency = sample.efficiency;
+        self.control.optional_efficiency = sample.optional;
         let liquid = self.tile.stored_liquid;
-        let mut rate = 0.0;
-        if s.liquid_turret() {
-            if let Some(a) = store::liquid_ammo(s.block, liquid) {
-                rate = s.liquid_cost / a.multiplier;
-                let amount = if rate > 0.0 { rate } else { 1.0 };
-                available =
-                    available.min(self.tile.liquid_amount / (amount * self.scaled).max(1e-8));
-            } else {
-                available = 0.0;
-            }
-        }
-        if s.fuel >= 0 {
-            available = available.min(
-                stored_liquid_amount(&self.tile, s.fuel) / (s.fuel_amount * self.scaled).max(1e-8),
-            );
-        }
-        self.potential = if self.cheat { 1.0 } else { available };
-        self.efficiency = if needs { self.potential } else { 0.0 };
-        // Building records optional inputs before heat multiplies work speed.
-        self.control.optional_efficiency = if self.cheat || s.coolant <= 0.0 {
-            self.efficiency
-        } else {
-            self.coolant().map_or(0.0, |id| {
-                self.efficiency
-                    .min(stored_liquid_amount(&self.tile, id) / (s.coolant * self.scaled).max(1e-8))
-            })
-        };
-        if s.heat > 0.0 {
-            self.efficiency *=
-                (self.control.heat / s.heat).clamp(f32::from(self.cheat), s.max_heat);
-        }
+        let rate = sample.rate;
         if self.efficiency > 0.0 && !self.cheat {
             let elapsed = self.scaled * self.efficiency;
             if s.fuel >= 0 {
@@ -125,24 +76,6 @@ impl Gun<'_> {
         }
     }
 
-    fn coolant(&self) -> Option<i16> {
-        let s = self.stats;
-        let filter = block_stats(s.block).liquid_filter;
-        let allowed = |id: i16| (0..32).contains(&id) && id != s.fuel && filter & (1u32 << id) != 0;
-        if allowed(self.tile.stored_liquid) && self.tile.liquid_amount > 0.0 {
-            Some(self.tile.stored_liquid)
-        } else if let Some(&(l, _)) = self
-            .tile
-            .liquid_inventory
-            .iter()
-            .find(|&&(id, n)| n > 0.0 && allowed(id))
-        {
-            Some(l)
-        } else {
-            None
-        }
-    }
-
     pub(super) fn reload(&mut self, ammo: Option<Ammo>) {
         let s = self.stats;
         if s.continuous
@@ -157,7 +90,7 @@ impl Gun<'_> {
         if s.coolant <= 0.0 || self.efficiency <= 0.0 {
             return;
         }
-        let Some(liquid) = self.coolant() else {
+        let Some(liquid) = store::coolant(&self.tile, self.stats) else {
             return;
         };
         let Some(spec) = liquid_stats(liquid) else {

@@ -158,6 +158,99 @@ fn legacy(tile: &DynamicTile, stats: &TurretStats) -> TurretState {
     state
 }
 
+pub(crate) fn coolant(tile: &DynamicTile, s: &TurretStats) -> Option<i16> {
+    let filter = crate::game::content::block_stats(s.block).liquid_filter;
+    let allowed = |id: i16| (0..32).contains(&id) && id != s.fuel && filter & (1u32 << id) != 0;
+    if allowed(tile.stored_liquid) && tile.liquid_amount > 0.0 {
+        Some(tile.stored_liquid)
+    } else if let Some(&(l, _)) = tile
+        .liquid_inventory
+        .iter()
+        .find(|&&(id, n)| n > 0.0 && allowed(id))
+    {
+        Some(l)
+    } else {
+        None
+    }
+}
+
+pub(crate) struct Consumption {
+    pub potential: f32,
+    pub efficiency: f32,
+    pub optional: f32,
+    pub rate: f32,
+}
+
+/// A live firing tick and a first inspection of a legacy turret use the
+/// same ammunition, power, coolant and trigger predicates.
+pub(crate) fn consumption(
+    tile: &DynamicTile,
+    s: &TurretStats,
+    c: &FireControl,
+    power: f32,
+    scaled: f32,
+    cheat: bool,
+) -> Consumption {
+    use crate::network::economy::stored_liquid_amount;
+    let fallback;
+    let top = if let Some(state) = tile.turret.as_ref() {
+        state.magazine.last()
+    } else {
+        fallback = legacy(tile, s);
+        fallback.magazine.last()
+    };
+    let needs = if s.continuous {
+        c.shooting && (s.liquid_cost == 0.0 || c.active)
+    } else if s.duration > 0.0 {
+        c.shooting || c.fired || c.beam.is_some() || c.target.is_some()
+    } else {
+        c.shooting || tile.production_progress < s.reload
+    };
+    let mut available = if s.power > 0.0 {
+        power.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    if s.item_turret() && top.is_none_or(|e| e.1 < s.ammo_per_shot) {
+        available = 0.0;
+    }
+    let liquid = tile.stored_liquid;
+    let mut rate = 0.0;
+    if s.liquid_turret() {
+        if let Some(a) = liquid_ammo(s.block, liquid) {
+            rate = s.liquid_cost / a.multiplier;
+            let amount = if rate > 0.0 { rate } else { 1.0 };
+            available = available.min(tile.liquid_amount / (amount * scaled).max(1e-8));
+        } else {
+            available = 0.0;
+        }
+    }
+    if s.fuel >= 0 {
+        available =
+            available.min(stored_liquid_amount(tile, s.fuel) / (s.fuel_amount * scaled).max(1e-8));
+    }
+    let potential = if cheat { 1.0 } else { available };
+    let mut efficiency = if needs { potential } else { 0.0 };
+    // Building records optional inputs before heat multiplies work speed.
+    let optional = if cheat || s.coolant <= 0.0 {
+        efficiency
+    } else {
+        coolant(tile, s).map_or(0.0, |id| {
+            efficiency.min(stored_liquid_amount(tile, id) / (s.coolant * scaled).max(1e-8))
+        })
+    };
+    if s.heat > 0.0 {
+        efficiency *= (c.heat / s.heat).clamp(f32::from(cheat), s.max_heat);
+    }
+
+    Consumption {
+        potential,
+        efficiency,
+        optional,
+        rate,
+    }
+}
+
 pub(crate) fn ensure<'a>(tile: &'a mut DynamicTile, stats: &TurretStats) -> &'a mut TurretState {
     if tile.turret.is_none() {
         tile.turret = Some(Box::new(legacy(tile, stats)));

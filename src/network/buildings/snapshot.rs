@@ -514,7 +514,12 @@ pub fn encode_simple_power_sync(
     super::base::header(output, tile, 10)?;
     output.write_s(0)?; // PowerModule links are reconstructed by the receiving world.
     output.write_f(status)?;
-    super::base::finish(output, tile, (status * 255.0) as u8, 255)?;
+    let eff = if game_content::block_stats(tile.block).power_usage == 0. {
+        1.
+    } else {
+        status
+    };
+    super::base::finish(output, tile, (eff * 255.) as u8, 255)?;
     Ok(())
 }
 
@@ -1337,12 +1342,24 @@ pub fn encode_basic_modules_sync_with_items(
     if has_liquids {
         write_liquid_module(output, tile)?;
     }
-    let active = if tile.enabled {
-        (efficiency * 255.0) as u8
-    } else {
-        0
+    let stats = game_content::block_stats(tile.block);
+    let active = match tile.block {
+        // No ore or water at an unplaced drill. Its actual warmup and
+        // selected ore take over once the mining tick has run.
+        325 | 326
+            if tile.transport_progress == 0.
+                && tile.production_progress == 0.
+                && tile.stored_amount == 0 =>
+        {
+            0.
+        }
+        // Unpowered liquid consumers cannot run without their input.
+        209 | 428 | 434 if !super::base::has_liquid_input(tile) => 0.,
+        323 | 324 => f32::from(super::base::generator_running(tile)),
+        _ if has_power && stats.power_usage == 0. => 1.,
+        _ => efficiency,
     };
-    super::base::finish(output, tile, active, active)?;
+    super::base::finish(output, tile, (active * 255.) as u8, 255)?;
     Ok(())
 }
 
@@ -1873,7 +1890,15 @@ pub fn encode_liquid_block_sync(
         output.write_f(efficiency)?;
     }
     write_liquid_module(output, tile)?;
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
+    let active = if matches!(tile.block, 283 | 295)
+        && tile.stored_liquid < 0
+        && tile.liquid_inventory.is_empty()
+    {
+        0.
+    } else {
+        efficiency
+    };
+    super::base::finish(output, tile, (active * 255.) as u8, 255)?;
     Ok(())
 }
 
@@ -1920,7 +1945,12 @@ pub fn encode_liquid_bridge_sync(
         output.write_f(efficiency)?;
     }
     write_liquid_module(output, tile)?;
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
+    let active = if valid_link.is_some() || (world.is_none() && link != -1) {
+        efficiency
+    } else {
+        0.
+    };
+    super::base::finish(output, tile, (active * 255.) as u8, 255)?;
     output.write_i(link)?;
     output.write_f(if valid_link.is_some() && efficiency > 0.0 {
         1.0
@@ -2045,7 +2075,12 @@ pub fn encode_item_bridge_sync(
         output.write_s(0)?;
         output.write_f(efficiency)?;
     }
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
+    let active = if valid_link.is_some() || (world.is_none() && link != -1) {
+        efficiency
+    } else {
+        0.
+    };
+    super::base::finish(output, tile, (active * 255.) as u8, 255)?;
     output.write_i(link)?;
     output.write_f(if valid_link.is_some() && efficiency > 0.0 {
         1.0
@@ -2124,9 +2159,19 @@ pub(crate) fn write_turret_base(
         (0.0, 0.0)
     } else if let Some(state) = &tile.turret {
         (state.control.efficiency, state.control.optional_efficiency)
+    } else if let Some(stats) = crate::game::turrets::turret(tile.block) {
+        let initial = super::turret::consumption(
+            tile,
+            stats,
+            &Default::default(),
+            power,
+            tile.modifiers.time_scale,
+            false,
+        );
+        (initial.efficiency, initial.optional)
     } else {
-        // Older saves have no stored consumption sample.
-        (if block.has_power { power } else { 1.0 }, 1.0)
+        // Point defense and tractor beams have no ammunition magazine.
+        (power, power)
     };
     super::base::header(
         output,
@@ -2193,12 +2238,24 @@ pub fn encode_generic_crafter_sync(
     if has_liquids {
         write_liquid_module(output, tile)?;
     }
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?; // optional efficiency
+    let stats = game_content::block_stats(tile.block);
+    let has_items = stats.item_filter == 0
+        || tile
+            .inventory
+            .iter()
+            .any(|&(id, n)| n > 0 && (0..32).contains(&id) && stats.item_filter & (1 << id) != 0);
+    let has_liquids = stats.liquid_filter == 0 || super::base::has_liquid_input(tile);
+    let active = if has_items && has_liquids {
+        efficiency
+    } else {
+        0.
+    };
+    super::base::finish(output, tile, (active * 255.) as u8, 255)?;
 
     let craft_time = generic_crafter_time(tile.block).unwrap_or(1.0).max(0.0001);
     let progress = (tile.production_progress / craft_time).clamp(0.0, 1.0);
     output.write_f(progress)?;
-    output.write_f(if progress > 0.0 { efficiency } else { 0.0 })?;
+    output.write_f(if progress > 0.0 { active } else { 0.0 })?;
     // The legacy cultivator (330) writes an extra f32 after warmup.
     if tile.block == 330 {
         output.write_f(0.0)?;
@@ -2235,12 +2292,8 @@ pub fn encode_power_generator_sync(
             .clamp(0.0, 1.0)
     } else if tile.block == 316 {
         tile.output_liquid_amount.clamp(0.0, 1.0).powi(5)
-    } else if matches!(tile.block, 309..=312 | 320..=322) {
-        // These generators run at nominal production in the simulation;
-        // the official writes their real efficiency (visuals on the client).
-        1.0
     } else {
-        1.0
+        f32::from(super::base::generator_running(tile))
     };
     let generate_time = if tile.block == 308 {
         generator_fuel(tile.stored_item)
@@ -2287,7 +2340,8 @@ pub fn encode_power_generator_sync(
             write_liquid_module(output, tile)?;
         }
     }
-    super::base::finish(output, tile, 255, 255)?;
+    let active = super::base::generator_running(tile);
+    super::base::finish(output, tile, if active { 255 } else { 0 }, 255)?;
     output.write_f(production_efficiency)?;
     output.write_f(generate_time)?;
     if matches!(tile.block, 315 | 316) {

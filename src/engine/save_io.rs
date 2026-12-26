@@ -1380,6 +1380,8 @@ fn write_building_base(
     }
     let efficiency = match tile.block {
         382 | 383 | 389..=392 => (tile.payload_progress.clamp(0.0, 1.0) * 255.0) as u8,
+        308..=316 | 320..=324 if !crate::network::buildings::base::generator_running(tile) => 0,
+        _ if block.power_usage > 0. => (tile.power_stored.clamp(0., 1.) * 255.) as u8,
         _ => 255,
     };
     crate::network::buildings::base::finish(out, tile, efficiency, efficiency)
