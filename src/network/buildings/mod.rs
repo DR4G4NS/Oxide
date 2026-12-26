@@ -41,6 +41,7 @@ pub(crate) mod logic_io;
 pub mod payload;
 pub mod payload_conveyor;
 pub(crate) mod payload_driver;
+pub(crate) mod payload_loader;
 pub mod placement;
 pub mod power;
 pub(crate) mod processor;

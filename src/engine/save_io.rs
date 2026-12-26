@@ -1845,6 +1845,10 @@ fn read_write_base<R: crate::network::codec::Reads>(
             tile.power_links.push(input.read_i()?);
         }
         tile.power_stored = input.read_f()?;
+        if !tile.power_stored.is_finite() {
+            return Err(Error::new(ErrorKind::InvalidData, "invalid embedded power"));
+        }
+        crate::network::buildings::base::read_battery(tile, tile.power_stored);
     }
     if bits & 4 != 0 {
         let count = usize::from(input.read_us()?);

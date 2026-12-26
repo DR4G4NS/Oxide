@@ -47,7 +47,12 @@ impl Default for Launcher {
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Motion {
+    pub(crate) last_item: f32,
+    pub(crate) dump_clock: f32,
+    pub(crate) dump_cursor: u8,
+    pub(crate) sample: Option<f32>,
     pub(crate) x: f32,
     pub(crate) y: f32,
     pub(crate) inbound: bool,
@@ -58,6 +63,11 @@ pub struct Motion {
 impl Motion {
     pub(crate) fn valid(&self, block: i16) -> bool {
         matches!(block, 402..=409 | 416 | 417)
+            && self.last_item.is_finite()
+            && self.last_item >= 0.
+            && (0.0..1.).contains(&self.dump_clock)
+            && self.dump_cursor < 32
+            && self.sample.is_none_or(|v| (0.0..=1.).contains(&v))
             && self.x.abs() <= 128.
             && self.y.abs() <= 128.
             && (!self.inbound || matches!(block, 404 | 405))

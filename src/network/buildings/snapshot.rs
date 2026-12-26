@@ -108,7 +108,9 @@ pub fn encode_dynamic_tile_sync(
         encode_misc_sync(output, tile, power, world)
     } else if tile.block == 418 {
         encode_heat_source_sync(output, tile)
-    } else if matches!(tile.block, 317..=319) {
+    } else if matches!(tile.block, 317 | 318) {
+        encode_battery_sync(output, tile)
+    } else if tile.block == 319 {
         encode_simple_power_sync(output, tile, power)
     } else if matches!(tile.block, 206..=208) {
         encode_simple_wall_sync(output, tile)
@@ -1203,13 +1205,13 @@ pub fn encode_basic_modules_sync_with_items(
         // Unpowered liquid consumers cannot run without their input.
         209 | 428 | 434 if !super::base::has_liquid_input(tile) => 0.,
         323 | 324 => f32::from(super::base::generator_running(tile)),
-        408 => {
+        408 | 409 => super::payload::Motion::get(tile).sample.unwrap_or_else(|| {
             if tile.payload.is_some() {
                 efficiency
             } else {
                 0.
             }
-        }
+        }),
         _ if has_power && stats.power_usage == 0. => 1.,
         _ => efficiency,
     };
@@ -1500,7 +1502,7 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
     if tile.stored_liquid >= 0 && tile.liquid_amount > 0. {
         liquids.push((tile.stored_liquid, tile.liquid_amount));
     }
-    if tile.output_liquid_amount > 0. {
+    if tile.block == 189 && tile.output_liquid_amount > 0. {
         if let Some((_, amount)) = liquids.iter_mut().find(|(liquid, _)| *liquid == 3) {
             *amount += tile.output_liquid_amount;
         } else {
@@ -1716,13 +1718,15 @@ pub fn encode_shock_mine_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::
 pub fn encode_battery_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    let capacity = power_role(tile.block)
-        .map(|role| role.battery_capacity)
-        .unwrap_or(1.0)
-        .max(0.0001);
-    let status = (tile.power_stored / capacity).clamp(0.0, 1.0);
+    let status = super::base::battery_status(tile);
     super::base::header(output, tile, 10)?;
-    output.write_s(0)?; // no manually configured power-node links
+    output.write_s(
+        i16::try_from(tile.power_links.len())
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, "too many battery links"))?,
+    )?;
+    for &link in &tile.power_links {
+        output.write_i(link)?;
+    }
     output.write_f(status)?;
     super::base::finish(output, tile, 255, 255)?;
     Ok(())
@@ -2041,7 +2045,7 @@ pub fn encode_storage_sync(
     use crate::network::codec::Writes;
 
     super::base::header(output, tile, 9)?;
-    let items: Vec<_> = if let Some(core_items) = core_items {
+    let mut items: Vec<_> = if let Some(core_items) = core_items {
         core_items
             .iter()
             .enumerate()
@@ -2056,6 +2060,7 @@ pub fn encode_storage_sync(
             .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
             .collect()
     };
+    items.sort_unstable_by_key(|v| v.0);
     output.write_s(i16::try_from(items.len()).unwrap_or(i16::MAX))?;
     for (item, amount) in items {
         output.write_s(item)?;

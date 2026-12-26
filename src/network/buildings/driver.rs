@@ -11,8 +11,8 @@ use crate::{
     network::{
         codec::{Reads, Writes},
         economy::{
-            accept_logistics_item_from, configured_link, inventory_add, inventory_remove,
-            inventory_total, valid_mass_driver_link,
+            configured_link, inventory_add, inventory_remove, inventory_total,
+            valid_mass_driver_link,
         },
         world::{DynamicTile, DynamicWorld},
     },
@@ -152,33 +152,7 @@ impl Driver {
         self.dump_clock += dt;
         let attempts = self.dump_clock as usize;
         self.dump_clock %= 1.;
-        if attempts == 0 || t.inventory.is_empty() {
-            return;
-        }
-        let targets = router::neighbors(world, t);
-        if targets.is_empty() {
-            return;
-        }
-        t.inventory.sort_by_key(|v| v.0);
-        for _ in 0..attempts.min(inventory_total(&t.inventory).max(0) as usize) {
-            let mut sent = false;
-            for _ in 0..targets.len() {
-                let i = usize::from(self.dump_cursor) % targets.len();
-                self.dump_cursor = ((i + 1) % targets.len()) as u8;
-                let Some(&(id, _)) = t.inventory.iter().find(|&&(id, n)| {
-                    n > 0
-                        && accept_logistics_item_from(world, targets[i].0, id, Some(t.position), 0)
-                }) else {
-                    continue;
-                };
-                inventory_remove(&mut t.inventory, id, 1);
-                sent = true;
-                break;
-            }
-            if !sent {
-                break;
-            }
-        }
+        router::dump(world, t, &mut self.dump_cursor, attempts);
     }
 
     fn aim(&mut self, world: &DynamicWorld, t: &mut DynamicTile, link: i32, spec: &DriverStats) {

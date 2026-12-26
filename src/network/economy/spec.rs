@@ -148,6 +148,14 @@ fn offer(
     let Some(mut t) = dynamic_at(world, position) else {
         return false;
     };
+    if t.block == 409
+        || t.block == 408
+            && source
+                .and_then(|p| dynamic_at(world, p))
+                .is_some_and(|q| q.block == 409)
+    {
+        return false;
+    }
     let key = t.position;
     if matches!(t.block, 339..=344) || storage_linked_to_core(world, &t) {
         return offer_core(world, t.team, item, send);

@@ -15,6 +15,7 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
+    Battery(f32),
     Belt(super::conveyor::Belt),
     Junction(super::junction::Junction),
     Bridge(super::bridge::Bridge),
@@ -168,6 +169,11 @@ impl DynamicTile {
         self.memory.len() <= capacity
             && self.memory.iter().all(|n| n.is_finite())
             && match self.building_data.as_deref() {
+                Some(BuildingData::Battery(level)) => {
+                    crate::game::content::block_stats(self.block).buffered_power
+                        && level.is_finite()
+                        && (-0.000001..=1.0).contains(level)
+                }
                 Some(BuildingData::Belt(b)) => b.valid(self),
                 Some(BuildingData::Junction(j)) => j.valid(self.block),
                 Some(BuildingData::Bridge(b)) => b.valid(self.block),

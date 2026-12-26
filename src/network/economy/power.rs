@@ -109,7 +109,12 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         405 => (0.0, 3.0, 0.0, 0.0),
         406 => (0.0, 2.5, 0.0, 0.0),
         407 => (0.0, 3.0, 0.0, 0.0),
-        408 | 409 => (0.0, 2.0, 0.0, 0.0),
+        408 | 409 => (
+            0.,
+            crate::game::building::payload(block)?.base_power,
+            0.,
+            0.,
+        ),
         427 => (0.0, 8.0, 0.0, 0.0),
         426 => (0.0, 4.0, 0.0, 0.0),
         429 => (0.0, 10.0, 0.0, 0.0),
@@ -460,18 +465,17 @@ pub(crate) fn effective_power_role(
         role.demand = 0.0;
     }
     if tile.block == 408 {
-        role.demand = if tile.payload.is_none() {
-            0.0
-        } else if tile.production_progress < 1.0
-            && tile.payload.as_deref().is_some_and(|payload| {
-                matches!(payload, CarriedPayload::Build(build)
-                    if power_role(build.tile.block)
-                        .is_some_and(|inner| inner.battery_capacity > 0.0))
-            })
-        {
-            42.0
+        let stats = crate::game::building::payload(408)?;
+        role.demand = if let Some(value) = tile.payload.as_deref() {
+            let battery = matches!(value,CarriedPayload::Build(b) if crate::game::content::block_stats(b.tile.block).buffered_power);
+            stats.base_power
+                + if battery && tile.production_progress < 1. {
+                    stats.power_rate
+                } else {
+                    0.
+                }
         } else {
-            2.0
+            0.
         };
     }
     if tile.block == 409 {

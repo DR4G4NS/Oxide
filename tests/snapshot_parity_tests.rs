@@ -588,6 +588,10 @@ fn heat_producer_snapshot_appends_heat_after_warmup() {
         let mut input = decode(encode(block, |t| {
             t.production_progress = 40.0;
             t.output_liquid_amount = 0.5;
+            if has_liquids {
+                t.stored_liquid = 3;
+                t.liquid_amount = 0.25;
+            }
         }));
         let bits = input.read_b().unwrap();
         assert_eq!(
@@ -600,9 +604,8 @@ fn heat_producer_snapshot_appends_heat_after_warmup() {
             read_power_module(&mut input, &[], 0.0);
         }
         if has_liquids {
-            // output_liquid_amount is exposed through the LiquidModule as
-            // cryofluid (id 3) until the client consumes it.
-            read_liquid_module(&mut input, &[(3, 0.5)]);
+            // The legacy heat field must never add to real cryofluid.
+            read_liquid_module(&mut input, &[(3, 0.25)]);
         }
         // All five lack at least one required input.
         read_base_tail(&mut input, 0, 0);

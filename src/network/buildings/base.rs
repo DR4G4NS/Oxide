@@ -72,3 +72,25 @@ pub(crate) fn generator_running(tile: &DynamicTile) -> bool {
             .any(|&(id, n)| n > 0 && (0..32).contains(&id) && stats.item_filter & (1 << id) != 0);
     has_fuel && (stats.liquid_filter == 0 || has_liquid_input(tile))
 }
+
+/// PowerModule serializes a fraction. The power network stores energy
+/// in absolute units. Keep the source fraction across read/write and
+/// payload updates to avoid accumulating conversion error each tick.
+pub(crate) fn read_battery(t: &mut DynamicTile, status: f32) {
+    let stats = crate::game::content::block_stats(t.block);
+    if stats.buffered_power {
+        let level = status.clamp(-0.000001, 1.);
+        t.power_stored = (stats.power_capacity * level).max(0.);
+        t.building_data = Some(Box::new(super::data::BuildingData::Battery(level)));
+    }
+}
+
+pub(crate) fn battery_status(t: &DynamicTile) -> f32 {
+    let capacity = crate::game::content::block_stats(t.block).power_capacity;
+    if let Some(super::data::BuildingData::Battery(level)) = t.building_data.as_deref() {
+        if (level * capacity).max(0.) == t.power_stored {
+            return *level;
+        }
+    }
+    (t.power_stored / capacity.max(0.0001)).clamp(0., 1.)
+}

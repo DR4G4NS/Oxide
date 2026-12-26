@@ -80,6 +80,10 @@ pub struct BlockStats {
     pub output_items: bool,
     /// Size of the initialized subclass data without any variable-length contents.
     pub empty_tail: usize,
+    pub separate_item_capacity: bool,
+    pub instant_deconstruct: bool,
+    /// Logic-configurable item, block, liquid, unit type and clear handlers.
+    pub logic_config: u8,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

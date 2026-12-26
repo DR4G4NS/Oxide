@@ -11627,5 +11627,6 @@ mod stacks;
 mod drivers;
 mod payload_drivers;
 mod payload_lines;
+mod payload_loaders;
 mod stack_lines;
 mod unloader;

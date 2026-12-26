@@ -231,3 +231,35 @@ pub(crate) fn advance(world: &DynamicWorld, t: DynamicTile, dt: f32) -> bool {
     }
     sent || t.transport_progress < 1.
 }
+
+/// Shared dumpAccumulate routing. The caller owns the fractional clock
+/// and supplies the number of completed attempts.
+pub(crate) fn dump(world: &DynamicWorld, t: &mut DynamicTile, cursor: &mut u8, attempts: usize) {
+    use crate::network::economy::{inventory_remove, inventory_total};
+    if attempts == 0 || t.inventory.is_empty() {
+        return;
+    }
+    let targets = neighbors(world, t);
+    if targets.is_empty() {
+        return;
+    }
+    t.inventory.sort_by_key(|v| v.0);
+    for _ in 0..attempts.min(inventory_total(&t.inventory).max(0) as usize) {
+        let mut sent = false;
+        for _ in 0..targets.len() {
+            let i = usize::from(*cursor) % targets.len();
+            *cursor = ((i + 1) % targets.len()) as u8;
+            let Some(&(id, _)) = t.inventory.iter().find(|&&(id, n)| {
+                n > 0 && accept_logistics_item_from(world, targets[i].0, id, Some(t.position), 0)
+            }) else {
+                continue;
+            };
+            inventory_remove(&mut t.inventory, id, 1);
+            sent = true;
+            break;
+        }
+        if !sent {
+            break;
+        }
+    }
+}

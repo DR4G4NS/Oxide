@@ -418,6 +418,21 @@ pub(crate) fn accept_liquid_from(
             }
         }
     }
+    if let Some(t) = world
+        .tiles
+        .get(&target_key)
+        .map(|b| b.clone())
+        .filter(|b| matches!(b.block, 408 | 409))
+    {
+        if t.block == 409
+            || t.stored_liquid != liquid && t.liquid_amount >= 0.2
+            || source
+                .and_then(|p| dynamic_at(world, p))
+                .is_some_and(|s| s.block == 409)
+        {
+            return 0.;
+        }
+    }
     let Some(mut target) = world.tiles.get_mut(&target_key) else {
         return 0.0;
     };

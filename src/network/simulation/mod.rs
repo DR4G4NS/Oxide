@@ -721,7 +721,7 @@ pub fn spawn_world_simulation(
             dirty |= simulate_base_menders(&world, delta);
             dirty |= simulate_payload_conveyors(&world, &connections, delta);
             dirty |= simulate_payload_mass_drivers(&world, &connections, delta, &power);
-            dirty |= simulate_payload_loaders(&world, delta, &power);
+            dirty |= simulate_payload_loaders(&world, &connections, delta, &power);
             dirty |= simulate_payload_deconstructors(&world, delta, &power);
             dirty |= simulate_payload_constructors(&world, delta, &power);
             dirty |= simulate_mass_drivers(&world, delta, &power);

@@ -154,6 +154,7 @@ fn network_building_state(
         stack_cooldown: 0.0,
         generation: 0,
     };
+    crate::network::buildings::base::read_battery(&mut tile, building.power_status);
     if matches!(tile.block, 377..=383 | 386..=396) {
         let mut decoded = tile.clone();
         match crate::network::buildings::unit_block::read_tail(&mut decoded, &building.extra_data) {

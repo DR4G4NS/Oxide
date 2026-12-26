@@ -6044,8 +6044,15 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         })));
     world.tiles.get_mut(&loader_position).unwrap().inventory = vec![(9, 10)];
     let loader_power = std::collections::HashMap::from([(loader_position, 1.0)]);
-    for _ in 0..3 {
-        assert!(simulate_payload_loaders(&world, 2.0, &loader_power));
+    let loader_tick = |dt: f32, power: &std::collections::HashMap<i32, f32>| {
+        *world.game_state.simulation_time.write() += dt;
+        simulate_payload_loaders(&world, &crate::network::outbound::NOOP, dt, power)
+    };
+    for _ in 0..60 {
+        assert!(loader_tick(1., &loader_power));
+        if world.tiles.get(&loader_position).unwrap().payload.is_none() {
+            break;
+        }
     }
     assert!(world.tiles.get(&loader_position).unwrap().payload.is_none());
     let mut loaded_payload = world
@@ -6079,8 +6086,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     unloader.payload = Some(loaded_payload);
     world.tiles.insert(unloader_position, unloader);
     let unloader_power = std::collections::HashMap::from([(unloader_position, 1.0)]);
-    assert!(simulate_payload_loaders(&world, 2.0, &unloader_power));
-    assert!(simulate_payload_loaders(&world, 2.0, &unloader_power));
+    assert!(loader_tick(2.0, &unloader_power));
+    assert!(loader_tick(2.0, &unloader_power));
     let unloader = world.tiles.get(&unloader_position).unwrap();
     assert_eq!(inventory_count(&unloader.inventory, 9), 10);
     assert!(
@@ -6113,14 +6120,17 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             sync: tank_sync,
         })));
         loader.production_progress = 0.0;
+        loader.building_data = None;
         loader.stored_liquid = 0;
         loader.liquid_amount = 20.0;
     }
-    assert!(simulate_payload_loaders(&world, 2.0, &loader_power));
-    assert!(simulate_payload_loaders(&world, 2.0, &loader_power));
+    assert!(loader_tick(2.0, &loader_power));
+    assert!(loader_tick(2.0, &loader_power));
     let loader = world.tiles.get(&loader_position).unwrap();
     assert_eq!(loader.liquid_amount, 10.0);
-    assert_eq!(loader.production_progress, 1.0);
+    assert!(crate::network::buildings::payload_loader::should_export(
+        &loader
+    ));
     assert!(
         matches!(loader.payload.as_deref(), Some(CarriedPayload::Build(build))
         if build.tile.block == 290 && build.tile.liquid_amount == 700.0)
@@ -6150,10 +6160,11 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             sync: battery_sync,
         })));
         loader.production_progress = 0.0;
+        loader.building_data = None;
         loader.liquid_amount = 0.0;
         loader.stored_liquid = -1;
     }
-    assert!(simulate_payload_loaders(&world, 3.0, &loader_power));
+    assert!(loader_tick(3.0, &loader_power));
     let loader = world.tiles.get(&loader_position).unwrap();
     assert_eq!(loader.production_progress, 1.0);
     let charged_battery = loader.payload.clone().unwrap();
@@ -6172,18 +6183,21 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         let mut unloader = world.tiles.get_mut(&unloader_position).unwrap();
         unloader.payload = Some(Box::new(CarriedPayload::Build(build)));
         unloader.production_progress = 0.0;
+        unloader.building_data = None;
         unloader.inventory.clear();
     }
-    assert!(simulate_payload_loaders(&world, 2.0, &unloader_power));
+    assert!(loader_tick(2.0, &unloader_power));
     let unloader = world.tiles.get(&unloader_position).unwrap();
-    assert_eq!(unloader.output_liquid_amount, 50.0);
-    assert_eq!(unloader.production_progress, 1.0);
-    assert_eq!(compute_power_efficiency(&world)[&unloader_position], 1.0);
+    assert_eq!(unloader.output_liquid_amount, 100.0);
+    assert!(crate::network::buildings::payload_loader::should_export(
+        &unloader
+    ));
     assert!(
         matches!(unloader.payload.as_deref(), Some(CarriedPayload::Build(build))
         if build.tile.power_stored == 0.0)
     );
     drop(unloader);
+    assert_eq!(compute_power_efficiency(&world)[&unloader_position], 1.0);
 
     let small_deconstructor = ((i32::from(SPAWN_X) + 70) << 16) | (i32::from(SPAWN_Y) + 30);
     let large_deconstructor = ((i32::from(SPAWN_X) + 76) << 16) | (i32::from(SPAWN_Y) + 30);

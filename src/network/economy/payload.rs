@@ -162,10 +162,7 @@ pub(crate) fn payload_block_accepts(block: i16, payload: &CarriedPayload) -> boo
                 !crate::game::content::block_requirements(build.tile.block).is_empty()
             }
         },
-        408 | 409 => matches!(payload, CarriedPayload::Build(build)
-            if storage_capacity(build.tile.block).is_some()
-                || liquid_capacity(build.tile.block).is_some_and(|capacity| capacity >= 10.0)
-                || power_role(build.tile.block).is_some_and(|role| role.battery_capacity > 0.0)),
+        408 | 409 => crate::network::buildings::payload_loader::accepts(block, payload),
         _ => payload_block_limit(block).is_some_and(|limit| payload_fits_limit(payload, limit)),
     }
 }
