@@ -12,8 +12,6 @@ static BLOCK_NAVIGATION: OnceLock<Vec<BlockNavigation>> = OnceLock::new();
 static BLOCK_PATHING: OnceLock<HashMap<i16, BlockPathing>> = OnceLock::new();
 static BLOCK_PLACEMENT: OnceLock<HashMap<i16, BlockPlacement>> = OnceLock::new();
 static UNIT_MOVEMENT: OnceLock<HashMap<i16, UnitMovement>> = OnceLock::new();
-static FLOOR_STATUS: OnceLock<HashMap<i16, (i16, f32)>> = OnceLock::new();
-static UNIT_HOVERING: OnceLock<HashMap<i16, ()>> = OnceLock::new();
 type UnitRequirement = (i16, i32);
 type UnitRecipe = (f32, Vec<UnitRequirement>);
 static UNIT_REQUIREMENTS: OnceLock<HashMap<i16, UnitRecipe>> = OnceLock::new();
@@ -42,6 +40,16 @@ pub struct BlockStats {
     pub output_liquid: i16,
     /// -2 selects a floor drop, -1 is not a pump, otherwise the fixed output.
     pub pump_liquid: i16,
+    pub floor_speed: f32,
+    pub floor_drag: f32,
+    pub drown_time: f32,
+    pub shallow: bool,
+    pub is_liquid: bool,
+    pub floor_damage: f32,
+    pub floor_status: i16,
+    pub floor_status_duration: f32,
+    pub liquid_drop: i16,
+    pub liquid_multiplier: f32,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));
@@ -396,41 +404,16 @@ pub fn unit_movement(unit: i16) -> UnitMovement {
 
 /// Official `Floor.status` / `statusDuration` for environment floors.
 pub fn floor_status(floor: i16) -> (i16, f32) {
-    FLOOR_STATUS
-        .get_or_init(|| {
-            include_str!("floor_status.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let block = fields.next().unwrap().parse().unwrap();
-                    let _name = fields.next().unwrap();
-                    let status: i16 = fields.next().unwrap().parse().unwrap();
-                    let duration = fields.next().unwrap().parse().unwrap();
-                    (block, (status, duration))
-                })
-                .collect()
-        })
-        .get(&floor)
-        .copied()
-        .unwrap_or((-1, 0.0))
+    let stats = block_stats(floor);
+    if stats.floor_status_duration > 0.0 {
+        (stats.floor_status, stats.floor_status_duration)
+    } else {
+        (-1, 0.0)
+    }
 }
 
-/// Official `UnitType.hovering` (158.1).
 pub fn unit_hovering(unit: i16) -> bool {
-    UNIT_HOVERING
-        .get_or_init(|| {
-            include_str!("unit_hovering.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let id = fields.next().unwrap().parse().unwrap();
-                    (id, ())
-                })
-                .collect()
-        })
-        .contains_key(&unit)
+    super::unit_types::unit_stats(unit).is_some_and(|stats| stats.hovering)
 }
 
 /// P2-B1: one row from `unit_inventory.tsv` classifying vanilla AI support.
@@ -624,65 +607,26 @@ pub fn block_armor(block: i16) -> f32 {
     block_combat(block).1
 }
 
-/// Floor speed multipliers differing from 1.0, probed from the official
-/// 159.7 desktop.jar (`Floor.speedMultiplier`, probe ParFloors159). Applied
-/// to unit movement on that floor (`Floor.speedMultiplier` in official
-/// movement; audit H13/H4).
+/// Floor movement values are initialized by the content loader. Treat
+/// unknown terrain in old saves as neutral ground.
 pub fn floor_speed_multiplier(floor: i16) -> f32 {
-    match floor {
-        21 => 0.2,  // deep-water
-        22 => 0.5,  // shallow-water
-        23 => 0.5,  // tainted-water
-        24 => 0.18, // deep-tainted-water
-        25 => 0.75, // darksand-tainted-water
-        26 => 0.8,  // sand-water
-        27 => 0.8,  // darksand-water
-        28 => 0.19, // tar
-        29 => 0.5,  // pooled-cryofluid
-        30 => 0.19, // molten-slag
-        42 => 0.6,  // mud
-        58 => 0.9,  // red-ice
-        59 => 0.3,  // arkycite-floor
-        74 => 0.9,  // ice
-        _ => 1.0,
-    }
+    BLOCK_STATS
+        .get(floor as usize)
+        .map_or(1.0, |s| s.floor_speed)
 }
 
-/// Official `Floor.dragMultiplier` (Blocks.java 159.7). Applied to grounded
-/// unit drag together with `Rules.dragMultiplier` (UnitComp.java:789).
 pub fn floor_drag_multiplier(floor: i16) -> f32 {
-    match floor {
-        58 => 0.4,  // red-ice
-        74 => 0.35, // ice
-        75 => 0.6,  // ice-snow
-        _ => 1.0,
-    }
+    BLOCK_STATS
+        .get(floor as usize)
+        .map_or(1.0, |s| s.floor_drag)
 }
 
-/// Official `Floor.drownTime` (ticks to drown). 0 disables drowning.
 pub fn floor_drown_time(floor: i16) -> f32 {
-    match floor {
-        21 | 24 => 200.0, // deep-water / deep-tainted-water
-        28 | 30 => 230.0, // tar / molten-slag
-        29 => 150.0,      // pooled-cryofluid
-        59 => 200.0,      // arkycite-floor
-        _ => 0.0,
-    }
+    block_stats(floor).drown_time
 }
 
-/// Official `UnitType.drownTimeMultiplier`. Higher values drown more slowly.
 pub fn drown_time_multiplier(unit: i16) -> f32 {
-    match unit {
-        3 => 1.5,       // scepter
-        4 => 1.6,       // reign
-        8 => 1.3,       // vela
-        9 => 1.6,       // corvus
-        40 => 1.2,      // precept
-        41 => 1.25,     // vanquish
-        47 | 48 => 0.5, // tecta / collaris
-        56 => 1.75,     // renale
-        _ => 1.0,
-    }
+    super::unit_types::unit_stats(unit).map_or(1.0, |s| s.drown_time_multiplier)
 }
 
 /// Floor attributes used by AttributeCrafter / SolidPump (heat / water / spores).

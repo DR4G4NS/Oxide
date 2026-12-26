@@ -8853,6 +8853,7 @@ fn floor_speed_multiplier_slows_grounded_units_only() {
         team: 2,
         health: 100.0,
         move_speed: FLARE.speed,
+        elevation: 1.0,
         ..Default::default()
     };
     assert!(

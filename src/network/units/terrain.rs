@@ -1,0 +1,319 @@
+//! Surface contact for grounded units. The supporting tiles depend on the
+//! movement component. Only walkers, tanks and crawlers need per-unit state.
+
+use crate::game::content::{block_navigation, block_stats, building_check_solid, unit_movement};
+use crate::game::unit_types::{unit_stats, UnitStats};
+use crate::network::combat::{floor_at_tile, kill_enemy, navigation_index, world_to_tile};
+use crate::network::outbound::FrameEmit;
+use crate::network::world::{DynamicWorld, EnemyUnit};
+use crate::state::game_state::GroundContact;
+
+use super::{floor_id_under_unit, unit_is_grounded, unit_move_toward_angle};
+
+/// Resolve the footprint of a live building before consulting the original
+/// static block. An explicit tombstone overrides the original map.
+pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16, bool)> {
+    let index = navigation_index(world, x, y)?;
+    let position = (x << 16) | y;
+    let origin = world
+        .tile_footprint
+        .get(&position)
+        .map(|p| *p)
+        .unwrap_or(position);
+    if let Some(tile) = world.tiles.get(&origin) {
+        return Some(if tile.health > 0.0 {
+            (tile.block, tile.door_open)
+        } else {
+            (0, false)
+        });
+    }
+    if let Some(base) = world.base_buildings.get(&position) {
+        return Some((if base.health > 0.0 { base.block } else { 0 }, false));
+    }
+    Some((
+        world.base_blocks.get(index).copied().unwrap_or_default(),
+        false,
+    ))
+}
+
+#[derive(Clone, Copy)]
+struct Body {
+    id: i32,
+    x: f32,
+    y: f32,
+    rotation: f32,
+    moving: bool,
+    hit: f32,
+    speed_multiplier: f32,
+    stats: &'static UnitStats,
+}
+
+impl Body {
+    fn sample(unit: &EnemyUnit) -> Option<Self> {
+        use super::StatusContainer;
+        let stats = unit_stats(unit.unit_type)?;
+        let grounded = stats.can_drown && unit_is_grounded(unit.elevation);
+        if !grounded
+            && unit.drown_progress == 0.0
+            && !stats.tank
+            && !stats.crawl
+            && stats.leg_count == 0
+        {
+            return None;
+        }
+        Some(Self {
+            id: unit.id,
+            x: unit.x,
+            y: unit.y,
+            rotation: unit.rotation,
+            moving: unit.velocity_x * unit.velocity_x + unit.velocity_y * unit.velocity_y >= 0.01,
+            hit: unit_movement(unit.unit_type).hit_size,
+            speed_multiplier: if stats.leg_continuous {
+                unit.status_aggregate().speed
+            } else {
+                1.0
+            },
+            stats,
+        })
+    }
+
+    fn supporting_floor(&self, world: &DynamicWorld, delta: f32) -> i16 {
+        let stats = self.stats;
+        if stats.tank || stats.crawl || stats.leg_count != 0 {
+            let contacts = &world.game_state.extras.ground_contacts;
+            // Sampling may inspect many tiles. Hold no map guard during the scan.
+            let mut contact = contacts
+                .remove(&self.id)
+                .map(|(_, state)| state)
+                .unwrap_or_else(|| self.first_contact());
+            if stats.leg_count != 0 {
+                self.step_legs(world, &mut contact, delta);
+            } else if stats.tank || self.moving {
+                self.track_contact(world, &mut contact, delta);
+            }
+            contact.x = self.x;
+            contact.y = self.y;
+            let deep = contact.deep_floor;
+            contacts.insert(self.id, contact);
+            return deep;
+        }
+        let floor = floor_id_under_unit(world, self.x, self.y);
+        if stats.mech && self.hit >= 12.0 && block_navigation(floor).deep {
+            let (x, y) = (world_to_tile(self.x), world_to_tile(self.y));
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    if !block_navigation(floor_at_tile(world, x + dx, y + dy)).deep {
+                        return 0;
+                    }
+                }
+            }
+        }
+        floor
+    }
+
+    fn first_contact(&self) -> GroundContact {
+        let base_angle = if self.stats.lock_leg_base {
+            self.rotation
+        } else {
+            0.0
+        };
+        let feet = (0..self.stats.leg_count)
+            .map(|index| {
+                let (pivot, angle) = self.leg_geometry(index, base_angle);
+                add(pivot, polar(angle, self.stats.leg_length))
+            })
+            .collect();
+        GroundContact {
+            slowdown: 1.0,
+            deep_floor: 0,
+            x: self.x,
+            y: self.y,
+            base_angle,
+            // Phase is transient and independent for each walker.
+            distance: if self.stats.leg_count == 0 {
+                0.0
+            } else {
+                crate::engine::arc_rand::ArcRand::new(i64::from(self.id)).next_float() * 100.0
+            },
+            step_offset: (0.0, 0.0),
+            feet,
+        }
+    }
+
+    fn track_contact(&self, world: &DynamicWorld, state: &mut GroundContact, delta: f32) {
+        let crawl = self.stats.crawl;
+        let extent = if crawl {
+            self.hit / 4.0
+        } else {
+            self.hit * 0.75 / 8.0
+        } as i32;
+        let (cx, cy) = (world_to_tile(self.x), world_to_tile(self.y));
+        let mut total = 0;
+        let mut deep = 0;
+        let mut solid = 0;
+        state.deep_floor = 0;
+        for dx in -extent..=extent {
+            for dy in -extent..=extent {
+                // CrawlComp compares squared distance with the unsquared extent.
+                if crawl && dx * dx + dy * dy > extent {
+                    continue;
+                }
+                total += 1;
+                let (x, y) = (cx + dx, cy + dy);
+                let Some((block, open)) = surface_block(world, x, y) else {
+                    solid += 1;
+                    continue;
+                };
+                let floor = floor_at_tile(world, x, y);
+                if building_check_solid(block, open) || block_navigation(floor).solid {
+                    solid += 1;
+                }
+                if block_navigation(floor).deep {
+                    deep += 1;
+                    state.deep_floor = floor;
+                }
+            }
+        }
+        if (crawl && deep * 4 < total * 3) || (!crawl && deep < total) {
+            state.deep_floor = 0;
+        }
+        let fraction =
+            (solid as f32 / total as f32 / self.stats.crawl_slowdown_frac).clamp(0.0, 1.0);
+        let blend = if crawl {
+            (fraction * delta).min(1.0)
+        } else {
+            fraction
+        };
+        state.slowdown = 1.0 + (self.stats.crawl_slowdown - 1.0) * blend;
+    }
+
+    fn leg_geometry(&self, index: u8, rotation: f32) -> ((f32, f32), f32) {
+        let s = self.stats;
+        let gap = 360.0 / f32::from(s.leg_count);
+        let offset_angle = gap * f32::from(index) + gap * 0.5;
+        let mut angle = rotation + offset_angle;
+        let mut pivot = polar(angle, s.leg_base_offset);
+        if s.leg_straightness > 0.0 {
+            let side = if index < s.leg_count / 2 { 1.0 } else { -1.0 };
+            let dx = polar(offset_angle, s.leg_base_offset).0;
+            let dy = side * s.leg_base_offset * s.leg_straight_length;
+            let straight = add(polar(rotation, dx), polar(rotation + 90.0, dy));
+            pivot = blend(pivot, straight, s.base_leg_straightness);
+            let delta = (side * 90.0 - offset_angle + 180.0).rem_euclid(360.0) - 180.0;
+            angle += delta * s.leg_straightness;
+        }
+        (add((self.x, self.y), pivot), angle)
+    }
+
+    fn step_legs(&self, world: &DynamicWorld, state: &mut GroundContact, delta: f32) {
+        let s = self.stats;
+        let dx = self.x - state.x;
+        let dy = self.y - state.y;
+        let distance = (dx * dx + dy * dy).sqrt();
+        let direction = crate::game::arc_angle(dx, dy);
+        if s.lock_leg_base {
+            state.base_angle = self.rotation;
+        } else if distance > 0.001 {
+            state.base_angle = unit_move_toward_angle(state.base_angle, direction, s.rotate_speed);
+        }
+        let groups = (s.leg_count / s.leg_groups.max(1)).max(2);
+        let stride = s.leg_length / 1.6 / (f32::from(groups) * 0.5) * s.leg_move_space;
+        state.distance += if s.leg_continuous {
+            s.speed * self.speed_multiplier * delta
+        } else {
+            distance
+        };
+        let advance = if self.moving {
+            polar(direction, stride * 0.85 * s.leg_forward_scale)
+        } else {
+            (0.0, 0.0)
+        };
+        state.step_offset = blend(state.step_offset, advance, (0.1 * delta).min(1.0));
+        let mut all_deep = block_navigation(floor_id_under_unit(world, self.x, self.y)).deep;
+        let mut last = 0;
+        for (i, foot) in state.feet.iter_mut().enumerate() {
+            let (pivot, angle) = self.leg_geometry(i as u8, state.base_angle);
+            let constrain = |point: (f32, f32)| {
+                let (x, y) = (point.0 - pivot.0, point.1 - pivot.1);
+                let len = (x * x + y * y).sqrt();
+                if len == 0.0 {
+                    return point;
+                }
+                let factor = len.clamp(
+                    s.leg_min_length * s.leg_length,
+                    s.leg_max_length * s.leg_length,
+                ) / len;
+                add(pivot, (x * factor, y * factor))
+            };
+            *foot = constrain(*foot);
+            last = floor_at_tile(world, world_to_tile(foot.0), world_to_tile(foot.1));
+            all_deep &= block_navigation(last).deep;
+            let phase = (state.distance + i as f32 * s.leg_pair_offset) / stride;
+            if i % usize::from(groups) == phase as usize % usize::from(groups) {
+                let target = add(
+                    add(pivot, polar(angle, s.leg_length * s.leg_length_scale)),
+                    state.step_offset,
+                );
+                *foot = constrain(blend(*foot, target, (phase.fract() * delta).min(1.0)));
+            }
+        }
+        state.deep_floor = if all_deep { last } else { 0 };
+    }
+}
+
+fn polar(angle: f32, length: f32) -> (f32, f32) {
+    let rad = angle.to_radians();
+    (
+        crate::game::arc_cos(rad) * length,
+        crate::game::arc_sin(rad) * length,
+    )
+}
+
+fn add(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
+    (a.0 + b.0, a.1 + b.1)
+}
+
+fn blend(a: (f32, f32), b: (f32, f32), t: f32) -> (f32, f32) {
+    (a.0 * (1.0 - t) + b.0 * t, a.1 * (1.0 - t) + b.1 * t)
+}
+
+/// Charge while submerged, recover in air or on land. Synchronized kills
+/// run after releasing all unit references, including for possessed units.
+pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
+    if !(delta.is_finite() && delta > 0.0) {
+        return false;
+    }
+    let bodies: Vec<_> = world
+        .enemies
+        .iter()
+        .filter_map(|u| Body::sample(&u))
+        .collect();
+    let mut changed = false;
+    let mut killed = Vec::new();
+    for body in bodies {
+        let floor = block_stats(body.supporting_floor(world, delta));
+        let Some(mut unit) = world.enemies.get_mut(&body.id) else {
+            continue;
+        };
+        let underwater = unit_is_grounded(unit.elevation)
+            && body.stats.can_drown
+            && floor.is_liquid
+            && floor.drown_time > 0.0;
+        let previous = unit.drown_progress;
+        if underwater {
+            unit.drown_progress +=
+                delta / (body.hit / 8.0 * body.stats.drown_time_multiplier * floor.drown_time);
+            if unit.drown_progress >= 0.999 {
+                killed.push(body.id);
+            }
+        } else {
+            unit.drown_progress -= delta / 50.0;
+        }
+        unit.drown_progress = unit.drown_progress.clamp(0.0, 1.0);
+        changed |= previous != unit.drown_progress;
+    }
+    for id in killed {
+        kill_enemy(world, out, id);
+    }
+    changed
+}

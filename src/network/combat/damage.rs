@@ -2025,33 +2025,7 @@ pub(crate) fn simulate_player_combat(
     changed
 }
 
-/// Unit status immunities (UnitTypes.java `immunities`), verified against
-/// the 159.7 Java source. Guarded at every EnemyUnit status application
-/// site so immune units never carry the status or take its damage-over-time.
-pub(crate) fn unit_immune_to_status(unit_type: i16, status_effect: i16) -> bool {
-    // Immunities (unit id = anonymous class index - 1):
-    // - mace (1) burning: UnitTypes.java `immunities.add(burning)`;
-    // - vela (8) burning: `immunities = ObjectSet.with(burning)`;
-    // - atrax (11) burning+melting;
-    // - navanax (34) burning: `immunities.add(StatusEffects.burning)`
-    //   (UnitTypes.java navanax block);
-    // - precept (40) / vanquish (41) / conquer (42) burning+melting:
-    //   TankUnitType blocks (`immunities.addAll(burning, melting)`);
-    // - renale (56) / latum (57) burning+melting: every NeoplasmUnitType
-    //   adds both in its constructor (NeoplasmUnitType.java).
-    // NOT immune: naval 25-29 — no immunities writes (naval units only get
-    // wet; burning/melting resistance comes from the liquid conversion,
-    // they CAN burn).
-    match (unit_type, status_effect) {
-        (1, 1) => true,           // mace: burning
-        (8, 1) => true,           // vela: burning
-        (11, 1 | 8) => true,      // atrax: burning + melting
-        (34, 1) => true,          // navanax: burning
-        (40..=42, 1 | 8) => true, // precept/vanquish/conquer: burning + melting
-        (56 | 57, 1 | 8) => true, // renale/latum (Neoplasm): burning + melting
-        _ => false,
-    }
-}
+pub(crate) use crate::network::units::immune_to_status as unit_immune_to_status;
 
 pub(crate) fn enemy_armor(unit_type: i16) -> f32 {
     crate::game::unit_types::unit_stats(unit_type).map_or(0.0, |stats| stats.armor)

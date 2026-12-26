@@ -713,23 +713,75 @@ pub(crate) fn effective_unit_speed(unit: &EnemyUnit) -> f32 {
     effective_unit_speed_on_floor(unit, None)
 }
 
-/// World-aware variant applying the official `Floor.speedMultiplier` under
-/// the unit's tile (audit H13/H4). Flying units ignore terrain; grounded
-/// units are slowed by liquid/mud/ice floors per the JAR-probed table.
+/// The movement component determines the terrain multiplier. A naval
+/// unit gets its speed bonus except on explicitly shallow floors. Crawlers
+/// use their own deep-water multiplier and hovering units ignore the floor.
 pub(crate) fn effective_unit_speed_on_floor(unit: &EnemyUnit, floor: Option<i16>) -> f32 {
-    let boost = boost_properties(unit.unit_type)
-        .map(|(boost, _, _)| 1.0 + (boost - 1.0) * unit.elevation.clamp(0.0, 1.0))
-        .unwrap_or(1.0);
-    let status = crate::network::units::StatusContainer::status_aggregate(unit).speed;
-    let floor_multiplier =
-        if unit.elevation >= 0.09 || crate::game::content::unit_movement(unit.unit_type).flying {
+    use crate::game::content::{block_stats, floor_speed_multiplier};
+    let Some(stats) = crate::game::unit_types::unit_stats(unit.unit_type) else {
+        return unit.move_speed * unit.status_aggregate().speed;
+    };
+    let floor = if unit.elevation >= 0.09 || (stats.hovering && !stats.crawl && !stats.water_move) {
+        0
+    } else {
+        floor.unwrap_or(0)
+    };
+    let on = block_stats(floor);
+    let terrain = if stats.water_move {
+        if on.shallow {
             1.0
         } else {
-            floor
-                .map(crate::game::content::floor_speed_multiplier)
-                .unwrap_or(1.0)
+            1.3
+        }
+    } else {
+        let base = if stats.crawl && on.drown_time > 0.0 {
+            0.45
+        } else {
+            floor_speed_multiplier(floor)
         };
-    unit.move_speed * boost * status * floor_multiplier
+        if stats.floor_multiplier == 1.0 || base == 1.0 {
+            base
+        } else {
+            f64::from(base).powf(f64::from(stats.floor_multiplier)) as f32
+        }
+    };
+    let boost = if stats.can_boost {
+        1.0 + (stats.boost_multiplier - 1.0) * unit.elevation
+    } else {
+        1.0
+    };
+    unit.move_speed * boost * (terrain * unit.status_aggregate().speed)
+}
+
+pub(crate) fn terrain_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
+    let floor = if unit.elevation >= 0.09 {
+        0
+    } else {
+        floor_id_under_unit(world, unit.x, unit.y)
+    };
+    let speed = effective_unit_speed_on_floor(unit, Some(floor));
+    if crate::game::unit_types::unit_stats(unit.unit_type)
+        .is_some_and(|stats| stats.tank || stats.crawl)
+    {
+        speed
+            * world
+                .game_state
+                .extras
+                .ground_contacts
+                .get(&unit.id)
+                .map_or(1.0, |state| state.slowdown)
+    } else {
+        speed
+    }
+}
+
+pub(crate) fn terrain_drag(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
+    let floor_drag = if unit_is_grounded(unit.elevation) {
+        crate::game::content::floor_drag_multiplier(floor_id_under_unit(world, unit.x, unit.y))
+    } else {
+        1.0
+    };
+    floor_drag * unit.status_aggregate().drag * world.wave_rules.read().drag_multiplier
 }
 
 pub(crate) fn effective_unit_reload_delta(unit: &EnemyUnit, delta_ticks: f32) -> f32 {

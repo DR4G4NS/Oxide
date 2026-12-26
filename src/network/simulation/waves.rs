@@ -1062,8 +1062,7 @@ pub fn simulate_waves_and_enemies(
             let move_dy = movement_target.1 - enemy.y;
             let move_distance = move_dx.hypot(move_dy);
             if move_distance > 0.001 {
-                let speed =
-                    effective_unit_speed_on_floor(&enemy, Some(floor_at(world, enemy.x, enemy.y)));
+                let speed = terrain_speed(world, &enemy);
                 if delta_ticks <= 2.0 {
                     let desired_x = move_dx / move_distance * speed;
                     let desired_y = move_dy / move_distance * speed;
@@ -1079,18 +1078,7 @@ pub fn simulate_waves_and_enemies(
                         enemy.velocity_y += dvy * scale;
                     }
                     let unit_type = enemy.unit_type;
-                    let drag_mul = {
-                        let rules_drag = world.wave_rules.read().drag_multiplier;
-                        let flying = crate::game::content::unit_movement(unit_type).flying;
-                        let floor_drag = if flying {
-                            1.0
-                        } else {
-                            crate::game::content::floor_drag_multiplier(
-                                crate::network::combat::floor_at(world, enemy.x, enemy.y),
-                            )
-                        };
-                        rules_drag * floor_drag
-                    };
+                    let drag_mul = terrain_drag(world, &enemy);
                     crate::network::units::integrate_unit_velocity_drag(
                         &mut enemy,
                         unit_type,

@@ -145,19 +145,7 @@ fn logic_move_to(
     delta_ticks: f32,
 ) {
     let (_, _, _, omni, _) = unit_move_physics(unit.unit_type);
-    let tx = crate::network::combat::enemy::world_to_tile(unit.x);
-    let ty = crate::network::combat::enemy::world_to_tile(unit.y);
-    let floor = if tx >= 0 && ty >= 0 && tx < world.width && ty < world.height {
-        world
-            .floors
-            .get((ty * world.width + tx) as usize)
-            .copied()
-            .unwrap_or(0)
-    } else {
-        0
-    };
-    let speed =
-        crate::network::combat::unit_combat::effective_unit_speed_on_floor(unit, Some(floor));
+    let speed = crate::network::combat::terrain_speed(world, unit);
     let dx = target_x - unit.x;
     let dy = target_y - unit.y;
     let length_sq = dx * dx + dy * dy;
@@ -300,7 +288,7 @@ pub(crate) fn update_logic_controller(
     else {
         return false;
     };
-    let drag_multiplier = world.wave_rules.read().drag_multiplier;
+    let drag_multiplier = crate::network::combat::terrain_drag(world, snapshot);
     let Some(mut unit) = world.enemies.get_mut(&snapshot.id) else {
         return false;
     };

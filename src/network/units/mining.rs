@@ -15,7 +15,7 @@ use crate::network::world::{
 
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::combat::enemy::{base_building_at, navigation_index, nearest_player_building};
-use crate::network::combat::unit_combat::effective_unit_speed;
+use crate::network::combat::terrain_speed;
 use crate::network::combat::unit_combat::unit_collision_layer;
 use crate::network::wire::encode_build_health_update_frame;
 
@@ -518,7 +518,7 @@ pub(crate) fn move_unit_toward(
     if distance <= 0.001 {
         return false;
     }
-    let speed = effective_unit_speed(&unit);
+    let speed = terrain_speed(world, &unit);
     let step = (speed * delta_ticks.max(0.0)).min(distance);
     unit.velocity_x = dx / distance * speed;
     unit.velocity_y = dy / distance * speed;

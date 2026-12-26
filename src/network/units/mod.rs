@@ -50,6 +50,9 @@ pub(crate) use spawn::{repair_field_spec, EnemySpec};
 /// where `unitScaling == Integer.MAX_VALUE` (`never`) contributes 0 so the
 /// amount stays at `unitAmount`. No fixed 40 cap: the per-group `max` rules.
 mod status;
+pub(crate) mod terrain;
+#[cfg(test)]
+mod terrain_tests;
 pub(crate) use status::{
     floor_id_under_unit, immune_to_status, reapply_floor_status, status_multipliers_composite,
     tick_unit_statuses_with_floor, unit_is_grounded, unit_receives_floor_status, StatusContainer,

@@ -13,19 +13,16 @@ impl ArcRand {
         rand
     }
 
-    /// `Rand.setSeed` / splitmix64-style mix used by Arc.
+    /// Arc initializes the two words by applying the MurmurHash3 64-bit
+    /// finalizer twice. Zero is mapped to the signed long minimum first.
     pub fn set_seed(&mut self, seed: i64) {
-        let mut z = seed as u64 ^ 0x9E37_79B9_7F4A_7C15;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        self.seed0 = z ^ (z >> 31);
-        z = self.seed0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        self.seed1 = z ^ (z >> 31);
-        if self.seed0 == 0 && self.seed1 == 0 {
-            self.seed1 = 0x9E37_79B9_7F4A_7C15;
+        fn mix(value: u64) -> u64 {
+            let value = (value ^ (value >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
+            let value = (value ^ (value >> 33)).wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+            value ^ (value >> 33)
         }
+        self.seed0 = mix(if seed == 0 { i64::MIN } else { seed } as u64);
+        self.seed1 = mix(self.seed0);
     }
 
     /// `Rand.nextLong` xorshift128+.
@@ -42,13 +39,30 @@ impl ArcRand {
         ((self.next_long() as u64 >> 40) as f32) * (1.0 / ((1u64 << 24) as f32))
     }
 
-    /// Live xorshift128+ state (NetworkIO world-stream `seed0`/`seed1`).
-    pub fn from_state(seed0: u64, seed1: u64) -> Self {
-        let mut rand = Self { seed0, seed1 };
-        if rand.seed0 == 0 && rand.seed1 == 0 {
-            rand.seed1 = 0x9E37_79B9_7F4A_7C15;
+    pub fn next_double(&mut self) -> f64 {
+        (self.next_long() as u64 >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+
+    /// Uniform integer in [0, bound). Reject the short final interval.
+    pub fn below(&mut self, bound: u32) -> u32 {
+        assert!(bound > 0);
+        let size = u64::from(bound);
+        let end = (1u64 << 63) / size * size;
+        loop {
+            let sample = self.next_long() as u64 >> 1;
+            if sample < end {
+                return (sample % size) as u32;
+            }
         }
-        rand
+    }
+
+    pub fn range(&mut self, magnitude: f32) -> f32 {
+        self.next_float() * magnitude * 2.0 - magnitude
+    }
+
+    /// World-stream seeds are raw state, not initial seed values.
+    pub fn from_state(seed0: u64, seed1: u64) -> Self {
+        Self { seed0, seed1 }
     }
 
     pub fn state(&self) -> (u64, u64) {
@@ -68,5 +82,38 @@ mod tests {
         assert_eq!(a.next_float(), b.next_float());
         let mut c = ArcRand::new(124);
         assert_ne!(ArcRand::new(123).next_long(), c.next_long());
+    }
+
+    #[test]
+    fn arc_gameplay_random_streams_match_signed_seeds_and_resume() {
+        use crate::network::codec::Writes;
+        let mut data = vec![];
+        for seed in [
+            0,
+            1,
+            -1,
+            i64::MIN,
+            i64::MAX,
+            42,
+            7109,
+            0x2171_d912_37a7_052a,
+        ] {
+            let mut rand = ArcRand::new(seed);
+            data.write_l(seed).unwrap();
+            for n in 1..=256 {
+                let (a, b) = rand.state();
+                let mut resumed = ArcRand::from_state(a, b);
+                let next = rand.next_long();
+                assert_eq!(next, resumed.next_long());
+                data.write_l(next).unwrap();
+                data.write_f(rand.next_float()).unwrap();
+                data.write_d(rand.next_double()).unwrap();
+                data.write_i(rand.below(n) as i32).unwrap();
+                data.write_f(rand.range(12.5)).unwrap();
+            }
+        }
+        if let Some(dir) = std::env::var_os("OXIDE_TERRAIN_FIXTURES") {
+            std::fs::write(std::path::Path::new(&dir).join("game-rand.bin"), data).unwrap();
+        }
     }
 }

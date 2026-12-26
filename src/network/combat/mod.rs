@@ -43,18 +43,20 @@ pub(crate) use unit_combat::{
     drain_weapon_timer, effective_unit_build_speed, effective_unit_damage_multiplier,
     effective_unit_reload_delta, effective_unit_speed, effective_unit_speed_on_floor,
     generic_unit_weapon_volley, invalidate_navigation_for_block, scaled_projectile_volley,
-    set_unit_weapon_timer, spawn_allied_weapon_fire, spawn_weapon_fire_for_team, unit_can_shoot,
-    unit_collision_layer, unit_hit_size, unit_weapon_timer, AlliedWeaponFire,
+    set_unit_weapon_timer, spawn_allied_weapon_fire, spawn_weapon_fire_for_team, terrain_drag,
+    terrain_speed, unit_can_shoot, unit_collision_layer, unit_hit_size, unit_weapon_timer,
+    AlliedWeaponFire,
 };
 pub(crate) mod enemy;
+pub(crate) use crate::network::units::terrain::simulate_drowning;
 pub(crate) use enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone,
     build_navigation_field_class, cancel_transient_world_actions, damage_building,
     dynamic_building_tombstone, enemy_circle_radius, enemy_max_health, floor_at, floor_at_tile,
     hostile_unit_count, move_enemy_in_attack_orbit, navigation_field_class,
     navigation_field_toward, navigation_index, nearest_player_building, overlay_at,
-    overlay_at_tile, reregister_team_core, restore_base_buildings, simulate_drowning, spawn_wave,
-    tile_is_leg_solid, world_to_tile, NavigationClass, SupportRepairTarget,
+    overlay_at_tile, reregister_team_core, restore_base_buildings, spawn_wave, tile_is_leg_solid,
+    world_to_tile, NavigationClass, SupportRepairTarget,
 };
 mod turrets;
 pub(crate) use turrets::{
@@ -441,12 +443,17 @@ mod tests {
         assert!(unit_immune_to_status(56, 8)); // renale (Neoplasm): melting
         assert!(unit_immune_to_status(57, 1)); // latum (Neoplasm): burning
         assert!(unit_immune_to_status(57, 8)); // latum (Neoplasm): melting
-                                               // Naval units are NOT immune: they only get wet from liquid and CAN burn.
+        for ship in 25..=34 {
+            assert!(
+                unit_immune_to_status(ship, 6),
+                "ship {ship} is immune to wet"
+            );
+        }
         for naval in 25..=29 {
             assert!(!unit_immune_to_status(naval, 1), "naval {naval} can burn");
             assert!(!unit_immune_to_status(naval, 8), "naval {naval} can melt");
         }
-        // No other unit has immunities.
+        // Other representatives lack burning and melting immunity.
         for unit_type in [0, 2, 3, 5, 10, 30, 49, 50, 60, 69] {
             assert!(!unit_immune_to_status(unit_type, 1));
             assert!(!unit_immune_to_status(unit_type, 8));

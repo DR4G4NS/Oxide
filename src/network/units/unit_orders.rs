@@ -18,7 +18,7 @@ use dashmap::DashMap;
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::combat::enemy::{base_building_at, control_costs, navigation_index};
 use crate::network::combat::unit_combat::{
-    effective_unit_build_speed, effective_unit_speed, invalidate_navigation_for_block,
+    effective_unit_build_speed, invalidate_navigation_for_block,
 };
 use crate::network::units::mining::choose_navigation_step;
 use crate::network::wire::{
@@ -298,7 +298,7 @@ pub(crate) fn route_unit_movement(
     delta_ticks: f32,
     stop_distance: f32,
 ) -> Option<(f32, f32, f32, f32, f32)> {
-    let speed = effective_unit_speed(snapshot);
+    let speed = terrain_speed(world, snapshot);
     let mut remaining = speed * delta_ticks.max(0.0);
     let mut routed = snapshot.clone();
     let mut velocity_x = 0.0;
@@ -326,7 +326,8 @@ pub(crate) fn route_unit_movement(
         let desired_y = dy / distance * speed;
         velocity_x += (desired_x - velocity_x) * (accel * delta_ticks.max(0.0)).min(1.0);
         velocity_y += (desired_y - velocity_y) * (accel * delta_ticks.max(0.0)).min(1.0);
-        let drag = (1.0 - drag_coeff * delta_ticks.max(0.0)).max(0.0);
+        let drag =
+            (1.0 - drag_coeff * terrain_drag(world, &routed) * delta_ticks.max(0.0)).max(0.0);
         velocity_x *= drag;
         velocity_y *= drag;
         routed.x += dx / distance * step;

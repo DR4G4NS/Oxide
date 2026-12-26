@@ -35,3 +35,47 @@ pub(crate) fn arc_sin(radians: f32) -> f32 {
 pub(crate) fn arc_cos(radians: f32) -> f32 {
     arc_sin(radians + std::f32::consts::FRAC_PI_2)
 }
+
+/// Direction in degrees using the same odd polynomial and single precision
+/// slope as Arc. The small bias on cardinal axes can change a sine table bin.
+pub(crate) fn arc_angle(x: f32, y: f32) -> f32 {
+    let slope = y / x;
+    if !slope.is_finite() {
+        return if y > 0.0 {
+            90.0
+        } else if y < 0.0 {
+            270.0
+        } else {
+            0.0
+        };
+    }
+    let magnitude = f64::from(slope.abs());
+    let z = (magnitude - 1.0) / (magnitude + 1.0);
+    let mut power = z;
+    let mut series = 0.0;
+    for factor in [
+        0.99997726,
+        -0.33262347,
+        0.19354346,
+        -0.11643287,
+        0.05265332,
+        -0.0117212,
+    ] {
+        series += power * factor;
+        power *= z * z;
+    }
+    let angle = (std::f64::consts::FRAC_PI_4 + series).copysign(f64::from(slope)) as f32;
+    let angle = if x >= 0.0 {
+        angle
+    } else if y >= 0.0 {
+        angle + std::f32::consts::PI
+    } else {
+        angle - std::f32::consts::PI
+    };
+    let degrees = angle * (180.0 / std::f32::consts::PI);
+    if degrees < 0.0 {
+        degrees + 360.0
+    } else {
+        degrees
+    }
+}

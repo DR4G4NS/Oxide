@@ -134,13 +134,9 @@ pub(crate) fn unit_is_grounded(elevation: f32) -> bool {
     elevation < 0.001
 }
 
-/// Official `StatusComp.update` floor gate: grounded and not hovering/flying.
+/// Official `StatusComp.update` floor gate: grounded and not hovering.
 pub(crate) fn unit_receives_floor_status(unit_type: i16, elevation: f32) -> bool {
     if !unit_is_grounded(elevation) {
-        return false;
-    }
-    let movement = crate::game::content::unit_movement(unit_type);
-    if movement.flying {
         return false;
     }
     !crate::game::content::unit_hovering(unit_type)
@@ -153,27 +149,13 @@ pub(crate) fn floor_id_under_unit(
     x: f32,
     y: f32,
 ) -> i16 {
-    let tile_x = (x / 8.0).round() as i32;
-    let tile_y = (y / 8.0).round() as i32;
-    if tile_x < 0 || tile_y < 0 || tile_x >= world.width || tile_y >= world.height {
-        return 0;
+    use crate::network::combat::world_to_tile;
+    let (tx, ty) = (world_to_tile(x), world_to_tile(y));
+    if super::terrain::surface_block(world, tx, ty).is_some_and(|(block, _)| block == 0) {
+        crate::network::combat::floor_at_tile(world, tx, ty)
+    } else {
+        0
     }
-    let pos = (tile_x << 16) | tile_y;
-    if world
-        .tiles
-        .get(&pos)
-        .is_some_and(|tile| tile.block != 0 && tile.health > 0.0)
-    {
-        return 0;
-    }
-    if world
-        .base_buildings
-        .get(&pos)
-        .is_some_and(|building| building.block != 0 && building.health > 0.0)
-    {
-        return 0;
-    }
-    crate::network::combat::floor_at_tile(world, tile_x, tile_y)
 }
 
 /// Reapply the tile floor's status through the normal `apply_status` path.
@@ -207,11 +189,7 @@ pub(crate) fn tick_unit_statuses_with_floor(
 }
 
 pub(crate) fn immune_to_status(unit_type: i16, status_effect: i16) -> bool {
-    // Mirrors combat::damage::unit_immune_to_status (UnitTypes.java
-    // `immunities`, 159.7 source): navanax (34) burning; renale (56) /
-    // latum (57) burning+melting via NeoplasmUnitType.
-    matches!(
-        (unit_type, status_effect),
-        (1, 1) | (8, 1) | (11, 1 | 8) | (34, 1) | (40..=42, 1 | 8) | (56 | 57, 1 | 8)
-    )
+    (0..32).contains(&status_effect)
+        && crate::game::unit_types::unit_stats(unit_type)
+            .is_some_and(|s| s.immunities & (1 << status_effect) != 0)
 }

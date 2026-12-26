@@ -45,6 +45,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicControl.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicOrders.java"),
+         str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
          str(REPO_ROOT / "tools/inspect/CheckSensors.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
@@ -301,6 +302,13 @@ def main() -> int:
             "logic_movement_mining_boost_and_aim_survive_interleaved_orders",
             "logic_mono_keeps_mining_in_flight_for_480_ticks",
         ], "CheckLogicOrders", "OK LogicAI flight+mining ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
+            "terrain_movement_matches_all_entities_and_elevation_thresholds",
+            "shoreline_contacts_include_treads_legs_and_large_mechs",
+            "recovery_while_lifting_and_drowning_remove_unit_on_the_exact_tick",
+            "arc_gameplay_random_streams_match_signed_seeds_and_resume",
+            "walkers_cross_two_channels_with_seeded_stride_phases",
+        ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_ORDERS_FIXTURES", [
             "command_stances_and_miner_targets_follow_live_ore_quadrants",
             "miner_transfer_ticks_and_command_queue_match_client",

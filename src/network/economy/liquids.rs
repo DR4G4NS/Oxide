@@ -171,22 +171,11 @@ pub(crate) fn base_block_at(world: &DynamicWorld, position: i32) -> Option<i16> 
         .then(|| world.base_blocks[(y * world.width + x) as usize])
 }
 
-/// v158.1 floor -> (liquid id, liquidMultiplier) for pumpable floors
-/// (Pump.canPump = floor().liquidDrop != null; Blocks.java: deep-water
-/// 210-222, shallow-water 224-234, tainted-water 236-247, deep-tainted-water
-/// 249-261, tar 286-296, pooled-cryofluid 298-316, molten-slag 318-330,
-/// arkycite-floor 485-493). Only liquid floors have a liquidDrop; sandy
-/// "water" floors (sand-water etc.) have none.
+/// A floor can accept naval movement without supplying any pumpable liquid.
 pub(crate) fn floor_liquid_drop(floor: i16) -> Option<(i16, f32)> {
-    match floor {
-        21 | 24 => Some((0, 1.5)), // deep-water / deep-tainted-water -> water
-        22 | 23 => Some((0, 1.0)), // shallow-water / tainted-water -> water
-        28 => Some((2, 1.0)),      // tar -> oil
-        29 => Some((3, 0.5)),      // pooled-cryofluid -> cryofluid
-        30 => Some((1, 1.0)),      // molten-slag -> slag
-        59 => Some((5, 1.0)),      // arkycite-floor -> arkycite
-        _ => None,
-    }
+    let stats = crate::game::content::block_stats(floor);
+    (stats.liquid_multiplier > 0.0 && stats.liquid_drop >= 0)
+        .then_some((stats.liquid_drop, stats.liquid_multiplier))
 }
 
 /// PumpBuild.onProximityUpdate (Pump.java:138-146): the pump's liquid comes

@@ -25,8 +25,8 @@ pub struct WorldExtras {
     pub floor_overrides: DashMap<i32, i16>,
     /// Logic `setblock ore` live layer.
     pub overlay_overrides: DashMap<i32, i16>,
-    /// Player drownTime, keyed by unit id (audit H4).
-    pub player_drown: DashMap<i32, f32>,
+    /// Terrain contact depends on the previous step for walkers and crawlers.
+    pub(crate) ground_contacts: DashMap<i32, GroundContact>,
     pub limit_x: AtomicI32,
     pub limit_y: AtomicI32,
     pub limit_w: AtomicI32,
@@ -47,6 +47,18 @@ pub struct WorldExtras {
     /// Simulation tick until which `WaveSpawner.isSpawning()` is true
     /// (121 ticks after `runWave`; ASTRA W06).
     pub spawner_until: AtomicU32,
+}
+
+#[derive(Debug)]
+pub(crate) struct GroundContact {
+    pub slowdown: f32,
+    pub deep_floor: i16,
+    pub x: f32,
+    pub y: f32,
+    pub base_angle: f32,
+    pub distance: f32,
+    pub step_offset: (f32, f32),
+    pub feet: Vec<(f32, f32)>,
 }
 
 /// Logic lookup results live on the controller and are indexed by
@@ -180,7 +192,7 @@ impl Default for WorldExtras {
             fog_visible: DashMap::new(),
             floor_overrides: DashMap::new(),
             overlay_overrides: DashMap::new(),
-            player_drown: DashMap::new(),
+            ground_contacts: DashMap::new(),
             limit_x: AtomicI32::new(0),
             limit_y: AtomicI32::new(0),
             limit_w: AtomicI32::new(0),
