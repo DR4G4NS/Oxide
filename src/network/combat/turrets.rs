@@ -160,7 +160,7 @@ pub(crate) fn simulate_base_menders(world: &DynamicWorld, delta_ticks: f32) -> b
             continue;
         }
         world.base_mender_progress.insert(key, 0.0);
-        let heal_scale = spec.heal_percent / 100.0;
+        let heal_scale = spec.strength / 100.0;
         let in_range = |x: f32, y: f32| (x - source_x).hypot(y - source_y) <= spec.range;
         // Heal damaged dynamic tiles of the same team in range.
         let dynamic: Vec<i32> = world

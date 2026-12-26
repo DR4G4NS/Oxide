@@ -70,10 +70,8 @@ pub fn encode_dynamic_tile_sync(
         encode_basic_modules_sync(output, tile, power, true, true, true)
     } else if generic_crafter_time(tile.block).is_some() {
         encode_generic_crafter_sync(output, tile, power)
-    } else if mender_spec(tile.block).is_some() {
-        encode_mender_sync(output, tile, power)
-    } else if overdrive_spec(tile.block).is_some() {
-        encode_overdrive_sync(output, tile, power)
+    } else if crate::game::building::projector(tile.block).is_some() {
+        encode_projector_sync(output, tile, power)
     } else if tile.block == FORCE_PROJECTOR_BLOCK {
         encode_force_projector_sync(output, tile, power)
     } else if tile.block == REGEN_PROJECTOR_BLOCK {
@@ -1718,80 +1716,22 @@ pub fn dynamic_tile_health(tile: &DynamicTile) -> f32 {
     }
 }
 
-pub fn encode_mender_sync(
+pub fn encode_projector_sync(
     output: &mut Vec<u8>,
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    let efficiency = power.get(&tile.position).copied().unwrap_or(0.0);
-    super::base::header(output, tile, 11)?; // items(1)|power(2)|1<<3(8)
-    let items: Vec<_> = tile
-        .inventory
-        .iter()
-        .copied()
-        .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
-        .collect();
-    output.write_s(i16::try_from(items.len()).unwrap_or(i16::MAX))?;
-    for (item, amount) in items {
-        output.write_s(item)?;
-        output.write_i(amount)?;
-    }
-    output.write_s(0)?; // no manually configured power-node links
-    output.write_f(efficiency)?;
-    let optional = mender_spec(tile.block)
-        .is_some_and(|spec| inventory_count(&tile.inventory, spec.booster_item) > 0);
-    super::base::finish(
+    super::projector::encode(
         output,
         tile,
-        (efficiency.clamp(0.0, 1.0) * 255.0) as u8,
-        if optional { 255 } else { 0 },
-    )?;
-    output.write_f(tile.transport_progress.clamp(0.0, 1.0))?; // heat
-    output.write_f(tile.output_liquid_amount.clamp(0.0, 1.0))?; // phaseHeat
-    Ok(())
+        power
+            .get(&tile.position)
+            .copied()
+            .unwrap_or(tile.power_stored),
+    )
 }
-
-pub fn encode_overdrive_sync(
-    output: &mut Vec<u8>,
-    tile: &DynamicTile,
-    power: &std::collections::HashMap<i32, f32>,
-) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    let spec = overdrive_spec(tile.block)
-        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "not an overdrive projector"))?;
-    let has_items = spec
-        .required_items
-        .iter()
-        .all(|(item, amount)| inventory_count(&tile.inventory, *item) >= *amount);
-    let efficiency =
-        power.get(&tile.position).copied().unwrap_or(0.0) * f32::from(spec.has_boost || has_items);
-    super::base::header(output, tile, 11)?; // items(1)|power(2)|1<<3(8)
-    let items: Vec<_> = tile
-        .inventory
-        .iter()
-        .copied()
-        .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
-        .collect();
-    output.write_s(i16::try_from(items.len()).unwrap_or(i16::MAX))?;
-    for (item, amount) in items {
-        output.write_s(item)?;
-        output.write_i(amount)?;
-    }
-    output.write_s(0)?;
-    output.write_f(efficiency)?;
-    super::base::finish(
-        output,
-        tile,
-        (efficiency.clamp(0.0, 1.0) * 255.0) as u8,
-        if !spec.has_boost || has_items { 255 } else { 0 },
-    )?;
-    output.write_f(tile.transport_progress.clamp(0.0, 1.0))?;
-    output.write_f(tile.output_liquid_amount.clamp(0.0, 1.0))?;
-    Ok(())
-}
+pub use encode_projector_sync as encode_mender_sync;
+pub use encode_projector_sync as encode_overdrive_sync;
 
 pub fn encode_force_projector_sync(
     output: &mut Vec<u8>,

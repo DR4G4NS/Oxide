@@ -1436,10 +1436,6 @@ fn write_building_tail(
         228 | 229 | 239 => out.push(u8::from(tile.door_open)),
         5..=20 => write_construct_build_tail(out, tile)?,
         244 => out.extend_from_slice(&tile.shield.to_be_bytes()),
-        245..=248 => {
-            out.extend_from_slice(&tile.production_progress.to_be_bytes());
-            out.extend_from_slice(&tile.transport_progress.to_be_bytes());
-        }
         249 => write_force_projector_tail(out, tile)?,
         251 | 384 | 385 => out.extend_from_slice(&tile.mass_driver_rotation.to_be_bytes()),
         252 => write_build_tower_tail(out, tile)?,
@@ -1571,7 +1567,7 @@ fn write_building_state(
     let stats = crate::game::content::block_stats(tile.block);
     if !stats.has_building
         || matches!(tile.block,
-        5..=20 | 200 | 201 | 228 | 229 | 239 | 244..=249 | 251 | 252 | 281 | 282 |
+        5..=20 | 200 | 201 | 228 | 229 | 239 | 244 | 249 | 251 | 252 | 281 | 282 |
         308..=316 | 320..=323 | 335 | 336 | 377..=396)
         || crate::game::turrets::turret(tile.block).is_some()
         || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
@@ -1721,15 +1717,7 @@ pub fn apply_msav_building_tail(
             }
             Ok(())
         }
-        245..=248 => {
-            if extra.len() >= 8 {
-                tile.production_progress =
-                    f32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
-                tile.transport_progress =
-                    f32::from_be_bytes(extra[4..8].try_into().unwrap_or([0; 4]));
-            }
-            Ok(())
-        }
+        245..=248 => crate::network::buildings::projector::read_tail(tile, extra),
         249 => apply_force_projector_tail(tile, extra),
         251 | 384 | 385 => {
             if extra.len() >= 4 {

@@ -1,0 +1,5 @@
+# id block mender reload range strength phase_boost phase_range_boost use_time has_boost item secondary
+0	245	true	200.0	40.0	4.0	4.0	20.0	400.0	true	9	-1
+1	246	true	250.0	85.0	11.0	15.0	50.0	400.0	true	11	-1
+2	247	false	60.0	80.0	1.5	0.75	20.0	400.0	true	11	-1
+3	248	false	60.0	200.0	2.5	0.75	20.0	300.0	false	11	9

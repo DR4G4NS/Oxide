@@ -87,7 +87,6 @@ pub(crate) use liquids::{
 };
 
 mod factories;
-pub(crate) use factories::MenderSpec;
 pub(crate) use factories::{
     can_create_unit, core_unit_modifier, default_unit_command, dump_factory_output,
     encode_unit_block_spawn_frame, encode_unit_despawn_frame_legacy,
@@ -100,17 +99,18 @@ pub(crate) use factories::{
     unit_factory_recipe, unit_spawned_by_core,
 };
 
+mod projectors;
+pub(crate) use projectors::{mender_spec, simulate_menders, simulate_overdrives};
 mod repair;
 mod support;
 pub(crate) use repair::simulate_repair_and_cargo;
 pub(crate) use support::PowerRole;
 pub(crate) use support::{
     absorb_enemy_projectile, angles_within, block_can_emp_boost, block_is_suppressable,
-    building_heal_suppressed, building_time_scale, can_receive_overdrive, force_broken, lerp_delta,
-    mender_spec, oct_force_field_absorb, overdrive_spec, projectile_building_hit,
-    projectile_in_tecta_arc, projectile_position, quasar_force_field_absorb,
-    segment_intersects_circle, set_force_broken, simulate_auto_doors, simulate_force_projectors,
-    simulate_menders, simulate_navanax_suppression, simulate_oct_force_fields, simulate_overdrives,
+    building_heal_suppressed, building_time_scale, force_broken, lerp_delta,
+    oct_force_field_absorb, projectile_building_hit, projectile_in_tecta_arc, projectile_position,
+    quasar_force_field_absorb, segment_intersects_circle, set_force_broken, simulate_auto_doors,
+    simulate_force_projectors, simulate_navanax_suppression, simulate_oct_force_fields,
     simulate_radars, simulate_regen_projectors, simulate_shield_walls, simulate_shock_mines,
     simulate_shockwave_towers, simulate_tecta_shield_arcs, tecta_arc_origin,
     tecta_shield_arc_absorb,

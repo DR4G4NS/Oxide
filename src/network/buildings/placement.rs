@@ -29,6 +29,11 @@ pub fn after_placement(
         .map(|t| (occupied_cells(position, &t), t.block))
     {
         crate::network::units::mining::update_ore_index(world, &cells, block);
+        if crate::game::building::projector(block).is_some() {
+            if let Some(mut tile) = world.tiles.get_mut(&position) {
+                super::projector::initialize(&mut tile, &world.game_state);
+            }
+        }
         if let Some(s) = crate::game::turrets::turret(block) {
             if let Some(mut tile) = world
                 .tiles

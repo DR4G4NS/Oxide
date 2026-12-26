@@ -11580,3 +11580,5 @@ fn miner_transfer_ticks_and_command_queue_match_client() {
         std::fs::write(std::path::PathBuf::from(dir).join("miner-ticks.bin"), data).unwrap();
     }
 }
+
+mod projectors;

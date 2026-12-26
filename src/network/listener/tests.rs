@@ -2298,7 +2298,8 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 0.4);
     assert_eq!(input.read_b().unwrap(), 102);
-    assert_eq!(input.read_b().unwrap(), 255);
+    // Optional efficiencies are capped by the available power.
+    assert_eq!(input.read_b().unwrap(), 102);
     assert_eq!(input.read_f().unwrap(), 0.4);
     assert_eq!(input.read_f().unwrap(), 0.25);
     assert_eq!(input.position() as usize, input.get_ref().len());

@@ -33,6 +33,7 @@ pub(crate) mod logic_io;
 pub mod placement;
 pub mod power;
 pub(crate) mod processor;
+pub mod projector;
 pub mod puddles;
 pub mod reactor;
 pub mod sandbox;

@@ -1580,14 +1580,3 @@ pub(crate) fn dump_factory_output(world: &DynamicWorld, key: i32, item: i16) -> 
         .get_mut(&key)
         .is_some_and(|mut tile| inventory_remove(&mut tile.inventory, item, 1))
 }
-
-#[derive(Clone, Copy)]
-pub(crate) struct MenderSpec {
-    pub(crate) reload: f32,
-    pub(crate) range: f32,
-    pub(crate) heal_percent: f32,
-    pub(crate) booster_item: i16,
-    pub(crate) phase_boost: f32,
-    pub(crate) phase_range_boost: f32,
-    pub(crate) use_time: f32,
-}

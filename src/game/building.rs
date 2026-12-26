@@ -55,3 +55,33 @@ impl BuildingModifiers {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectorStats {
+    pub block: i16,
+    pub mender: bool,
+    pub reload: f32,
+    pub range: f32,
+    pub strength: f32,
+    pub phase_boost: f32,
+    pub phase_range_boost: f32,
+    pub use_time: f32,
+    pub has_boost: bool,
+    pub item: i16,
+    pub secondary: i16,
+}
+
+impl ProjectorStats {
+    pub fn items(&self) -> impl Iterator<Item = i16> {
+        [self.item, self.secondary]
+            .into_iter()
+            .filter(|&item| item >= 0)
+    }
+}
+
+pub static PROJECTORS: &[ProjectorStats] =
+    &include!(concat!(env!("OUT_DIR"), "/projector_stats.rs"));
+
+pub fn projector(block: i16) -> Option<&'static ProjectorStats> {
+    PROJECTORS.iter().find(|s| s.block == block)
+}

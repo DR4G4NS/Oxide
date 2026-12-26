@@ -15,32 +15,8 @@ use std::sync::atomic::Ordering;
 
 use super::*;
 
-pub(crate) fn mender_spec(block: i16) -> Option<MenderSpec> {
-    match block {
-        245 => Some(MenderSpec {
-            reload: 200.0,
-            range: 40.0,
-            heal_percent: 4.0,
-            booster_item: 9, // silicon
-            phase_boost: 4.0,
-            phase_range_boost: 20.0,
-            use_time: 400.0,
-        }),
-        246 => Some(MenderSpec {
-            reload: 250.0,
-            range: 85.0,
-            heal_percent: 11.0,
-            booster_item: 11, // phase fabric
-            phase_boost: 15.0,
-            phase_range_boost: 50.0,
-            use_time: 400.0,
-        }),
-        _ => None,
-    }
-}
-
 pub(crate) fn lerp_delta(current: f32, target: f32, rate: f32, delta_ticks: f32) -> f32 {
-    let alpha = 1.0 - (1.0 - rate).powf(delta_ticks.max(0.0));
+    let alpha = (rate * delta_ticks).clamp(0., 1.);
     current + (target - current) * alpha
 }
 
@@ -74,143 +50,6 @@ pub(crate) fn simulate_radars(
                 + efficiency * delta_ticks / RADAR_DISCOVERY_TIME)
                 .clamp(0.0, 1.0);
             changed |= tile.production_progress != before;
-        }
-    }
-    changed
-}
-
-pub(crate) fn simulate_menders(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| mender_spec(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(spec) = mender_spec(snapshot.block) else {
-            continue;
-        };
-        let delta_ticks = delta_ticks * snapshot.modifiers.time_scale;
-        let efficiency = power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-        let has_booster = inventory_count(&snapshot.inventory, spec.booster_item) > 0;
-        let mut should_heal = false;
-        let mut phase_heat = 0.0;
-        if let Some(mut mender) = world.tiles.get_mut(&key) {
-            mender.transport_progress =
-                lerp_delta(mender.transport_progress, efficiency, 0.08, delta_ticks)
-                    .clamp(0.0, 1.0);
-            mender.output_liquid_amount = lerp_delta(
-                mender.output_liquid_amount,
-                f32::from(has_booster),
-                0.1,
-                delta_ticks,
-            )
-            .clamp(0.0, 1.0);
-            phase_heat = mender.output_liquid_amount;
-            mender.production_progress += mender.transport_progress * delta_ticks.max(0.0);
-            if has_booster && efficiency > 0.0 {
-                mender.ammo_units += delta_ticks.max(0.0);
-                if mender.ammo_units >= spec.use_time {
-                    mender.ammo_units %= spec.use_time;
-                    let _ = inventory_remove(&mut mender.inventory, spec.booster_item, 1);
-                }
-            } else {
-                mender.ammo_units = 0.0;
-            }
-            if mender.production_progress >= spec.reload {
-                mender.production_progress %= spec.reload;
-                should_heal = true;
-            }
-            changed = true;
-        }
-        if !should_heal || efficiency <= 0.0 {
-            continue;
-        }
-        let source_x = (snapshot.position >> 16) as i16 as f32 * 8.0;
-        let source_y = snapshot.position as i16 as f32 * 8.0;
-        let range = spec.range + phase_heat * spec.phase_range_boost;
-        let heal_scale = (spec.heal_percent + phase_heat * spec.phase_boost) / 100.0 * efficiency;
-        let mut updates = Vec::new();
-        let dynamic_targets: Vec<_> = world
-            .tiles
-            .iter()
-            .filter(|tile| tile.block != 0 && tile.team == snapshot.team)
-            .filter(|tile| {
-                let x = (tile.position >> 16) as i16 as f32 * 8.0;
-                let y = tile.position as i16 as f32 * 8.0;
-                (x - source_x).hypot(y - source_y) <= range
-            })
-            .map(|tile| tile.position)
-            .collect();
-        for position in dynamic_targets {
-            if let Some(mut target) = world.tiles.get_mut(&position) {
-                let maximum = crate::game::content::block_health(target.block);
-                let current = dynamic_tile_health(&target);
-                let health = (current + maximum * heal_scale).min(maximum);
-                if health > current {
-                    target.health = health;
-                    updates.push((position, health));
-                }
-            }
-        }
-        let base_candidates: Vec<_> = world
-            .base_buildings
-            .iter()
-            .filter(|building| building.team == snapshot.team)
-            .filter(|building| {
-                let x = (building.position >> 16) as i16 as f32 * 8.0;
-                let y = building.position as i16 as f32 * 8.0;
-                (x - source_x).hypot(y - source_y) <= range
-            })
-            .map(|building| building.position)
-            .collect();
-        // Loaded map buildings have an authoritative DynamicTile at the same
-        // position. Keep the base registry as a fallback for legacy/base-only
-        // entries, but never process the compatibility copy twice.
-        let base_targets: Vec<_> = base_candidates
-            .into_iter()
-            .filter(|position| !world.tiles.contains_key(position))
-            .collect();
-        for position in base_targets {
-            if let Some(mut target) = world.base_buildings.get_mut(&position) {
-                let maximum = crate::game::content::block_health(target.block);
-                let current = target.health;
-                target.health = (target.health + maximum * heal_scale).min(maximum);
-                if target.health > current {
-                    updates.push((position, target.health));
-                }
-            }
-        }
-        // The mender heals its own team's core (PvP maps carry one core per
-        // team; teams without a registered core fall back to the sharded one).
-        let (core_x, core_y) = {
-            let position = crate::network::world::core_position_for_team(world, snapshot.team);
-            (
-                (position >> 16) as i16 as f32 * 8.0,
-                position as i16 as f32 * 8.0,
-            )
-        };
-        if (core_x - source_x).hypot(core_y - source_y) <= range {
-            changed |= crate::network::combat::heal_team_core(
-                world,
-                snapshot.team,
-                crate::network::world::core_max_health_for_team(world, snapshot.team) * heal_scale,
-            );
-        }
-        if !updates.is_empty() {
-            if let Ok(frame) = encode_build_health_update_frame(&updates) {
-                out.broadcast(frame);
-            }
-            changed = true;
         }
     }
     changed
@@ -560,44 +399,6 @@ pub(crate) fn simulate_shock_mines(
     changed
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct OverdriveSpec {
-    pub(crate) reload: f32,
-    pub(crate) range: f32,
-    pub(crate) speed_boost: f32,
-    pub(crate) speed_boost_phase: f32,
-    pub(crate) phase_range_boost: f32,
-    pub(crate) use_time: f32,
-    pub(crate) required_items: &'static [(i16, i32)],
-    pub(crate) has_boost: bool,
-}
-
-pub(crate) fn overdrive_spec(block: i16) -> Option<OverdriveSpec> {
-    match block {
-        247 => Some(OverdriveSpec {
-            reload: 60.0,
-            range: 80.0,
-            speed_boost: 1.5,
-            speed_boost_phase: 0.75,
-            phase_range_boost: 20.0,
-            use_time: 400.0,
-            required_items: &[(11, 1)], // phase fabric
-            has_boost: true,
-        }),
-        248 => Some(OverdriveSpec {
-            reload: 60.0,
-            range: 200.0,
-            speed_boost: 2.5,
-            speed_boost_phase: 0.0,
-            phase_range_boost: 0.0,
-            use_time: 300.0,
-            required_items: &[(11, 1), (9, 1)], // phase fabric + silicon
-            has_boost: false,
-        }),
-        _ => None,
-    }
-}
-
 pub(crate) fn building_time_scale(world: &DynamicWorld, position: i32) -> f32 {
     world
         .tiles
@@ -611,7 +412,7 @@ pub(crate) fn block_can_emp_boost(block: i16) -> bool {
 }
 
 pub(crate) fn block_is_suppressable(block: i16) -> bool {
-    matches!(block, 246 | 253) // mend-projector, regen-projector
+    matches!(block, 245 | 246 | 253) // mend and regen projectors
 }
 
 pub(crate) fn building_heal_suppressed(world: &DynamicWorld, position: i32, block: i16) -> bool {
@@ -912,111 +713,6 @@ pub(crate) fn simulate_navanax_suppression(world: &DynamicWorld, delta_ticks: f3
                 .and_modify(|remaining| *remaining = remaining.max(duration))
                 .or_insert(duration);
             changed = true;
-        }
-    }
-    changed
-}
-
-pub(crate) fn can_receive_overdrive(block: i16) -> bool {
-    crate::game::content::block_stats(block).can_overdrive
-}
-
-pub(crate) fn simulate_overdrives(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let mut changed = false;
-    let mut projector_keys = Vec::new();
-    for mut tile in world.tiles.iter_mut() {
-        if tile.modifiers.time_scale != 1. || tile.modifiers.remaining_ticks > 0. {
-            tile.modifiers.update(delta_ticks);
-            changed = true;
-        }
-        if overdrive_spec(tile.block).is_some() {
-            projector_keys.push(tile.position);
-        }
-    }
-    projector_keys.sort_unstable();
-    for key in projector_keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(spec) = overdrive_spec(snapshot.block) else {
-            continue;
-        };
-        let has_items = spec
-            .required_items
-            .iter()
-            .all(|(item, amount)| inventory_count(&snapshot.inventory, *item) >= *amount);
-        let efficiency = power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0)
-            * f32::from(spec.has_boost || has_items);
-        let optional_efficiency = f32::from(spec.has_boost && has_items);
-        let mut pulse = false;
-        let mut phase_heat = 0.0;
-        if let Some(mut projector) = world.tiles.get_mut(&key) {
-            projector.transport_progress = lerp_delta(
-                projector.transport_progress,
-                f32::from(efficiency > 0.0),
-                0.08,
-                delta_ticks,
-            )
-            .clamp(0.0, 1.0);
-            projector.output_liquid_amount = if spec.has_boost {
-                lerp_delta(
-                    projector.output_liquid_amount,
-                    optional_efficiency,
-                    0.1,
-                    delta_ticks,
-                )
-                .clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            phase_heat = projector.output_liquid_amount;
-            projector.production_progress += projector.transport_progress * delta_ticks.max(0.0);
-            if efficiency > 0.0 {
-                projector.ammo_units += delta_ticks.max(0.0);
-                if projector.ammo_units >= spec.use_time && has_items {
-                    projector.ammo_units %= spec.use_time;
-                    for (item, amount) in spec.required_items {
-                        let _ = inventory_remove(&mut projector.inventory, *item, *amount);
-                    }
-                }
-            }
-            if projector.production_progress >= spec.reload {
-                projector.production_progress = 0.0;
-                pulse = true;
-            }
-            changed = true;
-        }
-        if !pulse || efficiency <= 0.0 {
-            continue;
-        }
-        let source_x = (snapshot.position >> 16) as i16 as f32 * 8.0;
-        let source_y = snapshot.position as i16 as f32 * 8.0;
-        let range = spec.range + phase_heat * spec.phase_range_boost;
-        let multiplier =
-            ((spec.speed_boost + phase_heat * spec.speed_boost_phase) * efficiency).max(1.0);
-        let targets: Vec<_> = world
-            .tiles
-            .iter()
-            .filter(|tile| {
-                tile.team == snapshot.team
-                    && tile.position != key
-                    && can_receive_overdrive(tile.block)
-            })
-            .filter(|tile| {
-                let x = (tile.position >> 16) as i16 as f32 * 8.0;
-                let y = tile.position as i16 as f32 * 8.0;
-                (x - source_x).hypot(y - source_y) <= range
-            })
-            .map(|tile| tile.position)
-            .collect();
-        for target in targets {
-            if let Some(mut tile) = world.tiles.get_mut(&target) {
-                tile.modifiers.apply_boost(multiplier, spec.reload + 1.);
-            }
         }
     }
     changed

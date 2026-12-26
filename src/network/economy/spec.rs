@@ -287,19 +287,10 @@ pub(crate) fn accept_logistics_item_from(
     if crate::game::turrets::turret(target.block).is_some() {
         return crate::network::buildings::turret::insert(&mut target, item);
     }
-    if let Some(spec) = mender_spec(target.block) {
-        if item != spec.booster_item || inventory_total(&target.inventory) >= 10 {
-            return false;
-        }
-        inventory_add(&mut target.inventory, item, 1);
-        return true;
-    }
-    if let Some(spec) = overdrive_spec(target.block) {
-        if !spec
-            .required_items
-            .iter()
-            .any(|(accepted, _)| *accepted == item)
-            || inventory_total(&target.inventory) >= 10
+    if let Some(s) = crate::game::building::projector(target.block) {
+        if !s.items().any(|id| id == item)
+            || inventory_count(&target.inventory, item)
+                >= crate::game::content::block_stats(target.block).item_capacity
         {
             return false;
         }
