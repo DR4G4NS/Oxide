@@ -77,7 +77,7 @@ enum Mode {
     Physics,
 }
 
-pub(super) struct Index {
+pub(crate) struct Index {
     region: Region,
     children: Vec<Self>,
     residents: Vec<usize>,
@@ -136,6 +136,9 @@ impl Index {
         }
     }
 
+    pub(crate) fn team<T>(world: &DynamicWorld, units: &[Entry<T>]) -> Self {
+        Self::build(world, units, Mode::Team)
+    }
     pub(super) fn physics<T>(world: &DynamicWorld, units: &[Entry<T>]) -> Self {
         Self::build(world, units, Mode::Physics)
     }
@@ -152,7 +155,7 @@ impl Index {
 
     /// The partition stays fixed for the pass. Members can move between
     /// successive queries, so test the current hitbox at each leaf.
-    pub(super) fn intersect<T>(&self, units: &[Entry<T>], a: &Entry<T>, out: &mut Vec<usize>) {
+    pub(crate) fn intersect<T>(&self, units: &[Entry<T>], a: &Entry<T>, out: &mut Vec<usize>) {
         for branch in &self.children {
             if branch.region.overlaps(a) {
                 branch.intersect(units, a, out);

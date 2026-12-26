@@ -50,6 +50,7 @@ pub(crate) use enemy::{
     reregister_team_core, restore_base_buildings, spawn_wave, tile_is_leg_solid, world_to_tile,
     NavigationClass,
 };
+pub(crate) mod rts;
 mod targeting;
 mod turrets;
 pub(crate) use turrets::{
@@ -149,7 +150,7 @@ mod tests {
             next_player_unit_id: std::sync::atomic::AtomicI32::new(2_500_000),
             next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100),
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
-            damaged_window: parking_lot::Mutex::new(Vec::new()),
+            strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
             weapon_aims: Default::default(),
@@ -250,6 +251,7 @@ mod tests {
             prebuild_ai: false,
             build_ai: false,
             build_ai_tier: 1.0,
+            ai_core_spawn: true,
             rts_ai: false,
             rts_min_squad: 4,
             rts_max_squad: 50,
@@ -1474,6 +1476,33 @@ mod tests {
         };
         world.tiles.insert(position, tile);
     }
+    fn start_squad_ai(world: &DynamicWorld) {
+        let mut rules = world.wave_rules.write();
+        rules.waves_enabled = true;
+        rules.team_rules.entry(2).or_default().rts_ai = true;
+        drop(rules);
+        rts::update(world);
+    }
+    fn squad_decision(world: &DynamicWorld) -> std::collections::HashMap<i32, (i32, f32, f32)> {
+        start_squad_ai(world);
+        *world.game_state.simulation_time.write() += 120.;
+        rts::update(world);
+        world
+            .unit_orders
+            .iter()
+            .map(|o| {
+                (
+                    *o.key(),
+                    (
+                        o.target_id,
+                        o.target_x.unwrap_or_default(),
+                        o.target_y.unwrap_or_default(),
+                    ),
+                )
+            })
+            .collect()
+    }
+
     #[test]
     fn squads_below_rts_min_squad_have_no_shared_target() {
         // findTarget returns null for squads smaller than rtsMinSquad (4).
@@ -1488,11 +1517,11 @@ mod tests {
         insert_wall(
             &world,
             (30 << 16) | 12,
-            crate::game::content::block_health(216),
-            None,
+            crate::game::content::block_health(308),
+            Some(308),
         );
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         assert!(
             assignments.is_empty(),
             "a two-unit squad must not claim a shared target"
@@ -1527,16 +1556,16 @@ mod tests {
             e.y = y;
             world.enemies.insert(id, e);
         }
-        let wall_max = crate::game::content::block_health(216);
-        insert_wall(&world, (20 << 16) | 12, wall_max, Some(1)); // near squad A
-        insert_wall(&world, (20 << 16) | 40, wall_max, Some(2)); // near squad B
+        let wall_max = crate::game::content::block_health(308);
+        insert_wall(&world, (20 << 16) | 12, wall_max, Some(308)); // near squad A
+        insert_wall(&world, (20 << 16) | 38, wall_max, Some(308)); // near squad B
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         let a = assignments.get(&1).expect("squad A has a target");
         assert_eq!(assignments.get(&2), Some(a));
-        assert_eq!(a.0, (20 << 16) | 12, "squad A claims its nearest wall");
+        assert_eq!(a.0, (20 << 16) | 12, "squad A claims its nearest generator");
         let b = assignments.get(&5).expect("squad B has a target");
-        assert_eq!(b.0, (20 << 16) | 40, "squad B claims a different wall");
+        assert_eq!(b.0, (20 << 16) | 38, "squad B claims a different generator");
     }
 
     #[test]
@@ -1579,7 +1608,7 @@ mod tests {
 
     #[test]
     fn squads_rush_an_exposed_core_first() {
-        // RtsAI weights cores at -999999: any core beats a closer wall.
+        // Walls are never strategic targets, even on the shortest route.
         let (world, _connections) = test_world();
         for (id, x, y) in [
             (1, 100.0, 100.0),
@@ -1593,14 +1622,23 @@ mod tests {
             world.enemies.insert(id, e);
         }
         let wall_max = crate::game::content::block_health(216);
-        insert_wall(&world, (21 << 16) | 12, wall_max, Some(3)); // close wall
-        insert_wall(&world, (60 << 16) | 12, wall_max, Some(339)); // far CORE
+        insert_wall(&world, (21 << 16) | 12, wall_max, Some(216)); // close wall
+        crate::network::world::register_team_core(
+            &world,
+            1,
+            crate::network::world::TeamCore {
+                position: (35 << 16) | 12,
+                block: 339,
+                health: 6000.,
+                max_health: 6000.,
+            },
+        );
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         let target = assignments.get(&1).expect("squad has a target");
         assert_eq!(
             target.0,
-            (60 << 16) | 12,
+            (35 << 16) | 12,
             "the core wins over the closer wall"
         );
     }
@@ -1619,16 +1657,22 @@ mod tests {
         let wall_max = crate::game::content::block_health(216);
         // A wave-team (2) wall at half health, damaged this tick.
         insert_wall_at_team(&world, (30 << 16) | 12, 216, 2, wall_max / 2.0);
-        crate::network::combat::enemy::record_damaged_building(&world, (30 << 16) | 12);
+        let mut attacker = enemy_unit(90);
+        attacker.team = 1;
+        attacker.x = 190.;
+        attacker.y = 120.;
+        world.enemies.insert(90, attacker);
+        start_squad_ai(&world);
+        rts::attacked(&world, 2, (30 << 16) | 12, 216);
 
         // A stale-damaged wall (below max, but hurt outside the window)
         // must NOT qualify.
         insert_wall_at_team(&world, (40 << 16) | 12, 216, 2, wall_max / 2.0);
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         let shared = assignments.get(&1).expect("defending squad has a target");
         assert_eq!(assignments.get(&2), Some(shared));
-        assert_eq!(shared.0, (30 << 16) | 12);
+        assert_eq!(*shared, (-1, 190., 120.));
     }
 
     #[test]
@@ -1653,18 +1697,18 @@ mod tests {
         }
         let mut loner = enemy_unit(5);
         loner.unit_type = 1; // mace
-        loner.x = 900.0;
-        loner.y = 900.0;
+        loner.x = 290.0;
+        loner.y = 290.0;
         world.enemies.insert(5, loner);
 
         insert_wall(
             &world,
             (30 << 16) | 12,
-            crate::game::content::block_health(216),
-            None,
+            crate::game::content::block_health(308),
+            Some(308),
         );
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         let first = assignments.get(&1).expect("four-unit squad has a target");
         for &(id, _, _) in &members {
             assert_eq!(

@@ -615,6 +615,7 @@ pub fn spawn_world_simulation(
             dirty |= crate::network::combat::advance_turret_rounds(&world, &connections, delta);
             dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);
             dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
+            dirty |= crate::network::combat::rts::update(&world);
             dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
                 accept_logistics_item_from(world, position, item, source, 0)
             });

@@ -342,6 +342,8 @@ pub fn spawn_runtime_commands(
                             world.building_commands.insert(command.position, command);
                         }
                         world.unit_orders.clear();
+                        world.strategy.units.clear();
+                        world.strategy.commanders.clear();
                         for order in loaded.unit_orders {
                             world.unit_orders.insert(order.unit_id, order);
                         }
@@ -895,7 +897,7 @@ mod tests {
             next_player_unit_id: AtomicI32::new(2_500_000),
             next_enemy_id: AtomicI32::new(3_000_100),
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
-            damaged_window: parking_lot::Mutex::new(Vec::new()),
+            strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
             weapon_aims: Default::default(),

@@ -79,6 +79,8 @@ pub struct OrdnanceStats {
     pub blocks: bool,
     pub priority: u8,
     pub optimal_life: f32,
+    pub pattern_shots: u16,
+    pub dps_estimate: f32,
 }
 
 pub static ORDNANCE: &[OrdnanceStats] = &include!(concat!(env!("OUT_DIR"), "/ordnance_stats.rs"));

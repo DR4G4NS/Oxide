@@ -27,7 +27,7 @@ public final class ExportTurretStats {
         if(b.shootPattern!=null)throw new IllegalStateException("Per-ammo pattern "+b.id);
         row(ammo,t.id,item,liquid,b.id,b.ammoMultiplier,b.reloadMultiplier,b.rangeChange,
             b.minRangeChange,b.targetMissiles,b.targetBlocks,priority(b.unitSort),
-            b.optimalLifeFract);
+            b.optimalLifeFract,t.shoot.shots,b.estimateDPS());
     }
     void record(Turret t){
         if(t instanceof ItemTurret it){
@@ -98,7 +98,7 @@ public final class ExportTurretStats {
         String what=args.length==0 ? "turret" : args[0];
         switch(what){
             case "turret" -> output("block reload rotate_speed range tracking_range min_range max_ammo ammo_per_shot consume_once air ground blocks under_blocks target_interval switch_interval priority predict accurate_delay turn_charging reload_charging inaccuracy velocity_rand extra_velocity life_rand extra_life life_offset cone shoot_x shoot_y x_rand min_warmup warmup_speed linear_warmup warmup_hold heat max_heat power coolant coolant_multiplier fuel fuel_amount liquid_cost extinguish duration firing_speed continuous aim_speed scale_damage summon_radius summon_spread helix_scale helix_magnitude helix_offset charge start shots phases",data.turrets);
-            case "ordnance" -> output("block item liquid bullet multiplier reload_multiplier range_change min_range_change missiles blocks priority optimal_life",data.ammo);
+            case "ordnance" -> output("block item liquid bullet multiplier reload_multiplier range_change min_range_change missiles blocks priority optimal_life pattern_shots dps_estimate",data.ammo);
             case "barrel" -> output("block phase x y angle delay helix",data.rounds);
             default -> throw new IllegalArgumentException(what);
         }

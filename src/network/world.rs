@@ -701,9 +701,8 @@ pub struct DynamicWorld {
     /// swap-remove. `ubind @UnitType` rebuilds `TeamData.unitCache` by
     /// iterating this sequence — not by unit id.
     pub(crate) unit_group_order: parking_lot::Mutex<Vec<i32>>,
-    /// RtsAI.damagedSet rolling window: buildings damaged since the last
-    /// squad retarget, as (position, tick). Runtime-only (never persisted).
-    pub(crate) damaged_window: parking_lot::Mutex<Vec<(i32, u64)>>,
+    /// Decision timers, incoming damage and per-unit command memory.
+    pub(crate) strategy: crate::state::strategy::Strategy,
     pub(crate) players: DashMap<i32, PlayerCombatState>,
     pub(crate) player_sessions: DashMap<i32, SessionPlayer>,
     pub(crate) player_profiles: DashMap<String, PlayerCombatState>,
@@ -995,6 +994,7 @@ impl DynamicWorld {
 
     /// Swap-remove `id` from `Groups.unit` order (unordered Seq).
     pub fn unregister_unit_group(&self, id: i32) {
+        self.strategy.units.remove(&id);
         self.game_state.extras.payload_transfers.remove(&id);
         self.game_state.extras.builders.remove(&id);
         self.game_state.extras.formation_slots.remove(&id);

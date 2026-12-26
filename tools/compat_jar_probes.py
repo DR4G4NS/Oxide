@@ -96,6 +96,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckWaveAI.java"),
          str(REPO_ROOT / "tools/inspect/CheckWaveLive.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeployment.java"),
+         str(REPO_ROOT / "tools/inspect/CheckSquads.java"),
+         str(REPO_ROOT / "tools/inspect/CheckSquadOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckMissileFlight.java"),
          str(REPO_ROOT / "tools/inspect/CheckDefense.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlasma.java"),
@@ -451,6 +453,12 @@ def main() -> int:
             "wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets",
             "latum_death_places_renale_with_independent_heading_and_controller_clocks",
         ], "CheckDeployment", f"OK wave deployment build={target.build} cases=22 units=2612 children=160 puddles=882")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SQUAD_FIXTURES", [
+            "squad_controller_priorities_defense_mobilization_and_core_clocks",
+        ], "CheckSquads", f"OK squads build={target.build} cases=224 ticks=49536 decisions=416 orders=672 weights=624")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SQUAD_FIXTURES", [
+            "squad_orders_drive_actual_command_ai_until_engagement_or_abandonment",
+        ], "CheckSquadOrders", f"OK squad orders build={target.build} routes=54 ticks=35640 moving=26964 rejected=15")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss",
         ], "CheckMissileFlight", f"OK missile flights build={target.build} routes=28 frames=6130")

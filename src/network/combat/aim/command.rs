@@ -489,13 +489,18 @@ pub(crate) fn drive(
             ) && !s.circle_target
                 && within_target(t.target.radius * 0.9)
         });
-        let (point, moving, arrive) = if grounded && engaged {
-            (goal, true, order.queue.is_empty())
+        let (point, moving, arrive, unreachable) = if grounded && engaged {
+            (goal, true, order.queue.is_empty(), false)
         } else {
             waypoint::route(world, &u, &order, goal, shared, !patrol_stop && !centered)
         };
+        let defending = crate::network::combat::rts::defense(world, &order);
+        let rejected = grounded
+            && !engaged
+            && !ram
+            && crate::network::combat::rts::reject_path(world, &u, &order, goal, unreachable);
         let mut facing = main;
-        if moving {
+        if !rejected && moving {
             if let Some(t) = attack.filter(|_| s.circle_target) {
                 tracking.main = Some(t.lock);
                 facing = Some(t);
@@ -521,18 +526,35 @@ pub(crate) fn drive(
                 );
             }
         }
-        if u.elevation >= 0.09
-            && moving
-            && (!s.circle_target || s.omni_movement)
-            && !within_target(s.range)
-        {
-            let angle = arc_angle(goal.0 - u.x, goal.1 - u.y);
-            steering::look(&mut u, angle, dt);
-        } else {
-            face(world, &view, &mut u, facing, dt);
-        }
-        if attack.is_none() && waypoint::at_goal(&u, goal, false) {
-            advance_unit_order(world, u.id);
+        if !rejected {
+            use crate::state::strategy::Defense;
+            let reached =
+                matches!(defending, Some(Defense::Target(..))) && within_target(engage - 1.);
+            if reached {
+                // Switch to the last approach waypoint after an interceptor
+                // gets in range. A normal offensive order keeps tracking.
+                if let Some(mut live) = world.unit_orders.get_mut(&u.id).filter(|o| {
+                    o.target_kind == order.target_kind && o.target_id == order.target_id
+                }) {
+                    live.target_kind = 0;
+                    live.target_id = -1;
+                }
+            }
+            if u.elevation >= 0.09
+                && moving
+                && (!s.circle_target || s.omni_movement)
+                && (reached || !within_target(s.range))
+            {
+                let angle = arc_angle(goal.0 - u.x, goal.1 - u.y);
+                steering::look(&mut u, angle, dt);
+            } else {
+                face(world, &view, &mut u, facing, dt);
+            }
+            let covered = matches!(defending, Some(Defense::Position(..)))
+                && within(u.x, u.y, goal.0, goal.1, engage * 0.9);
+            if covered || (attack.is_none() || reached) && waypoint::at_goal(&u, goal, false) {
+                advance_unit_order(world, u.id);
+            }
         }
     } else if let Some(t) = main {
         if s.circle_target && !hold {

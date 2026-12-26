@@ -78,11 +78,13 @@ pub(crate) fn route(
     goal: (f32, f32),
     shared: (f32, f32),
     mut moving: bool,
-) -> ((f32, f32), bool, bool) {
+) -> ((f32, f32), bool, bool, bool) {
     let mut dest = goal;
+    let mut unreachable = false;
     let mut arrive = order.queue.is_empty();
     if unit_is_grounded(u.elevation) && order.stances & (1 << 4) == 0 {
         let path = super::flow::request(world, u, goal, shared);
+        unreachable = path.unreachable;
         moving &= path.should_move;
         if path.should_move {
             dest = (path.dest_x, path.dest_y);
@@ -106,7 +108,7 @@ pub(crate) fn route(
         arrive &= (goal.0 - dest.0).abs() <= 4.1 && (goal.1 - dest.1).abs() <= 4.1;
         arrive |= (center.0 - dest.0).abs() <= 1e-6 && (center.1 - dest.1).abs() <= 1e-6;
     }
-    (dest, moving, arrive)
+    (dest, moving, arrive, unreachable)
 }
 
 fn steer(
@@ -130,7 +132,7 @@ fn steer(
     {
         moving = false;
     }
-    let (dest, moving, mut arrive) = route(world, &u, order, goal, shared, moving);
+    let (dest, moving, mut arrive, _) = route(world, &u, order, goal, shared, moving);
     if order.command == 9 {
         arrive = true;
     }

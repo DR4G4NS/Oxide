@@ -361,7 +361,7 @@ struct PathCell {
     health: u8,
 }
 
-const NO_PATH: u32 = u32::MAX / 4;
+pub(super) const NO_PATH: u32 = u32::MAX / 4;
 
 /// Snapshot positions before looking up neighbours. No map guards are kept
 /// during field expansion, and every terrain property is evaluated once.
@@ -668,32 +668,6 @@ pub(crate) fn reregister_team_core(world: &DynamicWorld, team: u8) {
     }
 }
 
-/// RtsAI.damagedSet (BuildDamageEvent listener): remember that `position`
-/// took damage this tick so squads can pick defend targets for the next
-/// ~two assignSquads windows (120-tick cadence each).
-pub(crate) fn record_damaged_building(world: &DynamicWorld, position: i32) {
-    let tick = world
-        .game_state
-        .world_ticks
-        .load(std::sync::atomic::Ordering::Relaxed);
-    let mut window = world.damaged_window.lock();
-    window.retain(|(pos, seen)| *pos != position && tick.saturating_sub(*seen) < 240);
-    window.push((position, tick));
-}
-
-/// Whether `position` was damaged within the current defend window.
-pub(crate) fn recently_damaged(world: &DynamicWorld, position: i32) -> bool {
-    let tick = world
-        .game_state
-        .world_ticks
-        .load(std::sync::atomic::Ordering::Relaxed);
-    world
-        .damaged_window
-        .lock()
-        .iter()
-        .any(|(pos, seen)| *pos == position && tick.saturating_sub(*seen) <= 240)
-}
-
 pub(crate) fn damage_building(
     world: &DynamicWorld,
     position: i32,
@@ -710,8 +684,6 @@ pub(super) fn damage_structure(
     damage: f32,
     armor_multiplier: f32,
 ) -> Option<(bool, f32)> {
-    // RtsAI.damagedSet: BuildDamageEvent feeds the squad defend window.
-    record_damaged_building(world, position);
     // BuildingComp.lastDamageTime: feeds RepairBeamWeapon's
     // wasRecentlyDamaged heal modifier.
     world

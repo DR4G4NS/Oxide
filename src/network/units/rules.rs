@@ -527,6 +527,7 @@ pub(crate) static DEFAULT_TEAM_RULE: TeamRule = TeamRule {
     prebuild_ai: false,
     build_ai: false,
     build_ai_tier: 1.0,
+    ai_core_spawn: true,
     rts_ai: false,
     rts_min_squad: 4,
     rts_max_squad: 50,
@@ -619,7 +620,9 @@ impl WaveRules {
         if pvp {
             return false;
         }
-        (self.waves_enabled || mode == crate::state::game_state::GameMode::Attack)
+        (self.waves_enabled
+            || self.attack_mode
+            || mode == crate::state::game_state::GameMode::Attack)
             && team != self.default_team
     }
 
@@ -722,6 +725,7 @@ pub(crate) struct TeamRule {
     /// Official `TeamRule.buildAiTier` default 1 (Rules.java:362).
     /// P1-E1: **DEFERRED BREADTH** — BaseBuilderAI place interval.
     pub(crate) build_ai_tier: f32,
+    pub(crate) ai_core_spawn: bool,
     /// Official `TeamRule.rtsAi` (Rules.java:365).
     /// **PARITY** — `UnitType.controller` plus `assignSquads`/`handleSquad`
     /// when this flag is set; GroundAI/FlyingAI otherwise.
@@ -759,6 +763,7 @@ impl Default for TeamRule {
             prebuild_ai: false,
             build_ai: false,
             build_ai_tier: 1.0,
+            ai_core_spawn: true,
             rts_ai: false,
             rts_min_squad: 4,
             rts_max_squad: 50,
@@ -804,6 +809,7 @@ impl TeamRule {
             prebuild_ai: flag("prebuildAi", false),
             build_ai: flag("buildAi", false),
             build_ai_tier: mult("buildAiTier", 1.0),
+            ai_core_spawn: flag("aiCoreSpawn", true),
             rts_ai: flag("rtsAi", false),
             rts_min_squad: value
                 .get("rtsMinSquad")
@@ -1501,6 +1507,7 @@ fn overlay_team_rule(team: &mut serde_json::Map<String, serde_json::Value>, rule
     insert_bool(team, "prebuildAi", rule.prebuild_ai);
     insert_bool(team, "buildAi", rule.build_ai);
     insert_f32(team, "buildAiTier", rule.build_ai_tier);
+    insert_bool(team, "aiCoreSpawn", rule.ai_core_spawn);
     insert_bool(team, "rtsAi", rule.rts_ai);
     insert_i64(team, "rtsMinSquad", i64::from(rule.rts_min_squad));
     insert_i64(team, "rtsMaxSquad", i64::from(rule.rts_max_squad));

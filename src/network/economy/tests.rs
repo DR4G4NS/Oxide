@@ -1490,7 +1490,7 @@ fn erekir_test_world() -> DynamicWorld {
         next_player_unit_id: std::sync::atomic::AtomicI32::new(2_500_000),
         next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),

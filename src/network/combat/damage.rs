@@ -301,6 +301,11 @@ pub(crate) fn damage_projectile_target(
                 }
                 return false;
             }
+            if let Some(site) =
+                super::targeting::structure(world, ProjectileHit::Building(position))
+            {
+                super::rts::attacked(world, site.team, position, site.block);
+            }
             let armor_multiplier = projectile.armor_multiplier
                 * crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
                     .map_or(1.0, |b| b.block_armor_multiplier);
@@ -341,6 +346,11 @@ pub(crate) fn damage_projectile_target(
             false
         }
         ProjectileHit::Core(team, position) => {
+            if let Some(site) =
+                super::targeting::structure(world, ProjectileHit::Core(team, position))
+            {
+                super::rts::attacked(world, team, position, site.block);
+            }
             damage_core_at(
                 world,
                 out,
