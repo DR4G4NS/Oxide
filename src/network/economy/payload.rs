@@ -97,17 +97,15 @@ pub(crate) fn launch_unit_payload(unit: &mut EnemyUnit) {
 }
 
 pub(crate) fn payload_block_limit(block: i16) -> Option<f32> {
-    match block {
-        // UnitFactory / Reconstructor / Erekir fabricator+refabricator: the
-        // official payloadLimit is the block size (PayloadBlock default).
-        377..=383 | 386..=396 => Some(f32::from(crate::game::content::block_size(block))),
-        398..=401 => Some(3.0),
-        402 => Some(2.5),
-        403 => Some(4.0),
-        404 | 405 => Some(4.0),
-        408 | 409 => Some(3.0),
-        _ => None,
-    }
+    crate::game::building::payload(block)
+        .filter(|_| !matches!(block, 406 | 407 | 416))
+        .map(|s| {
+            if block == 417 {
+                f32::INFINITY
+            } else {
+                s.payload_limit
+            }
+        })
 }
 
 /// Serpulo unit factories (377-379), reconstructors (380-383), Erekir
@@ -120,6 +118,11 @@ pub(crate) fn is_unit_payload_block(block: i16) -> bool {
 
 /// Official `PayloadBlockBuild.payVector` stored as `payload_accum = [x, y]`.
 pub(crate) fn unit_block_pay_vector(tile: &DynamicTile) -> (f32, f32) {
+    if let Some(crate::network::buildings::data::BuildingData::Payload(p)) =
+        tile.building_data.as_deref()
+    {
+        return (p.x, p.y);
+    }
     match tile.payload_accum.as_slice() {
         [x, y] => (*x, *y),
         _ => (0.0, 0.0),
@@ -196,7 +199,7 @@ pub(crate) fn insert_into_payload_conveyor(
     live.payload = Some(Box::new(payload));
     live.payload_progress = 0.0;
     live.payload_rotation = carrier.rotation;
-    if is_unit_payload_block(live.block) || matches!(live.block, 393..=396) {
+    if !matches!(live.block, 398..=401) {
         initialize_received_unit_payload(&mut live, carrier.x, carrier.y, carrier.rotation);
     }
     if matches!(live.block, 399 | 401) {
@@ -206,11 +209,9 @@ pub(crate) fn insert_into_payload_conveyor(
 }
 
 pub(crate) fn payload_conveyor_move_time(block: i16) -> Option<f32> {
-    match block {
-        398 | 399 => Some(45.0),
-        400 | 401 => Some(35.0),
-        _ => None,
-    }
+    crate::game::building::payload(block)
+        .map(|s| s.move_time)
+        .filter(|&t| t > 0.)
 }
 
 pub(crate) fn offset_position_by(position: i32, rotation: u8, amount: i32) -> i32 {
@@ -270,15 +271,11 @@ pub(crate) fn valid_payload_mass_driver_link(
 ) -> Option<i32> {
     let target = configured_link(driver, world.width, world.height)?;
     let other = dynamic_at(world, target)?;
-    let x = (driver.position >> 16) as i16 as f32;
-    let y = driver.position as i16 as f32;
-    let tx = (other.position >> 16) as i16 as f32;
-    let ty = other.position as i16 as f32;
-    let range = if driver.block == 402 { 87.5 } else { 262.5 };
+    let range = crate::game::building::driver(driver.block)?.range;
     (other.position != driver.position
         && other.block == driver.block
         && other.team == driver.team
-        && (tx - x).hypot(ty - y) <= range)
+        && crate::network::buildings::driver::distance(driver.position, other.position) <= range)
         .then_some(other.position)
 }
 
@@ -297,13 +294,9 @@ pub(crate) fn refresh_build_payload_sync(
 }
 
 pub(crate) fn transfer_payload_forward(world: &DynamicWorld, source: &DynamicTile) -> bool {
-    let target_position = offset_position_by(source.position, source.rotation, 3);
-    let Some(target) = world
-        .tiles
-        .get(&target_position)
-        .map(|tile| tile.clone())
-        .or_else(|| dynamic_at(world, target_position))
-    else {
+    let dist = i32::from(crate::game::content::block_size(source.block)) / 2 + 1;
+    let target_position = offset_position_by(source.position, source.rotation, dist);
+    let Some(target) = dynamic_at(world, target_position) else {
         return false;
     };
     let Some(limit) = payload_block_limit(target.block) else {
@@ -340,7 +333,7 @@ pub(crate) fn transfer_payload_forward(world: &DynamicWorld, source: &DynamicTil
         if !matches!(receiver.block, 393..=396) {
             receiver.production_progress = 0.0;
         }
-        if is_unit_payload_block(receiver.block) || matches!(receiver.block, 393..=396) {
+        if !matches!(receiver.block, 398..=401) {
             let (sx, sy) = building_center(source.position, source.block);
             initialize_received_unit_payload(&mut receiver, sx, sy, source.payload_rotation);
         }

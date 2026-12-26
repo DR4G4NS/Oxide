@@ -262,7 +262,8 @@ fn reconstructor_handoff_rejects_output_face_all_rotations() {
     for rotation in 0..4 {
         for source_face in 0..4 {
             let world = erekir_test_world();
-            let receiver = erekir_tile(ASSEMBLER_POSITION, 380, rotation);
+            let mut receiver = erekir_tile(ASSEMBLER_POSITION, 380, rotation);
+            receiver.occupied = block_footprint(&world, ASSEMBLER_POSITION, 380).unwrap();
             let source_position = offset_position_by(ASSEMBLER_POSITION, source_face, 3);
             let mut source = erekir_tile(source_position, 398, (source_face + 2) % 4);
             source.payload = Some(Box::new(CarriedPayload::Unit(ground_unit_on_tile(

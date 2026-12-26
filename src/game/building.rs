@@ -147,3 +147,37 @@ static DRIVERS: &[DriverStats] = &include!(concat!(env!("OUT_DIR"), "/driver_sta
 pub fn driver(block: i16) -> Option<&'static DriverStats> {
     DRIVERS.iter().find(|d| d.block == block)
 }
+
+/// Initialized payload movement, material handling and transfer limits.
+#[derive(Clone, Copy, Debug)]
+pub struct PayloadStats {
+    pub block: i16,
+    pub speed: f32,
+    pub rotate_speed: f32,
+    pub rotate: bool,
+    pub payload_limit: f32,
+    pub move_time: f32,
+    pub move_force: f32,
+    pub push_units: bool,
+    pub invert: bool,
+    pub load_time: f32,
+    pub item_rate: i32,
+    pub liquid_rate: f32,
+    pub power_rate: f32,
+    pub power_dynamic: bool,
+    pub offload_speed: i32,
+    pub build_speed: f32,
+    pub min_size: i32,
+    pub maximum_size: i32,
+    pub deconstruct_speed: f32,
+    pub dump_rate: i32,
+    pub item_buffer: i32,
+    pub base_power: f32,
+    pub accepts_payload: bool,
+    pub outputs_payload: bool,
+}
+static PAYLOADS: &[PayloadStats] = &include!(concat!(env!("OUT_DIR"), "/payload_stats.rs"));
+pub fn payload(block: i16) -> Option<&'static PayloadStats> {
+    let index = PAYLOADS.binary_search_by_key(&block, |s| s.block).ok()?;
+    PAYLOADS.get(index)
+}

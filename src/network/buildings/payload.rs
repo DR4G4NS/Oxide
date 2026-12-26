@@ -15,8 +15,10 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Result};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Launcher {
+    #[serde(default)]
+    pub efficiency: f32,
     pub phase: u8,
     pub angle: f32,
     pub reload: f32,
@@ -30,6 +32,7 @@ pub(crate) struct Launcher {
 impl Default for Launcher {
     fn default() -> Self {
         Self {
+            efficiency: 0.,
             phase: driver::IDLE,
             angle: 90.,
             reload: 0.,
@@ -43,7 +46,7 @@ impl Default for Launcher {
     }
 }
 
-#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Motion {
     pub(crate) x: f32,
     pub(crate) y: f32,
@@ -63,6 +66,7 @@ impl Motion {
                 .is_none_or(|(x, y)| block == 416 && x.is_finite() && y.is_finite())
             && self.launcher.as_ref().is_none_or(|s| {
                 matches!(block, 402 | 403)
+                    && (0.0..=1.).contains(&s.efficiency)
                     && driver::valid_angle(s.angle)
                     && s.phase <= driver::SHOOTING
                     && (0.0..=1.).contains(&s.reload)

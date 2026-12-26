@@ -7976,6 +7976,7 @@ fn survival_conveyor_delivery_reconstructor_consumes_power_from_actual_payload()
     dagger.team = 1;
     conveyor.payload = Some(Box::new(CarriedPayload::Unit(dagger)));
     let mut reconstructor = erekir_tile(target, 380, 0);
+    reconstructor.occupied = block_footprint(&world, target, 380).unwrap();
     reconstructor.inventory = vec![(9, 40), (3, 40)];
     world.tiles.insert(source, conveyor.clone());
     world.tiles.insert(target, reconstructor);
@@ -11624,5 +11625,6 @@ mod routing;
 mod stacks;
 
 mod drivers;
+mod payload_drivers;
 mod stack_lines;
 mod unloader;

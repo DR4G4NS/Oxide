@@ -17,9 +17,9 @@ use dashmap::DashMap;
 
 use super::*;
 
-/// Official `PayloadBlock` ctor (159.7): `payloadSpeed = 0.7`, `payloadRotateSpeed = 5`.
-const PAYLOAD_SPEED: f32 = 0.7;
-const PAYLOAD_ROTATE_SPEED: f32 = 5.0;
+use crate::game::{building::payload as payload_stats, offset_degrees, turn};
+use crate::network::buildings::payload::Motion;
+
 const PAYLOAD_ARRIVED: f32 = 0.01;
 const PAYLOAD_AT_DEST: f32 = 0.001;
 
@@ -28,7 +28,11 @@ fn unit_block_half(block: i16) -> f32 {
 }
 
 fn set_pay_vector(tile: &mut DynamicTile, x: f32, y: f32) {
-    if x == 0.0 && y == 0.0 {
+    if matches!(tile.block, 402..=409 | 416 | 417) {
+        let mut state = Motion::get(tile);
+        (state.x, state.y) = (x, y);
+        state.store(tile);
+    } else if x == 0.0 && y == 0.0 {
         tile.payload_accum.clear();
     } else {
         tile.payload_accum = vec![x, y];
@@ -43,46 +47,62 @@ pub(crate) fn initialize_received_unit_payload(
     source_y: f32,
     rotation: f32,
 ) {
-    let assembler = matches!(tile.block, 393..=396);
-    let unit_type = match tile.payload.as_deref() {
-        Some(CarriedPayload::Unit(unit)) => Some(unit.unit_type),
-        Some(CarriedPayload::Build(_)) if assembler => None,
-        _ => return,
-    };
     let (cx, cy) = building_center(tile.position, tile.block);
-    let half = unit_block_half(tile.block);
+    let mut half = unit_block_half(tile.block);
+    let (sx, sy, angle) = match tile.payload.as_deref() {
+        Some(CarriedPayload::Unit(u))
+            if !is_unit_payload_block(tile.block) && !matches!(tile.block, 393..=396) =>
+        {
+            half = half * 1.4 + unit_hit_size(u.unit_type) / 2.;
+            (u.x, u.y, u.rotation)
+        }
+        Some(CarriedPayload::Build(_)) if matches!(tile.block, 402..=409 | 416 | 417) => {
+            (source_x, source_y, 0.)
+        }
+        Some(_) => (source_x, source_y, rotation),
+        None => return,
+    };
     set_pay_vector(
         tile,
-        (source_x - cx).clamp(-half, half),
-        (source_y - cy).clamp(-half, half),
+        (sx - cx).clamp(-half, half),
+        (sy - cy).clamp(-half, half),
     );
-    tile.payload_rotation = rotation;
-    if !assembler {
-        tile.production_progress = 0.0;
-        tile.stored_amount = i32::from(unit_type.unwrap()) + 1;
+    tile.payload_rotation = angle;
+    if is_unit_payload_block(tile.block) {
+        if let Some(CarriedPayload::Unit(u)) = tile.payload.as_deref() {
+            tile.production_progress = 0.;
+            tile.stored_amount = i32::from(u.unit_type) + 1;
+        }
+    } else if matches!(tile.block, 404 | 405) {
+        let mut state = Motion::get(tile);
+        state.inbound = true;
+        state.store(tile);
+    } else if matches!(tile.block, 408 | 409) {
+        tile.production_progress = 0.;
     }
 }
 
 fn approach_vec(current: (f32, f32), dest: (f32, f32), step: f32) -> (f32, f32) {
     let dx = dest.0 - current.0;
     let dy = dest.1 - current.1;
-    let dist = dx.hypot(dy);
-    if dist <= step {
+    let distance2 = dx * dx + dy * dy;
+    let step2 = step * step;
+    if distance2 <= step2 {
         dest
     } else {
-        (current.0 + dx / dist * step, current.1 + dy / dist * step)
+        let scale = (step2 / distance2).sqrt();
+        (current.0 + dx * scale, current.1 + dy * scale)
     }
 }
 
 fn output_dest(tile: &DynamicTile) -> (f32, f32) {
     let half = unit_block_half(tile.block);
-    let radians = (f32::from(tile.rotation) * 90.0).to_radians();
-    (radians.cos() * half, radians.sin() * half)
+    offset_degrees(f32::from(tile.rotation) * 90., half)
 }
 
 fn has_arrived(tile: &DynamicTile) -> bool {
     let (x, y) = unit_block_pay_vector(tile);
-    x.hypot(y) <= PAYLOAD_ARRIVED
+    x * x + y * y < PAYLOAD_ARRIVED
 }
 
 fn front_position(tile: &DynamicTile) -> i32 {
@@ -105,49 +125,51 @@ fn place_held_unit(tile: &mut DynamicTile) {
     }
 }
 
-pub(super) fn apply_move_in(tile: &mut DynamicTile, delta: f32) -> bool {
+pub(crate) fn apply_move_in(tile: &mut DynamicTile, delta: f32) -> bool {
+    let Some(spec) = payload_stats(tile.block).filter(|_| tile.payload.is_some()) else {
+        return false;
+    };
     place_held_unit(tile);
-    let dest_rot = f32::from(tile.rotation) * 90.0;
-    tile.payload_rotation = move_toward_angle(
-        tile.payload_rotation,
-        dest_rot,
-        PAYLOAD_ROTATE_SPEED * delta,
-    );
-    let next = approach_vec(
-        unit_block_pay_vector(tile),
-        (0.0, 0.0),
-        PAYLOAD_SPEED * delta,
-    );
+    if !matches!(tile.block, 404 | 405 | 417) {
+        let dest_rot = if spec.rotate {
+            f32::from(tile.rotation) * 90.
+        } else {
+            90.
+        };
+        tile.payload_rotation = turn(tile.payload_rotation, dest_rot, spec.rotate_speed * delta);
+    }
+    let next = approach_vec(unit_block_pay_vector(tile), (0.0, 0.0), spec.speed * delta);
     set_pay_vector(tile, next.0, next.1);
     has_arrived(tile)
 }
 
 fn apply_move_out_slide(tile: &mut DynamicTile, delta: f32) -> (f32, f32) {
+    let spec = payload_stats(tile.block).expect("payload output block");
     let dest = output_dest(tile);
     let dest_rot = f32::from(tile.rotation) * 90.0;
     // A catch-up step represents multiple ticks. Sample the held unit on
     // the last tick of the slide, even if the elapsed delta spans the trip.
     let start = unit_block_pay_vector(tile);
-    let ticks = ((start.0 - dest.0).hypot(start.1 - dest.1) / PAYLOAD_SPEED)
+    let ticks = ((start.0 - dest.0).hypot(start.1 - dest.1) / spec.speed)
         .ceil()
         .max(1.0);
-    let before = (delta.min(ticks) - 1.0).max(0.0);
+    let before = if is_unit_payload_block(tile.block) {
+        (delta.min(ticks) - 1.0).max(0.0)
+    } else {
+        0.
+    };
     if before > 0.0 {
-        let offset = approach_vec(start, dest, PAYLOAD_SPEED * before);
+        let offset = approach_vec(start, dest, spec.speed * before);
         set_pay_vector(tile, offset.0, offset.1);
-        tile.payload_rotation = move_toward_angle(
-            tile.payload_rotation,
-            dest_rot,
-            PAYLOAD_ROTATE_SPEED * before,
-        );
+        tile.payload_rotation = turn(tile.payload_rotation, dest_rot, spec.rotate_speed * before);
     }
     place_held_unit(tile);
-    tile.payload_rotation = move_toward_angle(
+    tile.payload_rotation = turn(
         tile.payload_rotation,
         dest_rot,
-        PAYLOAD_ROTATE_SPEED * (delta - before),
+        spec.rotate_speed * (delta - before),
     );
-    let next = approach_vec(start, dest, PAYLOAD_SPEED * delta);
+    let next = approach_vec(start, dest, spec.speed * delta);
     set_pay_vector(tile, next.0, next.1);
     dest
 }
@@ -202,7 +224,7 @@ pub(crate) fn front_accepts_payload(
         return false;
     }
     if let Some(limit) = payload_block_limit(front.block) {
-        if matches!(front.block, 398..=409)
+        if matches!(front.block, 398..=409 | 417)
             && payload_fits_limit(payload, limit)
             && payload_block_accepts(front.block, payload)
         {
@@ -251,7 +273,7 @@ pub(crate) fn front_accepts_payload(
 /// Snapshots the tile, slides `payVector`, then either hands the payload to
 /// the front acceptor or dumps into the world. Never holds a tile guard
 /// while querying another tile.
-fn move_out_unit_payload(
+pub(crate) fn move_out_payload(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     key: i32,
@@ -290,20 +312,17 @@ fn move_out_unit_payload(
             if let Some(payload) = payload {
                 if let Some(mut receiver) = world.tiles.get_mut(&front.position) {
                     let (sx, sy) = building_center(snapshot.position, snapshot.block);
-                    let (rx, ry) = building_center(receiver.position, receiver.block);
-                    let half = unit_block_half(receiver.block);
                     receiver.payload = Some(payload);
-                    set_pay_vector(
-                        &mut receiver,
-                        (sx - rx).clamp(-half, half),
-                        (sy - ry).clamp(-half, half),
-                    );
-                    receiver.payload_rotation = snapshot.payload_rotation;
-                    if reconstructor_recipe(receiver.block).is_some() {
-                        if let Some(CarriedPayload::Unit(unit)) = receiver.payload.as_deref() {
-                            receiver.stored_amount = i32::from(unit.unit_type) + 1;
-                            receiver.production_progress = 0.0;
-                        }
+                    if matches!(receiver.block, 398..=401) {
+                        receiver.payload_rotation = snapshot.payload_rotation;
+                        receiver.payload_progress = 0.;
+                    } else {
+                        initialize_received_unit_payload(
+                            &mut receiver,
+                            sx,
+                            sy,
+                            snapshot.payload_rotation,
+                        );
                     }
                 }
                 if let Some(mut sender) = world.tiles.get_mut(&key) {
@@ -315,10 +334,9 @@ fn move_out_unit_payload(
         }
         return true;
     }
-    if front
-        .as_ref()
-        .is_some_and(|tile| payload_block_limit(tile.block).is_some())
-    {
+    if front.as_ref().is_some_and(|tile| {
+        payload_stats(tile.block).is_some_and(|s| s.outputs_payload || s.accepts_payload)
+    }) {
         // A busy or incompatible front acceptor keeps the payload queued.
         return true;
     }
@@ -330,9 +348,14 @@ fn move_out_unit_payload(
     if front.is_some() && !can_dump {
         return true;
     }
-    let Some(CarriedPayload::Unit(unit)) = snapshot.payload.as_deref().cloned() else {
+    let Some(CarriedPayload::Unit(mut unit)) = snapshot.payload.as_deref().cloned() else {
         return true;
     };
+    if !is_unit_payload_block(snapshot.block) {
+        let (dx, dy) = offset_degrees(unit.rotation, 0.1);
+        unit.x += dx;
+        unit.y += dy;
+    }
     if !can_create_unit(world, unit.team, unit.unit_type)
         || !payload_dump_world_clear(world, &unit, unit.x, unit.y)
     {
@@ -343,7 +366,12 @@ fn move_out_unit_payload(
         live.stored_amount = 0;
         live.production_progress = 0.0;
     }
-    release_held_unit(world, out, &snapshot, unit);
+    if is_unit_payload_block(snapshot.block) {
+        release_held_unit(world, out, &snapshot, unit);
+    } else {
+        super::payload::launch_unit_payload(&mut unit);
+        insert_released_unit(world, out, &snapshot, unit);
+    }
     true
 }
 
@@ -678,7 +706,7 @@ pub(crate) fn simulate_unit_factories(
             if let Some(mut factory) = world.tiles.get_mut(&key) {
                 factory.production_progress = 0.0;
             }
-            changed |= move_out_unit_payload(world, out, key, delta_ticks);
+            changed |= move_out_payload(world, out, key, delta_ticks);
             continue;
         }
         // A configurable factory stays deselected when a ban is lifted.
@@ -1271,7 +1299,7 @@ pub(crate) fn simulate_reconstructors(
             if let Some(mut tile) = world.tiles.get_mut(&key) {
                 tile.payload_progress = 0.0;
             }
-            changed |= move_out_unit_payload(world, out, key, delta);
+            changed |= move_out_payload(world, out, key, delta);
             continue;
         };
         let active = snapshot.enabled

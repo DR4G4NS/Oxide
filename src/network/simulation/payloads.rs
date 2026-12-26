@@ -166,59 +166,11 @@ pub fn simulate_payload_conveyors(
 
 pub fn simulate_payload_mass_drivers(
     world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
+    power: &HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| matches!(tile.block, 402 | 403))
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(source) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        if source.payload.is_none() || power.get(&key).copied().unwrap_or(0.0) <= 0.0 {
-            continue;
-        }
-        let Some(target_key) = valid_payload_mass_driver_link(world, &source) else {
-            continue;
-        };
-        let Some(target) = world.tiles.get(&target_key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        if target.payload.is_some() || power.get(&target_key).copied().unwrap_or(0.0) <= 0.0 {
-            continue;
-        }
-        let charge_time = if source.block == 402 { 220.0 } else { 230.0 };
-        if source.transport_progress + delta_ticks.max(0.0) < charge_time {
-            if let Some(mut live) = world.tiles.get_mut(&key) {
-                live.transport_progress += delta_ticks.max(0.0);
-                live.payload_rotation = angle_between(source.position, target.position);
-            }
-            changed = true;
-            continue;
-        }
-        let payload = world
-            .tiles
-            .get_mut(&key)
-            .and_then(|mut tile| tile.payload.take());
-        if let Some(payload) = payload {
-            if let Some(mut receiver) = world.tiles.get_mut(&target_key) {
-                receiver.payload = Some(payload);
-                receiver.payload_progress = 0.0;
-                receiver.payload_rotation = angle_between(source.position, target.position);
-                receiver.transport_progress = 0.0;
-            }
-            if let Some(mut sender) = world.tiles.get_mut(&key) {
-                sender.transport_progress = 0.0;
-            }
-            changed = true;
-        }
-    }
-    changed
+    crate::network::buildings::payload_driver::advance(world, out, delta_ticks.max(0.), power)
 }
 
 pub fn simulate_payload_loaders(

@@ -54,6 +54,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportProjectorStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportTransportStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportDriverStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportPayloadStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
@@ -89,6 +90,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckStackLines.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnloader.java"),
          str(REPO_ROOT / "tools/inspect/CheckDrivers.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPayloadDrivers.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
@@ -235,7 +237,7 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
-    for family in ("Unit", "Block", "Logic", "Status", "Support", "Projector", "Transport", "Driver", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Logic", "Status", "Support", "Projector", "Transport", "Driver", "Payload", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
         if family in ("Barrel", "Ordnance"):
             exporter = ["ExportTurretStats", family.lower()]
@@ -429,6 +431,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "mass_driver_queues_aim_reload_and_release_across_mixed_shots_and_blocked_receivers",
         ], "CheckDrivers", f"OK mass drivers build={target.build} ticks=4320 bodies=14400 shots=31")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "both_payload_drivers_track_queues_charge_alignment_and_recoil",
+        ], "CheckPayloadDrivers", f"OK payload drivers build={target.build} ticks=8640 bodies=28800 delivered=33")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "turret_stacks_preserve_order_across_sync_reload_and_repeated_deliveries",
         ], "CheckTurretStacks", f"OK turret stacks build={target.build} blocks=26 ticks=8160 frames=69")

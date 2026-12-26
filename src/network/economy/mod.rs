@@ -87,10 +87,10 @@ pub(crate) use liquids::{
 
 mod factories;
 pub(crate) use factories::{
-    can_create_unit, core_unit_modifier, default_unit_command, dump_factory_output,
+    apply_move_in, can_create_unit, core_unit_modifier, default_unit_command, dump_factory_output,
     encode_unit_block_spawn_frame, encode_unit_despawn_frame_legacy,
     encode_unit_entered_payload_frame, front_accepts_payload, initialize_received_unit_payload,
-    liquid_factory_recipe, reconstructor_item_capacity, reconstructor_recipe,
+    liquid_factory_recipe, move_out_payload, reconstructor_item_capacity, reconstructor_recipe,
     reconstructor_upgrade, separator_spec, sharded_unit_cap, simulate_factories,
     simulate_liquid_factories, simulate_reconstructors, simulate_separators,
     simulate_unit_factories, simulate_unit_payload_entries, spawn_factory_unit, team_unit_cap,

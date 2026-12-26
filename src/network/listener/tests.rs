@@ -5991,7 +5991,12 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     world.tiles.get_mut(&driver_a).unwrap().config =
         [vec![1], driver_b.to_be_bytes().to_vec()].concat();
     let driver_power = std::collections::HashMap::from([(driver_a, 1.0), (driver_b, 1.0)]);
-    assert!(simulate_payload_mass_drivers(&world, 220.0, &driver_power));
+    for _ in 0..220 {
+        simulate_payload_mass_drivers(&world, &crate::network::outbound::NOOP, 1., &driver_power);
+        if world.tiles.get(&driver_b).unwrap().payload.is_some() {
+            break;
+        }
+    }
     assert!(world.tiles.get(&driver_a).unwrap().payload.is_none());
     assert!(matches!(
         world.tiles.get(&driver_b).unwrap().payload.as_deref(),
