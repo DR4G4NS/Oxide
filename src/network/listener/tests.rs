@@ -19360,8 +19360,8 @@ fn p05_team_infinite_resources_skips_payment_and_keeps_normal_work_time() {
     assert!(world.tiles.get(&position).is_none());
     assert_eq!(
         world.game_state.core_items.read()[0],
-        0,
-        "free TeamRule deconstruction must not mint a refund"
+        1,
+        "only global infiniteResources suppresses ConstructBuild refunds"
     );
     // consume_requirements_for honors the team rule too (checkRequired).
     let state = GameState::new();

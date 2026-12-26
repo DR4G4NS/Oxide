@@ -23,35 +23,90 @@ fn begin(
         return None;
     }
     let occupied = block_footprint(world, pos, block)?;
-    let mut rotation = 0;
-    let mut health = block_health(block);
-    if let Some(t) = dynamic_at(world, pos) {
-        health = crate::network::buildings::snapshot::dynamic_tile_health(&t);
-        rotation = t.rotation;
-    } else if let Some((_, b)) = world.base_buildings.remove(&pos) {
-        health = b.health;
-    }
-    let site = Site {
-        position: pos,
-        block,
-        rotation,
-        team: u.team,
-        config: vec![0],
-        occupied,
-    };
+    let site = site_for_break(world, u.team, pos, block, occupied);
     if let Ok(frame) = encode_begin_break(u.id, u.team, plan.position)
         .and_then(|b| frame_generated_packet(BEGIN_BREAK_PACKET_ID, &b, false))
     {
         out.broadcast_critical(frame);
     }
     if !block_stats(block).instant_deconstruct {
-        install_construct(world, &site, block, 1.);
-        if let Some(mut t) = world.tiles.get_mut(&pos) {
-            t.health *= (health / block_health(block).max(1.)).clamp(0., 1.);
-            t.building_data = Some(Box::new(BuildingData::Deconstruction));
-        }
+        materialize(world, &site);
     }
     Some(site)
+}
+
+fn site_for_break(
+    world: &DynamicWorld,
+    team: u8,
+    position: i32,
+    block: i16,
+    occupied: Vec<i32>,
+) -> Site {
+    let rotation = dynamic_at(world, position).map_or(0, |tile| tile.rotation);
+    Site {
+        position,
+        block,
+        rotation,
+        team,
+        config: vec![0],
+        occupied,
+    }
+}
+
+fn materialize(world: &DynamicWorld, site: &Site) {
+    let max = block_health(site.block).max(1.);
+    let hp = dynamic_at(world, site.position)
+        .map(|t| crate::network::buildings::snapshot::dynamic_tile_health(&t))
+        .or_else(|| world.base_buildings.get(&site.position).map(|b| b.health))
+        .unwrap_or(max);
+    install_construct(world, site, site.block, 1.);
+    if let Some(mut t) = world.tiles.get_mut(&site.position) {
+        t.health *= (hp / max).clamp(0., 1.);
+        t.building_data = Some(Box::new(BuildingData::Deconstruction));
+    }
+}
+
+pub(super) fn active(world: &DynamicWorld, p: &PendingBreak) -> bool {
+    world.tiles.get(&p.position).is_some_and(|t| {
+        is_construct_block(t.block) && t.team == p.team && t.stored_amount == i32::from(p.block)
+    })
+}
+
+/// Materialize the old building on the first actual update. A cancelled
+/// request with no work leaves it alone. A partially dismantled site keeps
+/// its progress, health ratio and per-item refund balances on the map.
+pub(super) fn player_step(
+    world: &DynamicWorld,
+    p: &PendingBreak,
+    rules: &WaveRules,
+    amount: f32,
+) -> Option<f32> {
+    if !active(world, p) {
+        if effective_block(world, p.position) != p.block {
+            return None;
+        }
+        let site = site_for_break(world, p.team, p.position, p.block, p.occupied.clone());
+        materialize(world, &site);
+    }
+    let (before, mut rows) = world
+        .tiles
+        .get(&p.position)
+        .map(|t| (t.production_progress, t.payload_accum.clone()))?;
+    let next = (before - amount).clamp(0., 1.);
+    credit(
+        world,
+        p.team,
+        p.block,
+        rules,
+        amount.min(before),
+        next <= 0.,
+        &mut rows,
+    );
+    let mut t = world.tiles.get_mut(&p.position)?;
+    t.production_progress = next;
+    t.payload_accum = rows;
+    world.persistence_dirty.store(true, Ordering::Relaxed);
+    Some(next)
 }
 
 /// Whole items become available during the work. The final update settles

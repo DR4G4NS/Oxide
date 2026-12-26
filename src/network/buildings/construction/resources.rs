@@ -17,15 +17,26 @@ fn amounts(world: &DynamicWorld, pending: &PendingBuild) -> Option<Vec<f32>> {
         .then(|| tile.payload_accum.clone())
 }
 
-/// The new direction has its own fractional counter. The number of items
-/// still owed survives a direction change.
-pub(super) fn reset_fraction(world: &DynamicWorld, position: i32) {
-    if let Some(mut tile) = world.tiles.get_mut(&position) {
-        if is_construct_block(tile.block) {
+/// Reset a fractional bill only on an actual direction change. Pausing
+/// and resuming the same plan must preserve the outstanding fraction.
+pub(super) fn direction(world: &DynamicWorld, position: i32, reverse: bool) {
+    use crate::network::buildings::data::BuildingData;
+    if let Some(mut tile) = world
+        .tiles
+        .get_mut(&position)
+        .filter(|t| is_construct_block(t.block))
+    {
+        if matches!(
+            tile.building_data.as_deref(),
+            Some(BuildingData::Deconstruction)
+        ) != reverse
+        {
             for row in tile.payload_accum.as_chunks_mut::<3>().0 {
-                row[0] = 0.0;
-                row[1] = 0.0;
+                row[0] = 0.;
+                row[1] = 0.;
             }
+            tile.building_data = reverse.then(|| Box::new(BuildingData::Deconstruction));
+            world.persistence_dirty.store(true, Ordering::Relaxed);
         }
     }
 }

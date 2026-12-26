@@ -15,14 +15,38 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 /** Drive BuilderComp with a player queue without autonomous target selection. */
 public final class CheckPlayerSites {
-    static int cases,ticks,started,finished;
+    static int cases,ticks,started,finished,snapshots;
     static String first;
     static Map<String,Integer> failures=new LinkedHashMap<>();
     static void compare(String field,float rust,float java){
         if(rust!=java&&first==null)first=field+" Oxide="+rust+" expected="+java;
     }
+    static void snapshot(DataInputStream in,Tile tile,ConstructBuild b)throws Exception{
+        int length=in.readUnsignedShort();
+        if(length==0){
+            if(b!=null)throw new AssertionError("missing snapshot");
+            return;
+        }
+        var body=new DataInputStream(new ByteArrayInputStream(in.readNBytes(length)));
+        if(b==null||body.readUnsignedShort()!=1||body.readUnsignedShort()!=body.available()
+            ||body.readInt()!=tile.pos()||body.readShort()!=tile.block().id)throw new AssertionError("site snapshot header");
+        float progress=b.progress, health=b.health;
+        var current=b.current;
+        var prior=b.previous;
+        var frac=((float[])CheckBuilderOrders.fraction.get(b)).clone();
+        var sum=((float[])CheckBuilderOrders.total.get(b)).clone();
+        var left=((int[])CheckBuilderOrders.left.get(b)).clone();
+        b.readSync(arc.util.io.Reads.get(body),b.version());
+        if(body.available()!=0||b.current!=current||b.previous!=prior||progress!=b.progress||health!=b.health||
+            !Arrays.equals(frac,(float[])CheckBuilderOrders.fraction.get(b))||
+            !Arrays.equals(sum,(float[])CheckBuilderOrders.total.get(b))||
+            !Arrays.equals(left,(int[])CheckBuilderOrders.left.get(b)))throw new AssertionError("site snapshot differs "+b);
+        snapshots++;
+    }
     static void check(DataInputStream in)throws Exception{
         int kind=in.readShort(),mode=in.readUnsignedByte();
+        boolean breaking=(mode&128)!=0;
+        mode&=127;
         boolean erekir=kind>=58&&kind<=60;
         int coreId=erekir?kind-58+342:kind>=35&&kind<=37?kind-35+339:339;
         boolean mixed=mode==1||mode==2||mode==11||mode==12;
@@ -56,11 +80,17 @@ public final class CheckPlayerSites {
         Vars.indexer.addIndex(origin);
         core.storageCapacity=core.block.itemCapacity;
         for(var item:Vars.content.items())core.items.set(item,switch(mode){case 3,4,5->0;case 6->5;case 12->2;default->500;});
+        if(breaking){
+            tile.setBlock(target,team,0);
+            tile.build.health*=0.375f;
+            if(mode==2)r.deconstructRefundMultiplier=0.75f;
+            if(mode==6)for(var item:Vars.content.items())core.items.set(item,core.storageCapacity-2);
+        }
         Unit body=Vars.content.unit(kind).create(team);
         body.set(mode==8?320f:480f,445f);
         body.add();
         body.updateBuilding=mode!=9;
-        body.addBuild(new BuildPlan(72,59,0,target));
+        body.addBuild(breaking?new BuildPlan(72,59):new BuildPlan(72,59,0,target));
         Groups.unit.updatePhysics();
         Vars.state.teams.updateTeamStats();
         first=null;
@@ -69,12 +99,13 @@ public final class CheckPlayerSites {
             Time.delta=1f;Time.update();Time.time=t;
             if(t==61&&mode==8){body.x=480f;Groups.unit.updatePhysics();}
             if(t==61&&mode==9)body.updateBuilding=true;
-            if(t==11&&mode==11)core.items.set(Vars.content.item(erekir?17:10),0);
-            if(t==193&&(mode==5||mode==6||mode==11||mode==12))for(var item:Vars.content.items())core.items.set(item,500);
+            if(!breaking&&t==11&&mode==11)core.items.set(Vars.content.item(erekir?17:10),0);
+            if(!breaking&&t==193&&(mode==5||mode==6||mode==11||mode==12))for(var item:Vars.content.items())core.items.set(item,500);
             body.updateBuildLogic();
-            if(t==1&&tile.block()!=Blocks.air)started++;
+            if(t==1&&tile.block()!=(breaking?target:Blocks.air))started++;
             var b=tile.build instanceof ConstructBuild cb?cb:null;
             compare("block",in.readShort(),tile.block().id);
+            compare("site health",in.readFloat(),b==null?0:b.health);
             compare("progress",in.readFloat(),b==null?0:b.progress);
             for(int id:new int[]{0,2,10,16,9,17})compare("item"+id,in.readInt(),core.items.get(Vars.content.item(id)));
             var fraction=b==null?null:(float[])CheckBuilderOrders.fraction.get(b);
@@ -86,13 +117,14 @@ public final class CheckPlayerSites {
                 compare("paid"+i,in.readFloat(),present?sum[i]:0);
                 compare("left"+i,in.readFloat(),present?left[i]:0);
             }
+            if(t==60||t==360)snapshot(in,tile,b);
             if(first!=null&&failure==0)failure=t;
             ticks++;
         }
-        if(tile.block()==target)finished++;
+        if(tile.block()==(breaking?Blocks.air:target))finished++;
         if(first!=null){
-            String key=mode+" "+first.split(" ")[0];
-            if(!failures.containsKey(key))System.err.println("mode="+mode+" "+body.type.name+" t="+failure+" "+first);
+            String key=(breaking?"break ":"build ")+mode+" "+first.split(" ")[0];
+            if(!failures.containsKey(key))System.err.println("mode="+key+" "+body.type.name+" t="+failure+" "+first);
             failures.merge(key,1,Integer::sum);
         }
         cases++;
@@ -103,7 +135,7 @@ public final class CheckPlayerSites {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"player-sites.bin"))))){
             while(in.available()>0)check(in);
         }
-        String summary="player sites build="+Version.buildString()+" cases="+cases+" ticks="+ticks+" started="+started+" finished="+finished;
+        String summary="player sites build="+Version.buildString()+" cases="+cases+" ticks="+ticks+" started="+started+" finished="+finished+" snapshots="+snapshots;
         if(!failures.isEmpty())throw new AssertionError(summary+" "+failures);
         System.out.println("OK "+summary);
     }

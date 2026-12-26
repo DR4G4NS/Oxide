@@ -302,9 +302,7 @@ async fn joining_replays_autonomous_sites_and_actual_builder_refs_before_snapsho
     replay_pending_builds(&mut writer, &world.pending_builds)
         .await
         .unwrap();
-    replay_pending_breaks(&mut writer, &world.pending_breaks)
-        .await
-        .unwrap();
+    replay_pending_breaks(&mut writer, &world).await.unwrap();
     for frame in encode_block_snapshots(&world, &HashMap::new()).unwrap() {
         writer.write_all(&frame).await.unwrap();
     }
@@ -535,4 +533,76 @@ fn player_wall_waits_for_ground_unit_before_begin_place_then_accepts_repeated_pl
     apply_build_plans(&mut owner, &[plan], &world, &events, &admin, true).unwrap();
     assert!(world.pending_builds.contains_key(&ORIGIN));
     assert_eq!(*events.0.borrow(), [BEGIN_PLACE_PACKET_ID]);
+}
+
+#[test]
+fn paid_break_reloads_and_can_continue_or_change_direction_without_duplicate_refund() {
+    use crate::network::wire::persistence::apply_loaded_tiles;
+    for restore in [false, true] {
+        let (world, mut owner, mut wall, remove) = setup();
+        let admin = test_admin();
+        let events = Events::default();
+        wall.block = 217;
+        world.wave_rules.write().infinite_resources = true;
+        apply_build_plans(
+            &mut owner,
+            std::slice::from_ref(&wall),
+            &world,
+            &events,
+            &admin,
+            true,
+        )
+        .unwrap();
+        world.wave_rules.write().infinite_resources = false;
+        events.0.borrow_mut().clear();
+        world.tiles.get_mut(&ORIGIN).unwrap().health *= 0.5;
+        apply_build_plans(
+            &mut owner,
+            std::slice::from_ref(&remove),
+            &world,
+            &events,
+            &admin,
+            true,
+        )
+        .unwrap();
+        for _ in 0..61 {
+            assert!(simulate_breaks(&world, &events, 1.));
+        }
+        let before = world.tiles.get(&ORIGIN).unwrap().clone();
+        assert_eq!(before.block, 6);
+        assert_eq!(before.health, crate::game::content::block_health(6) * 0.5);
+        assert_eq!(world.game_state.core_items.read()[0], 105);
+        apply_build_plans(&mut owner, &[], &world, &events, &admin, true).unwrap();
+        assert!(!simulate_breaks(&world, &events, 400.));
+        assert!(world.pending_breaks.is_empty());
+        let loaded = checkpoint_roundtrip(&world, "partial-break");
+        apply_loaded_tiles(&world, &loaded);
+        *world.game_state.core_items.write() = loaded.core_items.unwrap();
+        crate::network::simulation::remaining::restore_pending_from_construct(&world);
+        let restored = world.tiles.get(&ORIGIN).unwrap().clone();
+        assert_eq!(restored.payload_accum, before.payload_accum);
+        assert_eq!(restored.production_progress, before.production_progress);
+        assert_eq!(restored.health, before.health);
+        let next = if restore { wall } else { remove };
+        apply_build_plans(&mut owner, &[next], &world, &events, &admin, true).unwrap();
+        assert_eq!(
+            world.tiles.get(&ORIGIN).unwrap().production_progress,
+            before.production_progress
+        );
+        for _ in 0..180 {
+            simulate_breaks(&world, &events, 1.);
+            simulate_constructions(&world, &events, 1.);
+        }
+        assert!(world.pending_builds.is_empty() && world.pending_breaks.is_empty());
+        let last = if restore {
+            assert_eq!(world.tiles.get(&ORIGIN).unwrap().block, 217);
+            assert_eq!(world.game_state.core_items.read()[0], 100);
+            CONSTRUCT_FINISH_PACKET_ID
+        } else {
+            assert!(world.tiles.get(&ORIGIN).is_none_or(|site| site.block == 0));
+            assert_eq!(world.game_state.core_items.read()[0], 112);
+            DECONSTRUCT_FINISH_PACKET_ID
+        };
+        assert_eq!(*events.0.borrow(), [BEGIN_BREAK_PACKET_ID, last]);
+    }
 }

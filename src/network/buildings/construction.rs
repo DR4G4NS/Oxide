@@ -475,9 +475,7 @@ pub(crate) fn apply_build_plans(
                     player.active_plans.insert(key);
                     pending.builder = player.clone();
                     pending.last_seen = Instant::now();
-                    if pending.activity == BuildActivity::Place {
-                        resources::reset_fraction(world, pending.position);
-                    }
+                    resources::direction(world, pending.position, true);
                     pending.activity = BuildActivity::Deconstruct;
                     pending.applied_assist = pending.assist_progress;
                     world.pending_builds.insert(pending.position, pending);
@@ -494,12 +492,27 @@ pub(crate) fn apply_build_plans(
                 }
                 continue;
             }
-            let removed_block = effective_block(world, plan.position);
+            let mut removed_block = effective_block(world, plan.position);
             if removed_block != 0 {
                 if !replacement::break_allowed(world, team, plan.position) {
                     continue;
                 }
                 let dynamic = dynamic_at(world, plan.position);
+                let mut resumed = false;
+                if let Some(t) = dynamic.as_ref().filter(|t| is_construct_block(t.block)) {
+                    let Ok(target) = i16::try_from(t.stored_amount) else {
+                        continue;
+                    };
+                    if t.team != team
+                        || !(1..447).contains(&target)
+                        || construct_block_id(target) != t.block
+                    {
+                        continue;
+                    }
+                    removed_block = target;
+                    resumed = true;
+                    resources::direction(world, t.position, true);
+                }
                 let origin = dynamic
                     .as_ref()
                     .map_or_else(|| base_origin(world, plan.position), |tile| tile.position);
@@ -524,13 +537,15 @@ pub(crate) fn apply_build_plans(
                 // Official Build.beginBreak always creates a ConstructBlock on
                 // the client before deconstructFinish. Skipping it leaves the
                 // local plan/beam stuck with no ConstructBuild to complete.
-                let payload =
-                    encode_begin_break(session_builder_unit_id(player), pending.team, origin)?;
-                out.broadcast_critical(frame_generated_packet(
-                    BEGIN_BREAK_PACKET_ID,
-                    &payload,
-                    false,
-                )?);
+                if !resumed {
+                    let payload =
+                        encode_begin_break(session_builder_unit_id(player), pending.team, origin)?;
+                    out.broadcast_critical(frame_generated_packet(
+                        BEGIN_BREAK_PACKET_ID,
+                        &payload,
+                        false,
+                    )?);
+                }
                 record_break_plan_seen();
                 if construction_is_instant(world)
                     || crate::game::content::block_stats(pending.block).instant_deconstruct
@@ -558,12 +573,9 @@ pub(crate) fn apply_build_plans(
                 pending.config = plan.config.clone();
                 pending.last_seen = Instant::now();
                 pending.builder = player.clone();
-                let reset = pending.activity == BuildActivity::Deconstruct;
                 pending.activity = BuildActivity::Place;
                 drop(pending);
-                if reset {
-                    resources::reset_fraction(world, plan.position);
-                }
+                resources::direction(world, plan.position, false);
                 if let Some(mut tile) = world.tiles.get_mut(&plan.position) {
                     if is_construct_block(tile.block) {
                         tile.rotation = plan.rotation % 4;
@@ -571,7 +583,11 @@ pub(crate) fn apply_build_plans(
                     }
                 }
             }
-        } else if sites::visible(world, player_team(world, player), plan.block) {
+        } else if sites::visible(world, team, plan.block) {
+            if player::resume(world, player, team, plan) {
+                player.active_plans.insert(key);
+                continue;
+            }
             let Some(occupied) = block_footprint(world, plan.position, plan.block) else {
                 continue;
             };
@@ -814,9 +830,6 @@ fn abort_dropped_player_plans(
             continue;
         };
         if pending_construct_progress(world, &dropped) > 0.0 {
-            if dropped.activity == BuildActivity::Deconstruct {
-                resources::reset_fraction(world, position);
-            }
             world.pending_builds.insert(
                 position,
                 PendingBuild {
@@ -853,9 +866,7 @@ fn abort_dropped_player_plans(
         .map(|pending| pending.position)
         .collect();
     for position in dropped_breaks {
-        // The server tile is still the original block (BeginBreak only
-        // creates a ConstructBuild on the client). Dropping the pending
-        // without DeconstructFinish leaves the building in place.
+        // A materialized site keeps its partial work when this worker leaves.
         world.pending_breaks.remove(&position);
     }
     Ok(())
@@ -1301,7 +1312,14 @@ pub(crate) fn construction_ticks(block: i16, cost_multiplier: f32) -> f32 {
 /// Deconstruct progress starts at 1 and falls as `remaining_ticks` drops.
 pub(crate) fn pending_break_progress(world: &DynamicWorld, pending: &PendingBreak) -> f32 {
     let total = construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier);
-    (pending.remaining_ticks / total).clamp(0.0, 1.0)
+    world
+        .tiles
+        .get(&pending.position)
+        .filter(|t| is_construct_block(t.block) && t.stored_amount == i32::from(pending.block))
+        .map_or_else(
+            || (pending.remaining_ticks / total).clamp(0.0, 1.0),
+            |t| t.production_progress,
+        )
 }
 
 /// Advances every registered construction by `delta` game ticks (SOL-003):
@@ -1644,39 +1662,46 @@ pub(crate) fn simulate_breaks(
     let mut changed = false;
     let rules = world.wave_rules.read().clone();
     for key in keys {
-        let mut ready = false;
-        let Some((break_team, builder, last_seen)) =
-            world.pending_breaks.get(&key).map(|operation| {
-                (
-                    operation.team,
-                    operation.builder.clone(),
-                    operation.last_seen,
-                )
-            })
-        else {
+        let Some(operation) = world.pending_breaks.get(&key).map(|entry| entry.clone()) else {
             continue;
         };
-        let infinite_now = construction_is_instant(world);
-        let speed = delta_ticks.max(0.0) * rules.build_speed_for(break_team).max(0.0);
-        let player_work = player_plan_work(world, &builder, key, last_seen, infinite_now, speed)
-            * player::Builder::resolve(world, &builder, break_team).map_or(0., |u| u.rate());
-        if let Some(mut operation) = world.pending_breaks.get_mut(&key) {
-            if infinite_now {
-                operation.remaining_ticks = 0.0;
+        if !construction_is_instant(world) {
+            let speed = delta_ticks.max(0.) * rules.build_speed_for(operation.team).max(0.);
+            let work = player_plan_work(
+                world,
+                &operation.builder,
+                key,
+                operation.last_seen,
+                false,
+                speed,
+            );
+            if work <= 0. {
+                continue;
             }
-            operation.remaining_ticks = (operation.remaining_ticks - player_work).max(0.0);
+            let Some(builder) = player::Builder::resolve(world, &operation.builder, operation.team)
+            else {
+                continue;
+            };
+            let cost = crate::game::content::block_build_time(operation.block)
+                * rules.build_cost_multiplier;
+            let step = builder.increment(cost, work);
+            let Some(progress) = dismantle::player_step(world, &operation, &rules, step) else {
+                world.pending_breaks.remove(&key);
+                continue;
+            };
             changed = true;
-            if operation.remaining_ticks <= 0.0 {
-                ready = true;
+            if let Some(mut pending) = world.pending_breaks.get_mut(&key) {
+                pending.remaining_ticks =
+                    progress * construction_ticks(operation.block, rules.build_cost_multiplier);
+            }
+            if progress > 0. {
+                continue;
             }
         }
-        if ready {
-            if let Some(pending) = world.pending_breaks.get(&key).map(|b| b.clone()) {
-                if let Err(err) = finish_pending_break(world, out, pending) {
-                    warn!("Could not finish pending deconstruction: {}", err);
-                }
-            }
+        if let Err(err) = finish_pending_break(world, out, operation) {
+            warn!("Could not finish pending deconstruction: {}", err);
         }
+        changed = true;
     }
     changed
 }
@@ -1689,8 +1714,9 @@ pub(crate) fn finish_pending_break(
     record_finish_entered();
     // No persistence_lock here (callers hold it; parking_lot is not
     // reentrant — see finish_pending_build).
+    let site = dismantle::active(world, &pending);
     if world.pending_breaks.remove(&pending.position).is_none()
-        || effective_block(world, pending.position) != pending.block
+        || (!site && effective_block(world, pending.position) != pending.block)
     {
         return Ok(());
     }
@@ -1704,8 +1730,8 @@ pub(crate) fn finish_pending_break(
             block: pending.block,
             position: pending.position,
             occupied: pending.occupied,
-            dynamic: pending.dynamic,
-            refund: true,
+            dynamic: pending.dynamic || site,
+            refund: !site && !crate::game::content::block_stats(pending.block).instant_deconstruct,
         },
     )
 }

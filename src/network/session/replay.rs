@@ -275,9 +275,7 @@ pub async fn replay_dynamic_tiles(
             // Player requests have a matching BeginPlace below. Autonomous
             // work and partially dismantled sites may exist solely as tiles.
             // Instantiate the correct class before the first BlockSnapshot.
-            if !world.pending_builds.contains_key(&tile.position)
-                && !world.pending_breaks.contains_key(&tile.position)
-            {
+            if !world.pending_builds.contains_key(&tile.position) {
                 let frame = crate::network::wire::calls::encode_set_tile_frame(
                     tile.position,
                     tile.block,
@@ -319,10 +317,16 @@ pub async fn replay_pending_builds(
 
 pub async fn replay_pending_breaks(
     writer: &mut OwnedWriteHalf,
-    pending_breaks: &DashMap<i32, PendingBreak>,
+    world: &DynamicWorld,
 ) -> std::io::Result<()> {
-    let mut positions: Vec<_> = pending_breaks
+    let mut positions: Vec<_> = world
+        .pending_breaks
         .iter()
+        .filter(|p| {
+            !world.tiles.get(&p.position).is_some_and(|t| {
+                crate::network::buildings::construction::is_construct_block(t.block)
+            })
+        })
         .map(|p| {
             (
                 p.position,

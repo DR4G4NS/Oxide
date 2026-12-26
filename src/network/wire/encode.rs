@@ -53,7 +53,9 @@ pub(crate) fn encode_block_snapshots_with_threshold(
         .tiles
         .iter()
         .filter(|tile| {
-            is_batch_snapshot_supported(tile.block) && !breaking_origins.contains(&tile.position)
+            is_batch_snapshot_supported(tile.block)
+                && (!breaking_origins.contains(&tile.position)
+                    || crate::network::buildings::construction::is_construct_block(tile.block))
         })
         .map(|tile| tile.value().clone())
         .collect();
@@ -90,9 +92,8 @@ pub(crate) fn encode_block_snapshots_with_threshold(
         })
         .collect::<std::io::Result<_>>()?;
 
-    // Vanilla ConstructBlock.sync = true. Timed deconstruct keeps the original
-    // tile so inventory is not lost; emit a ConstructBuild snapshot instead of
-    // the live block (an id mismatch would abort the whole client batch).
+    // The live ConstructBlock above carries every refund accumulator.
+    // A break awaiting its first update still needs a matching snapshot.
     let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
     let mut breaks: Vec<_> = world
         .pending_breaks
@@ -101,6 +102,13 @@ pub(crate) fn encode_block_snapshots_with_threshold(
         .collect();
     breaks.sort_unstable_by_key(|pending| pending.position);
     for pending in breaks {
+        if world
+            .tiles
+            .get(&pending.position)
+            .is_some_and(|t| crate::network::buildings::construction::is_construct_block(t.block))
+        {
+            continue;
+        }
         let rotation = world
             .tiles
             .get(&pending.position)

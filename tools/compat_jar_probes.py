@@ -720,7 +720,7 @@ def main() -> int:
         ], "CheckPlacementUnits", f"OK placement units build={target.build} cases=30687 blocked=3380")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "player_build_speeds_material_stalls_and_ranges_use_the_live_builder",
-        ], "CheckPlayerSites", f"OK player sites build={target.build} cases=182 ticks=87360 started=140 finished=171")
+        ], "CheckPlayerSites", f"OK player sites build={target.build} cases=364 ticks=174720 started=294 finished=345 snapshots=236")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")

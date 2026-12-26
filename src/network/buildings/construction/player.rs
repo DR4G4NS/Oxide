@@ -92,3 +92,51 @@ pub(super) fn stocked(world: &DynamicWorld, team: u8, block: i16, rules: &WaveRu
                 || inventory.get(item).copied().unwrap_or(0) > 0
         })
 }
+
+/// Adopt a site left by a previous worker or loaded from a checkpoint.
+/// The client already has a ConstructBuild at this origin.
+pub(super) fn resume(
+    world: &DynamicWorld,
+    player: &SessionPlayer,
+    team: u8,
+    plan: &BuildPlan,
+) -> bool {
+    let Some(tile) = world
+        .tiles
+        .get(&plan.position)
+        .filter(|t| {
+            is_construct_block(t.block)
+                && t.team == team
+                && t.stored_amount == i32::from(plan.block)
+        })
+        .map(|tile| tile.clone())
+    else {
+        return false;
+    };
+    world.pending_breaks.remove(&plan.position);
+    resources::direction(world, plan.position, false);
+    if let Some(mut t) = world.tiles.get_mut(&plan.position) {
+        t.rotation = plan.rotation % 4;
+        t.config = plan.config.clone();
+    }
+    let total = construction_ticks(plan.block, world.wave_rules.read().build_cost_multiplier);
+    world.pending_builds.insert(
+        plan.position,
+        PendingBuild {
+            position: plan.position,
+            block: plan.block,
+            previous_block: tile.stored_item.max(0),
+            rotation: plan.rotation % 4,
+            team,
+            config: plan.config.clone(),
+            occupied: tile.occupied,
+            builder: player.clone(),
+            last_seen: Instant::now(),
+            remaining_ticks: total * (1. - tile.production_progress),
+            assist_progress: 0.,
+            applied_assist: 0.,
+            activity: BuildActivity::Place,
+        },
+    );
+    true
+}
