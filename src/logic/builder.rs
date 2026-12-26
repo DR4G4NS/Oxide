@@ -65,7 +65,7 @@ impl WorldView<'_> {
             return;
         };
         if !(state.privileged || self.world.wave_rules.read().logic_unit_build)
-            || !is_player_buildable(block, true)
+            || crate::game::environment::environment(block).visibility == 0
         {
             return;
         }

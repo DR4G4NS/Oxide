@@ -1,7 +1,7 @@
 //! Builder units work in whole updates. A partial construction stores the
 //! fractional bill and paid totals on the same tile the client receives.
 use super::*;
-use crate::game::content::{block_build_time, block_requirements, block_size, is_player_buildable};
+use crate::game::content::{block_build_time, block_requirements, block_size};
 use crate::network::outbound::FrameEmit;
 
 pub(crate) struct Site {
@@ -21,28 +21,10 @@ pub(crate) enum Progress {
 }
 
 fn allowed(world: &DynamicWorld, team: u8, block: i16) -> bool {
-    let rules = world.wave_rules.read();
-    let sandbox =
-        rules.infinite_resources || world.game_state.infinite_resources.load(Ordering::Relaxed);
-    let wave = rules.waves_enabled && team == rules.wave_team;
-    if !is_player_buildable(block, sandbox) {
+    if !sites::visible(world, team, block) {
         return false;
     }
-    // Wave builders can bypass bans but still need a blueprint for this planet.
-    if !rules.editor {
-        let spec = crate::game::environment::environment(block);
-        let b = crate::game::content::block_stats(block);
-        if (rules.planet == "serpulo" && !spec.serpulo)
-            || (rules.planet == "erekir" && !spec.erekir)
-            || !wave
-                && (rules.block_banned(block)
-                    || b.env_enabled & rules.env == 0
-                    || b.env_disabled & rules.env != 0
-                    || b.env_required & rules.env != b.env_required)
-        {
-            return false;
-        }
-    }
+    let rules = world.wave_rules.read();
     // Checking every building for every tile of a proposed design is
     // unnecessary unless the team actually has a placement limit.
     if !rules.is_over_placement_limit(block, usize::MAX, team) {
@@ -85,7 +67,8 @@ pub(crate) fn valid(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
         return false;
     }
     block_footprint(world, p.position, p.block).is_some_and(|cells| {
-        placement_footprint_is_replaceable(world, &cells, p.block, team)
+        sites::terrain(world, team, p.block, p.position, p.rotation, &cells)
+            && placement_footprint_is_replaceable(world, &cells, p.block, team)
             && cells
                 .iter()
                 .all(|&cell| !is_construct_block(effective_block(world, cell)))

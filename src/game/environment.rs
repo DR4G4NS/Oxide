@@ -27,6 +27,15 @@ pub struct EnvironmentStats {
     pub drill_warmup: f32,
     pub serpulo: bool,
     pub erekir: bool,
+    pub visibility: u8,
+    pub ground: bool,
+    pub core_zone: bool,
+    pub needs_zone: bool,
+    pub ignore_darkness: bool,
+    pub wall_attribute: i8,
+    pub assembly_size: u8,
+    pub cargo_unit: i16,
+    pub static_wall: bool,
 }
 
 pub fn environment(block: i16) -> &'static EnvironmentStats {

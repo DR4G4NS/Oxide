@@ -406,6 +406,21 @@ pub(crate) fn drop_carried_build_at(
     let tile_y = crate::network::combat::world_to_tile(y - offset);
     let position = (tile_x << 16) | (tile_y & 0xffff);
     let (team, block) = (payload.tile.team, payload.tile.block);
+    use crate::network::buildings::construction::{
+        block_footprint, placement_blocked_by_cores, sites,
+    };
+    let cells = block_footprint(world, position, block)?;
+    if placement_blocked_by_cores(world, position, block, team)
+        || !sites::terrain(world, team, block, position, payload.tile.rotation, &cells)
+        || cells.iter().any(|&key| {
+            !crate::game::content::block_placement(
+                crate::network::buildings::construction::effective_block(world, key),
+            )
+            .always_replace
+        })
+    {
+        return None;
+    }
     let changes = building_placement::attach_building_to_world(world, payload.tile, position)?;
     crate::network::buildings::plans::placed(world, team, position, block);
     Some(changes)

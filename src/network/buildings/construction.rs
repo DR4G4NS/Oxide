@@ -4,6 +4,7 @@
 
 mod dismantle;
 mod resources;
+pub(crate) mod sites;
 pub(crate) mod work;
 
 use crate::network::codec::Writes;
@@ -34,7 +35,7 @@ use crate::network::wire::persistence::{
     encode_construct_finish, outbound_typeio_object, valid_build_position, write_builder_ref,
 };
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
-use crate::state::game_state::{GameMode, GameState};
+use crate::state::game_state::GameState;
 use dashmap::DashMap;
 use std::time::Instant;
 
@@ -575,17 +576,7 @@ pub(crate) fn apply_build_plans(
                     }
                 }
             }
-        } else if world.wave_rules.read().block_banned(plan.block) {
-            debug!(
-                "Rejected banned block {} at {:?}",
-                plan.block,
-                (plan.position >> 16, plan.position as i16)
-            );
-            continue;
-        } else if crate::game::content::is_player_buildable(
-            plan.block,
-            *world.game_state.mode.read() == GameMode::Sandbox,
-        ) {
+        } else if sites::visible(world, player_team(world, player), plan.block) {
             let Some(occupied) = block_footprint(world, plan.position, plan.block) else {
                 continue;
             };
@@ -593,6 +584,16 @@ pub(crate) fn apply_build_plans(
             // `TeamData.plans`); the finished tile, the consumed build cost
             // and the ghost plan all use this team (survival/attack == 1).
             let placing_team = player_team(world, player);
+            if !sites::terrain(
+                world,
+                placing_team,
+                plan.block,
+                plan.position,
+                plan.rotation % 4,
+                &occupied,
+            ) {
+                continue;
+            }
             let mut team_building_count = live_team_building_count(world, placing_team, plan.block);
             let replacing_same = occupied.iter().any(|&pos| {
                 world

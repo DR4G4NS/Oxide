@@ -1095,7 +1095,10 @@ fn assembler_accepts_payload_from(
     })
 }
 
-fn assembler_for_module(world: &DynamicWorld, module: &DynamicTile) -> Option<DynamicTile> {
+pub(crate) fn assembler_for_module(
+    world: &DynamicWorld,
+    module: &DynamicTile,
+) -> Option<DynamicTile> {
     world
         .tiles
         .iter()

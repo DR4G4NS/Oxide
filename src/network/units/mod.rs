@@ -2777,3 +2777,6 @@ mod p2b1_unit_ai_breadth_tests {
 
 #[cfg(test)]
 mod avatar_status_tests;
+
+#[cfg(test)]
+mod site_tests;

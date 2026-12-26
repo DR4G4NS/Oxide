@@ -330,6 +330,8 @@ pub(crate) struct WaveRules {
     /// content bans that gate placement. `isBanned(block)` is
     /// `blockWhitelist != bannedBlocks.contains(block)`.
     pub(crate) banned_blocks: Vec<i16>,
+    pub(crate) revealed_blocks: Vec<i16>,
+    pub(crate) hide_banned_blocks: bool,
     pub(crate) block_whitelist: bool,
     /// Rules.bannedUnits + Rules.unitWhitelist (Rules.java:189/146): content
     /// bans that gate wave spawns and unit production.
@@ -460,6 +462,8 @@ impl Default for WaveRules {
             default_team: 1,
             possession_allowed: true,
             banned_blocks: Vec::new(),
+            revealed_blocks: Vec::new(),
+            hide_banned_blocks: false,
             block_whitelist: false,
             banned_units: Vec::new(),
             unit_whitelist: false,
@@ -981,15 +985,21 @@ impl WaveRules {
             "staticFog" => self.static_fog = flag()?,
             "ghostBlocks" => self.ghost_blocks = flag()?,
             "loadout" => self.loadout = parse_loadout(value).ok_or("invalid item stacks")?,
-            "bannedBlocks" => {
-                self.banned_blocks = names()?
+            "hideBannedBlocks" => self.hide_banned_blocks = flag()?,
+            "bannedBlocks" | "revealedBlocks" => {
+                let blocks = names()?
                     .iter()
                     .map(|v| {
                         v.as_str()
                             .and_then(crate::game::block_names::block_id_from_name)
                             .ok_or("unknown block")
                     })
-                    .collect::<Result<_, _>>()?
+                    .collect::<Result<_, _>>()?;
+                if key == "bannedBlocks" {
+                    self.banned_blocks = blocks;
+                } else {
+                    self.revealed_blocks = blocks;
+                }
             }
             "bannedUnits" => {
                 self.banned_units = names()?
@@ -1393,17 +1403,22 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     insert_bool(&mut root, "staticFog", rules.static_fog);
     insert_bool(&mut root, "ghostBlocks", rules.ghost_blocks);
     root.insert("loadout".into(), serialize_loadout(&rules.loadout));
-    root.insert(
-        "bannedBlocks".into(),
-        serde_json::Value::Array(
-            rules
-                .banned_blocks
-                .iter()
-                .filter_map(|id| crate::game::block_names::block_name_from_id(*id))
-                .map(|name| serde_json::Value::String(name.to_string()))
-                .collect(),
-        ),
-    );
+    insert_bool(&mut root, "hideBannedBlocks", rules.hide_banned_blocks);
+    for (key, blocks) in [
+        ("bannedBlocks", &rules.banned_blocks),
+        ("revealedBlocks", &rules.revealed_blocks),
+    ] {
+        root.insert(
+            key.into(),
+            serde_json::Value::Array(
+                blocks
+                    .iter()
+                    .filter_map(|id| crate::game::block_names::block_name_from_id(*id))
+                    .map(|name| serde_json::Value::String(name.to_owned()))
+                    .collect(),
+            ),
+        );
+    }
     root.insert(
         "bannedUnits".into(),
         serde_json::Value::Array(
@@ -1910,6 +1925,19 @@ pub(crate) fn parse_wave_rules_with_defaults(
                         .collect()
                 })
                 .unwrap_or_default(),
+            revealed_blocks: value
+                .get("revealedBlocks")
+                .and_then(serde_json::Value::as_array)
+                .map(|bans| {
+                    bans.iter()
+                        .filter_map(|ban| {
+                            ban.as_str()
+                                .and_then(crate::game::block_names::block_id_from_name)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            hide_banned_blocks: flag("hideBannedBlocks", false),
             block_whitelist: flag("blockWhitelist", false),
             banned_units: value
                 .get("bannedUnits")

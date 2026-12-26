@@ -326,3 +326,45 @@ async fn joining_replays_autonomous_sites_and_actual_builder_refs_before_snapsho
     assert!(remaining.is_empty());
     fixture("replay-builders.bin", &data);
 }
+
+#[test]
+fn player_drill_rechecks_live_ground_ore_and_planet_before_installing_a_site() {
+    let (world, mut owner, mut drill, _) = setup();
+    let events = Events::default();
+    let admin = test_admin();
+    let extras = &world.game_state.extras;
+    drill.block = 325;
+    let mut send = || {
+        apply_build_plans(
+            &mut owner,
+            std::slice::from_ref(&drill),
+            &world,
+            &events,
+            &admin,
+            true,
+        )
+        .unwrap();
+        world.pending_builds.contains_key(&ORIGIN)
+    };
+    for p in [ORIGIN, ORIGIN + 1, ORIGIN + 65536, ORIGIN + 65537] {
+        extras.floor_overrides.insert(p, 33);
+        extras.overlay_overrides.insert(p, 0);
+    }
+    assert!(!send(), "stone has no ore");
+    extras.overlay_overrides.insert(ORIGIN, 172);
+    assert!(!send(), "a mechanical drill cannot mine thorium");
+    extras.overlay_overrides.insert(ORIGIN, 167);
+    extras.floor_overrides.insert(ORIGIN + 65537, 21);
+    assert!(!send(), "one deep corner is enough");
+    extras.floor_overrides.insert(ORIGIN + 65537, 33);
+    world.wave_rules.write().planet = "erekir".to_owned();
+    assert!(!send(), "the drill is unavailable on Erekir");
+    assert!(!world.tiles.contains_key(&ORIGIN));
+    assert!(events.0.borrow().is_empty());
+    world.wave_rules.write().planet = "serpulo".to_owned();
+    assert!(send());
+    assert!(events.0.borrow().contains(&BEGIN_PLACE_PACKET_ID));
+    let site = world.tiles.get(&ORIGIN).unwrap();
+    assert_eq!(site.stored_amount, 325);
+    assert_eq!(site.occupied.len(), 4);
+}

@@ -11141,6 +11141,15 @@ fn unit_payload_dump_matches_solidity_front_offset_bounds_and_occupancy() {
 fn carrier_release_keeps_passenger_at_walls_and_avoids_counting_cap_twice() {
     use crate::network::simulation::simulate_payload_carriers;
     let world = erekir_test_world();
+    // Three blocked attempts precede a near-limit release along the
+    // direction of the carrier's airborne drift.
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(2950);
     world.wave_rules.write().unit_cap_variable = false;
     world.wave_rules.write().unit_cap = 1;
     let pos = (10 << 16) | 10;
@@ -11172,6 +11181,11 @@ fn carrier_release_keeps_passenger_at_walls_and_avoids_counting_cap_twice() {
     simulate_payload_carriers(&world, &out, 1.0);
     assert_eq!(world.enemies.get(&70).unwrap().payloads.len(), 1);
     world.enemies.remove(&73);
+    let (drop_x, drop_y) = {
+        let carrier = world.enemies.get(&70).unwrap();
+        (carrier.x, carrier.y)
+    };
+    assert!(drop_y > 80.0);
     simulate_payload_carriers(&world, &out, 1.0);
     assert!(world.enemies.get(&70).unwrap().payloads.is_empty());
     let unit = world
@@ -11182,7 +11196,9 @@ fn carrier_release_keeps_passenger_at_walls_and_avoids_counting_cap_twice() {
         .clone();
     assert_ne!(unit.id, 71);
     assert_eq!(unit.rotation, 120.0);
-    assert!((unit.x - 80.0).hypot(unit.y - 80.0) <= 2.001);
+    let radius = (unit.x - drop_x).hypot(unit.y - drop_y);
+    assert!(radius <= 2.001);
+    assert!((radius - 1.9991292).abs() < 0.00005, "radius {radius}");
     assert!(!can_create_unit(&world, 1, 0));
     assert_eq!(world.enemies.len(), 3);
 }

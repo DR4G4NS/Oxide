@@ -8,7 +8,6 @@ use crate::{
     game::{
         arc_cos, arc_sin,
         content::{block_navigation, block_size, block_stats, floor_drop},
-        environment::environment,
         within,
     },
     network::{
@@ -118,87 +117,6 @@ fn plan_path(world: &DynamicWorld, team: u8, base: &mut Base, now: f32, has_core
     }
 }
 
-fn dark(world: &DynamicWorld, x: i32, y: i32) -> bool {
-    let rules = world.wave_rules.read();
-    if !rules.border_darkness {
-        return false;
-    }
-    let (ox, oy, w, h) = if rules.limit_map_area {
-        (
-            rules.limit_x,
-            rules.limit_y,
-            rules.limit_width,
-            rules.limit_height,
-        )
-    } else {
-        (0, 0, world.width, world.height)
-    };
-    x <= ox
-        || y <= oy
-        || x >= ox.saturating_add(w).saturating_sub(1)
-        || y >= oy.saturating_add(h).saturating_sub(1)
-}
-
-fn terrain_allows(world: &DynamicWorld, block: i16, cells: &[i32], ore: Option<i16>) -> bool {
-    let b = block_stats(block);
-    let spec = environment(block);
-    let mut supported = 0.;
-    let mut attributes = 0.;
-    let mut liquid = None;
-    let mut mineable = false;
-
-    for &key in cells {
-        let (x, y) = pos(key);
-        if b.size == 2 && dark(world, x, y) {
-            return false;
-        }
-        let ground = floor_at_tile(world, x, y);
-        let floor = block_stats(ground);
-        if !floor.placeable_floor || (b.requires_water && floor.liquid_drop != 0) {
-            return false;
-        }
-        let value = environment(ground).value(spec.attribute);
-        attributes += value;
-        if !floor.is_liquid {
-            supported += spec.base + value;
-        }
-        if block_navigation(ground).deep && !b.floating && !b.placeable_liquid && !b.requires_water
-        {
-            return false;
-        }
-        if b.pump_liquid == -2 && floor.liquid_drop >= 0 {
-            if liquid.is_some_and(|id| id != floor.liquid_drop) {
-                return false;
-            }
-            liquid = Some(floor.liquid_drop);
-        }
-        if b.drill {
-            if let Some((item, hardness)) = drop_at(world, x, y) {
-                if ore.is_some_and(|required| required != item) {
-                    return false;
-                }
-                mineable |= spec.drills(item, hardness);
-            }
-        }
-    }
-    if b.drill && !mineable {
-        return false;
-    }
-    if b.pump_liquid == -2 {
-        return liquid.is_some();
-    }
-    if spec.thermal && attributes <= spec.minimum {
-        return false;
-    }
-    if spec.attribute >= 0 && !spec.thermal && spec.base + attributes < spec.minimum {
-        return false;
-    }
-    if b.pump_liquid >= 0 && supported <= 0.00001 {
-        return false;
-    }
-    true
-}
-
 fn blocked_payload_edge(world: &DynamicWorld, tile: &TeamBlockPlan) -> bool {
     // The source checks these edges in schematic coordinates before
     // applying the origin offset to the queued plans.
@@ -237,13 +155,16 @@ fn fit(
         }
         let (x, y) = (dx + i32::from(tile.x), dy + i32::from(tile.y));
         navigation_index(world, x, y)?;
-        if dark(world, x, y) {
-            return None;
-        }
         let key = pack(x, y);
         let cells = block_footprint(world, key, block)?;
         if (block_navigation(block).solid && cells.iter().any(|pos| path.contains(pos)))
-            || !terrain_allows(world, block, &cells, item)
+            || (block_stats(block).drill
+                && item.is_some_and(|expected| {
+                    cells.iter().any(|&key| {
+                        let (cx, cy) = pos(key);
+                        drop_at(world, cx, cy).is_some_and(|(id, _)| id != expected)
+                    })
+                }))
         {
             return None;
         }
