@@ -547,7 +547,7 @@ pub fn tick_campaign(world: &DynamicWorld, ticks: u32) {
         let unit_ids: Vec<i32> = world.enemies.iter().map(|unit| unit.id).collect();
         for id in unit_ids {
             if let Some(mut unit) = world.enemies.get_mut(&id) {
-                crate::network::units::StatusContainer::tick_statuses(&mut *unit, 1.0);
+                crate::network::units::tick_unit_statuses_with_floor(&mut unit, world, 1.0);
             }
         }
     }

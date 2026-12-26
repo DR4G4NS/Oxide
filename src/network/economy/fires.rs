@@ -10,7 +10,6 @@ use crate::network::combat::{
     floor_at_tile, kill_enemy, navigation_index, unit_immune_to_status,
 };
 use crate::network::outbound::FrameEmit;
-use crate::network::units::StatusContainer;
 use crate::network::world::{DynamicTile, DynamicWorld};
 use std::collections::VecDeque;
 
@@ -91,7 +90,12 @@ fn burn_units(world: &DynamicWorld, out: &dyn FrameEmit, tile: i32) {
         let shield = unit.shield.min(amount).max(0.0);
         unit.shield -= shield;
         unit.health -= amount - shield;
-        unit.apply_status(STATUS_BURNING, FIRE_BURNING_DURATION);
+        crate::network::units::apply_status_in_world(
+            &mut *unit,
+            world,
+            STATUS_BURNING,
+            FIRE_BURNING_DURATION,
+        );
         if unit.health <= 0.0 {
             dead.push(unit.id);
         }

@@ -232,107 +232,36 @@ pub const STATUS_INVINCIBLE: i16 = 21;
 pub const STATUS_DYNAMIC: i16 = 22;
 
 pub fn status_spec(id: i16) -> StatusSpec {
-    match id {
-        STATUS_BURNING => StatusSpec {
-            damage_per_tick: 0.167,
-            ..StatusSpec::default()
-        },
-        STATUS_FREEZING => StatusSpec {
-            speed: 0.6,
-            health: 0.8,
-            ..StatusSpec::default()
-        },
-        STATUS_UNMOVING => StatusSpec {
-            speed: 0.0,
-            ..StatusSpec::default()
-        },
-        STATUS_SLOW => StatusSpec {
-            speed: 0.4,
-            ..StatusSpec::default()
-        },
-        STATUS_FAST => StatusSpec {
-            speed: 1.6,
-            ..StatusSpec::default()
-        },
-        STATUS_WET => StatusSpec {
-            speed: 0.94,
-            ..StatusSpec::default()
-        },
-        STATUS_MUDDY => StatusSpec {
-            speed: 0.94,
-            ..StatusSpec::default()
-        },
-        STATUS_MELTING => StatusSpec {
-            speed: 0.8,
-            health: 0.8,
-            damage_per_tick: 0.3,
-            ..StatusSpec::default()
-        },
-        STATUS_SAPPED => StatusSpec {
-            speed: 0.7,
-            health: 0.8,
-            ..StatusSpec::default()
-        },
-        STATUS_ELECTRIFIED => StatusSpec {
-            speed: 0.7,
-            reload: 0.6,
-            ..StatusSpec::default()
-        },
-        STATUS_SPORE_SLOWED => StatusSpec {
-            speed: 0.8,
-            ..StatusSpec::default()
-        },
-        STATUS_TARRED => StatusSpec {
-            speed: 0.6,
-            ..StatusSpec::default()
-        },
-        STATUS_OVERDRIVE => StatusSpec {
-            speed: 1.15,
-            damage: 1.4,
-            health: 0.95,
-            damage_per_tick: -0.01,
-            permanent: true,
-            ..StatusSpec::default()
-        },
-        STATUS_OVERCLOCK => StatusSpec {
-            speed: 1.15,
-            damage: 1.15,
-            reload: 1.25,
-            ..StatusSpec::default()
-        },
-        STATUS_SHIELDED => StatusSpec {
-            health: 3.0,
-            ..StatusSpec::default()
-        },
-        STATUS_BOSS => StatusSpec {
-            damage: 1.3,
-            health: 1.5,
-            permanent: true,
-            ..StatusSpec::default()
-        },
-        STATUS_SHOCKED | STATUS_BLASTED => StatusSpec {
-            reactive: true,
-            ..StatusSpec::default()
-        },
-        STATUS_CORRODED => StatusSpec {
-            interval_damage: 20.0,
-            interval_damage_time: 15.0,
-            ..StatusSpec::default()
-        },
-        STATUS_DISARMED => StatusSpec {
-            disarm: true,
-            ..StatusSpec::default()
-        },
-        STATUS_INVINCIBLE => StatusSpec {
-            health: f32::INFINITY,
-            ..StatusSpec::default()
-        },
-        STATUS_DYNAMIC => StatusSpec {
-            permanent: true,
-            ..StatusSpec::default()
-        },
-        _ => StatusSpec::default(),
-    }
+    static TABLE: std::sync::OnceLock<Vec<StatusSpec>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        include_str!("status_stats.tsv")
+            .lines()
+            .enumerate()
+            .map(|(id, line)| {
+                let mut f = line.split('\t');
+                assert_eq!(f.next().unwrap().parse::<usize>().unwrap(), id);
+                let _name = f.next().unwrap();
+                let entry = StatusSpec {
+                    speed: f.next().unwrap().parse().unwrap(),
+                    damage: f.next().unwrap().parse().unwrap(),
+                    reload: f.next().unwrap().parse().unwrap(),
+                    health: f.next().unwrap().parse().unwrap(),
+                    build_speed: f.next().unwrap().parse().unwrap(),
+                    drag: f.next().unwrap().parse().unwrap(),
+                    damage_per_tick: f.next().unwrap().parse().unwrap(),
+                    interval_damage: f.next().unwrap().parse().unwrap(),
+                    interval_damage_time: f.next().unwrap().parse().unwrap(),
+                    interval_pierce: f.next().unwrap().parse().unwrap(),
+                    permanent: f.next().unwrap().parse().unwrap(),
+                    reactive: f.next().unwrap().parse().unwrap(),
+                    disarm: f.next().unwrap().parse().unwrap(),
+                };
+                assert!(f.next().is_none());
+                entry
+            })
+            .collect()
+    });
+    table.get(id as usize).copied().unwrap_or_default()
 }
 
 pub fn is_permanent(entry: &ActiveStatus) -> bool {
@@ -442,7 +371,7 @@ fn are_opposites(left: i16, right: i16) -> bool {
     )
 }
 
-/// Damage applied while ticking this frame (pierce, then normal).
+/// Unscaled totals for callers that only need timing information.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StatusTickDamage {
     pub pierce: f32,
@@ -450,71 +379,99 @@ pub struct StatusTickDamage {
     pub changed: bool,
 }
 
-/// `StatusComp.update` body for the collection (floor reapply is separate).
-pub fn tick_statuses(statuses: &mut Vec<ActiveStatus>, delta: f32) -> StatusTickDamage {
-    let delta = delta.max(0.0);
-    let mut damage = StatusTickDamage::default();
-    let mut index = 0;
-    while index < statuses.len() {
-        let permanent = is_permanent(&statuses[index]);
-        let before = statuses[index].time;
-        statuses[index].time = (statuses[index].time - delta).max(0.0);
-        if statuses[index].time != before {
-            damage.changed = true;
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum StatusImpact {
+    Pierce(f32),
+    Normal(f32),
+    Heal(f32),
+}
+
+impl StatusAggregate {
+    fn append(&mut self, entry: &ActiveStatus, spec: StatusSpec) {
+        if let Some(dynamic) = &entry.dynamic {
+            self.speed *= dynamic.speed;
+            self.health *= dynamic.health;
+            self.damage *= dynamic.damage;
+            self.reload *= dynamic.reload;
+            self.build_speed *= dynamic.build_speed;
+            self.drag *= dynamic.drag;
+            if let Some(armor) = dynamic.armor_override.filter(|&a| a >= 0.) {
+                self.armor_override = Some(armor);
+            }
+        } else {
+            self.speed *= spec.speed;
+            self.health *= spec.health;
+            self.damage *= spec.damage;
+            self.reload *= spec.reload;
+            self.build_speed *= spec.build_speed;
+            self.drag *= spec.drag;
         }
-        if statuses[index].time <= 0.0 && !permanent {
-            statuses.remove(index);
-            damage.changed = true;
-            continue;
+        self.disarmed |= spec.disarm;
+    }
+}
+
+/// An effect observes the multipliers of itself and earlier entries only.
+/// Apply each event before the next entry, so shields, healing limits and
+/// interval armor are evaluated at the right point in the same update.
+pub(crate) fn advance_statuses(
+    statuses: &mut Vec<ActiveStatus>,
+    delta: f32,
+    mut impact: impl FnMut(StatusAggregate, StatusImpact),
+) -> (StatusAggregate, bool) {
+    let delta = delta.max(0.);
+    let mut agg = StatusAggregate::default();
+    let mut changed = false;
+    statuses.retain_mut(|entry| {
+        let spec = status_spec(entry.effect);
+        let before = entry.time;
+        entry.time = (entry.time - delta).max(0.);
+        changed |= before != entry.time;
+        if entry.time <= 0. && !spec.permanent {
+            changed = true;
+            return false;
         }
-        let spec = status_spec(statuses[index].effect);
-        if spec.damage_per_tick > 0.0 {
-            damage.pierce += spec.damage_per_tick * delta;
+        agg.append(entry, spec);
+        let amount = spec.damage_per_tick * delta;
+        if amount > 0. {
+            impact(agg, StatusImpact::Pierce(amount));
+        } else if amount < 0. {
+            impact(agg, StatusImpact::Heal(-amount));
         }
-        // Negative damage_per_tick is heal; applied as negative normal so
-        // callers can add it to health.
-        if spec.damage_per_tick < 0.0 {
-            damage.normal += spec.damage_per_tick * delta;
-        }
-        if spec.interval_damage_time > 0.0 && spec.interval_damage > 0.0 {
-            statuses[index].damage_time += delta;
-            if statuses[index].damage_time >= spec.interval_damage_time {
-                statuses[index].damage_time %= spec.interval_damage_time;
-                if spec.interval_pierce {
-                    damage.pierce += spec.interval_damage;
-                } else {
-                    damage.normal += spec.interval_damage;
-                }
+        if spec.interval_damage_time > 0. {
+            entry.damage_time += delta;
+            changed |= delta > 0.;
+            if entry.damage_time >= spec.interval_damage_time {
+                entry.damage_time %= spec.interval_damage_time;
+                impact(
+                    agg,
+                    if spec.interval_pierce {
+                        StatusImpact::Pierce(spec.interval_damage)
+                    } else {
+                        StatusImpact::Normal(spec.interval_damage)
+                    },
+                );
             }
         }
-        index += 1;
-    }
+        true
+    });
+    (agg, changed)
+}
+
+pub fn tick_statuses(statuses: &mut Vec<ActiveStatus>, delta: f32) -> StatusTickDamage {
+    let mut damage = StatusTickDamage::default();
+    let (_, changed) = advance_statuses(statuses, delta, |_, impact| match impact {
+        StatusImpact::Pierce(n) => damage.pierce += n,
+        StatusImpact::Normal(n) => damage.normal += n,
+        StatusImpact::Heal(n) => damage.normal -= n,
+    });
+    damage.changed = changed;
     damage
 }
 
 pub fn aggregate_statuses(statuses: &[ActiveStatus]) -> StatusAggregate {
     let mut agg = StatusAggregate::default();
     for entry in statuses {
-        if let Some(dynamic) = &entry.dynamic {
-            agg.speed *= dynamic.speed;
-            agg.health *= dynamic.health;
-            agg.damage *= dynamic.damage;
-            agg.reload *= dynamic.reload;
-            agg.build_speed *= dynamic.build_speed;
-            agg.drag *= dynamic.drag;
-            if let Some(armor) = dynamic.armor_override {
-                agg.armor_override = Some(armor);
-            }
-        } else {
-            let spec = status_spec(entry.effect);
-            agg.speed *= spec.speed;
-            agg.health *= spec.health;
-            agg.damage *= spec.damage;
-            agg.reload *= spec.reload;
-            agg.build_speed *= spec.build_speed;
-            agg.drag *= spec.drag;
-            agg.disarmed |= spec.disarm;
-        }
+        agg.append(entry, status_spec(entry.effect));
     }
     agg
 }

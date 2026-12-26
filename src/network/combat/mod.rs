@@ -2180,3 +2180,5 @@ mod beam_tests;
 mod mount_tests;
 #[cfg(test)]
 mod repair_tests;
+#[cfg(test)]
+mod status_tests;

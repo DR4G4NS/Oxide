@@ -49,6 +49,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportTurretStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLogicIds.java"),
          str(REPO_ROOT / "tools/inspect/ExportLogicStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportStatusStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
@@ -56,6 +57,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
+         str(REPO_ROOT / "tools/inspect/CheckStatusTicks.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectileMotion.java"),
          str(REPO_ROOT / "tools/inspect/CheckWallContact.java"),
@@ -217,7 +219,7 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
-    for family in ("Unit", "Block", "Logic", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Logic", "Status", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
         if family in ("Barrel", "Ordnance"):
             exporter = ["ExportTurretStats", family.lower()]
@@ -353,6 +355,9 @@ def main() -> int:
             "arc_gameplay_random_streams_match_signed_seeds_and_resume",
             "walkers_cross_two_channels_with_seeded_stride_phases",
         ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_STATUS_FIXTURES", [
+            "every_pair_of_status_effects_updates_shields_health_and_multipliers_in_order",
+        ], "CheckStatusTicks", f"OK status ticks build={target.build} units=6 pairs=484 frames=130680")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "scepter_flight_hits_and_lightning_follow_the_entity_collision_phase",
             "reign_fragments_do_not_repeat_when_a_piercing_round_expires",

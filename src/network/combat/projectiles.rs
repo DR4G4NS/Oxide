@@ -2794,8 +2794,9 @@ pub(crate) fn simulate_projectiles(
                 // A6: statuses go into the StatusEntry collection so they
                 // stack with active statuses and survive tick_statuses
                 // (simulate_enemy_statuses reads the collection).
-                crate::network::units::StatusContainer::apply_status(
+                crate::network::units::apply_status_in_world(
                     &mut *enemy,
+                    world,
                     status_effect,
                     status_duration,
                 );

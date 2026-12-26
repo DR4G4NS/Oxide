@@ -1370,8 +1370,9 @@ impl<'a> WorldView<'a> {
                 *effect_field = legacy;
                 *duration_field = time;
             } else {
-                crate::network::units::StatusContainer::apply_status(
+                crate::network::units::apply_status_in_world(
                     target,
+                    self.world,
                     status,
                     (duration_seconds as f32) * 60.0,
                 );

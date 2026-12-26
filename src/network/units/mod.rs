@@ -56,8 +56,9 @@ pub(crate) mod terrain;
 #[cfg(test)]
 mod terrain_tests;
 pub(crate) use status::{
-    floor_id_under_unit, immune_to_status, reapply_floor_status, status_multipliers_composite,
-    tick_unit_statuses_with_floor, unit_is_grounded, unit_receives_floor_status, StatusContainer,
+    apply_status_in_world, floor_id_under_unit, immune_to_status, reapply_floor_status,
+    scaled_damage, status_kind, status_multipliers_composite, tick_unit_statuses_with_floor,
+    unit_is_grounded, unit_receives_floor_status, StatusContainer,
 };
 
 /// `UnitOrder` that exists without an active target (factory/wave default
@@ -2749,3 +2750,6 @@ mod p2b1_unit_ai_breadth_tests {
         assert!(result.next.is_none());
     }
 }
+
+#[cfg(test)]
+mod avatar_status_tests;

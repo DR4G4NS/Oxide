@@ -102,15 +102,12 @@ pub(super) fn damage_avatar(
     let base = status
         .armor_override
         .unwrap_or_else(|| super::enemy_armor(kind));
-    let scale = status.health * super::damage::unit_health_rule(world, team);
     let reduced = super::apply_unit_armor(damage, base * armor);
-    let amount = if !scale.is_finite() {
-        0.0
-    } else if scale.abs() < 1e-12 {
-        reduced
-    } else {
-        reduced / scale
-    };
+    let amount = crate::network::units::scaled_damage(
+        reduced,
+        status.health,
+        super::damage::unit_health_rule(world, team),
+    );
     let effect = if effect >= 0 && super::unit_immune_to_status(kind, effect) {
         -1
     } else {

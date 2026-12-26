@@ -806,23 +806,11 @@ impl crate::network::units::StatusContainer for EnemyUnit {
     fn unit_type_id(&self) -> i16 {
         self.unit_type
     }
-    fn take_status_damage(&mut self, pierce: f32, normal: f32) {
-        let mut taken = 0.0;
-        if pierce.is_finite() && pierce > 0.0 {
-            taken += pierce;
-        }
-        if normal.is_finite() && normal > 0.0 {
-            taken += normal;
-        }
-        if taken > 0.0 {
-            self.health = (self.health - taken).max(0.0);
-        }
-        if normal.is_finite() && normal < 0.0 && self.health.is_finite() {
-            let max = crate::network::units::enemy_spec(self.unit_type)
-                .map(|spec| spec.health)
-                .unwrap_or(self.health);
-            self.health = (self.health - normal).clamp(0.0, max);
-        }
+    fn status_team(&self) -> u8 {
+        self.team
+    }
+    fn status_vitals(&mut self) -> (&mut f32, &mut f32) {
+        (&mut self.health, &mut self.shield)
     }
 
     fn status_aggregate_cached(&self) -> Option<crate::game::status::StatusAggregate> {
@@ -857,10 +845,14 @@ impl crate::network::units::StatusContainer for PlayerCombatState {
     fn unit_type_id(&self) -> i16 {
         35 // core Alpha; player-specific immunities follow the possessed unit
     }
-    fn take_status_damage(&mut self, pierce: f32, normal: f32) {
-        // Player DoT still goes through `damage_player` (death/RPC). Tick
-        // only expires the collection for players.
-        let _ = (pierce, normal);
+    fn status_team(&self) -> u8 {
+        self.team
+    }
+    fn status_vitals(&mut self) -> (&mut f32, &mut f32) {
+        (&mut self.health, &mut self.shield)
+    }
+    fn avatar_position(&self) -> Option<(f32, f32)> {
+        Some((self.x, self.y))
     }
 }
 

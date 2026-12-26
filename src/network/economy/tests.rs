@@ -5241,11 +5241,11 @@ fn slag_puddle_applies_melting_damage_at_java_cadence() {
             .any(|status| status.effect == STATUS_MELTING),
         "slag applies melting"
     );
-    // Melting DoT is 0.3/tick; dagger armor is 0. After 120 ticks the
-    // puddle pulse at t=0 keeps the status refreshed for the whole window.
+    // Melting deals 0.3 damage and scales health by 0.8 before the
+    // damage is applied. The puddle maintains that effect for all 120 ticks.
     let lost = crate::network::units::DAGGER.health - unit.health;
     assert!(
-        (lost - 0.3 * 120.0).abs() < 0.2,
+        (lost - 0.3 / 0.8 * 120.0).abs() < 0.001,
         "slag melting cadence, lost {lost}"
     );
     drop(unit);

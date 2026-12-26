@@ -803,8 +803,9 @@ pub(crate) fn simulate_puddle_tile_effects(world: &DynamicWorld, delta_ticks: f3
                 }
                 let hit = crate::game::content::unit_movement(unit.unit_type).hit_size;
                 if axis_aligned_overlap(px, py, rect_size, unit.x, unit.y, hit) {
-                    crate::network::units::StatusContainer::apply_status(
+                    crate::network::units::apply_status_in_world(
                         &mut *unit,
+                        world,
                         status,
                         PUDDLE_STATUS_DURATION,
                     );

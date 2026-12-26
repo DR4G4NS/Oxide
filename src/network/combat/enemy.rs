@@ -1078,8 +1078,9 @@ pub(crate) fn apply_enemy_support_abilities(
                             .find(|entry| entry.effect == 14)
                             .map(|entry| entry.time.max(360.0))
                             .unwrap_or(360.0);
-                        crate::network::units::StatusContainer::apply_status(
+                        crate::network::units::apply_status_in_world(
                             &mut *ally,
+                            world,
                             14,
                             overdrive_duration,
                         );
@@ -1097,8 +1098,9 @@ pub(crate) fn apply_enemy_support_abilities(
                                 .find(|entry| entry.effect == 14)
                                 .map(|entry| entry.time.max(360.0))
                                 .unwrap_or(360.0);
-                            crate::network::units::StatusContainer::apply_status(
+                            crate::network::units::apply_status_in_world(
                                 &mut *player,
+                                world,
                                 14,
                                 overdrive_duration,
                             );

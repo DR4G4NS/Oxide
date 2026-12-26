@@ -155,8 +155,9 @@ pub fn simulate_aegires_energy_fields(
                                 .find(|entry| entry.effect == 10)
                                 .map(|entry| entry.time.max(360.0))
                                 .unwrap_or(360.0);
-                            crate::network::units::StatusContainer::apply_status(
+                            crate::network::units::apply_status_in_world(
                                 &mut *target,
+                                world,
                                 10,
                                 emd_duration,
                             );
@@ -210,10 +211,6 @@ pub fn simulate_enemy_statuses(
     let mut dead = Vec::new();
     let mut changed = false;
     for mut unit in world.enemies.iter_mut() {
-        // P1: the StatusEntry collection is authoritative; burning (1)
-        // damage is applied per entry for the elapsed part of this tick.
-        let elapsed = delta_ticks.max(0.0);
-        let _ = elapsed;
         changed |=
             crate::network::units::tick_unit_statuses_with_floor(&mut unit, world, delta_ticks);
         if unit.health <= 0.0 {

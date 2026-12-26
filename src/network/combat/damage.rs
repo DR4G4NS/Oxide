@@ -374,13 +374,16 @@ pub(crate) fn damage_player(
                 return false;
             };
             if status_effect >= 0 && status_duration > 0.0 {
-                crate::network::units::StatusContainer::apply_status(
+                crate::network::units::apply_status_in_world(
                     &mut *unit,
+                    world,
                     status_effect,
                     status_duration,
                 );
             }
-            unit.health = (unit.health - dealt).max(0.0);
+            let absorbed = unit.shield.max(0.).min(dealt);
+            unit.shield -= absorbed;
+            unit.health = (unit.health - (dealt - absorbed)).max(0.0);
             unit.health <= 0.0
         };
         if died {
@@ -401,8 +404,9 @@ pub(crate) fn damage_player(
     if status_effect >= 0 && status_duration > 0.0 {
         // A6: players also carry the StatusEntry collection; the legacy
         // fields mirror the first entry (apply_status).
-        crate::network::units::StatusContainer::apply_status(
+        crate::network::units::apply_status_in_world(
             &mut *player,
+            world,
             status_effect,
             status_duration,
         );
@@ -570,8 +574,9 @@ fn damage_armored_unit(
             && status_duration > 0.0
             && !unit_immune_to_status(unit.unit_type, status_effect)
         {
-            crate::network::units::StatusContainer::apply_status(
+            crate::network::units::apply_status_in_world(
                 &mut *unit,
+                world,
                 status_effect,
                 status_duration,
             );
@@ -713,8 +718,9 @@ pub(crate) fn apply_allied_pierce_damage_for_team(
                         && !unit_immune_to_status(unit.unit_type, status_effect)
                     {
                         // A6: stack into the StatusEntry collection.
-                        crate::network::units::StatusContainer::apply_status(
+                        crate::network::units::apply_status_in_world(
                             &mut *unit,
+                            world,
                             status_effect,
                             status_duration,
                         );
@@ -1516,8 +1522,9 @@ pub(crate) fn apply_splash_damage_filtered(
                 && !unit_immune_to_status(unit.unit_type, status_effect)
             {
                 // A6: stack into the StatusEntry collection.
-                crate::network::units::StatusContainer::apply_status(
+                crate::network::units::apply_status_in_world(
                     &mut *unit,
+                    world,
                     status_effect,
                     status_duration,
                 );
@@ -1941,37 +1948,32 @@ pub(crate) fn simulate_player_combat(
     delta_ticks: f32,
 ) -> bool {
     let mut changed = false;
-    let burning_players: Vec<_> = world
-        .players
-        .iter()
-        .filter(|player| {
-            !player.dead
-                && (player
-                    .statuses
-                    .iter()
-                    .any(|entry| entry.effect == 1 && entry.time > 0.0)
-                    || (player.statuses.is_empty()
-                        && player.status_effect == 1
-                        && player.status_duration > 0.0))
-        })
-        .map(|player| *player.key())
-        .collect();
-    for id in burning_players {
-        // StatusEffects.burning.damage = 0.167 per tick in desktop 158.1.
-        changed |= damage_player(world, out, id, 0.167 * delta_ticks.max(0.0), -1, 0.0);
-    }
+    // A possessed world unit is already in the normal unit status pass.
+    // Advance only the core avatar here. A fatal effect follows the same
+    // death and respawn path as other player damage after releasing the guard.
+    use crate::network::units::StatusContainer;
     let ids: Vec<_> = world.players.iter().map(|player| *player.key()).collect();
     for id in ids {
+        let controlling = world
+            .player_sessions
+            .get(&id)
+            .is_some_and(|s| s.controlled_unit != ControlledUnit::Core);
+        let fatal = !controlling
+            && world.players.get_mut(&id).is_some_and(|mut current| {
+                if current.dead || (current.status_effect < 0 && current.statuses.is_empty()) {
+                    return false;
+                }
+                let kind = crate::network::units::status_kind(&*current, world);
+                let rule = unit_health_rule(world, current.team);
+                changed |= current.tick_statuses_scaled(delta_ticks, kind, rule);
+                current.health <= 0.
+            });
+        if fatal {
+            damage_player(world, out, id, 0., -1, 0.);
+        }
         let Some(mut player) = world.players.get_mut(&id) else {
             continue;
         };
-        // A6: tick the StatusEntry collection (expiry + legacy resync)
-        // instead of the legacy single status, so stacked statuses expire
-        // correctly after the apply_status migration in damage_player.
-        if player.status_duration > 0.0 || !player.statuses.is_empty() {
-            changed |=
-                crate::network::units::StatusContainer::tick_statuses(&mut *player, delta_ticks);
-        }
         let mut respawned = false;
         let mut replacement_id = id;
         if player.dead {
@@ -2062,7 +2064,7 @@ pub(crate) fn apply_incoming_unit_damage(unit: &EnemyUnit, damage: f32, armor_mu
 
 pub(crate) fn unit_health_rule(world: &DynamicWorld, team: u8) -> f32 {
     let rules = world.wave_rules.read();
-    rules.unit_health_multiplier * rules.team_rule(team).unit_health_multiplier
+    (rules.unit_health_multiplier * rules.team_rule(team).unit_health_multiplier).max(0.000_001)
 }
 
 pub(crate) fn apply_incoming_unit_damage_in_world(
@@ -2082,14 +2084,7 @@ fn apply_incoming_unit_damage_scaled(
 ) -> f32 {
     let armored = apply_unit_armor(damage, unit_effective_armor(unit) * armor_mult);
     let status_health = crate::network::units::StatusContainer::status_aggregate(unit).health;
-    let health = status_health * health_rule;
-    if !health.is_finite() {
-        0.0
-    } else if health.abs() < 1e-12 {
-        armored
-    } else {
-        armored / health
-    }
+    crate::network::units::scaled_damage(armored, status_health, health_rule)
 }
 
 pub(crate) fn kill_enemy(
