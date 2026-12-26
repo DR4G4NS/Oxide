@@ -160,6 +160,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckCoreUpgrades.java"),
          str(REPO_ROOT / "tools/inspect/CheckCoreRegions.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlacementUnits.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPlayerSites.java"),
          str(REPO_ROOT / "tools/inspect/InspectBlockPlacement.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssistOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLiquidCrafterSnapshots.java"),
@@ -386,8 +387,8 @@ def main() -> int:
             "armored_conveyor_progress_across_requested_snapshot",
         ], "CheckArmoredConveyor", f"OK armored conveyor client={target.build} ticks=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
-            "partial_construct_reverses_over_480_ticks_and_preserves_breaking_plan",
-        ], "CheckPartialBuild", "OK partial build ticks=480 remote break and resources")
+            "partial_construct_reverses_on_tick_481_and_preserves_breaking_plan",
+        ], "CheckPartialBuild", "OK partial build ticks=481 remote break and resources")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "joining_replays_autonomous_sites_and_actual_builder_refs_before_snapshot",
         ], "CheckBuilderReplay", f"OK builder replay build={target.build} packets=7 sites=5")
@@ -485,7 +486,7 @@ def main() -> int:
         ], "CheckBaseParts", f"OK base designs build={target.build} parts=168 tiles=50680")
         fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [
             "base_growth_queues_complete_designs_and_reserves_a_ground_route",
-        ], "CheckBaseGrowth", f"OK base growth build={target.build} cases=72 ticks=25920 routes=36 designs=1134 tiles=57804")
+        ], "CheckBaseGrowth", f"OK base growth build={target.build} cases=72 ticks=25920 routes=36 designs=1097 tiles=47635")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "team_core_rules_refill_respawn_and_respect_pvp_and_editor",
         ], "CheckTeamCores", f"OK team rules build={target.build} cases=84 ticks=72072 units=157467 stocks=192192 packets=150")
@@ -717,6 +718,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "tile_overlap_distinguishes_leg_walkers_lift_off_and_exact_edge_contact",
         ], "CheckPlacementUnits", f"OK placement units build={target.build} cases=30687 blocked=3380")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
+            "player_build_speeds_material_stalls_and_ranges_use_the_live_builder",
+        ], "CheckPlayerSites", f"OK player sites build={target.build} cases=182 ticks=87360 started=140 finished=171")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")

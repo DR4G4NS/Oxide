@@ -56,7 +56,7 @@ fn begin(
 
 /// Whole items become available during the work. The final update settles
 /// rounding on each stack separately, capped by the team's live capacity.
-fn credit(
+pub(super) fn credit(
     world: &DynamicWorld,
     team: u8,
     block: i16,

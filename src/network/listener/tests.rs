@@ -4122,6 +4122,9 @@ fn survival_break_plan_removes_stuck_constructblock() {
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
+    // One item enables BeginPlace. Losing it before the first work
+    // update leaves an unpaid site at zero progress.
+    world.game_state.core_items.write()[0] = 1;
     let mut builder = player();
     builder.x = (position >> 16) as i16 as f32 * 8.0;
     builder.y = (position as i16 as f32) * 8.0;
@@ -4144,6 +4147,9 @@ fn survival_break_plan_removes_stuck_constructblock() {
         world.pending_builds.contains_key(&position),
         "unpaid conveyor must stay a ConstructBlock"
     );
+    world.game_state.core_items.write()[0] = 0;
+    simulate_constructions(&world, &connections, 1.);
+    assert_eq!(world.tiles.get(&position).unwrap().production_progress, 0.);
     while rx.try_recv().is_ok() {}
 
     apply_build_plans(
@@ -19288,12 +19294,9 @@ fn p1e1_team_rule_ai_fields_parse_defaults_global_delay_and_per_team() {
 }
 
 #[test]
-fn p05_team_infinite_resources_completes_builds_and_breaks_immediately() {
-    // A7: ConstructBlock.construct/deconstruct check
-    // `team.rules().infiniteResources || state.rules.infiniteResources`
-    // (JAR bytecode offsets 87-117 / deconstruct checkRequired 0-33).
-    // A map with teams:{1:{infiniteResources:true}} must build instantly
-    // even with the global flag off.
+fn p05_team_infinite_resources_skips_payment_and_keeps_normal_work_time() {
+    // Both JARs separate BuilderComp's team cost exemption from the
+    // global infinite-resources shortcut in ConstructBuild.construct.
     let (world, connections, _, _) = legacy_weapons_test_world();
     world.wave_rules.write().team_rules = std::collections::HashMap::from([(
         1u8,
@@ -19326,13 +19329,13 @@ fn p05_team_infinite_resources_completes_builds_and_breaks_immediately() {
     schedule_build(&world, &pending);
     assert_eq!(
         world.pending_builds.get(&position).unwrap().remaining_ticks,
-        0.0,
-        "team infiniteResources finishes the build immediately"
+        1.0,
+        "a free conveyor still takes one Alpha update"
     );
     simulate_constructions(&world, &connections, 0.0);
+    assert!(world.tiles.get(&position).is_none());
+    simulate_constructions(&world, &connections, 1.0);
     assert_eq!(world.tiles.get(&position).unwrap().block, 257);
-    // Break path: the tile's team rule also makes deconstruction
-    // immediate.
     let pending = PendingBreak {
         position,
         block: 257,
@@ -19347,11 +19350,13 @@ fn p05_team_infinite_resources_completes_builds_and_breaks_immediately() {
     schedule_break(&world, &pending);
     assert_eq!(
         world.pending_breaks.get(&position).unwrap().remaining_ticks,
-        0.0,
-        "team infiniteResources finishes the break immediately"
+        1.0,
+        "team infiniteResources preserves the break duration"
     );
     *world.game_state.core_items.write() = vec![0; 22];
     simulate_breaks(&world, &connections, 0.0);
+    assert!(world.tiles.contains_key(&position));
+    simulate_breaks(&world, &connections, 1.0);
     assert!(world.tiles.get(&position).is_none());
     assert_eq!(
         world.game_state.core_items.read()[0],
@@ -21952,7 +21957,22 @@ fn survival_construction_persisted_load_and_finish() {
         true,
     )
     .unwrap();
+    assert!(!world.pending_builds.contains_key(&position));
+    assert!(!world.tiles.contains_key(&position));
+    // The same queued plan can now start. Take the stock away after
+    // BeginPlace to exercise a mid-build stall and a later refill.
+    *world.game_state.core_items.write() = vec![1; 22];
+    apply_build_plans(
+        &mut builder,
+        std::slice::from_ref(&plan),
+        &world,
+        &connections,
+        &test_admin(),
+        true,
+    )
+    .unwrap();
     assert!(world.pending_builds.contains_key(&position));
+    *world.game_state.core_items.write() = vec![0; 22];
 
     // Simulate: cannot finish because copper/lead/titanium are 0.
     simulate_constructions(&world, &connections, 400.0);

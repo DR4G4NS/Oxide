@@ -4,6 +4,7 @@
 
 pub(crate) mod cores;
 mod dismantle;
+mod player;
 pub(crate) mod replacement;
 mod resources;
 pub(crate) mod sites;
@@ -90,20 +91,10 @@ fn record_finish_enqueued() {
     tracing::trace!(target: "oxide::break_timing", "DeconstructFinish enqueued");
 }
 
-/// Official ConstructBlock.construct/deconstruct finish immediately when
-/// `state.rules.infiniteResources` or `team.rules().infiniteResources`
-/// holds (159.7 javap). `instantBuild` is the BuilderComp client drain
-/// (`instant && infiniteResources`), not this server-side finish gate —
-/// it is still honoured here so an explicit rules override can match
-/// editor-like placement. `GameMode::Sandbox` is not a short-circuit:
-/// the preset seeds these flags via `apply_game_mode_to_wave_rules`,
-/// and an admin with `allowEditRules` can turn `infiniteResources` off.
-pub(crate) fn construction_is_instant(world: &DynamicWorld, team: u8) -> bool {
-    let rules = world.wave_rules.read();
-    rules.instant_build
-        || rules.infinite_resources
-        || world.game_state.infinite_resources.load(Ordering::Relaxed)
-        || rules.team_rule(team).infinite_resources
+/// Only the global infinite-resources flag immediately finishes a live
+/// ConstructBuild. A team with free materials still works at its normal rate.
+fn construction_is_instant(world: &DynamicWorld) -> bool {
+    work::unrestricted(world)
 }
 
 /// Official `ConstructBlock` content ids: `build1`..`build16` are 5..=20.
@@ -346,6 +337,8 @@ pub(crate) fn apply_build_plans(
         abort_dropped_player_plans(world, player, &current, out)?;
     }
     let team = player_team(world, player);
+    let body = player::Builder::resolve(world, player, team);
+    let unlimited = construction_is_instant(world);
     for plan in plans {
         let key = (plan.breaking, plan.position, plan.block);
         // A new worker or a change of direction must pass the action
@@ -455,6 +448,9 @@ pub(crate) fn apply_build_plans(
             continue;
         }
 
+        if !update_building || !body.is_some_and(|body| unlimited || body.reaches(plan.position)) {
+            continue;
+        }
         if plan.breaking {
             // BuilderComp works the existing ConstructBuild backwards. A
             // second BeginBreak would replace it and reset its progress.
@@ -470,7 +466,7 @@ pub(crate) fn apply_build_plans(
                     .get(&pending.position)
                     .is_some_and(|tile| is_construct_block(tile.block));
                 if !has_construct
-                    || construction_is_instant(world, team)
+                    || construction_is_instant(world)
                     || pending_construct_progress(world, &pending) <= 0.0
                 {
                     pending.builder = player.clone();
@@ -536,7 +532,7 @@ pub(crate) fn apply_build_plans(
                     false,
                 )?);
                 record_break_plan_seen();
-                if construction_is_instant(world, pending.team)
+                if construction_is_instant(world)
                     || crate::game::content::block_stats(pending.block).instant_deconstruct
                 {
                     if let Err(err) = finish_pending_break(world, out, pending) {
@@ -637,6 +633,9 @@ pub(crate) fn apply_build_plans(
             )? {
                 continue;
             }
+            if !player::stocked(world, placing_team, plan.block, &world.wave_rules.read()) {
+                continue;
+            }
             let previous_block = effective_block(world, plan.position);
             let sub_size = crate::game::content::block_size(plan.block);
             let prev_size = crate::game::content::block_size(previous_block);
@@ -662,7 +661,7 @@ pub(crate) fn apply_build_plans(
             };
             world.pending_builds.insert(plan.position, pending.clone());
             // Official Build.beginPlace always places a ConstructBlock, even
-            // when rules.instantBuild finishes the same tick. The client
+            // when infinite resources finish it the same tick. The client
             // BuilderComp waits for that tile; ConstructFinish alone leaves
             // the build beam stuck on a plan that never initializes.
             let payload = encode_begin_place(player, &pending)?;
@@ -671,7 +670,7 @@ pub(crate) fn apply_build_plans(
                 &payload,
                 false,
             )?);
-            if construction_is_instant(world, placing_team) {
+            if construction_is_instant(world) {
                 if let Err(err) = finish_pending_build(world, out, pending) {
                     warn!("Could not finish instant sandbox placement: {}", err);
                 }
@@ -1252,11 +1251,11 @@ pub(crate) fn effective_block(world: &DynamicWorld, position: i32) -> i16 {
 
 /// Registers a construction plan whose work is advanced by the world loop
 /// (SOL-003). Official BuilderComp.update: progress scales with
-/// `state.rules.buildSpeed(team)`; instantBuild completes immediately.
+/// `state.rules.buildSpeed(team)` and the unit currently doing the work.
 /// The build only advances while the placing player is active
 /// (`last_seen` refreshed by their updates) or builder units assist.
 pub(crate) fn schedule_build(world: &DynamicWorld, pending: &PendingBuild) {
-    let remaining = if construction_is_instant(world, pending.team) {
+    let remaining = if construction_is_instant(world) {
         0.0
     } else {
         construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier)
@@ -1270,7 +1269,16 @@ pub(crate) fn schedule_build(world: &DynamicWorld, pending: &PendingBuild) {
 /// `BuilderComp` drops the plan when `cb.current != plan.block`; the
 /// snapshot must therefore carry the target id and a 0..=1 progress.
 pub(crate) fn pending_construct_progress(world: &DynamicWorld, pending: &PendingBuild) -> f32 {
-    construct_progress_from_remaining(world, pending.block, pending.remaining_ticks)
+    world
+        .tiles
+        .get(&pending.position)
+        .filter(|tile| {
+            is_construct_block(tile.block) && tile.stored_amount == i32::from(pending.block)
+        })
+        .map_or_else(
+            || construct_progress_from_remaining(world, pending.block, pending.remaining_ticks),
+            |tile| tile.production_progress,
+        )
 }
 
 fn construct_progress_from_remaining(
@@ -1297,7 +1305,7 @@ pub(crate) fn pending_break_progress(world: &DynamicWorld, pending: &PendingBrea
 }
 
 /// Advances every registered construction by `delta` game ticks (SOL-003):
-/// the placing player's active presence (`last_seen` within 300 ms) and any
+/// the placing player's active presence and any
 /// builder-unit assist both contribute. Completed plans finish through
 /// `finish_pending_build`. Runs inside the world loop, so pause and --tps
 /// govern construction like the official server.
@@ -1321,9 +1329,9 @@ pub(crate) fn simulate_constructions(
             continue;
         }
         let reverse = pending.activity == BuildActivity::Deconstruct;
-        let instant = construction_is_instant(world, pending.team);
+        let instant = construction_is_instant(world);
         let speed = delta_ticks.max(0.0) * rules.build_speed_for(pending.team).max(0.0);
-        let mut work = player_plan_work(
+        let contribution = player_plan_work(
             world,
             &pending.builder,
             key,
@@ -1331,12 +1339,15 @@ pub(crate) fn simulate_constructions(
             instant,
             speed,
         );
+        let body = player::Builder::resolve(world, &pending.builder, pending.team);
+        let mut help = 0.;
         if !reverse {
-            work += world
+            help += world
                 .enemies
                 .iter()
                 .filter(|unit| {
                     unit.team == pending.team
+                        && pending.builder.controlled_unit.standard_id() != Some(unit.id)
                         && unit.update_building
                         // A command builder already credited this ghost during
                         // its construction phase, before selecting a new plan.
@@ -1345,18 +1356,42 @@ pub(crate) fn simulate_constructions(
                         && unit_within_build_range(unit, key)
                 })
                 .map(|unit| unit_construction_work(&unit, delta_ticks))
-                .sum::<f32>();
-            work += (pending.assist_progress - pending.applied_assist).max(0.0);
+                .sum::<f32>()
+                * rules.build_speed_for(pending.team);
+            help += (pending.assist_progress - pending.applied_assist).max(0.0);
         }
         pending.applied_assist = pending.assist_progress;
         let total = construction_ticks(pending.block, rules.build_cost_multiplier);
         let before = pending.remaining_ticks;
-        if instant {
+        let work = body.map_or(0., |u| u.rate() * contribution) + help;
+        let progress = if instant {
             pending.remaining_ticks = if reverse { total } else { 0.0 };
+            if reverse {
+                0.
+            } else {
+                1.
+            }
         } else {
-            pending.remaining_ticks = resources::advance(world, &pending, &rules, total, work);
-        }
-        let progress = (1.0 - pending.remaining_ticks / total).clamp(0.0, 1.0);
+            let cost =
+                crate::game::content::block_build_time(pending.block) * rules.build_cost_multiplier;
+            let increment = if contribution > 0. {
+                body.map_or(0., |u| u.increment(cost, contribution))
+            } else {
+                0.
+            } + help / total;
+            if let Some(value) = resources::advance(world, &pending, &rules, increment) {
+                pending.remaining_ticks = total * (1. - value);
+                value
+            } else {
+                // Compatibility for pre-materialized scheduler rows.
+                pending.remaining_ticks = if reverse {
+                    (before + work).min(total)
+                } else {
+                    (before - work).max(0.)
+                };
+                (1. - pending.remaining_ticks / total).clamp(0., 1.)
+            }
+        };
         let ready = if reverse {
             progress <= 0.0
         } else {
@@ -1584,7 +1619,7 @@ pub(crate) fn finish_pending_build(
 }
 
 pub(crate) fn schedule_break(world: &DynamicWorld, pending: &PendingBreak) {
-    let remaining = if construction_is_instant(world, pending.team) {
+    let remaining = if construction_is_instant(world) {
         0.0
     } else {
         construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier)
@@ -1621,9 +1656,10 @@ pub(crate) fn simulate_breaks(
         else {
             continue;
         };
-        let infinite_now = construction_is_instant(world, break_team);
+        let infinite_now = construction_is_instant(world);
         let speed = delta_ticks.max(0.0) * rules.build_speed_for(break_team).max(0.0);
-        let player_work = player_plan_work(world, &builder, key, last_seen, infinite_now, speed);
+        let player_work = player_plan_work(world, &builder, key, last_seen, infinite_now, speed)
+            * player::Builder::resolve(world, &builder, break_team).map_or(0., |u| u.rate());
         if let Some(mut operation) = world.pending_breaks.get_mut(&key) {
             if infinite_now {
                 operation.remaining_ticks = 0.0;

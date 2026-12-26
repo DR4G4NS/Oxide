@@ -84,12 +84,18 @@ public final class CheckPartialBuild {
                 float before = build.progress;
                 build.readSync(Reads.get(in), build.version());
                 if (in.available() != 0 || build.current != wall || build.previous != Blocks.air
-                    || !(Math.abs(before - build.progress) < 0.00001f))
+                    || before != build.progress)
                     throw new AssertionError("ConstructBuild progress " + before + " / " + build.progress);
             }
         }
         inventory(core, 98, 95);
-        if (build.progress > 0.00001f) throw new AssertionError("unfinished reverse build");
-        System.out.println("OK partial build ticks=480 remote break and resources");
+        try(var last=new DataInputStream(Files.newInputStream(dir.resolve("partial-480.bin")))){
+            if(origin.build!=build || build.progress!=last.readFloat() || build.progress<=0 || last.read()!=-1)
+                throw new AssertionError("reverse build at 480 "+build.progress);
+        }
+        build.deconstruct(builder, core, speed);
+        if(origin.block()!=Blocks.air || build.progress!=0)throw new AssertionError("reverse build at 481");
+        inventory(core, 98, 95);
+        System.out.println("OK partial build ticks=481 remote break and resources");
     }
 }

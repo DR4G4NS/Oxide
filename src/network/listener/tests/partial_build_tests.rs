@@ -58,7 +58,7 @@ fn fixture(name: &str, bytes: &[u8]) {
 }
 
 #[test]
-fn partial_construct_reverses_over_480_ticks_and_preserves_breaking_plan() {
+fn partial_construct_reverses_on_tick_481_and_preserves_breaking_plan() {
     let (world, mut builder, place, remove) = setup();
     let events = Events::default();
     let admin = test_admin();
@@ -120,6 +120,11 @@ fn partial_construct_reverses_over_480_ticks_and_preserves_breaking_plan() {
             assert_eq!(&entity[queue + 5..queue + 9], &ORIGIN.to_be_bytes());
         }
     }
+    // Both JARs retain one positive float remainder on tick 480.
+    let remainder = world.tiles.get(&ORIGIN).unwrap().production_progress;
+    assert_eq!(remainder, 3.7252903e-8);
+    fixture("partial-480.bin", &remainder.to_be_bytes());
+    simulate_constructions(&world, &events, 1.0);
     assert!(world.tiles.get(&ORIGIN).is_none());
     assert!(world.pending_builds.is_empty());
     assert!(world.tile_footprint.iter().all(|cell| *cell != ORIGIN));
@@ -147,6 +152,19 @@ fn partial_construct_stalls_then_survives_pause_reload_and_resume() {
         true,
     )
     .unwrap();
+    assert!(world.tiles.get(&ORIGIN).is_none());
+    assert!(world.pending_builds.is_empty());
+    world.game_state.core_items.write()[10] = 1;
+    apply_build_plans(
+        &mut builder,
+        std::slice::from_ref(&place),
+        &world,
+        &events,
+        &admin,
+        true,
+    )
+    .unwrap();
+    world.game_state.core_items.write()[10] = 0;
     simulate_constructions(&world, &events, 500.0);
     assert_eq!(world.tiles.get(&ORIGIN).unwrap().production_progress, 0.0);
     assert_eq!(world.game_state.core_items.read()[2], 100);
@@ -380,6 +398,7 @@ fn bigger_replacement_retires_all_old_centers_and_keeps_map_tiles_empty_after_re
         let cells = [ORIGIN, ORIGIN + 1, ORIGIN + 65536, ORIGIN + 65537];
         let w = Arc::get_mut(&mut world).unwrap();
         w.wave_rules.write().instant_build = immediate;
+        w.wave_rules.write().infinite_resources = immediate;
         for (i, &p) in cells.iter().enumerate() {
             let index = ((p as i16 as i32) * w.width + (p >> 16)) as usize;
             w.base_blocks[index] = if i < 2 { 216 } else { 0 };

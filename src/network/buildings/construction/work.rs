@@ -128,16 +128,16 @@ fn begin(
 
 /// Debit only integral items. Carry the fraction over time, cap the
 /// cumulative charge at the recipe price and settle the remainder at 100%.
-fn charge(
+pub(super) fn charge(
     world: &DynamicWorld,
     team: u8,
-    p: &UnitBuildPlan,
+    block: i16,
     amount: f32,
     rules: &WaveRules,
     rows: &mut [f32],
     progress: &mut f32,
 ) {
-    let req = block_requirements(p.block);
+    let req = block_requirements(block);
     if rows.len() != req.len() * 3 {
         return;
     }
@@ -146,46 +146,48 @@ fn charge(
         || rules.infinite_resources
         || world.game_state.infinite_resources.load(Ordering::Relaxed);
     let mut inventory = items_for_team_mut(world, team);
-    let mut step = amount;
-    if !team_free
-        && req
-            .iter()
-            .zip(rows.as_chunks::<3>().0)
-            .any(|(&(item, n), row)| {
-                row[2] > 0.
-                    && (n as f32 * rules.build_cost_multiplier).round() > 0.
-                    && inventory.get(item).copied().unwrap_or(0) <= 0
-            })
-    {
-        step = 0.;
-    }
-    for (&(item, n), row) in req.iter().zip(rows.as_chunks_mut::<3>().0) {
+    // A high-speed build may cross a whole-item boundary on several
+    // stacks at once. Check all old balances first, accrue the same step
+    // for every stack, then limit progress by each actual debit.
+    let mut available = |rows: &mut [f32], mut step: f32, debit: bool| {
+        if team_free {
+            return step;
+        }
+        for (&(item, n), row) in req.iter().zip(rows.as_chunks_mut::<3>().0) {
+            if row[2] == 0. {
+                continue;
+            }
+            let stock = inventory.get(item).copied().unwrap_or(0).max(0);
+            let owed = row[0] as i32;
+            if stock == 0 && (n as f32 * rules.build_cost_multiplier).round() != 0. {
+                step = 0.;
+            } else if owed > 0 {
+                let used = owed.min(stock);
+                step *= used as f32 / owed as f32;
+                row[0] -= used as f32;
+                if debit && !free && used > 0 {
+                    inventory[item] -= used;
+                    row[2] -= used as f32;
+                }
+            }
+        }
+        step
+    };
+    let step = available(rows, amount, false);
+    for (&(_, n), row) in req.iter().zip(rows.as_chunks_mut::<3>().0) {
         let price = (n as f32 * rules.build_cost_multiplier).round();
         row[0] += (price * step).min(price - row[1]);
         row[1] = (row[1] + price * step).min(price);
-        if team_free || row[2] <= 0. {
-            continue;
-        }
-        let needed = row[0] as i32;
-        if needed <= 0 {
-            continue;
-        }
-        let stock = inventory.get(item).copied().unwrap_or(0).max(0);
-        let used = needed.min(stock);
-        if used < needed {
-            step *= used as f32 / needed as f32;
-        }
-        row[0] -= used as f32;
-        if !free && used > 0 {
-            inventory[item] -= used;
-            row[2] -= used as f32;
-        }
     }
+    let step = available(rows, step, true);
     *progress = (*progress + step).clamp(0., 1.);
     if *progress >= 1. && !free {
         for (&(item, _), row) in req.iter().zip(rows.as_chunks_mut::<3>().0) {
             let remaining = row[2] as i32;
-            if remaining > 0 && inventory.get(item).copied().unwrap_or(0) >= remaining {
+            if remaining > 0 {
+                if inventory.get(item).copied().unwrap_or(0) < remaining {
+                    break;
+                }
                 inventory[item] -= remaining;
                 row[2] = 0.;
             }
@@ -237,14 +239,8 @@ pub(crate) fn advance(
         {
             return Progress::Building;
         }
-        if !free {
-            let inventory = items_for_team(world, u.team);
-            if block_requirements(p.block).iter().any(|&(item, n)| {
-                (n as f32 * rules.build_cost_multiplier).round() > 0.
-                    && inventory.get(item).copied().unwrap_or(0) < 1
-            }) {
-                return Progress::Blocked;
-            }
+        if !player::stocked(world, u.team, p.block, &rules) {
+            return Progress::Blocked;
         }
         let Some(cells) = block_footprint(world, p.position, p.block) else {
             return Progress::Invalid;
@@ -277,7 +273,15 @@ pub(crate) fn advance(
     } else {
         1.
     };
-    charge(world, u.team, p, step, &rules, &mut rows, &mut progress);
+    charge(
+        world,
+        u.team,
+        p.block,
+        step,
+        &rules,
+        &mut rows,
+        &mut progress,
+    );
     let finish =
         instant || progress >= 1. && (free || rows.as_chunks::<3>().0.iter().all(|r| r[2] <= 0.));
     let Some(mut tile) = world

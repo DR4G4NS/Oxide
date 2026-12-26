@@ -4,10 +4,9 @@
 
 use super::{consume_requirements_for, is_construct_block};
 use crate::game::content::block_requirements;
-use crate::network::core_inventory::core_item_capacity;
 use crate::network::economy::inventory::items_for_team_mut;
 use crate::network::units::WaveRules;
-use crate::network::world::{BuildActivity, DynamicWorld, PendingBuild};
+use crate::network::world::{DynamicWorld, PendingBuild};
 use std::sync::atomic::Ordering;
 
 fn amounts(world: &DynamicWorld, pending: &PendingBuild) -> Option<Vec<f32>> {
@@ -31,105 +30,58 @@ pub(super) fn reset_fraction(world: &DynamicWorld, position: i32) {
     }
 }
 
-fn free(world: &DynamicWorld, team: u8, rules: &WaveRules) -> bool {
-    world.game_state.infinite_resources.load(Ordering::Relaxed)
-        || rules.infinite_resources
-        || rules.team_rule(team).infinite_resources
-}
-
-/// Return the remaining work after this tick, including any resource stall.
-/// Direct placements without a ConstructBlock pay in full at completion.
+/// Progress is accumulated directly as a Java float. Deriving each
+/// update from remaining ticks would lose precision at the start of a build.
 pub(super) fn advance(
     world: &DynamicWorld,
     pending: &PendingBuild,
     rules: &WaveRules,
-    total: f32,
-    work: f32,
-) -> f32 {
-    let before = pending.remaining_ticks;
-    let reverse = pending.activity == BuildActivity::Deconstruct;
-    let next = if reverse {
-        (before + work).min(total)
-    } else {
-        (before - work).max(0.0)
-    };
-    if next == before || free(world, pending.team, rules) {
-        return next;
-    }
-    let Some(mut rows) = amounts(world, pending) else {
-        return next;
-    };
-    let requirements = block_requirements(pending.block);
-    let capacity = if reverse {
-        core_item_capacity(world, pending.team)
-    } else {
-        0
-    };
-    let mut inventory = items_for_team_mut(world, pending.team);
-    let cost = rules.build_cost_multiplier.max(0.0);
-    let refund = rules.deconstruct_refund_multiplier.max(0.0);
-    let mut allowed = (next - before).abs() / total;
-
-    if !reverse {
-        // A requirement with no stock stops the beam even before the
-        // fractional cost of that item would add up to one.
-        for (&(item, base), row) in requirements.iter().zip(rows.as_chunks::<3>().0) {
-            let needed = (base as f32 * cost).round();
-            if row[2] <= 0.0 || needed <= 0.0 {
-                continue;
-            }
-            let stock = inventory.get(item).copied().unwrap_or(0).max(0);
-            if stock == 0 {
-                return before;
-            }
-            if (stock as f32) < row[2] {
-                allowed = allowed.min(((stock as f32 - row[0]) / needed).max(0.0));
-            }
-        }
-    }
-    let after = if !reverse && allowed < (before - next) / total {
-        (before - allowed * total).max(0.0)
-    } else {
-        next
-    };
-    for (&(item, base), row) in requirements.iter().zip(rows.as_chunks_mut::<3>().0) {
-        let Some(stock) = inventory.get_mut(item) else {
-            continue;
-        };
-        let price = (base as f32 * cost).round();
-        let increment = allowed * price * if reverse { refund } else { 1.0 };
-        row[0] += increment;
-        row[1] += increment;
-        if reverse {
-            // Never refund an item the team hasn't paid for. At zero
-            // progress settle the rounding remainder of a completed break.
-            let paid = (price - row[2]).max(0.0) as i32;
-            let leftover = if after >= total {
-                ((base as f32 * cost * refund).round() - row[2]).max(0.0) as i32
-            } else {
-                0
-            };
-            let returned = (row[0] as i32)
-                .max(leftover)
-                .min(paid)
-                .min(capacity.saturating_sub(*stock).max(0));
-            *stock += returned;
-            row[2] += returned as f32;
-            row[0] = (row[0] - returned as f32).max(0.0);
+    increment: f32,
+) -> Option<f32> {
+    let (mut progress, mut rows) = world
+        .tiles
+        .get(&pending.position)
+        .filter(|t| is_construct_block(t.block) && t.stored_amount == i32::from(pending.block))
+        .map(|t| (t.production_progress, t.payload_accum.clone()))?;
+    if increment > 0. {
+        if pending.activity == super::BuildActivity::Deconstruct {
+            let amount = progress.min(increment);
+            progress = (progress - increment).clamp(0., 1.);
+            super::dismantle::credit(
+                world,
+                pending.team,
+                pending.block,
+                rules,
+                amount,
+                progress <= 0.,
+                &mut rows,
+            );
         } else {
-            let taken = (row[0] as i32).min(row[2] as i32).min(*stock).max(0);
-            *stock -= taken;
-            row[2] -= taken as f32;
-            row[0] -= taken as f32;
+            super::work::charge(
+                world,
+                pending.team,
+                pending.block,
+                increment,
+                rules,
+                &mut rows,
+                &mut progress,
+            );
+        }
+        if let Some(mut t) = world
+            .tiles
+            .get_mut(&pending.position)
+            .filter(|t| is_construct_block(t.block) && t.stored_amount == i32::from(pending.block))
+        {
+            t.payload_accum = rows;
         }
     }
-    drop(inventory);
-    if let Some(mut tile) = world.tiles.get_mut(&pending.position) {
-        if is_construct_block(tile.block) {
-            tile.payload_accum = rows;
-        }
-    }
-    after
+    Some(progress)
+}
+
+fn free(world: &DynamicWorld, team: u8, rules: &WaveRules) -> bool {
+    world.game_state.infinite_resources.load(Ordering::Relaxed)
+        || rules.infinite_resources
+        || rules.team_rule(team).infinite_resources
 }
 
 /// A final payment covers only amounts left after fractional accumulation.

@@ -2784,3 +2784,6 @@ mod site_tests;
 
 #[cfg(test)]
 mod replacement_tests;
+
+#[cfg(test)]
+mod player_build_tests;

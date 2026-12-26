@@ -35,6 +35,7 @@ public final class CheckBaseGrowth {
         Groups.clear();
         Time.clear();Time.delta=1;Time.time=0;
         Vars.state=new GameState();
+        Vars.state.set(GameState.State.playing);
         Vars.indexer=new BlockIndexer();
         Vars.pathfinder=new Pathfinder();
         Vars.spawner=new WaveSpawner();

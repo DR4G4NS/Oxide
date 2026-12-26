@@ -1,0 +1,110 @@
+import arc.util.Time;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import mindustry.Vars;
+import mindustry.ai.BlockIndexer;
+import mindustry.content.*;
+import mindustry.core.*;
+import mindustry.entities.units.BuildPlan;
+import mindustry.game.*;
+import mindustry.gen.*;
+import mindustry.world.*;
+import mindustry.world.blocks.ConstructBlock.ConstructBuild;
+import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+
+/** Drive BuilderComp with a player queue without autonomous target selection. */
+public final class CheckPlayerSites {
+    static int cases,ticks,started,finished;
+    static String first;
+    static Map<String,Integer> failures=new LinkedHashMap<>();
+    static void compare(String field,float rust,float java){
+        if(rust!=java&&first==null)first=field+" Oxide="+rust+" expected="+java;
+    }
+    static void check(DataInputStream in)throws Exception{
+        int kind=in.readShort(),mode=in.readUnsignedByte();
+        boolean erekir=kind>=58&&kind<=60;
+        int coreId=erekir?kind-58+342:kind>=35&&kind<=37?kind-35+339:339;
+        boolean mixed=mode==1||mode==2||mode==11||mode==12;
+        var target=Vars.content.block(erekir?(mixed?239:236):(mixed?221:217));
+        Groups.clear();
+        Time.clear();
+        Vars.state=new GameState();
+        var r=Vars.state.rules;
+        r.waves=false;
+        r.enemyCoreBuildRadius=0;
+        r.planet=erekir?Planets.erekir:Planets.serpulo;
+        r.env=r.planet.defaultEnv;
+        r.infiniteResources=mode==4;
+        r.instantBuild=mode==7;
+        var team=Team.sharded;
+        team.rules().infiniteResources=mode==3;
+        if(mode==2){
+            r.buildCostMultiplier=1.25f;
+            r.buildSpeedMultiplier=1.25f;
+            team.rules().buildSpeedMultiplier=0.75f;
+        }
+        if(mode==10)r.buildSpeedMultiplier=1.75f;
+        if(mode==12)r.buildSpeedMultiplier=30f;
+        Vars.indexer=new BlockIndexer();
+        for(int j=0;j<144;j++)for(int i=0;i<144;i++)Vars.world.tiles.set(i,j,new Tile(i,j,33,0,0));
+        var tile=Vars.world.tile(72,59);
+        var origin=Vars.world.tile(20,20);
+        origin.setBlock(Vars.content.block(coreId),team,0);
+        var core=(CoreBuild)origin.build;
+        Vars.state.teams.registerCore(core);
+        Vars.indexer.addIndex(origin);
+        core.storageCapacity=core.block.itemCapacity;
+        for(var item:Vars.content.items())core.items.set(item,switch(mode){case 3,4,5->0;case 6->5;case 12->2;default->500;});
+        Unit body=Vars.content.unit(kind).create(team);
+        body.set(mode==8?320f:480f,445f);
+        body.add();
+        body.updateBuilding=mode!=9;
+        body.addBuild(new BuildPlan(72,59,0,target));
+        Groups.unit.updatePhysics();
+        Vars.state.teams.updateTeamStats();
+        first=null;
+        int failure=0;
+        for(int t=1;t<=480;t++){
+            Time.delta=1f;Time.update();Time.time=t;
+            if(t==61&&mode==8){body.x=480f;Groups.unit.updatePhysics();}
+            if(t==61&&mode==9)body.updateBuilding=true;
+            if(t==11&&mode==11)core.items.set(Vars.content.item(erekir?17:10),0);
+            if(t==193&&(mode==5||mode==6||mode==11||mode==12))for(var item:Vars.content.items())core.items.set(item,500);
+            body.updateBuildLogic();
+            if(t==1&&tile.block()!=Blocks.air)started++;
+            var b=tile.build instanceof ConstructBuild cb?cb:null;
+            compare("block",in.readShort(),tile.block().id);
+            compare("progress",in.readFloat(),b==null?0:b.progress);
+            for(int id:new int[]{0,2,10,16,9,17})compare("item"+id,in.readInt(),core.items.get(Vars.content.item(id)));
+            var fraction=b==null?null:(float[])CheckBuilderOrders.fraction.get(b);
+            var sum=b==null?null:(float[])CheckBuilderOrders.total.get(b);
+            var left=b==null?null:(int[])CheckBuilderOrders.left.get(b);
+            for(int i=0;i<2;i++){
+                boolean present=fraction!=null&&i<fraction.length;
+                compare("fraction"+i,in.readFloat(),present?fraction[i]:0);
+                compare("paid"+i,in.readFloat(),present?sum[i]:0);
+                compare("left"+i,in.readFloat(),present?left[i]:0);
+            }
+            if(first!=null&&failure==0)failure=t;
+            ticks++;
+        }
+        if(tile.block()==target)finished++;
+        if(first!=null){
+            String key=mode+" "+first.split(" ")[0];
+            if(!failures.containsKey(key))System.err.println("mode="+mode+" "+body.type.name+" t="+failure+" "+first);
+            failures.merge(key,1,Integer::sum);
+        }
+        cases++;
+    }
+    public static void main(String[] args)throws Exception{
+        mindustry.graphics.CacheLayer.init();
+        CheckBuilderOrders.setup();
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"player-sites.bin"))))){
+            while(in.available()>0)check(in);
+        }
+        String summary="player sites build="+Version.buildString()+" cases="+cases+" ticks="+ticks+" started="+started+" finished="+finished;
+        if(!failures.isEmpty())throw new AssertionError(summary+" "+failures);
+        System.out.println("OK "+summary);
+    }
+}
