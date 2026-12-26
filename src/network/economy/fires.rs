@@ -119,24 +119,6 @@ fn spread(world: &DynamicWorld, tile: i32, pending: &mut VecDeque<i32>) {
     }
 }
 
-fn water_attribute(world: &DynamicWorld) -> f32 {
-    let base = world.wave_rules.read().attribute("water");
-    let weather = world.game_state.extras.weather.read();
-    weather
-        .iter()
-        .filter(|w| w.remaining > 0.0)
-        .map(|w| {
-            let value = match w.weather_id {
-                1 => 0.2,
-                2 => -0.1,
-                4 => 0.05,
-                _ => 0.0,
-            };
-            value * w.intensity
-        })
-        .fold(base, |sum, value| sum + value)
-}
-
 /// Return building damage for the same coalesced health updates as weapons.
 pub(crate) fn simulate_fires(
     world: &DynamicWorld,
@@ -156,7 +138,7 @@ pub(crate) fn simulate_fires(
         .collect();
     keys.sort_unstable();
     let mut pending: VecDeque<_> = keys.into_iter().map(|(_, key)| key).collect();
-    let rate = 1.0 + (water_attribute(world) * 10.0).max(0.0);
+    let rate = 1.0 + (super::attributes::ambient(world, 2) * 10.0).max(0.0);
     while let Some(tile) = pending.pop_front() {
         let (building, material) = tile_fuel(world, tile);
         let Some(mut fire) = world.puddles.fires.get_mut(&tile) else {

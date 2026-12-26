@@ -7,6 +7,7 @@ pub mod environment;
 pub(crate) mod fog;
 pub(crate) mod logic_blocks;
 pub mod mounts;
+pub mod production;
 pub mod status;
 pub mod turrets;
 pub mod unit_types;

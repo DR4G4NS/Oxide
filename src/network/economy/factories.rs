@@ -1560,7 +1560,7 @@ pub(crate) fn simulate_liquid_factories(
     let keys: Vec<_> = world
         .tiles
         .iter()
-        .filter(|tile| liquid_factory_recipe(tile.block).is_some())
+        .filter(|tile| !is_pump(tile.block) && liquid_factory_recipe(tile.block).is_some())
         .map(|tile| *tile.key())
         .collect();
     let mut changed = false;

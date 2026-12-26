@@ -4384,6 +4384,9 @@ fn pumps_select_floor_liquid_and_reinforced_pump_rate() {
     ] {
         let mut tile = erekir_tile(pos, block, 0);
         tile.occupied = occupied;
+        if block == 295 {
+            tile.liquid_inventory = vec![(8, 1.5)];
+        }
         world.tiles.insert(pos, tile);
     }
     let power = std::collections::HashMap::new();
@@ -4436,9 +4439,14 @@ fn reinforced_pump_on_water_floor_produces_water() {
     tile.occupied = occupied;
     world.tiles.insert(root, tile);
     let power = std::collections::HashMap::new();
+    simulate_liquids(&world, &crate::network::outbound::NOOP, 60., &power);
+    assert_eq!(world.tiles.get(&root).unwrap().liquid_amount, 0.);
+    assert_eq!(accept_liquid(&world, root, 0, 10.), 0.);
+    assert_eq!(accept_liquid(&world, root, 8, 1.5), 1.5);
     simulate_liquids(&world, &crate::network::outbound::NOOP, 60.0, &power);
     let after = world.tiles.get(&root).unwrap();
     assert_eq!(after.stored_liquid, 0, "water on a water floor");
+    assert_eq!(stored_liquid_amount(&after, 8), 0.);
     // 4 covered tiles * 1.0 multiplier * 80/60/4 per tick * 60 ticks.
     assert!(
         (after.liquid_amount - 4.0 * (80.0 / 60.0 / 4.0) * 60.0).abs() < 0.01,
@@ -5279,19 +5287,16 @@ fn relink_sweep_leaves_same_component_nodes_unlinked_but_powered() {
     );
 }
 
-/// Round 74d: water-extractor (329) and cultivator (330) are missing from
-/// the periodic block-snapshot batch (the official `BlockFlag.synced` set is
-/// wider than the port's list; the official server also snapshots every
-/// consumer the client's `ConsumePower.efficiency == power.status` depends
-/// on). 329 (SolidPump/Fracker chain) has no writeSync tail — base layout
-/// with items=false, power+liquids; 330 (Drill subclass) uses the drill
-/// codec (base + progress + warmup).
+/// Both accept individual snapshot requests. Only the cultivator belongs
+/// to the initialized BlockFlag.synced index.
+#[test]
 fn water_extractor_and_cultivator_snapshots_carry_power_status() {
     use crate::network::buildings::snapshot::{
         encode_dynamic_tile_sync, is_batch_snapshot_supported,
     };
 
-    assert!(is_batch_snapshot_supported(329));
+    assert!(!is_batch_snapshot_supported(329));
+    assert!(crate::network::buildings::snapshot::is_block_snapshot_supported(329));
     assert!(is_batch_snapshot_supported(330));
 
     let world = erekir_test_world();
@@ -11583,3 +11588,5 @@ mod payload_production;
 mod payload_sources;
 mod stack_lines;
 mod unloader;
+
+mod pump_trace;

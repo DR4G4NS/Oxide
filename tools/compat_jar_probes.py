@@ -39,6 +39,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckFog.java"),
          str(REPO_ROOT / "tools/inspect/CheckFogSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckFogWire.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPumps.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
@@ -49,6 +50,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportItemStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportEnvironmentStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportFog.java"),
+         str(REPO_ROOT / "tools/inspect/ExportProduction.java"),
          str(REPO_ROOT / "tools/inspect/ExportColorStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLiquidStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBulletStats.java"),
@@ -307,7 +309,7 @@ def main() -> int:
     if placement.returncode or placement.stdout != (REPO_ROOT / "src/game/block_placement.tsv").read_text():
         fail(f"Placement rules differ from initialized target JAR. {placement.stderr}")
     print("OK initialized placement groups")
-    for exporter, table in (("ExportFog", "fog"), ("ExportEnvironmentStats", "environment_stats")):
+    for exporter, table in (("ExportFog", "fog"), ("ExportProduction", "production_stats"), ("ExportEnvironmentStats", "environment_stats")):
         generated = subprocess.run(
             ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", exporter],
             capture_output=True, text=True,
@@ -430,6 +432,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
             "fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness",
         ], "CheckFogWire", f"OK fog network build={target.build} ticks=180 packets=454 hidden=246 returns=12 firing=28")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PUMP_FIXTURES", [
+            "pumping_tracks_fuel_terrain_power_capacity_and_item_clock_across_snapshots",
+        ], "CheckPumps", f"OK pumps build={target.build} cases=60 ticks=32400 snapshots=360")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "initialized_buildings_consume_the_complete_sync_and_msav_body",
             "nested_buildings_preserve_unframed_cargo_and_reject_truncation",

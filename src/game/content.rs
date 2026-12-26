@@ -788,14 +788,11 @@ pub fn drown_time_multiplier(unit: i16) -> f32 {
 
 /// Floor attributes used by AttributeCrafter / SolidPump (heat / water / spores).
 pub fn floor_attribute(floor: i16, attribute: FloorAttribute) -> f32 {
-    match (attribute, floor) {
-        (FloorAttribute::Water, 21..=27 | 59) => 1.0,
-        (FloorAttribute::Heat, 37) => 0.5,  // hotrock
-        (FloorAttribute::Heat, 38) => 0.75, // magmarock
-        (FloorAttribute::Heat, 30) => 1.0,  // molten-slag
-        (FloorAttribute::Spores, 23..=25) => 0.15,
-        (FloorAttribute::Spores, 43) => 1.0, // spore-moss
-        _ => 0.0,
+    let data = super::environment::environment(floor);
+    match attribute {
+        FloorAttribute::Water => data.water,
+        FloorAttribute::Heat => data.heat,
+        FloorAttribute::Spores => data.spores,
     }
 }
 

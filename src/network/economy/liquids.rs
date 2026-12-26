@@ -17,7 +17,7 @@ pub(crate) fn memory_capacity(block: i16) -> Option<usize> {
 }
 
 pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
-    if crate::game::turrets::turret(block).is_some() {
+    if is_pump(block) || crate::game::turrets::turret(block).is_some() {
         let spec = crate::game::content::block_stats(block);
         return spec.has_liquids.then_some(spec.liquid_capacity);
     }
@@ -37,9 +37,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         249 => Some(60.0),
         253 => Some(10.0),
         254 => Some(15.0),
-        283 => Some(20.0),
-        284 => Some(80.0),
-        285 => Some(200.0),
         286 => Some(20.0),
         287 => Some(40.0),
         288 => Some(50.0),
@@ -64,10 +61,8 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         325 => Some(30.0),
         326 => Some(35.0),
         327 | 328 | 335 | 337 => Some(10.0),
-        331 => Some(40.0),
         332 => Some(60.0),
         334 => Some(30.0),
-        329 => Some(40.0),
         330 => Some(80.0),
         // Block.init sizes these tanks for ten seconds of consumption.
         382 | 383 | 389..=392 => {
@@ -82,7 +77,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         195 | 197 => Some(60.0),
         211 => Some(80.0),
         215 => Some(10.0),
-        295 => Some(160.0),
         296 => Some(50.0),
         299 => Some(150.0),
         323 => Some(30.0),
@@ -169,68 +163,13 @@ pub(crate) fn floor_liquid_drop(floor: i16) -> Option<(i16, f32)> {
 pub(crate) fn pump_floor_liquid(world: &DynamicWorld, tile: &DynamicTile) -> Option<(i16, f32)> {
     let mut liquid = None;
     let mut amount = 0.0;
-    for position in &tile.occupied {
-        let x = (*position >> 16) as i16 as i32;
-        let y = *position as i16 as i32;
-        if x < 0 || y < 0 || x >= world.width || y >= world.height {
-            continue;
-        }
-        let floor = crate::network::combat::floor_at_tile(world, x, y);
+    super::attributes::floors(world, tile, |floor| {
         if let Some((id, multiplier)) = floor_liquid_drop(floor) {
             liquid = Some(id);
             amount += multiplier;
         }
-    }
+    });
     liquid.map(|id| (id, amount))
-}
-
-/// Liquid production of a tile, mirroring Pump.updateTile (Pump.java:164-180):
-/// per tick the pump adds `amount * pumpAmount` of its floor liquid, capped by
-/// liquidCapacity. pumpAmount from Blocks.java v158.1: mechanical-pump 7/60
-/// (2297-2301), rotary-pump 0.2 (2303-2310), impulse-pump 0.22 (2312-2319),
-/// reinforced-pump 80/60/4 (2400-2407; its consumeLiquid(hydrogen, 1.5/60)
-/// input is NOT modelled — documented approximation). water-extractor (329)
-/// is a SolidPump whose yield comes from the Attribute.water sum in range
-/// (Blocks.java:2921-2930); the port approximates it as pumpAmount on any
-/// tile (documented approximation: attributes are not simulated).
-pub(crate) fn liquid_production(world: &DynamicWorld, tile: &DynamicTile) -> Option<(i16, f32)> {
-    match tile.block {
-        283 | 284 | 285 | 295 => {
-            let pump_amount = match tile.block {
-                283 => 7.0 / 60.0,
-                284 => 0.2,
-                285 => 0.22,
-                _ => 80.0 / 60.0 / 4.0,
-            };
-            let (liquid, amount) = pump_floor_liquid(world, tile)?;
-            Some((liquid, amount * pump_amount))
-        }
-        329 => {
-            let size = i32::from(crate::game::content::block_size(tile.block));
-            let tx = (tile.position >> 16) as i16 as i32;
-            let ty = tile.position as i16 as i32;
-            // SolidPump: efficiency = max(0, sumAttribute/size/size + percentSolid * baseEfficiency)
-            // water-extractor: pumpAmount 0.11, baseEfficiency 1, size 2.
-            let area = (size * size).max(1) as f32;
-            let mut water = 0.0;
-            let mut solid = 0.0;
-            for dy in 0..size {
-                for dx in 0..size {
-                    let floor = crate::network::combat::floor_at_tile(world, tx + dx, ty + dy);
-                    water += crate::game::content::floor_attribute(
-                        floor,
-                        crate::game::content::FloorAttribute::Water,
-                    );
-                    if !crate::game::content::floor_is_liquid(floor) {
-                        solid += 1.0;
-                    }
-                }
-            }
-            let efficiency = (water / area + solid / area).max(0.0);
-            Some((0, 0.11 * efficiency))
-        }
-        _ => None,
-    }
 }
 
 pub(crate) fn is_conduit(block: i16) -> bool {
@@ -250,7 +189,8 @@ pub(crate) fn is_liquid_bridge(block: i16) -> bool {
 }
 
 pub(crate) fn is_pump(block: i16) -> bool {
-    matches!(block, 283 | 284 | 285 | 295 | 329)
+    crate::game::content::block_stats(block).pump_liquid != -1
+        && crate::game::content::block_stats(block).has_liquids
 }
 
 pub(crate) fn aligned_direction(from: i32, to: i32) -> Option<u8> {
@@ -292,7 +232,7 @@ pub(crate) fn resolve_liquid_destination(
 }
 
 pub(crate) fn same_liquid_amount(tile: &DynamicTile, liquid: i16) -> f32 {
-    if crate::game::turrets::turret(tile.block).is_some() {
+    if crate::game::turrets::turret(tile.block).is_some() || is_pump(tile.block) {
         return stored_liquid_amount(tile, liquid);
     }
     if tile.stored_liquid == liquid || tile.liquid_amount <= 0.0001 {
@@ -438,11 +378,8 @@ pub(crate) fn accept_liquid_from(
     if is_liquid_junction(target.block) {
         return 0.0;
     }
-    // Pump.acceptLiquid is the BuildingComp default (`consumesLiquid`).
-    // Mechanical/rotary/impulse pumps consume nothing; the reinforced pump
-    // only consumes hydrogen as fuel.
-    if is_pump(target.block) && !(target.block == 295 && liquid == HYDROGEN_LIQUID) {
-        return 0.0;
+    if is_pump(target.block) {
+        return super::pumps::feed(&mut target, liquid, amount);
     }
     let Some(capacity) = liquid_capacity(target.block) else {
         return 0.0;
@@ -555,22 +492,13 @@ pub(crate) fn simulate_liquids(
         let Some(snapshot) = world.tiles.get(key).map(|tile| tile.clone()) else {
             continue;
         };
-        let Some((liquid, rate)) = liquid_production(world, &snapshot) else {
-            continue;
-        };
-        let efficiency = power.get(key).copied().unwrap_or(1.0);
-        let time_scale = snapshot.modifiers.time_scale;
-        let Some(capacity) = liquid_capacity(snapshot.block) else {
-            continue;
-        };
-        if let Some(mut pump) = world.tiles.get_mut(key) {
-            let produced = (rate * delta_ticks * time_scale * efficiency)
-                .min((capacity - pump.liquid_amount).max(0.0));
-            if produced > 0.0 {
-                pump.stored_liquid = liquid;
-                pump.liquid_amount += produced;
-                changed = true;
-            }
+        if is_pump(snapshot.block) {
+            changed |= super::pumps::run(
+                world,
+                &snapshot,
+                delta_ticks,
+                power.get(key).copied().unwrap_or(1.),
+            );
         }
     }
     for key in keys {
@@ -599,7 +527,17 @@ pub(crate) fn simulate_liquids(
                 continue;
             }
         }
-        let (source_liquid, source_amount, separate_output) = if snapshot.block == 189 {
+        let pump = is_pump(snapshot.block);
+        if pump
+            && !snapshot.enabled
+            && crate::game::content::block_stats(snapshot.block).no_update_disabled
+        {
+            continue;
+        }
+        let (source_liquid, source_amount, separate_output) = if pump {
+            let (id, amount) = super::pumps::current(world, &snapshot);
+            (id, amount, false)
+        } else if snapshot.block == 189 {
             (3, snapshot.output_liquid_amount, true)
         } else {
             (snapshot.stored_liquid, snapshot.liquid_amount, false)
@@ -632,7 +570,12 @@ pub(crate) fn simulate_liquids(
         };
         let bridge_link = bridge_range.and_then(|range| valid_bridge_link(world, &snapshot, range));
         let directional_liquid_bridge = snapshot.block == 298;
-        let targets: Vec<i32> = if let Some(link) = bridge_link {
+        let targets: Vec<i32> = if pump {
+            crate::network::buildings::router::neighbors(world, &snapshot)
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect()
+        } else if let Some(link) = bridge_link {
             vec![link]
         } else if conduit || directional_liquid_bridge {
             // Conduits move liquid FORWARD only (Conduit.java:144-151).
@@ -674,7 +617,9 @@ pub(crate) fn simulate_liquids(
             if snapshot.occupied.contains(&dest) {
                 continue;
             }
-            let live_amount = if separate_output {
+            let live_amount = if pump {
+                remaining_transfer
+            } else if separate_output {
                 world
                     .tiles
                     .get(&key)
@@ -750,7 +695,13 @@ pub(crate) fn simulate_liquids(
                     if bridge {
                         crate::network::buildings::bridge::mark_flow(&mut source, accepted);
                     }
-                    if separate_output {
+                    if pump {
+                        crate::network::buildings::base::set_liquid(
+                            &mut source,
+                            source_liquid,
+                            remaining_transfer.max(0.),
+                        );
+                    } else if separate_output {
                         source.output_liquid_amount =
                             (source.output_liquid_amount - accepted).max(0.0);
                     } else {

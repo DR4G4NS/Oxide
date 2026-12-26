@@ -16,9 +16,20 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
     Deconstruction,
-    Radar { power: f32, announced: f32 },
+    Radar {
+        power: f32,
+        announced: f32,
+    },
+    Pump {
+        efficiency: f32,
+        warmup: f32,
+        accumulator: f32,
+    },
     Battery(f32),
-    Generation { efficiency: f32, time: f32 },
+    Generation {
+        efficiency: f32,
+        time: f32,
+    },
     LaunchEfficiency(f32),
     LandingPriority(i32),
     Landing(super::landing::Landing),
@@ -32,7 +43,9 @@ pub enum BuildingData {
     Payload(super::payload::Motion),
     Lane(super::payload_conveyor::Lane),
     Unloader(super::unloader::Unloader),
-    Stack { dump: u8 },
+    Stack {
+        dump: u8,
+    },
     Display([f32; 9]),
     Projector(super::projector::Projector),
     Processor(super::processor::Processor),
@@ -178,6 +191,17 @@ impl DynamicTile {
             && match self.building_data.as_deref() {
                 Some(BuildingData::Deconstruction) => {
                     super::construction::is_construct_block(self.block)
+                }
+                Some(BuildingData::Pump {
+                    efficiency,
+                    warmup,
+                    accumulator,
+                }) => {
+                    crate::network::economy::is_pump(self.block)
+                        && (0. ..=1.).contains(efficiency)
+                        && (0. ..=1.).contains(warmup)
+                        && accumulator.is_finite()
+                        && *accumulator >= 0.
                 }
                 Some(BuildingData::Radar { power, announced }) => {
                     self.block == 251

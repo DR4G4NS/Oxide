@@ -59,13 +59,9 @@ pub fn encode_dynamic_tile_sync(
     power: &std::collections::HashMap<i32, f32>,
     world: Option<&DynamicWorld>,
 ) -> std::io::Result<()> {
-    if tile.block == 331 {
-        // Oil extractor (Fracker, 158.1): FrackerBuild has no writeSync
-        // override (SolidPump/Pump chain), so the codec is the base layout
-        // with items+power+liquids and NO progress/warmup tails — unlike
-        // the GenericCrafter path. Verified against the JAR: the old codec
-        // left 8 trailing bytes in VerifyProtocol158.
-        encode_basic_modules_sync(output, tile, power, true, true, true)
+    if crate::network::economy::is_pump(tile.block) {
+        let spec = game_content::block_stats(tile.block);
+        encode_basic_modules_sync(output, tile, power, spec.has_items, spec.has_power, true)
     } else if generic_crafter_time(tile.block).is_some() {
         encode_generic_crafter_sync(output, tile, power)
     } else if crate::game::building::projector(tile.block).is_some() {
@@ -116,15 +112,7 @@ pub fn encode_dynamic_tile_sync(
         encode_simple_wall_sync(output, tile)
     } else if matches!(tile.block, 325..=328 | 330 | 335..=338) {
         encode_drill_sync(output, tile, power)
-    } else if tile.block == 329 {
-        // WaterExtractor (158.1): SolidPump/Fracker chain has no writeSync
-        // override — the base layout with the block modules only (no
-        // progress/warmup tail). Round 74d: added to the periodic batch so
-        // the server's power status reaches the client (the client's
-        // ConsumePower.efficiency == synced power.status; without a snapshot
-        // the extractor stays at status 0 and never mines).
-        encode_basic_modules_sync(output, tile, power, false, true, true)
-    } else if matches!(tile.block, 331 | 333 | 334) {
+    } else if matches!(tile.block, 333 | 334) {
         encode_wall_crafter_sync(output, tile, power)
     } else if matches!(tile.block, 193 | 194) {
         encode_separator_sync(output, tile, power)
@@ -1189,6 +1177,11 @@ pub fn encode_basic_modules_sync_with_items(
     }
     let stats = game_content::block_stats(tile.block);
     let active = match tile.block {
+        _ if crate::network::economy::is_pump(tile.block) => match tile.building_data.as_deref() {
+            Some(super::data::BuildingData::Pump { efficiency, .. }) => *efficiency,
+            _ if tile.stored_liquid >= 0 => efficiency,
+            _ => 0.,
+        },
         // No ore or water at an unplaced drill. Its actual warmup and
         // selected ore take over once the mining tick has run.
         325 | 326
@@ -1470,7 +1463,7 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
 
     if (matches!(
         tile.block,
-        200 | 201 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
+        200 | 201 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
     ) || crate::game::turrets::turret(tile.block).is_some())
         && !tile.liquid_inventory.is_empty()
     {

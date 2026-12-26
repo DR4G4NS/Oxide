@@ -82,6 +82,7 @@ Until subclass-typed state exists:
 | ImpactReactor 316 | `output_liquid_amount` | warmup |
 | ItemSource 412 | `transport_progress` / `unloader_offset` | emit counter / round-robin |
 | HeatSource 418 | `production_progress` / `transport_progress` / `output_liquid_amount` | Craft fraction, warmup and heat output. The heat network also reads the output via `mass_driver_rotation`. |
+| Pumps 283–285, 295, 329 and 331 | `building_data` / `liquid_inventory` / `power_stored` | Pump efficiency, warmup and the sand consumption clock survive JSON checkpoints. The native body has separate liquid tanks, power status where applicable and no progress tail. |
 | Radar 251 | `production_progress` / `building_data` | Saves and snapshots share the discovery progress. `Radar` retains smoothed power and the last announced radius between updates. |
 | Light 420 | `light_color` | Raw RGBA8888 including transparent black. |
 | LaunchPad 426/427 | `production_progress` / `building_data` | Elapsed launch ticks and sampled efficiency. The launch counter persists from MSAV revision 1. |

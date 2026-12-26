@@ -355,6 +355,9 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
     if !tile.enabled {
         return false;
     }
+    if is_pump(tile.block) {
+        return super::pumps::requests_power(world, tile);
+    }
     if matches!(tile.block, 426 | 427) {
         return crate::network::buildings::landing::requests_power(tile);
     }
