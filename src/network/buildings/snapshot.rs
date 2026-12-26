@@ -15,7 +15,7 @@ use crate::network::economy::items_for_team;
 use crate::network::economy::payload::{decode_constructor_recipe, valid_payload_mass_driver_link};
 use crate::network::economy::spec::{
     configured_item, configured_link, factory_recipe, generator_fuel, inventory_count,
-    mass_driver_state, storage_capacity, storage_linked_to_core, valid_mass_driver_link,
+    storage_capacity, storage_linked_to_core,
 };
 use crate::network::economy::*;
 use crate::network::protocol::*;
@@ -2224,42 +2224,10 @@ pub fn encode_mass_driver_sync(
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    let efficiency = power.get(&tile.position).copied().unwrap_or(0.0);
-    super::base::header(output, tile, 11)?;
-    output.write_s(i16::try_from(tile.inventory.len()).unwrap_or(i16::MAX))?;
-    for (item, amount) in &tile.inventory {
-        output.write_s(*item)?;
-        output.write_i(*amount)?;
-    }
-    output.write_s(0)?;
-    output.write_f(efficiency)?;
-    super::base::finish(
-        output,
-        tile,
-        (efficiency.clamp(0.0, 1.0) * 255.0) as u8,
-        255,
-    )?;
-
-    let link = world
-        .and_then(|world| valid_mass_driver_link(world, tile))
-        .or_else(|| {
-            let (width, height) =
-                world.map_or((MAP_WIDTH, MAP_HEIGHT), |world| (world.width, world.height));
-            configured_link(tile, width, height)
-        })
-        .unwrap_or(-1);
-    let state = world.map_or(
-        {
-            if !tile.mass_driver_waiting.is_empty() {
-                1
-            } else if link >= 0 {
-                2
-            } else {
-                0
-            }
-        },
-        |world| mass_driver_state(world, tile),
-    );
+    encode_basic_modules_sync(output, tile, power, true, true, false)?;
+    let (width, height) = world.map_or((MAP_WIDTH, MAP_HEIGHT), |w| (w.width, w.height));
+    let link = configured_link(tile, width, height).unwrap_or(-1);
+    let state = super::driver::Driver::of(tile).phase;
     output.write_i(link)?;
     output.write_f(tile.mass_driver_rotation)?;
     output.write_b(state)?;

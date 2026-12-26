@@ -37,14 +37,15 @@ fn distribution_settings_and_cargo_survive_map_join_and_save() {
     let mut data = vec![];
     let mut records = 0;
     for block in [
-        259, 264, 265, 266, 267, 268, 269, 270, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281,
-        282, 412, 414,
+        259, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280,
+        281, 282, 412, 414,
     ] {
         let mut raw = Vec::new();
         let mut inventory = Vec::new();
         let count = match block {
             259 | 279 => 7,
             266 | 267 | 272..=276 => 1,
+            271 => 48,
             277 => 3,
             280..=282 => 8,
             _ => 0,
@@ -65,6 +66,11 @@ fn distribution_settings_and_cargo_survive_map_join_and_save() {
                 if block == 282 {
                     raw.write_bool(true).unwrap();
                 }
+            }
+            271 => {
+                raw.write_i((9 << 16) | 16).unwrap();
+                raw.write_f(175.25).unwrap();
+                raw.write_b(2).unwrap();
             }
             272 | 273 => raw.write_b(3).unwrap(),
             281 => raw.write_i(1_200_033).unwrap(),
@@ -110,7 +116,7 @@ fn distribution_settings_and_cargo_survive_map_join_and_save() {
         data.extend_from_slice(&chunk);
         records += 1;
     }
-    assert_eq!(records, 21);
+    assert_eq!(records, 22);
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::PathBuf::from(dir).join("distribution.bin"), data).unwrap();
     }
@@ -133,6 +139,8 @@ fn historical_distribution_schemas_do_not_leak_unparsed_bytes_into_config() {
         assert_eq!(tile.config, config);
     }
     for (block, raw) in [
+        (271, vec![0, 0, 0, 0, 0, 0, 0, 0, 3]),
+        (271, vec![0, 0, 0, 0, 127, 128, 0, 0, 0]),
         (272, vec![4]),
         (278, vec![0, 9]),
         (264, vec![0, 22]),

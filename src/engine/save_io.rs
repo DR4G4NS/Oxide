@@ -1662,6 +1662,7 @@ pub(crate) fn apply_msav_building_tail_revision(
     match tile.block {
         257 | 258 | 260 => crate::network::buildings::conveyor::read_tail(tile, extra, revision),
         261 => crate::network::buildings::junction::read_tail(tile, extra, revision),
+        271 => crate::network::buildings::driver::read_tail(tile, extra),
         262 | 263 | 293 | 294 => {
             crate::network::buildings::bridge::read_tail(tile, extra, revision)
         }

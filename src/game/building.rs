@@ -123,3 +123,27 @@ pub fn transport_version(
 pub fn transport(block: i16) -> Option<&'static TransportStats> {
     transport_version(block, crate::compat_target::SimulationVersion::Current)
 }
+
+/// Initialized parameters of the item launcher and both payload launchers.
+#[derive(Clone, Copy, Debug)]
+pub struct DriverStats {
+    pub block: i16,
+    pub range: f32,
+    pub rotate_speed: f32,
+    pub reload: f32,
+    pub capacity: i32,
+    pub minimum: i32,
+    pub translation: f32,
+    pub bullet_speed: f32,
+    pub bullet_lifetime: f32,
+    pub charge_time: f32,
+    pub knockback: f32,
+    pub max_payload_size: f32,
+    pub payload_speed: f32,
+    pub payload_rotate_speed: f32,
+    pub delay: f32,
+}
+static DRIVERS: &[DriverStats] = &include!(concat!(env!("OUT_DIR"), "/driver_stats.rs"));
+pub fn driver(block: i16) -> Option<&'static DriverStats> {
+    DRIVERS.iter().find(|d| d.block == block)
+}

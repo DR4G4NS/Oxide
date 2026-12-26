@@ -96,3 +96,25 @@ pub(crate) fn arc_angle(x: f32, y: f32) -> f32 {
         degrees
     }
 }
+
+fn normalize(angle: f32) -> f32 {
+    (angle % 360.0 + 360.0) % 360.0
+}
+
+pub(crate) fn angle_distance(from: f32, to: f32) -> f32 {
+    let (a, b) = (normalize(from), normalize(to));
+    let d = (a - b).abs();
+    d.min(360.0 - d)
+}
+
+pub(crate) fn turn(from: f32, to: f32, step: f32) -> f32 {
+    if angle_distance(from, to) < step {
+        return to;
+    }
+    let (a, b) = (normalize(from), normalize(to));
+    if (a > b) == ((a - b).abs() < 180.0) {
+        a - step
+    } else {
+        a + step
+    }
+}

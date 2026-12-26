@@ -268,35 +268,12 @@ pub(crate) fn simulate_unloaders(world: &DynamicWorld, delta_ticks: f32) -> bool
 pub(crate) fn valid_mass_driver_link(world: &DynamicWorld, driver: &DynamicTile) -> Option<i32> {
     let target = configured_link(driver, world.width, world.height)?;
     let other = dynamic_at(world, target)?;
-    let x = (driver.position >> 16) as i16 as f32;
-    let y = driver.position as i16 as f32;
-    let tx = (other.position >> 16) as i16 as f32;
-    let ty = other.position as i16 as f32;
+    let range = crate::game::building::driver(driver.block)?.range;
     (other.position != driver.position
-        && other.block == 271
+        && other.block == driver.block
         && other.team == driver.team
-        && (tx - x).hypot(ty - y) <= 55.0)
+        && crate::network::buildings::driver::distance(driver.position, other.position) <= range)
         .then_some(other.position)
-}
-
-pub(crate) fn mass_driver_state(world: &DynamicWorld, driver: &DynamicTile) -> u8 {
-    // Official DriverState transitions (MassDriverBuild.updateTile, 158.1):
-    // accepting (1) while the driver expects incoming items and has at least
-    // minDistribute capacity; shooting (2) ONLY while a shot is firing
-    // (rotation sweep + bolt flight); idle (0) otherwise. The legacy port
-    // returned 2 whenever a link existed, so the client hid the launcher
-    // sprite and never showed the idle/accepting animations.
-    if !driver.mass_driver_waiting.is_empty() && 120 - inventory_total(&driver.inventory) >= 10 {
-        1
-    } else if valid_mass_driver_link(world, driver).is_some()
-        && driver.production_progress > 100.0
-        && !driver.inventory.is_empty()
-    {
-        // Recent shot: the cooldown (200 ticks) is still in its first half.
-        2
-    } else {
-        0
-    }
 }
 
 pub(crate) fn move_toward_angle(current: f32, target: f32, maximum: f32) -> f32 {

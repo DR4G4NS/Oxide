@@ -2781,7 +2781,9 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_b().unwrap(), 255);
     assert_eq!(input.read_i().unwrap(), (40 << 16) | 30);
     assert_eq!(input.read_f().unwrap(), 90.0);
-    assert_eq!(input.read_b().unwrap(), 2);
+    // Configuring a link alone does not advance the driver state.
+    assert_eq!(input.read_b().unwrap(), 0);
+    assert_eq!(input.position() as usize, input.get_ref().len());
 }
 
 #[test]
@@ -10108,6 +10110,10 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     driver_power.insert(driver_source, 1.0);
     driver_power.insert(driver_target, 1.0);
     simulate_mass_drivers(&world, 1.0, &driver_power);
+    let mut body = Vec::new();
+    let current = world.tiles.get(&driver_source).unwrap().clone();
+    encode_mass_driver_sync(&mut body, &current, &driver_power, Some(&world)).unwrap();
+    assert_eq!(body.last(), Some(&2), "shooting after the first update");
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_source).unwrap().inventory),
         12
@@ -10132,7 +10138,11 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             .mass_driver_rotation,
         95.0
     );
-    simulate_mass_drivers(&world, 17.0, &driver_power);
+    // The first launcher updates before the receiver. Both finish aiming
+    // on tick 18 and the first bolt launches one update later.
+    for _ in 0..18 {
+        simulate_mass_drivers(&world, 1., &driver_power);
+    }
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_source).unwrap().inventory),
         0
@@ -10146,7 +10156,9 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             .len(),
         1
     );
-    simulate_mass_drivers(&world, 14.0, &driver_power);
+    for _ in 0..11 {
+        simulate_mass_drivers(&world, 1., &driver_power);
+    }
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_target).unwrap().inventory),
         0
@@ -10175,7 +10187,9 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         world.tiles.insert(source_position, queued);
         driver_power.insert(source_position, 1.0);
     }
-    simulate_mass_drivers(&world, 36.0, &driver_power);
+    for _ in 0..39 {
+        simulate_mass_drivers(&world, 1., &driver_power);
+    }
     assert_eq!(
         world.tiles.get(&driver_target).unwrap().mass_driver_waiting,
         vec![queued_source_a, queued_source_b]

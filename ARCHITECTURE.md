@@ -89,6 +89,7 @@ Until subclass-typed state exists:
 | BeamDrill 335/336 | `transport_progress` / `production_progress` | elapsed drill time / warmup (0..=1) |
 | BeamDrill 335/336 | `liquid_inventory` | hydrogen and optional nitrogen, with hydrogen mirrored in `stored_liquid` |
 | Duct 272–276 and router 266/267 | `stored_item` / `stored_amount` | One item from the base ItemModule. Ducts accept `transport_progress` down to −1 on the input tick. |
+| Mass driver 271 | `mass_driver_rotation` / `mass_driver_waiting` / `mass_driver_incoming` / `building_data` | Angle, shooter order and cargo in flight. The driver retains reload fraction, state, output cursor, and release timers. `production_progress` mirrors remaining reload ticks for older checkpoints. |
 | Unloader 270 | `transport_progress` / `building_data` | Accumulated time, next material and neighbor service order. Filters come from the TypeIO config. |
 | Ducts 272–278, 280 and 298 | `building_data` / `duct_rec_dir` / `transport_progress` / `unloader_offset` | Entry side, accumulated time, output cursor and partial stack unloading. Duct bridge 277 retains its timer in `production_progress`. The two directional bridges rebuild feeder slots from live links. |
 | Router and distributor 266, 267 | `building_data` / `stored_item` / `transport_progress` | Each item type has its own output cursor. The last input identifies a returning overflow gate. |

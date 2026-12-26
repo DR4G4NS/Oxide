@@ -457,13 +457,7 @@ pub(crate) fn read_tail(t: &mut DynamicTile, raw: &[u8], revision: u8) -> Result
     if input.position() != raw.len() as u64 || !state.valid(t.block) {
         return Err(invalid("invalid bridge body"));
     }
-    let mut config = vec![0];
-    if link != -1 {
-        config[0] = 7;
-        config.write_i((link >> 16) - (t.position >> 16))?;
-        config.write_i(i32::from(link as i16) - i32::from(t.position as i16))?;
-    }
-    t.config = config;
+    t.config = super::driver::config(t.position, link)?;
     state.store(t);
     Ok(())
 }

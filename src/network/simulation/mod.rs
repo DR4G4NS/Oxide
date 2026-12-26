@@ -104,8 +104,8 @@ use crate::network::economy::simulate_unit_factories;
 use crate::network::economy::simulate_unit_payload_entries;
 use crate::network::economy::spec::{
     accept_logistics_item_from, angle_near, generator_fuel, inventory_add, inventory_count,
-    inventory_remove, inventory_total, mass_driver_state, move_toward_angle, offset_position,
-    storage_capacity, valid_mass_driver_link,
+    inventory_remove, inventory_total, move_toward_angle, offset_position, storage_capacity,
+    valid_mass_driver_link,
 };
 use crate::network::economy::update_power_network;
 use crate::network::outbound::broadcast;

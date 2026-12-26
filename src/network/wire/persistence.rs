@@ -449,7 +449,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 })
             && (tile.block == 271 || tile.mass_driver_incoming.is_empty())
             && tile.mass_driver_rotation.is_finite()
-            && (0.0..360.0).contains(&tile.mass_driver_rotation)
+            && (if tile.block == 271 {
+                crate::network::buildings::driver::valid_angle(tile.mass_driver_rotation)
+            } else {
+                (0.0..360.0).contains(&tile.mass_driver_rotation)
+            })
             && tile.mass_driver_waiting.len() <= 64
             && tile
                 .mass_driver_waiting

@@ -120,27 +120,7 @@ pub(super) fn on_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUn
     }
 }
 
-fn normalize(angle: f32) -> f32 {
-    (angle % 360.0 + 360.0) % 360.0
-}
-
-pub(super) fn angle_distance(from: f32, to: f32) -> f32 {
-    let (a, b) = (normalize(from), normalize(to));
-    let d = (a - b).abs();
-    d.min(360.0 - d)
-}
-
-pub(super) fn turn(from: f32, to: f32, step: f32) -> f32 {
-    if angle_distance(from, to) < step {
-        return to;
-    }
-    let (a, b) = (normalize(from), normalize(to));
-    if (a > b) == ((a - b).abs() < 180.0) {
-        a - step
-    } else {
-        a + step
-    }
-}
+pub(super) use crate::game::{angle_distance, turn};
 
 fn align(m: &mut Mount, w: &MountStats, unit: &EnemyUnit, delta: f32, can_fire: bool) {
     let mut origin = (unit.x, unit.y);

@@ -24,6 +24,9 @@ public final class CheckDistribution {
         if(count>0 && (t.items.get(item)!=count || t.items.total()!=count))throw new AssertionError(kind+" inventory");
         if(t instanceof StackConveyorBuild belt && (belt.link!=((9<<16)|16) || belt.cooldown!=0.625f))
             throw new AssertionError("lost stack state");
+        if(t instanceof mindustry.world.blocks.distribution.MassDriver.MassDriverBuild driver &&
+            (driver.link!=((9<<16)|16) || driver.rotation!=175.25f || driver.state.ordinal()!=2))
+            throw new AssertionError("lost driver link, rotation or state");
         if(t instanceof DuctBuild duct && (duct.recDir!=3 || duct.current!=item))
             throw new AssertionError("lost duct input");
         if(t instanceof DirectionalUnloaderBuild unloader && unloader.offset!=17)
@@ -42,7 +45,7 @@ public final class CheckDistribution {
         CheckTerrain.init();
         int frames=0;
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"distribution.bin"))))){
-            for(int i=0;i<21;i++){
+            for(int i=0;i<22;i++){
                 int id=in.readShort(),count=in.readInt();
                 byte[] sync=in.readNBytes(in.readInt());
                 byte[] save=in.readNBytes(in.readInt());

@@ -35,6 +35,7 @@ pub(crate) mod config;
 pub mod conveyor;
 pub mod data;
 pub(crate) mod distribution;
+pub mod driver;
 pub mod duct;
 pub(crate) mod logic_io;
 pub mod placement;
