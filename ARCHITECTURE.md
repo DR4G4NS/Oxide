@@ -89,6 +89,7 @@ Until subclass-typed state exists:
 | BeamDrill 335/336 | `transport_progress` / `production_progress` | elapsed drill time / warmup (0..=1) |
 | BeamDrill 335/336 | `liquid_inventory` | hydrogen and optional nitrogen, with hydrogen mirrored in `stored_liquid` |
 | Duct 272–276 and router 266/267 | `stored_item` / `stored_amount` | One item from the base ItemModule. Ducts accept `transport_progress` down to −1 on the input tick. |
+| Router and distributor 266, 267 | `building_data` / `stored_item` / `transport_progress` | Each item type has its own output cursor. The last input identifies a returning overflow gate. |
 | Bridges 262, 263, 293, 294 | `building_data` / `inventory` | Link state, warmup, activity, ingress and a separate timed buffer on 262. Older conveyor queues migrate on first use. |
 | Junction 261 | `building_data` / `junction_items` | Four independent queues of absolute entry times, mirrored to relative delays for older JSON readers |
 | Stack conveyor 259/279 | `stack_link` / `stack_cooldown` | Packed position of the source and remaining reeling time, with the stack in `conveyor_items` |

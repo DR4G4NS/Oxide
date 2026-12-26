@@ -112,17 +112,11 @@ pub(crate) fn item_storage_target(
             team: storage.team,
         });
     }
-    let capacity = storage_capacity(storage.block)
-        .or(match storage.block {
-            271 => Some(120),
-            266 => Some(1),
-            267 => Some(2),
-            265 => Some(32),
-            268 | 269 => Some(1),
-            262 | 263 => Some(10),
-            _ => None,
-        })
-        .unwrap_or(30);
+    let capacity = storage_capacity(storage.block).unwrap_or_else(|| match storage.block {
+        261 | 264..=270 => 0,
+        262 | 263 | 271 => crate::game::content::block_stats(storage.block).item_capacity,
+        _ => 30,
+    });
     Some(ItemStorageTarget::Dynamic {
         position: storage.position,
         linked_to_core: storage_linked_to_core(world, &storage),
@@ -253,9 +247,29 @@ pub(crate) fn deposit_player_inventory(
         ItemStorageTarget::Dynamic {
             position, capacity, ..
         } => {
+            if capacity <= 0 {
+                return None;
+            }
+            let snapshot = world.tiles.get(&position)?.clone();
+            let linked = match snapshot.block {
+                262 | 263 => crate::network::buildings::bridge::accepts(world, &snapshot, position),
+                271 => valid_mass_driver_link(world, &snapshot).is_some(),
+                _ => true,
+            };
+            if !linked {
+                return None;
+            }
             let mut storage = world.tiles.get_mut(&position)?;
-            let accepted =
-                requested_amount.min(capacity.saturating_sub(inventory_total(&storage.inventory)));
+            if storage.block != snapshot.block || storage.generation != snapshot.generation {
+                return None;
+            }
+            let total = inventory_total(&storage.inventory);
+            let used = if matches!(storage.block, 262 | 263 | 271) && total < capacity {
+                inventory_count(&storage.inventory, item)
+            } else {
+                total
+            };
+            let accepted = requested_amount.min(capacity.saturating_sub(used)).max(0);
             inventory_add(&mut storage.inventory, item, accepted);
             accepted
         }

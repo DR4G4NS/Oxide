@@ -346,28 +346,12 @@ pub(crate) fn accepts(world: &DynamicWorld, t: &DynamicTile, from: i32) -> bool 
     direction(t.position, link) != direction(t.position, edge)
 }
 
-pub(crate) fn accept_item(
-    world: &DynamicWorld,
-    t: &DynamicTile,
-    from: Option<i32>,
-    id: i16,
-) -> bool {
-    if !from.is_some_and(|p| accepts(world, t, p)) {
-        return false;
+pub(crate) fn insert(live: &mut DynamicTile, id: i16, now: f32) -> bool {
+    if Bridge::current(live).is_none() {
+        let state = Bridge::recover(live, now);
+        state.store(live);
     }
-    let now = *world.game_state.simulation_time.read();
-    let Some(mut live) = world
-        .tiles
-        .get_mut(&t.position)
-        .filter(|b| b.block == t.block)
-    else {
-        return false;
-    };
-    if Bridge::current(&live).is_none() {
-        let state = Bridge::recover(&mut live, now);
-        state.store(&mut live);
-    }
-    if inventory_total(&live.inventory) >= stats(t.block).capacity {
+    if inventory_total(&live.inventory) >= stats(live.block).capacity {
         return false;
     }
     inventory_add(&mut live.inventory, id, 1);

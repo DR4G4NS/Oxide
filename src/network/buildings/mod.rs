@@ -41,6 +41,7 @@ pub(crate) mod processor;
 pub mod projector;
 pub mod puddles;
 pub mod reactor;
+pub mod router;
 pub mod sandbox;
 pub mod snapshot;
 pub(crate) mod spills;

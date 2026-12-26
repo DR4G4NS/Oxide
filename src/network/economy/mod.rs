@@ -44,9 +44,8 @@ pub(crate) use spec::{
     configured_link, dominant_drill_ore, drill_parameters, dump_drill_item, factory_recipe,
     generator_fuel, inventory_add, inventory_count, inventory_remove, inventory_total,
     item_transport_speed, mass_driver_state, move_toward_angle, offset_position,
-    route_instant_item, simulate_junctions, simulate_reactors, simulate_unloaders,
-    storage_capacity, storage_linked_to_core, valid_bridge_link, valid_mass_driver_link,
-    FactoryRecipe,
+    simulate_junctions, simulate_reactors, simulate_unloaders, storage_capacity,
+    storage_linked_to_core, valid_bridge_link, valid_mass_driver_link, FactoryRecipe,
 };
 
 pub(crate) mod payload;

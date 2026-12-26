@@ -8450,14 +8450,16 @@ fn sorter_config(item: i16) -> Vec<u8> {
     vec![5, 0, (item >> 8) as u8, (item & 0xff) as u8]
 }
 
-/// Router.java speed = 8f with time += 1/speed * delta(): one item leaves
-/// every 8 ticks, not every 10 (M2).
+/// Router-to-router transfers are delayed, while ordinary machines can
+/// take the first item immediately.
 #[test]
-fn router_forwards_one_item_every_eight_ticks() {
+fn router_chain_waits_eight_ticks_before_the_second_router_can_forward() {
     let world = erekir_test_world();
     let router_pos = (10 << 16) | 10;
     logistics_tile(&world, router_pos, 266, 0);
-    let void_pos = (11 << 16) | 10;
+    let second = (11 << 16) | 10;
+    logistics_tile(&world, second, 266, 0);
+    let void_pos = (12 << 16) | 10;
     logistics_tile(&world, void_pos, 413, 0);
     assert!(accept_logistics_item_from(&world, router_pos, 5, None, 0));
     let no_power = HashMap::new();
@@ -8471,6 +8473,11 @@ fn router_forwards_one_item_every_eight_ticks() {
     }
     simulate_logistics(&world, 1.0, &no_power);
     assert_eq!(world.tiles.get(&router_pos).unwrap().stored_amount, 0);
+    assert_eq!(world.tiles.get(&second).unwrap().stored_amount, 0);
+    world.tiles.remove(&router_pos);
+    assert!(accept_logistics_item_from(&world, second, 5, None, 0));
+    simulate_logistics(&world, 1., &no_power);
+    assert_eq!(world.tiles.get(&second).unwrap().stored_amount, 0);
 }
 
 /// ((item == sortItem) != invert) == enabled (Sorter.java:116): a disabled
@@ -11594,3 +11601,4 @@ mod belts;
 mod bridges;
 mod junction;
 mod projectors;
+mod routing;

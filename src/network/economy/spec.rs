@@ -37,8 +37,6 @@ pub(crate) fn item_transport_speed(
     let s = crate::game::building::transport_version(block, version)?;
     match block {
         257 | 258 | 260 => Some(s.speed),
-        262 | 266 | 267 => Some(1.0 / s.speed),
-        263 => Some(1.0 / s.transport_time),
         _ => None,
     }
 }
@@ -104,129 +102,147 @@ pub(crate) fn accept_logistics_item_from(
     source: Option<i32>,
     depth: u8,
 ) -> bool {
-    if depth >= 8 {
+    offer(world, position, item, source, depth, true)
+}
+
+/// Read-only acceptItem. No inventory, selector, clock or team statistic
+/// changes until an output is chosen and handleItem is actually called.
+pub(crate) fn can_receive(
+    world: &DynamicWorld,
+    position: i32,
+    item: i16,
+    source: Option<i32>,
+    depth: u8,
+) -> bool {
+    offer(world, position, item, source, depth, false)
+}
+
+fn offer_core(world: &DynamicWorld, team: u8, item: i16, send: bool) -> bool {
+    if send {
+        return crate::network::core_inventory::deposit_core_items(world, team, item, 1) == 1;
+    }
+    let cap = crate::network::core_inventory::core_item_capacity(world, team);
+    cap > 0
+        && (world.wave_rules.read().core_incinerates
+            || items_for_team(world, team)
+                .get(item as usize)
+                .copied()
+                .unwrap_or(0)
+                < cap)
+}
+
+fn offer(
+    world: &DynamicWorld,
+    position: i32,
+    item: i16,
+    source: Option<i32>,
+    depth: u8,
+    send: bool,
+) -> bool {
+    use crate::network::buildings::{bridge, junction, router};
+    if depth >= 8 || !(0..22).contains(&item) {
         return false;
     }
     if matches!(base_block(world, position), 339..=344) {
-        // Deposit into the CORE'S OWN team inventory (official
-        // `CoreBuild.items` of that team). Cores are base buildings, so the
-        // team comes from the registered per-team core map (fallback: 1).
         let team = crate::network::world::core_team_at_position(world, position).unwrap_or(1);
-        return crate::network::core_inventory::deposit_core_items(world, team, item, 1) == 1;
+        return offer_core(world, team, item, send);
     }
-    let Some(target_key) = dynamic_at(world, position).map(|tile| tile.position) else {
+    let Some(mut t) = dynamic_at(world, position) else {
         return false;
     };
-    let Some(snapshot) = world.tiles.get(&target_key).map(|tile| tile.clone()) else {
-        return false;
-    };
-    // ItemVoid.handleItem discards synchronously; its fake flow module is not
-    // persistent building inventory.
-    if snapshot.block == 413 {
-        return snapshot.enabled;
+    let key = t.position;
+    if matches!(t.block, 339..=344) || storage_linked_to_core(world, &t) {
+        return offer_core(world, t.team, item, send);
     }
-    // Incinerator.acceptItem (Incinerator.java:66-69): burns ANY item while
-    // enabled. The official heat > 0.5f warmup gate is approximated as
-    // immediately hot once powered (the burn is synchronous like ItemVoid).
-    if snapshot.block == 198 {
-        return snapshot.enabled;
+    if matches!(t.block, 198 | 413) {
+        return t.enabled;
     }
-    // Stack conveyors (plastanium 259, surge 279) take items through the
-    // official StackConveyorBuild.acceptItem gates (state/cooldown/capacity),
-    // not the generic conveyor queue (round 74: a normal conveyor feeding a
-    // plastanium belt bypassed the machine and corrupted its client state).
-    if matches!(snapshot.block, 259 | 279) {
-        let source_position = source.unwrap_or(position);
-        return crate::network::economy::duct_accept_item(world, position, item, source_position)
-            && {
-                crate::network::economy::duct_store_item(world, position, item);
-                true
-            };
-    }
-    if snapshot.block == 408 {
-        if inventory_total(&snapshot.inventory) >= 100 {
+    if matches!(t.block, 259 | 279 | 272..=277 | 280) {
+        let from = source.unwrap_or(position);
+        if !duct_accept_item(world, key, item, from) {
             return false;
         }
-        if let Some(mut loader) = world.tiles.get_mut(&target_key) {
-            inventory_add(&mut loader.inventory, item, 1);
-            return true;
+        if send {
+            duct_store_item(world, key, item);
         }
+        return true;
+    }
+    if router::instant(t.block) {
+        return source.is_some_and(|from| router::route(world, &t, from, item, depth + 1, send));
+    }
+    if is_plain_conveyor(t.block) {
+        return super::transport::offer_plain_conveyor(world, t, item, source, send);
+    }
+    if matches!(t.block, 266 | 267)
+        && source
+            .and_then(|p| dynamic_at(world, p))
+            .is_some_and(|s| s.team != t.team)
+    {
         return false;
     }
-    if let Some(capacity) = storage_capacity(snapshot.block) {
-        if storage_linked_to_core(world, &snapshot) {
-            // A core-linked vault routes into ITS OWN team's core inventory.
-            return crate::network::core_inventory::deposit_core_items(
-                world,
-                snapshot.team,
-                item,
-                1,
-            ) == 1;
-        }
-        if inventory_count(&snapshot.inventory, item) >= capacity {
+    if t.block == 271 && valid_mass_driver_link(world, &t).is_none() {
+        return false;
+    }
+    if matches!(t.block, 262 | 263) && !source.is_some_and(|from| bridge::accepts(world, &t, from))
+    {
+        return false;
+    }
+    let mut dir = 0;
+    if t.block == 261 {
+        let Some(origin) = source else {
             return false;
-        }
-        if let Some(mut storage) = world.tiles.get_mut(&target_key) {
-            inventory_add(&mut storage.inventory, item, 1);
-            return true;
-        }
-        return false;
-    }
-    if snapshot.block == 271 {
-        if valid_mass_driver_link(world, &snapshot).is_none()
-            || inventory_total(&snapshot.inventory) >= 120
+        };
+        let edge = dynamic_at(world, origin)
+            .as_ref()
+            .and_then(|s| conveyor_facing_edge(s, key))
+            .unwrap_or(origin);
+        let Some(d) = tile_relative_to(edge, key) else {
+            return false;
+        };
+        let output = offset_position(key, d);
+        if dynamic_at(world, output).is_none_or(|q| q.team != t.team)
+            && crate::network::world::core_team_at_position(world, output) != Some(t.team)
         {
             return false;
         }
-        if let Some(mut driver) = world.tiles.get_mut(&target_key) {
-            inventory_add(&mut driver.inventory, item, 1);
-            return true;
-        }
-        return false;
+        dir = d;
     }
-    if snapshot.block == 261 {
-        let Some(source) = source else {
-            return false;
-        };
-        let Some(direction) =
-            (0..4u8).find(|rotation| offset_position(source, *rotation) == snapshot.position)
-        else {
-            return false;
-        };
-        let output = offset_position(snapshot.position, direction);
-        if dynamic_at(world, output).is_none_or(|tile| tile.team != snapshot.team) {
-            return false;
-        }
-        let now = *world.game_state.simulation_time.read();
-        return world.tiles.get_mut(&target_key).is_some_and(|mut t| {
-            crate::network::buildings::junction::accept(&mut t, direction, item, now)
-        });
-    }
-    if matches!(snapshot.block, 264 | 265 | 268 | 269) {
-        let Some(source) = source else {
-            return false;
-        };
-        return route_instant_item(world, &snapshot, source, item, depth + 1);
-    }
-    if is_plain_conveyor(snapshot.block) {
-        return accept_plain_conveyor_item(world, target_key, item, source);
-    }
-    if matches!(snapshot.block, 262 | 263) {
-        return crate::network::buildings::bridge::accept_item(world, &snapshot, source, item);
-    }
-    let Some(mut target) = world.tiles.get_mut(&target_key) else {
-        return false;
+    let apply = |slot: &mut DynamicTile| match slot.block {
+        261 => junction::accept(slot, dir, item, *world.game_state.simulation_time.read()),
+        262 | 263 => bridge::insert(slot, item, *world.game_state.simulation_time.read()),
+        266 | 267 => router::insert(slot, source, item),
+        _ => insert_inventory(world, slot, item),
     };
-    if matches!(target.block, 266 | 267) {
-        if target.stored_amount > 0 {
+    if send {
+        world
+            .tiles
+            .get_mut(&key)
+            .filter(|q| q.block == t.block && q.generation == t.generation)
+            .is_some_and(|mut live| apply(&mut live))
+    } else {
+        apply(&mut t)
+    }
+}
+
+fn insert_inventory(world: &DynamicWorld, target: &mut DynamicTile, item: i16) -> bool {
+    if matches!(target.block, 271 | 408) {
+        if inventory_total(&target.inventory)
+            >= crate::game::content::block_stats(target.block).item_capacity
+        {
             return false;
         }
-        target.stored_item = item;
-        target.stored_amount = 1;
+        inventory_add(&mut target.inventory, item, 1);
+        return true;
+    }
+    if let Some(capacity) = storage_capacity(target.block) {
+        if inventory_count(&target.inventory, item) >= capacity {
+            return false;
+        }
+        inventory_add(&mut target.inventory, item, 1);
         return true;
     }
     if crate::game::turrets::turret(target.block).is_some() {
-        return crate::network::buildings::turret::insert(&mut target, item);
+        return crate::network::buildings::turret::insert(target, item);
     }
     if let Some(s) = crate::game::building::projector(target.block) {
         if !s.items().any(|id| id == item)
@@ -276,12 +292,9 @@ pub(crate) fn accept_logistics_item_from(
         return true;
     }
     if let Some(plan) = unit_factory_recipe(target.block, &target.config) {
-        let cost_multiplier = world.wave_rules.read().unit_cost_multiplier.max(0.0)
-            * world
-                .wave_rules
-                .read()
-                .team_rule(target.team)
-                .unit_cost_multiplier;
+        let rules = world.wave_rules.read();
+        let cost_multiplier =
+            rules.unit_cost_multiplier.max(0.) * rules.team_rule(target.team).unit_cost_multiplier;
         let capacity = (unit_factory_item_capacity(target.block, item) as f32 * cost_multiplier)
             .round() as i32;
         if capacity == 0
@@ -297,12 +310,9 @@ pub(crate) fn accept_logistics_item_from(
         return true;
     }
     if let Some(recipe) = reconstructor_recipe(target.block) {
-        let cost_multiplier = world.wave_rules.read().unit_cost_multiplier.max(0.0)
-            * world
-                .wave_rules
-                .read()
-                .team_rule(target.team)
-                .unit_cost_multiplier;
+        let rules = world.wave_rules.read();
+        let cost_multiplier =
+            rules.unit_cost_multiplier.max(0.) * rules.team_rule(target.team).unit_cost_multiplier;
         let capacity = (reconstructor_item_capacity(target.block, item) as f32
             * cost_multiplier.max(0.0))
         .round() as i32;
@@ -536,114 +546,6 @@ pub(crate) fn move_toward_angle(current: f32, target: f32, maximum: f32) -> f32 
 
 pub(crate) fn angle_near(current: f32, target: f32, tolerance: f32) -> bool {
     ((target - current + 180.0).rem_euclid(360.0) - 180.0).abs() <= tolerance
-}
-
-pub(crate) fn route_instant_item(
-    world: &DynamicWorld,
-    block: &DynamicTile,
-    source: i32,
-    item: i16,
-    depth: u8,
-) -> bool {
-    let Some(forward) =
-        (0..4u8).find(|rotation| offset_position(source, *rotation) == block.position)
-    else {
-        return false;
-    };
-    // instantTransfer family (Sorter.isSame): sorters 264/265 and overflow
-    // gates 268/269 reject chained transfers through each other.
-    let is_instant = |position: i32| -> bool {
-        world
-            .tiles
-            .get(&position)
-            .map(|tile| matches!(tile.block, 264 | 265 | 268 | 269))
-            .unwrap_or(false)
-    };
-    let source_instant = is_instant(source);
-    let straight = offset_position(block.position, forward);
-    // Sorter.java getTileTarget probes a = nearby(mod(dir - 1, 4)) and
-    // b = nearby(mod(dir + 1, 4)); the gate labels swap because its `from`
-    // points back at the source ((from + 2) % 4 is straight).
-    let side_ccw = offset_position(block.position, (forward + 3) % 4);
-    let side_cw = offset_position(block.position, (forward + 1) % 4);
-    let accept_target =
-        |target: i32| accept_logistics_item_from(world, target, item, Some(block.position), depth);
-
-    // Ordered candidate list; the first accepting probe delivers (each
-    // accept attempt IS the deposit), mirroring the official
-    // sole-side / both-side tie-break outcomes.
-    let mut candidates: Vec<i32> = Vec::with_capacity(3);
-    // Side-alternation flip bit: sorters use `dir`, gates use
-    // `from = dir + 2` (Sorter.java:134 / OverflowGate.java:77).
-    let mut flip_mask = 0u8;
-    match block.block {
-        264 | 265 => {
-            let invert = block.block == 265;
-            let selected = configured_item(&block.config);
-            // ((item == sortItem) != invert) == enabled (Sorter.java:116):
-            // a disabled sorter never routes straight.
-            let goes_straight = ((selected == Some(item)) != invert) == block.enabled;
-            if goes_straight {
-                // Prevent 3-chains: source and straight target both
-                // instantTransfer blocks (Sorter.java:119-121).
-                if !(source_instant && is_instant(straight)) {
-                    candidates.push(straight);
-                }
-            } else {
-                flip_mask = 1u8 << forward;
-                if block.rotation & flip_mask == 0 {
-                    candidates.push(side_ccw);
-                    candidates.push(side_cw);
-                } else {
-                    candidates.push(side_cw);
-                    candidates.push(side_ccw);
-                }
-            }
-        }
-        268 | 269 => {
-            let invert = block.block == 269;
-            // inv = invert == enabled (OverflowGate.java:60): a normal
-            // powered gate runs forward-first and overflows to the sides
-            // only when straight refuses; inverted swaps the priority.
-            let inv = invert == block.enabled;
-            let straight_conflict = source_instant && is_instant(straight);
-            let gate_mask = 1u8 << ((forward + 2) % 4);
-            flip_mask = gate_mask;
-            let sides_first = inv || straight_conflict;
-            let bit_clear = block.rotation & gate_mask == 0;
-            let (first_side, second_side) = if bit_clear {
-                (side_cw, side_ccw)
-            } else {
-                (side_ccw, side_cw)
-            };
-            if sides_first {
-                candidates.push(first_side);
-                candidates.push(second_side);
-                if !straight_conflict {
-                    candidates.push(straight);
-                }
-            } else {
-                candidates.push(straight);
-                candidates.push(first_side);
-                candidates.push(second_side);
-            }
-        }
-        _ => return false,
-    }
-    for candidate in candidates {
-        if candidate == source {
-            continue;
-        }
-        if accept_target(candidate) {
-            if flip_mask != 0 {
-                if let Some(mut tile) = world.tiles.get_mut(&block.position) {
-                    tile.rotation ^= flip_mask;
-                }
-            }
-            return true;
-        }
-    }
-    false
 }
 
 pub(crate) fn configured_item(config: &[u8]) -> Option<i16> {

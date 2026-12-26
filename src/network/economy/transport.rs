@@ -98,6 +98,16 @@ pub(crate) fn accept_plain_conveyor_item(
     let Some(snapshot) = world.tiles.get(&target_key).map(|tile| tile.clone()) else {
         return false;
     };
+    offer_plain_conveyor(world, snapshot, item, source, true)
+}
+pub(super) fn offer_plain_conveyor(
+    world: &DynamicWorld,
+    snapshot: DynamicTile,
+    item: i16,
+    source: Option<i32>,
+    send: bool,
+) -> bool {
+    let target_key = snapshot.position;
     if !is_plain_conveyor(snapshot.block) {
         return false;
     }
@@ -150,6 +160,9 @@ pub(crate) fn accept_plain_conveyor_item(
         return false;
     }
 
+    if !send {
+        return true;
+    }
     belt.insert(&mut items, item, offset);
     if let Some(mut conveyor) = world.tiles.get_mut(&target_key) {
         belt.store(&mut conveyor, items);
@@ -595,6 +608,10 @@ pub(crate) fn simulate_logistics(
             );
             continue;
         }
+        if matches!(tile.block, 266 | 267) {
+            changed |= crate::network::buildings::router::advance(world, tile, delta_ticks);
+            continue;
+        }
         let Some(speed) = item_transport_speed(tile.block, world.game_state.simulation_version)
         else {
             continue;
@@ -643,52 +660,6 @@ pub(crate) fn simulate_logistics(
             }
             changed = true;
             continue;
-        }
-        if !tile.enabled || tile.stored_amount <= 0 || !matches!(tile.block, 266 | 267) {
-            continue;
-        }
-        let progress = tile.transport_progress + speed * (delta_ticks * tile.modifiers.time_scale);
-        let mut delivered = None;
-        if progress >= 1. {
-            let targets: Vec<(i32, u8)> = if tile.block == 267 {
-                let mut outputs = Vec::new();
-                for occupied in &tile.occupied {
-                    for rotation in 0..4 {
-                        let target = offset_position(*occupied, rotation);
-                        if !tile.occupied.contains(&target)
-                            && !outputs
-                                .iter()
-                                .any(|(position, _): &(i32, u8)| *position == target)
-                        {
-                            outputs.push((target, rotation));
-                        }
-                    }
-                }
-                if !outputs.is_empty() {
-                    let start = tile.rotation as usize % outputs.len();
-                    outputs.rotate_left(start);
-                }
-                outputs
-            } else {
-                (0..4)
-                    .map(|step| (tile.rotation + step) % 4)
-                    .map(|rotation| (offset_position(tile.position, rotation), rotation))
-                    .collect()
-            };
-            delivered = targets.into_iter().find(|(out, _)| {
-                accept_logistics_item_from(world, *out, tile.stored_item, Some(tile.position), 0)
-            });
-        }
-        if let Some(mut router) = world.tiles.get_mut(&key) {
-            if let Some((_, rotation)) = delivered {
-                router.rotation = (rotation + 1) % 4;
-                router.stored_item = -1;
-                router.stored_amount = 0;
-                router.transport_progress = 0.;
-            } else {
-                router.transport_progress = progress.min(1. - f32::EPSILON);
-            }
-            changed = true;
         }
     }
     changed

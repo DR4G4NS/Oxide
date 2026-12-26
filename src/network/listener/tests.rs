@@ -2069,6 +2069,56 @@ fn player() -> SessionPlayer {
 }
 
 #[test]
+fn possessed_router_holds_items_until_the_player_aims_and_fires() {
+    let (world, _, _, _) = legacy_weapons_test_world();
+    let position = (40 << 16) | 40;
+    let near = (41 << 16) | 40;
+    let north = (40 << 16) | 41;
+    for (key, block) in [(position, 266), (near, 413), (north, 257)] {
+        world.tiles.insert(
+            key,
+            DynamicTile {
+                position: key,
+                block,
+                team: 1,
+                enabled: true,
+                occupied: vec![key],
+                rotation: u8::from(block == 257),
+                stored_item: -1,
+                ..Default::default()
+            },
+        );
+    }
+    let mut actor = player();
+    actor.x = 320.;
+    actor.y = 320.;
+    actor.mouse_x = 320.;
+    actor.mouse_y = 370.;
+    actor.carried_item = 0;
+    actor.carried_amount = 3;
+    assert!(
+        crate::network::wire::transfer::deposit_player_inventory(&mut actor, &world, position)
+            .is_none()
+    );
+    assert_eq!(actor.carried_amount, 3);
+    actor.controlled_unit = ControlledUnit::Building(position);
+    world.player_sessions.insert(actor.id, actor);
+    assert!(accept_logistics_item_from(
+        &world,
+        position,
+        3,
+        Some(near),
+        0
+    ));
+    simulate_logistics(&world, 10., &HashMap::new());
+    assert_eq!(world.tiles.get(&position).unwrap().stored_amount, 1);
+    world.player_sessions.get_mut(&1).unwrap().shooting = true;
+    simulate_logistics(&world, 1., &HashMap::new());
+    assert_eq!(world.tiles.get(&position).unwrap().stored_amount, 0);
+    assert_eq!(world.tiles.get(&north).unwrap().stored_item, 3);
+}
+
+#[test]
 fn client_snapshot_is_decoded_and_movement_is_bounded() {
     let mut bytes = Vec::new();
     bytes.write_i(7).unwrap();
