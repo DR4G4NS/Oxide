@@ -65,10 +65,11 @@ pub(crate) use turrets::{
     simulate_base_menders, simulate_base_turrets, simulate_turrets, ControlledWeaponInput,
     ManualAim,
 };
+pub(crate) mod avatar;
 mod contact;
 mod homing;
 mod motion;
-mod mounts;
+pub(crate) mod mounts;
 mod projectiles;
 pub(crate) use projectiles::{
     encode_create_bullet_payload, encode_projectile_replay_payload, enemy_projectile_volley,
@@ -1186,6 +1187,15 @@ mod tests {
     fn p201_reign_and_cyerce_frags_spawn_on_parent_expiry() {
         let (world, _) = test_world();
         let (connections, mut _rx) = recording_connections();
+        // Reign fragments can expire in their first update (life scale
+        // 0..1). Use a reproducible draw with all three living past tick one.
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
         // Leave the 7-unit creation radius clear so a first-frame
         // collision cannot consume a child before we count it.
         let mut target = enemy_unit(1);

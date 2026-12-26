@@ -149,13 +149,16 @@ pub(super) fn unit_line_targets(
             .players
             .iter()
             .filter(|p| !p.dead && p.team != team)
-            .map(|p| (p.unit_id, p.x, p.y))
+            .map(|p| (p.unit_id, p.team, p.x, p.y))
             .collect();
-        for (id, x, y) in players {
+        for (id, side, x, y) in players {
             if possessed_unit_id(world, id).is_some() {
                 continue;
             }
-            if let Some(t) = intersect(from, to, (x, y), 4.0 + collision.hit_size * 0.5) {
+            let Some(size) = super::avatar::hittable_size(world, side, x, y) else {
+                continue;
+            };
+            if let Some(t) = intersect(from, to, (x, y), (size + collision.hit_size) * 0.5) {
                 targets.push((t, ProjectileHit::Player(id)));
             }
         }
@@ -166,7 +169,12 @@ pub(super) fn unit_line_targets(
         }
         let movement = crate::game::content::unit_movement(unit.unit_type);
         let flying = movement.flying || unit.elevation >= 0.09;
-        if (flying && !collision.air) || (!flying && !collision.ground) {
+        if (flying && !collision.air)
+            || (!flying && (!collision.ground || unit.elevation >= 0.001))
+            || crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
+                !(s.hittable || (s.vulnerable_with_payloads && !unit.payloads.is_empty()))
+            })
+        {
             continue;
         }
         if let Some(t) = intersect(
@@ -204,11 +212,12 @@ pub(crate) fn damage_projectile_target(
 ) -> bool {
     let damage = projectile.damage;
     match target {
-        ProjectileHit::Player(id) => damage_player(
+        ProjectileHit::Player(id) => super::avatar::damage_avatar(
             world,
             out,
             id,
             damage,
+            projectile.armor_multiplier,
             projectile.status_effect,
             projectile.status_duration,
         ),
@@ -352,6 +361,7 @@ pub(crate) fn damage_player(
     drop(player);
 
     if died {
+        world.game_state.extras.weapons.remove(&unit_id);
         if let Some(session) = final_session {
             if let Ok(snapshot) = encode_initial_entity_snapshot(&session, Some(&profile)) {
                 if let Ok(frame) =
@@ -1437,18 +1447,26 @@ pub(crate) fn apply_splash_damage_filtered(
             .players
             .iter()
             .filter(|p| !p.dead && p.team != team)
-            .filter_map(|p| {
-                let kind = crate::network::wire::unit_control::player_core_unit_content_id(
-                    world, p.team, p.x, p.y,
-                );
-                scale(p.x, p.y, crate::game::content::unit_movement(kind).hit_size)
-                    .map(|amount| (p.unit_id, amount))
-            })
+            .map(|p| (p.unit_id, p.team, p.x, p.y))
             .collect();
-        for (id, amount) in players {
-            if possessed_unit_id(world, id).is_none() {
-                changed |= damage_player(world, out, id, amount, status_effect, status_duration);
+        for (id, side, px, py) in players {
+            if possessed_unit_id(world, id).is_some() {
+                continue;
             }
+            let Some(amount) = super::avatar::hittable_size(world, side, px, py)
+                .and_then(|size| scale(px, py, size))
+            else {
+                continue;
+            };
+            changed |= super::avatar::damage_avatar(
+                world,
+                out,
+                id,
+                amount,
+                unit_damage_scale,
+                status_effect,
+                status_duration,
+            );
         }
     }
     if !ground {
@@ -1871,12 +1889,13 @@ pub(crate) fn simulate_player_combat(
             player.respawn_timer = (player.respawn_timer - delta_ticks).max(0.0);
             if player.respawn_timer == 0.0 {
                 player.dead = false;
-                player.health = 150.0;
+
                 player.shield = 0.0;
                 crate::network::units::StatusContainer::clear_statuses(&mut *player);
                 // Respawn on the player's OWN team core (PvP/Attack maps
                 // carry one core per team; fallback: the sharded core).
                 let (core_x, core_y) = core_world_for_team(world, player.team);
+                player.health = super::avatar::spawn_health(world, player.team, core_x, core_y);
                 player.x = core_x;
                 player.y = core_y;
                 replacement_id = world

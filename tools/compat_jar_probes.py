@@ -54,6 +54,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckProjectileMotion.java"),
          str(REPO_ROOT / "tools/inspect/CheckWallContact.java"),
          str(REPO_ROOT / "tools/inspect/CheckSecondary.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMounts.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPlayerHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingDeath.java"),
@@ -323,6 +325,12 @@ def main() -> int:
             "scepter_flight_hits_and_lightning_follow_the_entity_collision_phase",
             "reign_fragments_do_not_repeat_when_a_piercing_round_expires",
         ], "CheckBurst", f"OK Scepter flight and contacts build={target.build} ticks=37")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "pvp_projectiles_hit_the_live_core_ship_or_the_intervening_wall",
+        ], "CheckPlayerHits", f"OK PvP trajectories build={target.build}")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "initialized_unit_mounts_track_turns_alternation_charging_and_delayed_rounds",
+        ], "CheckMounts", f"OK Weapon clocks and launches build={target.build}")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "death_weapons_use_the_actual_muzzle_and_wait_for_projectile_update",
         ], "CheckDeathWeapons", f"OK Death weapons build={target.build}")

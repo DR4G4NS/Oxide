@@ -527,27 +527,9 @@ pub(crate) fn respawn_session_player(
     combat.unit_id = new_unit_id;
     combat.x = core_x;
     combat.y = core_y;
-    combat.health = crate::network::wire::unit_control::best_core_position_for_team(
-        world,
-        combat.team,
-        core_x,
-        core_y,
-    )
-    .and_then(|pos| {
-        world
-            .team_core_lists
-            .get(&combat.team)
-            .and_then(|list| {
-                list.iter()
-                    .find(|core| core.position == pos)
-                    .map(|c| c.block)
-            })
-            .or_else(|| world.tiles.get(&pos).map(|tile| tile.block))
-    })
-    .and_then(crate::game::unit_types::core_block_unit_type)
-    .and_then(enemy_spec)
-    .map(|spec| spec.health)
-    .unwrap_or(150.0);
+    world.game_state.extras.weapons.remove(&old_unit_id);
+    combat.health =
+        crate::network::combat::avatar::spawn_health(world, combat.team, core_x, core_y);
     combat.shield = 0.0;
     combat.status_effect = -1;
     combat.statuses.clear();

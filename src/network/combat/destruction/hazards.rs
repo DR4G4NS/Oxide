@@ -153,6 +153,15 @@ impl Chain {
             pierce_cap,
         } = self;
         let team = owner.team;
+        // 160.5 scales the segment's damage explicitly and gives it no
+        // owner. 160.9 keeps the shooter, including its current velocity.
+        let (owner, damage) = if world.game_state.simulation_version
+            == crate::compat_target::SimulationVersion::Previous
+        {
+            (Owner::team(team), damage * owner.multiplier(world))
+        } else {
+            (owner, damage)
+        };
         let (mut x, mut y) = origin;
         let count = length / 2;
         let mut turn = {

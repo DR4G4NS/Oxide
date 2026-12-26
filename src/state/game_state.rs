@@ -11,6 +11,9 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub struct WorldExtras {
     pub(crate) destruction: Mutex<super::destruction::Destruction>,
+    pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
+    pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledRound>>,
+    pub(crate) laser_arcs: Mutex<Vec<super::weapons::LaserArc>>,
     pub weather: RwLock<Vec<WeatherEntry>>,
     pub objectives: RwLock<Vec<MapObjective>>,
     pub markers_json: RwLock<String>,
@@ -189,6 +192,9 @@ impl Default for WorldExtras {
             logic_controls: DashMap::new(),
             pending_mined_items: Mutex::new(Vec::new()),
             destruction: Mutex::default(),
+            weapons: DashMap::new(),
+            rounds: Mutex::default(),
+            laser_arcs: Mutex::default(),
             fog_visible: DashMap::new(),
             floor_overrides: DashMap::new(),
             overlay_overrides: DashMap::new(),
@@ -418,6 +424,9 @@ impl GameState {
 
     pub fn start_hosting(&self, map: String, mode: GameMode) {
         self.extras.logic_transfer_times.clear();
+        self.extras.weapons.clear();
+        self.extras.rounds.lock().clear();
+        self.extras.laser_arcs.lock().clear();
         self.extras.pending_mined_items.lock().clear();
         *self.map_name.write() = map;
         *self.mode.write() = mode;

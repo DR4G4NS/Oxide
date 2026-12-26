@@ -256,3 +256,86 @@ pub(crate) fn shock_mine_lightning(
         .create(world, out, (x, y), angle);
     }
 }
+
+pub(super) fn laser_arcs(
+    world: &DynamicWorld,
+    parent: i32,
+    b: &BulletStats,
+    kind: i16,
+    at: (f32, f32),
+    angle: f32,
+    distance: f32,
+) {
+    let mut arcs = world.game_state.extras.laser_arcs.lock();
+    let mut offset = 0.0;
+    let mut index = 0;
+    while offset <= distance && b.lightning_spacing > 0.0 {
+        let (x, y) = crate::game::offset_degrees(angle, offset);
+        for side in [-90.0, 90.0] {
+            arcs.push(crate::state::weapons::LaserArc {
+                parent,
+                kind,
+                at: (at.0 + x, at.1 + y),
+                angle: angle + side,
+                delay: index as f32 * b.lightning_delay,
+            });
+        }
+        offset += b.lightning_spacing;
+        index += 1;
+    }
+}
+
+pub(super) fn advance_laser_arcs(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta: f32,
+) -> bool {
+    let mut ready = Vec::new();
+    world.game_state.extras.laser_arcs.lock().retain_mut(|arc| {
+        arc.delay -= delta;
+        if arc.delay <= 0.0 {
+            ready.push(*arc);
+            false
+        } else {
+            true
+        }
+    });
+    let mut changed = false;
+    for arc in ready {
+        let Some(owner) = world
+            .projectiles
+            .get(&arc.parent)
+            .filter(|p| p.bullet_id == arc.kind)
+            .map(|p| Owner::of(&p))
+        else {
+            continue;
+        };
+        let Some(b) = bullet_stats(arc.kind) else {
+            continue;
+        };
+        let heading = arc.angle
+            + world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .range(b.lightning_angle_rand);
+        let c = bullet_collision(b.lightning_type);
+        Chain {
+            owner,
+            bullet: b.lightning_type,
+            damage: if b.lightning_damage < 0.0 {
+                b.damage
+            } else {
+                b.lightning_damage
+            },
+            length: length(world, b.lightning_length, b.lightning_length_rand),
+            target: target(c.air, c.ground),
+            pierce_cap: b.pierce_cap,
+        }
+        .create(world, out, arc.at, heading);
+        changed = true;
+    }
+    changed
+}

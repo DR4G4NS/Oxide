@@ -569,6 +569,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
     }
     let mut player_uuids = HashSet::new();
     let mut players = Vec::with_capacity(saved_players.len());
+    let max_core_health = (339..=344)
+        .filter_map(crate::game::unit_types::core_block_unit_type)
+        .filter_map(crate::game::unit_types::unit_stats)
+        .map(|s| s.health)
+        .fold(0.0, f32::max);
     for mut player in saved_players {
         let valid = !player.uuid.is_empty()
             && player.uuid.len() <= 256
@@ -578,10 +583,10 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (-128.0..=(map_width as f32 * 8.0 + 128.0)).contains(&player.x)
             && (-128.0..=(map_height as f32 * 8.0 + 128.0)).contains(&player.y)
             && player.health.is_finite()
-            && (0.0..=150.0).contains(&player.health)
+            && (0.0..=max_core_health).contains(&player.health)
             && player.shield.is_finite()
             && (0.0..=10_000.0).contains(&player.shield)
-            && matches!(player.status_effect, -1 | 1 | 8 | 9 | 10 | 14 | 18)
+            && (-1..=crate::game::status::STATUS_DYNAMIC).contains(&player.status_effect)
             && player.status_duration.is_finite()
             && (0.0..=360_000.0).contains(&player.status_duration)
             && player.respawn_timer.is_finite()

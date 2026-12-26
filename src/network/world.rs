@@ -978,6 +978,7 @@ impl DynamicWorld {
 
     /// Swap-remove `id` from `Groups.unit` order (unordered Seq).
     pub fn unregister_unit_group(&self, id: i32) {
+        self.game_state.extras.weapons.remove(&id);
         self.game_state.extras.logic_controls.remove(&id);
         self.game_state.extras.ground_contacts.remove(&id);
         let mut order = self.unit_group_order.lock();
@@ -1488,6 +1489,9 @@ pub(crate) struct BulletMotion {
     pub launched: f32,
     pub last_interval: f32,
     pub detonate: Option<f32>,
+    pub just_spawned: bool,
+    /// ShootHelix scale, signed magnitude and phase offset.
+    pub helix: Option<(f32, f32, f32)>,
 }
 
 #[derive(Clone, Debug)]

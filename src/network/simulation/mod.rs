@@ -516,9 +516,8 @@ pub(crate) use units::simulate_controlled_repair_beam;
 pub use units::{
     simulate_all_unit_statuses, simulate_allied_oxynoe_repair, simulate_allied_units,
     simulate_assist_units, simulate_builder_units, simulate_controlled_unit_weapons,
-    simulate_erekir_builder_repair, simulate_mono_mining, simulate_pvp_player_damage,
-    simulate_support_units, simulate_team_build_ai, simulate_unit_collisions,
-    simulate_unit_elevation,
+    simulate_erekir_builder_repair, simulate_mono_mining, simulate_support_units,
+    simulate_team_build_ai, simulate_unit_collisions, simulate_unit_elevation,
 };
 pub(crate) mod payloads;
 pub use payloads::{
@@ -620,6 +619,7 @@ pub fn spawn_world_simulation(
             }
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             *world.game_state.simulation_time.write() += delta;
+            dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);
             dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);
             dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
             dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
@@ -763,7 +763,6 @@ pub fn spawn_world_simulation(
             // P1-B2: Java runs `Groups.bullet.update/collide` after all unit
             // updates; bullet-applied statuses must not affect movement/weapons
             // until the following tick's StatusComp pass.
-            dirty |= simulate_pvp_player_damage(&world, &connections);
             dirty |= simulate_shock_mines(&world, &connections, delta);
             dirty |= simulate_projectiles(&world, &connections, delta);
             dirty |= simulate_drowning(&world, &connections, delta);

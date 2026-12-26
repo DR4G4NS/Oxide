@@ -77,8 +77,7 @@ pub use crate::network::session::send_state_snapshot;
 pub use crate::network::session::{
     encode_all_player_snapshots, handle_tcp, read_frame, replay_dynamic_tiles,
     replay_pending_breaks, replay_pending_builds, send_all_player_snapshots, send_generated_packet,
-    send_generated_packet_prefer_udp, send_player_spawn, send_world_stream, spawn_team_projectile,
-    update_player_combat, world_stream_frames,
+    send_generated_packet_prefer_udp, send_player_spawn, send_world_stream, world_stream_frames,
 };
 pub use crate::network::simulation::{
     simulate_aegires_energy_fields, simulate_allied_oxynoe_repair, simulate_allied_units,
@@ -87,10 +86,10 @@ pub use crate::network::simulation::{
     simulate_logic_build, simulate_logic_fire, simulate_logic_mining, simulate_mass_drivers,
     simulate_mono_mining, simulate_payload_carriers, simulate_payload_constructors,
     simulate_payload_conveyors, simulate_payload_deconstructors, simulate_payload_loaders,
-    simulate_payload_mass_drivers, simulate_pvp_player_damage, simulate_reactors_with_network,
-    simulate_support_units, simulate_unit_collisions, simulate_unit_elevation,
-    simulate_waves_and_enemies, simulation_delta_for_tps, simulation_delta_from_elapsed,
-    spawn_world_simulation, update_pvp_auto_pause,
+    simulate_payload_mass_drivers, simulate_reactors_with_network, simulate_support_units,
+    simulate_unit_collisions, simulate_unit_elevation, simulate_waves_and_enemies,
+    simulation_delta_for_tps, simulation_delta_from_elapsed, spawn_world_simulation,
+    update_pvp_auto_pause,
 };
 use crate::network::units::*;
 use crate::network::world::*;
@@ -823,6 +822,7 @@ impl NetworkListener {
                             );
                         }
                     }
+                    task_world.game_state.extras.weapons.remove(&unit_id);
                     if task_world.players.remove(&unit_id).is_some() {
                         task_world.persistence_dirty.store(true, Ordering::Relaxed);
                     }

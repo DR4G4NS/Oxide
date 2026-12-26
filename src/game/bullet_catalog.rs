@@ -131,6 +131,13 @@ pub struct BulletStats {
     pub lightning_spacing: f32,
     pub lightning_delay: f32,
     pub lightning_angle_rand: f32,
+    pub spawn_first: i16,
+    pub spawn_count: i16,
+    pub spawn_spread: f32,
+    pub sap_length: f32,
+    pub sap_random: f32,
+    pub sap_strength: f32,
+    pub laser_absorb: bool,
 }
 
 pub fn bullet_stats(id: i16) -> Option<&'static BulletStats> {
@@ -293,6 +300,9 @@ mod tests {
     fn all_registered_secondary_bullets_have_an_inventory_entry() {
         for id in 0..202 {
             let parent = super::bullet_stats(id).unwrap();
+            for id in parent.spawn_first..parent.spawn_first + parent.spawn_count {
+                assert!(bullet_is_inventoried(id), "missing spawnBullet {id}");
+            }
             for child in [
                 parent.frag_bullet,
                 parent.interval_bullet,

@@ -765,7 +765,12 @@ pub fn host_map(
             unit_id: session.unit_id,
             x: team_spawn_x,
             y: team_spawn_y,
-            health: 150.0,
+            health: crate::network::combat::avatar::spawn_health(
+                &world,
+                kept_team,
+                team_spawn_x,
+                team_spawn_y,
+            ),
             shield: 0.0,
             status_effect: -1,
             status_duration: 0.0,
@@ -799,7 +804,12 @@ pub fn host_map(
         let (profile_x, profile_y) = core_world_for_team(&world, profile.team);
         profile.x = profile_x;
         profile.y = profile_y;
-        profile.health = 150.0;
+        profile.health = crate::network::combat::avatar::spawn_health(
+            &world,
+            profile.team,
+            profile_x,
+            profile_y,
+        );
         profile.shield = 0.0;
         profile.status_effect = -1;
         profile.statuses.clear();

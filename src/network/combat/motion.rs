@@ -27,11 +27,18 @@ fn scaled(rand: &mut ArcRand, low: f32, high: f32) -> f32 {
 
 impl BulletMotion {
     fn next_position(self, delta: f32) -> Point {
-        if self.age == 0.0 {
-            (self.x, self.y)
-        } else {
-            (self.x + self.vx * delta, self.y + self.vy * delta)
+        let (mut x, mut y) = (self.x, self.y);
+        if !self.just_spawned {
+            x += self.vx * delta;
+            y += self.vy * delta;
         }
+        if let Some((scale, mag, phase)) = self.helix {
+            let d = arc_sin((self.age + phase) / scale) * mag * delta;
+            let a = self.heading().0.to_radians();
+            x -= arc_sin(a) * d;
+            y += arc_cos(a) * d;
+        }
+        (x, y)
     }
 
     fn steer(&mut self, point: Point, delta: f32) {
@@ -51,11 +58,12 @@ impl BulletMotion {
         aim: Option<Point>,
     ) {
         (self.x, self.y) = self.next_position(delta);
-        if self.age != 0.0 {
+        if !self.just_spawned {
             let drag = (1.0 - stats.drag * delta).max(0.0);
             self.vx *= drag;
             self.vy *= drag;
         }
+        self.just_spawned = false;
         if stats.accel != 0.0 {
             let speed = length(self.vx, self.vy);
             if speed > 0.0 {
@@ -211,6 +219,8 @@ impl Projectile {
             launched: *world.game_state.simulation_time.read(),
             last_interval: 0.0,
             detonate: None,
+            just_spawned: true,
+            helix: None,
         });
         self.total_ticks = lifetime;
         self.remaining_ticks = lifetime;

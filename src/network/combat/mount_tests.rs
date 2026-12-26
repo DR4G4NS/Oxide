@@ -133,3 +133,281 @@ fn death_weapons_use_the_actual_muzzle_and_wait_for_projectile_update() {
     }
     save("bullet-death-weapons.bin", data);
 }
+
+#[test]
+fn initialized_unit_mounts_track_turns_alternation_charging_and_delayed_rounds() {
+    use crate::compat_target::SimulationVersion;
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        trace_mounts(version);
+    }
+}
+
+fn trace_mounts(version: crate::compat_target::SimulationVersion) {
+    use crate::game::mounts::weapon_mounts;
+    use crate::state::weapons::Command;
+    let (mut world, _) = tests::test_world();
+    world.game_state.simulation_version = version;
+    world.core_position = (34 << 16) | 34;
+    let mut data = Vec::new();
+    let mut count = 0;
+    let mut kinds = 0;
+    let mut spawned = 0;
+    for kind in 0..69 {
+        let weapons: Vec<_> = weapon_mounts(kind)
+            .iter()
+            .filter(|w| mounts::controlled(w))
+            .collect();
+        if weapons.is_empty() {
+            continue;
+        }
+        kinds += 1;
+        count += weapons.len();
+        world.enemies.clear();
+        world.projectiles.clear();
+        world.game_state.extras.weapons.clear();
+        world.game_state.extras.rounds.lock().clear();
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+        data.write_s(kind).unwrap();
+        data.write_b(weapons.len() as u8).unwrap();
+        for w in &weapons {
+            data.write_b(w.index).unwrap();
+        }
+        let mut unit = tests::enemy_unit(42);
+        unit.unit_type = kind;
+        unit.team = 1;
+        unit.elevation = if crate::game::content::unit_movement(kind).flying {
+            1.0
+        } else {
+            0.0
+        };
+        for tick in 1..=540 {
+            *world.game_state.simulation_time.write() = (240 + tick) as f32;
+            mounts::advance_scheduled(&world, &NOOP, 1.0);
+            unit.x = 85.0 + ((tick / 4) % 7) as f32;
+            unit.y = 88.0 + ((tick / 8) % 3) as f32;
+            unit.rotation = match tick {
+                1..=130 => 0.0,
+                131..=220 => 90.0,
+                221..=340 => 35.7,
+                341..=402 => 182.0,
+                _ => 0.0,
+            };
+            unit.velocity_x = if (250..=321).contains(&tick) {
+                0.0
+            } else {
+                3.0
+            };
+            unit.velocity_y = if (350..=400).contains(&tick) {
+                -0.6
+            } else {
+                0.0
+            };
+            let aim = match tick {
+                1..=112 => (202.0, 88.0),
+                113..=205 => (85.0, 206.0),
+                206..=313 => (200.0, 169.0),
+                314..=411 => (10.0, 85.0),
+                _ => (202.0, 88.0),
+            };
+            let command = Command {
+                aim,
+                shoot: !(150..=189).contains(&tick) && !(391..=427).contains(&tick),
+                rotate: !(175..=197).contains(&tick),
+            };
+            for v in [
+                unit.x,
+                unit.y,
+                unit.rotation,
+                unit.velocity_x,
+                unit.velocity_y,
+                aim.0,
+                aim.1,
+            ] {
+                data.write_f(v).unwrap();
+            }
+            data.write_bool(command.shoot).unwrap();
+            data.write_bool(command.rotate).unwrap();
+            world.enemies.insert(unit.id, unit.clone());
+            mounts::update(&world, &NOOP, &unit, command, 1.0);
+            let state = world.game_state.extras.weapons.get(&42).unwrap();
+            for w in &weapons {
+                let m = state.mounts[usize::from(w.index)];
+                for v in [m.rotation, m.target_rotation, m.warmup, m.reload] {
+                    data.write_f(v).unwrap();
+                }
+                data.write_bool(m.side).unwrap();
+                data.write_bool(m.charging).unwrap();
+                data.write_i(m.shots).unwrap();
+                data.write_i(m.barrel).unwrap();
+            }
+            drop(state);
+            crate::network::wire::encode::write_unit_mounts(
+                &mut data,
+                Some(&world),
+                unit.id,
+                unit.unit_type,
+                aim,
+                command.shoot,
+            )
+            .unwrap();
+            let mut shots: Vec<_> = world
+                .projectiles
+                .iter()
+                .map(|p| (*p.key(), p.clone()))
+                .collect();
+            shots.sort_by_key(|s| s.0);
+            data.write_s(shots.len() as i16).unwrap();
+            spawned += shots.len();
+            for (_, p) in shots {
+                let m = p.motion.unwrap();
+                data.write_s(p.bullet_id).unwrap();
+                for f in [
+                    m.x,
+                    m.y,
+                    m.vx,
+                    m.vy,
+                    p.total_ticks,
+                    p.damage,
+                    p.aim_x,
+                    p.aim_y,
+                ] {
+                    data.write_f(f).unwrap();
+                }
+            }
+            let mut ids: Vec<_> = world
+                .enemies
+                .iter()
+                .filter(|u| u.id != 42)
+                .map(|u| *u.key())
+                .collect();
+            ids.sort_unstable();
+            data.write_b(ids.len() as u8).unwrap();
+            for id in ids {
+                let (_, u) = world.enemies.remove(&id).unwrap();
+                world.unregister_unit_group(id);
+                data.write_s(u.unit_type).unwrap();
+                for f in [u.x, u.y, u.rotation, u.velocity_x, u.velocity_y] {
+                    data.write_f(f).unwrap();
+                }
+            }
+            if !world.projectiles.is_empty() {
+                world.projectiles.clear();
+            }
+        }
+        data.write_l(world.game_state.extras.destruction.lock().rand.next_long())
+            .unwrap();
+    }
+    assert_eq!((kinds, count), (50, 120));
+    assert!(spawned > 1200);
+    save(&format!("bullet-mounts-{}.bin", version.name()), data);
+}
+
+#[test]
+fn pvp_projectiles_hit_the_live_core_ship_or_the_intervening_wall() {
+    use super::secondary::{Owner, Shot};
+    use crate::game::unit_types::core_block_unit_type;
+    let (mut world, _) = tests::test_world();
+    world.core_position = (4 << 16) | 4;
+    *world.game_state.mode.write() = crate::state::game_state::GameMode::Pvp;
+    let mut data = Vec::new();
+    let wall = (14 << 16) | 16;
+    for block in 339..=344 {
+        world.team_core_lists.clear();
+        register_team_core(
+            &world,
+            1,
+            TeamCore {
+                position: world.core_position,
+                block,
+                health: 4000.0,
+                max_health: 4000.0,
+            },
+        );
+        let kind = core_block_unit_type(block).unwrap();
+        for bullet in [6, 65, 66, 67] {
+            for offset in [0.0, 5.95, 6.25, 7.1] {
+                for (team, obstacle, multiplier) in [
+                    (5, false, 1.0),
+                    (5, true, 1.0),
+                    (1, false, 1.0),
+                    (2, false, 1.5),
+                ] {
+                    world.projectiles.clear();
+                    world.tiles.clear();
+                    world.wave_rules.write().unit_health_multiplier = multiplier;
+                    let (x, y) = (152.0, 128.0 + offset);
+                    let health = avatar::spawn_health(&world, 1, x, y);
+                    assert_eq!(
+                        crate::network::wire::unit_control::player_core_unit_content_id(
+                            &world, 1, x, y
+                        ),
+                        kind
+                    );
+                    world.players.insert(
+                        42,
+                        PlayerCombatState {
+                            uuid: "test".into(),
+                            player_id: 1,
+                            unit_id: 42,
+                            team: 1,
+                            x,
+                            y,
+                            health,
+                            shield: 4.0,
+                            status_effect: -1,
+                            status_duration: 0.0,
+                            statuses: Vec::new(),
+                            dead: false,
+                            respawn_timer: 0.0,
+                        },
+                    );
+                    if obstacle {
+                        tests::insert_wall_at_team(&world, wall, 216, 1, 320.0);
+                    }
+                    Shot {
+                        owner: Owner::team(team),
+                        kind: bullet,
+                        at: (70.0, 128.0),
+                        angle: 0.0,
+                        speed: 1.0,
+                        life: 1.0,
+                        damage: None,
+                    }
+                    .create(&world, &NOOP)
+                    .unwrap();
+                    data.write_s(block).unwrap();
+                    data.write_s(bullet).unwrap();
+                    data.write_f(offset).unwrap();
+                    data.write_b(team).unwrap();
+                    data.write_bool(obstacle).unwrap();
+                    data.write_f(multiplier).unwrap();
+                    for tick in 0..=40 {
+                        if tick > 0 {
+                            simulate_projectiles(&world, &NOOP, 1.0);
+                        }
+                        let p = world.players.get(&42).unwrap();
+                        if tick <= 18 || team == 1 || obstacle || kind >= 58 {
+                            assert_eq!((p.health, p.shield), (health, 4.0));
+                        }
+                        if tick == 40 && team == 5 && !obstacle && kind < 58 && offset == 0.0 {
+                            assert!(p.health < health);
+                        }
+                        data.write_f(p.health).unwrap();
+                        data.write_f(p.shield).unwrap();
+                        drop(p);
+                        data.write_f(world.tiles.get(&wall).map_or(0.0, |t| t.health))
+                            .unwrap();
+                        data.write_b(world.projectiles.len() as u8).unwrap();
+                    }
+                }
+            }
+        }
+    }
+    save("bullet-pvp.bin", data);
+}

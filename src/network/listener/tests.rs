@@ -10091,11 +10091,56 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     let mut shooter = player();
     shooter.shooting = true;
     shooter.mouse_x = 100.0;
-    for _ in 0..14 {
-        shooter.last_shot = std::time::Instant::now() - std::time::Duration::from_secs(1);
-        update_player_combat(&mut shooter, &world, &connections).unwrap();
+    world.players.insert(
+        shooter.unit_id,
+        PlayerCombatState {
+            player_id: shooter.id,
+            unit_id: shooter.unit_id,
+            team: 1,
+            uuid: shooter.uuid.clone(),
+            health: 150.0,
+            shield: 0.0,
+            x: 0.0,
+            y: 0.0,
+            status_effect: -1,
+            status_duration: 0.0,
+            statuses: Vec::new(),
+            dead: false,
+            respawn_timer: 0.0,
+        },
+    );
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    for _ in 0..300 {
+        shooter.last_shot = std::time::Instant::now();
+        world
+            .player_sessions
+            .insert(shooter.unit_id, shooter.clone());
+        crate::network::simulation::simulate_controlled_unit_weapons(&world, &connections, 1.0);
+        simulate_projectiles(&world, &connections, 1.0);
     }
-    simulate_projectiles(&world, &connections, 60.0);
+    assert_eq!(
+        world
+            .game_state
+            .extras
+            .weapons
+            .get(&shooter.unit_id)
+            .unwrap()
+            .mounts
+            .iter()
+            .map(|m| m.shots)
+            .sum::<i32>(),
+        18
+    );
+    fly_projectiles(&world, &connections, 60);
+    assert!(world.projectiles.is_empty());
+    world.player_sessions.remove(&shooter.unit_id);
+    world.players.remove(&shooter.unit_id);
     assert!(world.enemies.is_empty());
     assert_eq!(state.enemies_count.load(Ordering::Relaxed), 0);
 
@@ -13871,7 +13916,7 @@ fn pvp_shot_damages_enemy_core_not_own() {
         target_id: -1,
         shooter_id: -1,
         team,
-        bullet_id: 65,
+        bullet_id: 6, // Dagger rounds damage buildings. Alpha rounds only hit units.
         damage: 40.0,
         splash_damage: 0.0,
         splash_radius: 0.0,
@@ -13915,16 +13960,25 @@ fn pvp_shot_damages_enemy_core_not_own() {
             80.0 * 8.0,
         ),
     );
-    assert!(!simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
     assert_eq!(core_health_for_team(&world, 1), 400.0);
     assert!(world.projectiles.contains_key(&4_200_001));
     world.projectiles.clear();
 
+    let mut alpha = bullet(4_200_003, 1, core_x + 40.0, core_y, core_x - 40.0, core_y);
+    alpha.bullet_id = 65;
+    world.projectiles.insert(4_200_003, alpha);
+    fly_projectiles(&world, &connections, 8);
+    assert_eq!(core_health_for_team(&world, 5), 500.0);
+    assert!(!world.projectiles.contains_key(&4_200_003));
     world.projectiles.insert(
         4_200_002,
         bullet(4_200_002, 1, core_x + 40.0, core_y, core_x - 40.0, core_y),
     );
-    assert!(simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(core_health_for_team(&world, 5), 500.0);
+    assert!(world.projectiles.contains_key(&4_200_002));
+    assert!(fly_projectiles(&world, &connections, 7));
     assert_eq!(core_health_for_team(&world, 5), 460.0);
     assert_eq!(core_health_for_team(&world, 1), 400.0);
     assert!(!world.projectiles.contains_key(&4_200_002));
@@ -14050,7 +14104,10 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
             aim_y: -1.0,
         },
     );
-    assert!(simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.players.get(&2_000_010).unwrap().health, 150.0);
+    assert!(world.projectiles.contains_key(&4_100_001));
+    assert!(fly_projectiles(&world, &connections, 7));
     assert_eq!(world.players.get(&2_000_010).unwrap().health, 150.0 - 11.0);
     // A non-beam bullet is consumed on the first player hit.
     assert!(!world.projectiles.contains_key(&4_100_001));
@@ -14096,14 +14153,15 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
             aim_y: -1.0,
         },
     );
-    assert!(!simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
     assert!(world.projectiles.contains_key(&4_100_002));
     assert_eq!(world.players.get(&2_000_010).unwrap().health, 139.0);
 
-    // Outside PvP the pass is a no-op (survival keeps enemy-only combat).
+    // Same-team filtering also holds in Survival.
     *world.game_state.mode.write() = GameMode::Survival;
-    assert!(!simulate_pvp_player_damage(&world, &connections));
-    assert!(world.projectiles.contains_key(&4_100_002));
+    fly_projectiles(&world, &connections, 7);
+    assert_eq!(world.players.get(&2_000_010).unwrap().health, 139.0);
+    assert!(!world.projectiles.contains_key(&4_100_002));
 }
 
 #[test]
@@ -16547,7 +16605,7 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
             target_id: 2_000_001,
             shooter_id: -1,
             team: 5,
-            bullet_id: 65,
+            bullet_id: 6, // Dagger rounds damage buildings. Alpha rounds only hit units.
             damage: 60.0,
             splash_damage: 0.0,
             splash_radius: 0.0,
@@ -16581,7 +16639,9 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
             aim_y: -1.0,
         },
     );
-    assert!(simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(core_health_for_team(&world, 1), 50.0);
+    assert!(fly_projectiles(&world, &connections, 7));
     assert!(
         !world.projectiles.contains_key(&4_100_001),
         "the projectile is consumed by the core hit"

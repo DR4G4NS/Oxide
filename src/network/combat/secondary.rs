@@ -35,7 +35,7 @@ impl Owner {
             building: shot.source_position,
         }
     }
-    fn multiplier(self, world: &DynamicWorld) -> f32 {
+    pub(super) fn multiplier(self, world: &DynamicWorld) -> f32 {
         if self.building.is_some() {
             fire_damage_rule(world, self.team, true)
         } else if self.unit >= 0 {
@@ -175,6 +175,23 @@ impl Shot {
             aim_y: -1.0,
         };
         p.initialize_motion(world, id, angle, speed, velocity, b);
+        // init() runs before inherited velocity is added to the parent's vector.
+        let base = p.motion.map_or(angle, |m| m.initial_angle);
+        let heading = if b.speed > 0.001 {
+            arc_angle(
+                crate::game::arc_cos(base.to_radians()) * b.speed,
+                crate::game::arc_sin(base.to_radians()) * b.speed,
+            )
+        } else {
+            base
+        };
+        if b.sap_length > 0.0 {
+            let reach = b.sap_length
+                + world.game_state.extras.destruction.lock().rand.next_float() * b.sap_random;
+            let (x, y) = offset_degrees(heading, reach);
+            p.target_x = at.0 + x;
+            p.target_y = at.1 + y;
+        }
         let (angle, speed) = p.emission().unwrap_or((angle, speed));
         if let Ok(payload) = encode_create_bullet_payload(
             kind,
@@ -191,6 +208,29 @@ impl Shot {
             }
         }
         world.projectiles.insert(id, p);
+        for kind in b.spawn_first..b.spawn_first + b.spawn_count {
+            let angle = heading
+                + world
+                    .game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .rand
+                    .range(b.spawn_spread);
+            Shot {
+                owner,
+                kind,
+                at,
+                angle,
+                speed: 1.0,
+                life: 1.0,
+                damage: None,
+            }
+            .launch(world, out, unit);
+        }
+        if b.lightning_spacing > 0.0 {
+            super::lightning::laser_arcs(world, id, b, kind, at, heading, b.laser_length);
+        }
         if b.lightning_bullet {
             super::lightning::strike(world, out, owner, b, at, angle);
         }

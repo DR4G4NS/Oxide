@@ -10,6 +10,8 @@ use crate::network::{
     world::{DynamicWorld, EnemyUnit},
 };
 
+use crate::state::weapons::{Armament, Command, Mount, ScheduledRound};
+
 type Point = (f32, f32);
 
 fn translate(origin: Point, degrees: f32, x: f32, y: f32) -> Point {
@@ -118,4 +120,340 @@ pub(super) fn on_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUn
             .launch(world, out, unit, weapon);
         }
     }
+}
+
+fn normalize(angle: f32) -> f32 {
+    (angle % 360.0 + 360.0) % 360.0
+}
+
+fn angle_distance(from: f32, to: f32) -> f32 {
+    let (a, b) = (normalize(from), normalize(to));
+    let d = (a - b).abs();
+    d.min(360.0 - d)
+}
+
+fn turn(from: f32, to: f32, step: f32) -> f32 {
+    if angle_distance(from, to) < step {
+        return to;
+    }
+    let (a, b) = (normalize(from), normalize(to));
+    if (a > b) == ((a - b).abs() < 180.0) {
+        a - step
+    } else {
+        a + step
+    }
+}
+
+fn align(m: &mut Mount, w: &MountStats, unit: &EnemyUnit, delta: f32, can_fire: bool) {
+    let mut origin = (unit.x, unit.y);
+    if w.rotate {
+        if !can_fire || !(m.command.rotate || m.command.shoot) {
+            return;
+        }
+        origin = axis(unit, w);
+    }
+    let a = arc_angle(m.command.aim.0 - origin.0, m.command.aim.1 - origin.1);
+    if w.rotate {
+        m.target_rotation = a - unit.rotation;
+        m.rotation = turn(m.rotation, m.target_rotation, w.rotate_speed * delta);
+        let excess = angle_distance(m.rotation, w.base_rotation) - w.rotation_limit * 0.5;
+        if excess > 0.0 && w.rotation_limit < 360.0 {
+            m.rotation = turn(m.rotation, w.base_rotation, excess);
+        }
+    } else {
+        m.rotation = w.base_rotation;
+        m.target_rotation = a;
+    }
+}
+
+fn builder_command(unit: &EnemyUnit, w: &MountStats) -> Command {
+    let aim = unit.build_plans.first().map_or_else(
+        || {
+            translate(
+                axis(unit, w),
+                unit.rotation - 90.0 + w.base_rotation,
+                w.shoot_x,
+                w.shoot_y,
+            )
+        },
+        |plan| {
+            let size = crate::game::content::block_size(plan.block);
+            let offset = if size % 2 == 0 { 4.0 } else { 0.0 };
+            (
+                f32::from((plan.position >> 16) as i16) * 8.0 + offset,
+                f32::from(plan.position as i16) * 8.0 + offset,
+            )
+        },
+    );
+    Command {
+        aim,
+        shoot: false,
+        rotate: true,
+    }
+}
+
+/// An alternating mount changes both selectors on the downward crossing of
+/// half reload. This update still uses the selector from before the crossing.
+fn trigger(
+    mounts: &mut [Mount],
+    w: &MountStats,
+    unit: &EnemyUnit,
+    control: Command,
+    delta: f32,
+    can_fire: bool,
+) -> bool {
+    let i = usize::from(w.index);
+    let m = &mut mounts[i];
+    let control = if w.no_attack && !w.repair_beam {
+        builder_command(unit, w)
+    } else {
+        control
+    };
+    m.command = control;
+    let before = m.reload;
+    m.reload = (m.reload - super::effective_unit_reload_delta(unit, delta)).max(0.0);
+    let warming = (can_fire && control.shoot) || m.charging || m.continuous.is_some();
+    let target = if warming { 1.0 } else { 0.0 };
+    let change = delta * w.shoot_warmup_speed;
+    if w.linear_warmup {
+        m.warmup += (target - m.warmup).clamp(-change, change);
+    } else {
+        m.warmup += (target - m.warmup) * change.clamp(0.0, 1.0);
+    }
+    align(m, w, unit, delta, can_fire);
+    m.command.shoot |= w.always_shooting;
+    if m.continuous.is_some() {
+        m.reload = w.reload;
+    }
+    let selected = !w.alternate || m.side == w.flip_sprite;
+    let flip = w.alternate
+        && selected
+        && w.other_side >= 0
+        && m.reload <= w.reload * 0.5
+        && before > w.reload * 0.5;
+    let aim = if w.rotate {
+        m.rotation
+    } else {
+        unit.rotation + w.base_rotation
+    };
+    let speed = (unit.velocity_x * unit.velocity_x + unit.velocity_y * unit.velocity_y).sqrt();
+    let ready = m.command.shoot
+        && can_fire
+        && selected
+        && m.warmup >= w.min_warmup
+        && speed >= w.min_shoot_velocity
+        && (w.max_shoot_velocity < 0.0 || speed <= w.max_shoot_velocity)
+        && (m.reload <= 0.0001 || (w.always_continuous && m.continuous.is_none()))
+        && (!w.kills_owner || m.shots == 0)
+        && (w.always_shooting || angle_distance(aim, m.target_rotation) <= w.shoot_cone);
+    if ready {
+        m.reload = w.reload;
+        m.charging = w.delay > 0.0;
+    }
+    if flip {
+        m.side = !m.side;
+        if let Some(other) = mounts.get_mut(w.other_side as usize) {
+            other.side = !other.side;
+        }
+    }
+    ready
+}
+
+fn rounds(id: i32, m: &mut Mount, w: &MountStats, mut emit: impl FnMut(ScheduledRound)) {
+    for i in 0..w.shots {
+        let barrels = i32::from(w.barrels.max(1));
+        let offset = if barrels > 1 {
+            let slot = m
+                .barrel
+                .wrapping_add(i32::from(w.barrel_offset))
+                .rem_euclid(barrels);
+            m.barrel = m.barrel.wrapping_add(1);
+            (slot as f32 - (barrels - 1) as f32 * 0.5) * w.barrel_spacing
+        } else {
+            0.0
+        };
+        let signs: &[i8] = if w.helix_scale != 0.0 { &[-1, 1] } else { &[0] };
+        for &helix in signs {
+            m.shots = m.shots.wrapping_add(1);
+            emit(ScheduledRound {
+                unit: id,
+                kind: w.unit,
+                mount: w.index,
+                offset,
+                spread: f32::from(i) * w.spread - f32::from(w.shots - 1) * w.spread * 0.5,
+                delay: w.delay + f32::from(i) * w.shot_delay,
+                helix,
+            });
+        }
+    }
+}
+
+fn fire(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+    m: &mut Mount,
+    w: &MountStats,
+    r: ScheduledRound,
+) -> bool {
+    m.charging = false;
+    let shot = Round {
+        aim: m.command.aim,
+        rotation: m.rotation,
+        offset: (r.offset, 0.0),
+        spread: r.spread,
+    };
+    let Some(id) = shot.launch(world, out, unit, w) else {
+        return false;
+    };
+    if w.continuous {
+        m.continuous = Some(id);
+    }
+    if r.helix != 0 {
+        if let Some(mut p) = world.projectiles.get_mut(&id) {
+            if let Some(motion) = p.motion.as_mut() {
+                motion.helix = Some((
+                    w.helix_scale,
+                    w.helix_magnitude * f32::from(r.helix),
+                    w.helix_offset,
+                ));
+            }
+        }
+    }
+    true
+}
+
+/// Time.run executes in submission order at the start of a later frame.
+/// The barrel is fixed at submission. Coordinates, aim and velocity are live.
+pub(crate) fn advance_scheduled(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
+    let mut due = Vec::new();
+    world.game_state.extras.rounds.lock().retain_mut(|r| {
+        r.delay -= delta.max(0.0);
+        if r.delay <= 0.0 {
+            due.push(*r);
+            false
+        } else {
+            true
+        }
+    });
+    let mut changed = false;
+    for r in due {
+        let Some(unit) = world
+            .enemies
+            .get(&r.unit)
+            .map(|u| u.clone())
+            .or_else(|| super::avatar::body(world, r.unit))
+            .filter(|u| u.unit_type == r.kind)
+        else {
+            continue;
+        };
+        let idx = usize::from(r.mount);
+        let Some(w) = weapon_mounts(r.kind).get(idx) else {
+            continue;
+        };
+        let states = &world.game_state.extras.weapons;
+        let Some(mut m) = states
+            .get(&r.unit)
+            .filter(|s| s.kind == r.kind)
+            .and_then(|s| s.mounts.get(idx).copied())
+        else {
+            continue;
+        };
+        changed |= fire(world, out, &unit, &mut m, w, r);
+        if let Some(mut s) = states.get_mut(&r.unit).filter(|s| s.kind == r.kind) {
+            s.mounts[idx] = m;
+        }
+    }
+    changed | super::lightning::advance_laser_arcs(world, out, delta.max(0.0))
+}
+
+pub(crate) fn controlled(w: &MountStats) -> bool {
+    w.controllable && !w.point_defense && !w.repair_beam && !w.shoot_on_death
+}
+
+fn follow_muzzle(world: &DynamicWorld, unit: &EnemyUnit, w: &MountStats, m: &Mount) {
+    let Some(id) = m.continuous else {
+        return;
+    };
+    let Some(mut p) = world.projectiles.get_mut(&id) else {
+        return;
+    };
+    let at = translate(
+        axis(unit, w),
+        unit.rotation - 90.0 + m.rotation,
+        w.shoot_x,
+        w.shoot_y,
+    );
+    let angle = direction(unit, w, m.rotation, at, m.command.aim);
+    let (dx, dy) = (m.command.aim.0 - at.0, m.command.aim.1 - at.1);
+    let length = (dx * dx + dy * dy).sqrt().min(w.range);
+    let end = translate(at, angle, length, 0.0);
+    (p.source_x, p.source_y) = at;
+    (p.aim_x, p.aim_y) = end;
+    (p.target_x, p.target_y) = translate(at, angle, w.range, 0.0);
+    if let Some(motion) = p.motion.as_mut() {
+        (motion.x, motion.y) = at;
+        motion.initial_angle = unit.rotation + m.rotation;
+    }
+}
+
+pub(crate) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+    command: Command,
+    delta: f32,
+) -> bool {
+    use crate::network::units::StatusContainer;
+    let weapons = weapon_mounts(unit.unit_type);
+    if weapons.is_empty() {
+        return false;
+    }
+    let states = &world.game_state.extras.weapons;
+    let mut state = states
+        .get(&unit.id)
+        .filter(|s| s.kind == unit.unit_type)
+        .map(|s| s.clone())
+        .unwrap_or_else(|| Armament::new(unit.unit_type));
+    let can = super::unit_can_shoot(unit);
+    let mut changed = false;
+    for w in weapons.iter().filter(|w| controlled(w)) {
+        let i = usize::from(w.index);
+        let m = &mut state.mounts[i];
+        if m.continuous
+            .is_some_and(|id| !world.projectiles.contains_key(&id))
+        {
+            m.continuous = None;
+        }
+        let ready = trigger(&mut state.mounts, w, unit, command, delta.max(0.0), can);
+        if w.continuous {
+            follow_muzzle(world, unit, w, &state.mounts[i]);
+        }
+        if !ready {
+            continue;
+        }
+        if w.shoot_status > 0 {
+            if let Some(mut firing) = world.enemies.get_mut(&unit.id) {
+                firing.apply_status(w.shoot_status, w.shoot_status_duration);
+            }
+        }
+        if w.delay > 0.0 {
+            world.game_state.extras.destruction.lock().rand.next_float();
+        }
+        let m = &mut state.mounts[i];
+        let mut queued = Vec::new();
+        rounds(unit.id, m, w, |r| queued.push(r));
+        for r in queued {
+            if r.delay > 0.0 {
+                world.game_state.extras.rounds.lock().push(r);
+                changed = true;
+            } else {
+                changed |= fire(world, out, unit, m, w, r);
+            }
+        }
+    }
+    if world.enemies.contains_key(&unit.id) || world.players.contains_key(&unit.id) {
+        states.insert(unit.id, state);
+    }
+    changed
 }

@@ -496,7 +496,6 @@ pub(crate) fn encode_initial_entity_snapshot_in(
     } else {
         player.y
     };
-    let health = combat.map_or(150.0, |state| state.health);
     let shield = combat.map_or(0.0, |state| state.shield);
     // PvP: the unit and player syncs carry the player's real team
     // (NetServer.assignTeam), not the hardcoded sharded team 1.
@@ -509,6 +508,14 @@ pub(crate) fn encode_initial_entity_snapshot_in(
             core_unit_sync_ids(content)
         })
         .unwrap_or((ALPHA_CLASS_ID, ALPHA_CONTENT_ID));
+    let health = combat.map_or_else(
+        || {
+            crate::game::unit_types::unit_stats(core_content_id)
+                .expect("registered core unit")
+                .health
+        },
+        |state| state.health,
+    );
     let mut entities = Vec::new();
 
     // UnitEntityLegacyAlpha/Beta/Gamma share UnitEntity.writeSync (ASTRA C07).
@@ -525,17 +532,14 @@ pub(crate) fn encode_initial_entity_snapshot_in(
         entities.write_f(health)?;
         entities.write_bool(player.shooting && health > 0.0)?;
         entities.write_i(player.mining_position.unwrap_or(-1))?;
-        let mounts = enemy_weapon_mount_count(core_content_id);
-        entities.write_b(mounts)?;
-        for _ in 0..mounts {
-            entities.write_b(if player.shooting && health > 0.0 {
-                3
-            } else {
-                0
-            })?;
-            entities.write_f(player.mouse_x)?;
-            entities.write_f(player.mouse_y)?;
-        }
+        write_unit_mounts(
+            &mut entities,
+            world,
+            player.unit_id,
+            core_content_id,
+            (player.mouse_x, player.mouse_y),
+            player.shooting && health > 0.0,
+        )?;
         if core_class_id == PAYLOAD_UNIT_CLASS_ID {
             // PayloadUnit.writeSync: payload count after mounts, before plans.
             entities.write_i(0)?;
@@ -1072,6 +1076,38 @@ pub(crate) fn max_synced_plans(plans: &[crate::network::world::UnitBuildPlan]) -
     used
 }
 
+/// TypeIO.writeMounts is a byte count followed by the trigger/rotation
+/// bits and two aim coordinates for every initialized mount.
+pub(crate) fn write_unit_mounts(
+    output: &mut Vec<u8>,
+    world: Option<&DynamicWorld>,
+    id: i32,
+    kind: i16,
+    aim: (f32, f32),
+    attacking: bool,
+) -> std::io::Result<()> {
+    let count = enemy_weapon_mount_count(kind);
+    output.write_b(count)?;
+    let state = world
+        .and_then(|w| w.game_state.extras.weapons.get(&id))
+        .filter(|s| s.kind == kind);
+    for i in 0..count {
+        let (flags, point) = state
+            .as_ref()
+            .and_then(|s| s.mounts.get(usize::from(i)))
+            .map_or((if attacking { 3 } else { 0 }, aim), |m| {
+                (
+                    u8::from(m.command.shoot) | (u8::from(m.command.rotate) << 1),
+                    m.command.aim,
+                )
+            });
+        output.write_b(flags)?;
+        output.write_f(point.0)?;
+        output.write_f(point.1)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn write_unit_sync(
     output: &mut Vec<u8>,
     world: Option<&DynamicWorld>,
@@ -1154,16 +1190,14 @@ pub(crate) fn write_unit_sync(
         output.write_f(timed_kill_lifetime)?; // TimedKillUnit.lifetime
     }
     output.write_i(mining_position.unwrap_or(-1))?;
-    let weapon_mounts = enemy_weapon_mount_count(unit.unit_type);
-    output.write_b(weapon_mounts)?;
-    for _ in 0..weapon_mounts {
-        // TypeIO.writeMounts (159.7): bit 0 shoots, bit 1 rotates toward
-        // aimX/aimY. Shooting without rotation leaves Mega's rotating
-        // mounts pointing in unrelated directions on the client.
-        output.write_b(if attacking { 3 } else { 0 })?;
-        output.write_f(aim_x)?;
-        output.write_f(aim_y)?;
-    }
+    write_unit_mounts(
+        output,
+        world,
+        unit.id,
+        unit.unit_type,
+        (aim_x, aim_y),
+        attacking,
+    )?;
     if matches!(unit.entity_class, 5 | 23 | 26 | 36) {
         output.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;
         for carried in &unit.payloads {

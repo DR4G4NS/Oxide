@@ -62,121 +62,7 @@ pub fn simulate_all_unit_statuses(
     simulate_enemy_statuses(world, out, delta_ticks)
 }
 
-/// Emits `GameOverCallPacket` (ID 48) to every connected client, mirroring
-/// the official broadcast `Call.gameOver(event.winner)` fired by
-/// `Logic.checkGameState` when the last player core is destroyed
-/// (`Control.java` GameOverEvent listener). The winner is
-/// `state.rules.waveTeam` — in survival/attack the enemy team (crux, id 2) —
-/// so the 158.1 client computes `state.won = player.team() == winner` and
-/// shows the defeat/restart dialog. Also flags the world dirty for
-/// persistence, like the official server marks state and the console
-/// `gameover` command already does.
-/// Broadcasts the `GameOverCallPacket` (ID 48) with the given winner team.
-/// Official TypeIO.writeTeam serializes `Team` as one `b teamId`; survival/
-/// attack use the waveTeam (crux = 2) when the player core is destroyed,
-/// while PvP uses the last team standing (its own core id).
-pub fn simulate_pvp_player_damage(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-) -> bool {
-    if *world.game_state.mode.read() != GameMode::Pvp {
-        return false;
-    }
-    let projectiles: Vec<(i32, Projectile)> = world
-        .projectiles
-        .iter()
-        .map(|entry| (*entry.key(), entry.value().clone()))
-        .collect();
-    if projectiles.is_empty() {
-        return false;
-    }
-    let players: Vec<PlayerCombatState> = world
-        .players
-        .iter()
-        .map(|entry| entry.value().clone())
-        .collect();
-    // Snapshot the registered cores (one per team) so no DashMap shard guard
-    // is held while the damage helpers below mutate the same maps.
-    let cores: Vec<(u8, TeamCore)> = crate::network::world::registered_core_teams(world)
-        .into_iter()
-        .flat_map(|team| {
-            crate::network::world::team_core_snapshot(world, team)
-                .into_iter()
-                .map(move |core| (team, core))
-        })
-        .collect();
-    let mut changed = false;
-    for (projectile_id, projectile) in projectiles {
-        if projectile.team == 0 || projectile.team == world.wave_rules.read().wave_team {
-            continue;
-        }
-        // PvP core destruction: a projectile of team A crossing an enemy
-        // team's core footprint damages that team's core (official
-        // BulletType.collidesTeam vs CoreBlock buildings). The first core
-        // crossed consumes a non-beam projectile, like a player hit.
-        let core_hit = cores.iter().find(|(team, core)| {
-            *team != 0 && *team != projectile.team && core.health > 0.0 && {
-                let core_x = (core.position >> 16) as i16 as f32 * 8.0;
-                let core_y = core.position as i16 as f32 * 8.0;
-                let radius =
-                    f32::from(crate::game::content::block_size(core.block)) * 8.0 / 2.0 + 4.0;
-                let (distance, _) = point_segment_distance(
-                    core_x,
-                    core_y,
-                    projectile.source_x,
-                    projectile.source_y,
-                    projectile.target_x,
-                    projectile.target_y,
-                );
-                distance <= radius
-            }
-        });
-        if let Some((team, _)) = core_hit {
-            let _ = crate::network::combat::damage_team_core(world, out, *team, projectile.damage);
-            changed = true;
-            if projectile.damage_interval.is_none() {
-                world.projectiles.remove(&projectile_id);
-            }
-            continue;
-        }
-        let Some(victim) = players
-            .iter()
-            .filter(|player| !player.dead && player.team != 0 && player.team != projectile.team)
-            .find(|player| {
-                let (distance, _) = point_segment_distance(
-                    player.x,
-                    player.y,
-                    projectile.source_x,
-                    projectile.source_y,
-                    projectile.target_x,
-                    projectile.target_y,
-                );
-                distance <= 8.0
-            })
-        else {
-            continue;
-        };
-        changed |= damage_player(
-            world,
-            out,
-            victim.unit_id,
-            projectile.damage,
-            projectile.status_effect,
-            projectile.status_duration,
-        );
-        if projectile.damage_interval.is_none() {
-            world.projectiles.remove(&projectile_id);
-        }
-    }
-    changed
-}
-
-/// Rules.pvpAutoPause (158.1 default true): while fewer than two teams have a
-/// connected player the game is paused waiting for players; as soon as a
-/// second team joins it resumes. Matches `NetServer.isWaitingForPlayers` +
-/// the auto-pause state machine in `NetServer.update`. A manual `pause` from
-/// the console is never overridden by the auto-resume (it clears the
-/// auto-paused marker), and after game over the pause is released.
+/// Resolve overlap only between solid bodies in the same physics layer.
 pub fn simulate_unit_collisions(world: &DynamicWorld) -> bool {
     const RADIUS_SCALE: f32 = 0.6;
     const SEPARATION_SCALE: f32 = 1.25;
@@ -775,16 +661,19 @@ pub fn simulate_controlled_unit_weapons(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
-    let controllers: Vec<_> = world
+    let mut controllers: Vec<_> = world
         .player_sessions
         .iter()
-        .filter_map(|session| {
-            let unit_id = session.controlled_unit.standard_id()?;
-            Some((unit_id, session.value().clone()))
-        })
+        .filter(|session| session.controlled_unit.building_position().is_none())
+        .map(|session| session.clone())
         .collect();
+    controllers.sort_by_key(|s| s.unit_id);
     let mut changed = false;
-    for (unit_id, controller) in controllers {
+    for controller in controllers {
+        let Some(unit_id) = controller.controlled_unit.standard_id() else {
+            changed |= crate::network::combat::avatar::update(world, out, &controller, delta_ticks);
+            continue;
+        };
         let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
             continue;
         };

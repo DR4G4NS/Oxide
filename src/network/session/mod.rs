@@ -12,9 +12,6 @@ use crate::network::buildings::construction::remove_team_plan;
 use crate::network::codec::{
     read_packet, write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE,
 };
-use crate::network::combat::encode_create_bullet_payload;
-use crate::network::combat::projectile_armor_multiplier;
-use crate::network::combat::spawn_projectile;
 use crate::network::economy::compute_power_efficiency;
 use crate::network::economy::payload::{
     apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,
@@ -62,8 +59,6 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
 use tracing::{debug, info, warn};
 
-mod combat;
-pub use combat::{spawn_team_projectile, update_player_combat};
 mod replay;
 pub(crate) use replay::replay_active_projectiles;
 pub use replay::{
@@ -113,6 +108,7 @@ pub(crate) fn replace_stale_uuid_session(
         ) {
             crate::network::units::switch_player_unit(world, &mut session, None);
         }
+        world.game_state.extras.weapons.remove(&unit_id);
         world.players.remove(&unit_id);
         connections.remove(&old_connection);
         if admin
@@ -556,14 +552,16 @@ pub async fn handle_tcp(
                         unit_id,
                         x: spawn_x,
                         y: spawn_y,
-                        health: 150.0,
+                        health: crate::network::combat::avatar::spawn_health(
+                            &world, team, spawn_x, spawn_y,
+                        ),
                         shield: 0.0,
                         status_effect: -1,
                         status_duration: 0.0,
                         statuses: Vec::new(),
                         dead: false,
                         respawn_timer: 0.0,
-                        team: 1,
+                        team,
                     });
                 combat.player_id = player_id;
                 combat.unit_id = unit_id;
@@ -842,16 +840,13 @@ pub async fn handle_tcp(
                         update_mining(player, &snapshot, &world, &connections)?;
                         world.player_sessions.insert(player.unit_id, player.clone());
                     }
-                    // Possessed standard units and BlockUnit turret
-                    // proxies fire through their own authoritative mount
-                    // simulation. Running Alpha's 17-tick bullet here as
-                    // well produced a duplicate, wrong weapon on every
-                    // controlled-unit snapshot.
-                    if alive
-                        && unit_matches
-                        && player.controlled_unit == crate::network::world::ControlledUnit::Core
-                    {
-                        update_player_combat(player, &world, &connections)?;
+                    // Input refreshes the trigger. Only the authoritative tick can fire.
+                    if player.controlled_unit == crate::network::world::ControlledUnit::Core {
+                        if alive && unit_matches {
+                            player.last_shot = std::time::Instant::now();
+                        } else {
+                            player.shooting = false;
+                        }
                     }
                     world.player_sessions.insert(player.unit_id, player.clone());
                 }
@@ -989,9 +984,6 @@ pub async fn handle_tcp(
                 use crate::network::codec::{
                     read_packet, write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE,
                 };
-                use crate::network::combat::encode_create_bullet_payload;
-                use crate::network::combat::projectile_armor_multiplier;
-                use crate::network::combat::spawn_projectile;
                 use crate::network::economy::compute_power_efficiency;
                 use crate::network::economy::payload::{
                     apply_request_build_payload, apply_request_drop_payload,
