@@ -138,10 +138,9 @@ pub(crate) fn apply_mode_switch_world_state(
                 .store(hostile_unit_count(world), Ordering::Relaxed);
         }
     }
-    // Cancelled TeamPlans invalidate cached rebuild sites, abandonment marks
-    // and builder pursuit targets; the BuildAI rescans from a clean slate in
-    // the new mode.
-    *world.ai_rebuild_state.lock() = Default::default();
+    // Clear the queued routes and unit-specific controller state with the plans.
+    world.strategy.bases.lock().clear();
+    world.game_state.extras.builders.clear();
     // Cleared units and the new spawn set change navigation consumers.
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
     // A runtime mode switch starts a fresh game on the same world. Carrying
@@ -909,7 +908,6 @@ mod tests {
             pending_breaks: DashMap::new(),
             mineable_ore: std::sync::OnceLock::new(),
             mono_mining_targets: DashMap::new(),
-            ai_rebuild_state: Default::default(),
             tile_footprint: DashMap::new(),
             navigation_revision: AtomicU64::new(0),
             toward_navigation: Default::default(),
@@ -1068,17 +1066,12 @@ mod tests {
         // Stale Attack-mode spawns (wave-team core) from a previous Attack
         // session and a populated AI rebuild cache.
         *world.enemy_spawns.write() = vec![(5, 5), (6, 6)];
+        world.strategy.bases.lock().insert(2, Default::default());
         world
-            .ai_rebuild_state
-            .lock()
-            .sites
-            .push(crate::network::world::AiRebuildSite {
-                position: 1,
-                block: 257,
-                rotation: 0,
-                team: 1,
-                config: Vec::new(),
-            });
+            .game_state
+            .extras
+            .builders
+            .insert(20, Default::default());
         let base_spawns = vec![(5, 5)];
 
         // --- Hop 1: Survival -> Pvp ---
@@ -1098,7 +1091,8 @@ mod tests {
         assert!(world.projectiles.is_empty(), "in-flight damage is dropped");
         assert!(!world.game_state.game_over.load(Ordering::Relaxed));
         assert_eq!(world.game_state.game_stats.read().waves_lasted, 0);
-        assert!(world.ai_rebuild_state.lock().sites.is_empty());
+        assert!(world.strategy.bases.lock().is_empty());
+        assert!(world.game_state.extras.builders.is_empty());
         assert_eq!(*world.enemy_spawns.read(), base_spawns);
         assert!(matches!(*world.game_state.mode.read(), GameMode::Pvp));
 

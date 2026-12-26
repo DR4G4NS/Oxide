@@ -146,6 +146,9 @@ pub fn simulate_waves_and_enemies(
         if crate::network::units::unit_uses_command_ai(Some(world), &enemy) {
             continue;
         }
+        if super::units::builder::autonomous(world, out, &enemy, delta_ticks) {
+            continue;
+        }
         let id = enemy.id;
         if aim::command::wave::drive(world, out, &mut lanes, enemy, delta_ticks) {
             exploded.push(id);

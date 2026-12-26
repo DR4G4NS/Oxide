@@ -626,50 +626,6 @@ pub struct LoadedWorld {
     pub(crate) rules_json: String,
 }
 
-/// One cached rebuild-plan site from the periodic team BuildAI broken-block
-/// scan (`BuilderAI.rebuildPeriod`; x/y derive from `position`).
-#[derive(Clone, Debug)]
-pub(crate) struct AiRebuildSite {
-    pub(crate) position: i32,
-    pub(crate) block: i16,
-    pub(crate) rotation: u8,
-    pub(crate) team: u8,
-    pub(crate) config: Vec<u8>,
-}
-
-/// Team BuildAI plan-pursuit bookkeeping for unreachable-site abandonment:
-/// best approach distance achieved toward `position` so far and ticks
-/// accumulated without improving it (vanilla BuildAI discards plans it
-/// cannot reach).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct AiPlanPursuit {
-    pub(crate) position: i32,
-    pub(crate) best_distance: f32,
-    pub(crate) stall_ticks: f32,
-}
-
-/// Transient team BuildAI state, never persisted: the periodic tombstone
-/// site scan, plans abandoned as unreachable until the next fresh scan, and
-/// per-builder pursuit of the plan they are walking toward.
-#[derive(Debug)]
-pub(crate) struct AiRebuildState {
-    pub(crate) last_scan_time: f32,
-    pub(crate) sites: Vec<AiRebuildSite>,
-    pub(crate) abandoned: Vec<(i32, i32)>,
-    pub(crate) pursuit: std::collections::HashMap<i32, AiPlanPursuit>,
-}
-
-impl Default for AiRebuildState {
-    fn default() -> Self {
-        Self {
-            last_scan_time: f32::NEG_INFINITY,
-            sites: Vec::new(),
-            abandoned: Vec::new(),
-            pursuit: std::collections::HashMap::new(),
-        }
-    }
-}
-
 pub struct DynamicWorld {
     pub(crate) game_state: GameState,
     pub(crate) width: i32,
@@ -734,9 +690,6 @@ pub struct DynamicWorld {
     pub(crate) tile_footprint: DashMap<i32, i32>,
     /// Transient MinerAI item selection and target timers.
     pub(crate) mono_mining_targets: DashMap<i32, crate::network::units::mining::MiningTarget>,
-    /// Round 4: transient team BuildAI lifecycle state (rebuildPeriod site
-    /// cache + unreachable-plan abandonment). Runtime-only, never persisted.
-    pub(crate) ai_rebuild_state: parking_lot::Mutex<AiRebuildState>,
     pub(crate) navigation_revision: AtomicU64,
     /// Position-target fields must never be shared between world instances.
     pub(crate) toward_navigation:

@@ -29,6 +29,55 @@ pub(crate) fn due(last: &mut f32, now: f32, interval: f32) -> bool {
     }
 }
 
+fn core_flee_distance(u: &EnemyUnit) -> f32 {
+    if matches!(u.unit_type, 58..=60) {
+        500.
+    } else {
+        400.
+    }
+}
+
+/// Units.nearEnemy queries axis-aligned unit hitboxes and the range squares
+/// of attacking buildings. Passive structures do not block a new plan.
+pub(crate) fn threatened_site(world: &DynamicWorld, u: &EnemyUnit, at: Point) -> bool {
+    let half = core_flee_distance(u) / 2.;
+    let overlaps =
+        |x: f32, y: f32, r: f32| (at.0 - x).abs() < half + r && (at.1 - y).abs() < half + r;
+    if world.enemies.iter().any(|v| {
+        v.team != 0
+            && v.team != u.team
+            && v.health > 0.
+            && overlaps(
+                v.x,
+                v.y,
+                crate::network::combat::unit_hit_size(v.unit_type) / 2.,
+            )
+    }) {
+        return true;
+    }
+    if world.players.iter().any(|p| {
+        p.team != 0 && p.team != u.team && !p.dead && {
+            let kind = crate::network::wire::unit_control::player_core_unit_content_id(
+                world, p.team, p.x, p.y,
+            );
+            overlaps(p.x, p.y, crate::network::combat::unit_hit_size(kind) / 2.)
+        }
+    }) {
+        return true;
+    }
+    let mut blocked = false;
+    targeting::visit_structures(world, |s| {
+        if !blocked && s.team != 0 && s.team != u.team && s.health > 0. {
+            let range = crate::game::content::block_stats(s.block).attack_range;
+            if range > 0. {
+                let (x, y) = s.target().point;
+                blocked = overlaps(x, y, range);
+            }
+        }
+    });
+    blocked
+}
+
 pub(crate) fn retreat(
     world: &DynamicWorld,
     u: &mut EnemyUnit,
@@ -37,7 +86,13 @@ pub(crate) fn retreat(
     dt: f32,
     building: bool,
 ) -> bool {
-    let (flee, delay, radius) = if building {
+    let core = building
+        && crate::game::unit_types::unit_stats(u.unit_type)
+            .is_some_and(|s| s.wave_ai == crate::game::unit_types::WaveAI::Builder)
+        && !crate::network::units::unit_uses_command_ai(Some(world), u);
+    let (flee, delay, radius) = if core {
+        (core_flee_distance(u), 0., 110.)
+    } else if building {
         (370., 120., 110.)
     } else {
         (310., 180., 160.)
@@ -56,6 +111,9 @@ pub(crate) fn retreat(
     }
     state.retreat += dt;
     if state.threatened && state.retreat >= delay {
+        if core {
+            u.build_plans.clear();
+        }
         if let Some((_, x, y)) = crate::network::units::mining::nearest_mining_core(world, u) {
             if !within(u.x, u.y, x, y, radius) {
                 steering::approach(world, u, (x, y), radius, 100., u.elevation >= 0.09, dt);

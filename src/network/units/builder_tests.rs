@@ -10,7 +10,7 @@ use crate::{
     },
 };
 
-fn builder_world() -> DynamicWorld {
+pub(super) fn builder_world() -> DynamicWorld {
     let mut world = authority_world();
     world.width = 144;
     world.height = 144;
@@ -21,7 +21,7 @@ fn builder_world() -> DynamicWorld {
     world
 }
 
-fn destroyed(world: &DynamicWorld, team: u8, x: i16, y: i16) -> i32 {
+pub(super) fn destroyed(world: &DynamicWorld, team: u8, x: i16, y: i16) -> i32 {
     let p = (i32::from(x) << 16) | i32::from(y);
     world.tiles.insert(
         p,
@@ -152,7 +152,12 @@ fn command_builders_charge_only_their_own_team_and_continue_partial_work() {
     assert_eq!(world.game_state.core_items.read()[0], 116);
 }
 
-fn sample(world: &DynamicWorld, u: &EnemyUnit, position: i32, data: &mut Vec<u8>) -> (i16, i32) {
+pub(super) fn sample(
+    world: &DynamicWorld,
+    u: &EnemyUnit,
+    position: i32,
+    data: &mut Vec<u8>,
+) -> (i16, i32) {
     let pos = u.build_plans.first().map_or(-1, |p| p.position);
     let (mut block, mut progress, mut bill) = (0, 0., [0.; 3]);
     if let Some(b) = world.tiles.get(&position) {
@@ -162,7 +167,7 @@ fn sample(world: &DynamicWorld, u: &EnemyUnit, position: i32, data: &mut Vec<u8>
             bill.copy_from_slice(&b.payload_accum[..3]);
         }
     }
-    let items = world.game_state.core_items.read()[0];
+    let items = crate::network::economy::items_for_team(world, u.team)[0];
     for v in [
         u.x,
         u.y,

@@ -1,4 +1,4 @@
-//! Command builders perform work on their previous plan before looking
+//! Builders perform work on their previous plan before looking
 //! for a leader, returning to safety or choosing the next team blueprint.
 use super::*;
 use crate::{
@@ -6,7 +6,7 @@ use crate::{
     game::{arc_angle, content::unit_movement, unit_types::unit_stats, within},
     network::{
         buildings::construction::{self, building_world_center, work},
-        combat::aim::command::support::{due, retreat, Defense},
+        combat::aim::command::support::{due, retreat, threatened_site, Defense},
         outbound::FrameEmit,
         units::{steering, unit_orders::waypoint},
         world::UnitBuildPlan,
@@ -175,7 +175,11 @@ fn acquire(
             construction::remove_team_plan(world, u.team, plan.x, plan.y);
             return;
         }
-        if work::valid(world, u.team, &p) {
+        if work::valid(world, u.team, &p)
+            && (state.command != CORE
+                || hold
+                || !threatened_site(world, u, unit_plan_world(p.position)))
+        {
             u.build_plans.push(p);
         } else if hold {
             continue;
@@ -282,6 +286,31 @@ fn follow_player(world: &DynamicWorld, u: &mut EnemyUnit, id: i32, dt: f32) {
     steering::approach(world, u, (x, y), d, 100., u.elevation >= 0.09, dt);
 }
 
+const CORE: u8 = 255;
+
+/// Core ships without an explicit controller can build for their own team.
+/// Wave teams without an RTS commander use the normal flight controller.
+pub(crate) fn autonomous(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &EnemyUnit,
+    dt: f32,
+) -> bool {
+    if !unit_stats(u.unit_type)
+        .is_some_and(|s| s.wave_ai == crate::game::unit_types::WaveAI::Builder)
+    {
+        return false;
+    }
+    let rules = world.wave_rules.read();
+    let team = rules.team_rule(u.team);
+    if rules.waves_enabled && rules.wave_team == u.team && !team.rts_ai {
+        return false;
+    }
+    drop(rules);
+    update(world, out, u, CORE, dt);
+    true
+}
+
 pub(crate) fn update(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -289,7 +318,8 @@ pub(crate) fn update(
     command: u8,
     dt: f32,
 ) -> bool {
-    if !snapshot.update_building {
+    let core = command == CORE;
+    if !snapshot.update_building && !core {
         return false;
     }
     let Some(stats) = unit_stats(snapshot.unit_type) else {
@@ -305,12 +335,13 @@ pub(crate) fn update(
             ..Default::default()
         });
     let now = *world.game_state.simulation_time.read();
-    let hold = unit_has_stance(world, snapshot.id, 6);
+    let hold = !core && unit_has_stance(world, snapshot.id, 6);
     let unlimited = work::unrestricted(world);
     let mut u = snapshot.clone();
     let drag = terrain_drag(world, &u);
     integrate_world_velocity(world, out, &mut u, dt, drag);
-    let built = contribute(world, out, &mut u, &mut state, dt, unlimited);
+    let built = u.update_building && contribute(world, out, &mut u, &mut state, dt, unlimited);
+    u.update_building = true;
     if u.elevation >= 0.09 {
         update_flight_wobble(&mut u, now, dt);
         preferred(&mut u, unlimited, dt);
@@ -331,11 +362,13 @@ pub(crate) fn update(
             state.primary = None;
             lost = true;
         }
-    } else if u.build_plans.is_empty() && !hold {
+    } else if (core || u.build_plans.is_empty()) && !hold {
         moving = retreat(world, &mut u, &mut state.retreat, now, dt, true);
     }
     if let Some(p) = u.build_plans.first() {
-        state.retreat.retreat = 0.;
+        if !core {
+            state.retreat.retreat = 0.;
+        }
         if !work::valid(world, u.team, p)
             || hold && !unlimited && !at_goal(&u, p, stats.build_range - 8.)
         {
@@ -357,7 +390,7 @@ pub(crate) fn update(
                 state.player = nearest_player(world, &u);
             }
         }
-        if command == 2 && state.primary.is_none() {
+        if (core || command == 2) && state.primary.is_none() {
             acquire(world, &mut u, &mut state, hold, unlimited, now);
         }
     }
@@ -366,9 +399,10 @@ pub(crate) fn update(
     waypoint::commit(world, &u);
     if let Some(mut live) = world.enemies.get_mut(&u.id) {
         live.build_plans.clone_from(&u.build_plans);
+        live.update_building = u.update_building;
     }
     controls.insert(u.id, state);
-    let fired = aim.fire(world, out, &u, unit_has_stance(world, u.id, 1));
+    let fired = aim.fire(world, out, &u, !core && unit_has_stance(world, u.id, 1));
     built
         || fired
         || moving

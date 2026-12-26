@@ -51,7 +51,9 @@ pub(super) fn visit_cores(world: &DynamicWorld, mut emit: impl FnMut(Structure))
     let mut registered = false;
     for team in registered_core_teams(world) {
         for core in team_core_snapshot(world, team) {
-            registered |= team == default;
+            // A captured core can occupy the original spawn. The legacy
+            // pointer must never create a second, hostile core at this tile.
+            registered |= team == default || core.position == world.core_position;
             emit(Structure {
                 pos: core.position,
                 team,

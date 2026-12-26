@@ -28,6 +28,22 @@ public final class CheckBuilderOrders {
         float actual=in.readFloat();
         if(actual!=expected&&mismatch==null)mismatch=label+" t="+tick+" "+field+" Oxide="+actual+" JAR="+expected;
     }
+    static int sample(DataInputStream in,CoreBuild core,Unit u,Tile tile)throws Exception{
+        check(in,"x",u.x);check(in,"y",u.y);
+        check(in,"vx",u.vel.x);check(in,"vy",u.vel.y);
+        check(in,"rotation",u.rotation);
+        check(in,"elevation",u.elevation);
+        check(in,"plan",u.buildPlan()==null?-1:u.buildPlan().tile().pos());
+        check(in,"block",tile.block().id);
+        int stock=core.items.get(Items.copper);
+        check(in,"copper",stock);
+        var b=tile.build instanceof ConstructBuild c?c:null;
+        check(in,"progress",b==null?0:b.progress);
+        check(in,"fraction",b==null?0:((float[])fraction.get(b))[0]);
+        check(in,"total",b==null?0:((float[])total.get(b))[0]);
+        check(in,"left",b==null?0:((int[])left.get(b))[0]);
+        return stock;
+    }
     static void run(DataInputStream in,int kind,int mode)throws Exception{
         Vars.state=new GameState();
         Vars.state.rules.unitCap=1000;
@@ -79,21 +95,9 @@ public final class CheckBuilderOrders {
             u.update();
             tick=t;
             ticks++;
-            check(in,"x",u.x);check(in,"y",u.y);
-            check(in,"vx",u.vel.x);check(in,"vy",u.vel.y);
-            check(in,"rotation",u.rotation);
-            check(in,"elevation",u.elevation);
-            check(in,"plan",u.buildPlan()==null?-1:u.buildPlan().tile().pos());
-            check(in,"block",tile.block().id);
-            int stock=core.items.get(Items.copper);
-            check(in,"copper",stock);
+            int stock=sample(in,core,u,tile);
             if(stock<lastStock)payments+=lastStock-stock;
             lastStock=stock;
-            var b=tile.build instanceof ConstructBuild c?c:null;
-            check(in,"progress",b==null?0:b.progress);
-            check(in,"fraction",b==null?0:((float[])fraction.get(b))[0]);
-            check(in,"total",b==null?0:((float[])total.get(b))[0]);
-            check(in,"left",b==null?0:((int[])left.get(b))[0]);
         }
         if(mismatch!=null){
             errors++;
@@ -103,7 +107,7 @@ public final class CheckBuilderOrders {
         if(threat.isAdded())threat.remove();
         u.remove();core.remove();if(tile.build!=null)tile.build.remove();
     }
-    public static void main(String[] args)throws Exception{
+    static void setup()throws Exception{
         Version.init();
         CheckPathfinder.init(144,144);
         Vars.collisions=new EntityCollisions();
@@ -116,6 +120,9 @@ public final class CheckBuilderOrders {
         fraction=field("accumulator");
         total=field("totalAccumulator");
         left=field("itemsLeft");
+    }
+    public static void main(String[] args)throws Exception{
+        setup();
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"builder-orders.bin"))))){
             for(int kind:new int[]{5,6,7,8,21,22,23,24,35,36,37})
                 for(int mode=0;mode<6;mode++)run(in,kind,mode);

@@ -5283,7 +5283,6 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -6558,7 +6557,6 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -6753,7 +6751,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -8518,7 +8515,6 @@ fn navanax_suppression_blocks_allied_healing() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -8705,7 +8701,6 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -8871,7 +8866,6 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -9311,7 +9305,6 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -9737,7 +9730,6 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -11449,16 +11441,30 @@ fn test_admin() -> crate::state::administration::Administration {
     crate::state::administration::Administration::with_file(path)
 }
 
-/// Erekir evoke-class builder-repair: deterministic point-repair of damaged
-/// own-team standing buildings at the desktop.jar 159.7 RepairBeamWeapon
-/// rates (flat + fraction of max health per tick).
+/// Drive a controllable repair mount with the same command sent by a player.
+fn aim_repair(world: &DynamicWorld, unit_id: i32, position: i32) -> bool {
+    let aim = crate::network::units::unit_orders::unit_plan_world(position);
+    let mut u = world.enemies.get(&unit_id).unwrap().clone();
+    u.rotation = crate::game::arc_angle(aim.0 - u.x, aim.1 - u.y);
+    crate::network::combat::mounts::repair::update(
+        world,
+        &DashMap::new(),
+        &u,
+        Some(crate::state::weapons::Command {
+            aim,
+            shoot: true,
+            rotate: true,
+        }),
+        1.,
+    )
+}
+
 #[test]
-fn erekir_builder_repair_heals_nearest_own_team_building_per_tick() {
+fn erekir_builder_repair_heals_aimed_own_team_building_per_tick() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let sx = i32::from(SPAWN_X);
     let sy = i32::from(SPAWN_Y);
-    // Two equally distant damaged own-team walls; the distance tie resolves
-    // to the lowest tile position.
+    // The ray must hit only the chosen one of two equidistant damaged walls.
     let low = ((sx + 2) << 16) | (sy + 10);
     let high = ((sx + 6) << 16) | (sy + 10);
     for position in [low, high] {
@@ -11488,11 +11494,7 @@ fn erekir_builder_repair_heals_nearest_own_team_building_per_tick() {
             300.0,
         ),
     );
-    assert!(crate::network::simulation::simulate_erekir_builder_repair(
-        &world,
-        &DashMap::new(),
-        1.0
-    ));
+    assert!(aim_repair(&world, unit_id, low));
     // First active tick: strength ramps 0 -> lerpDelta(0, 1, 0.2) = 0.2 and
     // feeds this tick's heal (official RepairBeamWeapon.update order).
     let maximum = crate::game::content::block_health(216);
@@ -11536,11 +11538,7 @@ fn erekir_builder_repair_scales_down_recently_damaged_buildings() {
             300.0,
         ),
     );
-    assert!(crate::network::simulation::simulate_erekir_builder_repair(
-        &world,
-        &DashMap::new(),
-        1.0
-    ));
+    assert!(aim_repair(&world, unit_id, position));
     let maximum = crate::game::content::block_health(216);
     let per_tick = (3.1 + maximum * 0.06 / 100.0) * 0.2 * 0.1;
     let healed = world.tiles.get(&position).unwrap().health;
@@ -11579,16 +11577,12 @@ fn erekir_builder_repair_never_heals_across_teams() {
         ),
     );
     // Team 2 evoke-class versus a team 1 building: nothing is in reach.
-    assert!(!crate::network::simulation::simulate_erekir_builder_repair(
-        &world,
-        &DashMap::new(),
-        1.0
-    ));
+    assert!(!aim_repair(&world, unit_id, position));
     assert_eq!(world.tiles.get(&position).unwrap().health, 100.0);
 }
 
 #[test]
-fn erekir_builder_repair_skips_out_of_range_and_approaches() {
+fn erekir_builder_repair_skips_out_of_range_without_automatic_pursuit() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let sx = i32::from(SPAWN_X);
     let sy = i32::from(SPAWN_Y);
@@ -11620,14 +11614,19 @@ fn erekir_builder_repair_skips_out_of_range_and_approaches() {
             700.0,
         ),
     );
-    assert!(crate::network::simulation::simulate_erekir_builder_repair(
+    assert!(!aim_repair(&world, unit_id, position));
+    let body = world.enemies.get(&unit_id).unwrap().clone();
+    world.wave_rules.write().waves_enabled = false;
+    assert!(crate::network::simulation::units::builder::autonomous(
         &world,
         &DashMap::new(),
-        1.0
+        &body,
+        1.
     ));
     assert_eq!(world.tiles.get(&position).unwrap().health, 100.0);
     let moved = world.enemies.get(&unit_id).unwrap();
-    assert!(moved.y < start_y && moved.y > (sy + 10) as f32 * 8.0);
+    assert_eq!((moved.velocity_x, moved.velocity_y), (0., 0.));
+    assert!((moved.y - start_y).abs() < 1.);
 }
 
 #[test]
@@ -11662,11 +11661,7 @@ fn erekir_builder_repair_caps_at_max_health() {
             300.0,
         ),
     );
-    assert!(crate::network::simulation::simulate_erekir_builder_repair(
-        &world,
-        &DashMap::new(),
-        1.0
-    ));
+    assert!(aim_repair(&world, unit_id, position));
     assert_eq!(world.tiles.get(&position).unwrap().health, maximum);
 }
 
@@ -11717,7 +11712,6 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -16443,7 +16437,6 @@ fn item_bridge_transfers_across_linked_endpoints() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -16652,7 +16645,6 @@ fn client_command_dispatch_votekick_requires_players() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -20952,7 +20944,6 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -21158,7 +21149,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),

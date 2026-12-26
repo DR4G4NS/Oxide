@@ -284,12 +284,12 @@ fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
     if matches!(u.authority, UnitAuthority::DefaultAi)
         && !matches!(
             stats.wave_ai,
-            WaveAI::Builder | WaveAI::Cargo | WaveAI::Assembler | WaveAI::No
+            WaveAI::Cargo | WaveAI::Assembler | WaveAI::No
         )
     {
         let mut weapons = crate::state::weapons::Armament::new(u.unit_type);
         weapons.tracking.scan_time = *world.game_state.simulation_time.read() - phase;
-        weapons.guidance.initialized = true;
+        weapons.guidance.initialized = stats.wave_ai != WaveAI::Builder;
         world.game_state.extras.weapons.insert(u.id, weapons);
     }
 }

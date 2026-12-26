@@ -110,6 +110,7 @@ pub struct BlockStats {
     pub env_enabled: i32,
     pub env_required: i32,
     pub env_disabled: i32,
+    pub attack_range: f32,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

@@ -27,6 +27,8 @@ mod attack_tests;
 mod builder_tests;
 #[cfg(test)]
 mod cargo_tests;
+#[cfg(test)]
+mod core_builder_tests;
 pub(crate) mod formation;
 #[cfg(test)]
 mod formation_tests;
@@ -43,7 +45,7 @@ pub(crate) mod steering;
 #[cfg(test)]
 pub(crate) use mining::enemy_navigation_target;
 pub(crate) use mining::{
-    choose_navigation_step, choose_navigation_step_with, heal_building_for_team, move_unit_toward,
+    choose_navigation_step, choose_navigation_step_with, heal_building_for_team,
     navigation_tile_avoided, nearest_mineable_ore, unit_avoidance_requests, UnitAvoidanceRequest,
 };
 pub(crate) mod controller;
@@ -400,7 +402,6 @@ mod authority_tests {
             pending_breaks: dashmap::DashMap::new(),
             mineable_ore: std::sync::OnceLock::new(),
             mono_mining_targets: dashmap::DashMap::new(),
-            ai_rebuild_state: Default::default(),
             tile_footprint: dashmap::DashMap::new(),
             navigation_revision: std::sync::atomic::AtomicU64::new(0),
             toward_navigation: Default::default(),
@@ -2369,7 +2370,6 @@ mod p2b1_unit_ai_breadth_tests {
             pending_breaks: DashMap::new(),
             mineable_ore: std::sync::OnceLock::new(),
             mono_mining_targets: DashMap::new(),
-            ai_rebuild_state: Default::default(),
             tile_footprint: DashMap::new(),
             navigation_revision: AtomicU64::new(0),
             toward_navigation: Default::default(),

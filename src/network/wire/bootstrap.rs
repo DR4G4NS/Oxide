@@ -515,7 +515,6 @@ pub(crate) fn fresh_world_from_template_for_mode(
         pending_breaks: DashMap::new(),
         mineable_ore: Default::default(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),

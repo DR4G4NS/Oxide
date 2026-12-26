@@ -15,7 +15,6 @@ use crate::network::world::{
 
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::combat::enemy::{base_building_at, navigation_index};
-use crate::network::combat::terrain_speed;
 use crate::network::combat::unit_combat::unit_collision_layer;
 
 /// Sensor and entity sync must agree about the actual mining beam.
@@ -465,33 +464,6 @@ pub(crate) fn advance_mine_tile(
         );
     }
     accepts
-}
-
-pub(crate) fn move_unit_toward(
-    world: &DynamicWorld,
-    unit_id: i32,
-    target_x: f32,
-    target_y: f32,
-    delta_ticks: f32,
-) -> bool {
-    let Some(mut unit) = world.enemies.get_mut(&unit_id) else {
-        return false;
-    };
-    let dx = target_x - unit.x;
-    let dy = target_y - unit.y;
-    let distance = dx.hypot(dy);
-    if distance <= 0.001 {
-        return false;
-    }
-    let speed = terrain_speed(world, &unit);
-    let step = (speed * delta_ticks.max(0.0)).min(distance);
-    super::steering::walked(world, &unit);
-    unit.velocity_x = dx / distance * speed;
-    unit.velocity_y = dy / distance * speed;
-    unit.x += dx / distance * step;
-    unit.y += dy / distance * step;
-    unit.rotation = dy.atan2(dx).to_degrees();
-    true
 }
 
 pub(crate) fn heal_building_for_team(

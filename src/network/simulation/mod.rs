@@ -109,7 +109,7 @@ use crate::network::protocol::*;
 use crate::network::runtime::save_slot_path;
 use crate::network::units::controller::{controlling_player_for_unit, unit_is_player_controlled};
 use crate::network::units::mining::{
-    heal_building_for_team, move_unit_toward, nearest_mineable_ore, unit_avoidance_requests,
+    heal_building_for_team, nearest_mineable_ore, unit_avoidance_requests,
 };
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
@@ -506,9 +506,8 @@ pub(crate) mod units;
 pub(crate) use units::mono_target_item;
 pub use units::{
     simulate_all_unit_statuses, simulate_allied_oxynoe_repair, simulate_allied_units,
-    simulate_controlled_unit_weapons, simulate_erekir_builder_repair, simulate_mono_mining,
-    simulate_support_units, simulate_team_build_ai, simulate_unit_collisions,
-    simulate_unit_elevation,
+    simulate_controlled_unit_weapons, simulate_mono_mining, simulate_support_units,
+    simulate_unit_collisions, simulate_unit_elevation,
 };
 pub(crate) mod payloads;
 pub use payloads::{
@@ -763,7 +762,6 @@ pub fn spawn_world_simulation(
             dirty |= simulate_drowning(&world, &connections, delta);
             dirty |= simulate_player_combat(&world, &connections, delta);
             dirty |= simulate_auto_doors(&world, &connections, delta);
-            dirty |= simulate_team_build_ai(&world, &connections, delta);
             {
                 let _construction = world.persistence_lock.lock();
                 dirty |= simulate_constructions(&world, &connections, delta);
@@ -771,7 +769,6 @@ pub fn spawn_world_simulation(
             }
             dirty |= simulate_support_units(&world, &connections, delta);
             dirty |= simulate_unit_elevation(&world, delta);
-            dirty |= simulate_erekir_builder_repair(&world, &connections, delta);
             if !health_updates.is_empty() {
                 for (position, health) in health_updates {
                     coalesce_build_health(&mut pending_health, position, health);

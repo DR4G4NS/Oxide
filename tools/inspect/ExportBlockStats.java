@@ -26,7 +26,7 @@ public final class ExportBlockStats {
         Vars.player = mindustry.gen.Player.create();
         var bytes = new java.io.ByteArrayOutputStream();
         var tailWriter = arc.util.io.Writes.get(new java.io.DataOutputStream(bytes));
-        System.out.println("# id\tflags\titems\tliquids\talways_allow_deposit\titem_capacity\tliquid_capacity\tpower_capacity\trange\tliquid_filter\titem_filter\thas_building\thas_items\thas_liquids\toutput_liquid\tpump_liquid\tfloor_speed\tfloor_drag\tdrown_time\tshallow\tis_liquid\tfloor_damage\tfloor_status\tfloor_status_duration\tliquid_drop\tliquid_multiplier\tsize\tinsulated\tbase_explosiveness\texplosiveness_scale\tflammability_scale\texplosion_item_cap\tbuffered_power\ttargetable\ttarget_priority\tdeflect_chance\tlightning_chance\tlightning_damage\tlightning_length\tshield_health\tbreak_cooldown\tregen_speed\tabsorb_lasers\tcan_overdrive\thas_power\tpower_usage\trevision\tunloadable\tis_duct\tno_update_disabled\tliquid_pressure\tinstant_transfer\toutput_items\tempty_tail\tseparate_item_capacity\tinstant_deconstruct\tlogic_config\tfuel_duration\tpower_production\tcraft_time\twarmup_speed\theat_output\theat_rate\tsuppressable\tunit_move_breakable\trebuildable\tconveyor_or_conduit\tcrush_fragile\tcrush_damage_multiplier\tbase_score\tcategory\tdrill\tresource_anchor\tsandbox_only\tpayload_path\tsolidifies\tplaceable_floor\tfloating\tplaceable_liquid\trequires_water\tenv_enabled\tenv_required\tenv_disabled");
+        System.out.println("# id\tflags\titems\tliquids\talways_allow_deposit\titem_capacity\tliquid_capacity\tpower_capacity\trange\tliquid_filter\titem_filter\thas_building\thas_items\thas_liquids\toutput_liquid\tpump_liquid\tfloor_speed\tfloor_drag\tdrown_time\tshallow\tis_liquid\tfloor_damage\tfloor_status\tfloor_status_duration\tliquid_drop\tliquid_multiplier\tsize\tinsulated\tbase_explosiveness\texplosiveness_scale\tflammability_scale\texplosion_item_cap\tbuffered_power\ttargetable\ttarget_priority\tdeflect_chance\tlightning_chance\tlightning_damage\tlightning_length\tshield_health\tbreak_cooldown\tregen_speed\tabsorb_lasers\tcan_overdrive\thas_power\tpower_usage\trevision\tunloadable\tis_duct\tno_update_disabled\tliquid_pressure\tinstant_transfer\toutput_items\tempty_tail\tseparate_item_capacity\tinstant_deconstruct\tlogic_config\tfuel_duration\tpower_production\tcraft_time\twarmup_speed\theat_output\theat_rate\tsuppressable\tunit_move_breakable\trebuildable\tconveyor_or_conduit\tcrush_fragile\tcrush_damage_multiplier\tbase_score\tcategory\tdrill\tresource_anchor\tsandbox_only\tpayload_path\tsolidifies\tplaceable_floor\tfloating\tplaceable_liquid\trequires_water\tenv_enabled\tenv_required\tenv_disabled\tattack_range");
         for (var block : Vars.content.blocks()) {
             int flags = 0, liquids = 0, items = 0;
             for (var flag : BlockFlag.all) if (block.flags.contains(flag)) flags |= 1 << flag.ordinal();
@@ -51,7 +51,7 @@ public final class ExportBlockStats {
             int pump = block instanceof SolidPump s ? s.result.id : block instanceof Pump ? -2 : -1;
             Wall wall = block instanceof Wall w ? w : null;
             ShieldWall shield = block instanceof ShieldWall s ? s : null;
-            System.out.printf(Locale.ROOT, "%d\t%d\t%d\t%s\t%b\t%d\t%s\t%s\t%s\t%d\t%d\t%b\t%b\t%b\t%d\t%d\t%s\t%s\t%s\t%b\t%b\t%s\t%d\t%s\t%d\t%s\t%d\t%b\t%s\t%s\t%s\t%d\t%b\t%b\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%b\t%b\t%b\t%s\t%d\t%b\t%b\t%b\t%s\t%b\t%b\t%d\t%b\t%b\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%b\t%b\t%b\t%b\t%b\t%s\t%s\t%d\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%d\t%d\t%d%n", block.id, flags,
+            System.out.printf(Locale.ROOT, "%d\t%d\t%d\t%s\t%b\t%d\t%s\t%s\t%s\t%d\t%d\t%b\t%b\t%b\t%d\t%d\t%s\t%s\t%s\t%b\t%b\t%s\t%d\t%s\t%d\t%s\t%d\t%b\t%s\t%s\t%s\t%d\t%b\t%b\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%b\t%b\t%b\t%s\t%d\t%b\t%b\t%b\t%s\t%b\t%b\t%d\t%b\t%b\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%b\t%b\t%b\t%b\t%b\t%s\t%s\t%d\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%d\t%d\t%d\t%s%n", block.id, flags,
                 block.hasItems ? block.itemCapacity : 0,
                 block.hasLiquids ? block.liquidCapacity : 0f, block.alwaysAllowDeposit,
                 block.itemCapacity, block.liquidCapacity, block.consPower == null ? 0f : block.consPower.capacity,
@@ -105,7 +105,7 @@ public final class ExportBlockStats {
                 block instanceof mindustry.world.blocks.payloads.PayloadBlock,
                 block.solidifes, floor != null && floor.placeableOn, block.floating,
                 block.placeableLiquid, block.requiresWater,
-                block.envEnabled,block.envRequired,block.envDisabled);
+                block.envEnabled,block.envRequired,block.envDisabled,block.attacks ? range : 0f);
         }
     }
 }

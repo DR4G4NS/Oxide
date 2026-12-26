@@ -150,6 +150,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckSupportSnapshots.java"),
          str(REPO_ROOT / "tools/inspect/CheckRepairOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuilderOrders.java"),
+         str(REPO_ROOT / "tools/inspect/CheckCoreBuilders.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssistOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLiquidCrafterSnapshots.java"),
          str(REPO_ROOT / "tools/inspect/CheckOxynoeRepair.java"),
@@ -669,6 +670,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "builder_orders_match_credit_flight_resource_stalls_and_completion",
         ], "CheckBuilderOrders", f"OK builder orders build={target.build} ticks=47520 finishes=55 copper=1119")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
+            "core_builder_retreat_queue_delivery_and_payments",
+        ], "CheckCoreBuilders", f"OK core builders build={target.build} ticks=38880 finishes=36")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")

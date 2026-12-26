@@ -1501,7 +1501,6 @@ fn erekir_test_world() -> DynamicWorld {
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: std::sync::atomic::AtomicU64::new(0),
         toward_navigation: Default::default(),
@@ -5576,62 +5575,6 @@ fn assist_adds_builder_speed_to_the_same_construct() {
     );
 }
 
-#[cfg(test)]
-fn team_tombstone(position: i32, block: i16) -> DynamicTile {
-    let mut tile = erekir_tile(position, 0, 0);
-    tile.team = 2;
-    tile.stored_amount = i32::from(block) + 1;
-    tile.occupied = vec![position];
-    tile
-}
-
-#[test]
-fn team_build_ai_approaches_then_constructs_own_team_tombstone() {
-    let world = erekir_test_world();
-    world.game_state.team_items.insert(2, vec![100; 22]);
-    let site = (10 << 16) | 10;
-    world.tiles.insert(site, team_tombstone(site, 216));
-    // Wave-team poly starts far outside buildRange (220): the AI must only
-    // approach (movement), never advance the plan.
-    let far = (10 << 16) | 50; // 40 tiles * 8 = 320
-    world
-        .enemies
-        .insert(1, ground_unit_on_tile(1, 21, far, 400.0, 0.0));
-    let out = DashMap::new();
-    assert!(simulate_team_build_ai(&world, &out, 1.0));
-    assert_eq!(
-        world.tiles.get(&site).unwrap().production_progress,
-        0.0,
-        "out of buildRange the plan does not advance"
-    );
-    // Approach complete: unit stands on the site. Construction progresses and
-    // finishes through the shared ConstructFinish path with the owning team.
-    for _ in 0..20 {
-        if let Some(mut unit) = world.enemies.get_mut(&1) {
-            unit.x = ((site >> 16) as i16 as f32) * 8.0;
-            unit.y = (site as i16 as f32) * 8.0;
-        }
-        if world.tiles.get(&site).map(|tile| tile.block).unwrap_or(216) != 0 {
-            break;
-        }
-        simulate_team_build_ai(&world, &out, 10.0);
-    }
-    let tile = world.tiles.get(&site).unwrap();
-    assert_eq!(tile.block, 216, "tombstone rebuilt");
-    assert_eq!(tile.team, 2, "rebuilt block belongs to the owning team");
-    drop(tile);
-    let items = world
-        .game_state
-        .team_items
-        .get(&2)
-        .map(|entry| entry.clone())
-        .unwrap();
-    assert!(
-        items.iter().any(|stored| *stored < 100),
-        "build cost consumed from the owning team's core"
-    );
-}
-
 #[test]
 fn team_build_ai_skips_player_team_units_with_explicit_orders() {
     let world = erekir_test_world();
@@ -5652,8 +5595,7 @@ fn team_build_ai_skips_player_team_units_with_explicit_orders() {
             ..Default::default()
         },
     );
-    let out = DashMap::new();
-    assert!(!simulate_team_build_ai(&world, &out, 1.0));
+    update_builders(&world, 1);
     assert_eq!(
         world.tiles.get(&site).unwrap().production_progress,
         0.0,
@@ -5666,179 +5608,6 @@ fn team_build_ai_skips_player_team_units_with_explicit_orders() {
     assert!(
         world.tiles.get(&site).unwrap().production_progress > 0.0,
         "the rebuild command path starts the plan"
-    );
-}
-
-#[test]
-fn team_build_ai_starts_at_most_four_plans_per_tick() {
-    let world = erekir_test_world();
-    world.game_state.team_items.insert(2, vec![100; 22]);
-    for i in 0..5i32 {
-        let pos = ((10 + i) << 16) | 30;
-        world.tiles.insert(pos, team_tombstone(pos, 216));
-        // Each poly stands on its own site so every builder has a distinct
-        // distance-0 target; id order breaks the per-tick cap deterministically.
-        world
-            .enemies
-            .insert(i + 1, ground_unit_on_tile(i + 1, 21, pos, 400.0, 0.0));
-    }
-    simulate_team_build_ai(&world, &DashMap::new(), 1.0);
-    let started = (0..5i32)
-        .filter(|&i| {
-            let pos = ((10 + i) << 16) | 30;
-            world.tiles.get(&pos).unwrap().production_progress > 0.0
-        })
-        .count();
-    assert_eq!(started, 4, "AI_REBUILD_MAX_PLANS_PER_TICK caps fresh plans");
-}
-
-#[test]
-fn team_build_ai_abandons_unreachable_plan_after_stall_window() {
-    let world = erekir_test_world();
-    world.game_state.team_items.insert(2, vec![100; 22]);
-    let site = (10 << 16) | 10;
-    let far = (10 << 16) | 50; // 40 tiles * 8 = 320 > buildRange 220
-    world.tiles.insert(site, team_tombstone(site, 216));
-    world
-        .enemies
-        .insert(1, ground_unit_on_tile(1, 21, far, 400.0, 0.0));
-    // HoldPosition blocks AI movement, so the approach distance never
-    // improves: vanilla BuilderAI discards a plan it cannot reach.
-    world.unit_orders.insert(
-        1,
-        crate::network::world::UnitOrder {
-            unit_id: 1,
-            command: 0,
-            stances: 1 << 6,
-            ..Default::default()
-        },
-    );
-    let out = DashMap::new();
-    for _ in 0..300 {
-        simulate_team_build_ai(&world, &out, 1.0);
-    }
-    assert!(
-        world.ai_rebuild_state.lock().pursuit.contains_key(&1),
-        "at exactly the window boundary the stall counter has not tipped yet"
-    );
-    simulate_team_build_ai(&world, &out, 1.0);
-    {
-        let ai = world.ai_rebuild_state.lock();
-        assert!(!ai.pursuit.contains_key(&1), "plan dropped at the window");
-        assert!(
-            ai.abandoned.contains(&(1, site)),
-            "abandonment recorded until the next fresh scan"
-        );
-    }
-    assert_eq!(
-        world.tiles.get(&site).unwrap().production_progress,
-        0.0,
-        "an abandoned plan never advances"
-    );
-    // The builder does not instantly re-pick the site it just abandoned.
-    simulate_team_build_ai(&world, &out, 1.0);
-    assert!(
-        !world.ai_rebuild_state.lock().pursuit.contains_key(&1),
-        "abandoned site stays skipped within the scan period"
-    );
-}
-
-#[test]
-fn team_build_ai_two_builders_do_not_pick_the_same_site_in_one_tick() {
-    let world = erekir_test_world();
-    world.game_state.team_items.insert(2, vec![100; 22]);
-    let site = (10 << 16) | 10;
-    let far = (10 << 16) | 50;
-    world.tiles.insert(site, team_tombstone(site, 216));
-    world
-        .enemies
-        .insert(1, ground_unit_on_tile(1, 21, far, 400.0, 0.0));
-    world
-        .enemies
-        .insert(2, ground_unit_on_tile(2, 21, far, 400.0, 0.0));
-    let out = DashMap::new();
-    simulate_team_build_ai(&world, &out, 1.0);
-    let ai = world.ai_rebuild_state.lock();
-    assert_eq!(ai.pursuit.len(), 1, "one claim per site per tick");
-    assert_eq!(
-        ai.pursuit.get(&1).map(|pursuit| pursuit.position),
-        Some(site),
-        "the lowest builder id wins the deterministic distance tie"
-    );
-    drop(ai);
-    let second = world.enemies.get(&2).unwrap();
-    assert_eq!(
-        second.x,
-        ((far >> 16) as i16 as f32) * 8.0 + 4.0,
-        "the second builder never moves toward the claimed site"
-    );
-    assert_eq!(
-        second.y,
-        (far as i16 as f32) * 8.0 + 4.0,
-        "the second builder never moves toward the claimed site"
-    );
-    assert_eq!(second.velocity_x, 0.0);
-}
-
-#[test]
-fn team_build_ai_rescan_does_not_readd_sites_within_period() {
-    let period = crate::network::simulation::units::AI_REBUILD_SCAN_PERIOD;
-    let world = erekir_test_world();
-    world.game_state.team_items.insert(2, vec![100; 22]);
-    let a = (10 << 16) | 10;
-    let b = (14 << 16) | 10;
-    world.tiles.insert(a, team_tombstone(a, 216));
-    // Poly stands within buildRange (220) of both sites.
-    world
-        .enemies
-        .insert(1, ground_unit_on_tile(1, 21, (12 << 16) | 10, 400.0, 0.0));
-    let out = DashMap::new();
-    assert!(
-        simulate_team_build_ai(&world, &out, 1.0),
-        "the first scan picks site A"
-    );
-    assert!(world.tiles.get(&a).unwrap().production_progress > 0.0);
-
-    // Site A's tombstone disappears (rebuilt elsewhere) and a fresh broken
-    // block B appears; the cache must NOT surface B before the period
-    // elapses.
-    world.tiles.remove(&a);
-    world.tiles.insert(b, team_tombstone(b, 216));
-    *world.game_state.simulation_time.write() = period / 2.0;
-    simulate_team_build_ai(&world, &out, 1.0);
-    assert_eq!(
-        world.tiles.get(&b).unwrap().production_progress,
-        0.0,
-        "no fresh-plan scan inside the rebuildPeriod window"
-    );
-
-    *world.game_state.simulation_time.write() = period;
-    assert!(
-        simulate_team_build_ai(&world, &out, 1.0),
-        "period elapsed: site B is picked"
-    );
-    assert!(world.tiles.get(&b).unwrap().production_progress > 0.0);
-}
-
-#[test]
-fn team_build_ai_ignores_other_team_tombstones() {
-    let world = erekir_test_world();
-    let site = (12 << 16) | 12;
-    // Team-1 tombstone: only rebuildable through the command-driven player
-    // path (`rebuild_plan`), never by wave-team builders.
-    let mut tomb = erekir_tile(site, 0, 0);
-    tomb.team = 1;
-    tomb.stored_amount = 216 + 1;
-    tomb.occupied = vec![site];
-    world.tiles.insert(site, tomb);
-    world
-        .enemies
-        .insert(3, ground_unit_on_tile(3, 21, site, 400.0, 0.0));
-    assert!(!simulate_team_build_ai(&world, &DashMap::new(), 10.0));
-    assert_eq!(
-        world.tiles.get(&site).unwrap().production_progress,
-        0.0,
-        "a builder never advances another team's plan"
     );
 }
 
