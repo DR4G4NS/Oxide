@@ -55,6 +55,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut state = GameState::new();
     state.simulation_version = config.simulation_version;
+    let installed = std::path::Path::new(".cache/mindustry")
+        .join(format!("{}.jar", config.simulation_version.name()));
+    if let Some(path) = config
+        .base_parts_jar
+        .as_deref()
+        .or_else(|| installed.is_file().then_some(installed.as_path()))
+    {
+        match oxide::engine::base_parts::BaseParts::load(path) {
+            Ok(parts) => {
+                info!(
+                    "Loaded {} autonomous construction designs from {}",
+                    parts.len(),
+                    path.display()
+                );
+                state.base_parts = Arc::new(parts);
+            }
+            Err(e) if config.base_parts_jar.is_none() => {
+                warn!("Cannot load base designs from {} ({e})", path.display())
+            }
+            Err(e) => {
+                return Err(
+                    std::io::Error::new(e.kind(), format!("{} ({e})", path.display())).into(),
+                )
+            }
+        }
+    }
     info!(
         "Simulating Mindustry {} on protocol {}",
         state.simulation_version.name(),

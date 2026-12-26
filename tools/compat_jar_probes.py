@@ -97,6 +97,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckWaveLive.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeployment.java"),
          str(REPO_ROOT / "tools/inspect/CheckTeamCores.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBaseParts.java"),
          str(REPO_ROOT / "tools/inspect/CheckSquads.java"),
          str(REPO_ROOT / "tools/inspect/CheckSquadOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckMissileFlight.java"),
@@ -181,6 +182,8 @@ def run_probe(jar: Path, *args: str) -> None:
 def fixture_probe(jar: Path, directory: Path, env_key: str, tests: list[str],
                   probe: str, marker: str, *, readback_key: str | None = None) -> None:
     env = dict(os.environ, CARGO_TERM_COLOR="never", **{env_key: str(directory)})
+    if env_key == "OXIDE_BASE_FIXTURES":
+        env["OXIDE_BASE_JAR"] = str(jar)
 
     def run_test(test: str) -> None:
         generated = subprocess.run(
@@ -454,6 +457,9 @@ def main() -> int:
             "wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets",
             "latum_death_places_renale_with_independent_heading_and_controller_clocks",
         ], "CheckDeployment", f"OK wave deployment build={target.build} cases=22 units=2612 children=160 puddles=882")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [
+            "base_designs_sort_anchors_rotate_multiblocks_and_transform_relative_links",
+        ], "CheckBaseParts", f"OK base designs build={target.build} parts=168 tiles=50680")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "team_core_rules_refill_respawn_and_respect_pvp_and_editor",
         ], "CheckTeamCores", f"OK team rules build={target.build} cases=84 ticks=72072 units=157467 stocks=192192 packets=150")

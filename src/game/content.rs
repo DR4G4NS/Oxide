@@ -96,6 +96,20 @@ pub struct BlockStats {
     pub conveyor_or_conduit: bool,
     pub crush_fragile: bool,
     pub crush_damage_multiplier: f32,
+    pub base_score: f32,
+    pub category: u8,
+    pub drill: bool,
+    pub resource_anchor: bool,
+    pub sandbox_only: bool,
+    pub payload_path: bool,
+    pub solidifies: bool,
+    pub placeable_floor: bool,
+    pub floating: bool,
+    pub placeable_liquid: bool,
+    pub requires_water: bool,
+    pub env_enabled: i32,
+    pub env_required: i32,
+    pub env_disabled: i32,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

@@ -1,0 +1,365 @@
+//! Read the base designs of an installed vanilla release. A JAR is only
+//! opened as a ZIP file. No class loading, asset extraction or JVM is needed.
+use crate::{
+    engine::typeio::{read_object_bytes, TeamBlockPlan},
+    game::{
+        block_names::block_id_from_name,
+        content::{block_size, block_stats, valid_content_id},
+        unit_types::core_block_unit_type,
+    },
+    network::codec::Reads,
+};
+use flate2::read::ZlibDecoder;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{self, Cursor, Read},
+    path::Path,
+};
+use zip::ZipArchive;
+
+const MAX_ENTRY: usize = 1024 * 1024;
+const MAX_BLOCKS: usize = 128 * 128;
+const MAX_CATALOG: usize = 512;
+const MAX_EXPANDED: usize = 16 * 1024 * 1024;
+
+/// The builder only draws free parts or parts keyed by the item under a tile.
+/// Core schematics and liquid-only designs belong to the map generator.
+#[derive(Default)]
+pub struct BaseParts {
+    pub(crate) groups: BTreeMap<Option<i16>, Vec<Design>>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Design {
+    pub width: i16,
+    pub height: i16,
+    pub center: (i16, i16),
+    pub score: f32,
+    pub tiles: Vec<TeamBlockPlan>,
+}
+
+fn bad(reason: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+fn bounded(stream: impl Read) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    stream.take((MAX_ENTRY + 1) as u64).read_to_end(&mut data)?;
+    if data.len() > MAX_ENTRY {
+        return Err(bad("oversized base design"));
+    }
+    Ok(data)
+}
+
+impl BaseParts {
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        if file.metadata()?.len() > 256 * 1024 * 1024 {
+            return Err(bad("base design archive too large"));
+        }
+        let mut jar = ZipArchive::new(file)?;
+        let names = bounded(jar.by_name("basepartnames")?)?;
+        let index = std::str::from_utf8(&names).map_err(|_| bad("invalid base design index"))?;
+        let mut result = Self::default();
+        let mut budget = MAX_EXPANDED;
+        for (i, name) in index.lines().enumerate() {
+            if i >= MAX_CATALOG
+                || !name.ends_with(".msch")
+                || name.len() > 128
+                || name.contains(['/', '\\'])
+            {
+                return Err(bad("invalid base design entry"));
+            }
+            let raw = bounded(jar.by_name(&format!("baseparts/{name}"))?)?;
+            result
+                .parse(&raw, &mut budget)
+                .map_err(|e| bad(&format!("{name}: {e}")))?;
+        }
+        if result.is_empty() {
+            return Err(bad("archive contains no base designs"));
+        }
+        for designs in result.groups.values_mut() {
+            designs.sort_by(|a, b| a.score.total_cmp(&b.score));
+        }
+        Ok(result)
+    }
+
+    pub fn len(&self) -> usize {
+        self.groups.values().map(Vec::len).sum()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    fn parse(&mut self, raw: &[u8], budget: &mut usize) -> io::Result<()> {
+        let input = raw
+            .strip_prefix(b"msch\x01")
+            .ok_or_else(|| bad("expected MSCH v1"))?;
+        let bytes = bounded(ZlibDecoder::new(input))?;
+        *budget = budget
+            .checked_sub(bytes.len())
+            .ok_or_else(|| bad("base design catalog too large"))?;
+        let mut data = Cursor::new(&bytes[..]);
+        let (width, height) = (data.read_s()?, data.read_s()?);
+        if !(1..=128).contains(&width) || !(1..=128).contains(&height) {
+            return Err(bad("bad dimensions"));
+        }
+        for _ in 0..data.read_b()? {
+            let name = data.read_utf()?;
+            let _value = data.read_utf()?;
+            if name == "contentMap" {
+                return Err(bad("expected the vanilla content order"));
+            }
+        }
+        let mut blocks = Vec::new();
+        for _ in 0..data.read_b()? {
+            let name = data.read_utf()?;
+            // Historical spellings still occur in the installed vanilla designs.
+            let key = match name.as_str() {
+                "thermal-pump" => "impulse-pump",
+                "alloy-smelter" => "surge-smelter",
+                "turbine-generator" => "steam-generator",
+                name => name,
+            };
+            blocks.push(
+                block_id_from_name(key).ok_or_else(|| bad(&format!("unknown block {name}")))?,
+            );
+        }
+        let count = data.read_i()? as usize;
+        if count > MAX_BLOCKS {
+            return Err(bad("too many blocks"));
+        }
+        let mut tiles = Vec::with_capacity(count);
+        let mut needed = None;
+        let mut skip = false;
+        let (mut sx, mut sy, mut n) = (0i32, 0i32, 0i32);
+        let mut score = 0.;
+        for _ in 0..count {
+            let block = *blocks
+                .get(data.read_b()? as usize)
+                .ok_or_else(|| bad("invalid block index"))?;
+            let (x, y) = (data.read_s()?, data.read_s()?);
+            if !(0..width).contains(&x) || !(0..height).contains(&y) {
+                return Err(bad("invalid block position"));
+            }
+            let config = read_object_bytes(&mut data)?;
+            let rotation = i16::from(data.read_b()?);
+            if block == 0 {
+                continue;
+            }
+            if core_block_unit_type(block).is_some() {
+                skip = true;
+            }
+            let stats = block_stats(block);
+            if stats.sandbox_only {
+                if let [5, ty, hi, lo] = config.as_slice() {
+                    let id = i16::from_be_bytes([*hi, *lo]);
+                    if !valid_content_id(*ty, id) {
+                        return Err(bad("invalid resource"));
+                    }
+                    match ty {
+                        0 => needed = Some(id),
+                        4 => skip = true,
+                        _ => (),
+                    }
+                }
+                continue;
+            }
+            if stats.resource_anchor {
+                let extra = i32::from(block_size(block).is_multiple_of(2));
+                sx += 2 * i32::from(x) + extra;
+                sy += 2 * i32::from(y) + extra;
+                n += 2;
+            }
+            score += stats.base_score;
+            tiles.push(TeamBlockPlan {
+                x,
+                y,
+                block,
+                rotation,
+                config,
+            });
+        }
+        if data.position() as usize != bytes.len() {
+            return Err(bad("trailing schematic data"));
+        }
+        if !skip && !tiles.is_empty() {
+            let center = if n == 0 {
+                (width / 2, height / 2)
+            } else {
+                ((sx / n) as i16, (sy / n) as i16)
+            };
+            self.groups.entry(needed).or_default().push(Design {
+                width,
+                height,
+                center,
+                score,
+                tiles,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn quarter((x, y): (i16, i16), dir: i16) -> (i16, i16) {
+    if dir > 0 {
+        (y.wrapping_neg(), x)
+    } else {
+        (y, x.wrapping_neg())
+    }
+}
+
+fn turn_links(block: i16, config: &mut Vec<u8>, dir: i16) {
+    if config.first() == Some(&14) && crate::game::logic_blocks::logic_stats(block).ipt > 0 {
+        // Processor programs encode their links in a second, compressed
+        // container. Rotate link coordinates without rewriting the program.
+        if let Some(mut code) = config
+            .get(5..)
+            .and_then(crate::logic::parse_logic_container)
+        {
+            for link in &mut code.links {
+                *link = quarter(*link, dir);
+            }
+            if let Ok(bytes) = code.compress() {
+                config.truncate(1);
+                config.extend((bytes.len() as i32).to_be_bytes());
+                config.extend(bytes);
+            }
+        }
+        return;
+    }
+    match config.as_mut_slice() {
+        [7, point @ ..] if point.len() == 8 => {
+            let x = i32::from_be_bytes(point[..4].try_into().unwrap());
+            let y = i32::from_be_bytes(point[4..].try_into().unwrap());
+            let (x, y) = if dir > 0 {
+                (y.wrapping_neg(), x)
+            } else {
+                (y, x.wrapping_neg())
+            };
+            point[..4].copy_from_slice(&x.to_be_bytes());
+            point[4..].copy_from_slice(&y.to_be_bytes());
+        }
+        [8, _, links @ ..] => {
+            for point in links.as_chunks_mut::<4>().0 {
+                let x = i16::from_be_bytes([point[0], point[1]]);
+                let y = i16::from_be_bytes([point[2], point[3]]);
+                let (x, y) = quarter((x, y), dir);
+                point[..2].copy_from_slice(&x.to_be_bytes());
+                point[2..].copy_from_slice(&y.to_be_bytes());
+            }
+        }
+        _ => (),
+    }
+}
+
+impl Design {
+    /// Rotation uses each building's center. For a two-tile block the
+    /// anchor is half a tile below and left of that center. Link offsets
+    /// are vectors and rotate around zero.
+    pub(crate) fn rotated(&self, steps: i16) -> Self {
+        let mut out = self.clone();
+        let (ax, ay) = (self.width / 2, self.height / 2);
+        let dir = steps.signum();
+        for _ in 0..steps.unsigned_abs() {
+            let (cx, cy) = quarter((out.center.0 - ax, out.center.1 - ay), dir);
+            out.center = (cx + ax, cy + ay);
+            let (ox, oy) = (out.width / 2, out.height / 2);
+            for tile in &mut out.tiles {
+                let adjust = i16::from(block_size(tile.block).is_multiple_of(2));
+                let (x, y) = quarter((tile.x - ox, tile.y - oy), dir);
+                tile.x = ox + x - if dir > 0 { adjust } else { 0 };
+                tile.y = oy + y - if dir < 0 { adjust } else { 0 };
+                tile.rotation = (tile.rotation + dir).rem_euclid(4);
+                turn_links(tile.block, &mut tile.config, dir);
+            }
+            std::mem::swap(&mut out.width, &mut out.height);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_import_refuses_bad_lengths_and_unknown_references() {
+        use flate2::{write::ZlibEncoder, Compression};
+        use std::io::Write;
+        for bytes in [
+            &[0, 2, 0, 2, 0, 0, 0, 0, 0, 1, 0][..],
+            &[0, 1, 0, 1, 0, 0, 127, 255, 255, 255],
+            &[0, 0, 0, 1],
+            &vec![0; MAX_ENTRY + 1],
+        ] {
+            let mut enc = ZlibEncoder::new(b"msch\x01".to_vec(), Compression::fast());
+            enc.write_all(bytes).unwrap();
+            let raw = enc.finish().unwrap();
+            let mut budget = MAX_EXPANDED;
+            let mut parts = BaseParts::default();
+            assert!(parts.parse(&raw, &mut budget).is_err());
+            assert!(parts.is_empty());
+        }
+    }
+
+    #[test]
+    fn base_designs_sort_anchors_rotate_multiblocks_and_transform_relative_links() {
+        use crate::network::codec::Writes;
+        let single = Design {
+            width: 7,
+            height: 5,
+            center: (1, 2),
+            score: 1.,
+            tiles: vec![TeamBlockPlan {
+                block: 217,
+                x: 2,
+                y: 2,
+                rotation: 2,
+                config: vec![8, 1, 0, 2, 255, 253],
+            }],
+        };
+        let turned = single.rotated(1);
+        let t = &turned.tiles[0];
+        assert_eq!((t.x, t.y, t.rotation), (2, 1, 3));
+        assert_eq!(t.config, [8, 1, 0, 3, 0, 2]);
+        assert_eq!(turned.center, (3, 0));
+        assert_eq!(single.rotated(0).tiles, single.tiles);
+        let Some(directory) = std::env::var_os("OXIDE_BASE_FIXTURES") else {
+            return;
+        };
+        let path =
+            std::env::var_os("OXIDE_BASE_JAR").expect("local JAR required for the external check");
+        let registry = BaseParts::load(Path::new(&path)).unwrap();
+        assert_eq!(registry.len(), 168);
+        assert_eq!(registry.groups[&None].len(), 27);
+        let mut data = Vec::new();
+        let mut tiles = 0;
+        for (item, group) in &registry.groups {
+            data.write_s(item.unwrap_or(-1)).unwrap();
+            data.write_i(group.len() as i32).unwrap();
+            for design in group {
+                data.write_f(design.score).unwrap();
+                for steps in -2..=2 {
+                    let rotated = design.rotated(steps);
+                    data.write_s(rotated.width).unwrap();
+                    data.write_s(rotated.height).unwrap();
+                    data.write_s(rotated.center.0).unwrap();
+                    data.write_s(rotated.center.1).unwrap();
+                    data.write_i(rotated.tiles.len() as i32).unwrap();
+                    for t in rotated.tiles {
+                        data.write_s(t.block).unwrap();
+                        data.write_s(t.x).unwrap();
+                        data.write_s(t.y).unwrap();
+                        data.write_s(t.rotation).unwrap();
+                        data.write_i(t.config.len() as i32).unwrap();
+                        data.extend(t.config);
+                        tiles += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("base registry parts={} tiles={tiles}", registry.len());
+        std::fs::write(Path::new(&directory).join("base-registry.bin"), data).unwrap();
+    }
+}

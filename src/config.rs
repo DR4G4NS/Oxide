@@ -42,6 +42,11 @@ pub struct ServerConfig {
     #[arg(long)]
     pub map_file: Option<PathBuf>,
 
+    /// Read the original base designs for buildAi from a local Mindustry JAR.
+    /// Defaults to the selected version if present in .cache/mindustry.
+    #[arg(long)]
+    pub base_parts_jar: Option<PathBuf>,
+
     /// Round 74d: develop mode dumps real-time runtime diagnostics every
     /// `develop_interval_ms` (tick stats, per-connection ping RTT, outbound
     /// drops, pending builds, power graph health, host events and save
