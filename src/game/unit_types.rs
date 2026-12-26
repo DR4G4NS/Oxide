@@ -183,6 +183,20 @@ pub struct UnitStats {
     pub aim_dst: f32,
     pub auto_find_target: bool,
     pub circle_target_radius: f32,
+    pub initial_shield: f32,
+    pub initial_ability: f32,
+}
+
+impl UnitStats {
+    /// Only the first ability can start with nonzero data in the stock tables.
+    /// The extractor checks that condition when regenerating the registry.
+    pub(crate) fn initial_abilities(&self) -> Vec<f32> {
+        if self.initial_ability == 0.0 {
+            Vec::new()
+        } else {
+            vec![self.initial_ability]
+        }
+    }
 }
 
 pub static UNIT_STATS: [UnitStats; UNIT_COUNT] =

@@ -233,11 +233,22 @@ pub fn apply_command_building_for_team(
     target_x: f32,
     target_y: f32,
 ) -> bool {
+    if !target_x.is_finite() || !target_y.is_finite() {
+        return false;
+    }
     let mut changed = false;
     for requested in buildings {
-        let Some(tile) = dynamic_at(world, *requested)
-            .filter(|tile| tile.team == actor_team && matches!(tile.block, 377..=383))
-        else {
+        let Some(tile) = dynamic_at(world, *requested).filter(|tile| {
+            tile.team == actor_team
+                && match tile.block {
+                    377..=383 | 386..=395 | 416 => true,
+                    339..=344 => {
+                        let rules = world.wave_rules.read();
+                        rules.editor && actor_team != rules.default_team
+                    }
+                    _ => false,
+                }
+        }) else {
             continue;
         };
         let command = BuildingCommand {

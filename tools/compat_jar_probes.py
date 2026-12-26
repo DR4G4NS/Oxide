@@ -56,6 +56,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportDriverStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportPayloadStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportConstructionStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportSourceStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportCosts.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
@@ -96,6 +97,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckPayloadLines.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadLoaders.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadProduction.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPayloadSources.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
@@ -250,7 +252,7 @@ def main() -> int:
         if costs.returncode or costs.stdout != (REPO_ROOT / f"src/game/{family}.tsv").read_text():
             fail(f"{family} differ from initialized target JAR: {costs.stderr}")
         print(f"OK initialized {family}")
-    for family in ("Unit", "Block", "Logic", "Status", "Support", "Projector", "Transport", "Driver", "Payload", "Construction", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Logic", "Status", "Support", "Projector", "Transport", "Driver", "Payload", "Construction", "Source", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
         if family in ("Barrel", "Ordnance"):
             exporter = ["ExportTurretStats", family.lower()]
@@ -456,6 +458,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "constructor_filters_cost_and_fractional_refunds_survive_crossing_snapshots",
         ], "CheckPayloadProduction", f"OK payload production build={target.build} ticks=18190 filters=13410 admissions=20304 entries=1440")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "sandbox_payload_sources_create_buildings_and_units_and_feed_voids",
+        ], "CheckPayloadSources", f"OK sandbox payloads build={target.build} ticks=7050 bodies=13530 options=12408")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "turret_stacks_preserve_order_across_sync_reload_and_repeated_deliveries",
         ], "CheckTurretStacks", f"OK turret stacks build={target.build} blocks=26 ticks=8160 frames=69")

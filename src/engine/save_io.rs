@@ -1121,7 +1121,12 @@ pub(crate) fn write_unit_entity_body(
         out.write_i(runtime.map_or(-1, |world| world.drone_building(unit.id)))?;
     }
     if matches!(class_id, 4 | 17 | 19 | 32) {
-        out.extend_from_slice(&unit.rotation.to_be_bytes()); // MechUnit.baseRotation
+        out.extend_from_slice(
+            &unit
+                .mech_base_rotation
+                .unwrap_or(unit.rotation)
+                .to_be_bytes(),
+        ); // MechUnit.baseRotation
     }
     crate::network::units::controller::write_unit_controller_sync(&mut out, runtime, unit)?;
     out.extend_from_slice(&unit.elevation.to_be_bytes());
@@ -1154,7 +1159,7 @@ pub(crate) fn write_unit_entity_body(
     out.extend_from_slice(&unit.shield.to_be_bytes());
     out.push(0); // spawnedByCore
 
-    let (item, amount) = crate::network::units::unit_fields::unit_stack(unit).unwrap_or((-1, 0));
+    let (item, amount) = crate::network::units::unit_fields::unit_stack(unit).unwrap_or((0, 0));
     out.write_s(item)?;
     out.write_i(amount)?;
     crate::network::units::unit_fields::write_statuses(
@@ -1446,7 +1451,8 @@ fn write_building_tail(
         5..=20 => write_construct_build_tail(out, tile)?,
         244 => out.extend_from_slice(&tile.shield.to_be_bytes()),
         249 => write_force_projector_tail(out, tile)?,
-        251 | 384 | 385 => out.extend_from_slice(&tile.mass_driver_rotation.to_be_bytes()),
+        251 => out.extend_from_slice(&tile.production_progress.to_be_bytes()),
+        384 | 385 => out.extend_from_slice(&tile.mass_driver_rotation.to_be_bytes()),
         252 => write_build_tower_tail(out, tile)?,
         281 => out.extend_from_slice(&tile.stored_amount.to_be_bytes()),
         282 => {
@@ -1772,7 +1778,32 @@ pub(crate) fn apply_msav_building_tail_revision(
         }
         245..=248 => crate::network::buildings::projector::read_tail(tile, extra),
         249 => apply_force_projector_tail(tile, extra),
-        251 | 384 | 385 => {
+        251 if !extra.is_empty() => {
+            tile.production_progress = std::io::Cursor::new(extra).read_f32::<BigEndian>()?;
+            Ok(())
+        }
+        420 if !extra.is_empty() => {
+            tile.light_color = std::io::Cursor::new(extra).read_i32::<BigEndian>()?;
+            Ok(())
+        }
+        418 if !extra.is_empty() => {
+            let mut cursor = std::io::Cursor::new(extra);
+            let progress = cursor.read_f32::<BigEndian>()?;
+            let warmup = cursor.read_f32::<BigEndian>()?;
+            let heat = cursor.read_f32::<BigEndian>()?;
+            if !progress.is_finite() || !(0.0..=1.0).contains(&warmup) || !heat.is_finite() {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "invalid heat source state",
+                ));
+            }
+            tile.production_progress = progress;
+            tile.transport_progress = warmup;
+            tile.output_liquid_amount = heat;
+            tile.mass_driver_rotation = heat;
+            Ok(())
+        }
+        384 | 385 => {
             if extra.len() >= 4 {
                 tile.mass_driver_rotation =
                     f32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
@@ -1926,7 +1957,7 @@ fn read_write_base<R: crate::network::codec::Reads>(
 pub(crate) fn read_unit_write_preamble<R: crate::network::codec::Reads>(
     input: &mut R,
     class_id: u8,
-) -> std::io::Result<(i16, Vec<f32>)> {
+) -> std::io::Result<(i16, Vec<f32>, Option<f32>)> {
     let revision = input.read_s()?;
     let latest = crate::network::units::controller::unit_save_revision(class_id);
     if !(0..=latest).contains(&revision)
@@ -1960,10 +1991,20 @@ pub(crate) fn read_unit_write_preamble<R: crate::network::codec::Reads>(
         // The owning assembler's links restore its drone IDs after map load.
         let _ = input.read_i()?;
     }
-    if (class_id == 4 && revision >= 7) || (current && matches!(class_id, 17 | 19 | 32)) {
-        let _ = input.read_f()?;
-    }
-    Ok((revision, ability_data))
+    let mech_base_rotation =
+        if (class_id == 4 && revision >= 7) || (current && matches!(class_id, 17 | 19 | 32)) {
+            let angle = input.read_f()?;
+            if !angle.is_finite() {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "non-finite chassis rotation",
+                ));
+            }
+            Some(angle)
+        } else {
+            None
+        };
+    Ok((revision, ability_data, mech_base_rotation))
 }
 
 pub(crate) fn read_unit_write<R: crate::network::codec::Reads + std::io::Seek>(
@@ -1981,7 +2022,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     use crate::network::units::controller::read_unit_controller;
     use crate::network::world::EnemyUnit;
 
-    let (revision, ability_data) = read_unit_write_preamble(input, class_id)?;
+    let (revision, ability_data, mech_base_rotation) = read_unit_write_preamble(input, class_id)?;
     let controller = read_unit_controller(input, 0)?;
     let elevation = input.read_f()?;
     let flag = input.read_d()?;
@@ -2129,6 +2170,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         missile_source_generation: None,
         missile_time,
         status_agg: None,
+        mech_base_rotation,
         ability_data,
         drown_progress: 0.0,
         stored_order: if depth > 0 {
@@ -2396,7 +2438,7 @@ mod tests {
             health: 320.0,
             door_open: false,
             shield: 0.0,
-            light_color: -1_900_545,
+            light_color: crate::network::world::default_light_color(),
             modifiers: Default::default(),
             building_data: None,
             memory: Vec::new(),
@@ -2475,6 +2517,7 @@ mod tests {
                 missile_source_generation: None,
                 missile_time: 0.0,
                 status_agg: None,
+                mech_base_rotation: None,
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
                 stored_order: None,
@@ -2520,6 +2563,7 @@ mod tests {
                 missile_source_generation: None,
                 missile_time: 0.0,
                 status_agg: None,
+                mech_base_rotation: None,
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
                 stored_order: None,
@@ -2913,6 +2957,7 @@ mod tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -3572,6 +3617,7 @@ mod tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,

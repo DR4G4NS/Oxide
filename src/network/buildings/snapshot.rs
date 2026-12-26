@@ -551,9 +551,9 @@ pub fn encode_heat_source_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std:
         false,
         false,
     )?;
-    output.write_f(0.0)?;
-    output.write_f(1.0)?;
-    output.write_f(tile.mass_driver_rotation.max(0.0))?;
+    output.write_f(tile.production_progress)?;
+    output.write_f(tile.transport_progress)?;
+    output.write_f(tile.output_liquid_amount)?;
     Ok(())
 }
 
@@ -921,11 +921,7 @@ pub fn encode_light_sync(
     use crate::network::codec::Writes;
     // LightBuild.write: i32 color (Pal.accent.rgba() by default).
     encode_basic_modules_sync(output, tile, power, false, true, false)?;
-    output.write_i(if tile.light_color == 0 {
-        -1_900_545
-    } else {
-        tile.light_color
-    })?;
+    output.write_i(tile.light_color)?;
     Ok(())
 }
 

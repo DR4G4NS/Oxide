@@ -79,7 +79,8 @@ pub(crate) fn spawn_enemy_units(
                 y: base_y,
                 rotation: -90.0,
                 health: spec.health,
-                shield: 0.0,
+                shield: crate::game::unit_types::unit_stats(spec.unit_type)
+                    .map_or(0., |s| s.initial_shield),
                 status_effect: -1,
                 status_duration: f32::MAX,
                 statuses: Vec::new(),
@@ -121,7 +122,9 @@ pub(crate) fn spawn_enemy_units(
                     0.0
                 },
                 status_agg: Default::default(),
-                ability_data: Vec::new(),
+                mech_base_rotation: None,
+                ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
+                    .map_or_else(Vec::new, |stats| stats.initial_abilities()),
                 drown_progress: 0.0,
                 stored_order: None,
             },
@@ -159,7 +162,8 @@ pub(crate) fn spawn_unit_world(
             y,
             rotation,
             health: spec.health,
-            shield: 0.0,
+            shield: crate::game::unit_types::unit_stats(spec.unit_type)
+                .map_or(0., |s| s.initial_shield),
             status_effect: -1,
             status_duration: f32::MAX,
             statuses: Vec::new(),
@@ -199,7 +203,9 @@ pub(crate) fn spawn_unit_world(
                 0.0
             },
             status_agg: Default::default(),
-            ability_data: Vec::new(),
+            mech_base_rotation: None,
+            ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
+                .map_or_else(Vec::new, |stats| stats.initial_abilities()),
             drown_progress: 0.0,
             stored_order: None,
         },

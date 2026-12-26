@@ -122,6 +122,9 @@ fn place_held_unit(tile: &mut DynamicTile) {
     if let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref_mut() {
         unit.x = x + dx;
         unit.y = y + dy;
+        if matches!(unit.entity_class, 4 | 17 | 19 | 32) {
+            unit.mech_base_rotation.get_or_insert(unit.rotation);
+        }
         unit.rotation = tile.payload_rotation;
     }
 }
@@ -803,7 +806,7 @@ pub(crate) fn simulate_unit_factories(
     changed
 }
 
-fn create_unit_for_block(
+pub(crate) fn create_unit_for_block(
     world: &DynamicWorld,
     factory: &DynamicTile,
     unit_type: i16,
@@ -822,7 +825,8 @@ fn create_unit_for_block(
         y: 0.0,
         health: spec.health,
         rotation: 0.0,
-        shield: 0.0,
+        shield: crate::game::unit_types::unit_stats(spec.unit_type)
+            .map_or(0., |s| s.initial_shield),
         status_effect: -1,
         status_duration: f32::MAX,
         statuses: Vec::new(),
@@ -854,7 +858,9 @@ fn create_unit_for_block(
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: Default::default(),
-        ability_data: Vec::new(),
+        mech_base_rotation: None,
+        ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
+            .map_or_else(Vec::new, |stats| stats.initial_abilities()),
         drown_progress: 0.0,
         stored_order: None,
     };

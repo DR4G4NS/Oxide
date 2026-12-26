@@ -1001,7 +1001,7 @@ pub(crate) fn finish_ai_reconstruction(
                 health: crate::game::content::block_health(block),
                 door_open: false,
                 shield: crate::game::content::block_stats(block).shield_health,
-                light_color: -1_900_545,
+                light_color: crate::network::world::default_light_color(),
                 modifiers: Default::default(),
                 building_data: None,
                 memory: crate::network::economy::memory_capacity(block)

@@ -850,7 +850,7 @@ pub(crate) fn base_building_tombstone(building: &BaseBuildingState) -> DynamicTi
         health: 0.0,
         door_open: false,
         shield: 0.0,
-        light_color: -1_900_545,
+        light_color: crate::network::world::default_light_color(),
         modifiers: Default::default(),
         building_data: None,
         memory: Vec::new(),
@@ -901,7 +901,7 @@ pub(crate) fn dynamic_building_tombstone(building: &DynamicTile) -> DynamicTile 
         health: 0.0,
         door_open: false,
         shield: 0.0,
-        light_color: -1_900_545,
+        light_color: crate::network::world::default_light_color(),
         modifiers: Default::default(),
         building_data: None,
         memory: Vec::new(),
@@ -1368,7 +1368,9 @@ pub(crate) fn insert_wave_unit(
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: Default::default(),
-        ability_data: Vec::new(),
+        mech_base_rotation: None,
+        ability_data: crate::game::unit_types::unit_stats(group.spec.unit_type)
+            .map_or_else(Vec::new, |stats| stats.initial_abilities()),
         drown_progress: 0.0,
         stored_order: None,
     };
@@ -1437,7 +1439,8 @@ fn payload_unit_for_wave(unit_type: i16, team: u8) -> Option<EnemyUnit> {
         y: 0.0,
         rotation: -90.0,
         health: spec.health,
-        shield: 0.0,
+        shield: crate::game::unit_types::unit_stats(spec.unit_type)
+            .map_or(0., |s| s.initial_shield),
         status_effect: -1,
         status_duration: f32::MAX,
         statuses: Vec::new(),
@@ -1473,7 +1476,9 @@ fn payload_unit_for_wave(unit_type: i16, team: u8) -> Option<EnemyUnit> {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: Default::default(),
-        ability_data: Vec::new(),
+        mech_base_rotation: None,
+        ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
+            .map_or_else(Vec::new, |stats| stats.initial_abilities()),
         drown_progress: 0.0,
         stored_order: None,
     })

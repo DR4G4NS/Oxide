@@ -29,6 +29,18 @@ pub fn after_placement(
         .map(|t| (occupied_cells(position, &t), t.block))
     {
         crate::network::units::mining::update_ore_index(world, &cells, block);
+        if matches!(block, 406 | 407 | 416) && initial_config != [0] {
+            let allowed = if block == 416 {
+                super::payload_source::allowed(world, initial_config)
+            } else {
+                super::payload_production::allowed(world, block, initial_config)
+            };
+            if !allowed {
+                if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                    t.config = vec![0];
+                }
+            }
+        }
         if crate::game::building::projector(block).is_some() {
             if let Some(mut tile) = world.tiles.get_mut(&position) {
                 super::projector::initialize(&mut tile, &world.game_state);
@@ -439,6 +451,7 @@ mod tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,

@@ -76,6 +76,7 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
         ..Default::default()
     };
     match block {
+        244 => tile.shield = s.shield_health,
         249 => crate::network::economy::set_force_broken(&mut tile, true),
         281 => tile.stored_amount = -1,
         377..=379 | 386..=388 => {
@@ -105,6 +106,7 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
 pub(crate) fn update_empty(world: &DynamicWorld, b: &mut CarriedBuildPayload, dt: f32) {
     let t = &mut b.tile;
     match t.block {
+        418 => crate::network::economy::update_heat_source(t, dt),
         249 => crate::network::economy::set_force_broken(t, false),
         308..=314 | 320..=322 => {
             let duration = block_stats(t.block).fuel_duration;

@@ -219,7 +219,7 @@ fn tile_at_pos(position: i32, block: i16) -> DynamicTile {
         health: f32::MAX,
         door_open: false,
         shield: 0.0,
-        light_color: -1_900_545,
+        light_color: crate::network::world::default_light_color(),
         modifiers: Default::default(),
         building_data: None,
         memory: Vec::new(),

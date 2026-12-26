@@ -85,15 +85,16 @@ pub(crate) use liquids::{
 
 mod factories;
 pub(crate) use factories::{
-    apply_move_in, can_create_unit, core_unit_modifier, default_unit_command, dump_factory_output,
-    encode_unit_block_spawn_frame, encode_unit_despawn_frame_legacy,
-    encode_unit_entered_payload_frame, entry_destination, front_accepts_payload,
-    initialize_received_unit_payload, liquid_factory_recipe, move_out_payload,
-    reconstructor_item_capacity, reconstructor_recipe, reconstructor_upgrade, separator_spec,
-    sharded_unit_cap, simulate_factories, simulate_liquid_factories, simulate_reconstructors,
-    simulate_separators, simulate_unit_factories, simulate_unit_payload_entries,
-    spawn_factory_unit, team_unit_cap, unit_allowed_in_payloads, unit_block_consumption_ready,
-    unit_factory_item_capacity, unit_factory_recipe, unit_spawned_by_core,
+    apply_move_in, can_create_unit, core_unit_modifier, create_unit_for_block,
+    default_unit_command, dump_factory_output, encode_unit_block_spawn_frame,
+    encode_unit_despawn_frame_legacy, encode_unit_entered_payload_frame, entry_destination,
+    front_accepts_payload, initialize_received_unit_payload, liquid_factory_recipe,
+    move_out_payload, reconstructor_item_capacity, reconstructor_recipe, reconstructor_upgrade,
+    separator_spec, sharded_unit_cap, simulate_factories, simulate_liquid_factories,
+    simulate_reconstructors, simulate_separators, simulate_unit_factories,
+    simulate_unit_payload_entries, spawn_factory_unit, team_unit_cap, unit_allowed_in_payloads,
+    unit_block_consumption_ready, unit_factory_item_capacity, unit_factory_recipe,
+    unit_spawned_by_core,
 };
 
 mod projectors;
@@ -135,7 +136,7 @@ pub(crate) use erekir::{
     heat_apply_craft, heat_block_spec, heat_inputs_available, heat_value_at,
     is_erekir_conveyor_block, is_erekir_duct_block, is_erekir_turret_block, module_tier,
     simulate_erekir_assemblers, simulate_erekir_crafters, simulate_erekir_drills,
-    simulate_erekir_ducts, simulate_heat_network, wall_ore_drop, HeatKind,
+    simulate_erekir_ducts, simulate_heat_network, update_heat_source, wall_ore_drop, HeatKind,
 };
 
 #[cfg(test)]

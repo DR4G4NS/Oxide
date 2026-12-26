@@ -711,6 +711,7 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -1262,6 +1263,7 @@ fn diffuse_fires_fifteen_projectiles_for_one_three_ammo_volley() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -1736,6 +1738,7 @@ fn ground_unit_on_tile(
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        mech_base_rotation: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
         stored_order: None,
@@ -11630,5 +11633,6 @@ mod payload_drivers;
 mod payload_lines;
 mod payload_loaders;
 mod payload_production;
+mod payload_sources;
 mod stack_lines;
 mod unloader;

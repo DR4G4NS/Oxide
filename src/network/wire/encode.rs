@@ -1147,7 +1147,7 @@ pub(crate) fn write_unit_sync(
         output.write_i(world.map_or(-1, |world| world.drone_building(unit.id)))?;
     }
     if matches!(unit.entity_class, 4 | 17 | 19 | 32) {
-        output.write_f(unit.rotation)?; // mech base rotation
+        output.write_f(unit.mech_base_rotation.unwrap_or(unit.rotation))?; // mech base rotation
     }
     write_unit_controller_sync(output, world, unit)?;
     output.write_f(if unit.entity_class == 3 {

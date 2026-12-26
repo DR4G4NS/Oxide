@@ -86,6 +86,10 @@ pub struct BlockStats {
     pub logic_config: u8,
     pub fuel_duration: f32,
     pub power_production: f32,
+    pub craft_time: f32,
+    pub warmup_speed: f32,
+    pub heat_output: f32,
+    pub heat_rate: f32,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

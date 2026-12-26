@@ -310,7 +310,7 @@ impl Default for DynamicTile {
             health: 1.0,
             door_open: false,
             shield: 0.0,
-            light_color: -1_900_545,
+            light_color: crate::network::world::default_light_color(),
             modifiers: Default::default(),
             building_data: None,
             memory: Vec::new(),
@@ -331,9 +331,9 @@ pub(crate) const fn no_link() -> i32 {
     -1
 }
 
-/// Pal.accent.rgba() = 0xffd37fff in the official 158.1 client (LightBlock default).
+/// Pal.accent.rgba() (LightBlock default).
 pub(crate) const fn default_light_color() -> i32 {
-    -1_900_545
+    0xffd37fff_u32 as i32
 }
 
 pub(crate) const fn no_item() -> i16 {
@@ -1353,6 +1353,9 @@ pub struct EnemyUnit {
     pub elevation: f32,
     #[serde(default)]
     pub payloads: Vec<CarriedPayload>,
+    /// Mech chassis heading is independent of the weapon aim and payload rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mech_base_rotation: Option<f32>,
     /// Per-ability floats in content order, shared by Unit.write and writeSync.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ability_data: Vec<f32>,

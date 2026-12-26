@@ -118,6 +118,9 @@ pub(crate) fn valid_tile_config(block: i16, config: &[u8]) -> bool {
         // Sandbox source selection is a nullable typed Content object.
         412 => building_config::selected_item(config).is_some(),
         414 => building_config::selected_liquid(config).is_some(),
+        416 => {
+            config == [0] || crate::network::buildings::payload_source::selected(config).is_some()
+        }
         _ => false,
     }
 }
@@ -238,6 +241,9 @@ pub(crate) fn apply_tile_config(
     {
         return false;
     }
+    if tile.block == 416 && !crate::network::buildings::payload_source::allowed(world, config) {
+        return false;
+    }
     if matches!(tile.block, 406 | 407)
         && config != [0]
         && !crate::network::buildings::payload_production::allowed(world, tile.block, config)
@@ -287,6 +293,9 @@ pub(crate) fn apply_tile_config(
     let power_toggle = power_node && matches!(config, [1, ..] | [7, ..]);
     if !power_toggle && live.config == config {
         return false;
+    }
+    if live.block == 416 {
+        live.payload = None;
     }
     if matches!(live.block, 406 | 407) && config != [0] {
         live.production_progress = 0.0;

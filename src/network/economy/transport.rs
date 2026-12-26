@@ -450,7 +450,7 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
             health: 1000.0,
             door_open: false,
             shield: 0.0,
-            light_color: -1_900_545,
+            light_color: crate::network::world::default_light_color(),
             modifiers: Default::default(),
             building_data: None,
             memory: Vec::new(),

@@ -43,6 +43,7 @@ pub mod payload_conveyor;
 pub(crate) mod payload_driver;
 pub(crate) mod payload_loader;
 pub(crate) mod payload_production;
+pub(crate) mod payload_source;
 pub mod placement;
 pub mod power;
 pub(crate) mod processor;

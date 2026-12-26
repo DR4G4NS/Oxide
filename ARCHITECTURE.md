@@ -81,7 +81,9 @@ Until subclass-typed state exists:
 | NuclearReactor 315 | `output_liquid_amount` | heat; never cryofluid |
 | ImpactReactor 316 | `output_liquid_amount` | warmup |
 | ItemSource 412 | `transport_progress` / `unloader_offset` | emit counter / round-robin |
-| HeatSource 418 | `mass_driver_rotation` | heat output |
+| HeatSource 418 | `production_progress` / `transport_progress` / `output_liquid_amount` | Craft fraction, warmup and heat output. The heat network also reads the output via `mass_driver_rotation`. |
+| Radar 251 | `production_progress` | Discovery progress shared by saves and snapshots. |
+| Light 420 | `light_color` | Raw RGBA8888 including transparent black. |
 | Door 228/229 / AutoDoor 239 | `door_open` | `Building.checkSolid() == !open`; tap-toggle (228/229) and AutoDoor proximity (239) |
 | AutoDoor 239 | `production_progress` | `checkInterval` (20 tick) scan accumulator |
 | ShieldWall 244 | `shield` / `production_progress` / `transport_progress` | remaining shield, cooldown ticks and current power efficiency. Only shield is part of the subclass sync tail. |

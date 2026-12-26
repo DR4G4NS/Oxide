@@ -531,6 +531,21 @@ pub(crate) fn heat_apply_craft(world: &DynamicWorld, key: i32, spec: &HeatBlockS
     }
 }
 
+/// The sandbox HeatProducer has no inputs. Its warmup uses global delta.
+/// The heat approach rate also includes the scaled building delta.
+pub(crate) fn update_heat_source(tile: &mut DynamicTile, dt: f32) {
+    let stats = crate::game::content::block_stats(tile.block);
+    let dt = dt.max(0.);
+    let eff = f32::from(tile.enabled);
+    let warm_step = stats.warmup_speed * dt;
+    tile.transport_progress += (eff - tile.transport_progress).clamp(-warm_step, warm_step);
+    tile.production_progress = (tile.production_progress + dt * eff / stats.craft_time) % 1.0;
+    let heat_step = stats.heat_rate * dt * dt;
+    tile.output_liquid_amount +=
+        (stats.heat_output * eff - tile.output_liquid_amount).clamp(-heat_step, heat_step);
+    tile.mass_driver_rotation = tile.output_liquid_amount;
+}
+
 /// Official HeatGraph update (Erekir heat network): each tick:
 /// - every heat PRODUCER advances its production (electric-heater outputs
 ///   `heatOutput * efficiency`; crafters output heat only while crafting),
@@ -569,6 +584,14 @@ pub(crate) fn simulate_heat_network(
         if spec.kind != HeatKind::Producer {
             continue;
         }
+        if spec.block == 418 {
+            if let Some(mut tile) = world.tiles.get_mut(key) {
+                update_heat_source(&mut tile, delta_ticks);
+                changed = true;
+                producer_heat.insert(*key, tile.output_liquid_amount);
+            }
+            continue;
+        }
         if spec.heat_output > 0.0 {
             // HeatProducerBuild.updateTile: heat approaches heatOutput *
             // efficiency at warmupRate (0.15) regardless of efficiency.
@@ -581,9 +604,7 @@ pub(crate) fn simulate_heat_network(
                 0.0
             };
             if let Some(mut tile) = world.tiles.get_mut(key) {
-                tile.mass_driver_rotation = if spec.block == 418 {
-                    target
-                } else {
+                tile.mass_driver_rotation = {
                     let step = 0.15 * delta_ticks.max(0.0);
                     let current = tile.mass_driver_rotation;
                     if (target - current).abs() <= step {

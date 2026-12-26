@@ -140,7 +140,7 @@ fn network_building_state(
         health: building.health,
         door_open: false,
         shield: crate::game::content::block_stats(building.block).shield_health,
-        light_color: -1_900_545,
+        light_color: crate::network::world::default_light_color(),
         modifiers: building.modifiers,
         building_data: None,
         memory: Vec::new(),
@@ -173,6 +173,10 @@ fn network_building_state(
             "Ignored invalid building data at {}: {}",
             tile.position, err
         );
+    }
+    if tile.block == 416 {
+        let links = crate::network::buildings::unit_block::UnitBlockLinks::from_source(&tile);
+        return (tile, links);
     }
     crate::network::buildings::distribution::restore_inventory(&mut tile);
     (tile, None)

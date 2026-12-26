@@ -320,7 +320,14 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         let x = (tile.position >> 16) as i16 as i32;
         let y = tile.position as i16 as i32;
         let payload_valid = tile.payload.as_deref_mut().is_none_or(|payload| {
-            let accepted = if matches!(tile.block, 406 | 407) {
+            let accepted = if tile.block == 416 {
+                let (kind, id) = match &*payload {
+                    CarriedPayload::Unit(u) => (6, u.unit_type),
+                    CarriedPayload::Build(b) => (1, b.tile.block),
+                };
+                crate::network::buildings::payload_source::selected(&tile.config)
+                    .is_some_and(|s| s.kind == kind && s.content == id)
+            } else if matches!(tile.block, 406 | 407) {
                 matches!(payload, CarriedPayload::Build(build)
                     if crate::game::building::construction(tile.block,build.tile.block).is_some())
             } else if is_unit_payload_block(tile.block) {
@@ -463,7 +470,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && tile.payload_rotation.is_finite()
             && payload_valid
             && payload_accum_valid
-            && (matches!(tile.block, 398..=409)
+            && (matches!(tile.block, 398..=409 | 416 | 417)
                 || matches!(tile.block, 393..=396)
                 || is_unit_payload_block(tile.block)
                 || (tile.payload.is_none() && tile.payload_progress == 0.0))

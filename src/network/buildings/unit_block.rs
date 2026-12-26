@@ -17,6 +17,20 @@ pub(crate) struct UnitBlockLinks {
     drones: Vec<i32>,
 }
 
+impl UnitBlockLinks {
+    pub(crate) fn from_source(t: &DynamicTile) -> Option<Self> {
+        let (target_x, target_y) = super::payload::Motion::get(t).command?;
+        Some(Self {
+            command: Some(BuildingCommand {
+                position: t.position,
+                target_x,
+                target_y,
+            }),
+            drones: Vec::new(),
+        })
+    }
+}
+
 fn invalid(message: &'static str) -> Error {
     Error::new(ErrorKind::InvalidData, message)
 }

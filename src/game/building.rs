@@ -205,3 +205,27 @@ pub fn construction(producer: i16, block: i16) -> Option<&'static ConstructionSt
         .ok()?;
     CONSTRUCTION.get(index).filter(|s| s.producer == producer)
 }
+
+/// Visible block and unit options in a payload source. Unit environment and
+/// bans are evaluated against the active world.
+#[derive(Clone, Copy, Debug)]
+pub struct SourceStats {
+    pub kind: u8,
+    pub content: i16,
+    pub serpulo: bool,
+    pub erekir: bool,
+    pub normal: bool,
+    pub sandbox: bool,
+    pub fog: bool,
+    pub lighting: bool,
+    pub editor: bool,
+    pub privileged: bool,
+}
+pub static SOURCES: &[SourceStats] = &include!(concat!(env!("OUT_DIR"), "/source_stats.rs"));
+
+pub fn source(kind: u8, content: i16) -> Option<&'static SourceStats> {
+    let index = SOURCES
+        .binary_search_by_key(&(kind, content), |s| (s.kind, s.content))
+        .ok()?;
+    SOURCES.get(index)
+}

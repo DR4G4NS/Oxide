@@ -57,7 +57,7 @@ pub struct Motion {
     pub(crate) y: f32,
     pub(crate) inbound: bool,
     pub(crate) launcher: Option<Launcher>,
-    command: Option<(f32, f32)>,
+    pub(crate) command: Option<(f32, f32)>,
 }
 
 impl Motion {
