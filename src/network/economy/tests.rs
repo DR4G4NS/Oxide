@@ -1987,8 +1987,13 @@ fn erekir_stack_conveyor_routes_only_from_its_back() {
         "nothing entered the lone stack conveyor"
     );
 
-    // With a stack front the head enters stateLoad and pulls only the back.
+    // Two front-facing segments are both intermediate. Neither is a
+    // loading dock. Turning the far belt opens the loader at the head.
     world.tiles.insert(front, erekir_tile(front, 279, 2));
+    simulate_erekir_ducts(&world, 1.0, &HashMap::new());
+    assert!(!duct_accept_item(&world, stack, 0, back));
+    assert_eq!(world.tiles.get(&stack).unwrap().stack_state, 0);
+    world.tiles.insert(front, erekir_tile(front, 279, 0));
     let mut back_tile = erekir_tile(back, 257, 0);
     back_tile.conveyor_items = vec![(0, 1.0 - f32::EPSILON)];
     back_tile.stored_item = 0;
@@ -11617,3 +11622,5 @@ mod junction;
 mod projectors;
 mod routing;
 mod stacks;
+
+mod stack_lines;

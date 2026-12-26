@@ -137,7 +137,7 @@ pub(crate) use erekir::{
     heat_apply_craft, heat_block_spec, heat_inputs_available, heat_value_at,
     is_erekir_conveyor_block, is_erekir_duct_block, is_erekir_turret_block, module_tier,
     simulate_erekir_assemblers, simulate_erekir_crafters, simulate_erekir_drills,
-    simulate_erekir_ducts, simulate_heat_network, store_stack_item, wall_ore_drop, HeatKind,
+    simulate_erekir_ducts, simulate_heat_network, wall_ore_drop, HeatKind,
 };
 
 #[cfg(test)]

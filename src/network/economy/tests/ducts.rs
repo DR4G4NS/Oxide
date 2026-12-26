@@ -14,7 +14,7 @@ use std::collections::HashMap;
 const A: i32 = (16 << 16) | 16;
 const B: i32 = (20 << 16) | 16;
 
-fn record(data: &mut Vec<u8>, world: &DynamicWorld, p: i32, tick: i32) {
+pub(super) fn record(data: &mut Vec<u8>, world: &DynamicWorld, p: i32, tick: i32) {
     let t = world.tiles.get(&p).unwrap().clone();
     let power = HashMap::from([(p, t.power_stored)]);
     let mut body = vec![];

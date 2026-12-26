@@ -155,15 +155,10 @@ fn offer(
     if matches!(t.block, 198 | 413) {
         return t.enabled;
     }
-    if matches!(t.block, 259 | 279) {
-        let from = source.unwrap_or(position);
-        if !duct_accept_item(world, key, item, from) {
-            return false;
-        }
-        if send {
-            store_stack_item(world, key, item);
-        }
-        return true;
+    if matches!(t.block, 259 | 279)
+        && !crate::network::buildings::stack::accepts(world, &t, item, source.unwrap_or(key))
+    {
+        return false;
     }
     if router::instant(t.block) {
         return source.is_some_and(|from| router::route(world, &t, from, item, depth + 1, send));
@@ -214,6 +209,7 @@ fn offer(
         dir = d;
     }
     let apply = |slot: &mut DynamicTile| match slot.block {
+        259 | 279 => crate::network::buildings::cargo::stack(slot, item, 1) == 1,
         261 => junction::accept(slot, dir, item, *world.game_state.simulation_time.read()),
         262 | 263 => bridge::insert(slot, item, *world.game_state.simulation_time.read()),
         266 | 267 => router::insert(slot, source, item),
@@ -224,7 +220,7 @@ fn offer(
         world
             .tiles
             .get_mut(&key)
-            .filter(|q| q.block == t.block && q.generation == t.generation)
+            .filter(|q| q.block == t.block && q.identity() == t.identity() && q.team == t.team)
             .is_some_and(|mut live| apply(&mut live))
     } else {
         apply(&mut t)

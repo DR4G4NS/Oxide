@@ -103,7 +103,7 @@ fn materialize(t: &mut DynamicTile) {
     super::distribution::restore_inventory(t);
 }
 
-fn mirror_stack(t: &mut DynamicTile) {
+pub(crate) fn mirror_stack(t: &mut DynamicTile) {
     t.stored_amount = t.conveyor_items.len() as i32;
     t.stored_item = t.conveyor_items.first().map_or(-1, |e| e.0);
     if t.stored_amount == 0 {
@@ -111,7 +111,7 @@ fn mirror_stack(t: &mut DynamicTile) {
     }
 }
 
-fn stack(t: &mut DynamicTile, id: i16, requested: i32) -> i32 {
+pub(crate) fn stack(t: &mut DynamicTile, id: i16, requested: i32) -> i32 {
     materialize(t);
     if t.conveyor_items.iter().any(|v| v.0 != id) {
         return 0;

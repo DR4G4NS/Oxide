@@ -93,7 +93,7 @@ Until subclass-typed state exists:
 | Router and distributor 266, 267 | `building_data` / `stored_item` / `transport_progress` | Each item type has its own output cursor. The last input identifies a returning overflow gate. |
 | Bridges 262, 263, 293, 294 | `building_data` / `inventory` | Link state, warmup, activity, ingress and a separate timed buffer on 262. Older conveyor queues migrate on first use. |
 | Junction 261 | `building_data` / `junction_items` | Four independent queues of absolute entry times, mirrored to relative delays for older JSON readers |
-| Stack conveyor 259/279 | `stack_link` / `stack_cooldown` | Packed position of the source and remaining reeling time, with the stack in `conveyor_items` |
+| Stack conveyor 259/279 | `stack_state` / `stack_link` / `stack_cooldown` / `building_data` | Live dock role, source position, remaining reeling time and the plastanium output cursor. The package lives in `conveyor_items`. The role is derived from adjacent belts. |
 | Cargo loader 281 | `stored_amount` | Tethered manifold ID, or −1 while waiting |
 | Cargo unload point 282 | `config` / `stored_item` / `ammo_units` | Item selection, legacy item ID and stale flag |
 | Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0, `BuildingData::Belt` carries the matching lateral offsets and admission state |

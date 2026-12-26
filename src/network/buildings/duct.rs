@@ -403,7 +403,7 @@ fn advance_sorter(world: &DynamicWorld, t: &DynamicTile, speed: f32, power: f32)
 
 pub(crate) fn available(t: &DynamicTile, item: i16) -> bool {
     if matches!(t.block, 259 | 279) {
-        return t.stack_state != 1 && t.conveyor_items.iter().any(|e| e.0 == item);
+        return t.stack_state != super::stack::LOAD && t.conveyor_items.iter().any(|e| e.0 == item);
     }
     block_stats(t.block).unloadable
         && (inventory_count(&t.inventory, item) > 0

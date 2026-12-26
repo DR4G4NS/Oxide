@@ -52,45 +52,9 @@ pub(crate) fn duct_accept_item(
         return false;
     };
     if matches!(snapshot.block, 259 | 279) {
-        // StackConveyorBuild.acceptItem compares buildings, not adjacent
-        // origin coordinates. A 3x3/4x4 drill's origin is several tiles
-        // away from the loading dock even though its edge touches it.
-        // Requiring relative_direction here left the authoritative belt
-        // empty while the client predicted a full line until inspection.
-        let capacity_ok = snapshot.conveyor_items.len() < 10
-            && snapshot
-                .conveyor_items
-                .first()
-                .is_none_or(|(stored, _)| *stored == item);
-        if source == position {
-            return capacity_ok;
-        }
-        let front = offset_position(position, snapshot.rotation);
-        let front_origin = crate::network::buildings::construction::dynamic_at(world, front)
-            .map(|tile| tile.position)
-            .unwrap_or(front);
-        return capacity_ok
-            && snapshot.stack_state == 1
-            && snapshot.stack_cooldown <= 1.0
-            && source != front_origin;
+        return crate::network::buildings::stack::accepts(world, &snapshot, item, source);
     }
     crate::network::buildings::duct::admission(world, &snapshot, item, source).is_some()
-}
-
-pub(crate) fn store_stack_item(world: &DynamicWorld, position: i32, item: i16) {
-    if let Some(mut tile) = world
-        .tiles
-        .get_mut(&position)
-        .filter(|t| matches!(t.block, 259 | 279))
-    {
-        let was_empty = tile.conveyor_items.is_empty();
-        tile.conveyor_items.push((item, 0.0));
-        if was_empty {
-            tile.stack_link = position;
-        }
-        tile.stored_item = item;
-        tile.stored_amount = i32::try_from(tile.conveyor_items.len()).unwrap_or(i32::MAX);
-    }
 }
 
 pub(crate) fn deliver_item_to(world: &DynamicWorld, target: i32, item: i16, source: i32) -> bool {
@@ -102,183 +66,33 @@ pub(crate) fn simulate_erekir_ducts(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    // The stack conveyors (plastanium 259, surge 279) belong to the duct
-    // family (the branch below implements StackConveyorBuild) even though
-    // is_erekir_duct_block excludes them.
-    let mut keys: Vec<_> = world
+    use crate::network::buildings::{duct, stack};
+    let mut order: Vec<_> = world
         .tiles
         .iter()
-        .filter(|tile| is_erekir_duct_block(tile.block) || matches!(tile.block, 259 | 279))
-        .map(|tile| *tile.key())
+        .filter(|t| is_erekir_duct_block(t.block) || stack::is_stack(t.block))
+        .map(|t| (t.generation, *t.key()))
         .collect();
-    keys.sort_unstable();
+    order.sort_unstable();
     let mut changed = false;
-
-    // Items enter through the shared source-side admission path.
-    for key in &keys {
-        let Some(snapshot) = world.tiles.get(key).map(|tile| tile.value().clone()) else {
+    for (_, key) in order {
+        let Some(current) = world.tiles.get(&key).map(|t| t.clone()) else {
             continue;
         };
-        let efficiency = power.get(key).copied().unwrap_or(1.0);
-        match snapshot.block {
-            272..=278 | 280 => {
-                changed |= crate::network::buildings::duct::advance(
-                    world,
-                    &snapshot,
-                    delta_ticks,
-                    power.get(key).copied().unwrap_or(0.),
-                );
-            }
-            259 | 279 => {
-                // P1: official StackConveyorBuild machine, verified against
-                // desktop.jar 158.1 bytecode and the v158 source
-                // (StackConveyor.java). Both plastanium (259) and surge (279)
-                // are StackConveyor subclasses (Blocks$205 / Blocks$225):
-                // recharge = 2f, itemCapacity = 10. Speeds: 259 = 4/60,
-                // 279 = 5/60 per tick; baseEfficiency: 259 = 0, 279 = 1.
-                // cooldown reels the link; stateMove/stateLoad transfer the
-                // WHOLE stack to an idle linked front (front.link == -1,
-                // same team) and set cooldown = recharge, front.cooldown = 1;
-                // stateUnload is a BURST: `while(lastItem != null &&
-                // moveForward(lastItem)) items.remove(lastItem, 1)` — every
-                // item moves in one tick and cooldown is NOT reset (the
-                // cadence comes from the conveyor behind).
-                const STACK_RECHARGE: f32 = 2.0;
-                let stack_speed = if snapshot.block == 279 {
-                    5.0 / 60.0
-                } else {
-                    4.0 / 60.0
-                };
-                // Official updateTile: `eff = enabled ? efficiency +
-                // baseEfficiency : 1f`. Reeling with plain efficiency runs
-                // the cooldown at half cadence (P1-2 adversarial QA); with
-                // efficiency 0 the official still reels at eff = 1 for 279,
-                // which `efficiency + 1.0` reproduces (259: base 0).
-                let step = delta_ticks
-                    * snapshot.modifiers.time_scale
-                    * (efficiency + if snapshot.block == 279 { 1.0 } else { 0.0 });
-                let front = offset_position(*key, snapshot.rotation);
-                let back = offset_position(*key, (snapshot.rotation + 2) % 4);
-                // onProximityUpdate approximation (straight lines).
-                let front_is_stack = world
-                    .tiles
-                    .get(&front)
-                    .is_some_and(|tile| matches!(tile.block, 259 | 279));
-                let back_is_stack = world
-                    .tiles
-                    .get(&back)
-                    .is_some_and(|tile| matches!(tile.block, 259 | 279));
-                let state = if !front_is_stack {
-                    2 // stateUnload
-                } else if !back_is_stack {
-                    1 // stateLoad
-                } else {
-                    0 // stateMove
-                };
-                let mut items = snapshot.conveyor_items.clone();
-                let mut stack_link = snapshot.stack_link;
-                let mut stack_cooldown = snapshot.stack_cooldown;
-                // Reel in the crater: cooldown decays with speed*eff*delta.
-                if stack_cooldown > 0.0 {
-                    stack_cooldown =
-                        (stack_cooldown - stack_speed * step).clamp(0.0, STACK_RECHARGE);
-                }
-                // Empty stack has no link.
-                if items.is_empty() {
-                    stack_link = -1;
-                }
-                if stack_link != -1 && stack_cooldown <= 0.0 {
-                    if state == 2 {
-                        // stateUnload: official burst (bytecode 158.1):
-                        // `while(lastItem != null && moveForward(lastItem))
-                        // items.remove(lastItem, 1)` — every item of the
-                        // CURRENT TYPE moves forward in the same tick, the
-                        // cooldown is NOT reset (the cadence comes from the
-                        // conveyor behind), and poofOut clears the link once
-                        // that type is exhausted (with a mixed stack the
-                        // remainder strands with link == -1, official
-                        // quirk; homogeneous stacks — the only ones the
-                        // accept gates allow — behave identically).
-                        let burst_item = items.first().copied().map(|(item, _)| item);
-                        if let Some(burst_item) = burst_item {
-                            while items.first().is_some_and(|(item, _)| *item == burst_item) {
-                                if !deliver_item_to(world, front, burst_item, *key) {
-                                    break;
-                                }
-                                items.remove(0);
-                            }
-                            if !items.iter().any(|(item, _)| *item == burst_item) {
-                                stack_link = -1; // poofOut
-                            }
-                        }
-                    } else if state == 0 || items.len() >= 10 {
-                        // Transfer the WHOLE stack to the front conveyor when
-                        // it is idle (front.link == -1) and same team.
-                        let front_state = world.tiles.get(&front).map(|tile| {
-                            (
-                                tile.block,
-                                tile.team,
-                                tile.stack_link,
-                                tile.conveyor_items.clone(),
-                            )
-                        });
-                        if let Some((block, team, front_link, front_items)) = front_state {
-                            if matches!(block, 259 | 279)
-                                && team == snapshot.team
-                                && front_link == -1
-                            {
-                                // e.items.add(items); e.link = tile.pos();
-                                // e.cooldown = 1; link = -1; items.clear();
-                                // cooldown = recharge. Round 74: the official
-                                // APPENDS unconditionally, but a stalled
-                                // unload (e.g. a full turret at the line end)
-                                // then reels batches in forever — the last
-                                // stretch accumulated 300+ items and the
-                                // client-side belt broke. Cap the batch at
-                                // the front's remaining capacity (10) so the
-                                // line backs up bounded like the official
-                                // acceptItem gates intend.
-                                let free = (10usize).saturating_sub(front_items.len());
-                                if free > 0 {
-                                    let take = items.len().min(free);
-                                    let moving: Vec<(i16, f32)> = items.drain(..take).collect();
-                                    if let Some(mut front_tile) = world.tiles.get_mut(&front) {
-                                        for (stacked, progress) in &moving {
-                                            front_tile.conveyor_items.push((*stacked, *progress));
-                                        }
-                                        front_tile.stack_link = *key;
-                                        front_tile.stack_cooldown = 1.0;
-                                        front_tile.stored_item =
-                                            moving.first().map(|(item, _)| *item).unwrap_or(-1);
-                                        front_tile.stored_amount =
-                                            i32::try_from(front_tile.conveyor_items.len())
-                                                .unwrap_or(i32::MAX);
-                                    }
-                                    stack_link = -1;
-                                    stack_cooldown = STACK_RECHARGE;
-                                }
-                            }
-                        }
-                    }
-                }
-                // Preserve FIFO while blocked: keep the front item at index 0
-                // with its logical position (local jam regression).
-                if let Some(mut tile) = world.tiles.get_mut(key) {
-                    tile.conveyor_items = items;
-                    tile.stack_state = state;
-                    tile.stack_link = stack_link;
-                    tile.stack_cooldown = stack_cooldown;
-                    tile.stored_item = tile
-                        .conveyor_items
-                        .first()
-                        .map(|(item, _)| *item)
-                        .unwrap_or(-1);
-                    tile.stored_amount =
-                        i32::try_from(tile.conveyor_items.len()).unwrap_or(i32::MAX);
-                }
-                changed = true;
-            }
-            _ => {}
+        if stack::is_stack(current.block) {
+            changed |= stack::advance(
+                world,
+                &current,
+                delta_ticks,
+                power.get(&key).copied().unwrap_or(1.),
+            );
+        } else if is_erekir_duct_block(current.block) {
+            changed |= duct::advance(
+                world,
+                &current,
+                delta_ticks,
+                power.get(&key).copied().unwrap_or(0.),
+            );
         }
     }
     changed

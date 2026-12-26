@@ -47,6 +47,7 @@ pub mod router;
 pub mod sandbox;
 pub mod snapshot;
 pub(crate) mod spills;
+pub(crate) mod stack;
 pub mod turret;
 pub(crate) mod unit_block;
 
