@@ -161,6 +161,7 @@ fn payload_mega(id: i32, x: f32, y: f32) -> EnemyUnit {
         missile_time: 0.0,
         status_agg: Default::default(),
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
         stored_order: None,

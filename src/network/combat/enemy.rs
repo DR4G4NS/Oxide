@@ -988,167 +988,7 @@ pub(crate) fn apply_enemy_support_abilities(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) {
-    let simulation_time = *world.game_state.simulation_time.read();
-    let crossed = |period: f32| {
-        (simulation_time / period).floor()
-            > ((simulation_time - delta_ticks.max(0.0)).max(0.0) / period).floor()
-    };
-    let supports: Vec<_> = world
-        .enemies
-        .iter()
-        .filter(|enemy| matches!(enemy.unit_type, 3 | 5..=8 | 21 | 24 | 27 | 30..=32))
-        .map(|enemy| (enemy.unit_type, enemy.team, enemy.x, enemy.y, enemy.id))
-        .collect();
-    for (unit_type, team, x, y, id) in supports {
-        if unit_type == 3 {
-            // Scepter ShieldRegenFieldAbility(25, 250, 60, 60): every 60 ticks
-            // add 25 shield (cap 250) to allies within 60 tiles.
-            if crossed(60.0) {
-                let allies: Vec<_> = world
-                    .enemies
-                    .iter()
-                    .filter(|ally| ally.team == team && (ally.x - x).hypot(ally.y - y) <= 60.0)
-                    .map(|ally| ally.id)
-                    .collect();
-                for ally_id in allies {
-                    if let Some(mut ally) = world.enemies.get_mut(&ally_id) {
-                        ally.shield = (ally.shield + 25.0).min(250.0);
-                    }
-                }
-            }
-            continue;
-        }
-        if matches!(unit_type, 8 | 30 | 32) {
-            let unit = world.enemies.get(&id).map(|u| u.clone());
-            if let Some(u) = unit {
-                super::mounts::repair::update(world, out, &u, None, delta_ticks);
-            }
-            continue;
-        }
-        // Nova / poly / oct RepairFieldAbility table (spawn.rs, desktop.jar
-        // 159.7 dump): every `reload` ticks heal `amount` flat HP to EVERY
-        // damaged allied unit within `range` (Units.nearby includes the
-        // owner; buildings are not healed).
-        if let Some((amount, reload, range)) = repair_field_spec(unit_type) {
-            if crossed(reload) {
-                let allies: Vec<_> = world
-                    .enemies
-                    .iter()
-                    .filter(|ally| {
-                        ally.team == team
-                            && ally.health < enemy_max_health(ally)
-                            && (ally.x - x).hypot(ally.y - y) <= range
-                    })
-                    .map(|ally| ally.id)
-                    .collect();
-                for ally_id in allies {
-                    if let Some(mut ally) = world.enemies.get_mut(&ally_id) {
-                        ally.health = (ally.health + amount).min(enemy_max_health(&ally));
-                    }
-                }
-                if unit_type == 24 && team == 1 {
-                    for mut player in world.players.iter_mut() {
-                        if possessed_unit_id(world, player.unit_id).is_some() {
-                            continue;
-                        }
-                        if !player.dead
-                            && player.health < 150.0
-                            && (player.x - x).hypot(player.y - y) <= range
-                        {
-                            player.health = (player.health + amount).min(150.0);
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-        if unit_type == 31 {
-            if crossed(360.0) {
-                let allies: Vec<_> = world
-                    .enemies
-                    .iter()
-                    .filter(|ally| ally.team == team && (ally.x - x).hypot(ally.y - y) <= 60.0)
-                    .map(|ally| ally.id)
-                    .collect();
-                for ally_id in allies {
-                    if let Some(mut ally) = world.enemies.get_mut(&ally_id) {
-                        let overdrive_duration = ally
-                            .statuses
-                            .iter()
-                            .find(|entry| entry.effect == 14)
-                            .map(|entry| entry.time.max(360.0))
-                            .unwrap_or(360.0);
-                        crate::network::units::apply_status_in_world(
-                            &mut *ally,
-                            world,
-                            14,
-                            overdrive_duration,
-                        );
-                    }
-                }
-                if team == 1 {
-                    for mut player in world.players.iter_mut() {
-                        if possessed_unit_id(world, *player.key()).is_some() {
-                            continue;
-                        }
-                        if !player.dead && (player.x - x).hypot(player.y - y) <= 60.0 {
-                            let overdrive_duration = player
-                                .statuses
-                                .iter()
-                                .find(|entry| entry.effect == 14)
-                                .map(|entry| entry.time.max(360.0))
-                                .unwrap_or(360.0);
-                            crate::network::units::apply_status_in_world(
-                                &mut *player,
-                                world,
-                                14,
-                                overdrive_duration,
-                            );
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-        if unit_type == QUASAR.unit_type {
-            // ForceFieldAbility(60, 0.4, 500, 360): regen on unit.shield.
-            // Bullet absorption lives in quasar_force_field_absorb; oct's
-            // area shield (world.force_fields) is a separate unit and is
-            // not rewritten here.
-            if let Some(mut quasar) = world.enemies.get_mut(&id) {
-                quasar.shield = (quasar.shield + 0.4 * delta_ticks).min(500.0);
-            }
-            continue;
-        }
-        // Pulsar/Bryde ShieldRegenFieldAbility(20, 40, reload, 60). Nova's
-        // RepairFieldAbility lives in the repair_field_spec table above.
-        let (period, heal, shield_amount, shield_cap): (f32, Option<f32>, Option<f32>, f32) =
-            match unit_type {
-                6 => (300.0, None, Some(20.0), 40.0),
-                27 => (240.0, None, Some(20.0), 40.0),
-                _ => continue,
-            };
-        if !crossed(period) {
-            continue;
-        }
-        let allies: Vec<_> = world
-            .enemies
-            .iter()
-            .filter(|ally| ally.team == team && (ally.x - x).hypot(ally.y - y) <= 60.0)
-            .map(|ally| ally.id)
-            .collect();
-        for ally_id in allies {
-            if let Some(mut ally) = world.enemies.get_mut(&ally_id) {
-                if let Some(amount) = heal {
-                    ally.health = (ally.health + amount).min(enemy_max_health(&ally));
-                } else if let Some(amount) = shield_amount {
-                    if ally.shield < shield_cap {
-                        ally.shield = (ally.shield + amount).min(shield_cap);
-                    }
-                }
-            }
-        }
-    }
+    super::abilities::advance(world, out, delta_ticks);
 }
 
 pub(crate) fn enemy_max_health(enemy: &EnemyUnit) -> f32 {
@@ -1369,6 +1209,7 @@ pub(crate) fn insert_wave_unit(
         missile_time: 0.0,
         status_agg: Default::default(),
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: crate::game::unit_types::unit_stats(group.spec.unit_type)
             .map_or_else(Vec::new, |stats| stats.initial_abilities()),
         drown_progress: 0.0,
@@ -1477,6 +1318,7 @@ fn payload_unit_for_wave(unit_type: i16, team: u8) -> Option<EnemyUnit> {
         missile_time: 0.0,
         status_agg: Default::default(),
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
             .map_or_else(Vec::new, |stats| stats.initial_abilities()),
         drown_progress: 0.0,

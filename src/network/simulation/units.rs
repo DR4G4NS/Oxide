@@ -30,8 +30,8 @@ use crate::network::simulation::{
 };
 use crate::network::units::controller::{controlling_player_for_unit, unit_is_player_controlled};
 use crate::network::units::mining::{
-    heal_building_for_team, heal_buildings_in_radius, heal_nearest_building_flat, move_repair_unit,
-    move_unit_toward, nearest_mineable_ore, team_has_damaged_building, unit_idle_retreat,
+    heal_building_for_team, move_repair_unit, move_unit_toward, nearest_mineable_ore,
+    team_has_damaged_building, unit_idle_retreat,
 };
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
@@ -1461,7 +1461,7 @@ pub fn simulate_support_units(
         .enemies
         .iter()
         .filter(|unit| {
-            (matches!(unit.unit_type, 5 | 21 | 22 | 30 | 32)
+            (matches!(unit.unit_type, 21 | 22)
                 || crate::game::unit_types::unit_type_allows_command(unit.unit_type, 4))
                 && !unit_is_player_controlled(world, unit.id)
                 && !matches!(
@@ -1471,11 +1471,6 @@ pub fn simulate_support_units(
         })
         .map(|unit| unit.id)
         .collect();
-    let simulation_time = *world.game_state.simulation_time.read();
-    let crossed = |period: f32| {
-        (simulation_time / period).floor()
-            > ((simulation_time - delta_ticks.max(0.0)).max(0.0) / period).floor()
-    };
     let mut changed = false;
     for id in ids {
         let Some(snapshot) = world.enemies.get(&id).map(|unit| unit.clone()) else {
@@ -1510,35 +1505,6 @@ pub fn simulate_support_units(
         }
         if command == 4 {
             changed |= simulate_mono_mining(world, out, id, delta_ticks);
-        }
-        match snapshot.unit_type {
-            5 if crossed(240.0) => {
-                changed |= heal_buildings_in_radius(world, out, snapshot.x, snapshot.y, 60.0, 10.0);
-            }
-            21 if crossed(480.0) => {
-                changed |= heal_buildings_in_radius(world, out, snapshot.x, snapshot.y, 50.0, 5.0);
-            }
-            30 => {
-                changed |= heal_nearest_building_flat(
-                    world,
-                    out,
-                    snapshot.x,
-                    snapshot.y,
-                    120.0,
-                    0.75 * delta_ticks.max(0.0),
-                );
-            }
-            32 => {
-                changed |= heal_nearest_building_flat(
-                    world,
-                    out,
-                    snapshot.x,
-                    snapshot.y,
-                    130.0,
-                    0.7 * delta_ticks.max(0.0),
-                );
-            }
-            _ => {}
         }
     }
     changed

@@ -316,6 +316,7 @@ fn compare_bullet_status_timing_fixture(fixture: &Value) -> Result<(), String> {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,

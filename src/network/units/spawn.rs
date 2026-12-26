@@ -123,6 +123,7 @@ pub(crate) fn spawn_enemy_units(
                 },
                 status_agg: Default::default(),
                 mech_base_rotation: None,
+                ability_runtime: None,
                 ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
                     .map_or_else(Vec::new, |stats| stats.initial_abilities()),
                 drown_progress: 0.0,
@@ -204,6 +205,7 @@ pub(crate) fn spawn_unit_world(
             },
             status_agg: Default::default(),
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
                 .map_or_else(Vec::new, |stats| stats.initial_abilities()),
             drown_progress: 0.0,
@@ -228,24 +230,6 @@ pub(crate) struct EnemySpec {
     pub(crate) attack_damage: f32,
     pub(crate) attack_reload: f32,
     pub(crate) attack_range: f32,
-}
-
-/// RepairFieldAbility(amount, reload, range) triples dumped from the
-/// desktop.jar 159.7 content. `amount` is flat health (healPercent = 0):
-/// every `reload` ticks the owner heals EVERY damaged allied unit within
-/// `range` (Units.nearby includes the owner; buildings are not healed by
-/// this ability).
-pub(crate) const REPAIR_FIELD_ABILITIES: &[(i16, f32, f32, f32)] = &[
-    (5, 10.0, 240.0, 60.0),    // nova
-    (21, 5.0, 480.0, 50.0),    // poly
-    (24, 130.0, 120.0, 140.0), // oct
-];
-
-pub(crate) fn repair_field_spec(unit_type: i16) -> Option<(f32, f32, f32)> {
-    REPAIR_FIELD_ABILITIES
-        .iter()
-        .find(|entry| entry.0 == unit_type)
-        .map(|(_, amount, reload, range)| (*amount, *reload, *range))
 }
 
 // Keep default wave definitions and every spawn path on the same unit data.

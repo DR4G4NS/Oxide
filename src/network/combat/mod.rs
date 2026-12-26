@@ -57,6 +57,7 @@ pub(crate) use turrets::{
     projectile_splash_heal_percent, resolve_manual_aim, simulate_base_menders, simulate_turrets,
     ManualAim,
 };
+pub(crate) mod abilities;
 pub(crate) mod aim;
 pub(crate) mod avatar;
 mod beams;
@@ -228,6 +229,7 @@ mod tests {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,

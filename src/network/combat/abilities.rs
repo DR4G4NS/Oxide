@@ -1,0 +1,323 @@
+//! Unit support pulses and self-repair. Ability clocks start with the unit,
+//! including when its controller changes in the middle of a reload.
+use super::{unit_hit_size, world_to_tile};
+use crate::{
+    game::{
+        abilities::{fields, FieldStats, LIQUID_REGEN, REGEN, REPAIR, SHIELD, STATUS},
+        unit_types::unit_stats,
+        within,
+    },
+    network::{
+        outbound::FrameEmit,
+        units::{apply_status_in_world, nearby, StatusContainer},
+        wire::unit_control::player_core_unit_content_id,
+        world::{ControlledUnit, DynamicWorld, EnemyUnit},
+    },
+};
+use serde::{Deserialize, Serialize};
+
+/// Vanilla units have at most one active timed field. A force or arc
+/// shield on the same unit has independent state.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct Runtime {
+    pub(super) timer: f32,
+    unchanged: f32,
+    missing: f32,
+    previous: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Target {
+    id: i32,
+    core: bool,
+    kind: i16,
+    distance2: f32,
+    hp: f32,
+    max: f32,
+}
+
+impl Target {
+    fn collect(world: &DynamicWorld, owner: &EnemyUnit, s: &FieldStats) -> Vec<Self> {
+        let mut entries = Vec::new();
+        let mut push = |id: i32, core: bool, kind: i16, x: f32, y: f32, hp: f32| {
+            let Some(st) = unit_stats(kind) else {
+                return;
+            };
+            let dx = x - owner.x;
+            let dy = y - owner.y;
+            let value = Self {
+                id,
+                core,
+                kind,
+                distance2: dx * dx + dy * dy,
+                hp,
+                max: st.health,
+            };
+            entries.push(nearby::Entry {
+                x,
+                y,
+                size: unit_hit_size(kind),
+                value,
+            });
+        };
+        for id in world.active_unit_ids() {
+            if let Some(u) = world
+                .enemies
+                .get(&id)
+                .filter(|u| u.team == owner.team && u.health > 0.)
+            {
+                push(u.id, false, u.unit_type, u.x, u.y, u.health);
+            }
+        }
+        let mut players: Vec<_> = world
+            .players
+            .iter()
+            .filter(|p| p.team == owner.team && !p.dead && p.health > 0.)
+            .map(|p| (p.unit_id, p.x, p.y, p.health))
+            .collect();
+        players.sort_by_key(|p| p.0);
+        for (id, x, y, hp) in players {
+            if world
+                .player_sessions
+                .get(&id)
+                .is_some_and(|p| p.controlled_unit != ControlledUnit::Core)
+            {
+                continue;
+            }
+            push(
+                id,
+                true,
+                player_core_unit_content_id(world, owner.team, x, y),
+                x,
+                y,
+                hp,
+            );
+        }
+        let maximum = if s.limit >= 0 {
+            s.limit as usize + 2
+        } else {
+            usize::MAX
+        };
+        // Healthy and distant units still participate in the subdivisions.
+        let candidates = if s.limit >= 0 {
+            nearby::order(world, entries)
+        } else {
+            entries
+        };
+        candidates
+            .into_iter()
+            .filter(|t| within(owner.x, owner.y, t.x, t.y, s.range + t.size * 0.5))
+            .map(|t| t.value)
+            .filter(|t| s.kind != REPAIR || t.hp < t.max - 0.001)
+            .take(maximum)
+            .collect()
+    }
+
+    fn gain(self, owner: i16, s: &FieldStats) -> f32 {
+        if self.kind == owner {
+            s.same_type
+        } else {
+            1.
+        }
+    }
+
+    fn apply(self, world: &DynamicWorld, owner: &EnemyUnit, s: &FieldStats) -> bool {
+        let apply = |unit: &mut dyn StatusContainer| {
+            let (hp, shield) = unit.status_vitals();
+            match s.kind {
+                REPAIR if *hp < self.max - 0.001 => {
+                    *hp = (*hp
+                        + (s.amount + s.percent / 100. * self.max) * self.gain(owner.unit_type, s))
+                    .min(self.max);
+                }
+                SHIELD if *shield < s.maximum => {
+                    *shield = (*shield + s.amount).min(s.maximum);
+                }
+                STATUS => apply_status_in_world(unit, world, s.status, s.duration),
+                _ => return false,
+            }
+            true
+        };
+        if self.core {
+            world
+                .players
+                .get_mut(&self.id)
+                .filter(|t| t.team == owner.team && !t.dead && t.health > 0.)
+                .is_some_and(|mut t| apply(&mut *t))
+        } else {
+            world
+                .enemies
+                .get_mut(&self.id)
+                .filter(|t| t.team == owner.team && t.health > 0. && t.unit_type == self.kind)
+                .is_some_and(|mut t| apply(&mut *t))
+        }
+    }
+}
+
+impl Runtime {
+    fn ready(&mut self, s: &FieldStats, dt: f32) -> bool {
+        self.timer += dt;
+        if s.smart && self.missing > 0. && self.previous >= self.missing {
+            self.unchanged += dt;
+        } else {
+            self.unchanged = 0.;
+        }
+        self.timer >= s.reload
+    }
+
+    /// Short scans for small wounds avoid spending the full reload.
+    /// A stable group of injured units eventually gets the pulse anyway.
+    fn needs_heal(&mut self, s: &FieldStats, owner: i16, targets: &[Target]) -> bool {
+        if !s.smart {
+            return true;
+        }
+        self.previous = self.missing;
+        self.missing = 0.;
+        if targets.is_empty() {
+            self.timer = 0.;
+            return false;
+        }
+        let mut pool = 0.;
+        let mut weights = 0.;
+        let mut critical = false;
+        for target in targets {
+            self.missing += target.max - target.hp;
+            pool += target.max;
+            weights += target.gain(owner, s);
+            critical |= target.hp / target.max < s.threshold;
+        }
+        let count = targets.len() as f32;
+        let budget = if s.limit >= 0 { s.limit as f32 } else { count };
+        let per_target = s.amount + s.percent / 100. * pool * (weights / count);
+        let pressure = (self.missing * 0.7 + self.missing / budget * 0.3) / s.strength / per_target;
+        if pressure >= 1. || critical || self.unchanged >= s.downtime {
+            return true;
+        }
+        self.timer = if s.reload >= 2. * s.interval {
+            s.reload - s.interval
+        } else {
+            s.interval
+        };
+        false
+    }
+
+    fn pulse(&mut self, world: &DynamicWorld, owner: &EnemyUnit, s: &FieldStats) {
+        let mut targets = Target::collect(world, owner, s);
+        if s.kind == REPAIR && !self.needs_heal(s, owner.unit_type, &targets) {
+            return;
+        }
+        if s.limit >= 0 {
+            let priority = |t: &Target| {
+                t.distance2
+                    + if s.same_type < 1. && t.kind == owner.unit_type {
+                        6400.
+                    } else {
+                        0.
+                    }
+            };
+            targets.sort_by(|a, b| priority(a).total_cmp(&priority(b)));
+            targets.truncate(s.limit as usize);
+        }
+        let mut applied = false;
+        for t in targets {
+            applied |= t.apply(world, owner, s);
+        }
+        if applied || s.kind != REPAIR {
+            self.timer = 0.;
+        }
+    }
+}
+
+fn restore(world: &DynamicWorld, u: &mut EnemyUnit, s: &FieldStats, dt: f32) {
+    let Some(info) = unit_stats(u.unit_type) else {
+        return;
+    };
+    if s.kind == REGEN {
+        u.health = (u.health + (info.health * s.percent / 100. + s.amount) * dt).min(info.health);
+        return;
+    }
+    if u.health >= info.health - 0.001 || u.elevation >= 0.09 {
+        return;
+    }
+    let (x, y) = (world_to_tile(u.x), world_to_tile(u.y));
+    let radius = ((unit_hit_size(u.unit_type) / 8. * 0.6) as i32).max(1);
+    for dx in -radius..=radius {
+        for dy in -radius..=radius {
+            if dx * dx + dy * dy > radius * radius {
+                continue;
+            }
+            let (tx, ty) = (x + dx, y + dy);
+            if !(0..world.width).contains(&tx) || !(0..world.height).contains(&ty) {
+                continue;
+            }
+            let pos = (tx << 16) | ty;
+            if let Some(mut puddle) = world
+                .puddles
+                .puddles
+                .get_mut(&pos)
+                .filter(|p| p.liquid == s.liquid)
+            {
+                let taken = puddle.amount.min(s.drain * dt).max(0.);
+                puddle.amount -= taken;
+                u.health = (u.health + taken * s.amount).min(info.health);
+            }
+        }
+    }
+}
+
+pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
+    for id in world.active_unit_ids() {
+        let Some(kind) = world
+            .enemies
+            .get(&id)
+            .filter(|u| u.health > 0.)
+            .map(|u| u.unit_type)
+        else {
+            continue;
+        };
+        if matches!(kind, 8 | 30 | 32) {
+            let view = world.enemies.get(&id).map(|u| u.clone());
+            if let Some(u) = view {
+                super::mounts::repair::update(world, out, &u, None, dt);
+            }
+            continue;
+        }
+        if kind == 7 {
+            if let Some(mut u) = world.enemies.get_mut(&id) {
+                u.shield = (u.shield + 0.4 * dt).min(500.);
+            }
+            continue;
+        }
+        for s in fields(kind) {
+            let Some(mut u) = world
+                .enemies
+                .get_mut(&id)
+                .filter(|t| t.health > 0. && t.unit_type == kind)
+            else {
+                break;
+            };
+            match s.kind {
+                REGEN | LIQUID_REGEN => restore(world, &mut u, s, dt),
+                REPAIR | SHIELD | STATUS => {
+                    let state = u.ability_runtime.get_or_insert_with(Default::default);
+                    if !state.ready(s, dt) {
+                        continue;
+                    }
+                    let mut state = **state;
+                    let owner = u.clone();
+                    drop(u);
+                    state.pulse(world, &owner, s);
+                    if let Some(mut u) = world.enemies.get_mut(&id).filter(|t| t.unit_type == kind)
+                    {
+                        u.ability_runtime = Some(Box::new(state));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

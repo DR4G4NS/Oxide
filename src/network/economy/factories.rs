@@ -872,6 +872,7 @@ pub(crate) fn create_unit_for_block(
         missile_time: 0.0,
         status_agg: Default::default(),
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
             .map_or_else(Vec::new, |stats| stats.initial_abilities()),
         drown_progress: 0.0,

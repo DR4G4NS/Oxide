@@ -54,6 +54,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportSupportStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportProjectorStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportTransportStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportFieldStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportPadStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportDriverStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportPayloadStats.java"),
@@ -95,6 +96,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckCargo.java"),
          str(REPO_ROOT / "tools/inspect/CheckStackLines.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnloader.java"),
+         str(REPO_ROOT / "tools/inspect/CheckFields.java"),
          str(REPO_ROOT / "tools/inspect/CheckPads.java"),
          str(REPO_ROOT / "tools/inspect/CheckDrivers.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadDrivers.java"),
@@ -258,7 +260,7 @@ def main() -> int:
         if costs.returncode or costs.stdout != (REPO_ROOT / f"src/game/{family}.tsv").read_text():
             fail(f"{family} differ from initialized target JAR: {costs.stderr}")
         print(f"OK initialized {family}")
-    for family in ("Unit", "Block", "Logic", "Status", "Support", "Projector", "Transport", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Logic", "Status", "Support", "Projector", "Transport", "Field", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
         if family in ("Barrel", "Ordnance"):
             exporter = ["ExportTurretStats", family.lower()]
@@ -449,6 +451,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unloader_balances_four_neighbors_and_core_access_over_960_ticks",
         ], "CheckUnloader", f"OK unloader build={target.build} ticks=3840")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "unit_fields_track_individual_reload_attachment_range_and_smart_healing",
+            "team_tree_retains_traversal_order_after_subdivision_and_boundary_crossings",
+        ], "CheckFields", f"OK unit fields build={target.build} ticks=22080 targets=191520 puddles=13440 layouts=128")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "launch_pads_and_landing_pads_run_independent_supply_and_cooldown_cycles",
         ], "CheckPads", f"OK transit pads build={target.build} ticks=8640 bodies=25920 launches=10 arrivals=28 delivered=2616")

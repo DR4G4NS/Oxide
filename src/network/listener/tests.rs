@@ -156,6 +156,7 @@ fn allied_multi_mount_timers_match_official_volleys() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
         stored_order: None,
@@ -1553,6 +1554,7 @@ fn export_desktop_158_post_join_fixtures() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -1600,6 +1602,7 @@ fn export_desktop_158_post_join_fixtures() {
                 missile_time: 0.0,
                 status_agg: None,
                 mech_base_rotation: None,
+                ability_runtime: None,
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
                 stored_order: None,
@@ -3196,6 +3199,7 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -5483,6 +5487,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -5752,8 +5757,11 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(simulate_unit_elevation(&world, 13.0));
     assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 0.0);
     *world.game_state.simulation_time.write() = 240.0;
-    assert!(simulate_support_units(&world, &DashMap::new(), 6.0));
-    assert_eq!(world.tiles.get(&wall_position).unwrap().health, 132.0);
+    // A Nova field heals damaged units. Only a repair weapon can
+    // change the wall's health here, including at the old tick boundary.
+    apply_enemy_support_abilities(&world, &DashMap::new(), 120.);
+    assert!(!simulate_support_units(&world, &DashMap::new(), 6.0));
+    assert_eq!(world.tiles.get(&wall_position).unwrap().health, 100.0);
     let mut poly = world.enemies.get(&3_000_001).unwrap().clone();
     poly.id = 3_000_012;
     poly.unit_type = 21;
@@ -6778,6 +6786,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
         stored_order: None,
@@ -6798,6 +6807,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world
         .enemies
         .insert(4, make_enemy(4, DAGGER, core_x + 510.0, core_y, 50.0));
+    // Nova was present for 114 ticks before the rest of this wave.
+    apply_enemy_support_abilities(&world, &connections, 114.);
+    assert_eq!(world.enemies.get(&4).unwrap().health, 50.);
     world.enemies.insert(
         5,
         make_enemy(5, QUASAR, core_x + 600.0, core_y, QUASAR.health),
@@ -6820,7 +6832,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     );
     simulate_projectiles(&world, &connections, 1.0);
     assert_eq!(*world.game_state.core_health.read(), 5880.32);
-    assert_eq!(world.enemies.get(&4).unwrap().health, 60.0);
+    assert_eq!(world.enemies.get(&4).unwrap().health, 70.0);
     assert_eq!(world.enemies.get(&5).unwrap().shield, 2.4);
     let horizon = world.enemies.get(&2).unwrap();
     assert!(horizon.velocity_x.abs() > 0.001 || horizon.velocity_y.abs() > 0.001);
@@ -6829,6 +6841,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     drop(horizon);
 
     world.enemies.get_mut(&4).unwrap().shield = 0.0;
+    apply_enemy_support_abilities(&world, &connections, 288.);
+    assert_eq!(world.enemies.get(&4).unwrap().shield, 0.);
     *world.game_state.simulation_time.write() = 300.0;
     simulate_waves_and_enemies(&world, &connections, 6.0);
     assert_ne!(world.enemies.get(&2).unwrap().x, core_x + 100.0);
@@ -8054,7 +8068,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     overclock_target.team = 1;
     world.enemies.insert(85, overclock_target);
     *world.game_state.simulation_time.write() = 360.0;
-    apply_enemy_support_abilities(&world, &connections, 1.0);
+    apply_enemy_support_abilities(&world, &connections, 360.0);
     let boosted = world.enemies.get(&85).unwrap();
     assert_eq!(boosted.status_effect, 14);
     assert_eq!(boosted.status_duration, 360.0);
@@ -8538,6 +8552,7 @@ fn navanax_suppression_blocks_allied_healing() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
         stored_order: None,
@@ -8947,6 +8962,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -9372,6 +9388,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -9857,6 +9874,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -10288,6 +10306,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -10383,6 +10402,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -10809,6 +10829,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -11724,6 +11745,7 @@ fn legacy_weapons_make_enemy(id: i32, spec: EnemySpec, x: f32, y: f32, health: f
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
         stored_order: None,
@@ -12934,6 +12956,7 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
         stored_order: None,
@@ -15088,6 +15111,7 @@ fn legacy_units_allied_volleys_match_official_tables() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
         stored_order: None,
@@ -15316,6 +15340,7 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -15641,22 +15666,23 @@ fn oct_repair_field_heals_allies_every_120_ticks() {
         3_024_102,
         legacy_weapons_make_enemy(3_024_102, DAGGER, core_x + 200.0, core_y, 100.0),
     );
-    // simulation_time 240 crosses the 120-tick period: every allied unit
-    // within 140 is healed by the official amount of 130 HP.
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    // The owner has to complete its 120 tick reload independently of world time.
+    apply_enemy_support_abilities(&world, &connections, 120.0);
     assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 230.0);
     assert_eq!(world.enemies.get(&3_024_102).unwrap().health, 100.0);
     // Full-health allies are not overhealed.
     world.enemies.get_mut(&3_024_101).unwrap().health = 550.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 120.0);
     assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 550.0);
-    // The pulse only fires when the 120-tick boundary is crossed.
-    *world.game_state.simulation_time.write() = 239.0;
+    // A charged Oct holds its pulse while there are no injuries.
     world.enemies.get_mut(&3_024_101).unwrap().health = 100.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 1.0);
+    assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 230.0);
+    // After a successful pulse the clock starts at zero.
+    world.enemies.get_mut(&3_024_101).unwrap().health = 100.0;
+    apply_enemy_support_abilities(&world, &connections, 119.0);
     assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 100.0);
-    *world.game_state.simulation_time.write() = 240.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 1.0);
     assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 230.0);
     world.enemies.clear();
 
@@ -15682,7 +15708,7 @@ fn oct_repair_field_heals_allies_every_120_ticks() {
             team: 1,
         },
     );
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 120.0);
     assert_eq!(world.players.get(&2_600_000).unwrap().health, 150.0);
 }
 

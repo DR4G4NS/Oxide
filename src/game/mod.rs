@@ -1,3 +1,4 @@
+pub mod abilities;
 pub mod block_names;
 pub mod building;
 pub mod bullet_catalog;

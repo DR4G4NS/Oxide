@@ -712,6 +712,7 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -1264,6 +1265,7 @@ fn diffuse_fires_fifteen_projectiles_for_one_three_ammo_volley() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -1739,6 +1741,7 @@ fn ground_unit_on_tile(
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
         stored_order: None,
@@ -5845,7 +5848,7 @@ fn nova_repair_field_pulses_and_stops_on_death() {
     let connections = DashMap::new();
     let nova_tile = (10 << 16) | 10;
     let near = (16 << 16) | 10;
-    let far = (20 << 16) | 10;
+    let far = (24 << 16) | 10;
     world
         .enemies
         .insert(1, ground_unit_on_tile(1, 5, nova_tile, 50.0, 0.0));
@@ -5855,18 +5858,15 @@ fn nova_repair_field_pulses_and_stops_on_death() {
     world
         .enemies
         .insert(3, ground_unit_on_tile(3, 0, far, 50.0, 0.0));
-    *world.game_state.simulation_time.write() = 239.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 119.0);
     assert_eq!(world.enemies.get(&2).unwrap().health, 50.0);
-    *world.game_state.simulation_time.write() = 240.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.enemies.get(&1).unwrap().health, 60.0);
-    assert_eq!(world.enemies.get(&2).unwrap().health, 60.0);
+    apply_enemy_support_abilities(&world, &connections, 1.0);
+    assert_eq!(world.enemies.get(&1).unwrap().health, 53.0);
+    assert_eq!(world.enemies.get(&2).unwrap().health, 70.0);
     assert_eq!(world.enemies.get(&3).unwrap().health, 50.0);
     world.enemies.remove(&1);
-    *world.game_state.simulation_time.write() = 480.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.enemies.get(&2).unwrap().health, 60.0);
+    apply_enemy_support_abilities(&world, &connections, 120.0);
+    assert_eq!(world.enemies.get(&2).unwrap().health, 70.0);
 }
 
 #[test]
@@ -5881,8 +5881,7 @@ fn shield_regen_fields_match_unit_reload() {
     world
         .enemies
         .insert(2, ground_unit_on_tile(2, 0, near, 150.0, 0.0));
-    *world.game_state.simulation_time.write() = 60.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 60.0);
     assert_eq!(world.enemies.get(&2).unwrap().shield, 25.0);
     world.enemies.clear();
 
@@ -5892,15 +5891,12 @@ fn shield_regen_fields_match_unit_reload() {
     world
         .enemies
         .insert(4, ground_unit_on_tile(4, 0, near, 150.0, 0.0));
-    *world.game_state.simulation_time.write() = 240.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 240.0);
     assert_eq!(world.enemies.get(&4).unwrap().shield, 0.0);
-    *world.game_state.simulation_time.write() = 300.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 60.0);
     assert_eq!(world.enemies.get(&4).unwrap().shield, 20.0);
     world.enemies.remove(&3);
-    *world.game_state.simulation_time.write() = 600.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 300.0);
     assert_eq!(world.enemies.get(&4).unwrap().shield, 20.0);
     world.enemies.clear();
 
@@ -5910,12 +5906,10 @@ fn shield_regen_fields_match_unit_reload() {
     world
         .enemies
         .insert(6, ground_unit_on_tile(6, 0, near, 150.0, 0.0));
-    *world.game_state.simulation_time.write() = 240.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 240.0);
     assert_eq!(world.enemies.get(&6).unwrap().shield, 20.0);
     world.enemies.remove(&5);
-    *world.game_state.simulation_time.write() = 480.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 240.0);
     assert_eq!(world.enemies.get(&6).unwrap().shield, 20.0);
 }
 
@@ -5931,12 +5925,10 @@ fn poly_and_oct_repair_fields_stop_after_owner_death() {
     world
         .enemies
         .insert(2, ground_unit_on_tile(2, 0, near, 50.0, 0.0));
-    *world.game_state.simulation_time.write() = 480.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 480.0);
     assert_eq!(world.enemies.get(&2).unwrap().health, 55.0);
     world.enemies.remove(&1);
-    *world.game_state.simulation_time.write() = 960.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 480.0);
     assert_eq!(world.enemies.get(&2).unwrap().health, 55.0);
     world.enemies.clear();
 
@@ -5946,12 +5938,10 @@ fn poly_and_oct_repair_fields_stop_after_owner_death() {
     world
         .enemies
         .insert(4, ground_unit_on_tile(4, 1, near, 100.0, 0.0));
-    *world.game_state.simulation_time.write() = 120.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 120.0);
     assert_eq!(world.enemies.get(&4).unwrap().health, 230.0);
     world.enemies.remove(&3);
-    *world.game_state.simulation_time.write() = 240.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 120.0);
     assert_eq!(world.enemies.get(&4).unwrap().health, 230.0);
 }
 
@@ -5962,7 +5952,7 @@ fn repair_field_table_respects_team_range_and_max_health() {
     let origin = (10 << 16) | 10;
     let near = (15 << 16) | 10;
     let near_other_team = (14 << 16) | 10;
-    let far = (19 << 16) | 10;
+    let far = (24 << 16) | 10;
     // Nova owner plus a damaged same-team ally inside range (heals capped at
     // max health), a damaged ally just outside range, and a damaged unit of
     // another team inside range.
@@ -5978,12 +5968,16 @@ fn repair_field_table_respects_team_range_and_max_health() {
     let mut enemy_team = ground_unit_on_tile(4, 0, near_other_team, 100.0, 0.0);
     enemy_team.team = 1;
     world.enemies.insert(4, enemy_team);
-    *world.game_state.simulation_time.write() = 239.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 119.0);
     assert_eq!(world.enemies.get(&2).unwrap().health, 145.0);
-    *world.game_state.simulation_time.write() = 240.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
-    // 145 + nova amount 10 caps exactly at dagger max health.
+    apply_enemy_support_abilities(&world, &connections, 1.0);
+    // Small wounds are checked once per short interval. The second
+    // sample starts the grace period for a steady amount of damage.
+    for _ in 0..12 {
+        apply_enemy_support_abilities(&world, &connections, 20.);
+        assert_eq!(world.enemies.get(&2).unwrap().health, 145.);
+    }
+    apply_enemy_support_abilities(&world, &connections, 20.);
     assert_eq!(world.enemies.get(&2).unwrap().health, 150.0);
     assert_eq!(world.enemies.get(&3).unwrap().health, 100.0);
     assert_eq!(world.enemies.get(&4).unwrap().health, 100.0);
@@ -6052,8 +6046,7 @@ fn oxynoe_overclock_field_owner_death() {
     world
         .enemies
         .insert(2, ground_unit_on_tile(2, 0, near, 150.0, 0.0));
-    *world.game_state.simulation_time.write() = 360.0;
-    apply_enemy_support_abilities(&world, &connections, 1.0);
+    apply_enemy_support_abilities(&world, &connections, 360.0);
     assert_eq!(world.enemies.get(&2).unwrap().status_effect, 14);
     assert_eq!(world.enemies.get(&2).unwrap().status_duration, 360.0);
     world.enemies.remove(&1);
@@ -6061,8 +6054,7 @@ fn oxynoe_overclock_field_owner_death() {
         &mut *world.enemies.get_mut(&2).unwrap(),
         360.0,
     );
-    *world.game_state.simulation_time.write() = 720.0;
-    apply_enemy_support_abilities(&world, &connections, 1.0);
+    apply_enemy_support_abilities(&world, &connections, 360.0);
     assert_eq!(world.enemies.get(&2).unwrap().status_effect, -1);
 }
 

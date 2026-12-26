@@ -17,7 +17,6 @@ use crate::network::buildings::construction::dynamic_at;
 use crate::network::combat::enemy::{base_building_at, navigation_index, nearest_player_building};
 use crate::network::combat::terrain_speed;
 use crate::network::combat::unit_combat::unit_collision_layer;
-use crate::network::wire::encode_build_health_update_frame;
 
 /// Sensor and entity sync must agree about the actual mining beam.
 pub(crate) fn active_mine_tile(
@@ -570,130 +569,6 @@ pub(crate) fn unit_idle_retreat(
         return false;
     }
     move_unit_toward(world, unit.id, core_x, core_y, delta_ticks)
-}
-
-pub(crate) fn heal_buildings_in_radius(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    x: f32,
-    y: f32,
-    range: f32,
-    percent: f32,
-) -> bool {
-    let mut targets: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block != 0 && tile.team == 1)
-        .filter_map(|tile| {
-            let target_x = (tile.position >> 16) as i16 as f32 * 8.0;
-            let target_y = tile.position as i16 as f32 * 8.0;
-            ((target_x - x).hypot(target_y - y) <= range).then_some(tile.position)
-        })
-        .collect();
-    targets.extend(world.base_buildings.iter().filter_map(|building| {
-        let target_x = (building.position >> 16) as i16 as f32 * 8.0;
-        let target_y = building.position as i16 as f32 * 8.0;
-        (building.team == 1 && (target_x - x).hypot(target_y - y) <= range)
-            .then_some(building.position)
-    }));
-    let mut updates = Vec::new();
-    for position in targets {
-        if let Some(health) = heal_building(world, position, percent, 0.0) {
-            updates.push((position, health));
-        }
-    }
-    let (core_x, core_y) = core_world(world);
-    let mut core_changed = false;
-    if (core_x - x).hypot(core_y - y) <= range {
-        let mut health = world.game_state.core_health.write();
-        let previous = *health;
-        *health = (*health + world.core_max_health * percent / 100.0).min(world.core_max_health);
-        core_changed = *health > previous;
-    }
-    if !updates.is_empty() {
-        if let Ok(frame) = encode_build_health_update_frame(&updates) {
-            out.broadcast(frame);
-        }
-        return true;
-    }
-    core_changed
-}
-
-pub(crate) fn heal_nearest_building(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    x: f32,
-    y: f32,
-    range: f32,
-    percent: f32,
-) -> bool {
-    heal_nearest_building_by(world, out, x, y, range, percent, 0.0)
-}
-
-pub(crate) fn heal_nearest_building_flat(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    x: f32,
-    y: f32,
-    range: f32,
-    amount: f32,
-) -> bool {
-    heal_nearest_building_by(world, out, x, y, range, 0.0, amount)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn heal_nearest_building_by(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    x: f32,
-    y: f32,
-    range: f32,
-    percent: f32,
-    amount: f32,
-) -> bool {
-    let mut candidates: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block != 0 && tile.team == 1)
-        .filter_map(|tile| {
-            let maximum = crate::game::content::block_health(tile.block);
-            let current = dynamic_tile_health(&tile);
-            let target_x = (tile.position >> 16) as i16 as f32 * 8.0;
-            let target_y = tile.position as i16 as f32 * 8.0;
-            let distance = (target_x - x).hypot(target_y - y);
-            (current < maximum - 0.0001 && distance <= range).then_some((distance, tile.position))
-        })
-        .collect();
-    candidates.extend(world.base_buildings.iter().filter_map(|building| {
-        let maximum = crate::game::content::block_health(building.block);
-        let target_x = (building.position >> 16) as i16 as f32 * 8.0;
-        let target_y = building.position as i16 as f32 * 8.0;
-        let distance = (target_x - x).hypot(target_y - y);
-        (building.team == 1 && building.health < maximum - 0.0001 && distance <= range)
-            .then_some((distance, building.position))
-    }));
-    let Some((_, position)) = candidates
-        .into_iter()
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-    else {
-        return false;
-    };
-    let Some(health) = heal_building(world, position, percent, amount) else {
-        return false;
-    };
-    if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-        out.broadcast(frame);
-    }
-    true
-}
-
-pub(crate) fn heal_building(
-    world: &DynamicWorld,
-    position: i32,
-    percent: f32,
-    amount: f32,
-) -> Option<f32> {
-    heal_building_for_team(world, position, 1, percent, amount)
 }
 
 pub(crate) fn heal_building_for_team(

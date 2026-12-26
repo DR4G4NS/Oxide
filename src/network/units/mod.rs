@@ -22,12 +22,12 @@ pub(crate) use unit_orders::{
     unit_logic_firing, unit_mining, unit_plan_world, unit_within_build_range, BUILDER_RANGE,
 };
 pub(crate) mod mining;
+pub(crate) mod nearby;
 pub(crate) use mining::{
-    choose_navigation_step, choose_navigation_step_with, enemy_navigation_target, heal_building,
-    heal_building_for_team, heal_buildings_in_radius, heal_nearest_building,
-    heal_nearest_building_by, heal_nearest_building_flat, move_repair_unit, move_unit_toward,
-    navigation_tile_avoided, nearest_mineable_ore, team_has_damaged_building,
-    unit_avoidance_requests, unit_idle_retreat, UnitAvoidanceRequest,
+    choose_navigation_step, choose_navigation_step_with, enemy_navigation_target,
+    heal_building_for_team, move_repair_unit, move_unit_toward, navigation_tile_avoided,
+    nearest_mineable_ore, team_has_damaged_building, unit_avoidance_requests, unit_idle_retreat,
+    UnitAvoidanceRequest,
 };
 pub(crate) mod controller;
 pub(crate) mod unit_fields;
@@ -39,12 +39,12 @@ pub(crate) use controller::{
     write_carried_payload, write_unit_controller_sync, write_unit_payload, ControllerSnapshot,
 };
 mod spawn;
+pub(crate) use spawn::EnemySpec;
 pub(crate) use spawn::{
     enemy_spec, nearest_enemy_spawn, parse_unit_type, spawn_enemy_units, spawn_unit_world,
     ANTUMBRA, ATRAX, CORVUS, CRAWLER, DAGGER, FLARE, FORTRESS, HORIZON, MACE, MONO, NOVA, PULSAR,
     QUASAR, REIGN, RETUSA, RISSO, SCEPTER, SPIROCT, TOXOPID, VELA, ZENITH,
 };
-pub(crate) use spawn::{repair_field_spec, EnemySpec};
 #[cfg(test)]
 mod death_tests;
 /// Official `SpawnGroup.getSpawned(wave)` (SpawnGroup.java v158.1):
@@ -148,6 +148,7 @@ mod status_tests {
             missile_time: 0.0,
             status_agg: Default::default(),
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -449,6 +450,7 @@ mod authority_tests {
             missile_time: 0.0,
             status_agg: Default::default(),
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,
@@ -2414,6 +2416,7 @@ mod p2b1_unit_ai_breadth_tests {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
             stored_order: None,

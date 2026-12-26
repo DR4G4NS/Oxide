@@ -1359,6 +1359,9 @@ pub struct EnemyUnit {
     /// Per-ability floats in content order, shared by Unit.write and writeSync.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ability_data: Vec<f32>,
+    /// Private per-instance clocks. TypeIO serializes only Ability.data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ability_runtime: Option<Box<crate::network::combat::abilities::Runtime>>,
     /// Logic flag (setflag via ucontrol flag; read by radar/sensor).
     #[serde(default)]
     pub flag: f64,
