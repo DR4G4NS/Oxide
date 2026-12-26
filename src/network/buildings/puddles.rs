@@ -150,7 +150,7 @@ impl Default for PuddleSystem {
     }
 }
 
-fn neighbors(tile: i32) -> [i32; 4] {
+pub(super) fn neighbors(tile: i32) -> [i32; 4] {
     let x = (tile >> 16) as i16;
     let y = tile as i16;
     [(1, 0), (0, 1), (-1, 0), (0, -1)].map(|(dx, dy)| {
@@ -209,13 +209,24 @@ impl PuddleSystem {
     /// An initial deposit is visible immediately. Later inflows of the same
     /// liquid contribute their maximum during the next update.
     pub fn deposit_from(&self, tile: i32, source: i32, liquid: i16, amount: f32) -> bool {
-        use dashmap::mapref::entry::Entry;
         if !amount.is_finite()
             || amount <= 0.0
             || !crate::game::content::liquid_stats(liquid).is_some_and(|s| s.boil_point > 0.0)
         {
             return false;
         }
+        self.add_liquid(tile, source, liquid, amount, true)
+    }
+
+    pub(super) fn add_liquid(
+        &self,
+        tile: i32,
+        source: i32,
+        liquid: i16,
+        amount: f32,
+        allow_fire: bool,
+    ) -> bool {
+        use dashmap::mapref::entry::Entry;
         let fire = match self.puddles.entry(tile) {
             Entry::Vacant(entry) => {
                 let (x, y) = puddle_world_center(tile);
@@ -238,13 +249,13 @@ impl PuddleSystem {
                     false
                 } else {
                     let burn = reacts_with_fire(state.liquid, liquid);
-                    state.amount = (state.amount + react_liquids(state.liquid, liquid, amount))
-                        .clamp(0.0, PUDDLE_MAX_LIQUID);
+                    // The next update resolves depleted and overfull pools.
+                    state.amount += react_liquids(state.liquid, liquid, amount);
                     burn
                 }
             }
         };
-        if fire {
+        if fire && allow_fire {
             self.create_fire(tile);
         }
         true
@@ -256,6 +267,19 @@ impl PuddleSystem {
     /// four neighbors and empty puddles are removed. Returns whether any
     /// puddle changed.
     pub fn tick(&self, delta_ticks: f32) -> bool {
+        self.tick_with(
+            delta_ticks,
+            |tile, source, id, amount| self.deposit_from(tile, source, id, amount),
+            |_, _, _| {},
+        )
+    }
+
+    pub(super) fn tick_with(
+        &self,
+        delta_ticks: f32,
+        mut transfer: impl FnMut(i32, i32, i16, f32) -> bool,
+        mut update: impl FnMut(i32, i16, &mut std::collections::VecDeque<(i32, i32)>),
+    ) -> bool {
         let delta = delta_ticks.max(0.0);
         let mut changed = false;
         // EntityGroup updates run in insertion order. An inflow to a later
@@ -266,12 +290,15 @@ impl PuddleSystem {
             .map(|p| (p.entity_id, *p.key()))
             .collect();
         order.sort_unstable();
-        let mut pending: std::collections::VecDeque<_> =
-            order.into_iter().map(|(_, p)| p).collect();
-        while let Some(tile) = pending.pop_front() {
+        let mut pending: std::collections::VecDeque<_> = order.into();
+        while let Some((id, tile)) = pending.pop_front() {
             let Some(mut entry) = self.puddles.get_mut(&tile) else {
                 continue;
             };
+            // Conversion can replace a waiting water puddle at this position.
+            if id != entry.entity_id {
+                continue;
+            }
             let liquid = entry.liquid;
             let denominator = if entry.accepting > 0.0 { 8.0 } else { 5.0 };
             let evaporation = delta * (1.0 - liquid_viscosity(liquid)) / denominator;
@@ -287,18 +314,20 @@ impl PuddleSystem {
             let mask = entry.spread_mask & 15;
             entry.amount = amount - fraction * mask.count_ones() as f32;
             drop(entry);
-            if fraction <= 0.0 {
-                continue;
-            }
-            for (index, neighbor) in neighbors(tile).into_iter().enumerate() {
-                if mask & (1 << index) == 0 {
-                    continue;
+            if fraction > 0.0 {
+                for (index, neighbor) in neighbors(tile).into_iter().enumerate() {
+                    if mask & (1 << index) == 0 {
+                        continue;
+                    }
+                    let fresh = !self.puddles.contains_key(&neighbor);
+                    if transfer(neighbor, tile, liquid, fraction) && fresh {
+                        if let Some(entry) = self.puddles.get(&neighbor) {
+                            pending.push_back((entry.entity_id, neighbor));
+                        }
+                    }
                 }
-                let fresh = !self.puddles.contains_key(&neighbor);
-                if self.deposit_from(neighbor, tile, liquid, fraction) && fresh {
-                    pending.push_back(neighbor);
-                }
             }
+            update(tile, liquid, &mut pending);
         }
         changed
     }
@@ -413,7 +442,7 @@ impl PuddleSystem {
     }
 }
 
-fn reacts_with_fire(dest: i16, liquid: i16) -> bool {
+pub(super) fn reacts_with_fire(dest: i16, liquid: i16) -> bool {
     (liquid_flammability(dest) > 0.3 && liquid_temperature(liquid) > 0.7)
         || (liquid_flammability(liquid) > 0.3 && liquid_temperature(dest) > 0.7)
 }
@@ -426,7 +455,9 @@ pub fn react_liquids(dest: i16, liquid: i16, amount: f32) -> f32 {
         -0.1 * amount
     } else if liquid_temperature(liquid) > 0.7 && liquid_temperature(dest) < 0.55 {
         -0.7 * amount
-    } else if dest == 4 && liquid == 0 {
+    } else if crate::game::content::liquid_stats(dest)
+        .is_some_and(|s| s.spread_target == liquid && liquid >= 0)
+    {
         // CellLiquid neoplasm converts incoming water.
         amount
     } else {

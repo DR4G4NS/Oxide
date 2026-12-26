@@ -1,5 +1,7 @@
 #[path = "fire_tests.rs"]
 mod fire_tests;
+#[path = "spill_tests.rs"]
+mod spill_tests;
 use super::*;
 
 /// Independent Rust mirror of v159.7 `ApplicationTests.blockInventories`.
@@ -4281,7 +4283,7 @@ fn pumps_select_floor_liquid_and_reinforced_pump_rate() {
         world.tiles.insert(pos, tile);
     }
     let power = std::collections::HashMap::new();
-    simulate_liquids(&world, 60.0, &power);
+    simulate_liquids(&world, &crate::network::outbound::NOOP, 60.0, &power);
     let water = world.tiles.get(&water_pos).unwrap();
     assert_eq!(
         water.stored_liquid, 0,
@@ -4330,7 +4332,7 @@ fn reinforced_pump_on_water_floor_produces_water() {
     tile.occupied = occupied;
     world.tiles.insert(root, tile);
     let power = std::collections::HashMap::new();
-    simulate_liquids(&world, 60.0, &power);
+    simulate_liquids(&world, &crate::network::outbound::NOOP, 60.0, &power);
     let after = world.tiles.get(&root).unwrap();
     assert_eq!(after.stored_liquid, 0, "water on a water floor");
     // 4 covered tiles * 1.0 multiplier * 80/60/4 per tick * 60 ticks.
@@ -4367,7 +4369,7 @@ fn conduit_moves_liquid_forward_by_pressure_and_rejects_front_fill() {
     let power = std::collections::HashMap::new();
     // One tick, one step: fract = 10/20 * 1.0, ofract = 0 ->
     // flow = min(clamp01(0.5) * 20, 10) = 10 moved into the container.
-    simulate_liquids(&world, 1.0, &power);
+    simulate_liquids(&world, &crate::network::outbound::NOOP, 1.0, &power);
     assert_eq!(
         world.tiles.get(&conduit).unwrap().liquid_amount,
         0.0,
@@ -4390,7 +4392,7 @@ fn conduit_moves_liquid_forward_by_pressure_and_rejects_front_fill() {
     empty_conduit.occupied = vec![conduit];
     world.tiles.insert(conduit, empty_conduit);
     world.tiles.get_mut(&front_tank).unwrap().liquid_amount = 10.0;
-    simulate_liquids(&world, 1.0, &power);
+    simulate_liquids(&world, &crate::network::outbound::NOOP, 1.0, &power);
     assert_eq!(
         world.tiles.get(&conduit).unwrap().liquid_amount,
         0.0,
@@ -4418,7 +4420,12 @@ fn conduit_leak_policy_matches_regular_plated_and_reinforced_blocks() {
         conduit.liquid_amount = 15.0;
         world.tiles.insert(position, conduit);
         for _ in 0..steps {
-            simulate_liquids(&world, 1.0, &std::collections::HashMap::new());
+            simulate_liquids(
+                &world,
+                &crate::network::outbound::NOOP,
+                1.0,
+                &std::collections::HashMap::new(),
+            );
         }
         let remaining = world.tiles.get(&position).unwrap().liquid_amount;
         remaining
@@ -4432,7 +4439,12 @@ fn conduit_leak_policy_matches_regular_plated_and_reinforced_blocks() {
         conduit.stored_liquid = 0;
         conduit.liquid_amount = 15.0;
         world.tiles.insert(position, conduit);
-        simulate_liquids(&world, batch_ticks, &std::collections::HashMap::new());
+        simulate_liquids(
+            &world,
+            &crate::network::outbound::NOOP,
+            batch_ticks,
+            &std::collections::HashMap::new(),
+        );
         let remaining = world.tiles.get(&position).unwrap().liquid_amount;
         remaining
     }
@@ -4456,7 +4468,12 @@ fn conduit_leak_policy_matches_regular_plated_and_reinforced_blocks() {
     conduit.stored_liquid = 0;
     conduit.liquid_amount = 15.0;
     world.tiles.insert(position, conduit);
-    simulate_liquids(&world, 1.0, &std::collections::HashMap::new());
+    simulate_liquids(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &std::collections::HashMap::new(),
+    );
     let front = (11 << 16) | 10;
     let puddle = world.puddles.puddles.get(&front).unwrap();
     assert!(
@@ -4556,7 +4573,7 @@ fn sandbox_liquid_source_and_plated_conduit_survive_six_second_boundary() {
         SandboxSystem::tick(&world, 6.0, |world, position, item, source| {
             accept_logistics_item_from(world, position, item, source, 0)
         });
-        simulate_liquids(&world, 6.0, &no_power);
+        simulate_liquids(&world, &crate::network::outbound::NOOP, 6.0, &no_power);
     }
     let pipe_amount = world.tiles.get(&conduit).unwrap().liquid_amount;
     let tank_amount = world.tiles.get(&tank).unwrap().liquid_amount;
@@ -4598,7 +4615,12 @@ fn liquid_router_dumps_to_neighbor_and_conduit_leaks_to_puddle() {
     b.occupied = vec![right];
     world.tiles.insert(left, a);
     world.tiles.insert(right, b);
-    simulate_liquids(&world, 1.0, &std::collections::HashMap::new());
+    simulate_liquids(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &std::collections::HashMap::new(),
+    );
     let left_amt = world.tiles.get(&left).unwrap().liquid_amount;
     let right_amt = world.tiles.get(&right).unwrap().liquid_amount;
     assert!(
@@ -4613,7 +4635,12 @@ fn liquid_router_dumps_to_neighbor_and_conduit_leaks_to_puddle() {
     conduit.stored_liquid = 0;
     conduit.liquid_amount = 15.0;
     world.tiles.insert(pipe, conduit);
-    simulate_liquids(&world, 60.0, &std::collections::HashMap::new());
+    simulate_liquids(
+        &world,
+        &crate::network::outbound::NOOP,
+        60.0,
+        &std::collections::HashMap::new(),
+    );
     let front = (21 << 16) | 20;
     let puddle = world.puddles.puddles.get(&front).unwrap();
     assert!(
@@ -4638,7 +4665,12 @@ fn liquid_bridge_crosses_official_span_and_rejects_beyond() {
     dest.occupied = vec![in_range];
     world.tiles.insert(src, source);
     world.tiles.insert(in_range, dest);
-    simulate_liquids(&world, 1.0, &std::collections::HashMap::new());
+    simulate_liquids(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &std::collections::HashMap::new(),
+    );
     assert!(
         world.tiles.get(&in_range).unwrap().liquid_amount > 0.0,
         "range-4 bridge must move liquid"
@@ -4657,7 +4689,12 @@ fn liquid_bridge_crosses_official_span_and_rejects_beyond() {
     far.occupied = vec![too_far];
     world.tiles.insert(too_far, far);
     let before = world.tiles.get(&too_far).unwrap().liquid_amount;
-    simulate_liquids(&world, 1.0, &std::collections::HashMap::new());
+    simulate_liquids(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &std::collections::HashMap::new(),
+    );
     assert_eq!(
         world.tiles.get(&too_far).unwrap().liquid_amount,
         before,
@@ -4685,7 +4722,12 @@ fn reinforced_bridge_conduit_moves_liquid_with_jar_capacity() {
     world.tiles.insert(link, dest);
     assert_eq!(super::liquid_capacity(298), Some(120.0));
     assert!(super::is_liquid_bridge(298));
-    simulate_liquids(&world, 1.0, &std::collections::HashMap::new());
+    simulate_liquids(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &std::collections::HashMap::new(),
+    );
     assert!(
         world.tiles.get(&link).unwrap().liquid_amount > 0.0,
         "range-4 reinforced bridge must move liquid"
@@ -4715,7 +4757,12 @@ fn reinforced_bridge_conduit_pressure_flow_matches_move_liquid_formula() {
     dest.liquid_amount = 60.0; // ofract 0.5
     world.tiles.insert(src, source);
     world.tiles.insert(link, dest);
-    simulate_liquids(&world, 1.0, &std::collections::HashMap::new());
+    simulate_liquids(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &std::collections::HashMap::new(),
+    );
     // One step moves clamp(0.75 - 0.5) * 120 = 30.
     assert!(
         (world.tiles.get(&src).unwrap().liquid_amount - 60.0).abs() < 0.001,
@@ -4727,7 +4774,12 @@ fn reinforced_bridge_conduit_pressure_flow_matches_move_liquid_formula() {
     );
     // Second step: fract 0.5 - ofract 0.75 clamps to zero flow. The bridge
     // reaches equilibrium exactly as the vanilla pressure model does.
-    simulate_liquids(&world, 1.0, &std::collections::HashMap::new());
+    simulate_liquids(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &std::collections::HashMap::new(),
+    );
     assert!(
         (world.tiles.get(&src).unwrap().liquid_amount - 60.0).abs() < 0.001,
         "flow must stop once the destination fraction exceeds the source"
@@ -4780,7 +4832,12 @@ fn reinforced_bridge_without_link_pushes_forward_only() {
     let mut sink = erekir_tile(front, 299, 0); // reinforced-liquid-router
     sink.occupied = vec![front];
     world.tiles.insert(front, sink);
-    simulate_liquids(&world, 1.0, &std::collections::HashMap::new());
+    simulate_liquids(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &std::collections::HashMap::new(),
+    );
     let after = world.tiles.get(&src).unwrap();
     assert!(
         after.liquid_amount < 60.0,
@@ -4828,7 +4885,7 @@ fn pump_conduit_tank_chain_conserves_water_over_300_ticks() {
     }
     let power = std::collections::HashMap::new();
     for _ in 0..300 {
-        simulate_liquids(&world, 1.0, &power);
+        simulate_liquids(&world, &crate::network::outbound::NOOP, 1.0, &power);
     }
     let pump_amt = world.tiles.get(&pump).unwrap().liquid_amount;
     let pipe_amt = world.tiles.get(&conduit).unwrap().liquid_amount;
@@ -6631,7 +6688,7 @@ fn all_block_sweep_places_and_ticks_every_block() {
 
         let ticked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             simulate_logistics(&world, 1.0, &no_power);
-            simulate_liquids(&world, 1.0, &no_power);
+            simulate_liquids(&world, &crate::network::outbound::NOOP, 1.0, &no_power);
             simulate_factories(&world, 1.0, &no_power);
             simulate_junctions(&world, 1.0);
             simulate_unloaders(&world, 1.0);

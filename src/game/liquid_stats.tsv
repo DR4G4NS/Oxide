@@ -1,12 +1,12 @@
-# id	explosiveness	flammability	temperature	heat_capacity	viscosity	gas	coolant	block_reactive	move_through_blocks	incinerable	boil_point	cap_puddles	effect
-0	0.0	0.0	0.5	0.4	0.5	false	true	true	false	true	0.5	true	6
-1	0.0	0.0	1.0	0.5	0.7	false	true	true	false	true	2.0	true	8
-2	1.2	1.2	0.5	0.7	0.75	false	true	true	false	true	0.65	true	12
-3	0.0	0.0	0.25	0.9	0.5	false	true	true	false	true	0.55	true	2
-4	0.0	0.0	0.54	0.4	0.85	false	true	false	true	false	2.0	false	0
-5	0.0	0.4	0.5	0.5	0.7	false	true	true	false	true	2.0	true	0
-6	0.0	0.0	0.5	0.5	0.5	false	false	true	false	true	2.0	true	0
-7	1.0	1.0	0.5	0.5	0.5	true	true	true	false	true	-1.0	true	0
-8	0.0	1.0	0.5	0.5	0.5	true	true	true	false	true	-1.0	true	0
-9	0.0	0.0	0.5	0.5	0.5	true	true	true	false	true	-1.0	true	0
-10	0.0	2.0	0.5	0.5	0.5	true	true	true	false	true	-1.0	true	0
+# id	explosiveness	flammability	temperature	heat_capacity	viscosity	gas	coolant	block_reactive	move_through_blocks	incinerable	boil_point	cap_puddles	effect	can_stay_on	spread_target	max_spread	spread_conversion	spread_damage	remove_scaling
+0	0.0	0.0	0.5	0.4	0.5	false	true	true	false	true	0.5	true	6	0	-1	0.0	0.0	0.0	0.0
+1	0.0	0.0	1.0	0.5	0.7	false	true	true	false	true	2.0	true	8	0	-1	0.0	0.0	0.0	0.0
+2	1.2	1.2	0.5	0.7	0.75	false	true	true	false	true	0.65	true	12	1	-1	0.0	0.0	0.0	0.0
+3	0.0	0.0	0.25	0.9	0.5	false	true	true	false	true	0.55	true	2	0	-1	0.0	0.0	0.0	0.0
+4	0.0	0.0	0.54	0.4	0.85	false	true	false	true	false	2.0	false	0	45	0	0.75	1.2	0.11	0.25
+5	0.0	0.4	0.5	0.5	0.7	false	true	true	false	true	2.0	true	0	0	-1	0.0	0.0	0.0	0.0
+6	0.0	0.0	0.5	0.5	0.5	false	false	true	false	true	2.0	true	0	0	-1	0.0	0.0	0.0	0.0
+7	1.0	1.0	0.5	0.5	0.5	true	true	true	false	true	-1.0	true	0	0	-1	0.0	0.0	0.0	0.0
+8	0.0	1.0	0.5	0.5	0.5	true	true	true	false	true	-1.0	true	0	0	-1	0.0	0.0	0.0	0.0
+9	0.0	0.0	0.5	0.5	0.5	true	true	true	false	true	-1.0	true	0	0	-1	0.0	0.0	0.0	0.0
+10	0.0	2.0	0.5	0.5	0.5	true	true	true	false	true	-1.0	true	0	0	-1	0.0	0.0	0.0	0.0

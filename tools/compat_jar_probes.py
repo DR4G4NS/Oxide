@@ -50,6 +50,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckFires.java"),
+         str(REPO_ROOT / "tools/inspect/CheckSpills.java"),
          str(REPO_ROOT / "tools/inspect/CheckPuddles.java"),
          str(REPO_ROOT / "tools/inspect/CheckSensors.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
@@ -318,6 +319,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_FIRE_FIXTURES", [
             "fire_lifecycle_and_complete_sync_bodies_on_ground_and_buildings",
         ], "CheckFires", "OK Fire.writeSync cases=8 ticks=550 bodies=7612")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SPILL_FIXTURES", [
+            "liquid_deposits_on_all_floors_and_contact_pairs_match_jar",
+            "neoplasm_converts_water_puddles_and_building_liquid_over_480_ticks",
+        ], "CheckSpills", "OK liquid deposits floors=107 pairs=121 cases=7425")
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
         ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")

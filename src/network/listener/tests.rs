@@ -10225,7 +10225,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     }
     for _ in 0..3 {
         let power = compute_power_efficiency(&world);
-        simulate_liquids(&world, 60.0, &power);
+        simulate_liquids(&world, &crate::network::outbound::NOOP, 60.0, &power);
     }
     let liquid_total: f32 = (30..=32)
         .map(|x| world.tiles.get(&((x << 16) | 30)).unwrap().liquid_amount)
@@ -10506,7 +10506,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     assert_eq!(world.tiles.get(&replacement_position).unwrap().block, 261);
     assert_eq!(world.game_state.core_items.read()[0], 97);
 
-    simulate_liquids(&world, 6.0, &power);
+    simulate_liquids(&world, &crate::network::outbound::NOOP, 6.0, &power);
     assert!(world.tiles.get(&((63 << 16) | 40)).unwrap().liquid_amount > 0.0);
 
     let press = (200 << 16) | 10;

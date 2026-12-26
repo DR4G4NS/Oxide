@@ -116,6 +116,7 @@ fn spread(world: &DynamicWorld, tile: i32, pending: &mut VecDeque<i32>) {
 }
 
 fn water_attribute(world: &DynamicWorld) -> f32 {
+    let base = world.wave_rules.read().attribute("water");
     let weather = world.game_state.extras.weather.read();
     weather
         .iter()
@@ -129,7 +130,7 @@ fn water_attribute(world: &DynamicWorld) -> f32 {
             };
             value * w.intensity
         })
-        .sum()
+        .fold(base, |sum, value| sum + value)
 }
 
 /// Return building damage for the same coalesced health updates as weapons.

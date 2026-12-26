@@ -368,6 +368,7 @@ pub(crate) struct WaveRules {
     pub(crate) editor: bool,
     /// Rules.env (Rules.java): map environment flags for core compatibility.
     pub(crate) env: i32,
+    pub(crate) attributes: std::collections::BTreeMap<String, f32>,
     pub(crate) unit_cost_multiplier: f32,
     pub(crate) build_cost_multiplier: f32,
     pub(crate) deconstruct_refund_multiplier: f32,
@@ -464,6 +465,7 @@ impl Default for WaveRules {
             block_limits: std::collections::HashMap::new(),
             editor: false,
             env: crate::game::unit_types::RULES_ENV_DEFAULT,
+            attributes: Default::default(),
             unit_cost_multiplier: 1.0,
             build_cost_multiplier: 1.0,
             deconstruct_refund_multiplier: 0.5,
@@ -528,7 +530,34 @@ pub(crate) static DEFAULT_TEAM_RULE: TeamRule = TeamRule {
     unit_crash_damage_multiplier: 1.0,
 };
 
+fn parse_attributes(
+    value: &serde_json::Value,
+) -> Result<std::collections::BTreeMap<String, f32>, &'static str> {
+    let mut result = std::collections::BTreeMap::new();
+    for (name, v) in value.as_object().ok_or("expected an attribute object")? {
+        if !matches!(
+            name.as_str(),
+            "heat" | "spores" | "water" | "oil" | "light" | "sand" | "steam"
+        ) {
+            return Err("unknown attribute");
+        }
+        let amount = v
+            .as_f64()
+            .map(|x| x as f32)
+            .filter(|x| x.is_finite())
+            .ok_or("expected a finite attribute")?;
+        if amount != 0.0 {
+            result.insert(name.clone(), amount);
+        }
+    }
+    Ok(result)
+}
+
 impl WaveRules {
+    pub(crate) fn attribute(&self, name: &str) -> f32 {
+        self.attributes.get(name).copied().unwrap_or_default()
+    }
+
     /// Official `Rules.teams.get(team)` — the per-team rule or the default.
     pub(crate) fn team_rule(&self, team: u8) -> &TeamRule {
         self.team_rules.get(&team).unwrap_or(&DEFAULT_TEAM_RULE)
@@ -878,6 +907,7 @@ impl WaveRules {
             }
             "editor" => self.editor = flag()?,
             "env" => self.env = integer()?,
+            "attributes" => self.attributes = parse_attributes(value)?,
             "unitCostMultiplier" => {
                 self.unit_cost_multiplier = number().ok_or("expected a finite number")?
             }
@@ -1251,6 +1281,13 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     );
     insert_bool(&mut root, "editor", rules.editor);
     insert_i64(&mut root, "env", i64::from(rules.env));
+    if !rules.attributes.is_empty() || root.contains_key("attributes") {
+        let mut values = serde_json::Map::new();
+        for (name, amount) in &rules.attributes {
+            insert_f32(&mut values, name, *amount);
+        }
+        root.insert("attributes".to_string(), serde_json::Value::Object(values));
+    }
     insert_f32(&mut root, "unitCostMultiplier", rules.unit_cost_multiplier);
     insert_f32(
         &mut root,
@@ -1882,6 +1919,10 @@ pub(crate) fn parse_wave_rules_with_defaults(
             disable_unit_cap: flag("disableUnitCap", false),
             unit_factory_activation_delay: mult("unitFactoryActivationDelay", 0.0),
             editor: flag("editor", defaults.editor),
+            attributes: value
+                .get("attributes")
+                .and_then(|v| parse_attributes(v).ok())
+                .unwrap_or_default(),
             env: value
                 .get("env")
                 .and_then(serde_json::Value::as_i64)

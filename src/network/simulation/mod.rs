@@ -695,11 +695,16 @@ pub fn spawn_world_simulation(
             }
             dirty |= simulate_overdrives(&world, delta, &power);
             dirty |= simulate_force_projectors(&world, delta, &power);
-            dirty |= simulate_liquids(&world, delta, &power);
+            dirty |= simulate_liquids(&world, &connections, delta, &power);
             // P1: authoritative puddles (evaporation/spread/reactions) —
             // classId 13 writeSync is emitted separately; this tick is the
             // amount/spread pass. P1-14 then applies status/fire.
-            dirty |= world.puddles.tick(delta);
+            dirty |= crate::network::buildings::spills::tick(
+                &world,
+                &connections,
+                delta,
+                &mut pending_health,
+            );
             dirty |= crate::network::economy::simulate_puddle_tile_effects(&world, delta);
             let (fire_changed, puddle_health, puddle_destroyed) =
                 crate::network::economy::simulate_fires(&world, &connections, delta);
@@ -708,6 +713,7 @@ pub fn spawn_world_simulation(
                 coalesce_build_health(&mut pending_health, position, health);
             }
             for position in puddle_destroyed {
+                pending_health.remove(&position);
                 if let Ok(frame) = encode_build_destroyed_frame(position) {
                     broadcast(&connections, frame);
                 }

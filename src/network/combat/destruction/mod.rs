@@ -354,7 +354,10 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
                     )
                 };
                 if super::navigation_index(world, tx, ty).is_some() {
-                    world.puddles.deposit((tx << 16) | ty, liquid, amount);
+                    let pos = (tx << 16) | ty;
+                    crate::network::buildings::spills::deposit(
+                        world, out, pos, pos, liquid, amount,
+                    );
                 }
             }
         }

@@ -97,6 +97,13 @@ pub struct LiquidStats {
     pub incinerable: bool,
     pub boil_point: f32,
     pub cap_puddles: bool,
+    /// Liquid ids on whose surface this liquid pools instead of reacting.
+    pub can_stay_on: u32,
+    pub spread_target: i16,
+    pub max_spread: f32,
+    pub spread_conversion: f32,
+    pub spread_damage: f32,
+    pub remove_scaling: f32,
     pub effect: i16,
 }
 

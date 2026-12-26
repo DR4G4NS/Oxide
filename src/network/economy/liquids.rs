@@ -532,6 +532,7 @@ pub(crate) fn accept_liquid_from(
 
 pub(crate) fn simulate_liquids(
     world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
@@ -759,7 +760,9 @@ pub(crate) fn simulate_liquids(
                         // puddle on the front tile (official
                         // Conduit.moveLiquidForward -> Puddles.deposit).
                         if liquid >= 0 {
-                            world.puddles.deposit_from(front, key, liquid, leaked);
+                            crate::network::buildings::spills::deposit(
+                                world, out, front, key, liquid, leaked,
+                            );
                         }
                         changed = true;
                     }
@@ -780,10 +783,10 @@ pub(crate) fn simulate_liquids(
 /// Official `Tile.block()` for a position: a dynamic building wins over the
 /// map block layer; out-of-bounds tiles have no block (null tile in Java).
 pub(crate) fn tile_block_at(world: &DynamicWorld, position: i32) -> Option<i16> {
-    world
-        .tiles
-        .get(&position)
-        .map_or_else(|| base_block_at(world, position), |tile| Some(tile.block))
+    let x = position >> 16;
+    let y = i32::from(position as i16);
+    navigation_index(world, x, y)?;
+    Some(crate::network::buildings::effective_block(world, position))
 }
 
 /// B9: official `PuddleComp.update` spread passability — a neighbor
