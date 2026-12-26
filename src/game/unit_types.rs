@@ -186,6 +186,8 @@ pub struct UnitStats {
     pub initial_shield: f32,
     pub initial_ability: f32,
     pub base_rotate_speed: f32,
+    pub leg_splash_damage: f32,
+    pub leg_splash_range: f32,
 }
 
 impl UnitStats {

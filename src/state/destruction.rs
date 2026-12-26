@@ -42,6 +42,11 @@ pub(crate) struct Wreck {
 
 #[derive(Debug)]
 pub(crate) enum DeathEffect {
+    TileDamage {
+        team: u8,
+        damage: f32,
+        radius: f32,
+    },
     Wave {
         ignore: Option<u8>,
         damage: f32,

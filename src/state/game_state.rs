@@ -112,6 +112,8 @@ pub(crate) struct GroundContact {
     pub distance: f32,
     pub step_offset: (f32, f32),
     pub feet: Vec<(f32, f32)>,
+    pub foot_groups: Vec<u8>,
+    pub footfalls: Vec<(f32, f32)>,
 }
 
 /// Logic lookup results live on the controller and are indexed by

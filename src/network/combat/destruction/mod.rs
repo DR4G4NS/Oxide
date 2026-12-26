@@ -3,6 +3,7 @@
 //! advance on the simulation thread, outside the live-unit map.
 
 mod blast;
+pub(crate) use blast::footfall;
 pub(super) use blast::splash_structures;
 mod hazards;
 
@@ -336,6 +337,13 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
     let changed = !landed.is_empty() || !ready.is_empty();
     for TimedEffect { x, y, action, .. } in ready {
         match action {
+            DeathEffect::TileDamage {
+                team,
+                damage,
+                radius,
+            } => {
+                blast::splash_structures(world, out, team, x, y, damage, radius);
+            }
             DeathEffect::Wave {
                 ignore,
                 damage,

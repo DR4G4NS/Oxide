@@ -8,7 +8,7 @@ use crate::network::outbound::FrameEmit;
 use crate::network::world::{DynamicWorld, EnemyUnit};
 use crate::state::game_state::GroundContact;
 
-use super::{floor_id_under_unit, unit_is_grounded, unit_move_toward_angle};
+use super::{floor_id_under_unit, unit_is_grounded};
 
 /// Resolve the footprint of a live building before consulting the original
 /// static block. An explicit tombstone overrides the original map.
@@ -92,7 +92,7 @@ impl Landings {
 /// Treads and crawling segments sample the surrounding tiles after
 /// velocity integration and before the controller chooses its next speed.
 pub(super) fn sample_chassis(world: &DynamicWorld, unit: &EnemyUnit, delta: f32) {
-    if unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl) {
+    if unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl || s.leg_count > 0) {
         if let Some(body) = Body::sample(unit) {
             body.supporting_floor(world, delta, true);
         }
@@ -102,6 +102,8 @@ pub(super) fn sample_chassis(world: &DynamicWorld, unit: &EnemyUnit, delta: f32)
 #[derive(Clone, Copy)]
 struct Body {
     id: i32,
+    team: u8,
+    disarmed: bool,
     x: f32,
     y: f32,
     rotation: f32,
@@ -126,6 +128,8 @@ impl Body {
         }
         Some(Self {
             id: unit.id,
+            team: unit.team,
+            disarmed: stats.leg_splash_damage > 0. && unit.status_aggregate().disarmed,
             x: unit.x,
             y: unit.y,
             rotation: unit.rotation,
@@ -148,8 +152,16 @@ impl Body {
             let mut contact = contacts
                 .remove(&self.id)
                 .map(|(_, state)| state)
-                .unwrap_or_else(|| self.first_contact());
-            if !controller && contact.sampled && (contact.x, contact.y) == (self.x, self.y) {
+                .unwrap_or_else(|| {
+                    let mut initial = *self;
+                    if stats.leg_count != 0 {
+                        if let Some(m) = world.game_state.extras.unit_motion.lock().get(&self.id) {
+                            (initial.x, initial.y) = m.position;
+                        }
+                    }
+                    initial.first_contact()
+                });
+            if !controller && contact.sampled {
                 let deep = contact.deep_floor;
                 contact.sampled = false;
                 contacts.insert(self.id, contact);
@@ -208,6 +220,8 @@ impl Body {
             },
             step_offset: (0.0, 0.0),
             feet,
+            foot_groups: vec![0; usize::from(self.stats.leg_count)],
+            footfalls: Vec::new(),
         }
     }
 
@@ -261,31 +275,40 @@ impl Body {
     fn leg_geometry(&self, index: u8, rotation: f32) -> ((f32, f32), f32) {
         let s = self.stats;
         let gap = 360.0 / f32::from(s.leg_count);
-        let offset_angle = gap * f32::from(index) + gap * 0.5;
-        let mut angle = rotation + offset_angle;
+        let mut angle = rotation + gap * f32::from(index) + gap * 0.5;
         let mut pivot = polar(angle, s.leg_base_offset);
         if s.leg_straightness > 0.0 {
             let side = if index < s.leg_count / 2 { 1.0 } else { -1.0 };
-            let dx = polar(offset_angle, s.leg_base_offset).0;
-            let dy = side * s.leg_base_offset * s.leg_straight_length;
-            let straight = add(polar(rotation, dx), polar(rotation + 90.0, dy));
+            let (dx, dy) = polar(angle - rotation, s.leg_base_offset);
+            let dy = dy.signum() * s.leg_base_offset * s.leg_straight_length;
+            let a = rotation.to_radians();
+            let (sin, cos) = (crate::game::arc_sin(a), crate::game::arc_cos(a));
+            let straight = (dx * cos - dy * sin, dx * sin + dy * cos);
             pivot = blend(pivot, straight, s.base_leg_straightness);
-            let delta = (side * 90.0 - offset_angle + 180.0).rem_euclid(360.0) - 180.0;
-            angle += delta * s.leg_straightness;
+            let delta = (side * 90. + rotation - angle + 360. + 180.) % 360. - 180.;
+            angle = (angle + delta * s.leg_straightness + 360.) % 360.;
         }
         (add((self.x, self.y), pivot), angle)
     }
 
     fn step_legs(&self, world: &DynamicWorld, state: &mut GroundContact, delta: f32) {
         let s = self.stats;
-        let dx = self.x - state.x;
-        let dy = self.y - state.y;
+        state.footfalls.clear();
+        // HitboxComp samples the completed frame before velocity is applied.
+        // Terrain-only callers may supply positions without a motion sample.
+        let (dx, dy) = world
+            .game_state
+            .extras
+            .unit_motion
+            .lock()
+            .get(&self.id)
+            .map_or((self.x - state.x, self.y - state.y), |m| m.delta);
         let distance = (dx * dx + dy * dy).sqrt();
         let direction = crate::game::arc_angle(dx, dy);
         if s.lock_leg_base {
             state.base_angle = self.rotation;
         } else if distance > 0.001 {
-            state.base_angle = unit_move_toward_angle(state.base_angle, direction, s.rotate_speed);
+            state.base_angle = crate::game::turn(state.base_angle, direction, s.rotate_speed);
         }
         let groups = (s.leg_count / s.leg_groups.max(1)).max(2);
         let stride = s.leg_length / 1.6 / (f32::from(groups) * 0.5) * s.leg_move_space;
@@ -306,27 +329,41 @@ impl Body {
             let (pivot, angle) = self.leg_geometry(i as u8, state.base_angle);
             let constrain = |point: (f32, f32)| {
                 let (x, y) = (point.0 - pivot.0, point.1 - pivot.1);
-                let len = (x * x + y * y).sqrt();
-                if len == 0.0 {
-                    return point;
-                }
-                let factor = len.clamp(
-                    s.leg_min_length * s.leg_length,
-                    s.leg_max_length * s.leg_length,
-                ) / len;
+                let len2 = x * x + y * y;
+                let min = s.leg_min_length * s.leg_length;
+                let max = s.leg_max_length * s.leg_length;
+                let factor = if len2 > max * max {
+                    (max * max / len2).sqrt()
+                } else if len2 > 0. && len2 < min * min {
+                    (min * min / len2).sqrt()
+                } else {
+                    1.
+                };
                 add(pivot, (x * factor, y * factor))
             };
             *foot = constrain(*foot);
             last = floor_at_tile(world, world_to_tile(foot.0), world_to_tile(foot.1));
             all_deep &= block_navigation(last).deep;
             let phase = (state.distance + i as f32 * s.leg_pair_offset) / stride;
-            if i % usize::from(groups) == phase as usize % usize::from(groups) {
+            let group = (phase as usize % usize::from(groups)) as u8;
+            let prior = std::mem::replace(&mut state.foot_groups[i], group);
+            let own = i as u8 % groups;
+            if group != prior
+                && prior == own
+                && (self.moving || !s.leg_continuous)
+                && s.leg_splash_damage > 0.
+                && !self.disarmed
+            {
+                state.footfalls.push(*foot);
+            }
+            if own == group {
                 let target = add(
                     add(pivot, polar(angle, s.leg_length * s.leg_length_scale)),
                     state.step_offset,
                 );
-                *foot = constrain(blend(*foot, target, (phase.fract() * delta).min(1.0)));
+                *foot = blend(*foot, target, (phase.fract() * delta).min(1.0));
             }
+            *foot = constrain(*foot);
         }
         state.deep_floor = if all_deep { last } else { 0 };
     }
@@ -348,21 +385,64 @@ fn blend(a: (f32, f32), b: (f32, f32), t: f32) -> (f32, f32) {
     (a.0 * (1.0 - t) + b.0 * t, a.1 * (1.0 - t) + b.1 * t)
 }
 
+/// Flush contacts after integration, before aiming or deflecting units.
+/// Draining the list prevents a second hit during the later floor pass.
+pub(crate) fn resolve_footfalls(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    id: i32,
+    team: u8,
+    stats: &UnitStats,
+) -> bool {
+    let mut changed = false;
+    if stats.leg_splash_damage > 0. {
+        let steps = world
+            .game_state
+            .extras
+            .ground_contacts
+            .get_mut(&id)
+            .map(|mut c| std::mem::take(&mut c.footfalls))
+            .unwrap_or_default();
+        for point in steps {
+            crate::network::combat::footfall(world, out, team, point, stats);
+            let x = world_to_tile(point.0);
+            let y = world_to_tile(point.1);
+            if navigation_index(world, x, y).is_some() {
+                crate::network::buildings::construction::break_prop(
+                    world,
+                    out,
+                    (x << 16) | (y & 0xffff),
+                    id,
+                );
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Charge while submerged, recover in air or on land. Synchronized kills
 /// run after releasing all unit references, including for possessed units.
 pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     if !(delta.is_finite() && delta > 0.0) {
         return false;
     }
-    let bodies: Vec<_> = world
-        .enemies
-        .iter()
-        .filter_map(|u| Body::sample(&u))
-        .collect();
+    // Footfalls can kill a later walker, so resolve the bodies in group
+    // order and release each enemy reference before dealing damage.
+    let bodies = world.active_unit_ids();
     let mut changed = false;
     let mut killed = Vec::new();
-    for body in bodies {
+    for id in bodies {
+        let Some(body) = world
+            .enemies
+            .get(&id)
+            .filter(|u| u.health > 0.)
+            .and_then(|u| Body::sample(&u))
+        else {
+            continue;
+        };
         let floor = block_stats(body.supporting_floor(world, delta, false));
+        changed |= resolve_footfalls(world, out, id, body.team, body.stats);
         let Some(mut unit) = world.enemies.get_mut(&body.id) else {
             continue;
         };

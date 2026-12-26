@@ -81,6 +81,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
+         str(REPO_ROOT / "tools/inspect/CheckFootfalls.java"),
          str(REPO_ROOT / "tools/inspect/CheckStatusTicks.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectileMotion.java"),
@@ -413,6 +414,9 @@ def main() -> int:
             "arc_gameplay_random_streams_match_signed_seeds_and_resume",
             "walkers_cross_two_channels_with_seeded_stride_phases",
         ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
+            "heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact",
+        ], "CheckFootfalls", f"OK footfalls build={target.build} ticks=5400 contacts=138 cleared=398 max-error=0.0")
         fixture_probe(jar_path, tmp_path, "OXIDE_STATUS_FIXTURES", [
             "every_pair_of_status_effects_updates_shields_health_and_multipliers_in_order",
         ], "CheckStatusTicks", f"OK status ticks build={target.build} units=6 pairs=484 frames=130680")

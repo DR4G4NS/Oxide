@@ -132,6 +132,15 @@ pub fn simulate_allied_units(
             if let Some(moved) = world.enemies.get(&allied_id) {
                 snapshot = moved.clone();
             }
+            if let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) {
+                changed |= crate::network::units::terrain::resolve_footfalls(
+                    world,
+                    out,
+                    allied_id,
+                    snapshot.team,
+                    stats,
+                );
+            }
             if unit_mining(world, allied_id) {
                 simulate_logic_mining(world, &snapshot, delta_ticks);
                 changed = true;

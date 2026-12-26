@@ -44,10 +44,40 @@ impl Impact {
 }
 
 pub(super) fn impact(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) {
+    resolve(world, out, hit, false);
+}
+
+/// A walker hits grounded enemies and sends ordinary, wall-attenuated
+/// damage through buildings. It does not trigger dynamic explosions.
+pub(crate) fn footfall(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    team: u8,
+    at: (f32, f32),
+    stats: &crate::game::unit_types::UnitStats,
+) {
+    let damage = stats.leg_splash_damage
+        * crate::network::combat::projectiles::fire_damage_rule(world, team, false);
+    resolve(
+        world,
+        out,
+        Impact {
+            ignore: Some(team),
+            x: at.0,
+            y: at.1,
+            damage,
+            radius: stats.leg_splash_range,
+            crash: false,
+        },
+        true,
+    );
+}
+
+fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact, ground_only: bool) {
     if hit.damage <= 0.0 || hit.radius <= 0.0 {
         return;
     }
-    if let Some(team) = hit.ignore {
+    if let Some(team) = hit.ignore.filter(|_| !ground_only) {
         if crate::network::simulation::remaining::force_projector_absorbs_explosion(
             world, team, hit.x, hit.y, hit.damage,
         ) {
@@ -60,7 +90,7 @@ pub(super) fn impact(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) {
         .filter_map(|u| {
             if hit.ignore == Some(u.team)
                 || u.health <= 0.0
-                || !(u.elevation < 0.001 || (!hit.crash && u.elevation >= 0.09))
+                || !(u.elevation < 0.001 || (!ground_only && !hit.crash && u.elevation >= 0.09))
             {
                 return None;
             }
@@ -99,7 +129,7 @@ pub(super) fn impact(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) {
     for id in dead {
         kill_enemy(world, out, id);
     }
-    if !hit.crash {
+    if !hit.crash && !ground_only {
         let players: Vec<_> = world
             .players
             .iter()
@@ -112,7 +142,29 @@ pub(super) fn impact(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) {
             }
         }
     }
-    structures(world, out, hit);
+    if let Some(team) = hit.ignore.filter(|_| ground_only) {
+        // Tile damage is a zero-delay task, run at the next clock update.
+        // Damage and knockback to units happen on the landing frame.
+        use crate::state::destruction::{DeathEffect, TimedEffect};
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .effects
+            .push(TimedEffect {
+                x: hit.x,
+                y: hit.y,
+                delay: 0.,
+                action: DeathEffect::TileDamage {
+                    team,
+                    damage: hit.damage,
+                    radius: hit.radius,
+                },
+            });
+    } else {
+        structures(world, out, hit);
+    }
 }
 
 #[derive(Clone, Copy)]

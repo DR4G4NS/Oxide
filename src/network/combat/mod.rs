@@ -105,7 +105,7 @@ pub(crate) use damage::{
     simulate_player_combat, unit_effective_armor, unit_health_rule, unit_immune_to_status,
     AlliedPierceTarget, EnemyPierceTarget, EnemyRailTarget,
 };
-pub(crate) use destruction::{advance_destruction, fireball};
+pub(crate) use destruction::{advance_destruction, fireball, footfall};
 
 #[cfg(test)]
 mod tests {

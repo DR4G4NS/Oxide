@@ -1987,11 +1987,54 @@ pub(crate) fn encode_deconstruct_finish(
     player: &SessionPlayer,
     pending: &PendingBreak,
 ) -> std::io::Result<Vec<u8>> {
+    deconstruct_payload(
+        pending.position,
+        pending.block,
+        session_builder_unit_id(player),
+    )
+}
+
+fn deconstruct_payload(position: i32, block: i16, unit: i32) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
     let mut payload = Vec::new();
-    payload.write_i(pending.position)?;
-    payload.write_s(pending.block)?;
+    payload.write_i(position)?;
+    payload.write_s(block)?;
     payload.write_b(2)?;
-    payload.write_i(session_builder_unit_id(player))?;
+    payload.write_i(unit)?;
     Ok(payload)
+}
+
+/// Unit contact removes breakable scenery immediately. There is no build
+/// plan, construction placeholder, inventory refund or player action.
+pub(crate) fn break_prop(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    position: i32,
+    unit: i32,
+) {
+    let block = effective_block(world, position);
+    if !crate::game::content::block_stats(block).unit_move_breakable {
+        return;
+    }
+    let occupied = vec![position];
+    let generation = crate::network::world::assign_new_building_generation(world, position);
+    world.tiles.insert(
+        position,
+        DynamicTile {
+            position,
+            generation,
+            occupied,
+            ..Default::default()
+        },
+    );
+    world.tile_footprint.remove(&position);
+    world.base_buildings.remove(&position);
+    crate::network::units::mining::update_ore_index(world, &[position], 0);
+    crate::network::combat::unit_combat::invalidate_navigation_for_block(world, block);
+    world.persistence_dirty.store(true, Ordering::Relaxed);
+    if let Ok(frame) = deconstruct_payload(position, block, unit)
+        .and_then(|payload| frame_generated_packet(DECONSTRUCT_FINISH_PACKET_ID, &payload, false))
+    {
+        out.broadcast_critical(frame);
+    }
 }

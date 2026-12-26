@@ -398,6 +398,7 @@ pub(crate) fn drive(
     pursue(world, snapshot, &mut order, tracking.main, dt);
     let mut u = snapshot.clone();
     waypoint::begin(world, &mut u, dt);
+    let stepped = crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, s);
     let mut view = u.clone();
     (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
     let mut attack = Sight::ordered(world, &u, &order, dt);
@@ -529,7 +530,8 @@ pub(crate) fn drive(
         w.tracking = tracking;
         w.turning_away = away;
     }
-    invalid
+    stepped
+        || invalid
         || destination.is_some()
         || main.is_some()
         || fired

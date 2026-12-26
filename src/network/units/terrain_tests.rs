@@ -847,3 +847,150 @@ fn boost_landing_respects_occupied_hitboxes_and_solid_ground() {
         std::fs::write(std::path::Path::new(&dir).join("landing.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
+    use crate::network::{combat::simulate_drowning, outbound::NOOP};
+    let mut data = Vec::new();
+    let mut contacts = 0;
+    let mut broken = 0;
+    for kind in [13, 14, 47, 48] {
+        for scenario in 0..if kind == 47 { 3 } else { 2 } {
+            let disarmed = scenario == 1;
+            let charged = scenario == 2;
+            let mut world = authority_world();
+            world.width = 64;
+            world.height = 64;
+            world.floors = vec![33; 64 * 64];
+            world.overlays = vec![0; 64 * 64];
+            world.base_blocks = vec![107; 64 * 64];
+            world.base_centers = vec![false; 64 * 64];
+            let pos = (30 << 16) | 30;
+            world.tiles.insert(
+                pos,
+                DynamicTile {
+                    position: pos,
+                    block: 216,
+                    team: 2,
+                    occupied: vec![pos],
+                    health: 320.,
+                    ..Default::default()
+                },
+            );
+            world.tile_footprint.insert(pos, pos);
+            let source = spawn_unit_world(&world, kind, 1, 184., 184., 0.).unwrap();
+            if disarmed {
+                world
+                    .enemies
+                    .get_mut(&source)
+                    .unwrap()
+                    .apply_status(20, 1000.);
+            }
+            data.write_s(kind).unwrap();
+            data.write_i(source).unwrap();
+            data.write_bool(disarmed).unwrap();
+            data.write_bool(charged).unwrap();
+            if kind == 47 && !charged {
+                world.enemies.get_mut(&source).unwrap().ability_data = vec![-10_000.];
+            }
+            let mut ids = Vec::new();
+            for (kind, team, x, y) in [
+                (0, 2, 206., 196.),
+                (1, 2, 244., 269.),
+                (15, 2, 207., 196.),
+                (0, 1, 206., 196.),
+                (0, 2, 237., 241.),
+                (0, 2, 280., 280.),
+            ] {
+                let id = spawn_unit_world(&world, kind, team, x, y, 0.).unwrap();
+                let mut u = world.enemies.get_mut(&id).unwrap();
+                u.health = 10000.;
+                if ids.len() == 4 {
+                    u.shield = 100.;
+                }
+                ids.push(id);
+            }
+            let mut previous = vec![10000.; ids.len()];
+            for tick in 0..600 {
+                crate::network::combat::advance_destruction(&world, &NOOP, 1.);
+
+                let (dx, dy) = match tick / 150 {
+                    0 => (0.75, 0.),
+                    1 => (0., 0.75),
+                    2 => (-0.75, 0.),
+                    _ => (0., -0.75),
+                };
+                for id in &ids {
+                    let mut other = world.enemies.get_mut(id).unwrap();
+                    (other.velocity_x, other.velocity_y) = (0., 0.);
+                }
+                collision::sample_motion(&world, 1.);
+                let mut u = world.enemies.get(&source).unwrap().clone();
+                u.velocity_x = dx;
+                u.velocity_y = dy;
+                let drag = terrain_drag(&world, &u);
+                integrate_world_velocity(&world, &mut u, 1., drag);
+                unit_orders::waypoint::commit(&world, &u);
+                terrain::resolve_footfalls(&world, &NOOP, source, 1, unit_stats(kind).unwrap());
+                if kind == 47 {
+                    crate::network::combat::enemy::apply_enemy_support_abilities(&world, &NOOP, 1.);
+                }
+                simulate_drowning(&world, &NOOP, 1.);
+                data.write_f(u.x).unwrap();
+                data.write_f(u.y).unwrap();
+                let c = world
+                    .game_state
+                    .extras
+                    .ground_contacts
+                    .get(&source)
+                    .unwrap();
+                data.write_f(c.distance).unwrap();
+                data.write_f(c.base_angle).unwrap();
+                for &(x, y) in &c.feet {
+                    data.write_f(x).unwrap();
+                    data.write_f(y).unwrap();
+                }
+                drop(c);
+                for (i, id) in ids.iter().enumerate() {
+                    let target = world.enemies.get(id).unwrap();
+                    if target.health != previous[i] {
+                        assert!(!disarmed && target.team != 1 && target.elevation == 0.);
+                        previous[i] = target.health;
+                        contacts += 1;
+                    }
+                    for value in [
+                        target.x,
+                        target.y,
+                        target.health,
+                        target.shield,
+                        target.velocity_x,
+                        target.velocity_y,
+                    ] {
+                        data.write_f(value).unwrap();
+                    }
+                }
+                let mut tombstones: Vec<_> = world
+                    .tiles
+                    .iter()
+                    .filter(|t| t.block == 0)
+                    .map(|t| t.position)
+                    .collect();
+                tombstones.sort_unstable();
+                data.write_i(tombstones.len() as i32).unwrap();
+                for pos in &tombstones {
+                    data.write_i(*pos).unwrap();
+                }
+                data.write_f(world.tiles.get(&pos).map_or(0., |t| t.health))
+                    .unwrap();
+                if disarmed {
+                    assert!(tombstones.is_empty());
+                }
+                if tick == 599 {
+                    broken += tombstones.len();
+                }
+            }
+        }
+    }
+    assert_eq!((contacts, broken), (138, 398));
+    save("footfalls.bin", data);
+}
