@@ -23,6 +23,13 @@ pub fn after_placement(
     position: i32,
     initial_config: &[u8],
 ) -> PlacementChanges {
+    if let Some((cells, block)) = world
+        .tiles
+        .get(&position)
+        .map(|t| (occupied_cells(position, &t), t.block))
+    {
+        crate::network::units::mining::update_ore_index(world, &cells, block);
+    }
     let before: HashMap<i32, (Vec<i32>, Vec<u8>)> = world
         .tiles
         .iter()
@@ -151,6 +158,7 @@ fn retire_building(
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::network::units::mining::update_ore_index(world, &cells, 0);
     power::relink_after_insulated_removed(world, origin, tile.block, &cells);
 }
 

@@ -39,6 +39,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportUnitStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
+         str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadDump.java"),
@@ -267,6 +268,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_PATH_FIXTURES", [
             "pathfinder_costs_and_first_steps_cover_every_tile_before_and_after_refresh",
         ], "CheckPathfinder", "OK Pathfinder + ControlPathfinder live fields=48 cells=76800")
+        fixture_probe(jar_path, tmp_path, "OXIDE_ORDERS_FIXTURES", [
+            "command_stances_and_miner_targets_follow_live_ore_quadrants",
+            "miner_transfer_ticks_and_command_queue_match_client",
+        ], "CheckOrders", "OK commands=700 legal=")
         fixture_probe(jar_path, tmp_path, "OXIDE_MINING_FIXTURES", [
             "unit_mining_terrain_and_beam_drills_match_initialized_client_for_480_ticks",
         ], "CheckMining", "OK BeamDrill ticks=480 blocks=2 snapshot and save")

@@ -6204,11 +6204,18 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(apply_set_unit_stance(&world, &[3_000_011], 7, false));
     assert!(unit_has_stance(&world, 3_000_011, 7));
     assert!(!unit_has_stance(&world, 3_000_011, 8));
+    // The first AI update sets mineTile. The next update advances its timer.
+    *world.game_state.simulation_time.write() = 1000.;
+    assert!(simulate_support_units(&world, &DashMap::new(), 1.0));
     let mining_ticks = (50.0 + f32::from(ore_hardness) * 15.0) / 2.5;
     assert!(simulate_support_units(
         &world,
         &DashMap::new(),
         mining_ticks
+    ));
+    assert!(world.enemies.get(&3_000_011).unwrap().items.is_empty());
+    assert!(crate::network::units::mining::advance_mining_transfers(
+        &world, 12.0
     ));
     let mut mono = world.enemies.get_mut(&3_000_011).unwrap();
     assert_eq!(mono.items, vec![(ore_item, 1)]);

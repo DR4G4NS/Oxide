@@ -956,6 +956,9 @@ impl<'a> WorldView<'a> {
                     .extras
                     .floor_overrides
                     .insert(pos, block);
+                let solid =
+                    crate::network::buildings::construction::effective_block(self.world, pos);
+                crate::network::units::mining::update_ore_index(self.world, &[pos], solid);
                 self.world
                     .navigation_revision
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -972,6 +975,9 @@ impl<'a> WorldView<'a> {
                     .extras
                     .overlay_overrides
                     .insert(pos, block);
+                let solid =
+                    crate::network::buildings::construction::effective_block(self.world, pos);
+                crate::network::units::mining::update_ore_index(self.world, &[pos], solid);
                 if let Ok(frame) = crate::network::wire::calls::encode_set_overlay_frame(pos, block)
                 {
                     self.world.game_state.extras.queue_call(frame);
@@ -1044,6 +1050,7 @@ impl<'a> WorldView<'a> {
     }
 
     fn broadcast_set_tile(&self, pos: i32, block: i16, team: u8, rotation: u8) {
+        crate::network::units::mining::update_ore_index(self.world, &[pos], block);
         if let Ok(frame) = crate::network::wire::calls::encode_set_tile_frame(
             pos,
             block,

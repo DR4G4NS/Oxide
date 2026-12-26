@@ -14,6 +14,7 @@ pub struct WorldExtras {
     pub objectives: RwLock<Vec<MapObjective>>,
     pub markers_json: RwLock<String>,
     pub pending_calls: Mutex<Vec<Vec<u8>>>,
+    pub(crate) pending_mined_items: Mutex<Vec<MinedItem>>,
     pub fog_visible: DashMap<(u8, i32), ()>,
     /// Logic `setblock floor` live layer (Vec floors is otherwise read-only).
     pub floor_overrides: DashMap<i32, i16>,
@@ -48,6 +49,13 @@ pub struct WorldExtras {
 pub struct AssemblerDroneBind {
     pub unit_ids: Vec<i32>,
     pub progress: f32,
+}
+
+#[derive(Debug)]
+pub(crate) struct MinedItem {
+    pub(crate) remaining: f32,
+    pub(crate) unit_id: i32,
+    pub(crate) item: i16,
 }
 
 #[derive(Clone, Debug)]
@@ -118,6 +126,7 @@ impl Default for WorldExtras {
             objectives: RwLock::new(Vec::new()),
             markers_json: RwLock::new("{}".to_string()),
             pending_calls: Mutex::new(Vec::new()),
+            pending_mined_items: Mutex::new(Vec::new()),
             fog_visible: DashMap::new(),
             floor_overrides: DashMap::new(),
             overlay_overrides: DashMap::new(),
@@ -355,6 +364,7 @@ impl GameState {
     }
 
     pub fn start_hosting(&self, map: String, mode: GameMode) {
+        self.extras.pending_mined_items.lock().clear();
         *self.map_name.write() = map;
         *self.mode.write() = mode;
         self.game_over.store(false, Ordering::Relaxed);

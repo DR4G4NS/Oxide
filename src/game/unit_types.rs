@@ -128,6 +128,9 @@ pub struct UnitStats {
     pub env_enabled: i32,
     pub env_disabled: i32,
     pub env_required: i32,
+    pub command_ai: bool,
+    pub mine_items: u32,
+    pub boost_when_mining: bool,
 }
 
 pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =
@@ -145,7 +148,7 @@ pub const RULES_ENV_DEFAULT: i32 = 1 | 8 | 32 | 64 | 128;
 /// A unit must also expose a player controller to receive RTS orders.
 pub fn unit_type_allows_command(id: i16, command: u8) -> bool {
     unit_stats(id).is_some_and(|stats| {
-        stats.player_controllable && command < 32 && (stats.commands & (1 << command)) != 0
+        stats.command_ai && command < 32 && (stats.commands & (1 << command)) != 0
     })
 }
 

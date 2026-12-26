@@ -15,7 +15,7 @@ pub(crate) use crate::game::unit_types::unit_player_controllable;
 /// (UnitType.java:281). The `None` fallback is used only by deterministic
 /// codec fixtures, whose allied units are team 1.
 pub(crate) fn unit_uses_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUnit) -> bool {
-    if !unit_player_controllable(unit.unit_type) {
+    if !crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|stats| stats.command_ai) {
         return false;
     }
     world.map_or(unit.team == 1, |world| {

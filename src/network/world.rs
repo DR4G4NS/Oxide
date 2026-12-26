@@ -606,17 +606,6 @@ pub struct LoadedWorld {
     pub(crate) rules_json: String,
 }
 
-/// Static spatial index of mineable base-map ore tiles (round 74 fix).
-pub struct OreIndex {
-    pub cells_x: i32,
-    pub cells_y: i32,
-    pub grid: Vec<Vec<(i32, i16, u8)>>,
-    /// Ore tile count per item id (index = item id, len 18).
-    pub per_item: Vec<u32>,
-    /// Total indexed ore tiles (any item).
-    pub total: usize,
-}
-
 /// One cached rebuild-plan site from the periodic team BuildAI broken-block
 /// scan (`BuilderAI.rebuildPeriod`; x/y derive from `position`).
 #[derive(Clone, Debug)]
@@ -722,22 +711,16 @@ pub struct DynamicWorld {
     pub(crate) tiles: DashMap<i32, DynamicTile>,
     pub(crate) pending_builds: DashMap<i32, PendingBuild>,
     pub(crate) pending_breaks: DashMap<i32, PendingBreak>,
-    /// Static spatial index of mineable base-map ore tiles (round 74 fix):
-    /// a coarse grid (ORE_CELL_TILES tiles per cell) so the per-unit
-    /// nearest-ore search scans only nearby cells instead of expanding a
-    /// square over the whole map, which made the world tick take seconds
-    /// when ore was far away or absent (18+ monos on a 200x200 map).
-    pub(crate) mineable_ore: std::sync::OnceLock<crate::network::world::OreIndex>,
+    /// Live BlockIndexer quadrants, built on the first ore query.
+    pub(crate) mineable_ore:
+        std::sync::OnceLock<parking_lot::RwLock<crate::network::units::mining::OreIndex>>,
     /// Round 74d: per-tick footprint index (every occupied position ->
     /// origin tile) rebuilt once per world tick. Makes `dynamic_at` and
     /// `effective_block` O(1) in the hot logistics path — the legacy linear
     /// scan over every tile made the tick 20-32 ms with ~360 tiles.
     pub(crate) tile_footprint: DashMap<i32, i32>,
-    /// Transient AI state (round 74): cached mining target per mono unit —
-    /// `(ore tile position, search backoff cooldown)`. Position 0 with a
-    /// cooldown means the last search found nothing and the next scan is
-    /// deferred; 0 without cooldown forces a fresh scan.
-    pub(crate) mono_mining_targets: DashMap<i32, (i32, f32)>,
+    /// Transient MinerAI item selection and target timers.
+    pub(crate) mono_mining_targets: DashMap<i32, crate::network::units::mining::MiningTarget>,
     /// Round 4: transient team BuildAI lifecycle state (rebuildPeriod site
     /// cache + unreachable-plan abandonment). Runtime-only, never persisted.
     pub(crate) ai_rebuild_state: parking_lot::Mutex<AiRebuildState>,

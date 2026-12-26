@@ -278,6 +278,7 @@ pub(crate) fn clear_builder_plans(world: &DynamicWorld, unit_id: i32) {
 /// `unit.clearBuilding()`, and a brand-new LogicAI (empty control/plan/
 /// aim). Maps to dropping kinds 6-9, `mine_progress`, and `build_plans`.
 pub(crate) fn clear_on_first_logic_takeover(world: &DynamicWorld, unit_id: i32) {
+    world.mono_mining_targets.remove(&unit_id);
     clear_transient_logic_orders(world, unit_id);
     clear_builder_plans(world, unit_id);
 }
@@ -366,6 +367,7 @@ pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
 }
 
 pub(super) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
+    world.mono_mining_targets.remove(&unit_id);
     clear_transient_logic_orders(world, unit_id);
     let default_command = world
         .enemies
@@ -395,7 +397,14 @@ pub(super) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
 /// Safe to call while holding an `enemies` read guard: neither branch takes
 /// a conflicting write lock.
 pub(crate) fn unit_command_ai_reachable(world: &DynamicWorld, unit: &EnemyUnit) -> bool {
-    !matches!(unit.authority, UnitAuthority::Player { .. }) && !unit_bound_to_logic(world, unit.id)
+    !matches!(
+        unit.authority,
+        UnitAuthority::Player { .. } | UnitAuthority::Logic { .. }
+    ) && super::unit_uses_command_ai(Some(world), unit)
+        && !world
+            .unit_orders
+            .get(&unit.id)
+            .is_some_and(|order| order.target_kind >= 6)
 }
 
 pub(crate) fn fresh_command_order(unit_id: i32, command: u8) -> UnitOrder {

@@ -318,31 +318,7 @@ pub fn simulate_logic_mining(world: &DynamicWorld, snapshot: &EnemyUnit, delta_t
         return;
     }
     let position = (tile_x << 16) | tile_y;
-    let Some((item, hardness)) =
-        crate::network::units::mining::unit_mine_result(world, stats, position)
-    else {
-        return;
-    };
-    let rate = crate::network::units::mining::mine_rate(world, snapshot.team, stats);
-    if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-        if unit
-            .items
-            .iter()
-            .any(|&(held, count)| count > 0 && held != item)
-            || unit.items.iter().map(|(_, amount)| *amount).sum::<i32>() >= stats.item_capacity
-        {
-            return;
-        }
-        unit.mine_progress += delta_ticks.max(0.0) * rate;
-        if unit.mine_progress >= crate::network::units::mining::mine_cost(stats, hardness) {
-            unit.mine_progress = 0.0;
-            if let Some(entry) = unit.items.iter_mut().find(|(i, _)| *i == item) {
-                entry.1 += 1;
-            } else {
-                unit.items.push((item, 1));
-            }
-        }
-    }
+    crate::network::units::mining::advance_mine_tile(world, snapshot, position, delta_ticks);
 }
 
 pub fn simulate_logic_fire(

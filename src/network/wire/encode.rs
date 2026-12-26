@@ -705,7 +705,7 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
             world
                 .mono_mining_targets
                 .get(&enemy.id)
-                .and_then(|target| (target.0 != 0).then_some(target.0))
+                .and_then(|target| target.mine_tile)
         }
         .filter(|&position| {
             let Some(stats) = crate::game::unit_types::unit_stats(enemy.unit_type) else {

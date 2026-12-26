@@ -453,6 +453,9 @@ pub fn apply_command_units_for_team(
         } else {
             0
         };
+        if command == 0 {
+            reset_command_work(world, *unit_id, current_command != 0);
+        }
         let became_active;
         {
             let mut order = world
@@ -728,16 +731,17 @@ pub fn decode_server_packet(payload: &[u8], binary: bool) -> std::io::Result<(St
 }
 
 pub fn unit_allows_command(unit_type: i16, command: u8) -> bool {
-    match unit_type {
-        5 | 8 => matches!(command, 0 | 2 | 3 | 5),
-        6 | 7 => matches!(command, 0 | 2 | 3 | 4 | 5),
-        20 => matches!(command, 0 | 4 | 5),
-        21 => matches!(command, 0..=5),
-        22 => matches!(command, 0..=9),
-        23 => matches!(command, 0 | 1 | 2 | 3 | 5..=9),
-        24 => matches!(command, 0 | 2 | 3 | 5..=9),
-        0..=34 => matches!(command, 0 | 5),
-        _ => false,
+    crate::game::unit_types::unit_type_allows_command(unit_type, command)
+}
+
+fn reset_command_work(world: &DynamicWorld, unit_id: i32, change_controller: bool) {
+    if change_controller {
+        world.mono_mining_targets.remove(&unit_id);
+    } else if let Some(mut target) = world.mono_mining_targets.get_mut(&unit_id) {
+        target.mine_tile = None;
+    }
+    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
+        unit.build_plans.clear();
     }
 }
 
@@ -781,40 +785,21 @@ pub fn apply_set_unit_command_for_team(
             .unwrap_or_else(|| default_unit_command(unit.unit_type));
         let unit_type = unit.unit_type;
         drop(unit);
-        if current == command {
-            continue;
-        }
-        let mut reset_target = false;
-        if let Some(mut order) = world.unit_orders.get_mut(unit_id) {
-            if command_resets_target(command) || command_resets_target(current) {
-                // setUnitCommand's target reset (InputHandler.java:423-428):
-                // `ai.targetPos = null; ai.attackTarget = null` plus the
-                // queue clear that follows a command switch in the official
-                // controller churn.
+        let reset_target = command_resets_target(command) || command_resets_target(current);
+        let allowed = stance_mask(world, unit_type, command);
+        reset_command_work(world, *unit_id, command != current);
+        {
+            let mut order = world
+                .unit_orders
+                .entry(*unit_id)
+                .or_insert_with(|| crate::network::units::fresh_command_order(*unit_id, command));
+            if reset_target {
+                // InputHandler.setUnitCommand clears just the active target.
+                // Only the stop stance or an unqueued move clears the queue.
                 crate::network::units::clear_order_active_target(&mut order);
-                order.queue.clear();
-                reset_target = true;
             }
             order.command = command;
-            order.stances &= (0..30_u8)
-                .filter(|stance| unit_allows_stance(unit_type, command, *stance))
-                .fold(0_u32, |mask, stance| mask | (1_u32 << stance));
-        } else {
-            world.unit_orders.insert(
-                *unit_id,
-                UnitOrder {
-                    unit_id: *unit_id,
-                    command,
-                    stances: 0,
-                    payload_cooldown: 0.0,
-                    target_kind: 0,
-                    target_id: -1,
-                    target_x: None,
-                    target_y: None,
-                    logic_control: 0,
-                    queue: Vec::new(),
-                },
-            );
+            order.stances &= allowed;
         }
         if reset_target {
             // P0-01: the active RTS target is gone; Command authority
@@ -873,35 +858,35 @@ pub fn decode_set_unit_stance(payload: &[u8]) -> std::io::Result<(Vec<i32>, u8, 
     Ok((unit_ids, stance, enable))
 }
 
-/// Bits 8..=29: every `ItemUnitStance` id. `CommandAI.setStance` AND-NOTs
-/// `incompatibleStanceBits`; each item lists `mineAuto` and `init()` mirrors
-/// the bit onto mineAuto, so enabling one mining filter drops the others.
-fn item_stance_mask() -> u32 {
-    ((1_u32 << 30) - 1) ^ ((1_u32 << 8) - 1)
-}
+/// Only mineAuto excludes the individual item filters. Multiple selected
+/// items are allowed and compete on the amount stored in the nearest core.
+const ITEM_STANCES: u32 = ((1u32 << 30) - 1) & !255;
 
 pub fn unit_allows_stance(unit_type: i16, command: u8, stance: u8) -> bool {
-    if stance == 0 {
-        return true;
-    }
-    if command == 4 {
-        return (7..=29).contains(&stance);
-    }
-    if stance == 6 {
-        return matches!(command, 1..=3);
-    }
-    if stance == 3 && matches!(command, 1..=3) {
+    if !unit_allows_command(unit_type, command) || stance > 29 {
         return false;
     }
-    if stance == 5 && matches!(command, 1..=3 | 5) {
-        return false;
+    match (command, stance) {
+        (_, 0) => true,
+        (4, _) => stance >= 7,
+        (1..=3, 6) => true,
+        (1..=3, 3 | 5) | (5, 5) => false,
+        _ => crate::game::unit_types::unit_stats(unit_type)
+            .is_some_and(|stats| stats.stances & (1u32 << stance) != 0),
     }
-    match unit_type {
-        5..=8 => (1..=5).contains(&stance),
-        15..=19 | 21..=23 => (1..=3).contains(&stance),
-        20 | 24 => stance == 3,
-        0..=14 | 25..=34 => (1..=4).contains(&stance),
-        _ => false,
+}
+
+pub(crate) fn stance_mask(world: &DynamicWorld, unit_type: i16, command: u8) -> u32 {
+    if command == 4 && unit_allows_command(unit_type, command) {
+        let stats = crate::game::unit_types::unit_stats(unit_type).unwrap();
+        let index = crate::network::units::mining::ore_index(world);
+        (0..crate::network::core_inventory::ITEM_COUNT as i16)
+            .filter(|&item| index.can_mine(stats, item))
+            .fold(1 | (1 << 7), |mask, item| mask | (1 << (8 + item)))
+    } else {
+        (0..=6)
+            .filter(|&stance| unit_allows_stance(unit_type, command, stance))
+            .fold(0, |mask, stance| mask | (1 << stance))
     }
 }
 
@@ -945,10 +930,11 @@ pub fn apply_set_unit_stance_for_team(
             .get(unit_id)
             .map(|order| order.command)
             .unwrap_or_else(|| default_unit_command(unit.unit_type));
-        if !unit_allows_stance(unit.unit_type, command, stance) {
+        let unit_type = unit.unit_type;
+        drop(unit);
+        if stance > 29 || stance_mask(world, unit_type, command) & (1 << stance) == 0 {
             continue;
         }
-        drop(unit);
         if stance == 0 {
             if let Some(mut order) = world.unit_orders.get_mut(unit_id) {
                 // UnitStance.stop cancels orders: `ai.clearCommands()`
@@ -966,54 +952,37 @@ pub fn apply_set_unit_stance_for_team(
             changed = true;
             continue;
         }
-        let mut order = world.unit_orders.entry(*unit_id).or_insert(UnitOrder {
-            unit_id: *unit_id,
-            command,
-            stances: 0,
-            payload_cooldown: 0.0,
-            target_kind: 0,
-            target_id: -1,
-            target_x: None,
-            target_y: None,
-            logic_control: 0,
-            queue: Vec::new(),
-        });
+        let mut order = world
+            .unit_orders
+            .entry(*unit_id)
+            .or_insert_with(|| crate::network::units::fresh_command_order(*unit_id, command));
         let before = order.stances;
         if stance == 7 {
-            // mineAuto is not a toggle: enable=false still turns it on (ASTRA C03).
-            // incompatibleStanceBits: mineAuto excludes every ItemUnitStance.
-            order.stances &= !item_stance_mask();
-            order.stances |= 1_u32 << 7;
-            if let Some(mut unit) = world.enemies.get_mut(unit_id) {
-                if unit.secondary_attack_reload <= 0.0 {
-                    unit.tertiary_attack_reload = 0.0;
-                }
-            }
-        } else if stance >= 8 {
-            let bit = 1_u32 << stance;
-            if enable {
-                // Item filters are mutually exclusive with each other and
-                // with mineAuto (`ItemUnitStance` lists mineAuto; `init()`
-                // sets bits both ways).
-                order.stances &= !item_stance_mask() & !(1_u32 << 7);
-                order.stances |= bit;
-                if let Some(mut unit) = world.enemies.get_mut(unit_id) {
-                    unit.tertiary_attack_reload = f32::from(stance - 8 + 1);
-                }
-            } else {
-                order.stances &= !bit;
-                if let Some(mut unit) = world.enemies.get_mut(unit_id) {
-                    if unit.tertiary_attack_reload.round() as i16 == i16::from(stance - 8 + 1) {
-                        unit.tertiary_attack_reload = 0.0;
-                    }
-                }
-            }
+            order.stances &= !ITEM_STANCES;
+            order.stances |= 1 << 7;
         } else if enable {
-            order.stances |= 1_u32 << stance;
+            if stance >= 8 {
+                order.stances &= !(1 << 7);
+            }
+            order.stances |= 1 << stance;
         } else {
-            order.stances &= !(1_u32 << stance);
+            order.stances &= !(1 << stance);
         }
-        changed |= before != order.stances;
+        let stances = order.stances;
+        drop(order);
+        if command == 4 && stances & (1 << 7) == 0 {
+            if let Some(mut target) = world.mono_mining_targets.get_mut(unit_id) {
+                if target
+                    .item
+                    .is_some_and(|item| stances & (1 << (8 + item)) == 0)
+                {
+                    target.returning = true;
+                    target.item = None;
+                    target.mine_tile = None;
+                }
+            }
+        }
+        changed |= before != stances;
     }
     changed
 }

@@ -176,6 +176,7 @@ fn upsert_construct_tile(
     };
     tile.enabled = true;
     world.tiles.insert(pending.position, tile);
+    crate::network::units::mining::update_ore_index(world, &pending.occupied, construct);
     for cell in &pending.occupied {
         world.tile_footprint.insert(*cell, pending.position);
     }
@@ -202,6 +203,7 @@ fn remove_construct_tile(world: &DynamicWorld, position: i32, occupied: &[i32]) 
         return;
     }
     world.tiles.remove(&position);
+    crate::network::units::mining::update_ore_index(world, occupied, 0);
     for cell in occupied {
         world.tile_footprint.remove(cell);
     }

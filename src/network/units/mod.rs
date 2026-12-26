@@ -23,12 +23,11 @@ pub(crate) use unit_orders::{
 };
 pub(crate) mod mining;
 pub(crate) use mining::{
-    build_mineable_ore_index, cell_ring, choose_mining_ore, choose_navigation_step,
-    choose_navigation_step_with, enemy_navigation_target, heal_building, heal_building_for_team,
-    heal_buildings_in_radius, heal_nearest_building, heal_nearest_building_by,
-    heal_nearest_building_flat, move_repair_unit, move_unit_toward, navigation_tile_avoided,
-    nearest_mineable_ore, team_has_damaged_building, unit_avoidance_requests, unit_idle_retreat,
-    UnitAvoidanceRequest, ORE_CELL_TILES,
+    choose_navigation_step, choose_navigation_step_with, enemy_navigation_target, heal_building,
+    heal_building_for_team, heal_buildings_in_radius, heal_nearest_building,
+    heal_nearest_building_by, heal_nearest_building_flat, move_repair_unit, move_unit_toward,
+    navigation_tile_avoided, nearest_mineable_ore, team_has_damaged_building,
+    unit_avoidance_requests, unit_idle_retreat, UnitAvoidanceRequest,
 };
 pub(crate) mod controller;
 pub(crate) mod unit_fields;

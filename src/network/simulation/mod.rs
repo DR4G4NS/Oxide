@@ -510,7 +510,9 @@ pub use waves::{
     simulate_waves_and_enemies,
 };
 pub(crate) mod units;
-pub(crate) use units::{mono_target_item, simulate_controlled_repair_beam};
+#[cfg(test)]
+pub(crate) use units::mono_target_item;
+pub(crate) use units::simulate_controlled_repair_beam;
 pub use units::{
     simulate_all_unit_statuses, simulate_allied_oxynoe_repair, simulate_allied_units,
     simulate_assist_units, simulate_builder_units, simulate_controlled_unit_weapons,
@@ -618,6 +620,7 @@ pub fn spawn_world_simulation(
             }
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             *world.game_state.simulation_time.write() += delta;
+            dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
             dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
                 accept_logistics_item_from(world, position, item, source, 0)
             });

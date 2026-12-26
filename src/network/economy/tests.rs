@@ -9893,8 +9893,10 @@ fn c04_logic_pathfind_skirts_the_wall() {
 }
 
 #[test]
-fn c03_item_filters_are_exclusive_and_toggle() {
-    let world = erekir_test_world();
+fn c03_item_filters_combine_and_mine_auto_replaces_them() {
+    let mut world = erekir_test_world();
+    world.overlays[0] = 167;
+    world.overlays[1] = 168;
     let mut mono = ground_unit_on_tile(6, 20, (4 << 16) | 4, 100.0, 1.0);
     mono.team = 1;
     world.enemies.insert(6, mono);
@@ -9930,7 +9932,13 @@ fn c03_item_filters_are_exclusive_and_toggle() {
         true
     ));
     let stances = world.unit_orders.get(&6).unwrap().stances;
-    assert_eq!(stances & (1 << 8), 0, "copper filter yields to lead");
+    assert_ne!(stances & (1 << 8), 0, "copper and lead can coexist");
+    assert!(!crate::network::decoders::apply_set_unit_stance(
+        &world,
+        &[6],
+        10,
+        true
+    ));
     assert_ne!(stances & (1 << 9), 0);
     assert!(crate::network::decoders::apply_set_unit_stance(
         &world,
@@ -10077,6 +10085,13 @@ fn c05_logic_mine_fills_items_move_does_not() {
     );
     let snap = world.enemies.get(&11).unwrap().clone();
     crate::network::simulation::simulate_logic_mining(&world, &snap, 60.0);
+    assert!(world.enemies.get(&11).unwrap().items.is_empty());
+    assert!(!crate::network::units::mining::advance_mining_transfers(
+        &world, 11.
+    ));
+    assert!(crate::network::units::mining::advance_mining_transfers(
+        &world, 1.
+    ));
     assert_eq!(world.enemies.get(&11).unwrap().items, vec![(0, 1)]);
 
     world.enemies.get_mut(&11).unwrap().items.clear();
@@ -10402,6 +10417,7 @@ fn c05_mine_stance_payload_save_and_mega_gates() {
     let mut world = erekir_test_world();
     let tile = 10;
     world.overlays[(10 * world.width + tile) as usize] = 167;
+    world.overlays[1] = 168;
     let mut mono = ground_unit_on_tile(41, 20, (tile << 16) | 10, 100.0, 1.0);
     mono.team = 1;
     mono.authority = UnitAuthority::Command;
@@ -11221,5 +11237,248 @@ fn reconstructor_supply_limits_inputs_and_liquids_across_480_ticks() {
             trace,
         )
         .unwrap();
+    }
+}
+
+#[test]
+fn command_stances_and_miner_targets_follow_live_ore_quadrants() {
+    use crate::game::unit_types::{unit_stats, UNIT_COUNT};
+    use crate::network::codec::Writes;
+    use crate::network::decoders::{apply_set_unit_command, apply_set_unit_stance, stance_mask};
+    use crate::network::simulation::units::miner_target_item;
+    use crate::network::units::mining::{ore_index, update_ore_index};
+    let mut world = erekir_test_world();
+    let mut data = Vec::new();
+    let sites = [
+        (0, 0, 167, 0),
+        (1, 1, 167, 0),
+        (18, 18, 167, 0),
+        (20, 0, 167, 0),
+        (0, 20, 167, 0),
+        (39, 39, 167, 0),
+        (2, 1, 168, 0),
+        (3, 10, 168, 0),
+        (4, 9, 168, 0),
+        (39, 0, 168, 0),
+        (7, 8, 169, 0),
+        (8, 9, 170, 0),
+        (30, 22, 171, 0),
+        (3, 21, 172, 0),
+        (5, 7, 173, 0),
+        (28, 12, 174, 0),
+        (21, 15, 176, 80),
+        (24, 15, 177, 92),
+        (20, 16, 179, 80),
+        (22, 15, 180, 80),
+        (21, 17, 168, 80),
+        (2, 16, 0, 178),
+    ];
+    data.write_i(sites.len() as i32).unwrap();
+    for (x, y, overlay, block) in sites {
+        let idx = (y * world.width + x) as usize;
+        world.floors[idx] = 33;
+        world.overlays[idx] = overlay;
+        world.base_blocks[idx] = block;
+        data.write_i((x << 16) | y).unwrap();
+        data.write_s(overlay).unwrap();
+        data.write_s(block).unwrap();
+    }
+    let mut allowed = 0;
+    for id in 0..UNIT_COUNT as i16 {
+        let mut unit = ground_unit_on_tile(510 + i32::from(id), id, (10 << 16) | 10, 100.0, 0.0);
+        unit.team = 1;
+        let uid = unit.id;
+        world.enemies.insert(uid, unit);
+        for command in 0..10 {
+            let accepted = apply_set_unit_command(&world, &[uid], command);
+            data.write_bool(accepted).unwrap();
+            if accepted {
+                allowed += 1;
+                data.write_i(stance_mask(&world, id, command) as i32)
+                    .unwrap();
+            }
+        }
+        if !apply_set_unit_command(&world, &[uid], 4) {
+            continue;
+        }
+        let stats = unit_stats(id).unwrap();
+        for (stance, enable) in [
+            (7, false),
+            (8, true),
+            (9, true),
+            (8, false),
+            (14, true),
+            (13, true),
+            (11, true),
+            (15, true),
+            (24, true),
+            (16, true),
+            (7, true),
+        ] {
+            apply_set_unit_stance(&world, &[uid], stance, enable);
+            let stances = world.unit_orders.get(&uid).unwrap().stances;
+            data.write_i(stances as i32).unwrap();
+            for items in [
+                vec![0; 22],
+                (0..22).map(|i| 22 - i).collect(),
+                (0..22).map(|i| (i + 1) % 7).collect(),
+            ] {
+                *world.game_state.core_items.write() = items;
+                let target = miner_target_item(&world, stats, 1, stances);
+                data.write_s(target.unwrap_or(-1)).unwrap();
+            }
+        }
+    }
+    assert!(allowed > 120);
+    for block in [0, 80, 0] {
+        if block != 0 {
+            world.base_blocks[0] = block;
+            update_ore_index(&world, &[0], block);
+        } else if world.base_blocks[0] != 0 {
+            world.base_blocks[0] = 0;
+            update_ore_index(&world, &[0], 0);
+        }
+        let index = ore_index(&world);
+        for (x, y) in [
+            (0., 0.),
+            (160., 160.),
+            (220., 96.),
+            (310., 310.),
+            (91.5, 225.5),
+        ] {
+            for item in 0..22 {
+                for wall in [false, true] {
+                    data.write_i(index.closest(x, y, item, wall).unwrap_or(-1))
+                        .unwrap();
+                }
+            }
+        }
+    }
+    assert_eq!(ore_index(&world).closest(0., 0., 0, false), Some(20));
+    if let Some(dir) = std::env::var_os("OXIDE_ORDERS_FIXTURES") {
+        std::fs::write(std::path::PathBuf::from(dir).join("orders.bin"), data).unwrap();
+    }
+}
+
+#[test]
+fn miner_ai_keeps_mount_timers_and_excludes_unmineable_or_covered_ore() {
+    use crate::network::decoders::{apply_set_unit_command, apply_set_unit_stance};
+    use crate::network::simulation::simulate_support_units;
+    let mut world = erekir_test_world();
+    world.overlays[0] = 167;
+    world.overlays[1] = 168;
+    world.overlays[2] = 171;
+    world.overlays[3] = 172;
+    *world.game_state.core_items.write() = vec![1; 22];
+    world.game_state.core_items.write()[0] = 0;
+    *world.game_state.simulation_time.write() = 1000.;
+    let mut unit = ground_unit_on_tile(88, 7, 0, 400.0, 1.0);
+    unit.team = 1;
+    unit.attack_reload = 8.0;
+    unit.tertiary_attack_reload = 3.0;
+    world.enemies.insert(88, unit);
+    assert!(apply_set_unit_command(&world, &[88], 4));
+    assert!(apply_set_unit_stance(&world, &[88], 8, true));
+    assert!(apply_set_unit_stance(&world, &[88], 14, true));
+    assert!(!apply_set_unit_stance(&world, &[88], 15, true));
+    assert!(!apply_set_unit_stance(&world, &[88], 11, true));
+    let out = DashMap::new();
+    assert!(simulate_support_units(&world, &out, 1.0));
+    assert_eq!(
+        world.mono_mining_targets.get(&88).unwrap().mine_tile,
+        Some(0)
+    );
+    world.game_state.core_items.write()[0] = 100;
+    for _ in 0..239 {
+        simulate_support_units(&world, &out, 1.0);
+    }
+    assert_eq!(world.mono_mining_targets.get(&88).unwrap().item, Some(0));
+    simulate_support_units(&world, &out, 1.0);
+    assert_eq!(world.mono_mining_targets.get(&88).unwrap().item, Some(6));
+    let unit = world.enemies.get(&88).unwrap().clone();
+    assert_eq!((unit.attack_reload, unit.tertiary_attack_reload), (8., 3.));
+    let pos = 2 << 16;
+    let block = DynamicTile {
+        position: pos,
+        block: 216,
+        occupied: vec![pos],
+        team: 1,
+        ..Default::default()
+    };
+    world.tiles.insert(pos, block);
+    crate::network::buildings::placement::after_placement(&world, pos, &[]);
+    assert!(!apply_set_unit_stance(&world, &[88], 14, false));
+    crate::network::buildings::placement::remove_building_from_world(&world, pos).unwrap();
+    assert!(apply_set_unit_stance(&world, &[88], 14, false));
+    assert!(apply_set_unit_command(&world, &[88], 0));
+    assert!(!world.mono_mining_targets.contains_key(&88));
+}
+
+#[test]
+fn miner_transfer_ticks_and_command_queue_match_client() {
+    use crate::network::codec::Writes;
+    use crate::network::decoders::{apply_set_unit_command, apply_set_unit_stance};
+    use crate::network::simulation::simulate_mono_mining;
+    use crate::network::units::{fresh_command_order, mining::advance_mining_transfers};
+    use crate::network::world::UnitOrderTarget;
+    let mut world = erekir_test_world();
+    world.overlays[42] = 168;
+    world.overlays[0] = 167;
+    *world.game_state.core_items.write() = vec![0; 22];
+    world.game_state.core_items.write()[0] = 100;
+    *world.game_state.simulation_time.write() = 1000.;
+    let mut mono = ground_unit_on_tile(1, 20, (2 << 16) | 1, 100., 1.);
+    mono.team = 1;
+    mono.x = 16.;
+    mono.y = 8.;
+    world.enemies.insert(1, mono);
+    let out = DashMap::new();
+    let mut data = Vec::new();
+    for tick in 1..=800 {
+        advance_mining_transfers(&world, 1.);
+        simulate_mono_mining(&world, &out, 1, 1.);
+        let target = world.mono_mining_targets.get(&1).unwrap().mine_tile;
+        let unit = world.enemies.get(&1).unwrap().clone();
+        let stock = world.game_state.core_items.read()[1];
+        let carried = inventory_count(&unit.items, 1);
+        data.write_i(target.unwrap_or(-1)).unwrap();
+        data.write_f(unit.mine_progress).unwrap();
+        data.write_i(carried).unwrap();
+        data.write_i(stock).unwrap();
+        match tick {
+            38 => assert_eq!(carried, 0),
+            39 => assert_eq!(carried, 1),
+            532 => assert_eq!((carried, stock), (19, 0)),
+            533 => assert_eq!((carried, stock), (0, 20)),
+            _ => {}
+        }
+    }
+    let mut poly = ground_unit_on_tile(2, 21, 0, 100., 1.);
+    poly.team = 1;
+    world.enemies.insert(2, poly);
+    let mut order = fresh_command_order(2, 0);
+    order.target_x = Some(50.);
+    order.target_y = Some(70.);
+    order.queue.push(UnitOrderTarget {
+        kind: 0,
+        id: -1,
+        x: 120.,
+        y: 144.,
+    });
+    world.unit_orders.insert(2, order);
+    for stop in [false, true] {
+        if stop {
+            assert!(apply_set_unit_stance(&world, &[2], 0, true));
+        } else {
+            assert!(apply_set_unit_command(&world, &[2], 1));
+        }
+        let order = world.unit_orders.get(&2).unwrap();
+        assert_eq!(order.queue.len(), usize::from(!stop));
+        assert!(order.target_x.is_none());
+        data.write_bool(order.target_x.is_some()).unwrap();
+        data.write_i(order.queue.len() as i32).unwrap();
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_ORDERS_FIXTURES") {
+        std::fs::write(std::path::PathBuf::from(dir).join("miner-ticks.bin"), data).unwrap();
     }
 }

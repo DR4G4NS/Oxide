@@ -2280,6 +2280,7 @@ pub(crate) fn kill_enemy(
     if world.enemies.remove(&target_id).is_none() {
         return;
     }
+    world.mono_mining_targets.remove(&target_id);
     world.unregister_unit_group(target_id);
     // P0-01: the order and any possession die with the unit; a session left
     // pointing at the dead unit returns to its core avatar.

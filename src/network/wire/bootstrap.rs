@@ -516,12 +516,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
         tiles: initial_tiles,
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
-        mineable_ore: std::sync::OnceLock::from(build_mineable_ore_index(
-            width,
-            height,
-            &base_map.floors,
-            &base_map.overlays,
-        )),
+        mineable_ore: Default::default(),
         mono_mining_targets: DashMap::new(),
         ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
