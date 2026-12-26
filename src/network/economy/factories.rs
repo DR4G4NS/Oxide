@@ -92,7 +92,21 @@ fn front_position(tile: &DynamicTile) -> i32 {
     offset_position_by(tile.position, tile.rotation, trns)
 }
 
+/// PayloadBlockBuild.updatePayload samples the previous vector and heading.
+/// The block then animates its sliders. UnitBlock.dumpPayload calls dump
+/// directly at that sampled position.
+fn place_held_unit(tile: &mut DynamicTile) {
+    let (x, y) = building_center(tile.position, tile.block);
+    let (dx, dy) = unit_block_pay_vector(tile);
+    if let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref_mut() {
+        unit.x = x + dx;
+        unit.y = y + dy;
+        unit.rotation = tile.payload_rotation;
+    }
+}
+
 pub(super) fn apply_move_in(tile: &mut DynamicTile, delta: f32) -> bool {
+    place_held_unit(tile);
     let dest_rot = f32::from(tile.rotation) * 90.0;
     tile.payload_rotation = move_toward_angle(
         tile.payload_rotation,
@@ -111,20 +125,35 @@ pub(super) fn apply_move_in(tile: &mut DynamicTile, delta: f32) -> bool {
 fn apply_move_out_slide(tile: &mut DynamicTile, delta: f32) -> (f32, f32) {
     let dest = output_dest(tile);
     let dest_rot = f32::from(tile.rotation) * 90.0;
+    // A catch-up step represents multiple ticks. Sample the held unit on
+    // the last tick of the slide, even if the elapsed delta spans the trip.
+    let start = unit_block_pay_vector(tile);
+    let ticks = ((start.0 - dest.0).hypot(start.1 - dest.1) / PAYLOAD_SPEED)
+        .ceil()
+        .max(1.0);
+    let before = (delta.min(ticks) - 1.0).max(0.0);
+    if before > 0.0 {
+        let offset = approach_vec(start, dest, PAYLOAD_SPEED * before);
+        set_pay_vector(tile, offset.0, offset.1);
+        tile.payload_rotation = move_toward_angle(
+            tile.payload_rotation,
+            dest_rot,
+            PAYLOAD_ROTATE_SPEED * before,
+        );
+    }
+    place_held_unit(tile);
     tile.payload_rotation = move_toward_angle(
         tile.payload_rotation,
         dest_rot,
-        PAYLOAD_ROTATE_SPEED * delta,
+        PAYLOAD_ROTATE_SPEED * (delta - before),
     );
-    let next = approach_vec(unit_block_pay_vector(tile), dest, PAYLOAD_SPEED * delta);
+    let next = approach_vec(start, dest, PAYLOAD_SPEED * delta);
     set_pay_vector(tile, next.0, next.1);
     dest
 }
 
 pub(crate) fn unit_allowed_in_payloads(unit_type: i16) -> bool {
-    // Official UnitType.allowedInPayloads is true for combat units and false
-    // for missiles / the internal `block` unit / assembly drones.
-    !matches!(unit_type, 46 | 53 | 55 | 61..=69)
+    crate::game::unit_types::unit_stats(unit_type).is_some_and(|stats| stats.allowed_in_payloads)
 }
 
 pub(crate) fn unit_spawned_by_core(unit_type: i16) -> bool {
@@ -287,6 +316,13 @@ fn move_out_unit_payload(
         }
         return true;
     }
+    if front
+        .as_ref()
+        .is_some_and(|tile| payload_block_limit(tile.block).is_some())
+    {
+        // A busy or incompatible front acceptor keeps the payload queued.
+        return true;
+    }
     let can_dump = front.as_ref().is_none_or(|front| {
         !crate::game::content::building_check_solid(front.block, front.door_open)
             || front.position == snapshot.position
@@ -298,13 +334,8 @@ fn move_out_unit_payload(
     let Some(CarriedPayload::Unit(unit)) = snapshot.payload.as_deref().cloned() else {
         return true;
     };
-    let (dump_x, dump_y) = {
-        let (center_x, center_y) = building_center(snapshot.position, snapshot.block);
-        let (px, py) = unit_block_pay_vector(&snapshot);
-        (center_x + px, center_y + py)
-    };
     if !can_create_unit(world, unit.team, unit.unit_type)
-        || !payload_dump_world_clear(world, &unit, dump_x, dump_y)
+        || !payload_dump_world_clear(world, &unit, unit.x, unit.y)
     {
         return true;
     }
@@ -866,11 +897,7 @@ fn release_held_unit(
     factory: &DynamicTile,
     mut unit: EnemyUnit,
 ) {
-    let (center_x, center_y) = building_center(factory.position, factory.block);
-    let (px, py) = unit_block_pay_vector(factory);
-    unit.x = center_x + px;
-    unit.y = center_y + py;
-    unit.rotation = factory.payload_rotation;
+    super::payload::launch_unit_payload(&mut unit);
     insert_released_unit(world, out, factory, unit);
     // Official UnitBlock.dumpPayload: Call.unitBlockSpawn(tile) after a
     // successful dump. TypeIO.writeTile is the packed i32 position.
@@ -916,12 +943,7 @@ pub(crate) fn spawn_factory_unit(
 }
 
 pub(crate) fn default_unit_command(unit_type: i16) -> u8 {
-    match unit_type {
-        20 => 4, // Mono: mine
-        21 => 2, // Poly: rebuild
-        22 => 1, // Mega: repair
-        _ => 0,  // CommandAI treats null as move.
-    }
+    crate::game::unit_types::unit_stats(unit_type).map_or(0, |stats| stats.default_command)
 }
 
 /// TeamData.unitCap is the rules cap plus the sum of every live core's

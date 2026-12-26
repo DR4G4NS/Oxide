@@ -117,6 +117,17 @@ pub struct UnitStats {
     pub logic_controllable: bool,
     pub player_controllable: bool,
     pub can_boost: bool,
+    pub internal: bool,
+    pub is_enemy: bool,
+    pub ground_solidity: bool,
+    pub allowed_in_payloads: bool,
+    pub payload_capacity: f32,
+    pub default_command: u8,
+    pub commands: u32,
+    pub stances: u32,
+    pub env_enabled: i32,
+    pub env_disabled: i32,
+    pub env_required: i32,
 }
 
 pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =
@@ -130,23 +141,12 @@ pub fn unit_stats(id: i16) -> Option<&'static UnitStats> {
 /// groundWater + oxygen.
 pub const RULES_ENV_DEFAULT: i32 = 1 | 8 | 32 | 64 | 128;
 
-/// Exact v160.5 `UnitType.commands` membership used by CommandAI.
-/// Move (0) is universal. Mine (4) is mining units. Payload loop commands
-/// (6-9) require payloadCapacity. enterPayload (5) is issued to reconstructors
-/// by every player-commandable type.
+/// Initialized command membership is independent of movement class.
+/// A unit must also expose a player controller to receive RTS orders.
 pub fn unit_type_allows_command(id: i16, command: u8) -> bool {
-    if !unit_player_controllable(id) {
-        return false;
-    }
-    match command {
-        0 | 5 => true,
-        1 => matches!(id, 22 | 31),
-        2 => matches!(id, 21 | 22 | 23 | 24 | 35..=37),
-        3 => matches!(id, 21 | 22),
-        4 => matches!(id, 6 | 7 | 20 | 21),
-        6..=9 => matches!(id, 22..=24),
-        _ => false,
-    }
+    unit_stats(id).is_some_and(|stats| {
+        stats.player_controllable && command < 32 && (stats.commands & (1 << command)) != 0
+    })
 }
 
 pub fn unit_player_controllable(id: i16) -> bool {
@@ -156,7 +156,7 @@ pub fn unit_player_controllable(id: i16) -> bool {
 /// Official v160.5 internal UnitTypes: hidden `block`, `dummy`, and the generated
 /// `turret-unit-build-tower` created by `BuildTurret.init()`.
 pub fn unit_type_internal(id: i16) -> bool {
-    matches!(id, 61 | 64 | 69)
+    unit_stats(id).is_some_and(|stats| stats.internal)
 }
 
 /// Exact v160.5 `UnitType.useUnitCap` metadata.
@@ -172,10 +172,7 @@ pub fn unit_type_use_unit_cap(id: i16) -> bool {
 /// `hostile_unit_count` / `waitEnemies` / wave victory use this, not team
 /// membership alone (ASTRA W06): mono, mega and core units are not enemies.
 pub fn unit_type_is_enemy(id: i16) -> bool {
-    !matches!(
-        id,
-        20 | 22 | 35 | 36 | 37 | 46 | 53 | 55 | 58 | 59 | 60 | 62 | 63 | 64 | 65 | 66 | 67 | 68
-    )
+    unit_stats(id).is_none_or(|stats| stats.is_enemy)
 }
 
 /// Exact v160.5 `MissileUnitType.lifetime` values, emitted as
@@ -285,38 +282,20 @@ pub struct UnitEnvFlags {
     pub required: i32,
 }
 
-/// Exact v160.5 `UnitType.supportsEnv` flag triple for vanilla core units.
-///
-/// Verified against tag `v160.5` (`067c720a…`):
-/// - `UnitType` defaults: `envEnabled=terrestrial(1)`, `envDisabled=scorching(16)`,
-///   `envRequired=0`; `init()` adds `Env.space` when `flying`.
-/// - `ErekirUnitType` sets `envDisabled=space`, then evoke/incite/emanate override
-///   `envDisabled=0`.
-/// - Serpulo cores alpha/beta/gamma (35–37): flying → enabled=`terrestrial|space`,
-///   disabled=`scorching`.
-/// - Erekir cores evoke/incite/emanate (58–60): flying → enabled=`terrestrial|space`,
-///   disabled=`0`.
+/// Planet filters after the initialized unit type has applied its defaults.
 pub fn unit_env_flags(id: i16) -> UnitEnvFlags {
-    match id {
-        // evoke / incite / emanate
-        58..=60 => UnitEnvFlags {
-            enabled: 1 | 2,
-            disabled: 0,
-            required: 0,
-        },
-        // alpha / beta / gamma
-        35..=37 => UnitEnvFlags {
-            enabled: 1 | 2,
+    unit_stats(id).map_or(
+        UnitEnvFlags {
+            enabled: 1,
             disabled: 16,
             required: 0,
         },
-        // Non-core callers: UnitType flying defaults after init().
-        _ => UnitEnvFlags {
-            enabled: 1 | 2,
-            disabled: 16,
-            required: 0,
+        |stats| UnitEnvFlags {
+            enabled: stats.env_enabled,
+            disabled: stats.env_disabled,
+            required: stats.env_required,
         },
-    }
+    )
 }
 
 pub fn unit_supports_env(id: i16, env: i32) -> bool {

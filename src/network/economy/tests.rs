@@ -7438,12 +7438,13 @@ fn reconstructor_rejects_move_output_face_and_core_spawned_absorb() {
 }
 
 #[test]
-fn unit_payload_gates_match_1597_allowed_and_core_spawned() {
+fn unit_payload_gates_match_initialized_content_and_core_spawned() {
     use crate::network::economy::{unit_allowed_in_payloads, unit_spawned_by_core};
 
     assert!(unit_allowed_in_payloads(0), "dagger");
     assert!(unit_allowed_in_payloads(38), "stell");
-    for banned in [46, 53, 55, 61, 64, 68, 69] {
+    assert!(unit_allowed_in_payloads(61) && unit_allowed_in_payloads(69));
+    for banned in [46, 53, 55, 62, 63, 64, 68] {
         assert!(
             !unit_allowed_in_payloads(banned),
             "unit {banned} is not allowedInPayloads"
@@ -9754,7 +9755,7 @@ fn f05_payload_dump_door_water_overlap_naval_flyer_and_cap() {
 
     let deep_index = (6 * world.width + 6) as usize;
     world.floors[deep_index] = 21;
-    assert!(!payload_dump_world_clear(
+    assert!(payload_dump_world_clear(
         &world,
         &dagger,
         6.0 * 8.0,
@@ -10911,4 +10912,201 @@ fn ordered_navigation_tracks_door_revisions_and_respects_the_shoreline() {
     let direct = ordered_unit_path(&world, &unit, 154.0, 33.0);
     assert!(direct.should_move && direct.next.is_none());
     assert_eq!((direct.dest_x, direct.dest_y), (154.0, 33.0));
+}
+
+#[test]
+fn unit_payload_dump_matches_solidity_front_offset_bounds_and_occupancy() {
+    use crate::network::codec::Writes;
+    let mut world = erekir_test_world();
+    world.floors.fill(33);
+    world.tile_data.resize(1600, 0);
+    let mut data = Vec::new();
+    let sites = [
+        (5, 33, 0, 0, false),
+        (6, 33, 216, 0, false),
+        (7, 33, 228, 0, false),
+        (8, 33, 228, 0, true),
+        (9, 21, 0, 0, false),
+        (10, 22, 0, 0, false),
+        (11, 21, 257, 0, false),
+        (12, 31, 0, 0, false),
+        (13, 33, 80, 3, false),
+        (14, 33, 80, 0, false),
+        (15, 21, 216, 0, false),
+        (20, 33, 0, 0, false),
+        (24, 21, 0, 0, false),
+    ];
+    data.write_i(sites.len() as i32).unwrap();
+    for (x, floor, block, darkness, open) in sites {
+        let key = (x << 16) | 10;
+        let index = (x + 40 * 10) as usize;
+        world.floors[index] = floor;
+        world.tile_data[index] = darkness;
+        if matches!(block, 0 | 80) {
+            world.base_blocks[index] = block;
+        } else {
+            let mut tile = erekir_tile(key, block, 0);
+            tile.team = 1;
+            tile.door_open = open;
+            world.tiles.insert(key, tile);
+        }
+        data.write_i(key).unwrap();
+        data.write_s(floor).unwrap();
+        data.write_s(block).unwrap();
+        data.write_b(darkness).unwrap();
+        data.write_bool(open).unwrap();
+    }
+    let count_index = data.len();
+    data.write_i(0).unwrap();
+    let mut count = 0_i32;
+    let mut allowed = 0;
+    for &(unit_type, _) in crate::game::unit_types::UNIT_NAMES {
+        let movement = crate::game::content::unit_movement(unit_type);
+        let mut unit = EnemyUnit {
+            id: 5,
+            team: 1,
+            unit_type,
+            health: 100.0,
+            elevation: if movement.flying { 1.0 } else { 0.0 },
+            ..Default::default()
+        };
+        let landing = if movement.naval { 192.0 } else { 160.0 };
+        let mut probe = |x: f32,
+                         rot: f32,
+                         cap: i32,
+                         ban: bool,
+                         other: i16,
+                         dx: f32,
+                         dy: f32,
+                         elevation: f32| {
+            unit.x = x;
+            unit.y = 80.0;
+            unit.rotation = rot;
+            {
+                let mut rules = world.wave_rules.write();
+                rules.unit_cap_variable = false;
+                rules.unit_cap = cap;
+                rules.banned_units.clear();
+                if ban {
+                    rules.banned_units.push(unit_type);
+                }
+            }
+            world.enemies.clear();
+            if other >= 0 {
+                world.enemies.insert(
+                    6,
+                    EnemyUnit {
+                        unit_type: other,
+                        team: 2,
+                        id: 6,
+                        health: 100.0,
+                        elevation,
+                        x: unit.x + dx,
+                        y: unit.y + dy,
+                        ..Default::default()
+                    },
+                );
+            }
+            let result = can_create_unit(&world, 1, unit_type)
+                && payload_dump_world_clear(&world, &unit, unit.x, unit.y);
+            data.write_s(unit_type).unwrap();
+            data.write_f(unit.x).unwrap();
+            data.write_f(unit.y).unwrap();
+            data.write_f(rot).unwrap();
+            data.write_f(unit.elevation).unwrap();
+            data.write_i(cap).unwrap();
+            data.write_bool(ban).unwrap();
+            data.write_s(other).unwrap();
+            data.write_f(dx).unwrap();
+            data.write_f(dy).unwrap();
+            data.write_f(elevation).unwrap();
+            data.write_bool(result).unwrap();
+            count += 1;
+            allowed += i32::from(result);
+        };
+        for (x, ..) in sites {
+            probe(x as f32 * 8.0, 0.0, 8, false, -1, 0.0, 0.0, 0.0);
+        }
+        for (x, rotation) in [
+            (43.5, 0.0),
+            (44.5, 180.0),
+            (67.5, 0.0),
+            (68.5, 180.0),
+            (-6.0, 90.0),
+        ] {
+            probe(x, rotation, 8, false, -1, 0.0, 0.0, 0.0);
+        }
+        for (other, dx, dy, elevation) in [
+            (0, 0.0, 0.0, 0.0),
+            (0, 0.0, 0.0, 0.001),
+            (43, 0.0, 0.0, 0.0),
+            (0, 7.0, 0.0, 0.0),
+            (0, 6.8, 6.8, 0.0),
+            (3, 15.0, 15.0, 0.0),
+            (0, 0.0, 0.0, 1.0),
+            (25, 0.0, 0.0, 0.0),
+            (0, 100.0, 0.0, 0.0),
+        ] {
+            probe(landing, 0.0, 8, false, other, dx, dy, elevation);
+        }
+        for (cap, ban) in [(0, false), (8, true), (0, true)] {
+            probe(landing, 0.0, cap, ban, -1, 0.0, 0.0, 0.0);
+        }
+    }
+    data[count_index..count_index + 4].copy_from_slice(&count.to_be_bytes());
+    assert_eq!(count, 2100);
+    assert!((500..1800).contains(&allowed));
+    if let Some(dir) = std::env::var_os("OXIDE_DUMP_FIXTURES") {
+        std::fs::write(std::path::PathBuf::from(dir).join("unit-dumps.bin"), data).unwrap();
+    }
+}
+
+#[test]
+fn carrier_release_keeps_passenger_at_walls_and_avoids_counting_cap_twice() {
+    use crate::network::simulation::simulate_payload_carriers;
+    let world = erekir_test_world();
+    world.wave_rules.write().unit_cap_variable = false;
+    world.wave_rules.write().unit_cap = 1;
+    let pos = (10 << 16) | 10;
+    let mut carrier = ground_unit_on_tile(70, 52, pos, 1000.0, 1.0);
+    carrier.team = 1;
+    carrier.x = 80.0;
+    carrier.y = 80.0;
+    carrier.rotation = 120.0;
+    let mut passenger = ground_unit_on_tile(71, 0, pos, 150.0, 0.0);
+    passenger.team = 1;
+    carrier.payloads.push(CarriedPayload::Unit(passenger));
+    world.enemies.insert(70, carrier);
+    world
+        .unit_orders
+        .insert(70, crate::network::units::fresh_command_order(70, 8));
+    let out = DashMap::new();
+    assert!(!can_create_unit(&world, 1, 0));
+    world.tiles.insert(pos, erekir_tile(pos, 216, 0));
+    simulate_payload_carriers(&world, &out, 1.0);
+    assert_eq!(world.enemies.get(&70).unwrap().payloads.len(), 1);
+    assert!(logic_unit_drop_payload(&world, 70).is_none());
+    world.tiles.remove(&pos);
+    for id in [72, 73] {
+        let mut heavy = ground_unit_on_tile(id, 3, pos, 1000.0, 0.0);
+        heavy.x = 80.0;
+        heavy.y = 80.0;
+        world.enemies.insert(id, heavy);
+    }
+    simulate_payload_carriers(&world, &out, 1.0);
+    assert_eq!(world.enemies.get(&70).unwrap().payloads.len(), 1);
+    world.enemies.remove(&73);
+    simulate_payload_carriers(&world, &out, 1.0);
+    assert!(world.enemies.get(&70).unwrap().payloads.is_empty());
+    let unit = world
+        .enemies
+        .iter()
+        .find(|unit| unit.unit_type == 0)
+        .unwrap()
+        .clone();
+    assert_ne!(unit.id, 71);
+    assert_eq!(unit.rotation, 120.0);
+    assert!((unit.x - 80.0).hypot(unit.y - 80.0) <= 2.001);
+    assert!(!can_create_unit(&world, 1, 0));
+    assert_eq!(world.enemies.len(), 3);
 }

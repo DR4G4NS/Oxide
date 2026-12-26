@@ -36,33 +36,34 @@ pub(crate) fn collision_position_passable(
     x: f32,
     y: f32,
 ) -> bool {
-    if unit_collision_layer(unit) == 2 {
+    use crate::game::content::{block_navigation, building_check_solid, unit_movement};
+    use crate::network::combat::enemy::{tile_is_leg_solid, world_to_tile};
+    let movement = unit_movement(unit.unit_type);
+    if (unit.elevation >= 0.09 && !movement.allow_leg_step)
+        || crate::game::unit_types::unit_stats(unit.unit_type)
+            .is_some_and(|stats| !stats.ground_solidity)
+    {
         return true;
     }
-    let tile_x = crate::network::combat::enemy::world_to_tile(x);
-    let tile_y = crate::network::combat::enemy::world_to_tile(y);
+    let (tile_x, tile_y) = (world_to_tile(x), world_to_tile(y));
     let Some(index) = navigation_index(world, tile_x, tile_y) else {
         return false;
     };
     let position = (tile_x << 16) | (tile_y as u16 as i32);
     let floor_id = crate::network::combat::floor_at_tile(world, tile_x, tile_y);
-    let floor = crate::game::content::block_navigation(floor_id);
-    let movement = crate::game::content::unit_movement(unit.unit_type);
-    if movement.naval {
-        if !crate::game::content::floor_is_liquid(floor_id) {
-            return false;
-        }
-    } else if floor.solid {
-        // Natural rock / solid floors (ASTRA F05 / C04).
-        return false;
+    let (block, open) = dynamic_at(world, position)
+        .map(|tile| (tile.block, tile.door_open))
+        .or_else(|| base_building_at(world, position).map(|building| (building.block, false)))
+        .unwrap_or_else(|| (world.base_blocks.get(index).copied().unwrap_or(0), false));
+    if movement.allow_leg_step {
+        return !tile_is_leg_solid(
+            block,
+            floor_id,
+            world.tile_data.get(index).copied().unwrap_or(0),
+        );
     }
-    if let Some(tile) = dynamic_at(world, position) {
-        return !crate::game::content::building_check_solid(tile.block, tile.door_open);
-    }
-    let block = base_building_at(world, position)
-        .map(|building| building.block)
-        .unwrap_or(world.base_blocks[index]);
-    !crate::game::content::building_check_solid(block, false)
+    let floor = block_navigation(floor_id);
+    !floor.solid && !building_check_solid(block, open) && (!movement.naval || floor.liquid)
 }
 
 /// Navigation fields only depend on solid building occupancy/health. Belts,

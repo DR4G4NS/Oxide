@@ -41,6 +41,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPayloadDump.java"),
          str(REPO_ROOT / "tools/inspect/InspectBulletCollision.java"),
          str(REPO_ROOT / "tools/inspect/InspectUnitProduction.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitReload.java"),
@@ -258,6 +259,9 @@ def main() -> int:
             "all_unit_classes_preserve_complete_save_and_sync_bodies",
         ], "CheckUnitBodies", "OK unit bodies types=70 complete save and sync",
             readback_key="OXIDE_OFFICIAL_UNIT_BODIES")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DUMP_FIXTURES", [
+            "unit_payload_dump_matches_solidity_front_offset_bounds_and_occupancy",
+        ], "CheckPayloadDump", "OK UnitPayload.dump cases=2100")
         fixture_probe(jar_path, tmp_path, "OXIDE_PATH_FIXTURES", [
             "pathfinder_costs_and_first_steps_cover_every_tile_before_and_after_refresh",
         ], "CheckPathfinder", "OK Pathfinder + ControlPathfinder live fields=48 cells=76800")

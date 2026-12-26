@@ -26,12 +26,7 @@ use crate::network::economy::spec::{
 use crate::network::wire::frame_generated_packet;
 
 pub(crate) fn payload_capacity(unit_type: i16) -> f32 {
-    match unit_type {
-        22 => 256.0,
-        23 => 576.0,
-        24 => 1_936.0,
-        _ => 0.0,
-    }
+    crate::game::unit_types::unit_stats(unit_type).map_or(0.0, |stats| stats.payload_capacity)
 }
 
 pub(crate) fn payload_used(unit: &EnemyUnit) -> f32 {
@@ -63,36 +58,42 @@ pub(crate) fn payload_dump_world_clear(
     x: f32,
     y: f32,
 ) -> bool {
-    use crate::network::combat::unit_combat::{
-        collision_position_passable, unit_collision_layer, unit_hit_size,
-    };
-    if !collision_position_passable(world, unit, x, y) {
+    // UnitPayload tests one world unit ahead so a payload at a building
+    // edge is tested against the output tile, for all four orientations.
+    let angle = unit.rotation.to_radians();
+    if !crate::network::combat::collision_position_passable(
+        world,
+        unit,
+        x + angle.cos(),
+        y + angle.sin(),
+    ) {
         return false;
     }
     let movement = crate::game::content::unit_movement(unit.unit_type);
-    let tile_x = crate::network::combat::enemy::world_to_tile(x);
-    let tile_y = crate::network::combat::enemy::world_to_tile(y);
-    let floor_id = crate::network::combat::floor_at_tile(world, tile_x, tile_y);
-    let floor = crate::game::content::block_navigation(floor_id);
-    if movement.naval && !crate::game::content::floor_is_liquid(floor_id) {
-        return false;
-    }
-    if unit_collision_layer(unit) == 0 {
-        if floor.deep && !movement.naval {
-            return false;
-        }
-        let hit = unit_hit_size(unit.unit_type);
-        for other in world.enemies.iter() {
-            if other.id == unit.id || unit_collision_layer(&other) != 0 {
-                continue;
-            }
-            let other_hit = unit_hit_size(other.unit_type);
-            if (other.x - x).hypot(other.y - y) < (hit + other_hit) * 0.5 {
-                return false;
-            }
-        }
-    }
-    true
+    movement.flying
+        || !world.enemies.iter().any(|other| {
+            let other_movement = crate::game::content::unit_movement(other.unit_type);
+            unit_is_grounded(other.elevation)
+                && other_movement.allow_leg_step == movement.allow_leg_step
+                && intersects_unit_box(
+                    x,
+                    y,
+                    movement.hit_size * 0.7 * 1.05,
+                    &other,
+                    other_movement.hit_size,
+                )
+        })
+}
+
+/// Units.count intersects each unit's square hitbox with the query rectangle.
+fn intersects_unit_box(x: f32, y: f32, query_size: f32, unit: &EnemyUnit, other_size: f32) -> bool {
+    let half = (query_size + other_size) * 0.5;
+    (unit.x - x).abs() < half && (unit.y - y).abs() < half
+}
+
+pub(crate) fn launch_unit_payload(unit: &mut EnemyUnit) {
+    unit.velocity_x += rand::random::<f32>() - 0.5;
+    unit.velocity_y += rand::random::<f32>() - 0.5;
 }
 
 pub(crate) fn payload_block_limit(block: i16) -> Option<f32> {
@@ -171,8 +172,8 @@ pub(crate) fn insert_into_payload_conveyor(
     carrier: &EnemyUnit,
     payload: CarriedPayload,
 ) -> bool {
-    let position =
-        (((carrier.x / 8.0).floor() as i32) << 16) | ((carrier.y / 8.0).floor() as i32 & 0xffff);
+    let position = (crate::network::combat::world_to_tile(carrier.x) << 16)
+        | (crate::network::combat::world_to_tile(carrier.y) & 0xffff);
     let Some(tile) = dynamic_at(world, position) else {
         return false;
     };
@@ -492,8 +493,8 @@ pub(crate) fn drop_carried_build_at(
 ) -> Option<building_placement::PlacementChanges> {
     let size = crate::game::content::block_size(payload.tile.block);
     let offset = if size.is_multiple_of(2) { 4.0 } else { 0.0 };
-    let tile_x = ((x - offset) / 8.0).floor() as i32;
-    let tile_y = ((y - offset) / 8.0).floor() as i32;
+    let tile_x = crate::network::combat::world_to_tile(x - offset);
+    let tile_y = crate::network::combat::world_to_tile(y - offset);
     let position = (tile_x << 16) | (tile_y & 0xffff);
     building_placement::attach_building_to_world(world, payload.tile, position)
 }
@@ -673,6 +674,47 @@ pub(crate) fn payload_unit_drop_jitter() -> (f32, f32) {
     (angle.cos() * len, angle.sin() * len)
 }
 
+/// PayloadComp.dropUnit returns a unit already counted against the cap.
+/// Drops from a carrier allow small units to stack. Only two or more large
+/// grounded neighbours prevent release, regardless of team or leg layer.
+pub(crate) fn drop_passenger(
+    world: &DynamicWorld,
+    carrier: &EnemyUnit,
+    mut unit: EnemyUnit,
+) -> bool {
+    let (dx, dy) = payload_unit_drop_jitter();
+    let (x, y) = (carrier.x + dx, carrier.y + dy);
+    if !crate::network::combat::collision_position_passable(world, &unit, x, y) {
+        return false;
+    }
+    let size = crate::game::content::unit_movement(unit.unit_type).hit_size * 0.7;
+    let overlap = world
+        .enemies
+        .iter()
+        .filter(|other| {
+            let hit = crate::game::content::unit_movement(other.unit_type).hit_size;
+            unit_is_grounded(other.elevation)
+                && hit > 14.0
+                && intersects_unit_box(carrier.x, carrier.y, size, other, hit)
+        })
+        .take(2)
+        .count();
+    if overlap > 1 {
+        return false;
+    }
+
+    unit.id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    unit.x = x;
+    unit.y = y;
+    unit.rotation = carrier.rotation;
+    unit.authority = default_unit_authority(world, &unit);
+    let order = fresh_command_order(unit.id, default_unit_command(unit.unit_type));
+    world.register_unit_group(unit.id);
+    world.unit_orders.insert(unit.id, order);
+    world.enemies.insert(unit.id, unit);
+    true
+}
+
 /// P0-10: `InputHandler.requestDropPayload` — clamp to 4 tiles, never reject
 /// solely for distance.
 pub(crate) fn apply_request_drop_payload(
@@ -684,7 +726,7 @@ pub(crate) fn apply_request_drop_payload(
     if player_is_dead(world, player) {
         return Vec::new();
     }
-    let Some(carrier) = payload_carrier(world, player) else {
+    let Some(mut carrier) = payload_carrier(world, player) else {
         return Vec::new();
     };
     if carrier.payloads.is_empty() {
@@ -700,6 +742,10 @@ pub(crate) fn apply_request_drop_payload(
     }
     let cx = carrier.x + dx;
     let cy = carrier.y + dy;
+    // InputHandler.payloadDropped temporarily places the carrier at the
+    // clamped click position, also when landing on a payload acceptor.
+    carrier.x = cx;
+    carrier.y = cy;
     let Some(payload) = world
         .enemies
         .get(&carrier.id)
@@ -711,31 +757,7 @@ pub(crate) fn apply_request_drop_payload(
         true
     } else {
         match payload {
-            CarriedPayload::Unit(mut unit) => {
-                unit.id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
-                let (jx, jy) = payload_unit_drop_jitter();
-                unit.x = cx + jx;
-                unit.y = cy + jy;
-                unit.authority = crate::network::units::default_unit_authority(world, &unit);
-                world.register_unit_group(unit.id);
-                world.enemies.insert(unit.id, unit.clone());
-                world.unit_orders.insert(
-                    unit.id,
-                    crate::network::world::UnitOrder {
-                        unit_id: unit.id,
-                        command: crate::network::economy::default_unit_command(unit.unit_type),
-                        stances: 0,
-                        payload_cooldown: 0.0,
-                        target_kind: 0,
-                        target_id: -1,
-                        target_x: None,
-                        target_y: None,
-                        logic_control: 0,
-                        queue: Vec::new(),
-                    },
-                );
-                true
-            }
+            CarriedPayload::Unit(unit) => drop_passenger(world, &carrier, unit),
             CarriedPayload::Build(build) => drop_carried_build_at(world, cx, cy, build).is_some(),
         }
     };
@@ -767,31 +789,7 @@ pub(crate) fn logic_unit_drop_payload(world: &DynamicWorld, carrier_id: i32) -> 
         true
     } else {
         match payload {
-            CarriedPayload::Unit(mut unit) => {
-                unit.id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
-                let (jx, jy) = payload_unit_drop_jitter();
-                unit.x = cx + jx;
-                unit.y = cy + jy;
-                unit.authority = default_unit_authority(world, &unit);
-                world.register_unit_group(unit.id);
-                world.enemies.insert(unit.id, unit.clone());
-                world.unit_orders.insert(
-                    unit.id,
-                    crate::network::world::UnitOrder {
-                        unit_id: unit.id,
-                        command: crate::network::economy::default_unit_command(unit.unit_type),
-                        stances: 0,
-                        payload_cooldown: 0.0,
-                        target_kind: 0,
-                        target_id: -1,
-                        target_x: None,
-                        target_y: None,
-                        logic_control: 0,
-                        queue: Vec::new(),
-                    },
-                );
-                true
-            }
+            CarriedPayload::Unit(unit) => drop_passenger(world, &carrier, unit),
             CarriedPayload::Build(build) => drop_carried_build_at(world, cx, cy, build).is_some(),
         }
     };
@@ -862,8 +860,8 @@ pub(crate) fn logic_unit_pickup_building(world: &DynamicWorld, carrier_id: i32) 
     if capacity <= 0.0 {
         return None;
     }
-    let position =
-        (((carrier.x / 8.0).floor() as i32) << 16) | ((carrier.y / 8.0).floor() as i32 & 0xffff);
+    let position = (crate::network::combat::world_to_tile(carrier.x) << 16)
+        | (crate::network::combat::world_to_tile(carrier.y) & 0xffff);
     // Java requires `build.team == unit.team` strictly here (no derelict).
     let tile = dynamic_at(world, position).filter(|tile| tile.team == carrier.team)?;
     if let Some(inner) = tile.payload.clone() {

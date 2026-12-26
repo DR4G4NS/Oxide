@@ -206,10 +206,7 @@ pub(crate) fn turret_shots(block: i16) -> u8 {
 /// Serpulo and Erekir turret paths; `hovering` ground units (notably elude)
 /// deliberately do not count as air targets.
 pub(crate) fn unit_type_is_flying(unit_type: i16) -> bool {
-    matches!(
-        unit_type,
-        15..=24 | 35..=37 | 46 | 50..=55 | 58..=60 | 62..=63 | 65..=68
-    )
+    crate::game::content::unit_movement(unit_type).flying
 }
 
 pub(crate) fn turret_target_allowed(unit_type: i16, air_only: bool, ground_only: bool) -> bool {
