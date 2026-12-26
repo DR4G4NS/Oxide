@@ -26,6 +26,19 @@ pub(crate) struct FormationSlot {
     pub airborne: bool,
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct PathRequest {
+    pub unreachable: bool,
+    pub goal: (i32, i32),
+    pub last_used: u64,
+    pub began: f32,
+    pub revision: u64,
+    pub ray_cell: Option<usize>,
+    pub direct: bool,
+    pub origin: Option<usize>,
+    pub waypoint: Option<usize>,
+}
+
 #[derive(Debug)]
 pub(crate) struct MotionSample {
     pub position: (f32, f32),
@@ -43,7 +56,7 @@ pub struct WorldExtras {
     pub(crate) command_batches: Mutex<HashMap<(i32, u8), CommandBatch>>,
     pub(crate) payload_transfers: DashMap<i32, PayloadTransfer>,
     /// Destination and last observation of non-direct controller requests.
-    pub(crate) path_requests: DashMap<i32, ((i32, i32), f32)>,
+    pub(crate) path_requests: DashMap<i32, PathRequest>,
     /// Previous controller frame's payload target, keyed by building instance.
     pub(crate) entry_targets: DashMap<i32, (i32, u64)>,
     pub(crate) formation_slots: DashMap<i32, FormationSlot>,
@@ -90,6 +103,7 @@ pub struct WorldExtras {
 
 #[derive(Debug)]
 pub(crate) struct GroundContact {
+    pub sampled: bool,
     pub slowdown: f32,
     pub deep_floor: i16,
     pub x: f32,

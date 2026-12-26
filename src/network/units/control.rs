@@ -111,6 +111,7 @@ pub(crate) fn integrate_world_velocity(
         unit.velocity_y * delta_ticks,
     );
     finish_velocity(unit, unit.unit_type, pos, delta_ticks, drag_multiplier);
+    super::terrain::sample_chassis(world, unit, delta_ticks);
 }
 
 fn finish_velocity(
@@ -243,123 +244,120 @@ pub(crate) fn update_logic_controller(
     else {
         return false;
     };
-    let drag_multiplier = crate::network::combat::terrain_drag(world, snapshot);
-    let pos = super::collision::slide(
-        world,
-        snapshot,
-        snapshot.velocity_x * delta_ticks,
-        snapshot.velocity_y * delta_ticks,
-    );
-    let Some(mut unit) = world
-        .enemies
-        .get_mut(&snapshot.id)
-        .filter(|u| u.x == snapshot.x && u.y == snapshot.y)
-    else {
-        return false;
-    };
-    finish_velocity(
-        &mut unit,
-        snapshot.unit_type,
-        pos,
-        delta_ticks,
-        drag_multiplier,
-    );
-    if let Some(time) = time {
-        update_flight_wobble(&mut unit, time, delta_ticks);
+    let drag = crate::network::combat::terrain_drag(world, snapshot);
+    let mut unit = snapshot.clone();
+    integrate_world_velocity(world, &mut unit, delta_ticks, drag);
+    let (mining, shoot) = world
+        .game_state
+        .extras
+        .logic_controls
+        .get(&unit.id)
+        .map(|c| (c.mine_tile, c.aim.is_some_and(|a| a.shoot)))
+        .unwrap_or_default();
+    if let Some(now) = time {
+        steering::flight_visuals(&mut unit, mining, now, delta_ticks);
     }
+    let goal = order.target_x.zip(order.target_y);
     match order.logic_control {
-        crate::network::world::logic_control::MOVE => {
-            if let (Some(target_x), Some(target_y)) = (order.target_x, order.target_y) {
-                logic_accelerate_toward(world, &mut unit, target_x, target_y, delta_ticks);
-            }
-        }
-        crate::network::world::logic_control::PATHFIND => {
-            if let (Some(target_x), Some(target_y)) = (order.target_x, order.target_y) {
-                drop(unit);
-                let snapshot = snapshot.clone();
-                let result = crate::network::units::unit_orders::ordered_unit_path(
-                    world, &snapshot, target_x, target_y,
-                );
-                if result.should_move {
-                    if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-                        logic_accelerate_toward(
+        logic_control::MOVE | logic_control::PATHFIND => {
+            if let Some(point) = goal {
+                if order.logic_control == logic_control::PATHFIND && unit.elevation < 0.09 {
+                    let step = unit_orders::flow::request(world, &unit, point, point);
+                    if step.should_move {
+                        let near = (step.dest_x - point.0).abs() <= 4.1
+                            && (step.dest_y - point.1).abs() <= 4.1;
+                        logic_move_to(
                             world,
                             &mut unit,
-                            result.dest_x,
-                            result.dest_y,
+                            step.dest_x,
+                            step.dest_y,
+                            1.,
+                            if near { 30. } else { 0. },
                             delta_ticks,
                         );
                     }
+                } else {
+                    logic_accelerate_toward(world, &mut unit, point.0, point.1, delta_ticks);
                 }
-                return true;
             }
         }
-        crate::network::world::logic_control::APPROACH => {
-            // LogicAI `case approach`: moveTo(target, moveRad - 7f, 7).
-            if let (Some(target_x), Some(target_y)) = (order.target_x, order.target_y) {
+        logic_control::APPROACH => {
+            if let Some(point) = goal {
                 let radius = f32::from_bits(order.target_id as u32);
-                logic_move_to(
-                    world,
-                    &mut unit,
-                    target_x,
-                    target_y,
-                    radius - 7.0,
-                    7.0,
-                    delta_ticks,
-                );
+                steering::approach(world, &mut unit, point, radius - 7., 7., true, delta_ticks);
             }
         }
-        crate::network::world::logic_control::AUTO_PATHFIND => {
-            // LogicAI `case autoPathfind`: hunt the closest enemy core; hold
-            // once inside half the unit range. Flying units move directly,
-            // ground units use the ControlPathfinder. (The official spawner
-            // hold for the default team under wave rules is not simulated.)
-            let range = unit.attack_range;
-            let (unit_x, unit_y) = (unit.x, unit.y);
-            drop(unit);
-            if let Some((core_x, core_y)) =
-                closest_enemy_core_position(world, snapshot.team, unit_x, unit_y)
-            {
-                let distance = (core_x - unit_x).hypot(core_y - unit_y);
-                if distance > range * 0.5 {
-                    let flying = snapshot.elevation >= 0.09;
-                    if flying {
-                        if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-                            logic_move_to(
-                                world,
-                                &mut unit,
-                                core_x,
-                                core_y,
-                                range * 0.5,
-                                30.0,
-                                delta_ticks,
-                            );
-                        }
-                    } else {
-                        let result = crate::network::units::unit_orders::ordered_unit_path(
-                            world, snapshot, core_x, core_y,
-                        );
-                        if result.should_move {
-                            if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-                                logic_accelerate_toward(
-                                    world,
-                                    &mut unit,
-                                    result.dest_x,
-                                    result.dest_y,
-                                    delta_ticks,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            return true;
-        }
-        crate::network::world::logic_control::STOP | crate::network::world::logic_control::IDLE => {
-        }
+        logic_control::AUTO_PATHFIND => auto_path(world, &mut unit, delta_ticks),
         _ => {}
     }
+    if !shoot
+        || crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| !s.omni_movement)
+    {
+        steering::face_preferred(&mut unit, mining, delta_ticks);
+    }
+    let Some(mut live) = world
+        .enemies
+        .get_mut(&unit.id)
+        .filter(|u| u.x == snapshot.x && u.y == snapshot.y && u.authority == snapshot.authority)
+    else {
+        return false;
+    };
+    (live.x, live.y) = (unit.x, unit.y);
+    (live.velocity_x, live.velocity_y) = (unit.velocity_x, unit.velocity_y);
+    live.rotation = unit.rotation;
     true
+}
+
+fn auto_path(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
+    let origin = (unit.x, unit.y);
+    let distance2 =
+        |(x, y): (f32, f32)| (x - origin.0) * (x - origin.0) + (y - origin.1) * (y - origin.1);
+    let core = closest_enemy_core_position(world, unit.team, unit.x, unit.y);
+    let stop = unit.attack_range * 0.5;
+    if core.is_some_and(|p| distance2(p) < stop * stop) {
+        return;
+    }
+    let spawner = {
+        let rules = world.wave_rules.read();
+        if rules.waves_enabled && unit.team == rules.default_team {
+            let range = rules.drop_zone_radius + 120.;
+            drop(rules);
+            let nearest = world
+                .enemy_spawns
+                .read()
+                .iter()
+                .map(|&(x, y)| (f32::from(x) * 8., f32::from(y) * 8.))
+                .min_by(|&a, &b| distance2(a).total_cmp(&distance2(b)));
+            if nearest.is_some_and(|p| distance2(p) < range * range) {
+                return;
+            }
+            nearest
+        } else {
+            None
+        }
+    };
+    if unit.elevation >= 0.09 {
+        if let Some(point) = core.or(spawner) {
+            steering::approach(world, unit, point, stop, 100., true, dt);
+        }
+    } else if let Some((x, y)) = core {
+        let next = mining::first_flow_step_toward(world, unit, x, y, &[]);
+        if next != origin
+            && crate::network::combat::collision_position_passable(world, unit, next.0, next.1)
+        {
+            let angle = crate::game::arc_angle(next.0 - unit.x, next.1 - unit.y).to_radians();
+            let speed = crate::network::combat::terrain_speed(world, unit);
+            steering::apply(
+                world,
+                unit,
+                (
+                    crate::game::arc_cos(angle) * speed,
+                    crate::game::arc_sin(angle) * speed,
+                ),
+                dt,
+            );
+        }
+    }
 }
 
 /// Snapshot fields comparable to ParLogicMoveTiming158.

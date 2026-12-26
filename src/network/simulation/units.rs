@@ -119,11 +119,12 @@ pub fn simulate_allied_units(
         let ramming = unit_has_stance(world, allied_id, 4);
         let boosting = unit_has_stance(world, allied_id, 5) && snapshot.elevation > 0.0;
         if crate::network::units::unit_bound_to_logic(world, allied_id) {
+            let now = *world.game_state.simulation_time.read();
             if crate::network::units::update_logic_controller(
                 world,
                 &snapshot,
                 delta_ticks,
-                Some(*world.game_state.simulation_time.read()),
+                Some(now),
             ) && !ramming
             {
                 changed = true;

@@ -1,6 +1,6 @@
 //! Command positions use the ordinary controller motion phase, including
 //! on the tick that dequeues a waypoint. Velocity survives command changes.
-use super::{advance_unit_order, ordered_unit_path};
+use super::advance_unit_order;
 use crate::{
     game::{angle_distance, arc_angle, content::unit_movement, unit_types::unit_stats},
     network::{
@@ -86,6 +86,7 @@ fn steer(
     can_move: bool,
     dt: f32,
 ) -> bool {
+    let shared = goal;
     let goal = if order.command == 5 {
         goal
     } else {
@@ -101,44 +102,21 @@ fn steer(
     }
     let mut arrive = order.queue.is_empty();
     if unit_is_grounded(u.elevation) && order.stances & (1 << 4) == 0 {
-        let path = ordered_unit_path(world, &u, goal.0, goal.1);
+        let path = super::flow::request(world, &u, goal, shared);
         moving &= path.should_move;
-        // A new field is queued by the main thread. Even if the worker
-        // finishes immediately, the requesting frame cannot consume it.
-        if path.next.is_some() {
-            let key = (world_to_tile(goal.0), world_to_tile(goal.1));
-            let now = *world.game_state.simulation_time.read();
-            let prev = world
-                .game_state
-                .extras
-                .path_requests
-                .insert(u.id, (key, now));
-            moving &= prev.is_some_and(|(p, t)| p == key && now - t < 10.);
-        }
-        if moving {
+        if path.should_move {
             dest = (path.dest_x, path.dest_y);
-            if path.next.is_some() {
-                let grid = crate::network::combat::enemy::control_costs(
+            if let Some((x, y)) = path.next.filter(|_| {
+                unit_movement(u.unit_type).naval
+                    && world_to_tile(dest.0) == world_to_tile(u.x)
+                    && world_to_tile(dest.1) == world_to_tile(u.y)
+            }) {
+                moving &= crate::network::combat::collision_position_passable(
                     world,
-                    crate::network::combat::enemy::NavigationClass::for_control(u.unit_type),
-                    u.team,
+                    &u,
+                    x as f32 * 8.,
+                    y as f32 * 8.,
                 );
-                let snapped = (
-                    world_to_tile(goal.0) as f32 * 8.,
-                    world_to_tile(goal.1) as f32 * 8.,
-                );
-                if (snapped.0 - u.x).abs() + (snapped.1 - u.y).abs() <= 240.
-                    && super::control_ray(
-                        world,
-                        &grid.terrain,
-                        (u.x, u.y),
-                        snapped,
-                        unit_hit_size(u.unit_type),
-                        true,
-                    )
-                {
-                    dest = snapped;
-                }
             }
         }
         let center = (

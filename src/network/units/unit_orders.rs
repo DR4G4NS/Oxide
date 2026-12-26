@@ -25,6 +25,7 @@ use crate::network::wire::{
     broadcast_placement_power_configs, encode_block_snapshot, nearest_opposing_unit,
 };
 
+pub(crate) mod flow;
 pub(crate) mod waypoint;
 
 #[derive(Debug)]
@@ -117,19 +118,24 @@ fn control_ray(
 
 fn segment_touches_tile(start: (f32, f32), end: (f32, f32), tile: (i32, i32), radius: f32) -> bool {
     let (mut enter, mut exit) = (0.0_f32, 1.0_f32);
-    for (a, b, center) in [(start.0, end.0, tile.0), (start.1, end.1, tile.1)] {
-        let offset = center as f32 * 8.0 - a;
+    // Clip against the open rectangle. Round the edges in world space
+    // before subtracting the origin, so sliding along a wall is tangent.
+    for (a, b, cell) in [(start.0, end.0, tile.0), (start.1, end.1, tile.1)] {
+        let center = (cell as f32 * 8. - radius) + radius;
+        let low = center - radius;
+        let high = center + radius;
         if a == b {
-            if offset.abs() > radius {
+            if a <= low || a >= high {
                 return false;
             }
             continue;
         }
-        let first = (offset - radius) / (b - a);
-        let last = (offset + radius) / (b - a);
-        enter = enter.max(first.min(last));
-        exit = exit.min(first.max(last));
-        if enter > exit {
+        let inv = (b - a).recip();
+        let t0 = (low - a) * inv;
+        let t1 = (high - a) * inv;
+        enter = enter.max(t0.min(t1));
+        exit = exit.min(t0.max(t1));
+        if enter >= exit {
             return false;
         }
     }
@@ -841,3 +847,27 @@ use crate::network::units::*;
 
 use crate::network::combat::*;
 use crate::network::economy::*;
+
+#[cfg(test)]
+mod clearance_tests {
+    use super::segment_touches_tile;
+    #[test]
+    fn sliding_on_a_wall_does_not_obstruct_the_departing_ray() {
+        let at = (21, 13);
+        let r = 7.9;
+        assert!(!segment_touches_tile(
+            (175.9, 107.48539),
+            (176., 56.),
+            at,
+            r
+        ));
+        assert!(!segment_touches_tile((175.9, 104.), (175.9, 56.), at, r));
+        assert!(segment_touches_tile(
+            (175.89, 107.48539),
+            (176., 56.),
+            at,
+            r
+        ));
+        assert!(segment_touches_tile((175.9, 104.), (174., 56.), at, r));
+    }
+}

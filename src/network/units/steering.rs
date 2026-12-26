@@ -43,7 +43,18 @@ pub(crate) fn visuals(world: &DynamicWorld, u: &mut EnemyUnit, mine: Option<i32>
     if u.elevation < 0.09 {
         return;
     }
-    update_flight_wobble(u, *world.game_state.simulation_time.read(), dt);
+    flight_visuals(u, mine, *world.game_state.simulation_time.read(), dt);
+}
+
+pub(super) fn flight_visuals(u: &mut EnemyUnit, mine: Option<i32>, now: f32, dt: f32) {
+    if u.elevation < 0.09 {
+        return;
+    }
+    update_flight_wobble(u, now, dt);
+    face_preferred(u, mine, dt);
+}
+
+pub(super) fn face_preferred(u: &mut EnemyUnit, mine: Option<i32>, dt: f32) {
     let preferred = if let Some(p) = mine {
         arc_angle((p >> 16) as f32 * 8. - u.x, p as i16 as f32 * 8. - u.y)
     } else if u.velocity_x * u.velocity_x + u.velocity_y * u.velocity_y >= 0.01
@@ -56,7 +67,7 @@ pub(crate) fn visuals(world: &DynamicWorld, u: &mut EnemyUnit, mine: Option<i32>
     look(u, preferred, dt);
 }
 
-fn apply(world: &DynamicWorld, u: &mut EnemyUnit, vec: Point, dt: f32) {
+pub(super) fn apply(world: &DynamicWorld, u: &mut EnemyUnit, vec: Point, dt: f32) {
     if !vec.0.is_finite() || !vec.1.is_finite() || vec == (0., 0.) {
         return;
     }

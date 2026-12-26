@@ -220,6 +220,7 @@ impl TowardNavigationCache {
 /// CommandAI and LogicAI share a terrain cost grid per movement class and team.
 /// The individual order is deliberately absent from the key.
 pub(crate) struct ControlCosts {
+    pub flows: parking_lot::Mutex<crate::network::units::unit_orders::flow::Fields>,
     pub terrain: Vec<u32>,
     pub dangerous: Vec<bool>,
     pub water: Vec<bool>,
@@ -232,6 +233,7 @@ pub(crate) fn build_control_costs(
 ) -> ControlCosts {
     let cells = navigation_cells(world);
     ControlCosts {
+        flows: Default::default(),
         terrain: (0..cells.len())
             .map(|i| path_cell_cost(world, &cells, i, class, team, true))
             .collect(),

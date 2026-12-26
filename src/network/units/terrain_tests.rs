@@ -507,3 +507,150 @@ fn command_waypoints_preserve_inertia_brake_and_finish_in_order() {
         std::fs::write(std::path::Path::new(&dir).join("waypoints.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn command_flow_around_barriers_matches_steering_and_order_completion() {
+    run_flow(false);
+}
+
+#[test]
+fn logic_flow_follows_barriers_and_retains_its_destination() {
+    run_flow(true);
+}
+
+fn run_flow(logic: bool) {
+    let mut data = vec![];
+    let mut routes = 0;
+    let mut finishes = 0;
+    for kind in 0..UNIT_COUNT as i16 {
+        let Some(s) = unit_stats(kind).filter(|s| {
+            s.command_ai
+                && s.commands & 1 != 0
+                && !s.internal
+                && if logic {
+                    s.logic_controllable
+                } else {
+                    !crate::game::content::unit_movement(kind).flying
+                }
+        }) else {
+            continue;
+        };
+        for scenario in 0..if logic { 3 } else { 6 } {
+            let mut world = authority_world();
+            let floor = if s.water_move { 22 } else { 33 };
+            world.floors.fill(floor);
+            let mut walls = vec![];
+            let (a, b) = match scenario {
+                0 => {
+                    walls.extend((12..=21).map(|y| (18, y)));
+                    ((72., 151.5), (235.25, 153.))
+                }
+                1 => {
+                    walls.extend((15..=24).map(|x| (x, 18)));
+                    ((147., 225.), (175., 70.))
+                }
+                2 => {
+                    walls.extend((9..=26).map(|y| (21, y)));
+                    ((253., 128.), (68., 150.))
+                }
+                3 => {
+                    walls.extend((14..=26).map(|y| (18, y)));
+                    walls.extend((9..18).map(|x| (x, 14)));
+                    ((96., 156.), (230., 173.))
+                }
+                4 => {
+                    walls.extend((5..=16).map(|y| (14, y)));
+                    walls.extend((15..=28).map(|y| (24, y)));
+                    ((50., 74.), (266., 202.))
+                }
+                _ => {
+                    walls.extend((12..=21).map(|y| (24, y)));
+                    ((56., 170.), (243., 174.))
+                }
+            };
+            let id = spawn_unit_world(&world, kind, 1, a.0, a.1, 137.).unwrap();
+            routes += 1;
+            data.write_s(kind).unwrap();
+            data.write_i(id).unwrap();
+            data.write_s(floor).unwrap();
+            data.write_i(scenario).unwrap();
+            for v in [a.0, a.1, b.0, b.1] {
+                data.write_f(v).unwrap();
+            }
+            data.write_i(walls.len() as i32).unwrap();
+            for (x, y) in walls {
+                let pos = (x << 16) | y;
+                data.write_i(pos).unwrap();
+                world.tiles.insert(
+                    pos,
+                    DynamicTile {
+                        position: pos,
+                        block: 216,
+                        team: 1,
+                        enabled: true,
+                        ..Default::default()
+                    },
+                );
+            }
+            let mut order = fresh_command_order(id, 0);
+            order.target_x = Some(b.0);
+            order.target_y = Some(b.1);
+            if logic {
+                order.logic_control = crate::network::world::logic_control::PATHFIND;
+                world.enemies.get_mut(&id).unwrap().authority = UnitAuthority::Logic {
+                    processor_pos: (1 << 16) | 1,
+                    processor_generation: 0,
+                    remaining_ticks: 600.,
+                };
+            }
+            world.unit_orders.insert(id, order);
+            let mut done = false;
+            let duration = if logic { 540 } else { 840 };
+            data.write_i(duration).unwrap();
+            for tick in 1..=duration {
+                world
+                    .game_state
+                    .world_ticks
+                    .store(tick as u64, Ordering::Relaxed);
+                *world.game_state.simulation_time.write() = 1000. + tick as f32;
+                let mut u = world.enemies.get(&id).unwrap().clone();
+                if logic {
+                    assert!(update_logic_controller(
+                        &world,
+                        &u,
+                        1.,
+                        Some(1000. + tick as f32)
+                    ));
+                } else if !apply_ordered_unit_movement(&world, &u, 1.) {
+                    unit_orders::waypoint::idle(&world, &mut u, 1.);
+                }
+                done = world
+                    .unit_orders
+                    .get(&id)
+                    .is_none_or(|o| o.target_x.is_none());
+                let u = world.enemies.get(&id).unwrap();
+                for v in [u.x, u.y, u.velocity_x, u.velocity_y, u.rotation] {
+                    assert!(v.is_finite());
+                    data.write_f(v).unwrap();
+                }
+                data.write_bool(done).unwrap();
+            }
+            finishes += i32::from(done);
+        }
+    }
+    assert_eq!(
+        (routes, finishes),
+        if logic { (165, 0) } else { (228, 227) }
+    );
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join(if logic {
+                "logic-routes.bin"
+            } else {
+                "flow-routes.bin"
+            }),
+            data,
+        )
+        .unwrap();
+    }
+}

@@ -36,6 +36,16 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
     ))
 }
 
+/// Treads and crawling segments sample the surrounding tiles after
+/// velocity integration and before the controller chooses its next speed.
+pub(super) fn sample_chassis(world: &DynamicWorld, unit: &EnemyUnit, delta: f32) {
+    if unit_stats(unit.unit_type).is_some_and(|s| s.tank || s.crawl) {
+        if let Some(body) = Body::sample(unit) {
+            body.supporting_floor(world, delta, true);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Body {
     id: i32,
@@ -77,7 +87,7 @@ impl Body {
         })
     }
 
-    fn supporting_floor(&self, world: &DynamicWorld, delta: f32) -> i16 {
+    fn supporting_floor(&self, world: &DynamicWorld, delta: f32, controller: bool) -> i16 {
         let stats = self.stats;
         if stats.tank || stats.crawl || stats.leg_count != 0 {
             let contacts = &world.game_state.extras.ground_contacts;
@@ -86,6 +96,13 @@ impl Body {
                 .remove(&self.id)
                 .map(|(_, state)| state)
                 .unwrap_or_else(|| self.first_contact());
+            if !controller && contact.sampled && (contact.x, contact.y) == (self.x, self.y) {
+                let deep = contact.deep_floor;
+                contact.sampled = false;
+                contacts.insert(self.id, contact);
+                return deep;
+            }
+            contact.sampled = controller;
             if stats.leg_count != 0 {
                 self.step_legs(world, &mut contact, delta);
             } else if stats.tank || self.moving {
@@ -124,6 +141,7 @@ impl Body {
             })
             .collect();
         GroundContact {
+            sampled: false,
             slowdown: 1.0,
             deep_floor: 0,
             x: self.x,
@@ -291,7 +309,7 @@ pub(crate) fn simulate_drowning(world: &DynamicWorld, out: &dyn FrameEmit, delta
     let mut changed = false;
     let mut killed = Vec::new();
     for body in bodies {
-        let floor = block_stats(body.supporting_floor(world, delta));
+        let floor = block_stats(body.supporting_floor(world, delta, false));
         let Some(mut unit) = world.enemies.get_mut(&body.id) else {
             continue;
         };
