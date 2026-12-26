@@ -838,8 +838,8 @@ pub fn encode_unit_cargo_unload_point_sync(
         false,
         false,
     )?;
-    output.write_s(configured_item(&tile.config).unwrap_or(-1))?;
-    output.write_bool(false)?; // stale is a transient client-side flag.
+    output.write_s(super::distribution::cargo_filter(tile))?;
+    output.write_bool(tile.ammo_units > 0.5)?;
     Ok(())
 }
 
@@ -1321,7 +1321,12 @@ pub fn encode_basic_modules_sync_with_items(
         u8::from(has_items) | (u8::from(has_power) << 1) | (u8::from(has_liquids) << 2) | 8,
     )?;
     if has_items {
-        let items: Vec<_> = items_source
+        let single = [(tile.stored_item, 1)];
+        let slot = matches!(tile.block, 274..=276)
+            && tile.stored_amount > 0
+            && crate::game::content::item_stats(tile.stored_item).is_some();
+        let mut items: Vec<_> = items_source
+            .or_else(|| slot.then_some(single.as_slice()))
             .map(|source| source.to_vec())
             .unwrap_or_else(|| {
                 tile.inventory
@@ -1330,6 +1335,7 @@ pub fn encode_basic_modules_sync_with_items(
                     .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
                     .collect()
             });
+        items.sort_unstable_by_key(|entry| entry.0);
         output.write_s(i16::try_from(items.len()).unwrap_or(i16::MAX))?;
         for (item, amount) in items {
             output.write_s(item)?;
@@ -1420,7 +1426,11 @@ pub fn encode_unit_cargo_loader_sync(
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
     encode_basic_modules_sync(output, tile, power, true, true, true)?;
-    output.write_i(-1)?; // no tethered cargo unit in a newly constructed payload
+    output.write_i(if tile.stored_amount > 0 {
+        tile.stored_amount
+    } else {
+        -1
+    })?;
     Ok(())
 }
 

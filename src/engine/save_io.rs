@@ -1443,7 +1443,9 @@ fn write_building_tail(
         252 => write_build_tower_tail(out, tile)?,
         281 => out.extend_from_slice(&tile.stored_amount.to_be_bytes()),
         282 => {
-            out.extend_from_slice(&tile.stored_item.to_be_bytes());
+            out.extend_from_slice(
+                &crate::network::buildings::distribution::cargo_filter(tile).to_be_bytes(),
+            );
             out.push(u8::from(tile.ammo_units > 0.5));
         }
         335 | 336 => {
@@ -1659,6 +1661,9 @@ pub(crate) fn apply_msav_building_tail_revision(
     }
     match tile.block {
         257 | 258 | 260 => crate::network::buildings::conveyor::read_tail(tile, extra, revision),
+        259 | 264 | 265 | 268..=270 | 272..=274 | 278..=280 | 282 | 412 | 414 => {
+            crate::network::buildings::distribution::read_tail(tile, extra, revision)
+        }
         430 | 431 | 437..=442 | 445 | 446 => {
             crate::network::buildings::logic_io::read_tail(tile, extra, revision)
         }
@@ -1735,13 +1740,6 @@ pub(crate) fn apply_msav_building_tail_revision(
         281 => {
             if extra.len() >= 4 {
                 tile.stored_amount = i32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
-            }
-            Ok(())
-        }
-        282 => {
-            if extra.len() >= 3 {
-                tile.stored_item = i16::from_be_bytes(extra[..2].try_into().unwrap_or([0; 2]));
-                tile.ammo_units = if extra[2] != 0 { 1.0 } else { 0.0 };
             }
             Ok(())
         }

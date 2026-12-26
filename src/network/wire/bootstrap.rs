@@ -173,23 +173,7 @@ fn network_building_state(
             tile.position, err
         );
     }
-    if matches!(tile.block, 259 | 279) && tile.conveyor_items.is_empty() {
-        for &(item, count) in &tile.inventory {
-            for _ in 0..count.min(10) {
-                tile.conveyor_items.push((item, 0.0));
-            }
-        }
-        tile.inventory.clear();
-        tile.stored_item = tile
-            .conveyor_items
-            .first()
-            .map(|(item, _)| *item)
-            .unwrap_or(-1);
-        tile.stored_amount = i32::try_from(tile.conveyor_items.len()).unwrap_or(0);
-        if !tile.conveyor_items.is_empty() {
-            tile.stack_link = tile.position;
-        }
-    }
+    crate::network::buildings::distribution::restore_inventory(&mut tile);
     (tile, None)
 }
 

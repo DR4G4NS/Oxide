@@ -346,7 +346,7 @@ pub(crate) fn simulate_cargo_units(world: &DynamicWorld, delta_ticks: f32) -> bo
         .filter(|tile| tile.block == CARGO_UNLOAD)
         .map(|tile| {
             let (x, y) = tile_center(tile.position, tile.block);
-            let item = configured_unload_item(&tile);
+            let item = crate::network::buildings::distribution::cargo_filter(&tile);
             (
                 tile.position,
                 tile.team,
@@ -443,22 +443,6 @@ pub(crate) fn simulate_cargo_units(world: &DynamicWorld, delta_ticks: f32) -> bo
         let _ = CARGO_LOADER_CAPACITY;
     }
     changed
-}
-
-fn configured_unload_item(tile: &DynamicTile) -> i16 {
-    if tile.stored_item >= 0 {
-        return tile.stored_item;
-    }
-    // TypeIO item config: tag 0 + i32 id, or a bare id.
-    match tile.config.as_slice() {
-        [0, rest @ ..] if rest.len() >= 4 => {
-            i32::from_be_bytes(rest[..4].try_into().unwrap_or([0; 4])) as i16
-        }
-        bytes if bytes.len() >= 4 => {
-            i32::from_be_bytes(bytes[..4].try_into().unwrap_or([0; 4])) as i16
-        }
-        _ => -1,
-    }
 }
 
 fn move_unit_towards(world: &DynamicWorld, id: i32, tx: f32, ty: f32, delta_ticks: f32) -> bool {

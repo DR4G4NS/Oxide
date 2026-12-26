@@ -398,12 +398,18 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (0..447).contains(&tile.block)
             && tile.rotation < 4
             && (construct || (-1..22).contains(&tile.stored_item))
-            && (0..=1_000_000).contains(&tile.stored_amount)
+            && if tile.block == 281 {
+                // A manifold unit ID, or -1 until the loader is tethered.
+                tile.stored_amount >= -1
+            } else {
+                (0..=1_000_000).contains(&tile.stored_amount)
+            }
             && tile.production_progress.is_finite()
             && (tile.production_progress >= 0.0
                 || tile.block == 366 && tile.production_progress >= -100.0)
             && tile.transport_progress.is_finite()
-            && tile.transport_progress >= 0.0
+            && (tile.transport_progress >= 0.0
+                || (matches!(tile.block, 272..=276) && tile.transport_progress >= -1.0))
             && tile.ammo_units.is_finite()
             && (0.0..=1000.0).contains(&tile.ammo_units)
             && tile.inventory.len() <= 64
@@ -499,7 +505,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     tile.stack_link = tile.position;
                 }
             }
-            if tile.stored_amount == 0 {
+            if tile.stored_amount == 0 && tile.block != 282 {
                 tile.stored_item = -1;
             }
             if tile.liquid_amount <= 0.0001 {

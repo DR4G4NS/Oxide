@@ -30,6 +30,7 @@ pub(crate) use plans::{
 pub(crate) mod config;
 pub mod conveyor;
 pub mod data;
+pub(crate) mod distribution;
 pub(crate) mod logic_io;
 pub mod placement;
 pub mod power;
@@ -45,3 +46,5 @@ pub(crate) mod unit_block;
 
 #[cfg(test)]
 mod body_tests;
+#[cfg(test)]
+mod distribution_tests;

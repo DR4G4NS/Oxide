@@ -45,7 +45,7 @@ pub fn selected_item(object: &[u8]) -> Option<Option<i16>> {
 }
 
 pub fn selected_liquid(object: &[u8]) -> Option<Option<i16>> {
-    // Desktop 158.1 currently registers eleven liquids (IDs 0..10).
+    // The two initialized targets register eleven liquids (IDs 0..10).
     content_selection(object, CONTENT_LIQUID, 11)
 }
 
