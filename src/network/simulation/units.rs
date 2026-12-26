@@ -397,20 +397,25 @@ pub fn simulate_allied_units(
         let ramming = unit_has_stance(world, allied_id, 4);
         let boosting = unit_has_stance(world, allied_id, 5) && snapshot.elevation > 0.0;
         if crate::network::units::unit_bound_to_logic(world, allied_id) {
-            if crate::network::units::apply_logic_unit_movement(world, &snapshot, delta_ticks)
-                && !ramming
+            if crate::network::units::update_logic_controller(
+                world,
+                &snapshot,
+                delta_ticks,
+                Some(*world.game_state.simulation_time.read()),
+            ) && !ramming
             {
                 changed = true;
+            }
+            if let Some(moved) = world.enemies.get(&allied_id) {
+                snapshot = moved.clone();
             }
             if unit_mining(world, allied_id) {
                 simulate_logic_mining(world, &snapshot, delta_ticks);
                 changed = true;
-                continue;
             }
             if unit_logic_firing(world, allied_id) {
                 simulate_logic_fire(world, out, &snapshot, delta_ticks);
                 changed = true;
-                continue;
             }
             if unit_logic_building(world, allied_id) {
                 simulate_logic_build(world, out, &snapshot, delta_ticks);
@@ -1140,6 +1145,14 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
                 .map(|session| session.boosting)
         });
         let target = f32::from(controlled_boosting.unwrap_or_else(|| {
+            if matches!(snapshot.authority, UnitAuthority::Logic { .. }) {
+                return world
+                    .game_state
+                    .extras
+                    .logic_controls
+                    .get(&id)
+                    .is_some_and(|c| c.boost);
+            }
             let mining = world
                 .unit_orders
                 .get(&id)

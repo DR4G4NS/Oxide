@@ -5559,7 +5559,11 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(simulate_allied_units(&world, &DashMap::new(), 10.0));
     let routed_nova = world.enemies.get(&nova.id).unwrap();
     let nova_distance = (routed_nova.x - nova_x).hypot(routed_nova.y - nova_y);
-    assert!(nova_distance <= 8.25 + 0.001);
+    // Unit.speed(): Nova at full elevation travels 0.55 * 2.0 per tick.
+    assert!(
+        (nova_distance - 11.0).abs() < 0.001,
+        "boosted distance {nova_distance}"
+    );
     drop(routed_nova);
     let nova_snapshot = world.enemies.get(&nova.id).unwrap().clone();
     let mut sync = Vec::new();

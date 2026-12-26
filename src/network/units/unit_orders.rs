@@ -342,19 +342,31 @@ pub(crate) fn route_unit_movement(
 
 pub(crate) fn unit_mining(world: &DynamicWorld, id: i32) -> bool {
     world
-        .unit_orders
+        .game_state
+        .extras
+        .logic_controls
         .get(&id)
-        .map(|order| order.target_kind == 6)
-        .unwrap_or(false)
+        .is_some_and(|c| c.mine_tile.is_some())
+        || world
+            .unit_orders
+            .get(&id)
+            .map(|order| order.target_kind == 6)
+            .unwrap_or(false)
 }
 
 /// Point-targeted logic fire and aim orders.
 pub(crate) fn unit_logic_firing(world: &DynamicWorld, id: i32) -> bool {
     world
-        .unit_orders
+        .game_state
+        .extras
+        .logic_controls
         .get(&id)
-        .map(|order| matches!(order.target_kind, 7 | 8))
-        .unwrap_or(false)
+        .is_some_and(|c| c.aim.is_some())
+        || world
+            .unit_orders
+            .get(&id)
+            .map(|order| matches!(order.target_kind, 7 | 8))
+            .unwrap_or(false)
 }
 
 /// Logic aim/fire: the bound unit stops, aims at the ordered point and (for

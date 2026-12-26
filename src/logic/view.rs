@@ -493,7 +493,7 @@ impl<'a> WorldView<'a> {
             return;
         };
         let radius = if radius.is_finite() {
-            radius as f32
+            radius as f32 * 8.0
         } else {
             0.0
         };
@@ -532,37 +532,39 @@ impl<'a> WorldView<'a> {
         let Some(unit_id) = state.bound_unit else {
             return;
         };
-        let aim = match target {
-            LObject::Unit(id) => self
-                .world
-                .enemies
-                .get(id)
-                .map(|unit| (Some(*id), f64::from(unit.x), f64::from(unit.y))),
+        use crate::state::game_state::LogicAim;
+        let aim = match *target {
+            LObject::Unit(id) => self.world.enemies.get(&id).map(|u| LogicAim {
+                x: u.x,
+                y: u.y,
+                unit: Some(id),
+                building: None,
+                shoot,
+            }),
             LObject::Building(pos) => {
-                let x = ((pos >> 16) as i16) as f32 * 8.0;
-                let y = ((*pos & 0xffff) as i16) as f32 * 8.0;
-                Some((None, f64::from(x), f64::from(y)))
+                let block =
+                    crate::network::buildings::construction::effective_block(self.world, pos);
+                let (x, y) = crate::network::economy::building_center(pos, block);
+                (block > 0).then_some(LogicAim {
+                    x,
+                    y,
+                    unit: None,
+                    building: Some(pos),
+                    shoot,
+                })
             }
             _ => None,
         };
-        if let Some((tracked, tx, ty)) = aim {
-            if let Some(mut order) = self.world.unit_orders.get_mut(&unit_id) {
-                order.command = 0;
-                order.target_kind = if shoot { 7 } else { 8 };
-                order.target_id = tracked.unwrap_or(-1);
-                order.target_x = Some(tx as f32);
-                order.target_y = Some(ty as f32);
-                order.stances &= !1; // no hold stance while aiming
-            }
-        } else if let Some(mut order) = self.world.unit_orders.get_mut(&unit_id) {
-            // mainTarget = null: no observable aim point, so a previous
-            // aim/fire order ends. Non-firing orders are left untouched.
-            if matches!(order.target_kind, 7 | 8) {
-                order.target_kind = 0;
-                order.target_x = None;
-                order.target_y = None;
-                order.target_id = -1;
-            }
+        let mut controller = self
+            .world
+            .game_state
+            .extras
+            .logic_controls
+            .entry(unit_id)
+            .or_default();
+        controller.aim = aim;
+        if aim.is_none() {
+            controller.shooting = false;
         }
     }
 
@@ -687,8 +689,20 @@ impl<'a> WorldView<'a> {
         };
         if let Some(mut order) = self.world.unit_orders.get_mut(&unit_id) {
             order.logic_control = crate::network::world::logic_control::STOP;
+            order.target_kind = 0;
+            order.target_id = -1;
             order.target_x = None;
             order.target_y = None;
+        }
+        self.world
+            .game_state
+            .extras
+            .logic_controls
+            .entry(unit_id)
+            .or_default()
+            .mine_tile = None;
+        if let Some(mut unit) = self.world.enemies.get_mut(&unit_id) {
+            unit.build_plans.clear();
         }
     }
 
@@ -702,48 +716,76 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// ucontrol boost: toggles the boosting stance (bit 5).
     pub fn ucontrol_boost(&self, state: &ExecutorState, enabled: bool) {
-        let Some(unit_id) = state.bound_unit else {
+        if let Some(id) = state.bound_unit {
+            self.world
+                .game_state
+                .extras
+                .logic_controls
+                .entry(id)
+                .or_default()
+                .boost = enabled;
+        }
+    }
+
+    /// Validate the selected tile immediately. An invalid request clears
+    /// mining without changing the movement or weapon target.
+    pub fn ucontrol_mine(&self, state: &ExecutorState, x: f64, y: f64) {
+        use crate::network::combat::enemy::world_to_tile;
+        use crate::network::units::mining::{mine_rate, unit_mine_result};
+        let Some(id) = state.bound_unit else { return };
+        let Some((kind, team, ux, uy)) = self
+            .world
+            .enemies
+            .get(&id)
+            .map(|u| (u.unit_type, u.team, u.x, u.y))
+        else {
             return;
         };
-        if let Some(mut order) = self.world.unit_orders.get_mut(&unit_id) {
-            if enabled {
-                order.stances |= 1 << 5;
-            } else {
-                order.stances &= !(1 << 5);
+        let Some(stats) = crate::game::unit_types::unit_stats(kind) else {
+            return;
+        };
+        if stats.mine_tier < 0 || mine_rate(self.world, team, stats) <= 0.0 {
+            return;
+        }
+        let tx = world_to_tile(x as f32 * 8.0);
+        let ty = world_to_tile(y as f32 * 8.0);
+        let position = (tx << 16) | ty;
+        let valid = (0..self.world.width).contains(&tx)
+            && (0..self.world.height).contains(&ty)
+            && crate::game::within(ux, uy, tx as f32 * 8.0, ty as f32 * 8.0, stats.mine_range)
+            && unit_mine_result(self.world, stats, position).is_some();
+        self.world
+            .game_state
+            .extras
+            .logic_controls
+            .entry(id)
+            .or_default()
+            .mine_tile = valid.then_some(position);
+        if let Some(mut order) = self.world.unit_orders.get_mut(&id) {
+            if order.target_kind == 6 {
+                order.target_kind = 0;
+                order.target_x = None;
+                order.target_y = None;
             }
         }
     }
 
-    /// ucontrol mine: sets the mining target (order kind 6).
-    pub fn ucontrol_mine(&self, state: &ExecutorState, x: f64, y: f64) {
-        let Some(unit_id) = state.bound_unit else {
-            return;
-        };
-        if let Some(mut order) = self.world.unit_orders.get_mut(&unit_id) {
-            order.command = 0;
-            order.target_kind = 6;
-            order.target_x = Some(x as f32);
-            order.target_y = Some(y as f32);
-            order.target_id = -1;
-            order.stances &= !1; // no hold stance while mining
-        }
-    }
-
-    /// ucontrol shoot/target: aims the bound unit at a point; fires when
-    /// `shoot` is set (order kind 7 = aim+fire).
     pub fn ucontrol_shoot(&self, state: &ExecutorState, x: f64, y: f64, shoot: bool) {
-        let Some(unit_id) = state.bound_unit else {
-            return;
-        };
-        if let Some(mut order) = self.world.unit_orders.get_mut(&unit_id) {
-            order.command = 0;
-            order.target_kind = if shoot { 7 } else { 8 };
-            order.target_x = Some(x as f32);
-            order.target_y = Some(y as f32);
-            order.target_id = -1;
-            order.stances &= !1; // no hold stance while aiming
+        if let Some(id) = state.bound_unit {
+            self.world
+                .game_state
+                .extras
+                .logic_controls
+                .entry(id)
+                .or_default()
+                .aim = Some(crate::state::game_state::LogicAim {
+                x: x as f32 * 8.0,
+                y: y as f32 * 8.0,
+                unit: None,
+                building: None,
+                shoot,
+            });
         }
     }
 

@@ -78,9 +78,11 @@ impl WorldView<'_> {
                     Shooting => num(player.map_or_else(
                         || {
                             self.world
-                                .unit_orders
+                                .game_state
+                                .extras
+                                .logic_controls
                                 .get(&id)
-                                .is_some_and(|order| order.target_kind == 7)
+                                .is_some_and(|control| control.shooting)
                         },
                         |p| p.shooting,
                     )),

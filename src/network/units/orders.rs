@@ -342,7 +342,17 @@ pub(crate) fn refresh_logic_control(
             .entry(unit_id)
             .or_default();
     }
-    acquire_logic_control(world, unit_id, processor_pos, LOGIC_CONTROL_TIMEOUT_TICKS)
+    if !acquire_logic_control(world, unit_id, processor_pos, LOGIC_CONTROL_TIMEOUT_TICKS) {
+        return false;
+    }
+    world
+        .unit_orders
+        .entry(unit_id)
+        .or_insert_with(|| UnitOrder {
+            unit_id,
+            ..Default::default()
+        });
+    true
 }
 
 /// Rust port of `unit.resetController()` restricted to logic control: drops

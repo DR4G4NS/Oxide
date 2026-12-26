@@ -4376,3 +4376,6 @@ mod sensor_tests;
 
 #[path = "locate_tests.rs"]
 mod locate_tests;
+
+#[path = "controller_tests.rs"]
+mod controller_tests;

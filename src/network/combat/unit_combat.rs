@@ -691,13 +691,9 @@ pub(crate) fn damaged_allied_building_target(
 }
 
 pub(crate) fn boost_properties(unit_type: i16) -> Option<(f32, f32, f32)> {
-    match unit_type {
-        5 => Some((1.5, 0.08, 0.08)),
-        6 => Some((1.6, 0.07, 0.07)),
-        7 => Some((2.0, 0.05, 0.05)),
-        8 => Some((2.4, 0.02, 0.02)),
-        _ => None,
-    }
+    crate::game::unit_types::unit_stats(unit_type)
+        .filter(|s| s.can_boost && !crate::game::content::unit_movement(unit_type).flying)
+        .map(|s| (s.boost_multiplier, s.rise_speed, s.descent_speed))
 }
 
 pub(crate) fn effective_unit_damage_multiplier(unit: &EnemyUnit) -> f32 {

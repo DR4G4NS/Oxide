@@ -134,6 +134,11 @@ pub struct UnitStats {
     pub max_range: f32,
     /// UnitComp.sense reads the raw content value even without Payloadc.
     pub type_payload_capacity: f32,
+    pub boost_multiplier: f32,
+    pub rise_speed: f32,
+    pub descent_speed: f32,
+    pub wobble: bool,
+    pub floor_multiplier: f32,
 }
 
 pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =

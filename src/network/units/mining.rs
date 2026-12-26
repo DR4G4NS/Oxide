@@ -31,15 +31,7 @@ pub(crate) fn active_mine_tile(
     if let Some(player) = controlling_player {
         player.mining_position
     } else if matches!(enemy.authority, UnitAuthority::Logic { .. }) {
-        world.unit_orders.get(&enemy.id).and_then(|order| {
-            if order.target_kind != 6 {
-                return None;
-            }
-            let x = crate::network::combat::enemy::world_to_tile(order.target_x?);
-            let y = crate::network::combat::enemy::world_to_tile(order.target_y?);
-            ((0..world.width).contains(&x) && (0..world.height).contains(&y))
-                .then_some((x << 16) | y)
-        })
+        logic_mine_tile(world, enemy.id)
     } else {
         world
             .mono_mining_targets
@@ -55,6 +47,26 @@ pub(crate) fn active_mine_tile(
         crate::game::within(x, y, enemy.x, enemy.y, stats.mine_range)
             && crate::network::units::mining::unit_mine_result(world, stats, position).is_some()
     })
+}
+
+/// Older checkpoints encoded a mining order in the movement slot.
+pub(crate) fn logic_mine_tile(world: &DynamicWorld, id: i32) -> Option<i32> {
+    if let Some(tile) = world
+        .game_state
+        .extras
+        .logic_controls
+        .get(&id)
+        .and_then(|c| c.mine_tile)
+    {
+        return Some(tile);
+    }
+    let order = world.unit_orders.get(&id)?;
+    if order.target_kind != 6 {
+        return None;
+    }
+    let x = crate::network::combat::enemy::world_to_tile(order.target_x?);
+    let y = crate::network::combat::enemy::world_to_tile(order.target_y?);
+    ((0..world.width).contains(&x) && (0..world.height).contains(&y)).then_some((x << 16) | y)
 }
 
 /// MinerComp.getMineResult, independent of the issuing controller.

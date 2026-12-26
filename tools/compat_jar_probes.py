@@ -44,6 +44,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicControl.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
+         str(REPO_ROOT / "tools/inspect/CheckLogicOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckSensors.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
@@ -296,6 +297,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_locations_and_tile_layers_match_bound_units_teams_and_visibility",
         ], "CheckLogicLocations", "OK LExecutor locate and getBlock=720")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
+            "logic_movement_mining_boost_and_aim_survive_interleaved_orders",
+            "logic_mono_keeps_mining_in_flight_for_480_ticks",
+        ], "CheckLogicOrders", "OK LogicAI flight+mining ticks=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_ORDERS_FIXTURES", [
             "command_stances_and_miner_targets_follow_live_ore_quadrants",
             "miner_transfer_ticks_and_command_queue_match_client",

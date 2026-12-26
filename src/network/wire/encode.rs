@@ -694,6 +694,17 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
         );
         let (aim_x, aim_y) = if let Some(player) = controlling_player.as_ref() {
             (player.mouse_x, player.mouse_y)
+        } else if let Some(aim) = world
+            .game_state
+            .extras
+            .logic_controls
+            .get(&enemy.id)
+            .and_then(|c| c.aim)
+        {
+            world
+                .weapon_aims
+                .get(&(false, enemy.id))
+                .map_or((aim.x, aim.y), |aim| *aim)
         } else if let Some(position) = mining_position {
             (
                 (position >> 16) as i16 as f32 * 8.0,
@@ -1117,7 +1128,16 @@ pub(crate) fn write_unit_sync(
         .and_then(|world| controlling_session_for_unit(world, unit.id))
         .map_or_else(
             || {
-                if support_ai {
+                if let Some(shooting) = world.and_then(|world| {
+                    world
+                        .game_state
+                        .extras
+                        .logic_controls
+                        .get(&unit.id)
+                        .map(|c| c.shooting)
+                }) {
+                    shooting
+                } else if support_ai {
                     support_target.is_some()
                         && crate::network::combat::unit_combat::unit_can_shoot(unit)
                         && world.is_some_and(|world| {

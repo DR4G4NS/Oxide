@@ -11,7 +11,6 @@ use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::valid_logic_config;
 use crate::network::buildings::snapshot::*;
 use crate::network::combat::enemy::base_building_at;
-use crate::network::combat::unit_combat::{collect_allied_weapon_fire, spawn_allied_weapon_fire};
 use crate::network::combat::*;
 use crate::network::economy::*;
 use crate::network::protocol::*;
@@ -292,36 +291,31 @@ pub(crate) fn empty_logic_program() -> Arc<crate::logic::Program> {
     })
 }
 
-/// Game ticks simulated per world-loop step for a target TPS (SOL-005).
-/// Official server runs at 60 TPS with delta 1.0; the legacy port default of
-/// 10 TPS (100 ms step) keeps delta 6.0, preserving the exact same
-/// accumulated simulation time.
+/// The miner and weapon components run independently of LogicAI movement.
 pub fn simulate_logic_mining(world: &DynamicWorld, snapshot: &EnemyUnit, delta_ticks: f32) {
-    let Some(order) = world
-        .unit_orders
-        .get(&snapshot.id)
-        .map(|order| order.clone())
-    else {
+    let Some(position) = crate::network::units::mining::logic_mine_tile(world, snapshot.id) else {
         return;
     };
-    let target_x = order.target_x.unwrap_or(snapshot.x);
-    let target_y = order.target_y.unwrap_or(snapshot.y);
-    let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
-        return;
-    };
-    // A logic mining order assigns mineTile only. Motion belongs to the
-    // independent LogicAI movement command.
-    let tile_x = crate::network::combat::enemy::world_to_tile(target_x);
-    let tile_y = crate::network::combat::enemy::world_to_tile(target_y);
-    if !(0..world.width).contains(&tile_x)
-        || !(0..world.height).contains(&tile_y)
-        || (tile_x as f32 * 8.0 - snapshot.x).hypot(tile_y as f32 * 8.0 - snapshot.y)
-            > stats.mine_range
+    if snapshot.update_building
+        && snapshot
+            .build_plans
+            .first()
+            .is_some_and(|p| unit_within_build_range(snapshot, p.position))
     {
         return;
     }
-    let position = (tile_x << 16) | tile_y;
-    crate::network::units::mining::advance_mine_tile(world, snapshot, position, delta_ticks);
+    if !crate::network::units::mining::advance_mine_tile(world, snapshot, position, delta_ticks) {
+        if let Some(mut controller) = world.game_state.extras.logic_controls.get_mut(&snapshot.id) {
+            controller.mine_tile = None;
+        }
+        if let Some(mut order) = world.unit_orders.get_mut(&snapshot.id) {
+            if order.target_kind == 6 {
+                order.target_kind = 0;
+                order.target_x = None;
+                order.target_y = None;
+            }
+        }
+    }
 }
 
 pub fn simulate_logic_fire(
@@ -330,58 +324,83 @@ pub fn simulate_logic_fire(
     snapshot: &EnemyUnit,
     delta_ticks: f32,
 ) {
-    let Some(order) = world
-        .unit_orders
+    use crate::state::game_state::LogicAim;
+    let controls = &world.game_state.extras.logic_controls;
+    let (aim, boost) = controls
         .get(&snapshot.id)
-        .map(|order| order.clone())
-    else {
+        .map_or((None, false), |c| (c.aim, c.boost));
+    let Some(mut aim) = aim.or_else(|| {
+        // Compatibility with checkpoints that shared a single order slot.
+        let order = world.unit_orders.get(&snapshot.id)?;
+        if !matches!(order.target_kind, 7 | 8) {
+            return None;
+        }
+        Some(LogicAim {
+            x: order.target_x?,
+            y: order.target_y?,
+            unit: (order.target_id >= 0).then_some(order.target_id),
+            building: None,
+            shoot: order.target_kind == 7,
+        })
+    }) else {
         return;
     };
-    // ucontrol targetp tracks a UNIT object: re-read its CURRENT position on
-    // every fire tick (Java keeps the Teamc reference). A dead/gone target
-    // falls back to the last stored coordinates.
-    let (target_x, target_y) = if order.target_kind == 7 || order.target_kind == 8 {
-        match world.enemies.get(&order.target_id) {
-            Some(target) => (target.x, target.y),
-            None => (
-                order.target_x.unwrap_or(snapshot.x),
-                order.target_y.unwrap_or(snapshot.y),
-            ),
-        }
-    } else {
-        (
-            order.target_x.unwrap_or(snapshot.x),
-            order.target_y.unwrap_or(snapshot.y),
-        )
+    let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
+        return;
     };
+    let mut extra = 0.0;
+    if let Some(id) = aim.unit {
+        if let Some(target) = world.enemies.get(&id) {
+            aim.x = target.x;
+            aim.y = target.y;
+            extra = crate::game::content::unit_movement(target.unit_type).hit_size / 2.0;
+        }
+    } else if let Some(pos) = aim.building {
+        let block = crate::network::buildings::construction::effective_block(world, pos);
+        extra = f32::from(crate::game::content::block_size(block)) * 4.0;
+    }
+    let shoot = aim.shoot
+        && !(boost && stats.can_boost)
+        && stats.mounts > 0
+        && crate::game::within(
+            snapshot.x,
+            snapshot.y,
+            aim.x,
+            aim.y,
+            stats.max_range + extra,
+        );
+    controls.entry(snapshot.id).or_default().shooting = shoot;
     world
         .weapon_aims
-        .insert((false, snapshot.id), (target_x, target_y));
-    let angle = (target_x - snapshot.x)
-        .atan2(target_y - snapshot.y)
-        .to_degrees();
-    let mut fires = None;
-    if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-        unit.velocity_x = 0.0;
-        unit.velocity_y = 0.0;
-        unit.rotation = angle;
-        if order.target_kind == 7 {
-            let distance = (target_x - unit.x).hypot(target_y - unit.y);
-            fires = collect_allied_weapon_fire(&mut unit, delta_ticks, distance);
-        }
+        .insert((false, snapshot.id), (aim.x, aim.y));
+    if !shoot {
+        return;
     }
+    let dx = aim.x - snapshot.x;
+    let dy = aim.y - snapshot.y;
+    let fires = if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
+        if stats.omni_movement {
+            let angle = dy.atan2(dx).to_degrees().rem_euclid(360.0);
+            unit.rotation =
+                unit_move_toward_angle(unit.rotation, angle, stats.rotate_speed * delta_ticks);
+        }
+        collect_allied_weapon_fire_tick(&mut unit, delta_ticks, dx.hypot(dy))
+    } else {
+        None
+    };
     if let Some(fires) = fires {
-        spawn_allied_weapon_fire(
+        spawn_weapon_fire_for_team(
             world,
             out,
             &fires,
             snapshot.id,
-            -1,
-            None,
+            aim.unit.unwrap_or(-1),
+            aim.building,
             snapshot.x,
             snapshot.y,
-            target_x,
-            target_y,
+            aim.x,
+            aim.y,
+            snapshot.team,
         );
     }
 }

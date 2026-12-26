@@ -58,8 +58,23 @@ pub(crate) struct LocatedTarget {
     pub building: Option<i32>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LogicAim {
+    pub x: f32,
+    pub y: f32,
+    pub unit: Option<i32>,
+    pub building: Option<i32>,
+    pub shoot: bool,
+}
+
 #[derive(Default, Debug)]
 pub(crate) struct LogicControlState {
+    /// LogicAI movement, mining, boost, and weapon targets are independent.
+    /// The existing UnitOrder stores only the movement part of new commands.
+    pub mine_tile: Option<i32>,
+    pub boost: bool,
+    pub aim: Option<LogicAim>,
+    pub shooting: bool,
     pub target_timer: f32,
     pub locates: HashMap<(u64, usize), Option<LocatedTarget>>,
     pub radars: HashMap<(u64, usize), Option<i32>>,

@@ -42,16 +42,18 @@ pub(crate) fn logic_move_at(
     delta_ticks: f32,
 ) {
     let (_, accel, _, _, _) = unit_move_physics(unit.unit_type);
-    let target_len = target_vx.hypot(target_vy);
+    let target_len = (target_vx * target_vx + target_vy * target_vy).sqrt();
     let dvx = target_vx - unit.velocity_x;
     let dvy = target_vy - unit.velocity_y;
     let limit = accel * target_len * delta_ticks;
-    let change_len = dvx.hypot(dvy).min(limit);
-    if change_len > 0.0 {
-        let scale = change_len / dvx.hypot(dvy).max(0.0001);
-        unit.velocity_x += dvx * scale;
-        unit.velocity_y += dvy * scale;
-    }
+    let length_sq = dvx * dvx + dvy * dvy;
+    let scale = if length_sq > limit * limit {
+        (limit * limit / length_sq).sqrt()
+    } else {
+        1.0
+    };
+    unit.velocity_x += dvx * scale;
+    unit.velocity_y += dvy * scale;
 }
 
 /// UnitComp.rotateMove (UnitComp.java:146-152) for `!omniMovement` types.
@@ -85,10 +87,10 @@ pub(crate) fn integrate_unit_velocity(unit: &mut EnemyUnit, unit_type: i16, delt
     let py = unit.y;
     unit.x += unit.velocity_x * delta_ticks;
     unit.y += unit.velocity_y * delta_ticks;
-    if (unit.x - px).abs() <= 0.0001 {
+    if (unit.x - px).abs() <= 0.000001 {
         unit.velocity_x = 0.0;
     }
-    if (unit.y - py).abs() <= 0.0001 {
+    if (unit.y - py).abs() <= 0.000001 {
         unit.velocity_y = 0.0;
     }
     let scale = (1.0 - drag * delta_ticks).max(0.0);
@@ -107,10 +109,10 @@ pub(crate) fn integrate_unit_velocity_drag(
     let py = unit.y;
     unit.x += unit.velocity_x * delta_ticks;
     unit.y += unit.velocity_y * delta_ticks;
-    if (unit.x - px).abs() <= 0.0001 {
+    if (unit.x - px).abs() <= 0.000001 {
         unit.velocity_x = 0.0;
     }
-    if (unit.y - py).abs() <= 0.0001 {
+    if (unit.y - py).abs() <= 0.000001 {
         unit.velocity_y = 0.0;
     }
     let drag = drag * drag_multiplier.max(0.0);
@@ -158,20 +160,28 @@ fn logic_move_to(
         crate::network::combat::unit_combat::effective_unit_speed_on_floor(unit, Some(floor));
     let dx = target_x - unit.x;
     let dy = target_y - unit.y;
-    let distance = dx.hypot(dy);
-    if distance <= 0.001 {
+    let length_sq = dx * dx + dy * dy;
+    if length_sq == 0.0 {
         return;
     }
     let length = if circle_length <= 0.001 {
         1.0
     } else {
-        ((distance - circle_length) / smooth).clamp(-1.0, 1.0)
+        ((length_sq.sqrt() - circle_length) / smooth).clamp(-1.0, 1.0)
     };
-    if length <= 0.0 {
+    let desired = speed * length;
+    let scale = (desired * desired / length_sq).sqrt();
+    let (mut desired_x, mut desired_y) = (dx * scale, dy * scale);
+    if length < 0.0 {
+        if length >= -0.5 || (unit.elevation < 0.09 && circle_length == 1.0) {
+            return;
+        }
+        desired_x = -desired_x;
+        desired_y = -desired_y;
+    }
+    if desired_x == 0.0 && desired_y == 0.0 {
         return;
     }
-    let desired_x = dx / distance * speed * length;
-    let desired_y = dy / distance * speed * length;
     if omni {
         logic_move_at(unit, desired_x, desired_y, delta_ticks);
     } else {
@@ -252,11 +262,33 @@ pub(crate) fn clamp_ground_unit_to_solids(
     }
 }
 
-/// One LogicAI movement pass: VelComp integration then control-mode switch.
+/// Timing fixtures for the isolated VelComp + LogicAI.updateMovement pass.
+#[cfg(test)]
 pub(crate) fn apply_logic_unit_movement(
     world: &DynamicWorld,
     snapshot: &EnemyUnit,
     delta_ticks: f32,
+) -> bool {
+    update_logic_controller(world, snapshot, delta_ticks, None)
+}
+
+/// AIController.updateVisuals applies a small translation between velocity
+/// integration and steering. Its phase depends on the world's simulation clock.
+pub(crate) fn update_flight_wobble(unit: &mut EnemyUnit, time: f32, delta: f32) {
+    if unit.elevation >= 0.09
+        && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| s.wobble)
+    {
+        let phase = (time + ((unit.id % 10) * 12) as f32) / 25.0;
+        unit.x += crate::game::arc_sin(phase) * 0.05 * delta * unit.elevation;
+        unit.y += crate::game::arc_cos(phase) * 0.05 * delta * unit.elevation;
+    }
+}
+
+pub(crate) fn update_logic_controller(
+    world: &DynamicWorld,
+    snapshot: &EnemyUnit,
+    delta_ticks: f32,
+    time: Option<f32>,
 ) -> bool {
     if !unit_bound_to_logic(world, snapshot.id) {
         return false;
@@ -282,6 +314,9 @@ pub(crate) fn apply_logic_unit_movement(
     let Some(mut unit) = world.enemies.get_mut(&snapshot.id) else {
         return false;
     };
+    if let Some(time) = time {
+        update_flight_wobble(&mut unit, time, delta_ticks);
+    }
     match order.logic_control {
         crate::network::world::logic_control::MOVE => {
             if let (Some(target_x), Some(target_y)) = (order.target_x, order.target_y) {

@@ -1165,7 +1165,7 @@ pub fn run_instruction(
                 let target = state.eval(target);
                 let xv = state.eval(x).num() as f32;
                 let yv = state.eval(y).num() as f32;
-                let shooting = state.eval(shoot).num() != 0.0;
+                let shooting = lvar_bool(&state.eval(shoot));
                 w.set_logic_shoot(&target, Some((xv, yv)), shooting, -1, state.privileged);
             }
         }
@@ -1177,7 +1177,7 @@ pub fn run_instruction(
                     LObject::Unit(id) => id,
                     _ => -1,
                 };
-                let shooting = state.eval(shoot).num() != 0.0 && unit_id >= 0;
+                let shooting = lvar_bool(&state.eval(shoot)) && unit_id >= 0;
                 w.set_logic_shoot(&target, None, shooting, unit_id, state.privileged);
             }
         }
@@ -1264,7 +1264,7 @@ pub fn run_instruction(
                             w.ucontrol_flag(state, state.eval(value).num());
                         }
                         UcOp::Boost(enabled) => {
-                            w.ucontrol_boost(state, state.eval(enabled).num() != 0.0);
+                            w.ucontrol_boost(state, lvar_bool(&state.eval(enabled)));
                         }
                         UcOp::Mine(x, y) => {
                             w.ucontrol_mine(state, state.eval(x).num(), state.eval(y).num());
@@ -1289,7 +1289,7 @@ pub fn run_instruction(
                                 state,
                                 state.eval(x).num(),
                                 state.eval(y).num(),
-                                state.eval(shoot).num() != 0.0,
+                                lvar_bool(&state.eval(shoot)),
                             );
                         }
                         UcOp::Target(x, y, shoot) => {
@@ -1297,7 +1297,7 @@ pub fn run_instruction(
                                 state,
                                 state.eval(x).num(),
                                 state.eval(y).num(),
-                                state.eval(shoot).num() != 0.0,
+                                lvar_bool(&state.eval(shoot)),
                             );
                         }
                         UcOp::Build(x, y, block, rotation, config) => {
@@ -1333,7 +1333,7 @@ pub fn run_instruction(
                         UcOp::Targetp(unit, shoot) => {
                             let target = state.eval(unit);
                             let target = target.objval.clone();
-                            w.ucontrol_targetp(state, &target, state.eval(shoot).num() != 0.0);
+                            w.ucontrol_targetp(state, &target, lvar_bool(&state.eval(shoot)));
                         }
                         UcOp::PayDrop => {
                             w.ucontrol_paydrop(state);
@@ -1701,7 +1701,7 @@ pub fn run_instruction(
             }
             if let Some(w) = world {
                 let id = weather_id_from_lvar(&state.eval(weather));
-                let on = state.eval(enabled).num() != 0.0;
+                let on = lvar_bool(&state.eval(enabled));
                 w.set_weather(id, on);
             }
         }
