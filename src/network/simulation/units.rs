@@ -501,6 +501,7 @@ pub(crate) fn finish_ai_reconstruction(
             },
         );
     }
+    crate::network::buildings::construction::cores::register(world, team, position, block);
     crate::network::buildings::plans::placed(world, team, position, block);
     let placement_changes = building_placement::after_placement(world, position, &config);
     let final_config = world

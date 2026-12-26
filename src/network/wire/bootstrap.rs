@@ -379,8 +379,10 @@ pub(crate) fn fresh_world_from_template_for_mode(
     // containing the first core for each team; the list is authoritative.
     let cores = DashMap::new();
     let team_core_lists = DashMap::new();
+    let strategy = crate::state::strategy::Strategy::default();
     for building in &base_map.buildings {
         if (339..=344).contains(&building.block) {
+            strategy.core_order.register(building.team);
             let core = TeamCore {
                 position: building.position,
                 block: building.block,
@@ -504,7 +506,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_000),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        strategy: Default::default(),
+        strategy,
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),

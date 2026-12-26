@@ -526,7 +526,7 @@ impl Default for WaveRules {
 }
 
 /// Shared default TeamRule instance (all official defaults).
-pub(crate) static DEFAULT_TEAM_RULE: TeamRule = TeamRule {
+const DEFAULT_TEAM_RULE: TeamRule = TeamRule {
     protect_cores: true,
     check_placement: true,
     cheat: false,
@@ -583,7 +583,16 @@ impl WaveRules {
 
     /// Official `Rules.teams.get(team)` — the per-team rule or the default.
     pub(crate) fn team_rule(&self, team: u8) -> &TeamRule {
-        self.team_rules.get(&team).unwrap_or(&DEFAULT_TEAM_RULE)
+        const DERELICT: TeamRule = TeamRule {
+            protect_cores: false,
+            check_placement: false,
+            ..DEFAULT_TEAM_RULE
+        };
+        self.team_rules.get(&team).unwrap_or(if team == 0 {
+            &DERELICT
+        } else {
+            &DEFAULT_TEAM_RULE
+        })
     }
 
     /// Official `Rules.enemyCoreBuildRadius(team)`

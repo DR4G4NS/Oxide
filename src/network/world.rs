@@ -1171,6 +1171,7 @@ pub(crate) fn register_team_core(world: &DynamicWorld, team: u8, core: TeamCore)
     drop(entry);
     if let Some(representative) = representative {
         world.cores.insert(team, representative);
+        world.strategy.core_order.register(team);
     }
 }
 
@@ -1204,6 +1205,21 @@ pub(crate) fn unregister_team_core(
     if empty {
         world.team_core_lists.remove(&team);
         world.cores.remove(&team);
+        let wave_team = {
+            let rules = world.wave_rules.read();
+            rules.waves_enabled && rules.wave_team == team
+        };
+        if !wave_team
+            && !world
+                .tiles
+                .iter()
+                .any(|tile| tile.team == team && tile.position != position && tile.block > 0)
+            && !world.base_building_templates.iter().any(|b| {
+                b.team == team && b.position != position && !world.tiles.contains_key(&b.position)
+            })
+        {
+            world.strategy.core_order.remove(team);
+        }
     } else if let Some(representative) = representative {
         world.cores.insert(team, representative);
     }

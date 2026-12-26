@@ -157,6 +157,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicBuilders.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlacement.java"),
          str(REPO_ROOT / "tools/inspect/CheckReplacement.java"),
+         str(REPO_ROOT / "tools/inspect/CheckCoreUpgrades.java"),
+         str(REPO_ROOT / "tools/inspect/CheckCoreRegions.java"),
          str(REPO_ROOT / "tools/inspect/InspectBlockPlacement.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssistOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLiquidCrafterSnapshots.java"),
@@ -705,6 +707,12 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "initialized_replacement_groups_and_live_footprints_obey_ownership",
         ], "CheckReplacement", f"OK replacement build={target.build} pairs=13479 cases=49320 allowed=17113 breaks=399")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
+            "core_upgrades_finish_at_begin_place_and_remove_exactly_one_price",
+        ], "CheckCoreUpgrades", f"OK core upgrades build={target.build} cases=132 upgraded=94 removable=12")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
+            "no_build_regions_use_actual_turret_range_team_flags_and_nearest_protected_core",
+        ], "CheckCoreRegions", f"OK core regions build={target.build} cases=33264 allowed=20216")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")

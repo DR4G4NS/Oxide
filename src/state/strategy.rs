@@ -5,9 +5,43 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default)]
 pub(crate) struct Strategy {
+    pub core_order: CoreOrder,
     pub commanders: DashMap<u8, Commander>,
     pub bases: parking_lot::Mutex<HashMap<u8, Base>>,
     pub units: DashMap<i32, Orders>,
+}
+
+/// Teams.active breaks exact ties in polygon core protection. Crux is
+/// initialized before map buildings register, including in non-wave games.
+#[derive(Debug)]
+pub(crate) struct CoreOrder(parking_lot::Mutex<Vec<u8>>);
+
+impl Default for CoreOrder {
+    fn default() -> Self {
+        Self(parking_lot::Mutex::new(vec![2]))
+    }
+}
+
+impl CoreOrder {
+    pub fn register(&self, team: u8) {
+        let mut order = self.0.lock();
+        if !order.contains(&team) {
+            order.push(team);
+        }
+    }
+
+    pub fn remove(&self, team: u8) {
+        self.0.lock().retain(|&owner| owner != team);
+    }
+
+    pub fn sort(&self, teams: &mut [u8]) {
+        let order = self.0.lock();
+        let mut ranks = [usize::MAX; 256];
+        for (i, &team) in order.iter().enumerate() {
+            ranks[usize::from(team)] = i;
+        }
+        teams.sort_by_key(|&team| ranks[usize::from(team)]);
+    }
 }
 
 #[derive(Debug, Default)]

@@ -105,3 +105,195 @@ fn initialized_replacement_groups_and_live_footprints_obey_ownership() {
     fixture("replace", &data);
     assert_eq!((pairs, total, allowed, breaks), (13479, 49320, 17113, 399));
 }
+
+#[test]
+fn core_upgrades_finish_at_begin_place_and_remove_exactly_one_price() {
+    use super::spawn_unit_world;
+    use crate::{
+        game::{content::block_health, unit_types::RULES_ENV_DEFAULT},
+        network::{
+            core_inventory::core_item_capacity,
+            economy::{items_for_team, items_for_team_mut},
+            outbound::NOOP,
+            world::team_core_snapshot,
+        },
+    };
+    let mut data = Vec::new();
+    let mut granted = 0;
+    let mut can_break = 0;
+    for (base, next) in [
+        (339, 340),
+        (339, 341),
+        (340, 341),
+        (342, 343),
+        (342, 344),
+        (343, 344),
+    ] {
+        for team in [1, 2] {
+            for mode in 0..11 {
+                let mut world = builder_world();
+                let erekir = base >= 342;
+                let zone = erekir && mode != 5;
+                world.floors.fill(if zone { 78 } else { 33 });
+                {
+                    let mut r = world.wave_rules.write();
+                    r.waves_enabled = false;
+                    r.enemy_core_build_radius = 0.;
+                    r.planet = if erekir { "erekir" } else { "serpulo" }.into();
+                    r.env = if erekir { 17 } else { RULES_ENV_DEFAULT };
+                    r.build_cost_multiplier = match mode {
+                        3 => 1.25,
+                        9 => 0.25,
+                        _ => 1.,
+                    };
+                    r.infinite_resources = mode == 4;
+                    r.core_build_and_config = matches!(mode, 2 | 6 | 8);
+                }
+                place(&world, CENTER, base, team);
+                if matches!(mode, 6 | 7 | 9) {
+                    place(&world, (110 << 16) | 100, base, team);
+                }
+                let starting = if matches!(mode, 1 | 2 | 4 | 7) {
+                    20
+                } else if mode >= 9 {
+                    core_item_capacity(&world, team)
+                } else {
+                    11000
+                };
+                *items_for_team_mut(&world, team) = vec![starting; 22];
+                let u = spawn_unit_world(&world, 35, team, 480., 480., 130.).unwrap();
+                let unit = world.enemies.get(&u).unwrap().clone();
+                let allowed = plan_for_team(&world, CENTER, team, next);
+                let plan = UnitBuildPlan {
+                    block: next,
+                    position: CENTER,
+                    breaking: false,
+                    rotation: 0,
+                    config: vec![0],
+                };
+                let response = work::advance(&world, &NOOP, &unit, &plan, 0.5);
+                assert_eq!(allowed, matches!(response, work::Progress::Building));
+                let block = if allowed { next } else { base };
+                granted += usize::from(allowed);
+                let tile = world.tiles.get(&CENTER).unwrap().clone();
+                assert_eq!(
+                    (tile.block, tile.team, tile.health),
+                    (block, team, block_health(block))
+                );
+                assert!(!world.pending_builds.contains_key(&CENTER));
+                let cores = team_core_snapshot(&world, team);
+                assert_eq!(
+                    cores.iter().find(|c| c.position == CENTER).unwrap().block,
+                    block
+                );
+                data.write_s(base).unwrap();
+                data.write_s(next).unwrap();
+                data.write_b(team).unwrap();
+                data.write_b(mode).unwrap();
+                data.write_i(starting).unwrap();
+                data.write_b(u8::from(allowed)).unwrap();
+                data.write_s(block).unwrap();
+                data.write_f(tile.health).unwrap();
+                data.write_i(cores.len() as i32).unwrap();
+                data.write_i(cores[0].position).unwrap();
+                data.write_i(core_item_capacity(&world, team)).unwrap();
+                let permitted = replacement::break_allowed(&world, team, CENTER);
+                data.write_b(u8::from(permitted)).unwrap();
+                can_break += usize::from(permitted);
+                for item in items_for_team(&world, team) {
+                    data.write_i(item).unwrap();
+                }
+            }
+        }
+    }
+    assert_eq!((granted, can_break), (94, 12));
+    fixture("upgrades", &data);
+}
+
+fn plan_for_team(world: &DynamicWorld, position: i32, team: u8, block: i16) -> bool {
+    work::valid(
+        world,
+        team,
+        &UnitBuildPlan {
+            position,
+            block,
+            rotation: 0,
+            breaking: false,
+            config: vec![0],
+        },
+    )
+}
+
+#[test]
+fn no_build_regions_use_actual_turret_range_team_flags_and_nearest_protected_core() {
+    use crate::game::unit_types::RULES_ENV_DEFAULT;
+    let mut data = Vec::new();
+    let mut count = 0;
+    let mut accepted = 0;
+    for mode in 0..14 {
+        let world = builder_world();
+        let (team, enemy) = match mode {
+            8 | 9 => (2, 1),
+            12 => (3, 1),
+            13 => (1, 3),
+            _ => (1, 2),
+        };
+        {
+            let mut r = world.wave_rules.write();
+            r.enemy_core_build_radius = if mode == 0 { 0. } else { 88. };
+            r.waves_enabled = mode == 8;
+            r.pvp = mode == 9;
+            r.polygon_core_protection = matches!(mode, 1 | 2 | 11..=13);
+            r.place_range_check = matches!(mode, 3..=7 | 10 | 11);
+            r.core_capture = mode == 10;
+            r.block_limits.insert(216, 1);
+            let f = r.team_rules.entry(enemy).or_default();
+            f.protect_cores = !matches!(mode, 2 | 5 | 6);
+            f.check_placement = !matches!(mode, 4 | 6);
+            f.extra_core_build_radius = if mode == 7 { 68. } else { 0. };
+        }
+        for (x, y, block, owner) in [
+            (
+                if mode == 13 { 104 } else { 32 },
+                64,
+                339,
+                if mode == 13 { enemy } else { team },
+            ),
+            (
+                if mode == 13 { 32 } else { 104 },
+                64,
+                339,
+                if mode == 13 { team } else { enemy },
+            ),
+            (10, 10, 216, team),
+            (84, 38, 217, enemy),
+            (91, 90, 219, enemy),
+            (53, 90, 217, 0),
+        ] {
+            place(&world, (x << 16) | y, block, owner);
+        }
+        data.write_b(mode).unwrap();
+        for block in [216, 217, 257, 252, 349, 353, 354, 364, 374] {
+            let erekir = matches!(block, 252 | 374);
+            {
+                let mut r = world.wave_rules.write();
+                r.planet = if erekir { "erekir" } else { "serpulo" }.into();
+                r.env = if erekir { 17 } else { RULES_ENV_DEFAULT };
+            }
+            for x in (8..137).step_by(4) {
+                for y in [28, 38, 48, 64, 67, 73, 90, 105] {
+                    let allowed = plan_for_team(&world, (x << 16) | y, team, block);
+                    count += 1;
+                    accepted += usize::from(allowed);
+                    data.write_s(block).unwrap();
+                    data.write_b(x as u8).unwrap();
+                    data.write_b(y as u8).unwrap();
+                    data.write_b(u8::from(allowed)).unwrap();
+                }
+            }
+        }
+        data.write_s(-1).unwrap();
+    }
+    fixture("core-regions", &data);
+    assert_eq!((count, accepted), (33264, 20216));
+}

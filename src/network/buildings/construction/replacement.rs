@@ -70,7 +70,7 @@ pub(super) fn fits(
                 continue;
             }
             let origin = base_origin(world, key);
-            let owner = world.base_buildings.get(&origin).map_or(0, |b| b.team);
+            let owner = effective_building_team(world, origin);
             (base, origin, owner, base_rotation(world, origin))
         };
         if existing == 0 {
@@ -114,7 +114,11 @@ pub(super) fn reuse(
     block: i16,
     rotation: u8,
 ) -> std::io::Result<bool> {
-    if effective_block(world, pos) != block {
+    let old = effective_block(world, pos);
+    if old != block {
+        if matches!(block, 339..=344) && matches!(old, 339..=344) {
+            return cores::upgrade(world, out, unit, team, pos, block, rotation);
+        }
         return Ok(false);
     }
     let owner = effective_building_team(world, pos);

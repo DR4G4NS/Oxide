@@ -2,6 +2,7 @@
 //! footprint helpers and the build/break scheduler + finish envelopes.
 //! The listener adapter re-exports these through crate::network::listener::*.
 
+pub(crate) mod cores;
 mod dismantle;
 pub(crate) mod replacement;
 mod resources;
@@ -1097,6 +1098,11 @@ pub(crate) fn effective_building_team(world: &DynamicWorld, position: i32) -> u8
                 .base_buildings
                 .get(&origin)
                 .map(|building| building.team)
+                .or_else(|| {
+                    matches!(base_block(world, origin), 339..=344)
+                        .then(|| core_team_at_position(world, origin))
+                        .flatten()
+                })
         })
         .unwrap_or(0)
 }
@@ -1148,13 +1154,17 @@ pub(crate) fn placement_blocked_by_cores(
     let (px, py) = building_world_center(position, block);
     if rules.polygon_core_protection {
         let mut closest: Option<(u8, f32)> = None;
-        for other in crate::network::world::registered_core_teams(world) {
+        let mut owners = crate::network::world::registered_core_teams(world);
+        world.strategy.core_order.sort(&mut owners);
+        for other in owners {
             if !rules.team_rule(other).protect_cores {
                 continue;
             }
             for core in crate::network::world::team_core_snapshot(world, other) {
                 let (cx, cy) = building_world_center(core.position, core.block);
-                let dist2 = (cx - px).hypot(cy - py);
+                let dx = cx - px;
+                let dy = cy - py;
+                let dist2 = dx * dx + dy * dy;
                 if closest.is_none_or(|(_, best)| dist2 < best) {
                     closest = Some((other, dist2));
                 }
@@ -1560,21 +1570,7 @@ pub(crate) fn finish_pending_build(
             pending.block,
         );
     }
-    // Register a freshly built core (339-344) so the team gains a real core:
-    // projectiles hit it via damage_team_core, items route to its team and it
-    // survives save/load (official TeamData.cores() adds it on build).
-    if matches!(pending.block, 339..=344) {
-        crate::network::world::register_team_core(
-            world,
-            pending.team,
-            TeamCore {
-                position: pending.position,
-                block: pending.block,
-                health: crate::game::content::block_health(pending.block),
-                max_health: crate::game::content::block_health(pending.block),
-            },
-        );
-    }
+    cores::register(world, pending.team, pending.position, pending.block);
     out.broadcast_critical(frame_generated_packet(
         CONSTRUCT_FINISH_PACKET_ID,
         &payload,

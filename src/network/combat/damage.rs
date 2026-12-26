@@ -1253,7 +1253,12 @@ pub(crate) fn heal_core_at(world: &DynamicWorld, team: u8, pos: i32, amount: f32
     let cores = team_core_snapshot(world, team);
     let primary = team == 1 && cores.first().map_or(world.core_position, |c| c.position) == pos;
     let (previous, max) = if primary {
-        (*world.game_state.core_health.read(), world.core_max_health)
+        (
+            *world.game_state.core_health.read(),
+            cores
+                .first()
+                .map_or(world.core_max_health, |core| core.max_health),
+        )
     } else {
         let core = cores.iter().find(|c| c.position == pos)?;
         (core.health, core.max_health)
