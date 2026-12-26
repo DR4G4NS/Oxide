@@ -973,12 +973,12 @@ fn ucontrol_inventory_subcommands_compile() {
     ));
     let program = compile("ucontrol itemTake core @copper 1").unwrap();
     match &program.instructions[0] {
-        Instr::Ucontrol(UcOp::ItemTake(_, item, _)) => assert_eq!(*item, 0),
+        Instr::Ucontrol(UcOp::ItemTake(_, Expr::Content(LObject::Item(0)), _)) => {}
         _ => panic!("expected ItemTake"),
     }
     let program = compile("ucontrol itemTake core @thorium 1").unwrap();
     match &program.instructions[0] {
-        Instr::Ucontrol(UcOp::ItemTake(_, item, _)) => assert_eq!(*item, 7),
+        Instr::Ucontrol(UcOp::ItemTake(_, Expr::Content(LObject::Item(7)), _)) => {}
         _ => panic!("expected ItemTake"),
     }
     // approach is implemented (LogicAI moveTo with the approach band).
@@ -4169,5 +4169,126 @@ fn message_statement_sets_success_and_clears_buffer() {
             !diagnostics.iter().any(|d| d.contains("'message'")),
             "message {kind} must not degrade: {diagnostics:?}"
         );
+    }
+}
+
+#[test]
+fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
+    use crate::network::codec::Writes;
+    use crate::network::economy::inventory_count;
+    use crate::network::world::DynamicTile;
+    let mut data = Vec::new();
+    let mut cases = 0;
+    let pos = (14 << 16) | 14;
+    // tick, operation (take copper, take lead, drop, discard), quantity,
+    // distance relative to the exclusive boundary, enemy and onlyDepositCore.
+    let steps = [
+        (89, 0, 999, -1., false, false),
+        (90, 0, 999, -1., true, false),
+        (90, 0, 999, 0.25, false, false),
+        (90, 0, 999, 0., false, false),
+        (90, 0, 999, -0.25, false, false),
+        (120, 2, 10, -1., false, false),
+        (179, 2, 10, -1., false, false),
+        (180, 2, 10, -1., false, true),
+        (180, 2, 10, -1., false, false),
+        (270, 1, 5, -1., false, false),
+        (270, 3, 0, 100., false, false),
+        (270, 1, 5, -1., false, false),
+        (300, 3, 0, 100., false, false),
+        (340, 0, 3, -1., false, false),
+        (360, 0, 10, -1., false, true),
+        (450, 2, 7, -1., false, false),
+        (540, 0, -1, -1., false, false),
+        (540, 0, 1, -1., false, false),
+    ];
+    for block in [345, 346, 339] {
+        for id in [0, 20, 21, 22, 35, 38, 44, 47, 50, 54, 58, 60] {
+            let (world, processor_pos) = ubind_world(1);
+            let view = WorldView {
+                world: &world,
+                processor_pos,
+                out: &crate::network::outbound::NOOP,
+            };
+            ubind_insert_unit(&world, 77, 1, id, 0.);
+            world.tiles.insert(
+                pos,
+                DynamicTile {
+                    position: pos,
+                    block,
+                    team: 1,
+                    occupied: vec![pos],
+                    inventory: vec![(0, 200), (1, 298)],
+                    enabled: true,
+                    ..Default::default()
+                },
+            );
+            let mut store = vec![0; 22];
+            store[0] = 200;
+            store[1] = 298;
+            *world.game_state.core_items.write() = store;
+            let size = crate::game::content::block_size(block);
+            let center = 112. + if size % 2 == 0 { 4. } else { 0. };
+            let range = 45. + f32::from(size) * 4.;
+            data.write_s(block).unwrap();
+            data.write_s(id).unwrap();
+            data.write_i(steps.len() as i32).unwrap();
+            for (tick, op, amount, dx, enemy, only_core) in steps {
+                let x = center + range + dx;
+                {
+                    let mut unit = world.enemies.get_mut(&77).unwrap();
+                    unit.x = x;
+                    unit.y = center;
+                }
+                *world.game_state.simulation_time.write() = tick as f32;
+                world.wave_rules.write().only_deposit_core = only_core;
+                world.tiles.get_mut(&pos).unwrap().team = if enemy { 2 } else { 1 };
+                let code = match op {
+                    0 => format!("set resource @copper\nucontrol itemTake stash resource {amount}"),
+                    1 => format!("ucontrol itemTake stash @lead {amount}"),
+                    2 => format!("ucontrol itemDrop stash {amount}"),
+                    _ => format!("ucontrol itemDrop @air {amount}"),
+                };
+                // Recompile at every instruction to exercise the shared
+                // transfer clock across processor programs.
+                let program = compile(&code).unwrap();
+                let mut state = ExecutorState::new(program.clone(), vec![]);
+                state.bound_unit = Some(77);
+                if let Some(index) = program.var_index("stash") {
+                    state.vars[index] = LVar::new_obj("stash", LObject::Building(pos));
+                }
+                for instr in &program.instructions {
+                    run_instruction(&mut state, Some(&view), instr);
+                }
+                data.write_i(tick).unwrap();
+                data.write_b(op).unwrap();
+                data.write_i(amount).unwrap();
+                data.write_f(x).unwrap();
+                data.write_f(center).unwrap();
+                data.write_bool(enemy).unwrap();
+                data.write_bool(only_core).unwrap();
+                let unit = world.enemies.get(&77).unwrap().clone();
+                for item in 0..=1 {
+                    data.write_i(inventory_count(&unit.items, item)).unwrap();
+                    let stored = if block == 339 {
+                        world.game_state.core_items.read()[item as usize]
+                    } else {
+                        inventory_count(&world.tiles.get(&pos).unwrap().inventory, item)
+                    };
+                    data.write_i(stored).unwrap();
+                }
+                if tick == 90 && !enemy && dx < 0. {
+                    let capacity = crate::game::unit_types::unit_stats(id)
+                        .unwrap()
+                        .item_capacity;
+                    assert_eq!(inventory_count(&unit.items, 0), capacity.min(200));
+                }
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 648);
+    if let Some(dir) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
+        std::fs::write(std::path::PathBuf::from(dir).join("logic-items.bin"), data).unwrap();
     }
 }

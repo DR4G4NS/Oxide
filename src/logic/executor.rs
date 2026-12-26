@@ -29,6 +29,9 @@ pub enum LObject {
     Unit(i32),
     /// UnitType content reference (`SpawnUnitI.type.obj()` instanceof UnitType).
     UnitType(i16),
+    Item(i16),
+    Block(i16),
+    Liquid(i16),
     /// Team content reference (`LVar.team()` instanceof Team).
     Team(u8),
     /// String value (print/printflush and set).
@@ -427,7 +430,7 @@ pub enum UcOp {
     /// itemDrop to amount — transfer items from the unit to a building.
     ItemDrop(Expr, Expr),
     /// itemTake from item amount — take items from a building into the unit.
-    ItemTake(Expr, i16, Expr),
+    ItemTake(Expr, Expr, Expr),
     /// shoot x y shoot — force the bound unit to aim and fire at a point.
     Shoot(Expr, Expr, Expr),
     /// target x y shoot — aim at a point (fires when shoot is non-zero).
@@ -621,12 +624,7 @@ pub struct ExecutorState {
     /// malformed statements). A rejected executor never runs, so the server
     /// fails loudly instead of executing a silently-degraded program.
     pub rejected: bool,
-    /// Official `LExecutor.unitTimeouts` (payDrop/payTake transfer delay),
-    /// keyed by unit id: last transfer time in executor ticks. A fresh
-    /// LExecutor starts with an empty map; recompiling a processor resets it.
-    pub unit_timeouts: std::collections::HashMap<i32, f64>,
-    /// Monotonic clock backing [`ExecutorState::unit_timeouts`]
-    /// (`Time.time`): +1 per `run_tick` call, which is one game tick.
+    /// Local elapsed ticks for standalone execution and sync cadence.
     pub exec_time: f64,
 }
 
@@ -649,7 +647,6 @@ impl ExecutorState {
             bind_cursors: Vec::new(),
             privileged: false,
             rejected: false,
-            unit_timeouts: std::collections::HashMap::new(),
             exec_time: 0.0,
         }
     }
@@ -680,6 +677,7 @@ impl ExecutorState {
 
     fn eval(&self, expr: &Expr) -> LVar {
         match expr {
+            Expr::Content(value) => LVar::new_obj("___content", value.clone()),
             Expr::Num(v) => LVar::new_num("___const", *v),
             Expr::Str(s) => LVar::new_obj("___str", LObject::Str(s.clone())),
             Expr::UnitType(id) => LVar::new_obj("___unit_type", LObject::UnitType(*id)),
@@ -741,6 +739,10 @@ fn display_cmd(kind: DrawType, x: i32, y: i32, p1: i32, p2: i32, p3: i32, p4: i3
 /// variable names/strings; these registries use the official v158.1 IDs.
 fn image_content_packed(value: &LVar) -> i32 {
     let name = match (&value.isobj, &value.objval) {
+        (true, LObject::Item(id)) => return i32::from(*id) << 5,
+        (true, LObject::Block(id)) => return (i32::from(*id) << 5) | 1,
+        (true, LObject::Liquid(id)) => return (i32::from(*id) << 5) | 4,
+        (true, LObject::UnitType(id)) => return (i32::from(*id) << 5) | 6,
         (true, LObject::Str(name)) => name.as_str(),
         (true, LObject::Unit(id)) => {
             return unit_name_from_id(*id as i16)
@@ -1282,12 +1284,14 @@ pub fn run_instruction(
                         }
                         UcOp::ItemTake(from, item, amount) => {
                             let from = state.eval(from);
-                            w.ucontrol_itemtake(
-                                state,
-                                &from,
-                                *item,
-                                state.eval(amount).num() as i32,
-                            );
+                            if let LObject::Item(item) = state.eval(item).objval {
+                                w.ucontrol_itemtake(
+                                    state,
+                                    &from,
+                                    item,
+                                    state.eval(amount).num() as i32,
+                                );
+                            }
                         }
                         UcOp::Shoot(x, y, shoot) => {
                             w.ucontrol_shoot(
@@ -1986,6 +1990,11 @@ pub fn java_double_to_string(value: f64) -> String {
 /// through the world when available), Enum/Team -> name, else "[object]".
 pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
     match &value.objval {
+        LObject::Item(id) => item_name_from_id(*id).unwrap_or("[object]").to_string(),
+        LObject::Liquid(id) => liquid_name_from_id(*id).unwrap_or("[object]").to_string(),
+        LObject::Block(id) => crate::game::block_names::block_name_from_id(*id)
+            .unwrap_or("[object]")
+            .to_string(),
         LObject::Str(s) => s.clone(),
         LObject::Unit(id) => crate::logic::ops::unit_name_from_id(*id as i16)
             .unwrap_or("[object]")
@@ -2133,6 +2142,8 @@ pub fn lvar_unit_type_object(value: &LVar) -> Option<i16> {
 
 pub fn lvar_content_filter(value: &LVar) -> Option<ContentFilter> {
     match &value.objval {
+        LObject::Block(id) => Some(ContentFilter::Block(*id)),
+        LObject::UnitType(id) => Some(ContentFilter::Unit(*id)),
         LObject::Str(name) => {
             let name = name.trim().trim_start_matches('@').trim_matches('"');
             if let Some(unit_id) = crate::network::units::parse_unit_type(name) {

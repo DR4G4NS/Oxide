@@ -2183,7 +2183,6 @@ pub fn simulate_mono_mining(
         });
     target.item_elapsed += dt;
     target.ore_elapsed += dt;
-    let core_distance = (snapshot.x - core_x).hypot(snapshot.y - core_y);
     if let Some(tile) = target.mine_tile {
         if !crate::network::units::mining::advance_mine_tile(world, &snapshot, tile, dt) {
             target.mine_tile = None;
@@ -2201,7 +2200,7 @@ pub fn simulate_mono_mining(
             world.mono_mining_targets.insert(unit_id, target);
             return false;
         }
-        if core_distance > stats.range {
+        if !crate::game::within(snapshot.x, snapshot.y, core_x, core_y, stats.range) {
             world.mono_mining_targets.insert(unit_id, target);
             return move_unit_toward(world, unit_id, core_x, core_y, dt);
         }
@@ -2280,7 +2279,7 @@ pub fn simulate_mono_mining(
     let (tx, ty) = ((pos >> 16) as f32 * 8.0, pos as i16 as f32 * 8.0);
     let distance = (snapshot.x - tx).hypot(snapshot.y - ty);
     let drop = crate::network::units::mining::unit_mine_result(world, stats, pos)
-        .filter(|_| distance <= stats.mine_range);
+        .filter(|_| crate::game::within(tx, ty, snapshot.x, snapshot.y, stats.mine_range));
     target.mine_tile = drop.map(|_| pos);
     world.mono_mining_targets.insert(unit_id, target);
     let moved = if distance > stats.mine_range / 2.0 {

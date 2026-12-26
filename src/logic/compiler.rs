@@ -6,8 +6,8 @@ use super::executor::{
     UlocKind, UlocSpec,
 };
 use super::ops::{
-    item_id_from_name, liquid_id_from_name, team_id_from_token, try_item_id_from_name, Cond,
-    FetchKind, LAccess, LookupKind, Op, TileLayer,
+    liquid_id_from_name, team_id_from_token, try_item_id_from_name, Cond, FetchKind, LAccess,
+    LookupKind, Op, TileLayer,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use std::sync::Arc;
 pub enum Expr {
     Num(f64),
     Str(String),
+    Content(LObject),
     /// Compile-time UnitType content (`@dagger` etc.).
     UnitType(i16),
     /// Compile-time Team content (`@crux` etc.).
@@ -734,7 +735,7 @@ impl Assembler {
                     }
                     "itemTake" if rest.len() >= 3 => {
                         let from = self.expr(&rest[0..1]);
-                        let item = item_id_from_name(rest[1].trim_start_matches('@'));
+                        let item = self.expr(&rest[1..2]);
                         let amount = self.expr(&rest[2..3]);
                         Instr::Ucontrol(UcOp::ItemTake(from, item, amount))
                     }
@@ -1318,6 +1319,17 @@ impl Assembler {
             return Expr::Num(value);
         }
         if !self.name_map.contains_key(&token) {
+            if let Some(name) = token.strip_prefix('@') {
+                if let Some(id) = try_item_id_from_name(name) {
+                    return Expr::Content(LObject::Item(id));
+                }
+                if let Some(id) = liquid_id_from_name(name) {
+                    return Expr::Content(LObject::Liquid(id));
+                }
+                if let Some(id) = crate::game::block_names::block_id_from_name(name) {
+                    return Expr::Content(LObject::Block(id));
+                }
+            }
             let name = token.trim().trim_start_matches('@').trim_matches('"');
             if let Some(id) = crate::network::units::parse_unit_type(name) {
                 return Expr::UnitType(id);

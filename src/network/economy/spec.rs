@@ -642,24 +642,33 @@ pub(crate) fn simulate_junctions(world: &DynamicWorld, delta_ticks: f32) -> bool
 }
 
 pub(crate) fn storage_capacity(block: i16) -> Option<i32> {
-    match block {
-        345 => Some(300),
-        346 => Some(1_000),
-        347 => Some(160),
-        348 => Some(900),
-        _ => None,
-    }
+    (345..=348)
+        .contains(&block)
+        .then(|| crate::game::content::block_stats(block).items)
 }
 
 pub(crate) fn storage_linked_to_core(world: &DynamicWorld, storage: &DynamicTile) -> bool {
-    storage.occupied.iter().any(|occupied| {
-        (0..4).any(|rotation| {
-            matches!(
-                base_block(world, offset_position(*occupied, rotation)),
-                339..=344
-            )
+    if !matches!(storage.block, 345 | 346) {
+        return false;
+    }
+    let cores = crate::network::world::team_core_snapshot(world, storage.team);
+    if !cores.is_empty() {
+        return cores.iter().any(|core| {
+            core.health > 0.0
+                && crate::network::core_inventory::touches_core(&storage.occupied, core)
+        });
+    }
+    // Some legacy maps provide the core only through base terrain.
+    storage.team == 1
+        && world.cores.is_empty()
+        && storage.occupied.iter().any(|occupied| {
+            (0..4).any(|rotation| {
+                matches!(
+                    base_block(world, offset_position(*occupied, rotation)),
+                    339..=344
+                )
+            })
         })
-    })
 }
 
 pub(crate) fn simulate_unloaders(world: &DynamicWorld, delta_ticks: f32) -> bool {

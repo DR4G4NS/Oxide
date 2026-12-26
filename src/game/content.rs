@@ -20,6 +20,22 @@ static UNIT_REQUIREMENTS: OnceLock<HashMap<i16, UnitRecipe>> = OnceLock::new();
 static UNIT_WEAPONS: OnceLock<HashMap<i16, Vec<UnitWeapon>>> = OnceLock::new();
 static UNIT_INVENTORY: OnceLock<HashMap<i16, UnitInventoryEntry>> = OnceLock::new();
 
+/// Initialized values exported by ExportBlockStats. Storage and logic
+/// consumers still apply any building-specific overrides.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BlockStats {
+    pub flags: u32,
+    pub items: i32,
+    pub liquids: f32,
+    pub always_allow_deposit: bool,
+}
+
+static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));
+
+pub fn block_stats(id: i16) -> BlockStats {
+    BLOCK_STATS.get(id as usize).copied().unwrap_or_default()
+}
+
 /// Initialized Block.itemDrop and Floor.wallOre. A natural solid block
 /// can expose its own item (graphitic wall) or its wall ore overlay.
 #[derive(Clone, Copy)]

@@ -713,7 +713,7 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
             };
             let x = (position >> 16) as f32 * 8.0;
             let y = position as i16 as f32 * 8.0;
-            (x - enemy.x).hypot(y - enemy.y) <= stats.mine_range
+            crate::game::within(x, y, enemy.x, enemy.y, stats.mine_range)
                 && crate::network::units::mining::unit_mine_result(world, stats, position).is_some()
         });
         let (aim_x, aim_y) = if let Some(player) = controlling_player.as_ref() {

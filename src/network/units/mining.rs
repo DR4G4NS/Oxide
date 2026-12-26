@@ -397,7 +397,7 @@ pub(crate) fn advance_mine_tile(
         accepts = held == item && amount < stats.item_capacity;
         if !accepts {
             if let Some((core, _, _)) = nearest_mining_core(world, snapshot)
-                .filter(|&(_, cx, cy)| (cx - snapshot.x).hypot(cy - snapshot.y) <= 220.0)
+                .filter(|&(_, cx, cy)| crate::game::within(cx, cy, snapshot.x, snapshot.y, 220.0))
             {
                 let accepted = crate::network::core_inventory::deposit_core_items(
                     world,
@@ -430,7 +430,7 @@ pub(crate) fn advance_mine_tile(
     };
     // A miner returning to the core can still have last tick's mineTile.
     // The transfer check precedes validMine's distance check.
-    if (x - snapshot.x).hypot(y - snapshot.y) > stats.mine_range {
+    if !crate::game::within(x, y, snapshot.x, snapshot.y, stats.mine_range) {
         unit.mine_progress = 0.0;
         return false;
     }

@@ -56,7 +56,26 @@ pub(crate) enum ItemStorageTarget {
 }
 
 impl ItemStorageTarget {
-    fn position(self) -> i32 {
+    pub(crate) fn team(self) -> u8 {
+        match self {
+            Self::Core { team, .. } | Self::Dynamic { team, .. } | Self::Conveyor { team, .. } => {
+                team
+            }
+        }
+    }
+
+    pub(crate) fn shared_inventory(self) -> bool {
+        matches!(
+            self,
+            Self::Core { .. }
+                | Self::Dynamic {
+                    linked_to_core: true,
+                    ..
+                }
+        )
+    }
+
+    pub(crate) fn position(self) -> i32 {
         match self {
             Self::Core { position, .. }
             | Self::Dynamic { position, .. }
@@ -165,11 +184,7 @@ pub(crate) fn player_can_transfer(
             .is_none_or(|combat| !combat.dead)
         && {
             // SOL-002: only transfer items with the owner team (or derelict).
-            let owner = match target {
-                ItemStorageTarget::Core { team, .. }
-                | ItemStorageTarget::Dynamic { team, .. }
-                | ItemStorageTarget::Conveyor { team, .. } => team,
-            };
+            let owner = target.team();
             owner == 0 || owner == player_team(world, player)
         }
         && {
@@ -280,6 +295,24 @@ pub(crate) fn withdraw_items_to_player(
     if wanted <= 0 {
         return None;
     }
+    let taken = withdraw_storage_items(world, target, item, wanted)?;
+    player.carried_item = item;
+    player.carried_amount += taken;
+    store_controlled_stack(world, player);
+    Some((target.position(), taken))
+}
+
+/// Withdraw a prevalidated quantity from the same inventory used by
+/// player transfers, including merged vaults and conveyor stacks.
+pub(crate) fn withdraw_storage_items(
+    world: &DynamicWorld,
+    target: ItemStorageTarget,
+    item: i16,
+    wanted: i32,
+) -> Option<i32> {
+    if !(0..crate::network::core_inventory::ITEM_COUNT as i16).contains(&item) || wanted <= 0 {
+        return None;
+    }
     let taken = match target {
         ItemStorageTarget::Core { team, .. }
         | ItemStorageTarget::Dynamic {
@@ -372,13 +405,7 @@ pub(crate) fn withdraw_items_to_player(
             taken
         }
     };
-    if taken <= 0 {
-        return None;
-    }
-    player.carried_item = item;
-    player.carried_amount += taken;
-    store_controlled_stack(world, player);
-    Some((target.position(), taken))
+    (taken > 0).then_some(taken)
 }
 
 pub(crate) fn encode_take_items_frame(

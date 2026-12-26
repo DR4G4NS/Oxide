@@ -11826,7 +11826,7 @@ fn logic_cannot_take_items_from_enemy_buildings() {
     let mut processor = erekir_like_tile(processor_pos, 432);
     processor.team = 5;
     processor.config = vec![1]; // any non-empty config is fine here
-    let mut container = erekir_like_tile(container_pos, 288);
+    let mut container = erekir_like_tile(container_pos, 345);
     container.team = 1;
     container.inventory = vec![(0, 10)]; // 10 copper
     world.tiles.insert(processor_pos, processor);
@@ -11839,6 +11839,10 @@ fn logic_cannot_take_items_from_enemy_buildings() {
     let program = crate::logic::compile("").unwrap();
     let mut state = crate::logic::ExecutorState::new(program, vec![]);
     state.bound_unit = Some(3_000_100);
+    state.exec_time = 100.;
+    let mut unit = legacy_weapons_make_enemy(3_000_100, DAGGER, 328., 320., 150.);
+    unit.team = 5;
+    world.enemies.insert(unit.id, unit);
     // The processor tries to take 5 copper from the container.
     let target = crate::logic::LObject::Building(container_pos);
     view.ucontrol_itemtake(&state, &crate::logic::LVar::new_obj("target", target), 0, 5);
@@ -11848,7 +11852,7 @@ fn logic_cannot_take_items_from_enemy_buildings() {
     };
     assert_eq!(after_count, 10, "enemy container untouched");
     // Same-team take works.
-    let mut own = erekir_like_tile(container_pos, 288);
+    let mut own = erekir_like_tile(container_pos, 345);
     own.team = 5;
     own.inventory = vec![(0, 10)];
     world.tiles.insert(container_pos, own);
@@ -11863,6 +11867,7 @@ fn logic_cannot_take_items_from_enemy_buildings() {
         inventory_count(&after.inventory, 0)
     };
     assert_eq!(after_count, 7, "own take works");
+    assert_eq!(world.enemies.get(&3_000_100).unwrap().items, vec![(0, 3)]);
 }
 
 #[test]

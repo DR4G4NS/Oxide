@@ -69,7 +69,7 @@ fn footprint(position: i32, block: i16) -> Vec<(i32, i32)> {
     result
 }
 
-fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
+pub(crate) fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
     let core_tiles = footprint(core.position, core.block);
     occupied.iter().any(|position| {
         let x = (position >> 16) as i16 as i32;

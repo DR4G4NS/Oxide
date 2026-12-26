@@ -1,15 +1,20 @@
-//! Keep the unit registry available in const contexts (including default waves).
+//! Turn the initialized registries into typed const tables.
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
-    let table = "src/game/unit_stats.tsv";
+    generate_stats("unit", "UnitStats");
+    generate_stats("block", "BlockStats");
+}
+
+fn generate_stats(name: &str, ty: &str) {
+    let table = format!("src/game/{name}_stats.tsv");
     println!("cargo:rerun-if-changed={table}");
-    let data = fs::read_to_string(table).expect("read unit stats");
+    let data = fs::read_to_string(table).expect("read content stats");
     let mut lines = data.lines();
     let keys: Vec<_> = lines
         .next()
         .unwrap()
-        .strip_prefix("# id ")
+        .strip_prefix("# id")
         .unwrap()
         .split_whitespace()
         .collect();
@@ -19,20 +24,20 @@ fn main() {
         assert_eq!(
             values.next().unwrap().parse::<usize>().unwrap(),
             index,
-            "unit id out of order"
+            "{name} id out of order"
         );
-        rows.push_str("UnitStats {");
+        write!(&mut rows, "{ty} {{").unwrap();
         for key in &keys {
-            let value = values.next().expect("missing unit stat");
+            let value = values.next().expect("missing content stat");
             assert!(
                 matches!(value, "true" | "false") || value.parse::<f32>().is_ok_and(f32::is_finite)
             );
             write!(&mut rows, "{key}: {value},").unwrap();
         }
-        assert!(values.next().is_none(), "extra unit stat");
+        assert!(values.next().is_none(), "extra content stat");
         rows.push_str("},\n");
     }
     rows.push(']');
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    fs::write(out.join("unit_stats.rs"), rows).expect("write unit registry");
+    fs::write(out.join(format!("{name}_stats.rs")), rows).expect("write content registry");
 }

@@ -37,9 +37,11 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitBodies.java"),
          str(REPO_ROOT / "tools/inspect/ExportUnitStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportBlockStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
+         str(REPO_ROOT / "tools/inspect/CheckLogicControl.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadDump.java"),
@@ -185,6 +187,13 @@ def main() -> int:
     if stats.returncode or stats.stdout != (REPO_ROOT / "src/game/unit_stats.tsv").read_text():
         fail(f"Unit statistics differ from initialized target JAR: {stats.stderr}")
     print("OK initialized unit statistics")
+    blocks = subprocess.run(
+        ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportBlockStats"],
+        capture_output=True, text=True,
+    )
+    if blocks.returncode or blocks.stdout != (REPO_ROOT / "src/game/block_stats.tsv").read_text():
+        fail(f"Block flags and capacities differ from initialized target JAR: {blocks.stderr}")
+    print("OK initialized block flags and capacities")
     navigation = subprocess.run(
         ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportNavigation"],
         capture_output=True, text=True,
@@ -268,6 +277,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_PATH_FIXTURES", [
             "pathfinder_costs_and_first_steps_cover_every_tile_before_and_after_refresh",
         ], "CheckPathfinder", "OK Pathfinder + ControlPathfinder live fields=48 cells=76800")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
+            "logic_item_transfers_match_shared_timers_team_range_and_capacity",
+        ], "CheckLogicControl", "OK LExecutor transfers=648")
         fixture_probe(jar_path, tmp_path, "OXIDE_ORDERS_FIXTURES", [
             "command_stances_and_miner_targets_follow_live_ore_quadrants",
             "miner_transfer_ticks_and_command_queue_match_client",

@@ -42,17 +42,36 @@ pub(crate) fn spawn_world_position(
 /// item/payload transfers, in game ticks (60 * 1.5).
 const LOGIC_TRANSFER_DELAY: f64 = 90.0;
 
-/// Official `LExecutor.timeoutDone` (desktop 159.7 LExecutor.java:98-100):
-/// `Time.time >= unitTimeouts.get(id) + delay`. Missing entries read as 0
-/// (a fresh executor can transfer immediately).
-fn transfer_timeout_done(state: &ExecutorState, unit_id: i32) -> bool {
-    let last = state.unit_timeouts.get(&unit_id).copied().unwrap_or(0.0);
-    state.exec_time >= last + LOGIC_TRANSFER_DELAY
+/// LExecutor.unitTimeouts is static, so changing processor or program does
+/// not bypass the timeout. Use the simulation clock on a hosted map.
+fn transfer_clock(world: &crate::network::world::DynamicWorld, state: &ExecutorState) -> f64 {
+    f64::from(*world.game_state.simulation_time.read()).max(state.exec_time)
 }
 
-/// Official `LExecutor.updateTimeout` (desktop 159.7 LExecutor.java:102-104).
-fn update_transfer_timeout(state: &mut ExecutorState, unit_id: i32) {
-    state.unit_timeouts.insert(unit_id, state.exec_time);
+fn transfer_timeout_done(
+    world: &crate::network::world::DynamicWorld,
+    state: &ExecutorState,
+    unit_id: i32,
+) -> bool {
+    let last = world
+        .game_state
+        .extras
+        .logic_transfer_times
+        .get(&unit_id)
+        .map_or(0.0, |t| *t);
+    transfer_clock(world, state) >= last + LOGIC_TRANSFER_DELAY
+}
+
+fn update_transfer_timeout(
+    world: &crate::network::world::DynamicWorld,
+    state: &ExecutorState,
+    unit_id: i32,
+) {
+    world
+        .game_state
+        .extras
+        .logic_transfer_times
+        .insert(unit_id, transfer_clock(world, state));
 }
 
 /// Sensor result (number or building object).
@@ -81,15 +100,6 @@ impl<'a> WorldView<'a> {
             .get(&self.processor_pos)
             .map(|tile| tile.team)
             .unwrap_or(1)
-    }
-
-    /// Whether the processor may mutate the building at `pos`: same team or
-    /// derelict (0).
-    pub fn building_owned(&self, pos: i32) -> bool {
-        let Some(tile) = self.world.tiles.get(&pos) else {
-            return false;
-        };
-        tile.team == self.processor_team() || tile.team == 0
     }
 
     /// Official `MemoryBuild.readable(executor)` (desktop 158.1): valid
@@ -594,12 +604,12 @@ impl<'a> WorldView<'a> {
         let Some(unit_id) = state.bound_unit else {
             return;
         };
-        if !transfer_timeout_done(state, unit_id) {
+        if !transfer_timeout_done(self.world, state, unit_id) {
             return;
         }
         let frame = crate::network::economy::logic_unit_drop_payload(self.world, unit_id);
         if let Some(frame) = frame {
-            update_transfer_timeout(state, unit_id);
+            update_transfer_timeout(self.world, state, unit_id);
             self.out.broadcast(frame);
         }
     }
@@ -614,7 +624,7 @@ impl<'a> WorldView<'a> {
         let Some(unit_id) = state.bound_unit else {
             return;
         };
-        if !transfer_timeout_done(state, unit_id) {
+        if !transfer_timeout_done(self.world, state, unit_id) {
             return;
         }
         let frame = if take_units {
@@ -630,7 +640,7 @@ impl<'a> WorldView<'a> {
                 crate::network::economy::payload_capacity(unit.unit_type) > 0.0
             });
         if can_carry {
-            update_transfer_timeout(state, unit_id);
+            update_transfer_timeout(self.world, state, unit_id);
         }
         if let Some(frame) = frame {
             self.out.broadcast(frame);
@@ -815,88 +825,137 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// ucontrol itemDrop: transfer items from the unit to a building.
+    fn transfer_target(
+        &self,
+        state: &ExecutorState,
+        unit: &crate::network::world::EnemyUnit,
+        value: &LVar,
+        depositing: bool,
+    ) -> Option<crate::network::wire::transfer::ItemStorageTarget> {
+        let LObject::Building(position) = value.objval else {
+            return None;
+        };
+        if !transfer_timeout_done(self.world, state, unit.id)
+            || unit.health <= 0.0
+            || (!state.privileged && unit.team != self.processor_team())
+        {
+            return None;
+        }
+        let target = crate::network::wire::transfer::item_storage_target(self.world, position)?;
+        if target.team() != unit.team {
+            return None;
+        }
+        let pos = target.position();
+        let block = crate::network::buildings::construction::effective_block(self.world, pos);
+        let stats = crate::game::content::block_stats(block);
+        if block == 0 || (stats.items <= 0 && !target.shared_inventory()) {
+            return None;
+        }
+        if depositing
+            && self.world.wave_rules.read().only_deposit_core
+            && !(stats.always_allow_deposit || target.shared_inventory())
+        {
+            return None;
+        }
+        let size = crate::game::content::block_size(block);
+        let offset = if size % 2 == 0 { 4.0 } else { 0.0 };
+        let x = (pos >> 16) as f32 * 8.0 + offset;
+        let y = pos as i16 as f32 * 8.0 + offset;
+        crate::game::within(unit.x, unit.y, x, y, 45.0 + f32::from(size) * 4.0).then_some(target)
+    }
+
     pub fn ucontrol_itemdrop(&self, state: &ExecutorState, to: &LVar, amount: i32) {
-        let Some(unit_id) = state.bound_unit else {
+        let Some(id) = state.bound_unit else { return };
+        let Some(snapshot) = self.world.enemies.get(&id).map(|unit| unit.clone()) else {
             return;
         };
-        let LObject::Building(build_pos) = to.objval else {
+        if !state.privileged && snapshot.team != self.processor_team() {
+            return;
+        }
+        // @air discards the whole stack, bypassing the transfer cooldown.
+        if to.objval == LObject::Block(0) {
+            if let Some(mut unit) = self.world.enemies.get_mut(&id) {
+                unit.items.clear();
+            }
+            return;
+        }
+        let Some(target) = self.transfer_target(state, &snapshot, to, true) else {
             return;
         };
-        // SOL-007: only drop into the processor's own team (or derelict).
-        if !self.building_owned(build_pos) {
+        let Some(&(item, held)) = snapshot.items.iter().find(|&&(_, n)| n > 0) else {
+            return;
+        };
+        let amount = amount.min(held);
+        if amount <= 0 {
             return;
         }
-        if self.world.wave_rules.read().only_deposit_core {
-            let block = self
-                .world
-                .tiles
-                .get(&build_pos)
-                .map(|tile| tile.block)
-                .unwrap_or(0);
-            if !crate::network::buildings::snapshot::is_core_block(block) {
-                return;
-            }
+        let pos = target.position();
+        let accepted = if target.shared_inventory() {
+            crate::network::core_inventory::deposit_core_items(
+                self.world,
+                snapshot.team,
+                item,
+                amount,
+            )
+        } else {
+            // Use each block's real item filters and its per-item capacity.
+            (0..amount)
+                .take_while(|_| {
+                    crate::network::economy::accept_logistics_item(self.world, pos, item)
+                })
+                .count() as i32
+        };
+        if accepted <= 0 {
+            return;
         }
-        let mut remaining = amount.max(0);
-        if let Some(mut unit) = self.world.enemies.get_mut(&unit_id) {
-            let mut keep = Vec::new();
-            for (item, amt) in std::mem::take(&mut unit.items) {
-                if remaining <= 0 {
-                    keep.push((item, amt));
-                    continue;
-                }
-                let drop = amt.min(remaining);
-                let rest = amt - drop;
-                remaining -= drop;
-                if rest > 0 {
-                    keep.push((item, rest));
-                }
-                if let Some(mut tile) = self.world.tiles.get_mut(&build_pos) {
-                    if let Some(entry) = tile.inventory.iter_mut().find(|(i, _)| *i == item) {
-                        entry.1 += drop;
-                    } else {
-                        tile.inventory.push((item, drop));
-                    }
-                }
-            }
-            unit.items = keep;
+        if let Some(mut unit) = self.world.enemies.get_mut(&id) {
+            crate::network::economy::inventory_remove(&mut unit.items, item, accepted);
+        }
+        update_transfer_timeout(self.world, state, id);
+        if let Ok(frame) = crate::network::wire::encode_transfer_item_to_frame(
+            id, item, accepted, snapshot.x, snapshot.y, pos,
+        ) {
+            self.out.broadcast(frame);
         }
     }
 
-    /// ucontrol itemTake: take items from a building into the unit (cap 2).
+    /// Calculate Unit.maxAccepted before touching the building. A unit
+    /// carries exactly one item type and has a type-specific capacity.
     pub fn ucontrol_itemtake(&self, state: &ExecutorState, from: &LVar, item: i16, amount: i32) {
-        let Some(unit_id) = state.bound_unit else {
+        let Some(id) = state.bound_unit else { return };
+        let Some(snapshot) = self.world.enemies.get(&id).map(|unit| unit.clone()) else {
             return;
         };
-        let LObject::Building(build_pos) = from.objval else {
+        let Some(target) = self.transfer_target(state, &snapshot, from, false) else {
             return;
         };
-        // SOL-007: only take from the processor's own team (or derelict).
-        if !self.building_owned(build_pos) {
+        let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
+            return;
+        };
+        let Some(mut unit) = self.world.enemies.get_mut(&id) else {
+            return;
+        };
+        if unit.items.iter().any(|&(held, n)| n > 0 && held != item) {
             return;
         }
-        let mut taken = 0;
-        if let Some(mut tile) = self.world.tiles.get_mut(&build_pos) {
-            if let Some(entry) = tile.inventory.iter_mut().find(|(i, _)| *i == item) {
-                taken = entry.1.min(amount.max(0));
-                entry.1 -= taken;
-                tile.inventory.retain(|(_, amt)| *amt > 0);
-            }
-        }
-        if taken > 0 {
-            if let Some(mut unit) = self.world.enemies.get_mut(&unit_id) {
-                let carried: i32 = unit.items.iter().map(|(_, a)| a).sum();
-                let room = (2 - carried).max(0);
-                let put = taken.min(room);
-                if put > 0 {
-                    if let Some(entry) = unit.items.iter_mut().find(|(i, _)| *i == item) {
-                        entry.1 += put;
-                    } else {
-                        unit.items.push((item, put));
-                    }
-                }
-            }
+        let carried = crate::network::economy::inventory_count(&unit.items, item);
+        let wanted = amount.min(stats.item_capacity.saturating_sub(carried));
+        let Some(taken) = crate::network::wire::transfer::withdraw_storage_items(
+            self.world, target, item, wanted,
+        ) else {
+            return;
+        };
+        unit.items.clear();
+        unit.items.push((item, carried + taken));
+        drop(unit);
+        update_transfer_timeout(self.world, state, id);
+        if let Ok(frame) = crate::network::wire::transfer::encode_take_items_frame(
+            target.position(),
+            item,
+            taken,
+            id,
+        ) {
+            self.out.broadcast(frame);
         }
     }
 

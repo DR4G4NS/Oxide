@@ -14,6 +14,8 @@ pub struct WorldExtras {
     pub objectives: RwLock<Vec<MapObjective>>,
     pub markers_json: RwLock<String>,
     pub pending_calls: Mutex<Vec<Vec<u8>>>,
+    /// LExecutor.unitTimeouts is shared by all processors, keyed by unit.
+    pub(crate) logic_transfer_times: DashMap<i32, f64>,
     pub(crate) pending_mined_items: Mutex<Vec<MinedItem>>,
     pub fog_visible: DashMap<(u8, i32), ()>,
     /// Logic `setblock floor` live layer (Vec floors is otherwise read-only).
@@ -126,6 +128,7 @@ impl Default for WorldExtras {
             objectives: RwLock::new(Vec::new()),
             markers_json: RwLock::new("{}".to_string()),
             pending_calls: Mutex::new(Vec::new()),
+            logic_transfer_times: DashMap::new(),
             pending_mined_items: Mutex::new(Vec::new()),
             fog_visible: DashMap::new(),
             floor_overrides: DashMap::new(),
@@ -364,6 +367,7 @@ impl GameState {
     }
 
     pub fn start_hosting(&self, map: String, mode: GameMode) {
+        self.extras.logic_transfer_times.clear();
         self.extras.pending_mined_items.lock().clear();
         *self.map_name.write() = map;
         *self.mode.write() = mode;

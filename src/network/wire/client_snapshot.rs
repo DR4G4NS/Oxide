@@ -262,7 +262,13 @@ pub(crate) fn update_mining(
         || y < 0
         || x >= world.width
         || y >= world.height
-        || (x as f32 * 8.0 - player.x).hypot(y as f32 * 8.0 - player.y) > stats.mine_range
+        || !crate::game::within(
+            x as f32 * 8.0,
+            y as f32 * 8.0,
+            player.x,
+            player.y,
+            stats.mine_range,
+        )
     {
         player.mining_position = None;
         player.mining_progress = 0.0;
@@ -284,7 +290,7 @@ pub(crate) fn update_mining(
     let core_position = core.map_or_else(|| core_position_for_team(world, team), |c| c.position);
     let core_x = (core_position >> 16) as f32 * 8.0;
     let core_y = core_position as i16 as f32 * 8.0;
-    let within_core = (player.x - core_x).hypot(player.y - core_y) <= CORE_TRANSFER_RANGE;
+    let within_core = crate::game::within(player.x, player.y, core_x, core_y, CORE_TRANSFER_RANGE);
     if player.mining_position != Some(position) {
         player.mining_position = Some(position);
         player.mining_progress = 0.0;
