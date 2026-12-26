@@ -67,6 +67,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckMinerFlight.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerMotion.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMechs.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicControl.java"),
          str(REPO_ROOT / "tools/inspect/CheckSettings.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
@@ -555,6 +556,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
         ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "mech_feet_follow_commanded_walks_without_turning_on_external_displacements",
+        ], "CheckMechs", f"OK mech steps build={target.build} ticks=9600 turns=5535")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "controlled_snapshots_limit_velocity_slide_against_walls_and_keep_mech_headings",
         ], "CheckPlayerMotion", f"OK player motion build={target.build} snapshots=5568 mechs=960 corrections=1745")

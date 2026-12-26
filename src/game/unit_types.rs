@@ -185,6 +185,7 @@ pub struct UnitStats {
     pub circle_target_radius: f32,
     pub initial_shield: f32,
     pub initial_ability: f32,
+    pub base_rotate_speed: f32,
 }
 
 impl UnitStats {

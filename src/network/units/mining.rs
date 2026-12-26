@@ -519,6 +519,7 @@ pub(crate) fn move_unit_toward(
     }
     let speed = terrain_speed(world, &unit);
     let step = (speed * delta_ticks.max(0.0)).min(distance);
+    super::steering::walked(world, &unit);
     unit.velocity_x = dx / distance * speed;
     unit.velocity_y = dy / distance * speed;
     unit.x += dx / distance * step;

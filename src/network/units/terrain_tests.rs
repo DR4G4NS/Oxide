@@ -336,3 +336,68 @@ fn unit_contact_sweeps_corners_open_doors_shores_cliffs_and_world_edges() {
     assert!(blocked > 500);
     save("unit-contact.bin", data);
 }
+
+#[test]
+fn mech_feet_follow_commanded_walks_without_turning_on_external_displacements() {
+    use crate::{
+        engine::save_io::{read_unit_write_preamble, write_unit_entity_body},
+        network::wire::encode::write_unit_sync,
+    };
+    let world = authority_world();
+    let mut data = vec![];
+    let mut changes = 0;
+    let mut total = 0;
+    for kind in 0..70 {
+        let Some(stats) = unit_stats(kind).filter(|s| s.mech) else {
+            continue;
+        };
+        let id = spawn_unit_world(&world, kind, 1, 160., 160., 137.).unwrap();
+        data.write_s(kind).unwrap();
+        collision::sample_motion(&world, 1.);
+        for tick in 0..960usize {
+            let dt = [0.25, 1., 1.25, 0.5, 1.75, 2.][tick % 6];
+            let walking = tick % 7 != 1 && tick % 7 != 4;
+            let magnitude = [0., 0.0625, 0.25, 0.5, 1., 4., 6.][tick % 7];
+            let angle = (tick * 7 % 360) as f32;
+            let (dx, dy) = crate::game::offset_degrees(angle, magnitude);
+            let prior = {
+                let mut u = world.enemies.get_mut(&id).unwrap();
+                if walking {
+                    steering::walked(&world, &u);
+                }
+                u.rotation = (tick * 13 % 360) as f32;
+                u.x += dx;
+                u.y += dy;
+                u.mech_base_rotation.unwrap()
+            };
+            collision::sample_motion(&world, dt);
+            let (dx, dy) = collision::displacement(&world, id);
+            let u = world.enemies.get(&id).unwrap().clone();
+            data.write_bool(walking).unwrap();
+            for v in [dt, u.rotation, dx, dy] {
+                data.write_f(v).unwrap();
+            }
+            let body = write_unit_entity_body(&u, stats.entity_class, None).unwrap();
+            let mut bytes = std::io::Cursor::new(body);
+            let (_, _, base) = read_unit_write_preamble(&mut bytes, stats.entity_class).unwrap();
+            assert_eq!(base, u.mech_base_rotation);
+            let mut sync = vec![];
+            write_unit_sync(&mut sync, None, &u, 8., 10., None, None).unwrap();
+            let start = 9 + usize::from(sync[0]) * 4;
+            assert_eq!(&sync[start..start + 4], &base.unwrap().to_be_bytes());
+            data.write_f(base.unwrap()).unwrap();
+            if !walking {
+                assert_eq!(base, Some(prior));
+            }
+            changes += usize::from(base != Some(prior));
+            total += 1;
+        }
+        world.enemies.remove(&id);
+    }
+    eprintln!("legs ticks={total} changes={changes}");
+    assert_eq!(total, 9600);
+    assert!(changes > 4500);
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("mech-feet.bin"), data).unwrap();
+    }
+}

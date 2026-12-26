@@ -121,7 +121,7 @@ pub(crate) fn spawn_enemy_units(
                     0.0
                 },
                 status_agg: Default::default(),
-                mech_base_rotation: None,
+                mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
                 ability_runtime: None,
                 ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
                     Vec::new,
@@ -206,7 +206,7 @@ pub(crate) fn spawn_unit_world(
                 0.0
             },
             status_agg: Default::default(),
-            mech_base_rotation: None,
+            mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
             ability_runtime: None,
             ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
                 Vec::new,

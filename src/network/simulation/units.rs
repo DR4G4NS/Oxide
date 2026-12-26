@@ -382,6 +382,7 @@ pub fn simulate_allied_units(
                     }
                     if let Some(mut u) = world.enemies.get_mut(&allied_id) {
                         if let Some((x, y, vx, vy, rotation)) = motion {
+                            steering::walked(world, &u);
                             (u.x, u.y) = (x, y);
                             (u.velocity_x, u.velocity_y) = (vx, vy);
                             u.rotation = rotation;

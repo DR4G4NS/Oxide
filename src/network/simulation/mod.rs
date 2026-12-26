@@ -611,7 +611,7 @@ pub fn spawn_world_simulation(
             }
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             *world.game_state.simulation_time.write() += delta;
-            crate::network::units::collision::sample_motion(&world);
+            crate::network::units::collision::sample_motion(&world, delta);
             dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);
             dirty |= crate::network::combat::advance_turret_rounds(&world, &connections, delta);
             dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);

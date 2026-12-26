@@ -607,6 +607,7 @@ pub(crate) fn apply_ordered_unit_movement(
         return false;
     };
     if let Some((x, y, velocity_x, velocity_y, rotation)) = routed {
+        super::steering::walked(world, &unit);
         unit.x = x;
         unit.y = y;
         unit.velocity_x = velocity_x;

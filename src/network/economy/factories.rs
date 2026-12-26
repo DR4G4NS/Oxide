@@ -874,7 +874,7 @@ pub(crate) fn create_unit_for_block(
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: Default::default(),
-        mech_base_rotation: None,
+        mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
         ability_runtime: None,
         ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
             Vec::new,

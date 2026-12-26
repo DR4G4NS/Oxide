@@ -56,10 +56,11 @@ pub(crate) fn visuals(world: &DynamicWorld, u: &mut EnemyUnit, mine: Option<i32>
     look(u, preferred, dt);
 }
 
-fn apply(u: &mut EnemyUnit, vec: Point, dt: f32) {
+fn apply(world: &DynamicWorld, u: &mut EnemyUnit, vec: Point, dt: f32) {
     if !vec.0.is_finite() || !vec.1.is_finite() || vec == (0., 0.) {
         return;
     }
+    walked(world, u);
     if unit_stats(u.unit_type).is_none_or(|s| s.omni_movement) {
         logic_move_at(u, vec.0, vec.1, dt);
     } else {
@@ -100,7 +101,7 @@ pub(crate) fn approach(
             return;
         }
     }
-    apply(u, vec, dt);
+    apply(world, u, vec, dt);
 }
 
 pub(crate) fn circle(world: &DynamicWorld, u: &mut EnemyUnit, origin: Point, radius: f32, dt: f32) {
@@ -111,5 +112,37 @@ pub(crate) fn circle(world: &DynamicWorld, u: &mut EnemyUnit, origin: Point, rad
     } else {
         (dx, dy)
     };
-    apply(u, scale(direction, terrain_speed(world, u)), dt);
+    apply(world, u, scale(direction, terrain_speed(world, u)), dt);
+}
+
+/// The mech component starts facing east before the turret receives its aim.
+pub(crate) fn initial_base(kind: i16) -> Option<f32> {
+    unit_stats(kind).filter(|s| s.mech).map(|_| 0.)
+}
+
+/// Remember only deliberate movement. A conveyor, push or knockback can
+/// displace a stationary unit without changing the direction of its feet.
+pub(crate) fn walked(world: &DynamicWorld, u: &EnemyUnit) {
+    if !unit_stats(u.unit_type).is_some_and(|s| s.mech) {
+        return;
+    }
+    if let Some(sample) = world.game_state.extras.unit_motion.lock().get_mut(&u.id) {
+        sample.walked = true;
+    }
+}
+
+pub(super) fn step_legs(u: &mut EnemyUnit, (dx, dy): Point, dt: f32) {
+    let Some(stats) = unit_stats(u.unit_type).filter(|s| s.mech && s.speed > 0.) else {
+        return;
+    };
+    if dt <= 0. {
+        return;
+    }
+    let ratio = ((dx * dx + dy * dy).sqrt() / stats.speed / dt).clamp(0., 1.);
+    let base = u.mech_base_rotation.get_or_insert(u.rotation);
+    *base = turn(
+        *base,
+        arc_angle(dx, dy),
+        stats.base_rotate_speed * ratio * dt,
+    );
 }

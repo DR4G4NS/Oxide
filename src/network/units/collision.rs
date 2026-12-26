@@ -85,7 +85,7 @@ pub(crate) fn slide(world: &DynamicWorld, unit: &EnemyUnit, dx: f32, dy: f32) ->
 
 /// The displacement used by arc shields and mech legs is the difference
 /// between physics samples. A velocity cannot capture slides or pushes.
-pub(crate) fn sample_motion(world: &DynamicWorld) {
+pub(crate) fn sample_motion(world: &DynamicWorld, dt: f32) {
     let now = world
         .enemies
         .iter()
@@ -98,18 +98,30 @@ pub(crate) fn sample_motion(world: &DynamicWorld) {
                 .map(|p| (p.unit_id, (p.x, p.y))),
         )
         .collect::<Vec<_>>();
+    let mut steps = Vec::new();
     let mut samples = world.game_state.extras.unit_motion.lock();
     let prior = std::mem::take(&mut *samples);
     samples.reserve(now.len());
     for (id, (x, y)) in now {
         let last = prior.get(&id).map_or((x, y), |s| s.position);
+        let delta = (x - last.0, y - last.1);
+        if prior.get(&id).is_some_and(|sample| sample.walked) {
+            steps.push((id, delta));
+        }
         samples.insert(
             id,
             crate::state::game_state::MotionSample {
                 position: (x, y),
-                delta: (x - last.0, y - last.1),
+                delta,
+                walked: false,
             },
         );
+    }
+    drop(samples);
+    for (id, delta) in steps {
+        if let Some(mut u) = world.enemies.get_mut(&id) {
+            super::steering::step_legs(&mut u, delta, dt);
+        }
     }
 }
 

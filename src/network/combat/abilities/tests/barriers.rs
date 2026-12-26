@@ -185,13 +185,13 @@ fn bodies(output: &mut Vec<u8>) -> (usize, usize) {
             ],
         );
         world.enemies.insert(1400, body);
-        collision::sample_motion(&world);
+        collision::sample_motion(&world, 1.);
         {
             let mut body = world.enemies.get_mut(&1400).unwrap();
             body.x = x;
             body.y = y;
         }
-        collision::sample_motion(&world);
+        collision::sample_motion(&world, 1.);
         {
             let mut u = world.enemies.get_mut(&owner).unwrap();
             u.rotation = rot;

@@ -270,6 +270,7 @@ pub fn simulate_waves_and_enemies(
             let move_dy = movement_target.1 - enemy.y;
             let move_distance = move_dx.hypot(move_dy);
             if move_distance > 0.001 {
+                crate::network::units::steering::walked(world, &enemy);
                 let speed = terrain_speed(world, &enemy);
                 if delta_ticks <= 2.0 {
                     let desired_x = move_dx / move_distance * speed;

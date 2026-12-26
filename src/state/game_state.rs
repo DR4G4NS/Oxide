@@ -10,6 +10,7 @@ use std::sync::Arc;
 pub(crate) struct MotionSample {
     pub position: (f32, f32),
     pub delta: (f32, f32),
+    pub walked: bool,
 }
 
 /// Mid-game simulation extras that do not belong on `WaveRules` (weather,
