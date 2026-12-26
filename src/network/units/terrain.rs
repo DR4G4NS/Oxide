@@ -36,6 +36,59 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
     ))
 }
 
+pub(crate) fn solid_under(world: &DynamicWorld, u: &EnemyUnit) -> bool {
+    let (x, y) = (world_to_tile(u.x), world_to_tile(u.y));
+    surface_block(world, x, y).is_none_or(|(block, open)| {
+        building_check_solid(block, open) || block_navigation(floor_at_tile(world, x, y)).solid
+    })
+}
+
+/// The footprint used for landing is narrower than the body's full
+/// hitbox. Reuse the spatial partition across all attempts in the frame.
+pub(crate) struct Landings {
+    entries: Vec<super::nearby::Entry<i32>>,
+    index: super::nearby::Index,
+    hits: Vec<usize>,
+}
+impl Landings {
+    pub(crate) fn new(world: &DynamicWorld) -> Self {
+        let entries: Vec<_> = world
+            .enemies
+            .iter()
+            .map(|u| super::nearby::Entry {
+                x: u.x,
+                y: u.y,
+                size: unit_movement(u.unit_type).hit_size,
+                value: u.id,
+            })
+            .collect();
+        let index = super::nearby::Index::physics(world, &entries);
+        Self {
+            entries,
+            index,
+            hits: vec![],
+        }
+    }
+    pub(crate) fn occupied(&mut self, world: &DynamicWorld, u: &EnemyUnit) -> bool {
+        let query = super::nearby::Entry {
+            x: u.x,
+            y: u.y,
+            size: unit_movement(u.unit_type).hit_size * 0.7,
+            value: u.id,
+        };
+        self.hits.clear();
+        self.index.intersect(&self.entries, &query, &mut self.hits);
+        self.hits.iter().any(|&i| {
+            let id = self.entries[i].value;
+            id != u.id
+                && world
+                    .enemies
+                    .get(&id)
+                    .is_some_and(|other| unit_is_grounded(other.elevation))
+        })
+    }
+}
+
 /// Treads and crawling segments sample the surrounding tiles after
 /// velocity integration and before the controller chooses its next speed.
 pub(super) fn sample_chassis(world: &DynamicWorld, unit: &EnemyUnit, delta: f32) {

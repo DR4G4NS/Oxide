@@ -5764,6 +5764,18 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert_eq!(sync.read_b().unwrap(), 5); // boost
     assert_eq!(sync.read_f().unwrap(), 1.0);
     assert!(apply_set_unit_stance(&world, &[nova.id], 5, false));
+    // The Mace leaving the reconstructor is still directly underneath.
+    assert!(!crate::network::units::terrain::solid_under(
+        &world,
+        &nova_snapshot
+    ));
+    assert!(crate::network::units::terrain::Landings::new(&world).occupied(&world, &nova_snapshot));
+    assert!(!simulate_unit_elevation(&world, 13.0));
+    assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 1.0);
+    for tick in 11..=32 {
+        *world.game_state.simulation_time.write() = tick as f32;
+        assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
+    }
     assert!(simulate_unit_elevation(&world, 13.0));
     assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 0.0);
     *world.game_state.simulation_time.write() = 240.0;

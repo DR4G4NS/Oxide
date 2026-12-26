@@ -406,15 +406,17 @@ pub fn simulate_erekir_builder_repair(
 }
 
 pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    let ids: Vec<_> = world
-        .enemies
-        .iter()
-        .filter(|unit| boost_properties(unit.unit_type).is_some())
-        .map(|unit| unit.id)
-        .collect();
+    use crate::network::units::terrain::{solid_under, Landings};
+    let ids = world.active_unit_ids();
+    let mut landings = None;
     let mut changed = false;
     for id in ids {
-        let Some(snapshot) = world.enemies.get(&id).map(|unit| unit.clone()) else {
+        let Some(snapshot) = world
+            .enemies
+            .get(&id)
+            .filter(|u| boost_properties(u.unit_type).is_some())
+            .map(|unit| unit.clone())
+        else {
             continue;
         };
         let controlled_boosting = controlling_player_for_unit(world, id).and_then(|player_id| {
@@ -424,7 +426,7 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
                 .find(|session| session.id == player_id)
                 .map(|session| session.boosting)
         });
-        let target = f32::from(controlled_boosting.unwrap_or_else(|| {
+        let wants_boost = controlled_boosting.unwrap_or_else(|| {
             if matches!(snapshot.authority, UnitAuthority::Logic { .. }) {
                 return world
                     .game_state
@@ -443,7 +445,14 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
                 || world.unit_orders.get(&id).is_some_and(|o| o.command == 5)
                 || (unit_has_stance(world, id, 5)
                     && !boost_should_land_near_target(world, &snapshot))
-        }));
+        });
+        let obstruction = !wants_boost
+            && (solid_under(world, &snapshot)
+                || snapshot.elevation >= 0.09
+                    && landings
+                        .get_or_insert_with(|| Landings::new(world))
+                        .occupied(world, &snapshot));
+        let target = f32::from(wants_boost || obstruction);
         let Some(mut unit) = world.enemies.get_mut(&id) else {
             continue;
         };

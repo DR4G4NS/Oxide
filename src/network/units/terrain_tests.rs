@@ -654,3 +654,196 @@ fn run_flow(logic: bool) {
         .unwrap();
     }
 }
+
+#[test]
+fn logic_auto_path_uses_core_fields_and_wave_exclusion_radius() {
+    use crate::network::world::{logic_control, register_team_core, TeamCore};
+    let mut data = Vec::new();
+    let mut total = 0;
+    for kind in [
+        0, 3, 5, 10, 11, 13, 15, 17, 20, 21, 25, 28, 31, 38, 40, 43, 49, 50, 52,
+    ] {
+        let s = unit_stats(kind).unwrap();
+        for mode in 0..if kind == 5 { 6 } else { 5 } {
+            let mut world = authority_world();
+            let floor = if s.water_move { 22 } else { 33 };
+            world.floors.fill(floor);
+            let waves = mode >= 2;
+            world.wave_rules.write().waves_enabled = waves;
+            world.wave_rules.write().drop_zone_radius = 12.;
+            if waves {
+                world.enemy_spawns.write().push((30, 11));
+            }
+            let mut tiles = vec![(1, 1, 432, 1), (3, 35, 339, 1)];
+            tiles.extend((6..=22).map(|y| (16, y, 216, 1)));
+            if mode != 3 {
+                tiles.push((31, 19, 339, 2))
+            }
+            if mode == 1 {
+                tiles.push((25, 30, 339, 2))
+            }
+            let x = match mode {
+                4 => 142.,
+                5 => 130.,
+                _ => 40.,
+            };
+            let y = 136.;
+            let id = spawn_unit_world(&world, kind, 1, x, y, 137.).unwrap();
+            data.write_s(kind).unwrap();
+            data.write_i(id).unwrap();
+            data.write_s(floor).unwrap();
+            data.write_i(mode).unwrap();
+            data.write_f(x).unwrap();
+            data.write_f(y).unwrap();
+            data.write_i(tiles.len() as i32).unwrap();
+            for (x, y, block, team) in tiles {
+                let position = (x << 16) | y;
+                data.write_i(position).unwrap();
+                data.write_s(block).unwrap();
+                data.write_b(team).unwrap();
+                let occupied = crate::network::buildings::construction::block_footprint(
+                    &world, position, block,
+                )
+                .unwrap();
+                for p in &occupied {
+                    world.tile_footprint.insert(*p, position);
+                }
+                let health = if block == 339 { 1100. } else { 320. };
+                if block == 339 {
+                    register_team_core(
+                        &world,
+                        team,
+                        TeamCore {
+                            position,
+                            block,
+                            health,
+                            max_health: health,
+                        },
+                    );
+                }
+                world.tiles.insert(
+                    position,
+                    DynamicTile {
+                        position,
+                        block,
+                        team,
+                        health,
+                        occupied,
+                        ..Default::default()
+                    },
+                );
+            }
+            let mut order = fresh_command_order(id, 0);
+            order.logic_control = logic_control::AUTO_PATHFIND;
+            world.unit_orders.insert(id, order);
+            world.enemies.get_mut(&id).unwrap().authority = UnitAuthority::Logic {
+                processor_pos: (1 << 16) | 1,
+                processor_generation: 0,
+                remaining_ticks: 600.,
+            };
+            for tick in 1..=540 {
+                let u = world.enemies.get(&id).unwrap().clone();
+                assert!(update_logic_controller(
+                    &world,
+                    &u,
+                    1.,
+                    Some(1000. + tick as f32)
+                ));
+                if s.can_boost {
+                    crate::network::simulation::simulate_unit_elevation(&world, 1.);
+                }
+                let u = world.enemies.get(&id).unwrap();
+                for v in [
+                    u.x,
+                    u.y,
+                    u.velocity_x,
+                    u.velocity_y,
+                    u.rotation,
+                    u.elevation,
+                ] {
+                    assert!(v.is_finite());
+                    data.write_f(v).unwrap();
+                }
+                total += 1;
+            }
+        }
+    }
+    assert_eq!(total, 51840);
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("auto-path.bin"), data).unwrap();
+    }
+}
+#[test]
+fn boost_landing_respects_occupied_hitboxes_and_solid_ground() {
+    let mut data = Vec::new();
+    let mut count = 0;
+    let mut rises = 0;
+    for kind in 5..=8 {
+        let mut world = authority_world();
+        world.floors.fill(33);
+        let pos = (16 << 16) | 16;
+        let pilot = unit(kind);
+        let id = pilot.id;
+        world.enemies.insert(id, pilot);
+        world.unit_orders.insert(id, fresh_command_order(id, 0));
+        for blocker in [0, 4, 11] {
+            let mut other = unit(blocker);
+            let oid = other.id;
+            let width = crate::network::combat::unit_hit_size(kind) * 0.7;
+            let radius = (crate::network::combat::unit_hit_size(blocker) + width) / 2.;
+            for delta in [
+                (-radius, 0.),
+                (-radius + 0.01, 0.),
+                (radius, 0.),
+                (radius - 0.01, 0.),
+                (radius + 0.01, 0.),
+                (0., radius - 0.01),
+                (0., -radius),
+                (0., 0.),
+            ] {
+                other.x = 128. + delta.0;
+                other.y = 128. + delta.1;
+                for h in [0., 0.0005, 0.001, 0.5, 1.] {
+                    other.elevation = h;
+                    world.enemies.insert(oid, other.clone());
+                    for solid in [false, true] {
+                        if solid {
+                            world.tiles.insert(
+                                pos,
+                                DynamicTile {
+                                    position: pos,
+                                    block: 216,
+                                    team: 1,
+                                    ..Default::default()
+                                },
+                            );
+                        } else {
+                            world.tiles.remove(&pos);
+                        }
+                        for initial in [0., 0.001, 0.08, 0.09, 0.5, 0.99, 1.] {
+                            for dt in [0.5, 1., 2.] {
+                                world.enemies.get_mut(&id).unwrap().elevation = initial;
+                                crate::network::simulation::simulate_unit_elevation(&world, dt);
+                                let el = world.enemies.get(&id).unwrap().elevation;
+                                rises += i32::from(el > initial);
+                                count += 1;
+                                data.write_s(kind).unwrap();
+                                data.write_s(blocker).unwrap();
+                                data.write_bool(solid).unwrap();
+                                for v in [other.x, other.y, h, initial, dt, el] {
+                                    data.write_f(v).unwrap();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            world.enemies.remove(&oid);
+        }
+    }
+    assert_eq!(count, 20160);
+    assert_eq!(rises, 9504);
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("landing.bin"), data).unwrap();
+    }
+}

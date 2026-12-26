@@ -21,6 +21,7 @@ fn commit(world: &DynamicWorld, u: &EnemyUnit) {
         (live.x, live.y) = (u.x, u.y);
         (live.velocity_x, live.velocity_y) = (u.velocity_x, u.velocity_y);
         live.rotation = u.rotation;
+        live.elevation = u.elevation;
     }
 }
 

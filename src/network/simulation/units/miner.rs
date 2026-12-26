@@ -20,6 +20,7 @@ pub fn simulate_mono_mining(
     let drag = crate::network::combat::terrain_drag(world, &snapshot);
     integrate_world_velocity(world, &mut snapshot, dt, drag);
     if let Some(mut live) = world.enemies.get_mut(&unit_id) {
+        live.elevation = snapshot.elevation;
         live.x = snapshot.x;
         live.y = snapshot.y;
         live.velocity_x = snapshot.velocity_x;

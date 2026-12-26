@@ -267,9 +267,43 @@ pub(crate) fn control_costs(
 struct TowardNavigationEntry {
     class: NavigationClass,
     team: u8,
-    goal: (i32, i32),
+    goal: Option<(i32, i32)>,
     refresh: Option<std::time::Instant>,
     costs: Arc<NavigationGrid>,
+}
+
+/// Core fields have several sources. Sources can change without tile
+/// mutations, for example when a rule toggles the wave spawn markers.
+pub(crate) fn enemy_goals_field(
+    world: &DynamicWorld,
+    class: NavigationClass,
+    team: u8,
+    goals: Vec<usize>,
+) -> Arc<NavigationGrid> {
+    let mut cache = world.toward_navigation.lock();
+    cache.observe(world);
+    if let Some(found) = cache
+        .fields
+        .iter()
+        .find(|f| f.class == class && f.team == team && f.goal.is_none() && f.costs.goals == goals)
+    {
+        return found.costs.clone();
+    }
+    let costs = Arc::new(build_navigation_grid(world, class, goals, team));
+    cache
+        .fields
+        .retain(|f| f.goal.is_some() || f.class != class || f.team != team);
+    if cache.fields.len() >= 16 {
+        cache.fields.remove(0);
+    }
+    cache.fields.push(TowardNavigationEntry {
+        class,
+        team,
+        goal: None,
+        refresh: None,
+        costs: costs.clone(),
+    });
+    costs
 }
 
 /// Pathfinder `PositionTarget` field toward an arbitrary tile.
@@ -283,7 +317,7 @@ pub(crate) fn navigation_field_toward(
     let mut cache = world.toward_navigation.lock();
     cache.observe(world);
     if let Some(entry) = cache.fields.iter_mut().find(|entry| {
-        entry.class == class && entry.team == agent_team && entry.goal == (goal_x, goal_y)
+        entry.class == class && entry.team == agent_team && entry.goal == Some((goal_x, goal_y))
     }) {
         if entry
             .refresh
@@ -303,7 +337,7 @@ pub(crate) fn navigation_field_toward(
     cache.fields.push(TowardNavigationEntry {
         class,
         team: agent_team,
-        goal: (goal_x, goal_y),
+        goal: Some((goal_x, goal_y)),
         refresh: Some(std::time::Instant::now()),
         costs: costs.clone(),
     });

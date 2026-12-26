@@ -112,6 +112,12 @@ pub(crate) fn integrate_world_velocity(
     );
     finish_velocity(unit, unit.unit_type, pos, delta_ticks, drag_multiplier);
     super::terrain::sample_chassis(world, unit, delta_ticks);
+    if unit.elevation < 0.09
+        && crate::network::combat::boost_properties(unit.unit_type).is_some()
+        && !crate::network::combat::collision_position_passable(world, unit, unit.x, unit.y)
+    {
+        unit.elevation = 1.;
+    }
 }
 
 fn finish_velocity(
@@ -173,37 +179,28 @@ fn logic_move_to(
 /// `Unit.closestEnemyCore()` (desktop 159.7 LogicAI autoPathfind): nearest
 /// live core of any other team, by tile-origin position (the same
 /// convention ulocate uses).
-fn closest_enemy_core_position(
-    world: &DynamicWorld,
-    team: u8,
-    x: f32,
-    y: f32,
-) -> Option<(f32, f32)> {
-    let mut best: Option<(f32, i32)> = None; // (distance, position)
-    for tile in world.tiles.iter() {
-        if !crate::network::buildings::snapshot::is_core_block(tile.block)
-            || tile.team == team
-            || tile.health <= 0.0
-        {
-            continue;
-        }
-        let core_x = ((tile.position >> 16) as i16 as f32) * 8.0;
-        let core_y = ((tile.position & 0xffff) as i16 as f32) * 8.0;
-        let distance = (core_x - x).hypot(core_y - y);
-        if best
-            .as_ref()
-            .map(|(best_distance, _)| distance < *best_distance)
-            .unwrap_or(true)
-        {
-            best = Some((distance, tile.position));
-        }
+fn enemy_cores(world: &DynamicWorld, team: u8) -> Vec<(i32, i16)> {
+    let teams = registered_core_teams(world);
+    if teams.is_empty() {
+        return world
+            .tiles
+            .iter()
+            .filter(|t| {
+                t.team != team
+                    && t.team != 0
+                    && t.health > 0.
+                    && crate::network::buildings::snapshot::is_core_block(t.block)
+            })
+            .map(|t| (t.position, t.block))
+            .collect();
     }
-    best.map(|(_, position)| {
-        (
-            ((position >> 16) as i16 as f32) * 8.0,
-            ((position & 0xffff) as i16 as f32) * 8.0,
-        )
-    })
+    teams
+        .into_iter()
+        .filter(|&id| id != team && id != 0)
+        .flat_map(|id| team_core_snapshot(world, id))
+        .filter(|c| c.health > 0.)
+        .map(|c| (c.position, c.block))
+        .collect()
 }
 
 /// Timing fixtures for the isolated VelComp + LogicAI.updateMovement pass.
@@ -305,6 +302,7 @@ pub(crate) fn update_logic_controller(
     (live.x, live.y) = (unit.x, unit.y);
     (live.velocity_x, live.velocity_y) = (unit.velocity_x, unit.velocity_y);
     live.rotation = unit.rotation;
+    live.elevation = unit.elevation;
     true
 }
 
@@ -312,39 +310,74 @@ fn auto_path(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
     let origin = (unit.x, unit.y);
     let distance2 =
         |(x, y): (f32, f32)| (x - origin.0) * (x - origin.0) + (y - origin.1) * (y - origin.1);
-    let core = closest_enemy_core_position(world, unit.team, unit.x, unit.y);
-    let stop = unit.attack_range * 0.5;
+    use crate::network::{
+        buildings::construction::building_world_center,
+        combat::enemy::{enemy_goals_field, navigation_index, world_to_tile, NavigationClass},
+    };
+    let cores = enemy_cores(world, unit.team);
+    let core = cores
+        .iter()
+        .map(|&(pos, block)| building_world_center(pos, block))
+        .min_by(|&a, &b| distance2(a).total_cmp(&distance2(b)));
+    let stop = crate::game::unit_types::unit_stats(unit.unit_type)
+        .map_or(unit.attack_range, |s| s.max_range)
+        * 0.5;
     if core.is_some_and(|p| distance2(p) < stop * stop) {
         return;
     }
-    let spawner = {
-        let rules = world.wave_rules.read();
-        if rules.waves_enabled && unit.team == rules.default_team {
-            let range = rules.drop_zone_radius + 120.;
-            drop(rules);
-            let nearest = world
-                .enemy_spawns
-                .read()
-                .iter()
-                .map(|&(x, y)| (f32::from(x) * 8., f32::from(y) * 8.))
-                .min_by(|&a, &b| distance2(a).total_cmp(&distance2(b)));
-            if nearest.is_some_and(|p| distance2(p) < range * range) {
-                return;
-            }
-            nearest
-        } else {
-            None
-        }
+    let rules = world.wave_rules.read();
+    let use_spawns = rules.waves_enabled && unit.team == rules.default_team;
+    let radius = rules.drop_zone_radius + 120.;
+    drop(rules);
+    let spawns = if use_spawns {
+        world.enemy_spawns.read().clone()
+    } else {
+        vec![]
     };
+    let nearest = spawns
+        .iter()
+        .map(|&(x, y)| (f32::from(x) * 8., f32::from(y) * 8.))
+        .min_by(|&a, &b| distance2(a).total_cmp(&distance2(b)));
+    if nearest.is_some_and(|p| distance2(p) < radius * radius) {
+        return;
+    }
     if unit.elevation >= 0.09 {
-        if let Some(point) = core.or(spawner) {
+        if let Some(point) = core.or(nearest) {
             steering::approach(world, unit, point, stop, 100., true, dt);
         }
-    } else if let Some((x, y)) = core {
-        let next = mining::first_flow_step_toward(world, unit, x, y, &[]);
-        if next != origin
-            && crate::network::combat::collision_position_passable(world, unit, next.0, next.1)
-        {
+    } else {
+        let Some(start) = navigation_index(world, world_to_tile(unit.x), world_to_tile(unit.y))
+        else {
+            return;
+        };
+        let goals: Vec<_> = cores
+            .into_iter()
+            .map(|(p, _)| (p >> 16, p as i16 as i32))
+            .chain(
+                spawns
+                    .into_iter()
+                    .map(|(x, y)| (i32::from(x), i32::from(y))),
+            )
+            .filter_map(|(x, y)| navigation_index(world, x, y))
+            .collect();
+        if goals.is_empty() {
+            return;
+        }
+        let costs = enemy_goals_field(
+            world,
+            NavigationClass::for_unit(unit.unit_type),
+            unit.team,
+            goals,
+        );
+        let Some(n) = mining::choose_flow_step(&costs, world.width, world.height, start, |_| true)
+        else {
+            return;
+        };
+        let next = (
+            (n as i32 % world.width) as f32 * 8.,
+            (n as i32 / world.width) as f32 * 8.,
+        );
+        if crate::network::combat::collision_position_passable(world, unit, next.0, next.1) {
             let angle = crate::game::arc_angle(next.0 - unit.x, next.1 - unit.y).to_radians();
             let speed = crate::network::combat::terrain_speed(world, unit);
             steering::apply(
