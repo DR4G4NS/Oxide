@@ -68,14 +68,8 @@ pub(crate) fn valid_tile_config(block: i16, config: &[u8]) -> bool {
                 || unit_factory_plan(block, config).is_some()
                 || decode_unit_command_config(config).is_some()
         }
-        // Reconstructors are configured with a UnitCommand or null.
-        380..=383 => {
-            config == [0]
-                || matches!(
-                    config,
-                    [23, high, low] if (0..32).contains(&i16::from_be_bytes([*high, *low]))
-                )
-        }
+        // Fabricators have a fixed recipe but still take a command.
+        380..=383 | 386..=392 => decode_unit_command_config(config).is_some(),
         399 | 401 => {
             config == [0]
                 || matches!(config,[5,kind @ (1|6),h,l] if crate::game::content::valid_content_id(*kind,i16::from_be_bytes([*h,*l])))
@@ -116,7 +110,8 @@ pub(crate) fn valid_tile_config(block: i16, config: &[u8]) -> bool {
         // Processor program, link toggle, or privileged display tag.
         432..=434 | 443 => processor::links::valid_config(block, config),
         // Sandbox source selection is a nullable typed Content object.
-        412 => building_config::selected_item(config).is_some(),
+        412 | 428 => building_config::selected_item(config).is_some(),
+        420 => matches!(config, [1, _, _, _, _]),
         414 => building_config::selected_liquid(config).is_some(),
         416 => {
             config == [0] || crate::network::buildings::payload_source::selected(config).is_some()
@@ -213,8 +208,10 @@ pub(crate) fn configured_unit_command(tile: &DynamicTile) -> Option<u8> {
                 .find_map(|bytes| (bytes[0] == FACTORY_COMMAND_MARKER).then_some(bytes[1]))
                 .filter(|command| *command <= 9)
         })
-    } else if matches!(tile.block, 380..=383) {
-        decode_unit_command_config(&tile.config).flatten()
+    } else if matches!(tile.block, 380..=383|389..=392) {
+        tile.factory_command
+            .filter(|id| *id <= 9)
+            .or_else(|| decode_unit_command_config(&tile.config).flatten())
     } else {
         None
     }
@@ -233,12 +230,27 @@ pub(crate) fn apply_tile_config(
     // (Units.canInteract) + allowAction + valid config; there is NO
     // server-side range check (the client enforces its interact range).
     if tile.team != player_team(world, player)
-        || !valid_tile_config(tile.block, config)
         || world
             .players
             .get(&player.unit_id)
             .is_some_and(|combat| combat.dead)
     {
+        return false;
+    }
+    apply_authorized_config(world, &tile, config)
+}
+
+/// Called after the player interaction gate or a processor link check.
+/// Configuration types and live world restrictions apply to both callers.
+pub(crate) fn apply_authorized_config(
+    world: &DynamicWorld,
+    tile: &DynamicTile,
+    config: &[u8],
+) -> bool {
+    if !valid_tile_config(tile.block, config) {
+        return false;
+    }
+    if tile.block == 428 && !crate::network::buildings::landing::allowed(world, tile.team, config) {
         return false;
     }
     if tile.block == 416 && !crate::network::buildings::payload_source::allowed(world, config) {
@@ -257,16 +269,18 @@ pub(crate) fn apply_tile_config(
         }
     }
     if processor::budget(tile.block) > 0 {
-        return processor::links::apply_config(world, &tile, config);
+        return processor::links::apply_config(world, tile, config);
     }
     if matches!(tile.block, 228 | 229) {
         return apply_manual_door_config(world, tile.position, config);
     }
     let power_node = power_nodes::is_power_node(tile.block);
-    let Some(mut live) = world.tiles.get_mut(&tile.position) else {
+    let Some(mut live) = world.tiles.get_mut(&tile.position).filter(|b| {
+        b.identity() == tile.identity() && b.block == tile.block && b.team == tile.team
+    }) else {
         return false;
     };
-    if matches!(live.block, 377..=379) {
+    if matches!(live.block,377..=383|386..=392) {
         if let Some(command) = decode_unit_command_config(config) {
             // P0-10: the factory command lives in the typed field, never in
             // `config`; the legacy marker suffix (if any) is dropped here so
@@ -283,6 +297,9 @@ pub(crate) fn apply_tile_config(
                 live.config.truncate(index);
             }
             live.factory_command = command;
+            if matches!(live.block,380..=383|389..=392) {
+                live.config = config.to_vec();
+            }
             return true;
         }
     }
@@ -294,6 +311,12 @@ pub(crate) fn apply_tile_config(
     if !power_toggle && live.config == config {
         return false;
     }
+    if live.block == 420 {
+        let Some(color) = building_config::integer(config) else {
+            return false;
+        };
+        live.light_color = color;
+    }
     if live.block == 416 {
         live.payload = None;
     }
@@ -301,13 +324,19 @@ pub(crate) fn apply_tile_config(
         live.production_progress = 0.0;
     }
     if matches!(live.block, 377..=379) {
-        // Official UnitFactory Integer/UnitType config resets progress when
-        // the selected plan changes (UnitFactory.java config handlers).
-        let previous = unit_factory_plan(live.block, &live.config);
+        let previous = resolved_unit_factory_plan(live.block, &live.config);
         let next = unit_factory_plan(live.block, config);
+        let mut command = configured_unit_command(&live);
         if previous != next {
-            live.production_progress = 0.0;
+            live.production_progress = 0.;
+            command = command.filter(|cmd| {
+                next.is_some_and(|(_, kind)| {
+                    crate::game::unit_types::unit_stats(kind)
+                        .is_some_and(|s| *cmd < 32 && s.commands & (1 << *cmd) != 0)
+                })
+            });
         }
+        live.factory_command = command;
     }
     if matches!(live.block, 431 | 446) {
         match config {
@@ -318,14 +347,8 @@ pub(crate) fn apply_tile_config(
     if matches!(live.block, 430 | 442 | 445) {
         live.message = logic_io::message_config(live.block, config);
     }
-    let factory_command = configured_unit_command(&live);
     live.config.clear();
     live.config.extend_from_slice(config);
-    if matches!(live.block, 377..=379) {
-        // P0-10: the command is typed metadata; `config` stays a pure
-        // TypeIO object so serializers never emit the private marker.
-        live.factory_command = factory_command;
-    }
     drop(live);
     if power_node {
         // The domain service performs both sides without retaining a tile
@@ -412,13 +435,12 @@ fn door_chain(world: &DynamicWorld, origin: i32) -> Vec<i32> {
     if !matches!(start.block, 228 | 229) {
         return vec![origin];
     }
-    let block = start.block;
     let team = start.team;
     drop(start);
     let candidates: Vec<(i32, Vec<i32>)> = world
         .tiles
         .iter()
-        .filter(|tile| tile.block == block && tile.team == team)
+        .filter(|tile| matches!(tile.block, 228 | 229) && tile.team == team)
         .map(|tile| (tile.position, door_occupied(world, &tile)))
         .collect();
     let Some(start_occupied) = candidates
@@ -450,28 +472,57 @@ fn door_chain(world: &DynamicWorld, origin: i32) -> Vec<i32> {
     ordered
 }
 
-fn door_world_center(position: i32, block: i16) -> (f32, f32) {
-    let tx = (position >> 16) as i16 as f32;
-    let ty = position as i16 as f32;
-    let size = f32::from(crate::game::content::block_size(block));
-    let extra = ((size as i32 + 1) % 2) as f32 * 4.0;
-    (tx * 8.0 + 4.0 + extra, ty * 8.0 + 4.0 + extra)
-}
-
-fn point_in_building(x: f32, y: f32, position: i32, block: i16, extra_margin: f32) -> bool {
-    let (cx, cy) = door_world_center(position, block);
-    let half = f32::from(crate::game::content::block_size(block)) * 4.0 + extra_margin;
-    (x - cx).abs() <= half && (y - cy).abs() <= half
-}
-
+/// Core avatars fly. Grounded possessed units are present in the unit map.
 fn units_overlap_building(world: &DynamicWorld, position: i32, block: i16) -> bool {
-    world
-        .enemies
-        .iter()
-        .any(|unit| point_in_building(unit.x, unit.y, position, block, 0.0))
-        || world.players.iter().any(|player| {
-            !player.dead && point_in_building(player.x, player.y, position, block, 0.0)
-        })
+    let (x, y) = crate::network::economy::building_center(position, block);
+    let half = f32::from(crate::game::content::block_size(block)) * 4.;
+    world.enemies.iter().any(|u| {
+        let movement = crate::game::content::unit_movement(u.unit_type);
+        let limit = half + (movement.hit_size * 0.66).min(7.8) * 0.5;
+        crate::network::units::unit_is_grounded(u.elevation)
+            && !movement.allow_leg_step
+            && (u.x - x).abs() < limit
+            && (u.y - y).abs() < limit
+    })
+}
+
+/// Logic toggles share the cooldown across a connected chain. The server
+/// checks the requested door before consuming the interval, then skips any
+/// occupied neighbours when applying a close.
+pub(crate) fn control_door(world: &DynamicWorld, tile: &DynamicTile, open: bool) -> bool {
+    use crate::network::buildings::data::BuildingData;
+    if !matches!(tile.block, 228 | 229)
+        || tile.door_open == open
+        || !open && units_overlap_building(world, tile.position, tile.block)
+    {
+        return false;
+    }
+    let Some(anchor) = door_chain(world, tile.position).into_iter().min() else {
+        return false;
+    };
+    let now = *world.game_state.simulation_time.read();
+    {
+        let Some(mut root) = world
+            .tiles
+            .get_mut(&anchor)
+            .filter(|t| matches!(t.block, 228 | 229) && t.team == tile.team)
+        else {
+            return false;
+        };
+        let last = match root.building_data.as_deref() {
+            Some(BuildingData::DoorTimer(time)) => *time,
+            _ => 0.,
+        };
+        if now >= last && now - last < 80. {
+            return false;
+        }
+        root.building_data = Some(Box::new(BuildingData::DoorTimer(now)));
+    }
+    apply_manual_door_config(
+        world,
+        tile.position,
+        &[building_config::TYPEIO_BOOLEAN, u8::from(open)],
+    )
 }
 
 fn apply_manual_door_config(world: &DynamicWorld, origin: i32, config: &[u8]) -> bool {

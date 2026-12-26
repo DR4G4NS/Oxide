@@ -657,9 +657,11 @@ impl Assembler {
                             let shoot = self.expr(&args[3..4]);
                             return Instr::ControlShootp(target, unit, shoot);
                         }
-                        "config" | "color" => {
-                            self.warn_unsupported(&format!("control {ctrl}"));
-                            return Instr::NoOp;
+                        "config" if args.len() >= 3 => {
+                            return Instr::ControlConfig(target, self.expr(&args[2..3]));
+                        }
+                        "color" if args.len() >= 3 => {
+                            return Instr::ControlColor(target, self.expr(&args[2..3]));
                         }
                         _ => {
                             self.warn_unsupported(&format!("control {ctrl}"));

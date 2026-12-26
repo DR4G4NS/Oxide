@@ -109,6 +109,10 @@ pub struct ItemStats {
     pub health_scaling: f32,
     pub low_priority: bool,
     pub buildable: bool,
+    pub serpulo: bool,
+    pub erekir: bool,
+    pub sun: bool,
+    pub removed: bool,
 }
 
 pub fn item_stats(id: i16) -> Option<&'static ItemStats> {

@@ -220,7 +220,7 @@ fn read(
     }
     if !assembler && revision.map_or(input.position() < end, |v| v >= 3) {
         let id = input.read_b()?;
-        tile.factory_command = (id != 255).then_some(id);
+        tile.factory_command = (id <= 9).then_some(id);
     }
     Ok(links)
 }

@@ -1,3 +1,4 @@
+mod control;
 mod io;
 mod memory;
 mod processor;

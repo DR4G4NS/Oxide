@@ -24,6 +24,7 @@
 
 mod compiler;
 mod container;
+mod control;
 mod executor;
 mod locate;
 mod lookup;

@@ -281,22 +281,7 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    pub fn set_enabled(&self, target: &LVar, value: bool, privileged: bool) {
-        let LObject::Building(pos) = target.objval else {
-            return;
-        };
-        if !privileged && !self.valid_target(pos) {
-            return;
-        }
-        if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-            tile.enabled = value;
-            if !value {
-                tile.modifiers.disabled_by = Some(self.processor_pos);
-            }
-        }
-    }
-
-    fn valid_target(&self, pos: i32) -> bool {
+    pub(super) fn valid_target(&self, pos: i32) -> bool {
         let Some((block, team)) = self
             .world
             .tiles

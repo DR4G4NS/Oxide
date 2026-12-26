@@ -29,6 +29,28 @@ pub fn after_placement(
         .map(|t| (occupied_cells(position, &t), t.block))
     {
         crate::network::units::mining::update_ore_index(world, &cells, block);
+        if matches!(block,377..=383|386..=392) {
+            if let Some(Some(command)) =
+                crate::network::decoders::decode_unit_command_config(initial_config)
+            {
+                if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                    t.factory_command = Some(command);
+                    if matches!(block,377..=379|386..=388) {
+                        t.config = vec![0];
+                    }
+                }
+            }
+        }
+        if block == 420 {
+            if let Some(color) = super::config::integer(initial_config) {
+                if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                    t.light_color = color;
+                }
+            }
+        }
+        if block == 428 {
+            super::landing::initialize(world, position, initial_config);
+        }
         if matches!(block, 406 | 407 | 416) && initial_config != [0] {
             let allowed = if block == 416 {
                 super::payload_source::allowed(world, initial_config)

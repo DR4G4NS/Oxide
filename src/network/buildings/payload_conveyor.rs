@@ -57,6 +57,17 @@ impl Default for Lane {
 fn router(id: i16) -> bool {
     matches!(id, 399 | 401)
 }
+/// Numeric control suspends automatic route selection for six seconds.
+/// An item already in transit keeps the original entry side.
+pub(crate) fn set_direction(t: &mut DynamicTile, direction: i32) {
+    if router(t.block) {
+        let mut lane = Lane::get(t);
+        t.rotation = direction.rem_euclid(4) as u8;
+        lane.control = 360.;
+        lane.store(t);
+    }
+}
+
 fn conveyor(id: i16) -> bool {
     matches!(id, 398..=401)
 }

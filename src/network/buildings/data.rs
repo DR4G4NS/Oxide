@@ -18,6 +18,8 @@ pub enum BuildingData {
     Battery(f32),
     Generation { efficiency: f32, time: f32 },
     LandingPriority(i32),
+    Landing(super::landing::Landing),
+    DoorTimer(f32),
     Belt(super::conveyor::Belt),
     Junction(super::junction::Junction),
     Bridge(super::bridge::Bridge),
@@ -177,6 +179,10 @@ impl DynamicTile {
                         && time.is_finite()
                 }
                 Some(BuildingData::LandingPriority(_)) => self.block == 428,
+                Some(BuildingData::Landing(state)) => self.block == 428 && state.valid(),
+                Some(BuildingData::DoorTimer(time)) => {
+                    matches!(self.block, 228 | 229) && time.is_finite()
+                }
                 Some(BuildingData::Battery(level)) => {
                     crate::game::content::block_stats(self.block).buffered_power
                         && level.is_finite()

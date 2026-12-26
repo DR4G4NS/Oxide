@@ -37,6 +37,7 @@ pub mod data;
 pub(crate) mod distribution;
 pub mod driver;
 pub mod duct;
+pub mod landing;
 pub(crate) mod logic_io;
 pub mod payload;
 pub mod payload_conveyor;

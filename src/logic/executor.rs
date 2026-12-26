@@ -208,6 +208,8 @@ pub enum Instr {
     /// (LExecutor.java:1932-1936).
     FlushMessage(crate::logic::MessageType, Expr, Option<usize>),
     ControlEnabled(Expr, Expr),
+    ControlConfig(Expr, Expr),
+    ControlColor(Expr, Expr),
     /// control shoot x y shoot — official ControlI with LAccess.shoot:
     /// aims the building at (x, y), firing while `shoot` is non-zero.
     ControlShoot(Expr, Expr, Expr, Expr),
@@ -1167,9 +1169,22 @@ pub fn run_instruction(
         }
         Instr::ControlEnabled(target, value) => {
             let target = state.eval(target);
-            let value = state.eval(value).num() != 0.0;
             if let Some(w) = world {
-                w.set_enabled(&target, value, state.privileged);
+                w.control_enabled(&target, &state.eval(value), state.privileged);
+            }
+        }
+        Instr::ControlConfig(target, value) => {
+            if let Some(w) = world {
+                w.control_config(&state.eval(target), &state.eval(value), state.privileged);
+            }
+        }
+        Instr::ControlColor(target, value) => {
+            if let Some(w) = world {
+                w.control_color(
+                    &state.eval(target),
+                    state.eval(value).num(),
+                    state.privileged,
+                );
             }
         }
         Instr::FlushMessage(kind, _duration, out_success) => {

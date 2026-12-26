@@ -1292,15 +1292,7 @@ pub fn encode_campaign_pad_sync(
         output.write_f(tile.production_progress.max(0.0))?;
     } else {
         encode_basic_modules_sync(output, tile, power, true, false, true)?;
-        output.write_s(-1)?; // configured item
-        output.write_i(match tile.building_data.as_deref() {
-            Some(super::data::BuildingData::LandingPriority(priority)) => *priority,
-            _ => 0,
-        })?;
-        output.write_f(0.0)?; // cooldown
-        output.write_s(-1)?; // arriving item
-        output.write_f(0.0)?; // arriving timer
-        output.write_f(0.0)?; // liquid removed
+        super::landing::write(output, tile)?;
     }
     Ok(())
 }

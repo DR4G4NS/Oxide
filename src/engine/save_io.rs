@@ -1704,13 +1704,7 @@ pub(crate) fn apply_msav_building_tail_revision(
             Ok(())
         }
         432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
-        428 if extra.len() >= 6 => {
-            let priority = i32::from_be_bytes(extra[2..6].try_into().unwrap());
-            tile.building_data = Some(Box::new(
-                crate::network::buildings::data::BuildingData::LandingPriority(priority),
-            ));
-            Ok(())
-        }
+        428 if !extra.is_empty() => crate::network::buildings::landing::read(tile, extra, revision),
         308..=314 | 320..=322 if extra.len() >= 8 => {
             let efficiency = f32::from_be_bytes(extra[..4].try_into().unwrap());
             let time = f32::from_be_bytes(extra[4..8].try_into().unwrap());
@@ -1784,6 +1778,9 @@ pub(crate) fn apply_msav_building_tail_revision(
         }
         420 if !extra.is_empty() => {
             tile.light_color = std::io::Cursor::new(extra).read_i32::<BigEndian>()?;
+            tile.config = vec![1];
+            tile.config
+                .extend_from_slice(&tile.light_color.to_be_bytes());
             Ok(())
         }
         418 if !extra.is_empty() => {

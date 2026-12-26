@@ -5,6 +5,7 @@ fn main() {
     generate_stats("unit", "UnitStats");
     generate_stats("block", "BlockStats");
     generate_stats("item", "ItemStats");
+    generate_stats("color", "ColorStats");
     generate_stats("liquid", "LiquidStats");
     generate_stats("bullet", "BulletStats");
     generate_stats("projector", "ProjectorStats");

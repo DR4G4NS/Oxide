@@ -49,6 +49,7 @@ impl WorldView<'_> {
             Health => num(unit.health),
             MaxHealth => num(stats.health),
             Team => num(unit.team),
+            Color => num(super::control::team_color(unit.team)),
             Dead => num(!valid),
             Range => num(stats.max_range / 8.0),
             Size => num(content::unit_movement(unit.unit_type).hit_size / 8.0),
@@ -324,6 +325,7 @@ impl WorldView<'_> {
         };
         match item {
             Id => return num(kind.logic_id(id)),
+            Color => return super::control::color(kind, id).map_or(NULL, num),
             Name => {
                 let name =
                     super::executor::printi_to_string(&LVar::new_obj("", target.clone()), None);
@@ -379,6 +381,9 @@ impl WorldView<'_> {
             Type => SensorValue::Obj(LObject::Block(block)),
             Enabled if matches!(block, 228 | 229 | 239) => num(tile.door_open),
             Enabled => num(tile.enabled),
+            Config => SensorValue::Obj(self.sensed_config(tile)),
+            Color if block == 420 => num(f64::from_bits(u64::from(tile.light_color as u32))),
+            Color => num(super::control::team_color(tile.team)),
             Rotation => num(tile.rotation),
             Armor => num(content::block_armor(block)),
             Solid => num(content::building_check_solid(block, tile.door_open)),
