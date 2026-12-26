@@ -792,9 +792,10 @@ pub(super) fn damage_structure(
         if let Some(building) = destroyed_state {
             super::destruction::building_death(world, &building);
             building_placement::teardown_building_in_place(world, position);
-            world
-                .tiles
-                .insert(position, dynamic_building_tombstone(&building));
+            crate::network::buildings::plans::destroyed(
+                world,
+                dynamic_building_tombstone(&building),
+            );
             // A destroyed core must be re-registered: if another core of the
             // same team survives, it becomes the team's core; otherwise the
             // team is left coreless (game-over path via damage_team_core).
@@ -836,9 +837,7 @@ pub(super) fn damage_structure(
             },
         );
         world.weapon_aims.remove(&(true, position));
-        world
-            .tiles
-            .insert(position, base_building_tombstone(&building));
+        crate::network::buildings::plans::destroyed(world, base_building_tombstone(&building));
         invalidate_navigation_for_block(world, building.block);
         crate::network::core_inventory::clamp_core_inventories(world);
         power_nodes::relink_after_insulated_removed(
@@ -915,7 +914,13 @@ pub(crate) fn dynamic_building_tombstone(building: &DynamicTile) -> DynamicTile 
         message: None,
         occupied: building.occupied.clone(),
         stored_item: -1,
-        stored_amount: i32::from(building.block) + 1,
+        stored_amount: if crate::network::buildings::construction::is_construct_block(
+            building.block,
+        ) {
+            building.stored_amount.saturating_add(1)
+        } else {
+            i32::from(building.block) + 1
+        },
         production_progress: 0.0,
         transport_progress: 0.0,
         ammo_units: 0.0,

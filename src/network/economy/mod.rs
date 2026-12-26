@@ -12,9 +12,7 @@ use crate::network::combat::unit_combat::effective_unit_speed;
 use crate::network::combat::*;
 use crate::network::decoders::apply_set_unit_command;
 use crate::network::protocol::*;
-use crate::network::simulation::{
-    simulate_assist_units, simulate_builder_units, simulate_team_build_ai,
-};
+use crate::network::simulation::simulate_team_build_ai;
 use crate::network::units::mining::heal_building_for_team;
 use crate::network::units::*;
 use crate::network::wire::client_snapshot::raw_mine_result;

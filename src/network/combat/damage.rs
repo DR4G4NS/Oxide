@@ -1157,9 +1157,7 @@ pub(crate) fn damage_core_at(
                 world,
                 target_position,
             );
-            world
-                .tiles
-                .insert(target_position, dynamic_building_tombstone(&tile));
+            crate::network::buildings::plans::destroyed(world, dynamic_building_tombstone(&tile));
         }
         world.base_buildings.remove(&target_position);
     }

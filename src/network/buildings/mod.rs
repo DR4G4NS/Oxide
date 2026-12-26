@@ -29,7 +29,7 @@ pub(crate) use construction::{
 };
 pub(crate) mod plans;
 pub(crate) use plans::{
-    assist_visual_plan, pause_player_build_queue, rebuild_plan, sync_unit_build_plans, AssistTarget,
+    assist_visual_plan, pause_player_build_queue, rebuild_plan, sync_unit_build_plans,
 };
 pub(crate) mod config;
 pub mod conveyor;

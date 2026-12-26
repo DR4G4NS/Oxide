@@ -24,6 +24,8 @@ pub(crate) use unit_orders::{
 #[cfg(test)]
 mod attack_tests;
 #[cfg(test)]
+mod builder_tests;
+#[cfg(test)]
 mod cargo_tests;
 pub(crate) mod formation;
 #[cfg(test)]
@@ -39,7 +41,7 @@ pub(crate) mod steering;
 pub(crate) use mining::{
     choose_navigation_step, choose_navigation_step_with, enemy_navigation_target,
     heal_building_for_team, move_unit_toward, navigation_tile_avoided, nearest_mineable_ore,
-    unit_avoidance_requests, unit_idle_retreat, UnitAvoidanceRequest,
+    unit_avoidance_requests, UnitAvoidanceRequest,
 };
 pub(crate) mod controller;
 pub(crate) mod unit_fields;

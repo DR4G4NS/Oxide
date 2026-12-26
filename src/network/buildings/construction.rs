@@ -3,6 +3,7 @@
 //! The listener adapter re-exports these through crate::network::listener::*.
 
 mod resources;
+pub(crate) mod work;
 
 use crate::network::codec::Writes;
 use crate::network::economy::*;
@@ -150,6 +151,22 @@ fn upsert_construct_tile(
     previous: i16,
     progress: f32,
 ) {
+    install_construct(
+        world,
+        &work::Site {
+            position: pending.position,
+            block: pending.block,
+            rotation: pending.rotation,
+            team: pending.team,
+            occupied: pending.occupied.clone(),
+            config: pending.config.clone(),
+        },
+        previous,
+        progress,
+    )
+}
+
+fn install_construct(world: &DynamicWorld, pending: &work::Site, previous: i16, progress: f32) {
     let progress = progress.clamp(0.0, 1.0);
     let previous = construct_previous_id(previous, pending.block);
     let construct = construct_block_id(pending.block);
@@ -259,11 +276,8 @@ pub(crate) fn add_team_plan(
     let mut plans = world.team_build_plans.write();
     let teams = &mut plans.teams;
     if let Some(entry) = teams.iter_mut().find(|entry| entry.team == i32::from(team)) {
-        if !entry.plans.iter().any(|existing| {
-            existing.x == plan.x && existing.y == plan.y && existing.block == plan.block
-        }) {
-            entry.plans.push(plan);
-        }
+        entry.plans.retain(|b| b.x != plan.x || b.y != plan.y);
+        entry.plans.insert(0, plan);
     } else {
         teams.push(crate::engine::typeio::TeamPlans {
             team: i32::from(team),
@@ -306,6 +320,16 @@ pub(crate) fn remove_team_plan(world: &DynamicWorld, team: u8, x: i16, y: i16) {
     let removed = remove_team_plan_from(&mut plans, team, x, y);
     drop(plans);
     if removed {
+        // Do not resurrect a manually deleted plan when migrating
+        // tombstone-only checkpoints. Leave paid constructions intact.
+        let pos = (i32::from(x) << 16) | i32::from(y as u16);
+        if let Some(mut tile) = world
+            .tiles
+            .get_mut(&pos)
+            .filter(|t| t.team == team && t.block == 0)
+        {
+            tile.stored_amount = 0;
+        }
         world.persistence_dirty.store(true, Ordering::Relaxed);
     }
 }
@@ -1426,6 +1450,9 @@ pub(crate) fn simulate_constructions(
                 .filter(|unit| {
                     unit.team == pending.team
                         && unit.update_building
+                        // A command builder already credited this ghost during
+                        // its construction phase, before selecting a new plan.
+                        && !world.game_state.extras.builders.contains_key(&unit.id)
                         && unit_has_place_plan(unit, key)
                         && unit_within_build_range(unit, key)
                 })

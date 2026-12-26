@@ -80,15 +80,14 @@ pub use crate::network::session::{
 };
 pub use crate::network::simulation::{
     simulate_aegires_energy_fields, simulate_allied_oxynoe_repair, simulate_allied_units,
-    simulate_assist_units, simulate_builder_units, simulate_enemy_point_defense,
-    simulate_enemy_statuses, simulate_generators, simulate_impact_reactors, simulate_logic,
-    simulate_logic_build, simulate_logic_fire, simulate_logic_mining, simulate_mass_drivers,
-    simulate_mono_mining, simulate_payload_carriers, simulate_payload_constructors,
-    simulate_payload_conveyors, simulate_payload_deconstructors, simulate_payload_loaders,
-    simulate_payload_mass_drivers, simulate_reactors_with_network, simulate_support_units,
-    simulate_unit_collisions, simulate_unit_elevation, simulate_waves_and_enemies,
-    simulation_delta_for_tps, simulation_delta_from_elapsed, spawn_world_simulation,
-    update_pvp_auto_pause,
+    simulate_enemy_point_defense, simulate_enemy_statuses, simulate_generators,
+    simulate_impact_reactors, simulate_logic, simulate_logic_build, simulate_logic_fire,
+    simulate_logic_mining, simulate_mass_drivers, simulate_mono_mining, simulate_payload_carriers,
+    simulate_payload_constructors, simulate_payload_conveyors, simulate_payload_deconstructors,
+    simulate_payload_loaders, simulate_payload_mass_drivers, simulate_reactors_with_network,
+    simulate_support_units, simulate_unit_collisions, simulate_unit_elevation,
+    simulate_waves_and_enemies, simulation_delta_for_tps, simulation_delta_from_elapsed,
+    spawn_world_simulation, update_pvp_auto_pause,
 };
 use crate::network::units::*;
 use crate::network::world::*;

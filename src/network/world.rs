@@ -996,6 +996,7 @@ impl DynamicWorld {
     /// Swap-remove `id` from `Groups.unit` order (unordered Seq).
     pub fn unregister_unit_group(&self, id: i32) {
         self.game_state.extras.payload_transfers.remove(&id);
+        self.game_state.extras.builders.remove(&id);
         self.game_state.extras.formation_slots.remove(&id);
         self.game_state.extras.entry_targets.remove(&id);
         self.game_state.extras.path_requests.remove(&id);

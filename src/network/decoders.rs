@@ -807,6 +807,7 @@ pub fn unit_allows_command(unit_type: i16, command: u8) -> bool {
 fn reset_command_work(world: &DynamicWorld, unit_id: i32, change_controller: bool) {
     if change_controller {
         world.game_state.extras.payload_transfers.remove(&unit_id);
+        world.game_state.extras.builders.remove(&unit_id);
         if let Some(mut w) = world.game_state.extras.weapons.get_mut(&unit_id) {
             w.support = Default::default();
         }

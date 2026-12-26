@@ -347,6 +347,7 @@ pub fn spawn_runtime_commands(
                         }
                         world.next_enemy_id.store(next_enemy_id, Ordering::Relaxed);
                         cancel_transient_world_actions(&world);
+                        world.game_state.extras.builders.clear();
                         world.game_state.extras.ground_contacts.clear();
                         world.game_state.extras.logic_controls.clear();
                         *world.game_state.extras.physics.lock() = Default::default();

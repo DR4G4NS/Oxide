@@ -6,6 +6,25 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuilderLead {
+    Player(i32),
+    Unit(i32),
+}
+
+/// Per-unit timers and leader locks for assist and rebuild orders.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct BuilderState {
+    pub command: u8,
+    pub credit: f32,
+    pub build_scan: f32,
+    pub assist_scan: f32,
+    pub primary: Option<BuilderLead>,
+    pub player: Option<i32>,
+    pub retreat: super::weapons::Support,
+    pub boosting: Option<bool>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct CommandBatch {
     pub target: (f32, f32),
@@ -51,6 +70,7 @@ pub(crate) struct MotionSample {
 #[derive(Debug)]
 pub struct WorldExtras {
     pub(crate) destruction: Mutex<super::destruction::Destruction>,
+    pub(crate) builders: DashMap<i32, BuilderState>,
     pub(crate) unit_motion: Mutex<HashMap<i32, MotionSample>>,
     pub(crate) physics: Mutex<super::physics::Physics>,
     pub(crate) command_batches: Mutex<HashMap<(i32, u8), CommandBatch>>,
@@ -246,6 +266,7 @@ impl Default for WorldExtras {
             pending_mined_items: Mutex::new(Vec::new()),
             destruction: Mutex::default(),
             projectile_order: Mutex::default(),
+            builders: DashMap::new(),
             unit_motion: Mutex::default(),
             physics: Mutex::default(),
             command_batches: Mutex::default(),
@@ -485,6 +506,7 @@ impl GameState {
 
     pub fn start_hosting(&self, map: String, mode: GameMode) {
         self.extras.logic_transfer_times.clear();
+        self.extras.builders.clear();
         self.extras.weapons.clear();
         self.extras.projectile_order.lock().clear();
         self.extras.rounds.lock().clear();

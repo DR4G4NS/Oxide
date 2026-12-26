@@ -1,0 +1,378 @@
+//! Command builders perform work on their previous plan before looking
+//! for a leader, returning to safety or choosing the next team blueprint.
+use super::*;
+use crate::{
+    engine::typeio::TeamBlockPlan,
+    game::{arc_angle, content::unit_movement, unit_types::unit_stats, within},
+    network::{
+        buildings::construction::{self, building_world_center, work},
+        combat::aim::command::support::{due, retreat, Defense},
+        outbound::FrameEmit,
+        units::{steering, unit_orders::waypoint},
+        world::UnitBuildPlan,
+    },
+    state::game_state::{BuilderLead, BuilderState},
+};
+
+fn at_goal(u: &EnemyUnit, p: &UnitBuildPlan, range: f32) -> bool {
+    let (x, y) = building_world_center(p.position, p.block);
+    within(u.x, u.y, x, y, range)
+}
+
+/// Movement follows the center of the tile's *current* block. This
+/// point changes when an even-sized construction placeholder appears.
+fn live_center(world: &DynamicWorld, pos: i32) -> (f32, f32) {
+    building_world_center(pos, effective_block(world, pos))
+}
+
+/// Visual rotation and the hold-position check follow the planned block.
+fn preferred(u: &mut EnemyUnit, unlimited: bool, dt: f32) {
+    let Some(s) = unit_stats(u.unit_type) else {
+        return;
+    };
+    let active = u.build_plans.first().filter(|p| {
+        s.rotate_to_building && u.update_building && (unlimited || at_goal(u, p, s.build_range))
+    });
+    let angle = if let Some(plan) = active {
+        let (x, y) = building_world_center(plan.position, plan.block);
+        arc_angle(x - u.x, y - u.y)
+    } else if s.omni_movement && u.velocity_x * u.velocity_x + u.velocity_y * u.velocity_y >= 0.01 {
+        arc_angle(u.velocity_x, u.velocity_y)
+    } else {
+        u.rotation
+    };
+    steering::look(u, angle, dt);
+}
+
+fn contribute(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &mut EnemyUnit,
+    state: &mut BuilderState,
+    dt: f32,
+    unlimited: bool,
+) -> bool {
+    let Some(speed) = effective_unit_build_speed(u).filter(|s| *s > 0.) else {
+        return false;
+    };
+    u.build_plans.retain(|p| {
+        // effective_block exposes the intended result while the player
+        // owns the construction. The builder can still work on that ghost.
+        if let Some(site) = world.pending_builds.get(&p.position) {
+            return site.team == u.team && site.block == p.block;
+        }
+        let block = effective_block(world, p.position);
+        if p.breaking {
+            block != 0
+        } else {
+            block != p.block
+        }
+    });
+    state.credit = (state.credit + dt).clamp(0., 10.);
+    let mut changed = false;
+    while state.credit >= 1. && !u.build_plans.is_empty() {
+        state.credit -= 1.;
+        let p = &u.build_plans[0];
+        let (x, y) = live_center(world, p.position);
+        if p.breaking || !(unlimited || within(u.x, u.y, x, y, unit_build_range(u.unit_type))) {
+            continue;
+        }
+        match work::advance(world, out, u, p, speed) {
+            work::Progress::Invalid => {
+                u.build_plans.remove(0);
+            }
+            work::Progress::Blocked => (),
+            work::Progress::Building => changed = true,
+            work::Progress::Finished(site) => {
+                changed |= finish_ai_reconstruction(world, out, u.id, site);
+            }
+        }
+    }
+    changed
+}
+
+fn from_blueprint(b: &TeamBlockPlan) -> UnitBuildPlan {
+    UnitBuildPlan {
+        breaking: false,
+        position: (i32::from(b.x) << 16) | i32::from(b.y as u16),
+        block: b.block,
+        rotation: b.rotation as u8,
+        config: b.config.clone(),
+    }
+}
+
+/// Existing saves can retain the destroyed tile without a separate team
+/// queue. Recover those entries in stable order once, before selection.
+fn queue(world: &DynamicWorld, team: u8) -> Vec<TeamBlockPlan> {
+    let plans = world
+        .team_build_plans
+        .read()
+        .teams
+        .iter()
+        .find(|entry| entry.team == i32::from(team))
+        .map(|entry| entry.plans.clone())
+        .unwrap_or_default();
+    if !plans.is_empty() {
+        return plans;
+    }
+    let mut recovered: Vec<_> = world
+        .tiles
+        .iter()
+        .filter(|t| t.team == team)
+        .filter_map(|t| {
+            let (block, rotation, _, config) = ai_rebuild_plan(&t)?;
+            crate::game::content::block_stats(block)
+                .rebuildable
+                .then_some(TeamBlockPlan {
+                    x: (t.position >> 16) as i16,
+                    y: t.position as i16,
+                    block,
+                    rotation: i16::from(rotation),
+                    config,
+                })
+        })
+        .collect();
+    recovered.sort_by_key(|b| (b.x, b.y));
+    for b in recovered.iter().rev() {
+        construction::add_team_plan(world, team, b.clone());
+    }
+    recovered
+}
+
+fn acquire(
+    world: &DynamicWorld,
+    u: &mut EnemyUnit,
+    state: &mut BuilderState,
+    hold: bool,
+    unlimited: bool,
+    now: f32,
+) {
+    let interval = if world.wave_rules.read().team_rule(u.team).build_ai {
+        10.
+    } else {
+        120.
+    };
+    if now >= state.build_scan && now - state.build_scan < interval {
+        return;
+    }
+    let plans = queue(world, u.team);
+    if plans.is_empty() {
+        return;
+    }
+    state.build_scan = now;
+    for plan in plans {
+        let p = from_blueprint(&plan);
+        if world.pending_builds.contains_key(&p.position) {
+            continue;
+        }
+        if hold && !unlimited && !unit_within_build_range(u, p.position) {
+            continue;
+        }
+        if effective_block(world, p.position) == p.block {
+            if hold {
+                continue;
+            }
+            construction::remove_team_plan(world, u.team, plan.x, plan.y);
+            return;
+        }
+        if work::valid(world, u.team, &p) {
+            u.build_plans.push(p);
+        } else if hold {
+            continue;
+        }
+        let mut queue = world.team_build_plans.write();
+        if let Some(entry) = queue.teams.iter_mut().find(|t| t.team == i32::from(u.team)) {
+            if let Some(i) = entry.plans.iter().position(|b| *b == plan) {
+                let chosen = entry.plans.remove(i);
+                entry.plans.push(chosen);
+            }
+        }
+        return;
+    }
+}
+
+fn helper_target(
+    world: &DynamicWorld,
+    u: &EnemyUnit,
+    leader: Option<BuilderLead>,
+) -> Option<(BuilderLead, UnitBuildPlan)> {
+    let now = std::time::Instant::now();
+    let mut best = world
+        .pending_builds
+        .iter()
+        .filter(|b| {
+            b.team == u.team
+                && b.activity == BuildActivity::Place
+                && leader.is_none_or(|p| p == BuilderLead::Player(b.builder.id))
+                && now.duration_since(b.last_seen) <= std::time::Duration::from_millis(300)
+        })
+        .filter_map(|b| {
+            let (x, y) = unit_plan_world(b.position);
+            let d = (x - u.x).powi(2) + (y - u.y).powi(2);
+            (d < 1500. * 1500.).then(|| {
+                (
+                    d,
+                    BuilderLead::Player(b.builder.id),
+                    UnitBuildPlan {
+                        breaking: false,
+                        position: b.position,
+                        block: b.block,
+                        rotation: b.rotation,
+                        config: b.config.clone(),
+                    },
+                )
+            })
+        })
+        .min_by(|(a, _, p), (b, _, q)| a.total_cmp(b).then(p.position.cmp(&q.position)));
+    for other in world.enemies.iter() {
+        if other.team != u.team || other.id == u.id || !other.update_building || other.health <= 0.
+        {
+            continue;
+        }
+        let Some(plan) = other.build_plans.first().filter(|p| {
+            !p.breaking
+                && leader.is_none_or(|v| v == BuilderLead::Unit(other.id))
+                && unit_within_build_range(&other, p.position)
+        }) else {
+            continue;
+        };
+        let d = (u.x - other.x).powi(2) + (u.y - other.y).powi(2);
+        if (leader.is_none() && d >= 1500. * 1500.)
+            || best.as_ref().is_some_and(|(prev, ..)| d >= *prev)
+        {
+            continue;
+        }
+        // Acquisition requires a live construction. A retained leader
+        // still owns its plan until the next validation pass.
+        if leader.is_some()
+            || world
+                .tiles
+                .get(&plan.position)
+                .is_some_and(|t| construction::is_construct_block(t.block) && t.team == u.team)
+        {
+            best = Some((d, BuilderLead::Unit(other.id), plan.clone()));
+        }
+    }
+    best.map(|(_, id, p)| (id, p))
+}
+
+fn nearest_player(world: &DynamicWorld, u: &EnemyUnit) -> Option<i32> {
+    world
+        .players
+        .iter()
+        .filter(|p| !p.dead && p.team == u.team)
+        .map(|p| ((p.x - u.x).powi(2) + (p.y - u.y).powi(2), p.unit_id))
+        .min_by(|(a, i), (b, j)| a.total_cmp(b).then(i.cmp(j)))
+        .map(|(_, id)| id)
+}
+
+fn follow_player(world: &DynamicWorld, u: &mut EnemyUnit, id: i32, dt: f32) {
+    let Some((x, y)) = world
+        .players
+        .iter()
+        .find(|p| p.unit_id == id && !p.dead && p.team == u.team)
+        .map(|p| (p.x, p.y))
+    else {
+        return;
+    };
+    let size = unit_hit_size(
+        crate::network::wire::unit_control::player_core_unit_content_id(world, u.team, x, y),
+    );
+    let d = size + unit_hit_size(u.unit_type) / 2. + 60.;
+    steering::approach(world, u, (x, y), d, 100., u.elevation >= 0.09, dt);
+}
+
+pub(crate) fn update(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    snapshot: &EnemyUnit,
+    command: u8,
+    dt: f32,
+) -> bool {
+    if !snapshot.update_building {
+        return false;
+    }
+    let Some(stats) = unit_stats(snapshot.unit_type) else {
+        return false;
+    };
+    let controls = &world.game_state.extras.builders;
+    let mut state = controls
+        .get(&snapshot.id)
+        .filter(|s| s.command == command)
+        .map(|s| *s)
+        .unwrap_or(BuilderState {
+            command,
+            ..Default::default()
+        });
+    let now = *world.game_state.simulation_time.read();
+    let hold = unit_has_stance(world, snapshot.id, 6);
+    let unlimited = work::unrestricted(world);
+    let mut u = snapshot.clone();
+    let drag = terrain_drag(world, &u);
+    integrate_world_velocity(world, &mut u, dt, drag);
+    let built = contribute(world, out, &mut u, &mut state, dt, unlimited);
+    if u.elevation >= 0.09 {
+        update_flight_wobble(&mut u, now, dt);
+        preferred(&mut u, unlimited, dt);
+    }
+    let aim = Defense::prepare(world, &u, now, dt);
+    let ground = !unit_movement(u.unit_type).flying;
+    if !aim.face(&mut u) && ground {
+        preferred(&mut u, unlimited, dt);
+    }
+    let mut moving = false;
+    let mut lost = false;
+    if let Some(leader) = state.primary {
+        state.retreat.retreat = 0.;
+        u.build_plans.clear();
+        if let Some((_, plan)) = helper_target(world, &u, Some(leader)) {
+            u.build_plans.push(plan);
+        } else {
+            state.primary = None;
+            lost = true;
+        }
+    } else if u.build_plans.is_empty() && !hold {
+        moving = retreat(world, &mut u, &mut state.retreat, now, dt, true);
+    }
+    if let Some(p) = u.build_plans.first() {
+        state.retreat.retreat = 0.;
+        if !work::valid(world, u.team, p)
+            || hold && !unlimited && !at_goal(&u, p, stats.build_range - 8.)
+        {
+            u.build_plans.remove(0);
+        } else if !hold {
+            let target = live_center(world, p.position);
+            let range = (stats.build_range - 2. * unit_hit_size(u.unit_type)).min(1500.);
+            let flying = u.elevation >= 0.09;
+            steering::approach(world, &mut u, target, range, 20., flying, dt);
+            moving = !within(u.x, u.y, target.0, target.1, range);
+        }
+    } else if !lost {
+        if let Some(player) = state.player.filter(|_| !hold) {
+            follow_player(world, &mut u, player, dt);
+        }
+        if due(&mut state.assist_scan, now, 20.) {
+            state.primary = helper_target(world, &u, None).map(|(leader, _)| leader);
+            if command == 3 {
+                state.player = nearest_player(world, &u);
+            }
+        }
+        if command == 2 && state.primary.is_none() {
+            acquire(world, &mut u, &mut state, hold, unlimited, now);
+        }
+    }
+    // Losing the builder we were assisting ends movement for this frame.
+    state.boosting = (!lost).then_some(ground && (stats.boost_when_building || moving));
+    waypoint::commit(world, &u);
+    if let Some(mut live) = world.enemies.get_mut(&u.id) {
+        live.build_plans.clone_from(&u.build_plans);
+    }
+    controls.insert(u.id, state);
+    let fired = aim.fire(world, out, &u, unit_has_stance(world, u.id, 1));
+    built
+        || fired
+        || moving
+        || !u.build_plans.is_empty()
+        || u.build_plans != snapshot.build_plans
+        || (u.x, u.y, u.rotation) != (snapshot.x, snapshot.y, snapshot.rotation)
+}

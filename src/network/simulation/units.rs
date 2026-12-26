@@ -6,10 +6,12 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::logic::*;
+use crate::network::buildings::construction::work::Site as AiConstruction;
 use crate::network::buildings::construction::{
     consume_requirements, dynamic_at, effective_block, encode_begin_place_for_unit,
 };
-use crate::network::buildings::plans::{ai_rebuild_plan, rebuild_plan, AssistTarget};
+use crate::network::buildings::plans::ai_rebuild_plan;
+pub(crate) mod builder;
 use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::dynamic_tile_health;
 use crate::network::buildings::snapshot::*;
@@ -30,7 +32,7 @@ use crate::network::simulation::{
 };
 use crate::network::units::controller::{controlling_player_for_unit, unit_is_player_controlled};
 use crate::network::units::mining::{
-    heal_building_for_team, move_unit_toward, nearest_mineable_ore, unit_idle_retreat,
+    heal_building_for_team, move_unit_toward, nearest_mineable_ore,
 };
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
@@ -152,6 +154,15 @@ pub fn simulate_allied_units(
                 changed = true;
                 continue;
             }
+            continue;
+        }
+        let controller = world
+            .unit_orders
+            .get(&allied_id)
+            .map(|o| o.command)
+            .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
+        if matches!(controller, 2 | 3) && effective_unit_build_speed(&snapshot).is_some() {
+            changed |= builder::update(world, out, &snapshot, controller, delta_ticks);
             continue;
         }
         // Steering, target selection and mounting share a single view
@@ -381,26 +392,44 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
                 .find(|session| session.id == player_id)
                 .map(|session| session.boosting)
         });
-        let wants_boost = controlled_boosting.unwrap_or_else(|| {
-            if matches!(snapshot.authority, UnitAuthority::Logic { .. }) {
-                return world
-                    .game_state
-                    .extras
-                    .logic_controls
+        let builder_boost = world
+            .game_state
+            .extras
+            .builders
+            .get(&id)
+            .filter(|s| {
+                world
+                    .unit_orders
                     .get(&id)
-                    .is_some_and(|c| c.boost);
-            }
-            let mining = world
-                .unit_orders
-                .get(&id)
-                .is_some_and(|order| order.command == 4)
-                && crate::game::unit_types::unit_stats(snapshot.unit_type)
-                    .is_some_and(|stats| stats.boost_when_mining);
-            mining
-                || world.unit_orders.get(&id).is_some_and(|o| o.command == 5)
-                || (unit_has_stance(world, id, 5)
-                    && !boost_should_land_near_target(world, &snapshot))
-        });
+                    .map_or_else(|| default_unit_command(snapshot.unit_type), |o| o.command)
+                    == s.command
+            })
+            .map(|s| s.boosting);
+        if builder_boost == Some(None) && controlled_boosting.is_none() {
+            continue;
+        }
+        let wants_boost = controlled_boosting
+            .or(builder_boost.flatten())
+            .unwrap_or_else(|| {
+                if matches!(snapshot.authority, UnitAuthority::Logic { .. }) {
+                    return world
+                        .game_state
+                        .extras
+                        .logic_controls
+                        .get(&id)
+                        .is_some_and(|c| c.boost);
+                }
+                let mining = world
+                    .unit_orders
+                    .get(&id)
+                    .is_some_and(|order| order.command == 4)
+                    && crate::game::unit_types::unit_stats(snapshot.unit_type)
+                        .is_some_and(|stats| stats.boost_when_mining);
+                mining
+                    || world.unit_orders.get(&id).is_some_and(|o| o.command == 5)
+                    || (unit_has_stance(world, id, 5)
+                        && !boost_should_land_near_target(world, &snapshot))
+            });
         let obstruction = !wants_boost
             && (solid_under(world, &snapshot)
                 || snapshot.elevation >= 0.09
@@ -428,351 +457,9 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
     changed
 }
 
-pub fn simulate_assist_units(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    let assistants: Vec<_> = world
-        .enemies
-        .iter()
-        .filter_map(|unit| {
-            let speed = effective_unit_build_speed(&unit)?;
-            let command = world
-                .unit_orders
-                .get(&unit.id)
-                .map(|order| order.command)
-                .unwrap_or_else(|| default_unit_command(unit.unit_type));
-            (unit.team == 1
-                && command == 3
-                && unit.update_building
-                && !unit_is_player_controlled(world, unit.id)
-                && !unit_bound_to_logic(world, unit.id))
-            .then(|| (unit.clone(), speed))
-        })
-        .collect();
-    let primary_rebuilders: Vec<_> = world
-        .enemies
-        .iter()
-        .filter(|unit| {
-            unit.team == 1
-                && !unit_is_player_controlled(world, unit.id)
-                && !unit_bound_to_logic(world, unit.id)
-                && world
-                    .unit_orders
-                    .get(&unit.id)
-                    .map(|order| order.command)
-                    .unwrap_or_else(|| default_unit_command(unit.unit_type))
-                    == 2
-        })
-        .map(|unit| unit.id)
-        .collect();
-    let mut changed = false;
-    for (assistant, build_speed) in assistants {
-        let now = std::time::Instant::now();
-        let mut candidates: Vec<_> = world
-            .pending_builds
-            .iter()
-            .filter(|build| {
-                build.activity == crate::network::world::BuildActivity::Place
-                    && now.duration_since(build.last_seen) <= std::time::Duration::from_millis(300)
-            })
-            .map(|build| {
-                let x = (build.position >> 16) as i16 as f32 * 8.0;
-                let y = build.position as i16 as f32 * 8.0;
-                (
-                    (x - assistant.x).hypot(y - assistant.y),
-                    AssistTarget::Pending(build.position),
-                    x,
-                    y,
-                )
-            })
-            .collect();
-        if !primary_rebuilders.is_empty() {
-            candidates.extend(world.tiles.iter().filter_map(|tile| {
-                (tile.production_progress > 0.0 && rebuild_plan(&tile).is_some()).then(|| {
-                    let x = (tile.position >> 16) as i16 as f32 * 8.0;
-                    let y = tile.position as i16 as f32 * 8.0;
-                    (
-                        (x - assistant.x).hypot(y - assistant.y),
-                        AssistTarget::Rebuild(tile.position),
-                        x,
-                        y,
-                    )
-                })
-            }));
-        }
-        let Some((distance, target, target_x, target_y)) = candidates
-            .into_iter()
-            .min_by(|left, right| left.0.total_cmp(&right.0))
-        else {
-            continue;
-        };
-        if distance > 1_500.0 {
-            continue;
-        }
-        let range = unit_build_range(assistant.unit_type)
-            - builder_unit_hit_size(assistant.unit_type).unwrap_or(0.0) * 2.0;
-        if distance > range {
-            if !unit_has_stance(world, assistant.id, 6) {
-                changed |= move_unit_toward(world, assistant.id, target_x, target_y, delta_ticks);
-            }
-            continue;
-        }
-        if let Some(mut unit) = world.enemies.get_mut(&assistant.id) {
-            unit.velocity_x = 0.0;
-            unit.velocity_y = 0.0;
-            unit.rotation = (target_y - unit.y).atan2(target_x - unit.x).to_degrees();
-        }
-        let work = build_speed * delta_ticks.max(0.0);
-        match target {
-            AssistTarget::Pending(position) => {
-                if let Some(mut unit) = world.enemies.get_mut(&assistant.id) {
-                    if !unit
-                        .build_plans
-                        .iter()
-                        .any(|plan| plan.position == position)
-                    {
-                        if let Some(build) = world.pending_builds.get(&position) {
-                            unit.build_plans.insert(
-                                0,
-                                crate::network::world::UnitBuildPlan {
-                                    breaking: false,
-                                    position,
-                                    block: build.block,
-                                    rotation: build.rotation,
-                                    config: build.config.clone(),
-                                },
-                            );
-                        }
-                    }
-                }
-                if let Some(mut build) = world.pending_builds.get_mut(&position) {
-                    build.assist_progress += work;
-                    changed = true;
-                }
-            }
-            AssistTarget::Rebuild(position) => {
-                if let Some(mut unit) = world.enemies.get_mut(&assistant.id) {
-                    if !unit
-                        .build_plans
-                        .iter()
-                        .any(|plan| plan.position == position)
-                    {
-                        if let Some((block, rotation, _, config)) = world
-                            .tiles
-                            .get(&position)
-                            .and_then(|tile| rebuild_plan(&tile))
-                        {
-                            unit.build_plans.insert(
-                                0,
-                                crate::network::world::UnitBuildPlan {
-                                    breaking: false,
-                                    position,
-                                    block,
-                                    rotation,
-                                    config,
-                                },
-                            );
-                        }
-                    }
-                }
-                if let Some(mut tile) = world.tiles.get_mut(&position) {
-                    if tile.production_progress > 0.0 && rebuild_plan(&tile).is_some() {
-                        tile.production_progress += work;
-                        changed = true;
-                    }
-                }
-            }
-        }
-    }
-    changed
-}
-
-pub fn simulate_builder_units(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-) -> bool {
-    let builders: Vec<_> = world
-        .enemies
-        .iter()
-        .filter_map(|unit| {
-            let speed = effective_unit_build_speed(&unit)?;
-            let command = world
-                .unit_orders
-                .get(&unit.id)
-                .map(|order| order.command)
-                .unwrap_or_else(|| default_unit_command(unit.unit_type));
-            (unit.team == 1
-                && command == 2
-                && unit.update_building
-                && !unit_is_player_controlled(world, unit.id)
-                && !unit_bound_to_logic(world, unit.id))
-            .then(|| (unit.clone(), speed))
-        })
-        .collect();
-    let mut changed = false;
-    // P0-5: Rules.enemyCoreBuildRadius(team) (default 400): AI builders of
-    // the player team never build inside the radius of an enemy (wave team)
-    // core (official `anyEnemyCoresWithin` gates in AI/Logic). The radius is
-    // the builder team's protected radius (0 when the team does not protect
-    // cores); snapshot the enemy core positions once per tick.
-    let rules = world.wave_rules.read();
-    let enemy_core_radius = rules.enemy_core_radius_for(1);
-    let wave_team = rules.wave_team;
-    drop(rules);
-    let enemy_cores: Vec<(f32, f32)> = world
-        .team_core_lists
-        .iter()
-        .filter(|entry| *entry.key() == wave_team)
-        .flat_map(|entry| {
-            entry
-                .value()
-                .iter()
-                .map(|core| {
-                    (
-                        (core.position >> 16) as i16 as f32 * 8.0,
-                        core.position as i16 as f32 * 8.0,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    for (builder, build_speed) in builders {
-        if let Some(mut unit) = world.enemies.get_mut(&builder.id) {
-            unit.build_plans.retain(|plan| {
-                if plan.breaking {
-                    return world
-                        .tiles
-                        .get(&plan.position)
-                        .is_some_and(|tile| tile.block != 0)
-                        || world.base_buildings.contains_key(&plan.position);
-                }
-                world.pending_builds.contains_key(&plan.position)
-                    || world
-                        .tiles
-                        .get(&plan.position)
-                        .is_some_and(|tile| rebuild_plan(&tile).is_some())
-            });
-        }
-        let planned: Vec<i32> = world
-            .enemies
-            .get(&builder.id)
-            .map(|unit| {
-                unit.build_plans
-                    .iter()
-                    .filter(|plan| !plan.breaking)
-                    .map(|plan| plan.position)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let target = world
-            .tiles
-            .iter()
-            .filter_map(|tile| {
-                if !planned.is_empty() && !planned.contains(&tile.position) {
-                    return None;
-                }
-                let (block, _, _, _) = rebuild_plan(&tile)?;
-                has_requirements(&world.game_state, block).then(|| {
-                    let x = (tile.position >> 16) as i16 as f32 * 8.0;
-                    let y = tile.position as i16 as f32 * 8.0;
-                    ((x - builder.x).hypot(y - builder.y), tile.position, x, y)
-                })
-            })
-            .filter(|(_, _, x, y)| {
-                enemy_cores
-                    .iter()
-                    .all(|(cx, cy)| (x - cx).hypot(y - cy) >= enemy_core_radius)
-            })
-            .min_by(|left, right| left.0.total_cmp(&right.0));
-        let Some((distance, position, target_x, target_y)) = target else {
-            if !unit_has_stance(world, builder.id, 6) {
-                changed |= unit_idle_retreat(world, &builder, 370.0, 110.0, delta_ticks);
-            }
-            continue;
-        };
-        if distance > unit_build_range(builder.unit_type) {
-            if !unit_has_stance(world, builder.id, 6) {
-                changed |= move_unit_toward(world, builder.id, target_x, target_y, delta_ticks);
-            }
-            continue;
-        }
-        if let Some(mut unit) = world.enemies.get_mut(&builder.id) {
-            unit.velocity_x = 0.0;
-            unit.velocity_y = 0.0;
-            unit.rotation = (target_y - unit.y).atan2(target_x - unit.x).to_degrees();
-            if unit.build_plans.is_empty() {
-                if let Some((block, rotation, _, config)) = world
-                    .tiles
-                    .get(&position)
-                    .and_then(|tile| rebuild_plan(&tile))
-                {
-                    unit.build_plans.push(crate::network::world::UnitBuildPlan {
-                        breaking: false,
-                        position,
-                        block,
-                        rotation,
-                        config,
-                    });
-                }
-            }
-        }
-        let completed = if let Some(mut tile) = world.tiles.get_mut(&position) {
-            let Some((block, rotation, team, config)) = rebuild_plan(&tile) else {
-                continue;
-            };
-            let starting = tile.production_progress <= f32::EPSILON;
-            tile.production_progress += build_speed * delta_ticks.max(0.0);
-            changed = true;
-            if starting {
-                if let Ok(payload) = encode_begin_place_for_unit(
-                    builder.id, position, block, rotation, team, &config,
-                ) {
-                    if let Ok(frame) =
-                        frame_generated_packet(BEGIN_PLACE_PACKET_ID, &payload, false)
-                    {
-                        out.broadcast(frame);
-                    }
-                }
-            }
-            (tile.production_progress >= crate::game::content::block_build_time(block))
-                .then(|| (block, rotation, team, config, tile.occupied.clone()))
-        } else {
-            None
-        };
-        let Some((block, rotation, team, config, occupied)) = completed else {
-            continue;
-        };
-        finish_ai_reconstruction(
-            world,
-            out,
-            builder.id,
-            AiConstruction {
-                position,
-                block,
-                rotation,
-                team,
-                config,
-                occupied,
-            },
-        );
-    }
-    changed
-}
-
-/// One completed AI rebuild ready for the shared ConstructFinish tail.
-pub(crate) struct AiConstruction {
-    position: i32,
-    block: i16,
-    rotation: u8,
-    team: u8,
-    config: Vec<u8>,
-    occupied: Vec<i32>,
-}
-
-/// Shared ConstructFinish tail for AI rebuilds: consumes the block cost from
-/// the owning team's core, restores the base-building template or inserts the
-/// dynamic tile, runs `after_placement` and broadcasts the official
-/// ConstructFinish frame. Used by the command-driven `simulate_builder_units`
-/// and by the autonomous team BuildAI below.
+/// Shared finish path for units and autonomous teams. Command units pay
+/// item by item on the live ConstructBlock. Old autonomous work sites
+/// represented by a tombstone still pay their cost on completion.
 pub(crate) fn finish_ai_reconstruction(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -787,7 +474,12 @@ pub(crate) fn finish_ai_reconstruction(
         config,
         occupied,
     } = build;
-    if !consume_requirements(&world.game_state, team, block) {
+    let paid = world.tiles.get(&position).is_some_and(|t| {
+        crate::network::buildings::construction::is_construct_block(t.block)
+            && t.team == team
+            && t.stored_amount == i32::from(block)
+    });
+    if !paid && !consume_requirements(&world.game_state, team, block) {
         return false;
     }
     if let Some(template) = world
@@ -865,6 +557,12 @@ pub(crate) fn finish_ai_reconstruction(
             },
         );
     }
+    crate::network::buildings::construction::remove_team_plan(
+        world,
+        team,
+        (position >> 16) as i16,
+        position as i16,
+    );
     let placement_changes = building_placement::after_placement(world, position, &config);
     let final_config = world
         .tiles
@@ -936,7 +634,7 @@ fn ai_team_has_requirements(world: &DynamicWorld, team: u8, block: i16) -> bool 
 /// available requirements, approaches it within `UnitType.buildRange`
 /// (official 220) and advances construction per tick through the shared
 /// ConstructFinish path. Command-driven player builders (team 1 command 2/3)
-/// stay owned by `simulate_builder_units` / `simulate_assist_units`.
+/// are driven by the per-unit builder controller.
 ///
 /// Plan lifecycle mirrors vanilla `BuilderAI`: broken-block rescans run on
 /// [`AI_REBUILD_SCAN_PERIOD`] (`rebuildPeriod`), each site is claimed by at
@@ -974,7 +672,10 @@ pub fn simulate_team_build_ai(
             // solely by its command path (rebuild/assist/repair/mine), so
             // the autonomous team build AI must not touch its tombstones.
             let explicitly_ordered = world.unit_orders.contains_key(&unit.id);
-            (unit.team != 1 || (!explicitly_ordered && !matches!(command, 2 | 3)))
+            let autonomous = unit.team != world.wave_rules.read().default_team
+                && *world.game_state.mode.read() != crate::state::game_state::GameMode::Pvp
+                && !world.game_state.extras.builders.contains_key(&unit.id);
+            (autonomous || (!explicitly_ordered && !matches!(command, 2 | 3)))
                 .then_some(())
                 .filter(|_| {
                     unit.update_building

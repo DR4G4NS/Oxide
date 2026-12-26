@@ -107,6 +107,7 @@ struct Search<'a> {
     world: &'a DynamicWorld,
     unit: &'a EnemyUnit,
     attack: Option<Sight>,
+    building: bool,
     dt: f32,
 }
 
@@ -180,6 +181,7 @@ impl Search<'_> {
             world: self.world,
             unit: u,
             attack: None,
+            building: false,
             dt: self.dt,
         }
         .choose(at, size, false, true)
@@ -232,8 +234,8 @@ impl Search<'_> {
                     let t = sight.target;
                     let point =
                         predict(self.world.game_state.simulation_version, view, t, w.bullet);
-                    let rotate =
-                        t.within(axis, w.range) || (s.auto_drop_bombs && self.over_bomber_target());
+                    let rotate = (!self.building && t.within(axis, w.range))
+                        || (s.auto_drop_bombs && self.over_bomber_target());
                     if rotate {
                         aim = Some(point);
                     }
@@ -407,6 +409,7 @@ pub(crate) fn drive(
         world,
         unit: &view,
         attack,
+        building: false,
         dt,
     };
     let (scan, main) = search.scan(&mut tracking, &order);

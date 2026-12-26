@@ -10,7 +10,7 @@ use crate::network::buildings::construction::{
     encode_begin_place_for_unit, simulate_breaks, simulate_constructions,
 };
 use crate::network::buildings::placement as building_placement;
-use crate::network::buildings::plans::{rebuild_plan, AssistTarget};
+use crate::network::buildings::plans::rebuild_plan;
 use crate::network::buildings::reactor;
 use crate::network::buildings::sandbox::SandboxSystem;
 use crate::network::buildings::snapshot::{
@@ -506,9 +506,9 @@ pub(crate) mod units;
 pub(crate) use units::mono_target_item;
 pub use units::{
     simulate_all_unit_statuses, simulate_allied_oxynoe_repair, simulate_allied_units,
-    simulate_assist_units, simulate_builder_units, simulate_controlled_unit_weapons,
-    simulate_erekir_builder_repair, simulate_mono_mining, simulate_support_units,
-    simulate_team_build_ai, simulate_unit_collisions, simulate_unit_elevation,
+    simulate_controlled_unit_weapons, simulate_erekir_builder_repair, simulate_mono_mining,
+    simulate_support_units, simulate_team_build_ai, simulate_unit_collisions,
+    simulate_unit_elevation,
 };
 pub(crate) mod payloads;
 pub use payloads::{
@@ -762,8 +762,6 @@ pub fn spawn_world_simulation(
             dirty |= simulate_drowning(&world, &connections, delta);
             dirty |= simulate_player_combat(&world, &connections, delta);
             dirty |= simulate_auto_doors(&world, &connections, delta);
-            dirty |= simulate_assist_units(&world, delta);
-            dirty |= simulate_builder_units(&world, &connections, delta);
             dirty |= simulate_team_build_ai(&world, &connections, delta);
             {
                 let _construction = world.persistence_lock.lock();

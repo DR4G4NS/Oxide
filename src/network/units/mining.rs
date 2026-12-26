@@ -494,38 +494,6 @@ pub(crate) fn move_unit_toward(
     true
 }
 
-/// BuilderAI idle retreat: if an enemy is inside `flee_range` and
-/// the unit is farther than `retreat_dst` from its core, fly home.
-pub(crate) fn unit_idle_retreat(
-    world: &DynamicWorld,
-    unit: &EnemyUnit,
-    flee_range: f32,
-    retreat_dst: f32,
-    delta_ticks: f32,
-) -> bool {
-    if world
-        .unit_orders
-        .get(&unit.id)
-        .is_some_and(|order| order.stances & (1_u32 << 6) != 0)
-    {
-        return false;
-    }
-    let threatened = world.enemies.iter().any(|other| {
-        other.team != unit.team
-            && other.id != unit.id
-            && other.health > 0.0
-            && (other.x - unit.x).hypot(other.y - unit.y) <= flee_range
-    });
-    if !threatened {
-        return false;
-    }
-    let (core_x, core_y) = crate::network::world::core_world_for_team(world, unit.team);
-    if (core_x - unit.x).hypot(core_y - unit.y) <= retreat_dst {
-        return false;
-    }
-    move_unit_toward(world, unit.id, core_x, core_y, delta_ticks)
-}
-
 pub(crate) fn heal_building_for_team(
     world: &DynamicWorld,
     position: i32,

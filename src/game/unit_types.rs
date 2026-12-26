@@ -188,6 +188,9 @@ pub struct UnitStats {
     pub base_rotate_speed: f32,
     pub leg_splash_damage: f32,
     pub leg_splash_range: f32,
+    pub boost_when_building: bool,
+    pub rotate_to_building: bool,
+    pub can_attack: bool,
 }
 
 impl UnitStats {

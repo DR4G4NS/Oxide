@@ -5795,6 +5795,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     let mut poly = world.enemies.get(&3_000_001).unwrap().clone();
     poly.id = 3_000_012;
     poly.unit_type = 21;
+    poly.elevation = 1.;
     poly.entity_class = enemy_spec(21).unwrap().entity_class;
     poly.x -= 300.0;
     poly.y -= 300.0;
@@ -5830,19 +5831,27 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         },
     );
     assert!(apply_set_unit_command(&world, &[poly.id], 3));
+    let update_builder = |id, command, dt| {
+        let u = world.enemies.get(&id).unwrap().clone();
+        *world.game_state.simulation_time.write() += dt;
+        crate::network::simulation::units::builder::update(&world, &DashMap::new(), &u, command, dt)
+    };
+    update_builder(poly.id, 3, 1.);
+    update_builder(poly.id, 3, 1.);
     let visual = assist_visual_plan(&world, &world.enemies.get(&poly.id).unwrap()).unwrap();
     assert_eq!(visual.position, assist_position);
     assert_eq!(visual.block, 216);
     assert_eq!(visual.rotation, 0);
     assert_eq!(visual.config, vec![0]);
-    assert!(simulate_assist_units(&world, 10.0));
-    assert_eq!(
-        world
-            .pending_builds
-            .get(&assist_position)
-            .unwrap()
-            .assist_progress,
-        4.0
+    assert!(update_builder(poly.id, 3, 10.));
+    let work = world
+        .pending_builds
+        .get(&assist_position)
+        .unwrap()
+        .assist_progress;
+    assert!(
+        (work - 8.).abs() < 0.001,
+        "ten Poly updates in Alpha ticks, got {work}"
     );
     world.pending_builds.remove(&assist_position);
 
@@ -5865,7 +5874,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     world.enemies.insert(assistant.id, assistant.clone());
     assert!(apply_set_unit_command(&world, &[assistant.id], 3));
     let before_rebuild_move = world.enemies.get(&poly.id).unwrap().clone();
-    assert!(simulate_builder_units(&world, &DashMap::new(), 1.0));
+    assert!(update_builder(poly.id, 2, 1.));
     let moved_builder = world.enemies.get(&poly.id).unwrap();
     assert_ne!(
         (moved_builder.x, moved_builder.y),
@@ -5877,18 +5886,20 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         builder.x = f32::from((wall_position >> 16) as i16) * 8.0;
         builder.y = f32::from(wall_position as i16) * 8.0;
     }
-    assert!(simulate_builder_units(&world, &DashMap::new(), 1.0));
-    assert!(simulate_assist_units(&world, 10.0));
-    assert_eq!(
-        world.tiles.get(&wall_position).unwrap().production_progress,
-        4.4
-    );
-    let rebuild_ticks = crate::game::content::block_build_time(216) / 0.5;
-    assert!(simulate_builder_units(
-        &world,
-        &DashMap::new(),
-        rebuild_ticks
+    assert!(update_builder(poly.id, 2, 1.));
+    assert!(crate::network::buildings::construction::is_construct_block(
+        world.tiles.get(&wall_position).unwrap().block
     ));
+    update_builder(assistant.id, 3, 1.);
+    update_builder(assistant.id, 3, 1.);
+    let before = world.tiles.get(&wall_position).unwrap().production_progress;
+    update_builder(poly.id, 2, 1.);
+    update_builder(assistant.id, 3, 10.);
+    let after = world.tiles.get(&wall_position).unwrap().production_progress;
+    assert!(((after - before) * crate::game::content::block_build_time(216) - 4.4).abs() < 0.001);
+    for _ in 0..60 {
+        update_builder(poly.id, 2, 1.);
+    }
     let rebuilt = world.tiles.get(&wall_position).unwrap();
     assert_eq!(rebuilt.block, 216);
     assert_eq!(rebuilt.team, 1);

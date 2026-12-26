@@ -138,6 +138,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckReconstructorSnapshots.java"),
          str(REPO_ROOT / "tools/inspect/CheckSupportSnapshots.java"),
          str(REPO_ROOT / "tools/inspect/CheckRepairOrders.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBuilderOrders.java"),
+         str(REPO_ROOT / "tools/inspect/CheckAssistOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLiquidCrafterSnapshots.java"),
          str(REPO_ROOT / "tools/inspect/CheckOxynoeRepair.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssemblerSemantics.java"),
@@ -620,6 +622,12 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_SUPPORT_FIXTURES", [
             "repair_orders_keep_the_same_building_until_the_next_scan_and_retreat_after_idle",
         ], "CheckRepairOrders", f"OK repairs build={target.build} ticks=9000 triggers=3024 launches=177")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
+            "builder_orders_match_credit_flight_resource_stalls_and_completion",
+        ], "CheckBuilderOrders", f"OK builder orders build={target.build} ticks=47520 finishes=55 copper=1119")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
+            "assistants_share_one_construction_and_follow_a_moving_core_player",
+        ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")
         save12_patch = tmp_path / "save12-empty.patch"
         save13_patch = tmp_path / "save13-empty.patch"
         save12_patch.write_bytes(PATCH_SAVE12_EMPTY)

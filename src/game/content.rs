@@ -92,6 +92,7 @@ pub struct BlockStats {
     pub heat_rate: f32,
     pub suppressable: bool,
     pub unit_move_breakable: bool,
+    pub rebuildable: bool,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

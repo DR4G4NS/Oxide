@@ -20,7 +20,7 @@ fn repair_site(world: &DynamicWorld, u: &EnemyUnit) -> Option<Point> {
     (!crate::network::buildings::construction::is_construct_block(block)).then_some(at)
 }
 
-fn due(last: &mut f32, now: f32, interval: f32) -> bool {
+pub(crate) fn due(last: &mut f32, now: f32, interval: f32) -> bool {
     if now < *last || now - *last >= interval {
         *last = now;
         true
@@ -29,25 +29,40 @@ fn due(last: &mut f32, now: f32, interval: f32) -> bool {
     }
 }
 
-fn retreat(world: &DynamicWorld, u: &mut EnemyUnit, state: &mut Support, now: f32, dt: f32) {
+pub(crate) fn retreat(
+    world: &DynamicWorld,
+    u: &mut EnemyUnit,
+    state: &mut Support,
+    now: f32,
+    dt: f32,
+    building: bool,
+) -> bool {
+    let (flee, delay, radius) = if building {
+        (370., 120., 110.)
+    } else {
+        (310., 180., 160.)
+    };
     if due(&mut state.danger_time, now, 40.) {
         state.threatened = Search {
             world,
             unit: u,
             attack: None,
+            building: false,
             dt,
         }
-        .choose((u.x, u.y), 310., true, true)
+        .choose((u.x, u.y), flee, true, true)
         .is_some();
     }
     state.retreat += dt;
-    if state.threatened && state.retreat >= 180. {
+    if state.threatened && state.retreat >= delay {
         if let Some((_, x, y)) = crate::network::units::mining::nearest_mining_core(world, u) {
-            if !within(u.x, u.y, x, y, 160.) {
-                steering::approach(world, u, (x, y), 160., 100., true, dt);
+            if !within(u.x, u.y, x, y, radius) {
+                steering::approach(world, u, (x, y), radius, 100., u.elevation >= 0.09, dt);
+                return true;
             }
         }
     }
+    false
 }
 
 /// A repair order uses a single acquisition timer. The damaged-tile
@@ -101,7 +116,7 @@ pub(crate) fn repair(
         if hold {
             state.retreat = 0.;
         } else {
-            retreat(world, &mut u, &mut state, now, dt);
+            retreat(world, &mut u, &mut state, now, dt, false);
         }
     }
     waypoint::commit(world, &u);
@@ -136,4 +151,94 @@ pub(crate) fn repair(
                 snapshot.velocity_x,
                 snapshot.velocity_y,
             )
+}
+
+/// Builders can track a hostile unit while working. Firing resumes when
+/// their current plan leaves the queue. The tracking timer is independent
+/// of both rebuild selection and retreat.
+pub(crate) struct Defense {
+    view: EnemyUnit,
+    main: Option<Sight>,
+    tracking: Tracking,
+    scan: bool,
+    dt: f32,
+}
+
+impl Defense {
+    pub(crate) fn prepare(world: &DynamicWorld, u: &EnemyUnit, now: f32, dt: f32) -> Self {
+        let mut view = u.clone();
+        (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
+        let search = Search {
+            world,
+            unit: &view,
+            dt,
+            attack: None,
+            building: !view.build_plans.is_empty(),
+        };
+        let mut tracking = world
+            .game_state
+            .extras
+            .weapons
+            .get(&u.id)
+            .filter(|w| w.kind == u.unit_type)
+            .map(|w| w.tracking)
+            .unwrap_or(Tracking {
+                scan_time: now,
+                ..Default::default()
+            });
+        let interval = if tracking.main.is_some() { 90. } else { 40. };
+        let scan = due(&mut tracking.scan_time, now, interval);
+        let main = if scan {
+            unit_stats(u.unit_type)
+                .filter(|s| s.can_attack)
+                .and_then(|s| search.choose((u.x, u.y), s.max_range, s.target_air, s.target_ground))
+        } else {
+            search.recall(tracking.main)
+        };
+        tracking.main = main.map(|v| v.lock);
+        tracking.idle = if main.is_some() {
+            0.
+        } else {
+            tracking.idle + dt
+        };
+        Self {
+            view,
+            main,
+            tracking,
+            scan,
+            dt,
+        }
+    }
+
+    pub(crate) fn face(&self, u: &mut EnemyUnit) -> bool {
+        if let Some(t) = self.main.filter(|_| u.build_plans.is_empty()) {
+            let (x, y) = t.target.point;
+            let heading = arc_angle(x - u.x, y - u.y);
+            steering::look(u, heading, self.dt);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn fire(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        u: &EnemyUnit,
+        hold: bool,
+    ) -> bool {
+        let search = Search {
+            world,
+            unit: &self.view,
+            attack: None,
+            building: !self.view.build_plans.is_empty(),
+            dt: self.dt,
+        };
+        let changed = search.fire(out, u, self.scan, self.main, hold, self.tracking.idle);
+        if let Some(mut w) = world.game_state.extras.weapons.get_mut(&u.id) {
+            w.tracking = self.tracking;
+        }
+        changed
+    }
 }

@@ -1,6 +1,4 @@
-//! Build-plan helpers and assist-visual replanning. Owned by the buildings
-//! domain; the listener adapter re-exports these so existing callers are
-//! unchanged.
+//! Player and builder queues shared by construction and replication.
 
 use crate::network::decoders::BuildPlan;
 use crate::network::economy::default_unit_command;
@@ -53,76 +51,52 @@ pub(crate) fn sync_unit_build_plans(
     unit.update_building = update_building;
 }
 
-pub(crate) enum AssistTarget {
-    Pending(i32),
-    Rebuild(i32),
-}
-
+/// Replication reads the controller's resolved plan. Re-scanning here
+/// could disclose another team's work or point at a different building.
 pub(crate) fn assist_visual_plan(world: &DynamicWorld, unit: &EnemyUnit) -> Option<BuildPlan> {
     let command = world
         .unit_orders
         .get(&unit.id)
-        .map(|order| order.command)
+        .map(|o| o.command)
         .unwrap_or_else(|| default_unit_command(unit.unit_type));
-    if unit.team != 1 || command != 3 || unit_build_speed(unit.unit_type).is_none() {
+    if command != 3 {
         return None;
     }
-    let now = std::time::Instant::now();
-    let mut candidates: Vec<_> = world
-        .pending_builds
-        .iter()
-        .filter(|build| {
-            build.activity == crate::network::world::BuildActivity::Place
-                && now.duration_since(build.last_seen) <= std::time::Duration::from_millis(300)
-        })
-        .map(|build| {
-            let x = (build.position >> 16) as i16 as f32 * 8.0;
-            let y = build.position as i16 as f32 * 8.0;
-            (
-                (x - unit.x).hypot(y - unit.y),
-                BuildPlan {
-                    breaking: false,
-                    position: build.position,
-                    block: build.block,
-                    rotation: build.rotation,
-                    config: build.config.clone(),
-                },
-            )
-        })
-        .collect();
-    let primary_rebuilder = world.enemies.iter().any(|builder| {
-        builder.team == 1
-            && world
-                .unit_orders
-                .get(&builder.id)
-                .map(|order| order.command)
-                .unwrap_or_else(|| default_unit_command(builder.unit_type))
-                == 2
-    });
-    if primary_rebuilder {
-        candidates.extend(world.tiles.iter().filter_map(|tile| {
-            let (block, rotation, _, config) = rebuild_plan(&tile)?;
-            (tile.production_progress > 0.0).then(|| {
-                let x = (tile.position >> 16) as i16 as f32 * 8.0;
-                let y = tile.position as i16 as f32 * 8.0;
-                (
-                    (x - unit.x).hypot(y - unit.y),
-                    BuildPlan {
-                        breaking: false,
-                        position: tile.position,
-                        block,
-                        rotation,
-                        config,
-                    },
-                )
-            })
-        }));
+    let p = unit.build_plans.first()?;
+    Some(BuildPlan {
+        breaking: p.breaking,
+        position: p.position,
+        block: p.block,
+        rotation: p.rotation,
+        config: p.config.clone(),
+    })
+}
+
+/// A destroyed build creates a visible rebuilding plan. When construction
+/// is interrupted the blueprint retains the destination block and config.
+pub(crate) fn destroyed(world: &DynamicWorld, mut tile: DynamicTile) {
+    let pos = tile.position;
+    let target = i16::try_from(tile.stored_amount - 1)
+        .ok()
+        .filter(|&id| id > 0 && id < 447);
+    let active = world.wave_rules.read().ghost_blocks;
+    let plan = target
+        .filter(|&id| active && crate::game::content::block_stats(id).rebuildable)
+        .map(|block| crate::engine::typeio::TeamBlockPlan {
+            x: (pos >> 16) as i16,
+            y: pos as i16,
+            rotation: i16::from(tile.rotation),
+            block,
+            config: tile.config.clone(),
+        });
+    if plan.is_none() {
+        tile.stored_amount = 0;
     }
-    candidates
-        .into_iter()
-        .filter(|(distance, _)| *distance <= 1_500.0)
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-        .map(|(_, plan)| plan)
+    let team = tile.team;
+    world.tiles.insert(pos, tile);
+    if let Some(b) = plan {
+        super::construction::add_team_plan(world, team, b);
+    }
 }
 
 pub(crate) fn rebuild_plan(tile: &DynamicTile) -> Option<(i16, u8, u8, Vec<u8>)> {
@@ -131,12 +105,7 @@ pub(crate) fn rebuild_plan(tile: &DynamicTile) -> Option<(i16, u8, u8, Vec<u8>)>
         .then(|| (block, tile.rotation, tile.team, tile.config.clone()))
 }
 
-/// Team-agnostic tombstone read for the autonomous team BuildAI
-/// (`mindustry.ai.types.BuilderAI` / `PrebuildAI` rebuild loop). Unlike
-/// [`rebuild_plan`] this keeps the owning team so each AI team only
-/// rebuilds its own destroyed blocks (`Teams.TeamData.blocks` in the
-/// official server). The command-driven player rebuild path keeps the
-/// team-1 gate above.
+/// Recover team-scoped plans from older checkpoints containing tombstones.
 pub(crate) fn ai_rebuild_plan(tile: &DynamicTile) -> Option<(i16, u8, u8, Vec<u8>)> {
     let block = i16::try_from(tile.stored_amount.checked_sub(1)?).ok()?;
     (tile.block == 0 && (1..447).contains(&block))

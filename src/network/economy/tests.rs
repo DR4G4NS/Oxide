@@ -5480,7 +5480,7 @@ fn flying_unit_is_ignored_by_puddle_status() {
 
 #[cfg(test)]
 fn builder_poly(id: i32, tile: i32, plan_tile: i32, block: i16) -> EnemyUnit {
-    let mut unit = ground_unit_on_tile(id, 21, tile, 400.0, 0.0);
+    let mut unit = ground_unit_on_tile(id, 21, tile, 400.0, 1.0);
     unit.team = 1;
     unit.build_plans = vec![crate::network::world::UnitBuildPlan {
         breaking: false,
@@ -5502,6 +5502,13 @@ fn wall_tombstone(position: i32, block: i16) -> DynamicTile {
     tile
 }
 
+fn update_builders(world: &DynamicWorld, steps: i32) {
+    for _ in 0..steps {
+        *world.game_state.simulation_time.write() += 1.;
+        crate::network::simulation::simulate_allied_units(world, &DashMap::new(), 1.);
+    }
+}
+
 #[test]
 fn two_builders_do_not_share_plan_progress() {
     let world = erekir_test_world();
@@ -5513,9 +5520,12 @@ fn two_builders_do_not_share_plan_progress() {
     world.enemies.insert(1, builder_poly(1, a, a, 216));
     world.enemies.insert(2, builder_poly(2, b, b, 216));
     apply_set_unit_command(&world, &[1, 2], 2);
-    assert!(simulate_builder_units(&world, &DashMap::new(), 10.0));
-    let pa = world.tiles.get(&a).unwrap().production_progress;
-    let pb = world.tiles.get(&b).unwrap().production_progress;
+    *world.game_state.simulation_time.write() = 1000.;
+    update_builders(&world, 10);
+    let pa = world.tiles.get(&a).unwrap().production_progress
+        * crate::game::content::block_build_time(216);
+    let pb = world.tiles.get(&b).unwrap().production_progress
+        * crate::game::content::block_build_time(216);
     assert!(
         (pa - 4.0).abs() < 0.001 && (pb - 4.0).abs() < 0.001,
         "each poly (0.4 speed) advances only its own plan: {pa} / {pb}"
@@ -5531,7 +5541,8 @@ fn builder_outside_build_range_does_not_advance() {
     world.tiles.insert(site, wall_tombstone(site, 216));
     world.enemies.insert(1, builder_poly(1, far, site, 216));
     apply_set_unit_command(&world, &[1], 2);
-    simulate_builder_units(&world, &DashMap::new(), 10.0);
+    *world.game_state.simulation_time.write() = 1000.;
+    update_builders(&world, 10);
     assert_eq!(
         world.tiles.get(&site).unwrap().production_progress,
         0.0,
@@ -5551,11 +5562,16 @@ fn assist_adds_builder_speed_to_the_same_construct() {
     world.enemies.insert(2, assistant);
     apply_set_unit_command(&world, &[1], 2);
     apply_set_unit_command(&world, &[2], 3);
-    assert!(simulate_builder_units(&world, &DashMap::new(), 1.0));
-    assert!(simulate_assist_units(&world, 10.0));
+    *world.game_state.simulation_time.write() = 1000.;
+    update_builders(&world, 22);
+    let before = world.tiles.get(&site).unwrap().production_progress;
+    assert_eq!(world.enemies.get(&2).unwrap().build_plans[0].position, site);
+    update_builders(&world, 1);
+    let increment = world.tiles.get(&site).unwrap().production_progress - before;
+    let credit = increment * crate::game::content::block_build_time(216);
     assert!(
-        (world.tiles.get(&site).unwrap().production_progress - 4.4).abs() < 0.001,
-        "rebuild 0.4 + assist 4.0"
+        (credit - 4.4).abs() < 0.001,
+        "one tick of rebuild work and ten accumulated assistant ticks, got {credit}"
     );
 }
 
@@ -5644,7 +5660,8 @@ fn team_build_ai_skips_player_team_units_with_explicit_orders() {
     );
     // The rebuild command hands the tombstone back to the command path.
     assert!(apply_set_unit_command(&world, &[7], 2));
-    assert!(simulate_builder_units(&world, &DashMap::new(), 1.0));
+    *world.game_state.simulation_time.write() = 1000.;
+    update_builders(&world, 2);
     assert!(
         world.tiles.get(&site).unwrap().production_progress > 0.0,
         "the rebuild command path starts the plan"
@@ -5833,7 +5850,8 @@ fn disconnect_pauses_player_unit_build_queue() {
     world.enemies.insert(7, builder_poly(7, site, site, 216));
     apply_set_unit_command(&world, &[7], 2);
     world.enemies.get_mut(&7).unwrap().update_building = false;
-    simulate_builder_units(&world, &DashMap::new(), 10.0);
+    *world.game_state.simulation_time.write() = 1000.;
+    update_builders(&world, 10);
     assert_eq!(
         world.tiles.get(&site).unwrap().production_progress,
         0.0,
