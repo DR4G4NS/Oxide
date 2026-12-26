@@ -371,19 +371,27 @@ pub fn decode_command_units(payload: &[u8]) -> std::io::Result<CommandUnitsReque
 pub fn command_target(world: &DynamicWorld, request: &CommandUnitsRequest) -> UnitOrderTarget {
     if request.build_target != -1 {
         if let Some(tile) = dynamic_at(world, request.build_target) {
+            let (x, y) = crate::network::buildings::construction::building_world_center(
+                tile.position,
+                tile.block,
+            );
             return UnitOrderTarget {
                 kind: 1,
                 id: tile.position,
-                x: (tile.position >> 16) as i16 as f32 * 8.0,
-                y: tile.position as i16 as f32 * 8.0,
+                x,
+                y,
             };
         }
         if let Some(building) = base_building_at(world, request.build_target) {
+            let (x, y) = crate::network::buildings::construction::building_world_center(
+                building.position,
+                building.block,
+            );
             return UnitOrderTarget {
                 kind: 1,
                 id: building.position,
-                x: (building.position >> 16) as i16 as f32 * 8.0,
-                y: building.position as i16 as f32 * 8.0,
+                x,
+                y,
             };
         }
     }
@@ -427,14 +435,35 @@ pub fn apply_command_units_for_team(
     actor_team: u8,
     request: &CommandUnitsRequest,
 ) -> bool {
+    apply_player_commands(world, -1, actor_team, request)
+}
+
+pub(crate) fn apply_player_commands(
+    world: &DynamicWorld,
+    player_id: i32,
+    actor_team: u8,
+    request: &CommandUnitsRequest,
+) -> bool {
     use crate::network::units::{
-        acquire_command_control, queue_unit_target, set_order_active_target,
+        acquire_command_control, formation, queue_unit_target, set_order_active_target,
         unit_command_ai_reachable, unit_order_has_active_rts_target,
     };
 
     let target = command_target(world, request);
+    let team_target = formation::eligible_target(world, actor_team, &target);
+    let key = (player_id, actor_team);
+    let mut batch = formation::resume(world, key, (target.x, target.y));
     let mut changed = false;
     for unit_id in &request.unit_ids {
+        // Earlier builds counted repeated members in the formation.
+        // Bound the extra work to one movement chunk per pending batch.
+        if batch.ids.contains(unit_id)
+            && (world.game_state.simulation_version
+                != crate::compat_target::SimulationVersion::Previous
+                || batch.members.len() - batch.ids.len() >= 200)
+        {
+            continue;
+        }
         let Some(unit) = world
             .enemies
             .get(unit_id)
@@ -450,6 +479,18 @@ pub fn apply_command_units_for_team(
         if !unit_command_ai_reachable(world, &unit) {
             continue;
         }
+        batch.ids.insert(*unit_id);
+        batch.members.push(*unit_id);
+        let target = if team_target.allows(unit.unit_type) {
+            target.clone()
+        } else {
+            UnitOrderTarget {
+                kind: 0,
+                id: -1,
+                x: request.pos_x,
+                y: request.pos_y,
+            }
+        };
         let current_command = world
             .unit_orders
             .get(unit_id)
@@ -503,12 +544,25 @@ pub fn apply_command_units_for_team(
             }
         }
         if became_active {
+            world.game_state.extras.formation_slots.remove(unit_id);
             // P0-01: an ACTIVE RTS target gives the order Command authority
             // (`commandUnits` acts on CommandAI controllers only); logic
             // kinds can never reach this branch (command_target yields
             // kinds 0-2).
             acquire_command_control(world, *unit_id);
         }
+    }
+    if request.final_batch {
+        if request.unit_ids.len() > 1 {
+            formation::assign(world, actor_team, batch);
+        }
+    } else if !batch.members.is_empty() {
+        world
+            .game_state
+            .extras
+            .command_batches
+            .lock()
+            .insert(key, batch);
     }
     changed
 }
@@ -530,7 +584,7 @@ pub fn decode_set_unit_command(payload: &[u8]) -> std::io::Result<(Vec<i32>, u8)
 
     let mut input = std::io::Cursor::new(payload);
     let count = input.read_s()?;
-    if !(0..=200).contains(&count) {
+    if !(0..=1000).contains(&count) {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "invalid SetUnitCommand unit count",
@@ -815,6 +869,7 @@ pub fn apply_set_unit_command_for_team(
             order.stances &= allowed;
         }
         if reset_target {
+            world.game_state.extras.formation_slots.remove(unit_id);
             // P0-01: the active RTS target is gone; Command authority
             // returns to the team default.
             crate::network::units::release_command_control(world, *unit_id);
@@ -841,7 +896,7 @@ pub fn decode_set_unit_stance(payload: &[u8]) -> std::io::Result<(Vec<i32>, u8, 
 
     let mut input = std::io::Cursor::new(payload);
     let count = input.read_s()?;
-    if !(0..=200).contains(&count) {
+    if !(0..=1000).contains(&count) {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "invalid SetUnitStance unit count",
@@ -949,6 +1004,7 @@ pub fn apply_set_unit_stance_for_team(
             continue;
         }
         if stance == 0 {
+            world.game_state.extras.formation_slots.remove(unit_id);
             if let Some(mut order) = world.unit_orders.get_mut(unit_id) {
                 // UnitStance.stop cancels orders: `ai.clearCommands()`
                 // (InputHandler.java:457-458, CommandAI.java:177-181).

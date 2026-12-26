@@ -20,7 +20,7 @@ fn rotate((x, y): Point, angle: f32) -> Point {
     (x * cos - y * sin, x * sin + y * cos)
 }
 
-fn scale((x, y): Point, magnitude: f32) -> Point {
+pub(super) fn scale((x, y): Point, magnitude: f32) -> Point {
     let length2 = x * x + y * y;
     if length2 == 0. {
         return (0., 0.);

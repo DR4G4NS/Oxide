@@ -787,6 +787,7 @@ impl NetworkListener {
                         .find_map(|session| (session.id == player_id).then_some(*session.key()))
                         .unwrap_or(2_000_000i32.wrapping_add(id));
                     if let Some((_, mut session)) = task_world.player_sessions.remove(&unit_id) {
+                        crate::network::units::formation::disconnected(&task_world, session.id);
                         if let Ok(frames) = encode_player_disconnect_frames(&session) {
                             for frame in frames {
                                 broadcast(&task_connections, frame);

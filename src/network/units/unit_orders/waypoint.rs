@@ -59,6 +59,7 @@ pub(super) fn follow(
 ) {
     let mut u = snapshot.clone();
     begin(world, &mut u, dt);
+    let goal = crate::network::units::formation::destination(world, u.id, goal);
     let mut dest = goal;
     let mut moving = true;
     let mut arrive = order.queue.is_empty();

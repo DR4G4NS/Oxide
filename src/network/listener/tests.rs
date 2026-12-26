@@ -5638,15 +5638,17 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         &world,
         &CommandUnitsRequest {
             unit_ids: vec![ally.id],
-            build_target: reconstructor_position,
+            // A click on a friendly building sends its position.
+            build_target: -1,
             unit_target_type: 0,
             unit_target_id: 0,
-            pos_x: 0.0,
-            pos_y: 0.0,
+            pos_x: (reconstructor_position >> 16) as f32 * 8.,
+            pos_y: reconstructor_position as i16 as f32 * 8.,
             queue_command: false,
             final_batch: true,
         }
     ));
+    assert_eq!(world.unit_orders.get(&ally.id).unwrap().target_kind, 0);
     assert!(simulate_unit_payload_entries(&world, &DashMap::new(), 1.0));
     assert!(!world.enemies.contains_key(&3_000_000));
     assert_eq!(

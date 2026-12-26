@@ -11,7 +11,7 @@ pub(crate) struct Entry<T> {
 }
 
 #[derive(Clone, Copy)]
-struct Region {
+pub(super) struct Region {
     left: f32,
     bottom: f32,
     width: f32,
@@ -50,9 +50,14 @@ impl Region {
 /// Recover the output of an incrementally populated tree in a single
 /// partition pass per level. The first five occupants of a split node
 /// are redistributed by swap removal. Later arrivals retain input order.
-fn visit<T: Copy>(region: Region, mut occupants: Vec<Entry<T>>, result: &mut Vec<Entry<T>>) {
+fn visit<T: Copy>(
+    region: Region,
+    mut occupants: Vec<Entry<T>>,
+    min_size: f32,
+    emit: &mut impl FnMut(Region, Vec<Entry<T>>),
+) {
     const CAPACITY: usize = 5;
-    if occupants.len() > CAPACITY && region.width > 10. && region.height > 10. {
+    if occupants.len() > CAPACITY && region.width > min_size && region.height > min_size {
         let mut branches: [Vec<Entry<T>>; 4] = Default::default();
         let tail = occupants.split_off(CAPACITY);
         let mut i = 0;
@@ -72,11 +77,13 @@ fn visit<T: Copy>(region: Region, mut occupants: Vec<Entry<T>>, result: &mut Vec
         }
         for (i, branch) in branches.into_iter().enumerate() {
             if !branch.is_empty() {
-                visit(region.child(i), branch, result);
+                visit(region.child(i), branch, min_size, emit);
             }
         }
     }
-    result.append(&mut occupants);
+    if !occupants.is_empty() {
+        emit(region, occupants);
+    }
 }
 
 pub(crate) fn order<T: Copy>(world: &DynamicWorld, mut units: Vec<Entry<T>>) -> Vec<Entry<T>> {
@@ -96,6 +103,48 @@ pub(crate) fn order<T: Copy>(world: &DynamicWorld, mut units: Vec<Entry<T>>) -> 
             && y + u.size > bounds.bottom
     });
     let mut result = Vec::with_capacity(units.len());
-    visit(bounds, units, &mut result);
+    visit(bounds, units, 10., &mut |_, batch| result.extend(batch));
     result
+}
+
+impl Region {
+    pub(super) fn is_root(&self, world: &DynamicWorld) -> bool {
+        self.width == world.width as f32 * 8. && self.height == world.height as f32 * 8.
+    }
+    pub(super) fn matches<T>(&self, entry: &Entry<T>) -> bool {
+        let left = entry.x - entry.size * 0.5;
+        let bottom = entry.y - entry.size * 0.5;
+        self.left < left + entry.size
+            && self.left + self.width > left
+            && self.bottom < bottom + entry.size
+            && self.bottom + self.height > bottom
+    }
+}
+
+/// Unlike the team index, the integer index used to spread out formations
+/// starts at the origin with no world margin. Its buckets stay fixed during a
+/// pass, while the coordinates consulted inside each bucket can change.
+pub(super) fn buckets(world: &DynamicWorld, entries: &[Entry<i32>]) -> Vec<(Region, Vec<usize>)> {
+    let bounds = Region {
+        left: 0.,
+        bottom: 0.,
+        width: world.width as f32 * 8.,
+        height: world.height as f32 * 8.,
+    };
+    let points = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| bounds.matches(entry))
+        .map(|(value, e)| Entry {
+            x: e.x,
+            y: e.y,
+            size: e.size,
+            value,
+        })
+        .collect();
+    let mut groups = Vec::new();
+    visit(bounds, points, 0., &mut |area, group| {
+        groups.push((area, group.into_iter().map(|p| p.value).collect()))
+    });
+    groups
 }

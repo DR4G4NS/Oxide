@@ -677,6 +677,7 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
             order.target_kind <= 2 && (order.target_x.is_some() || order.target_id >= 0);
         clear_order_active_target(&mut order);
         drop(order);
+        world.game_state.extras.formation_slots.remove(&unit_id);
         if was_active_rts {
             release_command_control(world, unit_id);
         }
@@ -695,7 +696,10 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
         }
     }
     let next = order.queue.remove(0);
+    let target = (next.x, next.y);
     set_order_active_target(&mut order, next);
+    drop(order);
+    super::formation::retarget(world, unit_id, target);
 }
 
 /// `CommandAI.updateUnit`'s per-update queue invalidation

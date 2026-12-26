@@ -96,6 +96,7 @@ pub(crate) fn replace_stale_uuid_session(
             continue;
         }
         world.player_sessions.remove(&unit_id);
+        crate::network::units::formation::disconnected(world, session.id);
         if let Ok(frames) = encode_player_disconnect_frames(&session) {
             for frame in frames {
                 broadcast(connections, frame);
@@ -926,7 +927,9 @@ pub async fn handle_tcp(
                         ));
                     }
                 }
-                if apply_command_units_for_team(&world, actor_team, &request) {
+                if crate::network::decoders::apply_player_commands(
+                    &world, player.id, actor_team, &request,
+                ) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
                 broadcast_except(

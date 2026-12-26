@@ -21,6 +21,9 @@ pub(crate) use unit_orders::{
     unit_construction_work, unit_has_place_plan, unit_has_stance, unit_logic_building,
     unit_logic_firing, unit_mining, unit_plan_world, unit_within_build_range, BUILDER_RANGE,
 };
+pub(crate) mod formation;
+#[cfg(test)]
+mod formation_tests;
 pub(crate) mod mining;
 pub(crate) mod nearby;
 pub(crate) mod steering;

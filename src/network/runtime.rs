@@ -349,6 +349,8 @@ pub fn spawn_runtime_commands(
                         cancel_transient_world_actions(&world);
                         world.game_state.extras.ground_contacts.clear();
                         world.game_state.extras.logic_controls.clear();
+                        world.game_state.extras.command_batches.lock().clear();
+                        world.game_state.extras.formation_slots.clear();
                         world.game_state.extras.logic_transfer_times.clear();
                         world.game_state.extras.pending_mined_items.lock().clear();
                         world.puddles.clear();

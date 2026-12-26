@@ -23,7 +23,7 @@ pub(crate) fn unit_collision_layer(unit: &EnemyUnit) -> u8 {
     let movement = crate::game::content::unit_movement(unit.unit_type);
     if movement.allow_leg_step && movement.leg_physics_layer {
         1
-    } else if movement.flying || unit.elevation > 0.01 {
+    } else if !unit_is_grounded(unit.elevation) {
         2
     } else {
         0

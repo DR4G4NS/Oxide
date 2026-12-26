@@ -6,6 +6,20 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[derive(Debug, Default)]
+pub(crate) struct CommandBatch {
+    pub target: (f32, f32),
+    pub ids: std::collections::HashSet<i32>,
+    pub members: Vec<i32>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FormationSlot {
+    pub original: (f32, f32),
+    pub offset: (f32, f32),
+    pub airborne: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct MotionSample {
     pub position: (f32, f32),
@@ -19,6 +33,8 @@ pub(crate) struct MotionSample {
 pub struct WorldExtras {
     pub(crate) destruction: Mutex<super::destruction::Destruction>,
     pub(crate) unit_motion: Mutex<HashMap<i32, MotionSample>>,
+    pub(crate) command_batches: Mutex<HashMap<(i32, u8), CommandBatch>>,
+    pub(crate) formation_slots: DashMap<i32, FormationSlot>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
     pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledRound>>,
@@ -203,6 +219,8 @@ impl Default for WorldExtras {
             destruction: Mutex::default(),
             projectile_order: Mutex::default(),
             unit_motion: Mutex::default(),
+            command_batches: Mutex::default(),
+            formation_slots: DashMap::new(),
             weapons: DashMap::new(),
             rounds: Mutex::default(),
             laser_arcs: Mutex::default(),
