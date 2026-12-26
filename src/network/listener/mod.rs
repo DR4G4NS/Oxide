@@ -327,7 +327,7 @@ impl NetworkListener {
         info!("ArcNet TCP/UDP server listening on {}", addr);
 
         let connections = Arc::new(DashMap::<i32, PendingConnection>::new());
-        let (network_template, map_name) = if let Some(path) = &self.map_path {
+        let (network_template, map_name, source_save) = if let Some(path) = &self.map_path {
             let msav = std::fs::read(path)?;
             let template = crate::engine::world_stream::replace_map_from_msav(
                 include_bytes!("../../dummy_world.dat"),
@@ -349,11 +349,12 @@ impl NetworkListener {
                 meta.width,
                 meta.height
             );
-            (template, map_name)
+            (template, map_name, Some(msav))
         } else {
             (
                 include_bytes!("../../dummy_world.dat").to_vec(),
                 self.state.map_name.read().clone(),
+                None,
             )
         };
         *self.state.map_name.write() = map_name.clone();
@@ -365,7 +366,16 @@ impl NetworkListener {
         )?;
         let width = world.width;
         let height = world.height;
+        let has_checkpoint = self.save_path.is_file();
         let loaded = load_tiles(&self.save_path, Some((width, height)))?;
+        // The map template contains buildings. Units and puddles use the
+        // separate entities region, superseded by an existing checkpoint.
+        if !has_checkpoint {
+            if let Some(msav) = source_save.as_deref() {
+                crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
+            }
+        }
+        drop(source_save);
         let active_map_name = self.state.map_name.read().clone();
         if let Some(saved_map_name) = &loaded.map_name {
             if saved_map_name != &active_map_name {
@@ -518,11 +528,12 @@ impl NetworkListener {
             info!("Clamped persisted core inventory to the loaded core topology");
             world.persistence_dirty.store(true, Ordering::Relaxed);
         }
-        *world.team_build_plans.write() = loaded.team_build_plans;
-        // Pending construction progress is intentionally transient and is not
-        // present in the checkpoint. Its persisted TeamPlans half cannot be
-        // resumed safely, so discard it instead of publishing immortal ghosts.
-        cancel_transient_world_actions(&world);
+        if has_checkpoint {
+            *world.team_build_plans.write() = loaded.team_build_plans;
+        }
+        // Only materialized ConstructBlocks carry resumable work. Never
+        // restore a builder session or continue construction on its own.
+        crate::network::simulation::remaining::restore_pending_from_construct(&world);
         let control_receiver = self.control_receiver.lock().take().ok_or_else(|| {
             Error::new(ErrorKind::AlreadyExists, "network listener already started")
         })?;

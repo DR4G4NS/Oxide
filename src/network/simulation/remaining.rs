@@ -733,11 +733,16 @@ pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
         // ConstructBuild.write: progress, previous.id, current.id.
         // DynamicTile: stored_item = previous, stored_amount = current.
         let current = i16::try_from(tile.stored_amount).unwrap_or(0);
-        if current <= 0 {
+        if !(1..447).contains(&current)
+            || (5..=20).contains(&current)
+            || crate::network::buildings::construct_block_id(current) != tile.block
+            || !tile.production_progress.is_finite()
+        {
             continue;
         }
-        let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-        let build_time = (block_build_time(current) * cost_mult / 0.5).max(1.0);
+        let cost_mult = world.wave_rules.read().build_cost_multiplier;
+        let build_time =
+            crate::network::buildings::construction::construction_ticks(current, cost_mult);
         let remaining = (1.0 - tile.production_progress.clamp(0.0, 1.0)) * build_time;
         world.pending_builds.insert(
             tile.position,

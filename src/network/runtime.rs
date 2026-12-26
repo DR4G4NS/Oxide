@@ -319,7 +319,6 @@ pub fn spawn_runtime_commands(
                         apply_loaded_team_items(&world, &loaded);
                         apply_loaded_wave_rules(&world, &loaded);
                         apply_wave_rules_overrides(&world, &admin);
-                        *world.team_build_plans.write() = loaded.team_build_plans.clone();
                         world.enemies.clear();
                         world.unit_group_order.lock().clear();
                         let mut next_enemy_id = 3_000_000;
@@ -345,6 +344,10 @@ pub fn spawn_runtime_commands(
                         }
                         world.next_enemy_id.store(next_enemy_id, Ordering::Relaxed);
                         cancel_transient_world_actions(&world);
+                        *world.team_build_plans.write() = loaded.team_build_plans;
+                        crate::network::simulation::remaining::restore_pending_from_construct(
+                            &world,
+                        );
                         if let Some(items) = loaded.core_items {
                             *world.game_state.core_items.write() = items;
                         }

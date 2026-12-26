@@ -766,6 +766,7 @@ pub fn host_map(
     )?;
     if let HostMapSource::Msav(msav) = &source {
         crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
+        crate::network::simulation::remaining::restore_pending_from_construct(&world);
         crate::network::buildings::power::normalize_power_links(&world);
     }
 
