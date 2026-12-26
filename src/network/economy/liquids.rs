@@ -121,7 +121,7 @@ pub(crate) fn set_crafter_liquid(tile: &mut DynamicTile, liquid: i16, amount: f3
     } else {
         tile.liquid_inventory.push((liquid, amount.max(0.0)));
     }
-    let threshold = if matches!(tile.block, 335 | 336 | 382 | 383 | 389..=392) {
+    let threshold = if matches!(tile.block, 335 | 336 | 382 | 383 | 389..=392 | 434) {
         0.0
     } else {
         0.000001
@@ -130,7 +130,7 @@ pub(crate) fn set_crafter_liquid(tile: &mut DynamicTile, liquid: i16, amount: f3
     tile.stored_liquid = match tile.block {
         200 => 0,
         335 | 336 => 8,
-        382 | 383 | 389..=392 => liquid,
+        382 | 383 | 389..=392 | 434 => liquid,
         _ => 9,
     };
     tile.liquid_amount = tile

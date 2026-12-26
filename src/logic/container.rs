@@ -22,12 +22,51 @@ pub const LOGIC_MAX_LINKS: i32 = 6_000;
 pub const LOGIC_MAX_NAME_LENGTH: usize = 32;
 
 /// A fully parsed and validated logic processor container.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LogicContainer {
     /// The source code (lossy UTF-8, like the official `readString`).
     pub source: String,
-    /// Relative link coordinates in declaration order.
+    /// Link names and coordinates in declaration order. Configs are
+    /// relative, while Building.write uses absolute coordinates.
+    pub names: Vec<String>,
     pub links: Vec<(i16, i16)>,
+}
+
+impl LogicContainer {
+    pub(crate) fn compress(&self) -> std::io::Result<Vec<u8>> {
+        use crate::network::codec::Writes;
+        use std::io::{Error, ErrorKind, Write};
+        let invalid = || Error::new(ErrorKind::InvalidData, "invalid logic container");
+        if self.source.len() > LOGIC_MAX_UNCOMPRESSED
+            || self.names.len() != self.links.len()
+            || self.links.len() > LOGIC_MAX_LINKS as usize
+        {
+            return Err(invalid());
+        }
+        let mut raw = vec![1];
+        raw.write_i(self.source.len() as i32)?;
+        raw.extend_from_slice(self.source.as_bytes());
+        raw.write_i(self.links.len() as i32)?;
+        for (name, &(x, y)) in self.names.iter().zip(&self.links) {
+            let at = raw.len();
+            raw.write_utf(name)?;
+            if raw.len() - at - 2 > LOGIC_MAX_NAME_LENGTH {
+                return Err(invalid());
+            }
+            raw.write_s(x)?;
+            raw.write_s(y)?;
+        }
+        if raw.len() > LOGIC_MAX_UNCOMPRESSED {
+            return Err(invalid());
+        }
+        let mut out = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        out.write_all(&raw)?;
+        let encoded = out.finish()?;
+        if encoded.len() > LOGIC_MAX_COMPRESSED {
+            return Err(invalid());
+        }
+        Ok(encoded)
+    }
 }
 
 /// Parses and validates a logic container payload (the raw zlib stream, not
@@ -70,6 +109,7 @@ pub fn parse_logic_container(payload: &[u8]) -> Option<LogicContainer> {
         return None;
     }
     let mut links = Vec::with_capacity(link_count as usize);
+    let mut names = Vec::with_capacity(link_count as usize);
     for _ in 0..link_count {
         if position + 2 > content.len() {
             return None;
@@ -85,6 +125,10 @@ pub fn parse_logic_container(payload: &[u8]) -> Option<LogicContainer> {
         if next > content.len() {
             return None;
         }
+        names.push(
+            crate::network::codec::read_modified_utf8_public(&mut &content[position - 2..next - 4])
+                .ok()?,
+        );
         position = next;
         let x = i16::from_be_bytes([content[next - 4], content[next - 3]]);
         let y = i16::from_be_bytes([content[next - 2], content[next - 1]]);
@@ -93,7 +137,11 @@ pub fn parse_logic_container(payload: &[u8]) -> Option<LogicContainer> {
     if position != content.len() {
         return None;
     }
-    Some(LogicContainer { source, links })
+    Some(LogicContainer {
+        source,
+        links,
+        names,
+    })
 }
 
 #[cfg(test)]

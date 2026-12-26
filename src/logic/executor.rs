@@ -50,6 +50,18 @@ pub struct LVar {
 }
 
 impl LVar {
+    pub(crate) fn in_executor_pool(&self) -> bool {
+        !self.constant || !self.name.starts_with(['_', '@'])
+    }
+
+    fn set_from(&mut self, value: &LVar) {
+        if !self.constant {
+            self.isobj = value.isobj;
+            self.objval = value.objval.clone();
+            self.numval = value.numval;
+        }
+    }
+
     /// Official `LVar.num()` (v159.7): non-null object -> 1, null object -> 0,
     /// numeric NaN/Inf -> 0, otherwise `numval`.
     pub fn num(&self) -> f64 {
@@ -203,6 +215,7 @@ pub enum Instr {
     /// aims at the unit object, firing while `shoot` is non-zero.
     ControlShootp(Expr, Expr, Expr),
     SetRate(Expr),
+    Sync(usize),
     /// bind the executor to a unit of the given type (compile-time `@type`).
     Ubind(i16),
     /// `ubind <expr>`: the operand is evaluated at RUNTIME (official
@@ -588,12 +601,19 @@ impl UlocGroup {
     }
 }
 
-/// Per-tile executor state (not persisted; recompiled from config on load).
+/// Compiled tile program and live execution state. Processor snapshots
+/// persist the named variables and clocks independently of the compiler.
 pub struct ExecutorState {
     pub program: Arc<Program>,
     pub vars: Vec<LVar>,
     pub counter: usize,
-    pub wait: Vec<f64>,
+    pub wait: Vec<f32>,
+    pub(crate) accumulator: f32,
+    pub(crate) link_targets: Vec<(String, i32)>,
+    pub(crate) strict: bool,
+    pub(crate) generation: u64,
+    pub(crate) tick_delta: f32,
+    last_sync: std::collections::HashMap<usize, std::time::Instant>,
     pub yield_flag: bool,
     /// Resolved link building positions (from the config link list).
     pub links: Vec<i32>,
@@ -602,7 +622,7 @@ pub struct ExecutorState {
     pub rate: f64,
     /// Clamp ceiling for `setrate` (official `SetRateI`:
     /// `clamp(amount.numi(), 1, privileged ? maxInstructionsPerTick :
-    /// instructionsPerTick)`): privileged processors may rise to 40,
+    /// instructionsPerTick)`): world processors may rise to 1000,
     /// ordinary ones are capped at their own per-block ipt.
     pub ipt_cap: u32,
     /// print/printflush text buffer.
@@ -640,6 +660,12 @@ impl ExecutorState {
             program,
             counter: 0,
             wait: vec![0.0; instruction_count],
+            accumulator: 0.,
+            link_targets: Vec::new(),
+            strict: false,
+            generation: 0,
+            tick_delta: 1.,
+            last_sync: Default::default(),
             yield_flag: false,
             links,
             rate: 0.0,
@@ -924,23 +950,29 @@ pub fn run_instruction(
         }
         Instr::Read(dest, cell, addr) => {
             let cell_obj = state.eval(cell);
-            let address = state.eval(addr).num() as i32;
+            let position = state.eval(addr);
             let value = match &cell_obj.objval {
-                LObject::Str(text) => usize::try_from(address)
+                LObject::Str(text) => usize::try_from(position.num() as i32)
                     .ok()
                     .and_then(|index| text.encode_utf16().nth(index))
                     .map(|c| SensorValue::Num(f64::from(c))),
-                _ => world
-                    .and_then(|w| w.read_value(&cell_obj, i64::from(address), state.privileged)),
+                LObject::Building(pos) if world.is_some_and(|w| w.processor_pos == *pos) => {
+                    state.read_processor(&position)
+                }
+                _ => world.and_then(|w| w.read_value(&cell_obj, &position, state.privileged)),
             };
             state.write_sensor(*dest, value.unwrap_or(SensorValue::Obj(LObject::Null)));
         }
         Instr::Write(cell, addr, value) => {
             let cell_obj = state.eval(cell);
-            let address = state.eval(addr).num() as i32;
+            let position = state.eval(addr);
             let value = state.eval(value);
             if let Some(w) = world {
-                w.write_value(&cell_obj, i64::from(address), &value, state.privileged);
+                if cell_obj.objval == LObject::Building(w.processor_pos) {
+                    state.write_processor(&position, &value);
+                } else {
+                    w.write_value(&cell_obj, &position, &value, state.privileged);
+                }
             }
         }
         Instr::Jump(target, cond, a, b) => {
@@ -956,25 +988,20 @@ pub fn run_instruction(
             if ticks <= 0.0 {
                 state.wait[slot] = 0.0;
                 state.yield_flag = true;
-            } else if state.wait[slot] >= ticks {
+            } else if f64::from(state.wait[slot]) >= ticks {
                 state.wait[slot] = 0.0;
             } else {
                 state.counter = slot;
                 state.yield_flag = true;
-                state.wait[slot] += 1.0 / 60.0; // one game tick per run
+                state.wait[slot] += state.tick_delta / 60.0;
             }
         }
         Instr::GetLink(dest, index) => {
-            let index = state.eval(index).num() as i64;
-            if index >= 0 && (index as usize) < state.links.len() {
-                if let Some(v) = state.vars.get_mut(*dest) {
-                    if !v.constant {
-                        v.isobj = true;
-                        v.numval = 0.0;
-                        v.objval = LObject::Building(state.links[index as usize]);
-                    }
-                }
-            }
+            let value = usize::try_from(state.eval(index).num() as i32)
+                .ok()
+                .and_then(|i| state.links.get(i).copied())
+                .map_or(LObject::Null, LObject::Building);
+            state.write_sensor(*dest, SensorValue::Obj(value));
         }
         Instr::Sensor(dest, target, item) => {
             let target = state.eval(target);
@@ -1180,10 +1207,31 @@ pub fn run_instruction(
                 w.set_logic_shoot(&target, None, shooting, unit_id, state.privileged);
             }
         }
+        Instr::Sync(index) => {
+            let index = *index;
+            if let (Some(w), Some(var)) = (world, state.vars.get(index)) {
+                let now = std::time::Instant::now();
+                if state.privileged
+                    && !var.constant
+                    && state
+                        .last_sync
+                        .get(&index)
+                        .is_none_or(|last| now.duration_since(*last).as_millis() > 50)
+                {
+                    let id = state.vars[..index]
+                        .iter()
+                        .filter(|v| v.in_executor_pool())
+                        .count();
+                    if w.sync_variable(id as i32, var) {
+                        state.last_sync.insert(index, now);
+                    }
+                }
+            }
+        }
         Instr::SetRate(value) => {
             // Official SetRateI (LExecutor.java:1218-1227): the RAW amount
             // is clamped to [1, block cap] with no /60 and no rounding;
-            // privileged processors may rise to maxInstructionsPerTick(40),
+            // privileged processors may rise to the block-specific maximum,
             // ordinary ones to their own instructionsPerTick. The @ipt
             // constant reflects the new value immediately.
             let raw = state.eval(value).num() as i32;
@@ -2082,14 +2130,46 @@ pub fn format_number(value: f64) -> String {
 impl ExecutorState {
     /// Runs up to `budget` instructions (or until yield). Applies side
     /// effects via `view`. Returns whether anything may have changed.
+    #[cfg(test)]
     pub fn run_tick(&mut self, view: Option<&WorldView>, budget: usize) {
-        // P0-7: rejected programs never execute.
-        if self.rejected {
+        self.run_steps(view, self.current_rate(budget));
+    }
+
+    fn current_rate(&self, default: usize) -> usize {
+        if self.rate > 0.0 {
+            self.rate.min(self.ipt_cap as f64) as usize
+        } else {
+            default
+        }
+    }
+
+    pub(crate) fn update_processor(
+        &mut self,
+        view: &WorldView,
+        default: usize,
+        delta: f32,
+        efficiency: f32,
+    ) {
+        if self.rejected || self.program.instructions.is_empty() {
             return;
         }
-        // One run_tick == one game tick of `Time.time` for the executor's
-        // payDrop/payTake transfer timeouts (LogicAI.transferDelay).
-        self.exec_time += 1.0;
+        self.tick_delta = delta;
+        let rate = self.current_rate(default);
+        let ipt = &mut self.vars[self.program.ipt_var];
+        ipt.isobj = false;
+        ipt.numval = rate as f64;
+        self.accumulator = self.accumulator.min((5 * rate) as f32);
+        let ran = self.run_steps(Some(view), self.accumulator as usize);
+        self.accumulator -= ran as f32;
+        // setrate can change the amount deposited for the next tick.
+        self.accumulator += delta * efficiency * self.current_rate(default) as f32;
+    }
+
+    fn run_steps(&mut self, view: Option<&WorldView>, effective_budget: usize) -> usize {
+        if self.rejected {
+            return 0;
+        }
+        self.exec_time += f64::from(self.tick_delta);
         self.yield_flag = false;
         // Runtime constants.
         if let Some(v) = self.vars.get_mut(self.program.links_var) {
@@ -2097,14 +2177,6 @@ impl ExecutorState {
             v.numval = self.links.len() as f64;
             v.objval = LObject::Null;
         }
-        // Official LogicBuild.updateTile runs `executor.ipt = build.ipt`
-        // per game tick: a setrate value persists until changed; without one
-        // the budget is the block default.
-        let effective_budget = if self.rate > 0.0 {
-            self.rate.min(self.ipt_cap as f64) as usize
-        } else {
-            budget
-        };
         // @this points at the processor (when a world view is available).
         if let Some(v) = self.vars.get_mut(self.program.this_var) {
             v.isobj = true;
@@ -2153,19 +2225,68 @@ impl ExecutorState {
             if len == 0 {
                 break;
             }
-            if self.counter >= len {
-                self.counter = 0;
-            }
-            // Clone the instruction so run_instruction can borrow `self`
-            // mutably without a conflict with the program borrow.
-            let instr = self.program.instructions[self.counter].clone();
-            // Advance the counter before running (official runOnce).
-            self.counter += 1;
+            let index = self.program.counter_var;
+            let saved = self.vars[index].numval;
+            let next = if self.counter >= len || saved < 0. {
+                0.
+            } else if saved as usize == self.counter {
+                saved
+            } else {
+                self.counter as f64
+            };
+            let instr = self.program.instructions[next as usize].clone();
+            self.vars[index].isobj = false;
+            self.vars[index].objval = LObject::Null;
+            self.vars[index].numval = next + 1.;
+            self.counter = next as usize + 1;
+            let advanced = self.counter;
             let keep = run_instruction(self, view, &instr);
+            if self.counter != advanced {
+                self.vars[index].numval = self.counter as f64;
+            } else {
+                self.counter = self.vars[index].numval as usize;
+            }
+            // Yielding instructions leave the current token unspent.
             if !keep {
                 break;
             }
             ran += 1;
+        }
+        ran
+    }
+
+    pub(crate) fn read_processor(&self, position: &LVar) -> Option<SensorValue> {
+        if let LObject::Str(name) = &position.objval {
+            let var = self
+                .vars
+                .iter()
+                .find(|v| v.name == *name && v.in_executor_pool())?;
+            return Some(if var.isobj {
+                SensorValue::Obj(var.objval.clone())
+            } else {
+                SensorValue::Num(var.numval)
+            });
+        }
+        let index = usize::try_from(position.num() as i32).ok()?;
+        self.links
+            .get(index)
+            .copied()
+            .map(|pos| SensorValue::Obj(LObject::Building(pos)))
+    }
+
+    pub(crate) fn write_processor(&mut self, position: &LVar, value: &LVar) {
+        let LObject::Str(name) = &position.objval else {
+            return;
+        };
+        if let Some(var) = self
+            .vars
+            .iter_mut()
+            .find(|v| v.name == *name && !v.constant)
+        {
+            var.set_from(value);
+            if name == "@counter" {
+                self.counter = var.numval as usize;
+            }
         }
     }
 }

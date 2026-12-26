@@ -1,4 +1,5 @@
 mod memory;
+mod processor;
 use super::view::{
     mathf_range, mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER,
 };
@@ -406,8 +407,14 @@ fn config_container_round_trip() {
     encoder.write_all(&container).unwrap();
     let config = encoder.finish().unwrap();
 
-    assert_eq!(source_from_config(&config).as_deref(), Some(source));
-    assert_eq!(parse_links(&config), vec![(-3, 4)]);
+    let parsed = parse_logic_container(&config).unwrap();
+    assert_eq!(parsed.source, source);
+    assert_eq!(parsed.links, vec![(-3, 4)]);
+    assert_eq!(parsed.names, vec!["cell"]);
+    assert_eq!(
+        parse_logic_container(&parsed.compress().unwrap()),
+        Some(parsed)
+    );
 }
 
 #[test]

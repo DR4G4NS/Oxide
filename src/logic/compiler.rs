@@ -669,6 +669,10 @@ impl Assembler {
                 }
                 Instr::NoOp
             }
+            "sync" if !args.is_empty() => match self.expr(&args[..1]) {
+                Expr::Var(index) if !self.vars[index].constant => Instr::Sync(index),
+                _ => Instr::NoOp,
+            },
             "setrate" => {
                 if !args.is_empty() {
                     let value = self.expr(args);
@@ -1244,8 +1248,8 @@ impl Assembler {
             "label" | "noop" => Instr::NoOp,
             // Official LStatements that are client-visual or processor-local
             // no-ops on a dedicated server (vanilla headless skips the FX).
-            "sync" | "bullet" | "cutscene" | "effect" | "playsound" | "playmusic"
-            | "makemarker" | "setmarker" | "localeprint" | "query" | "clientdata" => Instr::NoOp,
+            "bullet" | "cutscene" | "effect" | "playsound" | "playmusic" | "makemarker"
+            | "setmarker" | "localeprint" | "query" | "clientdata" => Instr::NoOp,
             _ => {
                 self.warn_unsupported(name);
                 Instr::NoOp
@@ -1549,20 +1553,4 @@ fn tokenize(line: &str) -> Vec<String> {
         tokens.push(current);
     }
     tokens
-}
-
-/// Extracts the source code string from a compressed processor config
-/// (LogicBlock.compress container), if valid.
-pub fn source_from_config(config: &[u8]) -> Option<String> {
-    // P1: single bounded grammar — delegate to parse_logic_container.
-    crate::logic::parse_logic_container(config).map(|container| container.source)
-}
-
-/// Parses the relative link coordinates from a processor config container.
-pub fn parse_links(config: &[u8]) -> Vec<(i16, i16)> {
-    // P1: single bounded grammar — delegate to parse_logic_container. The
-    // official link cap is LogicBlock.maxLinks (6000), not the old 64.
-    crate::logic::parse_logic_container(config)
-        .map(|container| container.links)
-        .unwrap_or_default()
 }

@@ -1674,7 +1674,11 @@ pub fn apply_msav_building_tail(
             };
             Ok(())
         }
-        432..=434 | 443 => apply_logic_build_tail(tile, extra),
+        432..=434 | 443 => crate::network::buildings::processor::read_tail(
+            tile,
+            extra,
+            crate::game::content::block_stats(tile.block).revision,
+        ),
         315 | 316 => {
             // GeneratorBuild writes productionEfficiency + generateTime, then
             // NuclearReactor/ImpactReactor append heat/warmup.
@@ -1750,31 +1754,6 @@ pub fn apply_msav_building_tail(
         402..=409 | 416 | 417 if extra.len() >= 13 => apply_payload_block_tail(tile, extra),
         _ => Ok(()),
     }
-}
-
-fn apply_logic_build_tail(
-    tile: &mut crate::network::world::DynamicTile,
-    extra: &[u8],
-) -> std::io::Result<()> {
-    use crate::network::codec::Reads;
-    let mut cursor = std::io::Cursor::new(extra);
-    let len = cursor.read_i()?;
-    if len < 0 {
-        return Ok(());
-    }
-    let len = len as usize;
-    if cursor.position() as usize + len > extra.len() {
-        return Ok(());
-    }
-    let start = cursor.position() as usize;
-    let compressed = extra[start..start + len].to_vec();
-    if crate::network::buildings::config::valid_logic_payload(&compressed) {
-        let mut config = vec![crate::network::buildings::config::TYPEIO_BYTE_ARRAY];
-        config.extend_from_slice(&(compressed.len() as i32).to_be_bytes());
-        config.extend_from_slice(&compressed);
-        tile.config = config;
-    }
-    Ok(())
 }
 
 fn apply_payload_conveyor_tail(
@@ -2408,6 +2387,7 @@ mod tests {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            disabled_by: None,
             building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
@@ -2867,6 +2847,7 @@ mod tests {
                     door_open: false,
                     shield: 0.0,
                     light_color: -1,
+                    disabled_by: None,
                     building_data: None,
                     memory: vec![],
                     duct_rec_dir: 0,
@@ -3348,6 +3329,7 @@ mod tests {
                 door_open: false,
                 shield: 0.0,
                 light_color: -1,
+                disabled_by: None,
                 building_data: None,
                 memory: vec![],
                 duct_rec_dir: 0,

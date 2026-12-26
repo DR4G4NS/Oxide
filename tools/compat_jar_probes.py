@@ -37,6 +37,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
+         str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitBodies.java"),
          str(REPO_ROOT / "tools/inspect/ExportUnitStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBlockStats.java"),
@@ -313,6 +314,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "typed_memory_preserves_objects_numbers_and_permissions_across_480_ticks",
         ], "CheckMemory", f"OK typed memory build={target.build} ticks=1440 reads=4320 saves=24")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "live_logic_builds_keep_execution_and_absolute_save_links_across_480_ticks",
+            "sync_instruction_sends_typed_variables_by_executor_id_only_when_requested",
+        ], "CheckProcessors", f"OK logic processors build={target.build} ticks=1920 reloads=4 sync=4")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "all_unit_classes_preserve_complete_save_and_sync_bodies",
         ], "CheckUnitBodies", "OK unit bodies types=70 complete save and sync",

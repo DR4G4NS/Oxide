@@ -1552,11 +1552,6 @@ pub fn encode_logic_processor_sync(
     output: &mut Vec<u8>,
     tile: &DynamicTile,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    use flate2::write::ZlibEncoder;
-    use flate2::Compression;
-    use std::io::Write;
-
     encode_basic_modules_sync(
         output,
         tile,
@@ -1565,30 +1560,7 @@ pub fn encode_logic_processor_sync(
         false,
         tile.block == 434,
     )?;
-    // LogicBuild.write serializes `i compressed.length + b compressed`, where
-    // compressed is the client's TileConfig container (zlib of
-    // version+source+links). Pass it through verbatim so the program the
-    // client configured is what every late joiner sees; fall back to the
-    // official empty-program container when no code is set.
-    let program: Vec<u8> = if let Some(payload) = building_config::logic_payload(&tile.config) {
-        payload.to_vec()
-    } else {
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&[1, 0, 0, 0, 0, 0, 0, 0, 0])?;
-        encoder.finish()?
-    };
-    output.write_i(i32::try_from(program.len()).unwrap_or(0))?;
-    output.extend_from_slice(&program);
-    output.write_i(0)?; // variables
-    output.write_i(0)?; // legacy memory
-                        // Revision 5 includes an instruction budget on every processor.
-                        // Zero selects the block default for non-privileged processors.
-    output.write_s(if tile.block == 443 { 8 } else { 0 })?;
-    output.write_b(0)?; // nullable tag string
-    output.write_s(0)?; // icon tag
-    output.write_s(0)?; // wait instruction count
-    output.write_f(0.0)?; // accumulator
-    Ok(())
+    super::processor::write_tail(output, tile)
 }
 
 pub fn encode_logic_display_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {

@@ -90,6 +90,16 @@ pub struct WorldView<'a> {
 }
 
 impl<'a> WorldView<'a> {
+    pub(crate) fn sync_variable(&self, id: i32, var: &LVar) -> bool {
+        let Ok(frame) =
+            crate::network::wire::calls::encode_sync_variable_frame(self.processor_pos, id, var)
+        else {
+            return false;
+        };
+        self.out.broadcast(frame);
+        true
+    }
+
     /// Team of the processor tile (fallback 1). Logic operations that mutate
     /// buildings must only affect the processor's own team (SOL-007): a PvP
     /// processor must not take/drop items into enemy buildings.
@@ -108,7 +118,7 @@ impl<'a> WorldView<'a> {
     pub(crate) fn read_value(
         &self,
         cell: &LVar,
-        addr: i64,
+        addr: &LVar,
         privileged: bool,
     ) -> Option<SensorValue> {
         let LObject::Building(pos) = cell.objval else {
@@ -116,13 +126,17 @@ impl<'a> WorldView<'a> {
         };
         let team = self.processor_team();
         let tile = self.world.tiles.get(&pos)?;
-        if !privileged && (tile.team != team || tile.block == 444) {
+        if !privileged && (tile.team != team || matches!(tile.block, 443 | 444)) {
             return None;
         }
-        tile.memory_value(addr)
+        if matches!(tile.block, 432..=434 | 443) {
+            drop(tile);
+            return self.world.logic_executors.get(&pos)?.read_processor(addr);
+        }
+        tile.memory_value(i64::from(addr.num() as i32))
     }
 
-    pub(crate) fn write_value(&self, cell: &LVar, addr: i64, value: &LVar, privileged: bool) {
+    pub(crate) fn write_value(&self, cell: &LVar, addr: &LVar, value: &LVar, privileged: bool) {
         let LObject::Building(pos) = cell.objval else {
             return;
         };
@@ -130,10 +144,20 @@ impl<'a> WorldView<'a> {
         let Some(mut tile) = self.world.tiles.get_mut(&pos) else {
             return;
         };
-        if !privileged && (tile.team != team || tile.block == 444) {
+        if !privileged && (tile.team != team || matches!(tile.block, 443 | 444)) {
             return;
         }
-        if tile.set_memory_value(addr, value) {
+        if matches!(tile.block, 432..=434 | 443) {
+            drop(tile);
+            if let Some(mut target) = self.world.logic_executors.get_mut(&pos) {
+                target.write_processor(addr, value);
+                if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
+                    tile.record_processor(&target);
+                }
+            }
+            return;
+        }
+        if tile.set_memory_value(i64::from(addr.num() as i32), value) {
             self.world
                 .persistence_dirty
                 .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -181,11 +205,11 @@ impl<'a> WorldView<'a> {
         let LObject::Building(pos) = target.objval else {
             return;
         };
+        let team = self.processor_team();
         let Some(tile) = self.world.tiles.get(&pos) else {
             return;
         };
-        let owned =
-            matches!(tile.block, 437..=439) && (privileged || tile.team == self.processor_team());
+        let owned = matches!(tile.block, 437..=439) && (privileged || tile.team == team);
         drop(tile);
         if !owned || commands.is_empty() {
             return;
@@ -215,20 +239,7 @@ impl<'a> WorldView<'a> {
         let LObject::Building(pos) = target.objval else {
             return;
         };
-        let Some(tile) = self.world.tiles.get(&pos) else {
-            return;
-        };
-        let valid_link = privileged
-            || (tile.team == self.processor_team()
-                && self.processor_range().is_some_and(|range| {
-                    let (px, py) = self.processor_xy();
-                    let (tx, ty) = ((pos >> 16) as i16 as f64 * 8.0, pos as i16 as f64 * 8.0);
-                    let size = crate::game::content::block_placement(tile.block).size as f64;
-                    (px - tx).hypot(py - ty) <= f64::from(range) + size * 4.0
-                }));
-        let team_ok = tile.team == self.processor_team();
-        drop(tile);
-        if !valid_link || !team_ok {
+        if !privileged && !self.valid_target(pos) {
             return;
         }
         let (x, y) = aim.unwrap_or((0.0, 0.0));
@@ -246,54 +257,33 @@ impl<'a> WorldView<'a> {
         let LObject::Building(pos) = target.objval else {
             return;
         };
-        let Some(tile) = self.world.tiles.get(&pos) else {
-            return;
-        };
-        let valid_link = privileged
-            || (tile.team == self.processor_team()
-                && tile.block != 444
-                && tile.block != 445
-                && tile.block != 446
-                && self.processor_range().is_some_and(|range| {
-                    // validLink: `target.within(this, range + size*8/2)` in
-                    // world units (tile distance * 8).
-                    let (px, py) = self.processor_xy();
-                    let (tx, ty) = ((pos >> 16) as i16 as f64 * 8.0, pos as i16 as f64 * 8.0);
-                    let size = crate::game::content::block_placement(tile.block).size as f64;
-                    (px - tx).hypot(py - ty) <= f64::from(range) + size * 4.0
-                }));
-        drop(tile);
-        if !valid_link {
+        if !privileged && !self.valid_target(pos) {
             return;
         }
         if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
             tile.enabled = value;
+            if !value {
+                tile.disabled_by = Some(self.processor_pos);
+            }
         }
     }
 
-    /// Processor center in world units.
-    fn processor_xy(&self) -> (f64, f64) {
-        (
-            (self.processor_pos >> 16) as i16 as f64 * 8.0,
-            self.processor_pos as i16 as f64 * 8.0,
-        )
-    }
-
-    /// Official `LogicBlock.range`: micro 80, logic 176, hyper 336, world
-    /// processor Float.MAX_VALUE (Blocks.java 158.1).
-    fn processor_range(&self) -> Option<f32> {
-        let block = self
+    fn valid_target(&self, pos: i32) -> bool {
+        let Some((block, team)) = self
             .world
             .tiles
             .get(&self.processor_pos)
-            .map(|tile| tile.block)?;
-        Some(match block {
-            432 => 80.0,
-            433 => 176.0,
-            434 => 336.0,
-            443 => f32::MAX,
-            _ => 80.0,
-        })
+            .map(|t| (t.block, t.team))
+        else {
+            return false;
+        };
+        let access = crate::network::buildings::processor::links::LinkAccess::new(
+            self.world,
+            self.processor_pos,
+            block,
+            team,
+        );
+        self.world.tiles.get(&pos).is_some_and(|t| access.valid(&t))
     }
 
     /// Official `UnitBindI.run` for a UnitType operand (desktop 158.1

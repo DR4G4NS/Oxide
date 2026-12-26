@@ -30,6 +30,7 @@ pub(crate) mod config;
 pub mod data;
 pub mod placement;
 pub mod power;
+pub(crate) mod processor;
 pub mod puddles;
 pub mod reactor;
 pub mod sandbox;

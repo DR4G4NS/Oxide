@@ -15,14 +15,13 @@ pub(crate) fn encode_set_flag_frame(flag: &str, add: bool) -> std::io::Result<Ve
 pub(crate) fn encode_sync_variable_frame(
     building: i32,
     variable: i32,
-    numeric: f64,
+    value: &crate::logic::LVar,
 ) -> std::io::Result<Vec<u8>> {
     let mut payload = Vec::new();
     payload.write_i(building)?;
     payload.write_i(variable)?;
-    // TypeIO.writeObject number: tag 4 (double) + f64, matching LVar numbers.
-    payload.write_b(4)?;
-    payload.write_d(numeric)?;
+    let object = crate::network::buildings::data::Object::from_variable(value)?;
+    payload.extend_from_slice(object.bytes());
     frame_generated_packet(SYNC_VARIABLE_PACKET_ID, &payload, false)
 }
 

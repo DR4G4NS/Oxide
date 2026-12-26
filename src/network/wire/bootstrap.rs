@@ -141,6 +141,7 @@ fn network_building_state(
         door_open: false,
         shield: crate::game::content::block_stats(building.block).shield_health,
         light_color: -1_900_545,
+        disabled_by: None,
         building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
@@ -161,6 +162,14 @@ fn network_building_state(
                 "Ignored invalid unit building data at {}: {}",
                 tile.position, err
             ),
+        }
+    } else if matches!(tile.block, 432..=434 | 443) {
+        if let Err(err) = crate::network::buildings::processor::read_tail(
+            &mut tile,
+            &building.extra_data,
+            building.revision,
+        ) {
+            warn!("Ignored invalid processor at {}: {}", tile.position, err);
         }
     } else if matches!(tile.block, 435 | 436 | 444) {
         if let Err(err) = crate::network::buildings::data::read_memory(

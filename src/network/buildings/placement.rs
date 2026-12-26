@@ -158,7 +158,9 @@ fn retire_building(
     let cells = occupied_cells(origin, tile);
     power::disconnect_building(world, origin);
     world.building_commands.remove(&origin);
-    world.logic_executors.remove(&origin);
+    if let Some((_, state)) = world.logic_executors.remove(&origin) {
+        super::processor::links::reset_targets(world, origin, &state.links, true);
+    }
     if remove_tile {
         if let Some(live) = world.tiles.get(&origin) {
             crate::network::world::note_building_generation(live.generation);

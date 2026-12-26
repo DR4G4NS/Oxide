@@ -381,6 +381,9 @@ pub(crate) struct WaveRules {
     pub(crate) limit_y: i32,
     pub(crate) limit_width: i32,
     pub(crate) limit_height: i32,
+    pub(crate) allow_edit_world_processors: bool,
+    pub(crate) disable_world_processors: bool,
+    pub(crate) world_processor_player_link: bool,
     pub(crate) logic_unit_control: bool,
     pub(crate) logic_unit_build: bool,
     pub(crate) logic_unit_deconstruct: bool,
@@ -478,6 +481,9 @@ impl Default for WaveRules {
             limit_y: 0,
             limit_width: 1,
             limit_height: 1,
+            allow_edit_world_processors: false,
+            disable_world_processors: false,
+            world_processor_player_link: true,
             logic_unit_control: true,
             logic_unit_build: true,
             logic_unit_deconstruct: false,
@@ -930,6 +936,9 @@ impl WaveRules {
             "limitY" => self.limit_y = integer()?,
             "limitWidth" => self.limit_width = integer()?,
             "limitHeight" => self.limit_height = integer()?,
+            "allowEditWorldProcessors" => self.allow_edit_world_processors = flag()?,
+            "disableWorldProcessors" => self.disable_world_processors = flag()?,
+            "worldProcessorPlayerLink" => self.world_processor_player_link = flag()?,
             "logicUnitControl" => self.logic_unit_control = flag()?,
             "logicUnitBuild" => self.logic_unit_build = flag()?,
             "logicUnitDeconstruct" => self.logic_unit_deconstruct = flag()?,
@@ -1312,6 +1321,21 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     insert_i64(&mut root, "limitY", i64::from(rules.limit_y));
     insert_i64(&mut root, "limitWidth", i64::from(rules.limit_width));
     insert_i64(&mut root, "limitHeight", i64::from(rules.limit_height));
+    insert_bool(
+        &mut root,
+        "allowEditWorldProcessors",
+        rules.allow_edit_world_processors,
+    );
+    insert_bool(
+        &mut root,
+        "disableWorldProcessors",
+        rules.disable_world_processors,
+    );
+    insert_bool(
+        &mut root,
+        "worldProcessorPlayerLink",
+        rules.world_processor_player_link,
+    );
     insert_bool(&mut root, "logicUnitControl", rules.logic_unit_control);
     insert_bool(&mut root, "logicUnitBuild", rules.logic_unit_build);
     insert_bool(
@@ -1971,6 +1995,18 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .and_then(serde_json::Value::as_i64)
                 .and_then(|v| i32::try_from(v).ok())
                 .unwrap_or(1),
+            allow_edit_world_processors: flag(
+                "allowEditWorldProcessors",
+                defaults.allow_edit_world_processors,
+            ),
+            disable_world_processors: flag(
+                "disableWorldProcessors",
+                defaults.disable_world_processors,
+            ),
+            world_processor_player_link: flag(
+                "worldProcessorPlayerLink",
+                defaults.world_processor_player_link,
+            ),
             logic_unit_control: flag("logicUnitControl", true),
             logic_unit_build: flag("logicUnitBuild", true),
             logic_unit_deconstruct: flag("logicUnitDeconstruct", false),

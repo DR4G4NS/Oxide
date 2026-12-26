@@ -15,6 +15,7 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
+    Processor(super::processor::Processor),
     Memory(#[serde(deserialize_with = "read_slots")] BTreeMap<u16, Object>),
 }
 
@@ -59,6 +60,29 @@ impl TryFrom<Vec<u8>> for Object {
 }
 
 impl Object {
+    pub(crate) fn from_variable(value: &LVar) -> Result<Self> {
+        if value.isobj {
+            return Self::encode(&value.objval);
+        }
+        let mut bytes = vec![11];
+        bytes.write_l(value.numval.to_bits() as i64)?;
+        Ok(Self(bytes))
+    }
+
+    pub(crate) fn assign(&self, var: &mut LVar) {
+        let value = &self.0[1..];
+        let number = match self.0[0] {
+            1 => Some(f64::from(i32::from_be_bytes(value.try_into().unwrap()))),
+            2 => Some(i64::from_be_bytes(value.try_into().unwrap()) as f64),
+            3 => Some(f64::from(f32::from_be_bytes(value.try_into().unwrap()))),
+            11 => Some(f64::from_be_bytes(value.try_into().unwrap())),
+            _ => None,
+        };
+        var.isobj = number.is_none();
+        var.numval = number.unwrap_or(0.);
+        var.objval = self.decode().unwrap_or(LObject::Null);
+    }
+
     pub(crate) fn encode(value: &LObject) -> Result<Self> {
         let mut raw = Vec::new();
         match value {
@@ -132,6 +156,7 @@ impl DynamicTile {
         self.memory.len() <= capacity
             && self.memory.iter().all(|n| n.is_finite())
             && match self.building_data.as_deref() {
+                Some(BuildingData::Processor(p)) => p.valid(self.block),
                 Some(BuildingData::Memory(objects)) => {
                     capacity != 0
                         && objects
@@ -173,6 +198,7 @@ impl DynamicTile {
                 .building_data
                 .get_or_insert_with(|| Box::new(BuildingData::Memory(BTreeMap::new())));
             match data.as_mut() {
+                BuildingData::Processor(_) => return false,
                 BuildingData::Memory(objects) => {
                     objects.insert(index as u16, object);
                 }

@@ -8,7 +8,7 @@ use crate::network::world::{DynamicTile, DynamicWorld, SessionPlayer};
 
 use crate::network::buildings::construction::{block_footprint, dynamic_at};
 use crate::network::buildings::{
-    config as building_config, placement as building_placement, power as power_nodes,
+    config as building_config, placement as building_placement, power as power_nodes, processor,
 };
 use crate::network::decoders::decode_unit_command_config;
 use crate::network::economy::payload::decode_constructor_recipe;
@@ -130,9 +130,8 @@ pub(crate) fn valid_tile_config(block: i16, config: &[u8]) -> bool {
                     _ => config.len() == 221,
                 }
         }
-        // Logic processors accept a null config or the compressed program
-        // container produced by LogicBlock.compress (zlib stream).
-        432..=434 | 443 => building_config::valid_logic_object(config),
+        // Processor program, link toggle, or privileged display tag.
+        432..=434 | 443 => processor::links::valid_config(block, config),
         // Sandbox source selection is a nullable typed Content object.
         412 => building_config::selected_item(config).is_some(),
         414 => building_config::selected_liquid(config).is_some(),
@@ -255,6 +254,9 @@ pub(crate) fn apply_tile_config(
             .is_some_and(|combat| combat.dead)
     {
         return false;
+    }
+    if processor::budget(tile.block) > 0 {
+        return processor::links::apply_config(world, &tile, config);
     }
     if matches!(tile.block, 228 | 229) {
         return apply_manual_door_config(world, tile.position, config);

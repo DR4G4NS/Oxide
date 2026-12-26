@@ -35,10 +35,7 @@ mod view;
 // when `logic` was a single file. Several items are only referenced from
 // `#[cfg(test)]` or internally, so silence the unused-import lint on the wall.
 #[allow(unused_imports)]
-pub use compiler::{
-    compile, compile_report, parse_links, source_from_config, Assembler, Expr, MessageType,
-    Program, RuntimeGlobal,
-};
+pub use compiler::{compile, compile_report, Assembler, Expr, MessageType, Program, RuntimeGlobal};
 #[allow(unused_imports)]
 pub use container::{
     parse_logic_container, LogicContainer, LOGIC_MAX_COMPRESSED, LOGIC_MAX_LINKS,
