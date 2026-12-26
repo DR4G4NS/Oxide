@@ -183,6 +183,9 @@ fn factory_plan_bytes(config: &[u8]) -> &[u8] {
 /// Resolve the same effective plan for simulation and writeSync. An explicit
 /// deselect/invalid selection must not reappear as plan zero on the client.
 pub(crate) fn resolved_unit_factory_plan(block: i16, config: &[u8]) -> Option<(i16, i16)> {
+    if factory_plan_deselected(config) {
+        return None;
+    }
     if matches!(block, 386..=388) {
         return unit_factory_plan(block, &[1, 0, 0, 0, 0]);
     }
@@ -193,6 +196,12 @@ pub(crate) fn resolved_unit_factory_plan(block: i16, config: &[u8]) -> Option<(i
             unit_factory_plan(block, &[1, 0, 0, 0, 0])
         }
     })
+}
+
+pub(crate) fn factory_plan_config(plan: i16) -> Vec<u8> {
+    let mut config = vec![1]; // TypeIO Integer
+    config.extend_from_slice(&i32::from(plan).to_be_bytes());
+    config
 }
 
 /// TypeIO Integer -1: explicit UnitFactory plan deselect (ASTRA F03).

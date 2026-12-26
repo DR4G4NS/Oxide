@@ -21417,10 +21417,88 @@ fn checkpoint_roundtrip(world: &DynamicWorld, scenario: &str) -> LoadedWorld {
         &world.cores,
         &world.logic_flags,
         &world.puddles,
-        String::new(),
+        crate::engine::msav_roundtrip::rules_json_from_world(world),
     )
     .unwrap();
     let loaded = load_tiles(&path, Some((world.width, world.height))).unwrap();
     std::fs::remove_file(path).unwrap();
     loaded
+}
+
+#[test]
+fn factory_ban_survives_snapshot_checkpoint_and_msav() {
+    use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
+    use crate::network::codec::read_tcp_packet;
+    use crate::network::wire::tile_config::{factory_plan_config, factory_plan_deselected};
+    let (world, out, _, _) = legacy_weapons_test_world();
+    let pos = (44 << 16) | 104;
+    let initial = vec![(1, 10), (9, 10)];
+    let power = HashMap::from([(pos, 1.0)]);
+    let factory = DynamicTile {
+        position: pos,
+        block: 377,
+        team: 1,
+        rotation: 0,
+        enabled: true,
+        health: crate::game::content::block_health(377),
+        config: factory_plan_config(0),
+        occupied: block_footprint(&world, pos, 377).unwrap(),
+        inventory: initial.clone(),
+        ..DynamicTile::default()
+    };
+    world.tiles.insert(pos, factory);
+    let mut world = Arc::new(world);
+    for tick in 1..=600 {
+        if tick == 120 {
+            assert!(world.tiles.get(&pos).unwrap().production_progress > 0.0);
+            world.wave_rules.write().banned_units = vec![0];
+        }
+        simulate_unit_factories(&world, &out, 1.0, &power);
+        if tick == 120 {
+            assert!(factory_plan_deselected(
+                &world.tiles.get(&pos).unwrap().config
+            ));
+        }
+        if tick == 200 {
+            let checkpoint = checkpoint_roundtrip(&world, "factory-ban");
+            assert!(parse_wave_rules(&checkpoint.rules_json).unit_banned(0));
+            let tile = checkpoint.tiles.get(&pos).unwrap().clone();
+            assert!(factory_plan_deselected(&tile.config));
+            world.tiles.insert(pos, tile);
+        }
+        if tick == 360 {
+            let frames = encode_block_snapshots(&world, &power).unwrap();
+            assert_eq!(frames.len(), 1);
+            let packet = read_tcp_packet(frames[0].as_slice()).unwrap();
+            assert_eq!(packet[0], BLOCK_SNAPSHOT_PACKET_ID);
+            assert_eq!(&packet[5..9], &pos.to_be_bytes());
+            assert_eq!(&packet[9..11], &377i16.to_be_bytes());
+            assert_eq!(
+                &packet[packet.len() - 11..packet.len() - 9],
+                &(-1_i16).to_be_bytes()
+            );
+            let save = save_msav_world(&world).unwrap();
+            if let Ok(directory) = std::env::var("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+                let dir = std::path::Path::new(&directory);
+                std::fs::write(dir.join("factory-banned.bin"), &packet[11..]).unwrap();
+                std::fs::write(dir.join("factory-banned.msav"), &save).unwrap();
+            }
+            world = load_msav_world(&save, "oxide-factory-ban").unwrap();
+            assert!(world.wave_rules.read().unit_banned(0));
+            assert!(factory_plan_deselected(
+                &world.tiles.get(&pos).unwrap().config
+            ));
+            world.wave_rules.write().banned_units.clear();
+        }
+        if tick > 120 {
+            let tile = world.tiles.get(&pos).unwrap();
+            assert!(
+                factory_plan_deselected(&tile.config),
+                "plan changed at {tick}"
+            );
+            assert_eq!(tile.production_progress, 0.0);
+            assert!(tile.payload.is_none());
+            assert_eq!(tile.inventory, initial);
+        }
+    }
 }

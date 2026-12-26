@@ -34,6 +34,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportContentCounts.java"),
          str(REPO_ROOT / "tools/inspect/CheckArmoredConveyor.java"),
          str(REPO_ROOT / "tools/inspect/CheckPartialBuild.java"),
+         str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
          str(REPO_ROOT / "tools/inspect/InspectBulletCollision.java"),
          str(REPO_ROOT / "tools/inspect/InspectUnitProduction.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitReload.java"),
@@ -213,6 +214,9 @@ def main() -> int:
             "survival_conveyor_delivery_reconstructor_consumes_power_from_actual_payload",
             "f03_unit_factory_plan_minus_one_deselects",
         ], "CheckReconstructorSnapshots", "OK reconstructor complete snapshots")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
+            "factory_ban_survives_snapshot_checkpoint_and_msav",
+        ], "CheckWorldSave", "OK full MSAV factory deselection ticks=600")
         fixture_probe(jar_path, tmp_path, "OXIDE_SUPPORT_FIXTURES", [
             "plastanium_line_fed_by_multitile_drill_survives_inspection",
             "support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact",

@@ -651,23 +651,44 @@ pub(crate) fn simulate_unit_factories(
             changed |= move_out_unit_payload(world, out, key, delta_ticks);
             continue;
         }
-        let Some(plan) = unit_factory_recipe(snapshot.block, &snapshot.config) else {
+        // A configurable factory stays deselected when a ban is lifted.
+        // A single-plan fabricator tries plan zero again on each tick.
+        let fixed = matches!(snapshot.block, 386..=388);
+        let config: &[u8] = if fixed { &[] } else { &snapshot.config };
+        let Some(plan) = unit_factory_recipe(snapshot.block, config) else {
+            if snapshot.production_progress != 0.0 {
+                if let Some(mut factory) = world.tiles.get_mut(&key) {
+                    factory.production_progress = 0.0;
+                    changed = true;
+                }
+            }
             continue;
         };
         let rules = world.wave_rules.read();
-        let tick = *world.game_state.simulation_time.read();
-        if !rules.activate_unit_factories(snapshot.team, tick) {
+        if rules.unit_banned(plan.unit_type) {
+            if !crate::network::wire::tile_config::factory_plan_deselected(&snapshot.config) {
+                if let Some(mut factory) = world.tiles.get_mut(&key) {
+                    factory.config = crate::network::wire::tile_config::factory_plan_config(-1);
+                    changed = true;
+                }
+            }
             continue;
         }
-        if rules.unit_banned(plan.unit_type) {
+        if fixed && crate::network::wire::tile_config::factory_plan_deselected(&snapshot.config) {
+            if let Some(mut factory) = world.tiles.get_mut(&key) {
+                factory.config.clear();
+                changed = true;
+            }
+        }
+        let tick = *world.game_state.simulation_time.read();
+        if !rules.activate_unit_factories(snapshot.team, tick) {
             continue;
         }
         // A7: official UnitFactory consumes `Math.round(amount *
         // Rules.unitCost(team))` (ConsumeItems.trigger JAR offsets 23-52;
         // Rules.unitCost offsets 0-16 = unitCostMultiplier * TeamRule
         // .unitCostMultiplier; UnitFactory.lambda$initCapacities$6 wires it
-        // as the Consume multiplier). The port models the TeamRule part; the
-        // global Rules.unitCostMultiplier is not parsed (see report).
+        // as the Consume multiplier).
         let cost_multiplier = rules.unit_cost_multiplier.max(0.0)
             * rules.team_rule(snapshot.team).unit_cost_multiplier;
         let requirements: Vec<(i16, i32)> = plan

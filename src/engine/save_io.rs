@@ -1556,9 +1556,10 @@ fn write_unit_factory_tail(
     use crate::network::codec::Writes;
     write_payload_block_prefix(out, tile)?;
     out.write_f(tile.production_progress.max(0.0))?;
-    let plan = crate::network::wire::tile_config::unit_factory_plan(tile.block, &tile.config)
-        .map(|(plan, _)| plan)
-        .unwrap_or(0);
+    let plan =
+        crate::network::wire::tile_config::resolved_unit_factory_plan(tile.block, &tile.config)
+            .map(|(plan, _)| plan)
+            .unwrap_or(-1);
     out.write_s(plan)?;
     out.write_f(f32::NAN)?;
     out.write_f(f32::NAN)?;
@@ -1874,10 +1875,7 @@ fn apply_unit_factory_tail(
     let _ = read_carried_payload(&mut cursor)?;
     tile.production_progress = cursor.read_f().unwrap_or(0.0);
     if let Ok(plan) = cursor.read_s() {
-        if tile.config.is_empty() && plan >= 0 {
-            let bytes = i32::from(plan).to_be_bytes();
-            tile.config = vec![1, bytes[0], bytes[1], bytes[2], bytes[3]];
-        }
+        tile.config = crate::network::wire::tile_config::factory_plan_config(plan.max(-1));
     }
     let _ = cursor.read_f();
     let _ = cursor.read_f();
