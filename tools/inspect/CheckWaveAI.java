@@ -51,6 +51,7 @@ public final class CheckWaveAI {
         for(int i=0;i<mounts.length;i++)mounts[i]=in.readUnsignedByte();
         int duration=in.readInt();
         CheckPathfinder.pack();
+        arc.math.Mathf.rand.setSeed(9000+kind);
         var u=Vars.content.unit(kind).create(Team.crux);
         u.set(96f,207f);
         u.id=id;

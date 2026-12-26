@@ -4,7 +4,7 @@ use super::{unit_hit_size, world_to_tile};
 use crate::{
     game::{
         abilities::{fields, FieldStats, LIQUID_REGEN, REGEN, REPAIR, SHIELD, STATUS},
-        unit_types::unit_stats,
+        unit_types::{unit_stats, UnitStats},
         within,
     },
     network::{
@@ -27,6 +27,91 @@ pub(crate) fn initial_shield(world: &DynamicWorld, kind: i16, team: u8) -> f32 {
         hp * super::unit_health_rule(world, team)
     } else {
         hp
+    }
+}
+
+/// LiquidExplodeAbility deposits before later abilities construct any children.
+/// Puddle creation consumes the same random stream as those constructors.
+fn spill_on_death(world: &DynamicWorld, out: &dyn FrameEmit, u: &EnemyUnit, stats: &UnitStats) {
+    use crate::logic::simplex_raw2d_seeded;
+    let size = unit_hit_size(u.unit_type);
+    let radius = ((size / 8. * stats.death_rad_scale) as i32).max(1);
+    let magnitude = size / stats.death_noise_mag;
+    let scale = f64::from(1. / stats.death_noise_scl);
+    let (cx, cy) = (world_to_tile(u.x), world_to_tile(u.y));
+    for dx in -radius..=radius {
+        for dy in -radius..=radius {
+            let (x, y) = (cx + dx, cy + dy);
+            if x < 0 || y < 0 || x >= world.width() || y >= world.height() {
+                continue;
+            }
+            let nx = f64::from(x) * scale;
+            let ny = f64::from(y) * scale;
+            let low = simplex_raw2d_seeded(0, nx, ny) + 1.;
+            let high = simplex_raw2d_seeded(0, nx * 2., ny * 2.) + 1.;
+            let noise = ((low + 0.5 * high) / 3.) as f32;
+            let distance2 = (dx * dx + dy * dy) as f32;
+            if distance2 <= (radius * radius) as f32 - noise * magnitude * magnitude {
+                let falloff = (1. - distance2.sqrt() / radius as f32) * stats.death_amount_scale;
+                let pos = (x << 16) | y;
+                crate::network::buildings::spills::deposit(
+                    world,
+                    out,
+                    pos,
+                    pos,
+                    stats.death_liquid,
+                    stats.death_amount * falloff,
+                );
+            }
+        }
+    }
+}
+
+/// Each child has its own radius, direction and AI timers. Release the RNG
+/// lock before construction because UnitType.create also samples the stream.
+pub(super) fn spawn_on_death(world: &DynamicWorld, out: &dyn FrameEmit, parent: &EnemyUnit) {
+    let Some(stats) = unit_stats(parent.unit_type) else {
+        return;
+    };
+    if stats.death_liquid >= 0 {
+        spill_on_death(world, out, parent, stats);
+    }
+    if stats.death_spawn < 0 {
+        return;
+    }
+    let count = stats.death_count
+        + world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .below(stats.death_extra + 1);
+    for _ in 0..count {
+        let (dx, dy) = {
+            let mut state = world.game_state.extras.destruction.lock();
+            let r = state.rand.next_float() * stats.death_spread;
+            let a = state.rand.next_float() * std::f32::consts::TAU;
+            (crate::game::arc_cos(a) * r, crate::game::arc_sin(a) * r)
+        };
+        let Some(id) = crate::network::units::spawn_unit_world(
+            world,
+            stats.death_spawn,
+            parent.team,
+            parent.x + dx,
+            parent.y + dy,
+            0.,
+        ) else {
+            continue;
+        };
+        let heading = if stats.death_facing {
+            crate::game::arc_angle(dx, dy)
+        } else {
+            parent.rotation + world.game_state.extras.destruction.lock().rand.range(5.)
+        };
+        if let Some(mut u) = world.enemies.get_mut(&id) {
+            u.rotation = heading;
+        }
     }
 }
 

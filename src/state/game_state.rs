@@ -117,7 +117,7 @@ pub struct WorldExtras {
     /// ids plus the official `droneProgress` accumulator (`droneConstructTime`
     /// = 240 ticks). The drone entities themselves live in `enemies`.
     pub assembler_drones: Mutex<HashMap<i32, AssemblerDroneBind>>,
-    /// Simulation tick until which `WaveSpawner.isSpawning()` is true
+    /// Simulation clock (f32 bits) until which `WaveSpawner.isSpawning()` is true
     /// (121 ticks after `runWave`; ASTRA W06).
     pub spawner_until: AtomicU32,
 }

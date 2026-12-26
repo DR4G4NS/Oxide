@@ -45,11 +45,11 @@ public final class CheckWaveLive {
         Vars.state.teams.registerCore(core);
         Vars.indexer.addIndex(tile);
         CheckPathfinder.pack();
+        arc.math.Mathf.rand.setSeed(9000+kind);
         var u=Vars.content.unit(kind).create(Team.crux);
         u.set(632f,522f);
         u.id=id;
         u.rotation=157f;
-        Mathf.rand.setSeed(id);
         u.add();
         u.updateLastPosition();
         var field=Vars.pathfinder.getField(u.team,u.type.flowfieldPathType,Pathfinder.fieldCore);

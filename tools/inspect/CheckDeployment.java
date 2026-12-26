@@ -1,0 +1,241 @@
+import arc.Core;
+import arc.math.Mathf;
+import arc.math.geom.Point2;
+import arc.math.geom.Vec2;
+import arc.struct.Seq;
+import arc.util.*;
+import arc.util.io.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import mindustry.Vars;
+import mindustry.ai.*;
+import mindustry.content.Blocks;
+import mindustry.core.*;
+import mindustry.entities.EntityCollisions;
+import mindustry.entities.units.AIController;
+import mindustry.game.*;
+import mindustry.gen.*;
+import mindustry.logic.*;
+import mindustry.type.ItemStack;
+import mindustry.world.Tile;
+import mindustry.world.blocks.payloads.UnitPayload;
+import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
+
+/** Run WaveSpawner or LExecutor with a seeded Arc stream. Packet handling
+ * runs on the same JAR as the reference world and must round trip every byte. */
+public final class CheckDeployment {
+    static int cases, units, errors, spills;
+    static String error;
+
+    static void check(String field, float rust, float original) {
+        if(!(Math.abs(rust-original) <= 0.0005f) && error == null)
+            error = field + " Oxide=" + rust + " JAR=" + original;
+    }
+
+    static CoreBuild core(int x, int y, short id, Team team) {
+        var tile = Vars.world.tile(x,y);
+        tile.setBlock(Vars.content.block(id),team,0);
+        var core = (CoreBuild)tile.build;
+        Vars.state.teams.registerCore(core);
+        Vars.indexer.addIndex(tile);
+        return core;
+    }
+
+    static void setup(int mode, int wave) {
+        Groups.clear();
+        Time.clear();
+        Time.time = 240.25f;
+        Vars.state = new GameState();
+        Vars.indexer = new BlockIndexer();
+        var rules = Vars.state.rules;
+        rules.waves = mode != 7;
+        rules.waveSpacing = 602.5f;
+        rules.unitCap = 5000;
+        rules.airUseSpawns = mode == 1;
+        rules.attackMode = mode >= 2 && mode <= 4;
+        rules.wavesSpawnAtCores = mode != 4;
+        rules.dropZoneRadius = 8;
+        Vars.state.wave = wave;
+        Vars.state.wavetime = 345;
+        for(int y=0;y<112;y++)for(int x=0;x<128;x++)
+            Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+        Vars.world.tile(8,11).setOverlay(Blocks.spawn);
+        Vars.world.tile(106,65).setOverlay(Blocks.spawn);
+        Vars.spawner.reset();
+        core(17,34,(short)339,Team.sharded);
+        var red = core(92,83,(short)340,Team.crux);
+        if(mode==2)for(int y=60;y<100;y++)
+            Vars.world.tile(86,y).setBlock(Vars.content.block(216),Team.crux,0);
+        if(mode==3)red.commandPos = new Vec2(498.25f,411.5f);
+        if(mode==6) {
+            rules.spawns = new Waves().get();
+        } else {
+            rules.spawns = new Seq<>();
+            for(var type: Vars.content.units()) {
+                int id = type.id;
+                if(type.internal || (mode>1 && !Set.of(0,1,9,13,15,22,23,52,56).contains(id)))continue;
+                SpawnGroup g = new SpawnGroup(type);
+                if(rules.attackMode && (id==0 || id==15))g.spawn = red.pos();
+                if((rules.attackMode && id==1) || (mode==5 && id==9))g.spawn = Point2.pack(8,11);
+                if(mode==5 && (id==1 || id==15))g.spawn = Point2.pack(42,51);
+                g.unitScaling = 1000;
+                g.unitAmount = mode < 2 ? 1 : 2;
+                g.shields = 17;
+                g.shieldScaling = 1.5f;
+                if(id%3==0)g.effect = Vars.content.statusEffects().get(13);
+                if(id==1)g.team = Team.get(4);
+                g.items = new ItemStack(Vars.content.item(3),9999);
+                if(id==22 || id==23 || id==1)g.payloads = Seq.with(Vars.content.unit(0),Vars.content.unit(11));
+                rules.spawns.add(g);
+            }
+        }
+        Mathf.rand.setSeed(4910 + mode + wave);
+        if(mode == 5) {
+            var op = new LExecutor.SpawnWaveI();
+            op.natural = new LVar("natural");
+            op.x = new LVar("x");
+            op.y = new LVar("y");
+            op.natural.setbool(false);
+            op.x.setnum(42.375);
+            op.y.setnum(51.625);
+            op.run(null);
+        } else {
+            Vars.logic.runWave();
+        }
+        if(Vars.state.wave != wave + (mode==5?0:1) || Vars.state.wavetime != (mode==5?345f:602.5f))
+            throw new AssertionError("wave clock");
+    }
+
+    static SpawnEffectCallPacket packet(DataInputStream data) throws Exception {
+        var frame = data.readNBytes(14);
+        var bytes = new ByteArrayInputStream(frame);
+        var msg = new SpawnEffectCallPacket();
+        msg.read(new Reads(new DataInputStream(bytes)),14);
+        msg.handled();
+        var out = new ByteArrayOutputStream();
+        msg.write(new Writes(new DataOutputStream(out)));
+        if(bytes.available()!=0 || !Arrays.equals(frame,out.toByteArray()))
+            throw new AssertionError("SpawnEffectCallPacket did not round trip");
+        return msg;
+    }
+
+    static void run(DataInputStream data) throws Exception {
+        int mode=data.readUnsignedByte(), wave=data.readInt(), n=data.readInt();
+        setup(mode, wave);
+        String name="mode="+mode+" wave="+wave;
+        if(Groups.unit.size()!=n)
+            throw new AssertionError(name+" count Oxide="+n+" JAR="+Groups.unit.size());
+        var timer=AIController.class.getDeclaredField("timer");
+        timer.setAccessible(true);
+        int failures=0;
+        for(int i=0;i<n;i++) {
+            error=null;
+            Unit u=Groups.unit.index(i);
+            var p=packet(data);
+            check("type",p.u.id,u.type.id);
+            check("x",p.x,u.x);
+            check("y",p.y,u.y);
+            check("rotation",p.rotation,u.rotation);
+            check("team",data.readUnsignedByte(),u.team.id);
+            check("health",data.readFloat(),u.health);
+            check("shield",data.readFloat(),u.shield);
+            check("item",data.readShort(),u.stack.amount>0?u.stack.item.id:-1);
+            check("amount",data.readInt(),u.stack.amount);
+            int carried=data.readUnsignedByte();
+            var payloads=u instanceof Payloadc pc ? pc.payloads() : null;
+            check("cargo",carried,payloads==null ? 0 : payloads.size);
+            for(int j=0;j<carried;j++)
+                check("payload",data.readShort(),((UnitPayload)payloads.get(j)).unit.type.id);
+            int effects=data.readUnsignedByte();
+            check("status count",effects,Vars.content.statusEffects().count(e->u.getDuration(e)>0));
+            for(int j=0;j<effects;j++){
+                var e=Vars.content.statusEffects().get(data.readShort());
+                check(e.name,data.readFloat(),u.getDuration(e));
+            }
+            float scan=data.readFloat(),stride=data.readFloat();
+            if(scan!=-1)check("scan",scan,((Interval)timer.get(u.controller())).getTimes()[0]);
+            if(stride!=-1)check("stride",stride,((Legsc)u).totalLength());
+            if(error!=null){
+                if(failures++<3)System.err.println(name+" unit "+i+" "+u.type+" "+error);
+                errors++;
+            }
+        }
+        error=null;
+        check("RNG",data.readFloat(),Mathf.rand.nextFloat());
+        if(error!=null){System.err.println(name+" "+error);errors++;}
+        units+=n;
+        cases++;
+    }
+
+    static int children(DataInputStream data) throws Exception {
+        var timer=AIController.class.getDeclaredField("timer");
+        timer.setAccessible(true);
+        int count=0;
+        while(data.available()>0){
+            Groups.clear();
+            Time.clear();
+            Time.time=300.5f;
+            Vars.state=new GameState();
+            Vars.state.rules.waves=true;
+            Vars.state.rules.unitCap=5000;
+            Vars.world.resize(40,40).fill();
+            for(int i=0;i<40*40;i++)Vars.world.tiles.setPuddle(i,null);
+            int seed=data.readInt(),kind=data.readShort();
+            Team team=Team.get(data.readUnsignedByte());
+            Unit u=Vars.content.unit(kind).spawn(team,data.readFloat(),data.readFloat(),113);
+            Mathf.rand.setSeed(seed);
+            u.kill();
+            if(Groups.unit.size()!=(kind==57 ? 5 : 0))throw new AssertionError("death seed="+seed);
+            if(data.readInt()!=Vars.state.stats.enemyUnitsDestroyed)throw new AssertionError("kills seed="+seed);
+            error=null;
+            int n=data.readInt();
+            int actual=Groups.all.count(e -> e instanceof Puddle);
+            if(n!=actual)throw new AssertionError("death seed="+seed+" puddles Rust="+n+" JAR="+actual);
+            for(int i=0;i<n;i++){
+                var tile=Vars.world.tile(data.readInt());
+                var p=mindustry.entities.Puddles.get(tile);
+                if(p==null || p.liquid.id!=data.readShort())throw new AssertionError("puddle seed="+seed+" "+tile);
+                check("amount",data.readFloat(),p.amount);
+                spills++;
+            }
+            for(int i=0;i<Groups.unit.size();i++){
+                var child=Groups.unit.index(i);
+                if(child.type.id!=56 || child.team!=Team.crux)throw new AssertionError(child);
+                check("x",data.readFloat(),child.x);
+                check("y",data.readFloat(),child.y);
+                check("heading",data.readFloat(),child.rotation);
+                check("clock",data.readFloat(),((Interval)timer.get(child.controller())).getTimes()[0]);
+                count++;
+            }
+            check("RNG",data.readFloat(),Mathf.rand.nextFloat());
+            if(error!=null)throw new AssertionError("death seed="+seed+" "+error);
+        }
+        return count;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Version.init();
+        CheckPathfinder.init(128,112);
+        Vars.collisions = new EntityCollisions();
+        Vars.fogControl = new FogControl();
+        Vars.unitPhysics = new mindustry.async.PhysicsProcess();
+        Vars.spawner = new WaveSpawner();
+        Vars.logic = new Logic();
+        Core.audio = new arc.mock.MockAudio();
+        Core.camera = new arc.graphics.Camera();
+        Core.graphics = new arc.mock.MockGraphics();
+        Groups.resize(-250,-250,1600,1600);
+        var input = Files.newInputStream(Path.of(args[0],"wave-deployment.bin"));
+        try(var data=new DataInputStream(new BufferedInputStream(input))) {
+            while(data.available()>0)run(data);
+        }
+        int spawned;
+        var children=Files.newInputStream(Path.of(args[0],"wave-children.bin"));
+        try(var data=new DataInputStream(new BufferedInputStream(children))) {
+            spawned=children(data);
+        }
+        if(errors>0)throw new AssertionError(errors+" wave deployment errors");
+        System.out.println("OK wave deployment build="+Version.buildString()+" cases="+cases+" units="+units+" children="+spawned+" puddles="+spills);
+    }
+}

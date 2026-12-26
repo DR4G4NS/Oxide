@@ -15,13 +15,13 @@ use crate::{
     state::weapons::Armament,
 };
 
-fn place(world: &DynamicWorld, at: i32, block: i16, team: u8) {
+pub(super) fn place(world: &DynamicWorld, at: i32, block: i16, team: u8) {
     let occupied = block_footprint(world, at, block).unwrap();
     for p in &occupied {
         world.tile_footprint.insert(*p, at);
     }
     let health = crate::game::content::block_health(block);
-    if block == 339 {
+    if crate::network::buildings::snapshot::is_core_block(block) {
         register_team_core(
             world,
             team,
@@ -124,6 +124,13 @@ fn compare(version: SimulationVersion) {
                     (26, 47, 325, 1),
                 ]);
             }
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(9000 + i64::from(kind));
             let id = spawn_unit_world(&world, kind, 2, 96., 207., 137.).unwrap();
             let mut state = Armament::new(kind);
             // Isolate controller requests from weapon damage and knockback.
@@ -299,6 +306,13 @@ fn live(version: SimulationVersion) {
                 max_health: 50_000.,
             },
         );
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(9000 + i64::from(kind));
         let id = spawn_unit_world(&world, kind, 2, 632., 522., 157.).unwrap();
         data.write_s(kind).unwrap();
         data.write_i(id).unwrap();

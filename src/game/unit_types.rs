@@ -214,6 +214,17 @@ pub struct UnitStats {
     pub bounded: bool,
     pub crush_damage: f32,
     pub crush_fragile: bool,
+    pub death_spawn: i16,
+    pub death_count: u32,
+    pub death_extra: u32,
+    pub death_spread: f32,
+    pub death_facing: bool,
+    pub death_liquid: i16,
+    pub death_amount: f32,
+    pub death_rad_scale: f32,
+    pub death_amount_scale: f32,
+    pub death_noise_mag: f32,
+    pub death_noise_scl: f32,
 }
 
 impl UnitStats {

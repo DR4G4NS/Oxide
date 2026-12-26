@@ -17932,13 +17932,21 @@ fn w03_spawn_geometry_shockwave_and_spawn_effect() {
             payloads: Vec::new(),
         }];
     }
-    let (fx, fy) = crate::network::simulation::remaining::flyer_spawn_world(&world, 8, 8, 15);
+    let (fx, fy) = crate::network::combat::enemy::flyer_origin(
+        &world,
+        (8, 8),
+        world.wave_rules.read().air_use_spawns,
+    );
     assert!(
         (fx - 0.0).abs() < 0.01 && (fy - 0.0).abs() < 0.01,
         "air margin 0, got {fx},{fy}"
     );
     world.wave_rules.write().air_use_spawns = true;
-    let (ax, ay) = crate::network::simulation::remaining::flyer_spawn_world(&world, 8, 8, 15);
+    let (ax, ay) = crate::network::combat::enemy::flyer_origin(
+        &world,
+        (8, 8),
+        world.wave_rules.read().air_use_spawns,
+    );
     assert!((ax - 64.0).abs() < 0.01 && (ay - 64.0).abs() < 0.01);
 
     world.wave_rules.write().air_use_spawns = false;
@@ -18015,7 +18023,10 @@ fn w03_spawn_geometry_shockwave_and_spawn_effect() {
     let overlay_x = 64.0;
     let overlay_y = 64.0;
     let offset = (unit.x - overlay_x).hypot(unit.y - overlay_y);
-    assert!(offset <= 16.001, "ground spread is radial 16, got {offset}");
+    assert!(
+        (offset - 16.).abs() < 0.001,
+        "ground spread is radial 16, got {offset}"
+    );
     assert!(
         unit.statuses.iter().any(|s| s.effect == STATUS_UNMOVING),
         "unmoving on spawn"

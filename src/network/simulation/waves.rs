@@ -52,13 +52,12 @@ pub fn simulate_waves_and_enemies(
     // still simulates units; `waveTimer` is the only auto-countdown gate.
     // Manual `waves` / AdminRequest set wavetime to 0 and must fire one wave
     // when `waves` is on, even with `waveTimer=false`.
-    let (waves_enabled, wave_timer, wait_enemies, wave_spacing, win_wave, can_game_over) = {
+    let (waves_enabled, wave_timer, wait_enemies, win_wave, can_game_over) = {
         let rules = world.wave_rules.read();
         (
             rules.waves_enabled,
             rules.wave_timer,
             rules.wait_enemies,
-            rules.wave_spacing,
             rules.win_wave,
             rules.can_game_over,
         )
@@ -81,19 +80,20 @@ pub fn simulate_waves_and_enemies(
     };
     if should_spawn {
         spawn_wave(world, out);
-        *world.game_state.wave_time.write() = wave_spacing;
     }
 
     // ASTRA W06: wave-count victory is inside canGameOver, requires waves,
     // waits until WaveSpawner.isSpawning() (121 ticks) is false, and uses
     // isEnemy() counts — not every unit on waveTeam.
     let attack_mode = world.wave_rules.read().attack_mode;
-    let spawning = (*world.game_state.simulation_time.read() as u32)
-        < world
-            .game_state
-            .extras
-            .spawner_until
-            .load(Ordering::Relaxed);
+    let spawning = *world.game_state.simulation_time.read()
+        < f32::from_bits(
+            world
+                .game_state
+                .extras
+                .spawner_until
+                .load(Ordering::Relaxed),
+        );
     if can_game_over
         && waves_enabled
         && !attack_mode

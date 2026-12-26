@@ -29,7 +29,7 @@ pub(crate) fn nearest_enemy_spawn(world: &DynamicWorld) -> (i16, i16) {
                 + (f32::from(right.1) * 8.0 - core_y).powi(2);
             dl.total_cmp(&dr)
         })
-        .unwrap_or(spawns[0])
+        .unwrap_or_else(|| core_tile(world))
 }
 
 /// Console `spawn` implementation: inserts `count` enemy (team 2) units built
@@ -65,75 +65,10 @@ pub(crate) fn spawn_enemy_units(
     };
     let mut spawned = 0usize;
     for index in 0..count {
-        let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
-        // Small cluster so a multi-unit spawn does not stack on one tile.
-        let spread = (index % 3) as f32 * 6.0;
-        world.enemies.insert(
-            id,
-            EnemyUnit {
-                id,
-                unit_type: spec.unit_type,
-                entity_class: spec.entity_class,
-                team: 2,
-                x: base_x + spread,
-                y: base_y,
-                rotation: -90.0,
-                health: spec.health,
-                shield: crate::network::combat::abilities::initial_shield(world, spec.unit_type, 2),
-                status_effect: -1,
-                status_duration: f32::MAX,
-                statuses: Vec::new(),
-                velocity_x: 0.0,
-                velocity_y: 0.0,
-                elevation: if crate::game::content::unit_movement(spec.unit_type).flying {
-                    1.0
-                } else {
-                    0.0
-                },
-                payloads: Vec::new(),
-                flag: 0.0,
-                items: Vec::new(),
-                mine_progress: 0.0,
-                attack_reload: 0.0,
-                secondary_attack_reload: 0.0,
-                tertiary_attack_reload: 0.0,
-                quaternary_attack_reload: 0.0,
-                move_speed: spec.speed,
-                attack_damage: spec.attack_damage,
-                attack_reload_time: spec.attack_reload,
-                attack_range: spec.attack_range,
-                authority: UnitAuthority::DefaultAi,
-                build_plans: Vec::new(),
-                update_building: true,
-                // TimedKillUnit self-destruct countdown (all MissileUnitType
-                // content): vanilla spawns with time = type.lifetime.
-                missile_retarget: 0.0,
-                missile_target: None,
-                missile_shooter: None,
-                navanax_emp_reload: [0.0; 2],
-                navanax_emp_side: [false; 2],
-                navanax_lasers: Default::default(),
-                missile_source_position: None,
-                missile_source_generation: None,
-                missile_time: if spec.entity_class == 39 {
-                    crate::game::unit_types::unit_missile_lifetime(spec.unit_type).unwrap_or(102.0)
-                } else {
-                    0.0
-                },
-                status_agg: Default::default(),
-                mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
-                ability_runtime: None,
-                ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
-                    Vec::new,
-                    |stats| {
-                        stats.initial_abilities(crate::network::combat::unit_health_rule(world, 2))
-                    },
-                ),
-                drown_progress: 0.0,
-                stored_order: None,
-            },
-        );
-        world.register_unit_group(id);
+        let spread = (index % 3) as f32 * 6.;
+        let unit = new_body(world, spec, 2, (base_x + spread, base_y), -90., false);
+        world.register_unit_group(unit.id);
+        world.enemies.insert(unit.id, unit);
         spawned += 1;
     }
     world
@@ -154,70 +89,9 @@ pub(crate) fn spawn_unit_world(
     rotation: f32,
 ) -> Option<i32> {
     let spec = enemy_spec(unit_type)?;
-    let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
-    world.enemies.insert(
-        id,
-        EnemyUnit {
-            id,
-            unit_type: spec.unit_type,
-            entity_class: spec.entity_class,
-            team,
-            x,
-            y,
-            rotation,
-            health: spec.health,
-            shield: crate::network::combat::abilities::initial_shield(world, spec.unit_type, team),
-            status_effect: -1,
-            status_duration: f32::MAX,
-            statuses: Vec::new(),
-            velocity_x: 0.0,
-            velocity_y: 0.0,
-            elevation: if crate::game::content::unit_movement(spec.unit_type).flying {
-                1.0
-            } else {
-                0.0
-            },
-            payloads: Vec::new(),
-            flag: 0.0,
-            items: Vec::new(),
-            mine_progress: 0.0,
-            attack_reload: 0.0,
-            secondary_attack_reload: 0.0,
-            tertiary_attack_reload: 0.0,
-            quaternary_attack_reload: 0.0,
-            move_speed: spec.speed,
-            attack_damage: spec.attack_damage,
-            attack_reload_time: spec.attack_reload,
-            attack_range: spec.attack_range,
-            authority: UnitAuthority::DefaultAi,
-            build_plans: Vec::new(),
-            update_building: true,
-            missile_retarget: 0.0,
-            missile_target: None,
-            missile_shooter: None,
-            navanax_emp_reload: [0.0; 2],
-            navanax_emp_side: [false; 2],
-            navanax_lasers: Default::default(),
-            missile_source_position: None,
-            missile_source_generation: None,
-            missile_time: if spec.entity_class == 39 {
-                crate::game::unit_types::unit_missile_lifetime(spec.unit_type).unwrap_or(102.0)
-            } else {
-                0.0
-            },
-            status_agg: Default::default(),
-            mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
-            ability_runtime: None,
-            ability_data: crate::game::unit_types::unit_stats(spec.unit_type).map_or_else(
-                Vec::new,
-                |stats| {
-                    stats.initial_abilities(crate::network::combat::unit_health_rule(world, team))
-                },
-            ),
-            drown_progress: 0.0,
-            stored_order: None,
-        },
-    );
+    let unit = new_body(world, spec, team, (x, y), rotation, false);
+    let id = unit.id;
+    world.enemies.insert(id, unit);
     world.register_unit_group(id);
     world
         .game_state
@@ -225,6 +99,146 @@ pub(crate) fn spawn_unit_world(
         .store(hostile_unit_count(world), Ordering::Relaxed);
     world.persistence_dirty.store(true, Ordering::Relaxed);
     Some(id)
+}
+
+/// Construct a unit with its actual chassis, abilities, controller and
+/// creation timers. A wave or logic spawn runs unloaded() after add().
+pub(crate) fn new_body(
+    world: &DynamicWorld,
+    spec: EnemySpec,
+    team: u8,
+    at: (f32, f32),
+    rotation: f32,
+    unloaded: bool,
+) -> EnemyUnit {
+    let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    let unit = body(world, spec, team, id, at, rotation);
+    initialize_spawn(world, &unit, Some(unloaded));
+    unit
+}
+
+/// A carried unit is created, but not added to Groups.unit until dropped.
+pub(crate) fn carried_body(world: &DynamicWorld, kind: i16, team: u8) -> Option<EnemyUnit> {
+    let spec = enemy_spec(kind)?;
+    let unit = body(world, spec, team, 0, (0., 0.), -90.);
+    initialize_spawn(world, &unit, None);
+    // PayloadComp.pickup samples the pickup pitch on the server, too.
+    world.game_state.extras.destruction.lock().rand.next_float();
+    Some(unit)
+}
+
+fn body(
+    world: &DynamicWorld,
+    spec: EnemySpec,
+    team: u8,
+    id: i32,
+    (x, y): (f32, f32),
+    rotation: f32,
+) -> EnemyUnit {
+    let mut unit = EnemyUnit {
+        id,
+        unit_type: spec.unit_type,
+        entity_class: spec.entity_class,
+        team,
+        x,
+        y,
+        rotation,
+        health: spec.health,
+        shield: crate::network::combat::abilities::initial_shield(world, spec.unit_type, team),
+        status_effect: -1,
+        status_duration: f32::MAX,
+        statuses: Vec::new(),
+        velocity_x: 0.0,
+        velocity_y: 0.0,
+        elevation: if crate::game::content::unit_movement(spec.unit_type).flying {
+            1.0
+        } else {
+            0.0
+        },
+        payloads: Vec::new(),
+        flag: 0.0,
+        items: Vec::new(),
+        mine_progress: 0.0,
+        attack_reload: 0.0,
+        secondary_attack_reload: 0.0,
+        tertiary_attack_reload: 0.0,
+        quaternary_attack_reload: 0.0,
+        move_speed: spec.speed,
+        attack_damage: spec.attack_damage,
+        attack_reload_time: spec.attack_reload,
+        attack_range: spec.attack_range,
+        authority: UnitAuthority::DefaultAi,
+        build_plans: Vec::new(),
+        update_building: true,
+        missile_retarget: 0.0,
+        missile_target: None,
+        missile_shooter: None,
+        navanax_emp_reload: [0.0; 2],
+        navanax_emp_side: [false; 2],
+        navanax_lasers: Default::default(),
+        missile_source_position: None,
+        missile_source_generation: None,
+        missile_time: if spec.entity_class == 39 {
+            crate::game::unit_types::unit_missile_lifetime(spec.unit_type).unwrap_or(102.0)
+        } else {
+            0.0
+        },
+        status_agg: Default::default(),
+        mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
+        ability_runtime: None,
+        ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
+            .map_or_else(Vec::new, |stats| {
+                stats.initial_abilities(crate::network::combat::unit_health_rule(world, team))
+            }),
+        drown_progress: 0.0,
+        stored_order: None,
+    };
+    unit.authority = default_unit_authority(world, &unit);
+    unit
+}
+
+fn initialize_spawn(world: &DynamicWorld, u: &EnemyUnit, added: Option<bool>) {
+    use crate::game::unit_types::{unit_stats, WaveAI};
+    let Some(stats) = unit_stats(u.unit_type) else {
+        return;
+    };
+    let (phase, stride) = {
+        let mut state = world.game_state.extras.destruction.lock();
+        let rng = &mut state.rand;
+        if stats.crawl {
+            rng.next_float(); // crawlTime
+        }
+        rng.next_float(); // UnitComp.resupplyTime
+        if stats.wave_ai == WaveAI::Missile {
+            return;
+        }
+        let scan = rng.next_float() * 40.;
+        rng.next_float(); // secondary target interval
+        let Some(unloaded) = added else { return };
+        let stride = (stats.leg_count > 0).then(|| {
+            let initial = rng.next_float();
+            if unloaded {
+                rng.next_float()
+            } else {
+                initial
+            }
+        });
+        (scan, stride)
+    };
+    if let Some(fraction) = stride {
+        super::terrain::initial_stride(world, u, fraction * 100.);
+    }
+    if matches!(u.authority, UnitAuthority::DefaultAi)
+        && !matches!(
+            stats.wave_ai,
+            WaveAI::Builder | WaveAI::Cargo | WaveAI::Assembler | WaveAI::No
+        )
+    {
+        let mut weapons = crate::state::weapons::Armament::new(u.unit_type);
+        weapons.tracking.scan_time = *world.game_state.simulation_time.read() - phase;
+        weapons.guidance.initialized = true;
+        world.game_state.extras.weapons.insert(u.id, weapons);
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

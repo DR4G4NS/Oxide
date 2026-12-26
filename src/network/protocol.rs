@@ -35,6 +35,7 @@ pub(crate) const PING_PACKET_ID: u8 = 84;
 pub(crate) const PING_RESPONSE_PACKET_ID: u8 = 86;
 pub(crate) const PLAYER_DISCONNECT_PACKET_ID: u8 = 88;
 pub(crate) const PLAYER_SPAWN_PACKET_ID: u8 = 89;
+pub(crate) const SPAWN_EFFECT_PACKET_ID: u8 = 140;
 pub(crate) const SEND_CHAT_PACKET_ID: u8 = 105;
 pub(crate) const SEND_MESSAGE_PACKET_ID: u8 = 106;
 pub(crate) const DEBUG_STATUS_CLIENT_PACKET_ID: u8 = 40;
@@ -157,6 +158,7 @@ pub(crate) fn packet_unreliable(packet_id: u8) -> bool {
             | BLOCK_SNAPSHOT_PACKET_ID
             | CREATE_BULLET_PACKET_ID
             | UNIT_SPAWN_PACKET_ID
+            | SPAWN_EFFECT_PACKET_ID
             | TAKE_ITEMS_PACKET_ID
             | TRANSFER_ITEM_TO_PACKET_ID
             | CLIENT_SNAPSHOT_PACKET_ID

@@ -56,12 +56,14 @@ pub(crate) use controller::{
 mod spawn;
 pub(crate) use spawn::EnemySpec;
 pub(crate) use spawn::{
-    enemy_spec, nearest_enemy_spawn, parse_unit_type, spawn_enemy_units, spawn_unit_world,
-    ANTUMBRA, ATRAX, CORVUS, CRAWLER, DAGGER, FLARE, FORTRESS, HORIZON, MACE, MONO, NOVA, PULSAR,
-    QUASAR, REIGN, RETUSA, RISSO, SCEPTER, SPIROCT, TOXOPID, VELA, ZENITH,
+    carried_body, enemy_spec, nearest_enemy_spawn, new_body, parse_unit_type, spawn_enemy_units,
+    spawn_unit_world, ANTUMBRA, ATRAX, CORVUS, CRAWLER, DAGGER, FLARE, FORTRESS, HORIZON, MACE,
+    MONO, NOVA, PULSAR, QUASAR, REIGN, RETUSA, RISSO, SCEPTER, SPIROCT, TOXOPID, VELA, ZENITH,
 };
 #[cfg(test)]
 mod death_tests;
+#[cfg(test)]
+mod deployment_tests;
 /// Official `SpawnGroup.getSpawned(wave)` (SpawnGroup.java v158.1):
 /// `min(unitAmount + (int)(((wave - begin) / spacing) / unitScaling), max)`,
 /// where `unitScaling == Integer.MAX_VALUE` (`never`) contributes 0 so the

@@ -3022,10 +3022,7 @@ pub(super) fn spawn_launcher_unit(
     let b = crate::game::bullet_catalog::bullet_stats(bullet_id)?;
     let angle = {
         let mut state = world.game_state.extras.destruction.lock();
-        let angle = angle + (b.angle_offset + state.rand.range(b.random_angle_offset));
-        // UnitComp initializes the missile's resupply timer during creation.
-        state.rand.next_float();
-        angle
+        angle + (b.angle_offset + state.rand.range(b.random_angle_offset))
     };
     let source_generation = source_position.and_then(|p| {
         world

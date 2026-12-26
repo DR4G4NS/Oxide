@@ -2,9 +2,7 @@ mod control;
 mod io;
 mod memory;
 mod processor;
-use super::view::{
-    mathf_range, mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER,
-};
+use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
 use super::*;
 
 fn var_num(state: &ExecutorState, name: &str) -> f64 {
@@ -3363,8 +3361,9 @@ fn logic_spawn_position_has_official_jitter_bound() {
             "unit={u} → jitter={j} outside [-0.01, 0.01)"
         );
     }
+    let mut rng = crate::engine::arc_rand::ArcRand::new(112);
     for _ in 0..256 {
-        let j = mathf_range(SPAWN_POSITION_JITTER);
+        let j = mathf_range_from_unit(rng.next_float(), SPAWN_POSITION_JITTER);
         assert!(
             band.contains(&j),
             "runtime Mathf.range sample {j} outside [-0.01, 0.01)"

@@ -2102,11 +2102,6 @@ pub(crate) fn kill_enemy(
     if !world.enemies.contains_key(&target_id) {
         return;
     }
-    let spawn_death = world
-        .enemies
-        .get(&target_id)
-        .and_then(|unit| (unit.unit_type == 57).then_some((unit.team, unit.x, unit.y)));
-    world.game_state.game_stats.write().enemy_units_destroyed += 1;
     // Keep the final non-null stack invariant ordered before UnitDeath. This makes the
     // client safe even if its most recent periodic state came from an older or
     // partially decoded snapshot: generated destroy() dereferences item() when
@@ -2126,6 +2121,9 @@ pub(crate) fn kill_enemy(
     let Some(removed) = detach(world, target_id) else {
         return;
     };
+    if removed.team != world.wave_rules.read().default_team {
+        world.game_state.game_stats.write().enemy_units_destroyed += 1;
+    }
     let mut payload = Vec::with_capacity(4);
     use crate::network::codec::Writes;
     if payload.write_i(target_id).is_ok() {
@@ -2133,24 +2131,11 @@ pub(crate) fn kill_enemy(
             out.broadcast(frame);
         }
     }
-    // Latum SpawnDeathAbility(renale, 5, 11): five renal, deterministic
-    // pentagon at spread 11 (Java uses Mathf.random(spread)).
-    if let Some((team, x, y)) = spawn_death {
-        for index in 0..5 {
-            let angle = index as f32 * 72.0;
-            let rad = angle.to_radians();
-            let _ = spawn_unit_world(
-                world,
-                56,
-                team,
-                x + 11.0 * rad.cos(),
-                y + 11.0 * rad.sin(),
-                angle,
-            );
-        }
-    }
     super::destruction::unit_death(world, out, &removed);
     super::mounts::on_death(world, out, &removed);
+    super::abilities::spawn_on_death(world, out, &removed);
+    // The last body added by a death ability takes the parent's group slot.
+    world.unregister_unit_group(target_id);
 }
 
 /// Remove a body without triggering its weapons, explosion or death abilities.
@@ -2162,6 +2147,7 @@ pub(super) fn safe_death(
     if detach(world, id).is_none() {
         return false;
     }
+    world.unregister_unit_group(id);
     let mut reference = vec![2];
     reference.extend_from_slice(&id.to_be_bytes());
     if let Ok(frame) = frame_generated_packet(UNIT_SAFE_DEATH_PACKET_ID, &reference, false) {
@@ -2179,7 +2165,6 @@ fn detach(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
         .extras
         .logic_transfer_times
         .remove(&target_id);
-    world.unregister_unit_group(target_id);
     // P0-01: the order and any possession die with the unit; a session left
     // pointing at the dead unit returns to its core avatar.
     crate::network::units::detach_unit_control(world, target_id);

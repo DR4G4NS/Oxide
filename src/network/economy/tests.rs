@@ -6253,6 +6253,13 @@ fn latum_spawns_five_renale_on_death() {
     world
         .enemies
         .insert(1, ground_unit_on_tile(1, 57, tile, 20_000.0, 0.0));
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(451);
     kill_enemy(&world, &connections, 1);
     assert!(!world.enemies.contains_key(&1));
     let spawned: Vec<_> = world
@@ -6269,8 +6276,15 @@ fn latum_spawns_five_renale_on_death() {
     let origin_y = 10.0 * 8.0 + 4.0;
     assert!(spawned.iter().all(|entry| {
         let distance = (entry.2 - origin_x).hypot(entry.3 - origin_y);
-        (distance - 11.0).abs() < 0.01
+        (0.0..=11.0).contains(&distance)
     }));
+    let mut radii: Vec<_> = spawned
+        .iter()
+        .map(|entry| ((entry.2 - origin_x).hypot(entry.3 - origin_y) * 100.) as i32)
+        .collect();
+    radii.sort_unstable();
+    radii.dedup();
+    assert_eq!(radii.len(), 5);
 }
 
 /// Vanilla chain: scathe-missile-surge (67) carries a shootOnDeath weapon

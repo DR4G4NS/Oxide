@@ -879,6 +879,10 @@ fn heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact() {
             );
             world.tile_footprint.insert(pos, pos);
             let source = spawn_unit_world(&world, kind, 1, 184., 184., 0.).unwrap();
+            // CheckFootfalls seeds the generator at add(), after construction.
+            let mut phase = crate::engine::arc_rand::ArcRand::new(i64::from(source));
+            let walker = world.enemies.get(&source).unwrap().clone();
+            terrain::initial_stride(&world, &walker, phase.next_float() * 100.);
             if disarmed {
                 world
                     .enemies

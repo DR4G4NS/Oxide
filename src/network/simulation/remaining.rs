@@ -1,8 +1,8 @@
 //! Remaining audit-register simulation: fog, weather, map objectives,
-//! map-area clamp, air-use-spawns placement,
+//! map-area clamp,
 //! ForceProjector explosion absorb.
 
-use crate::game::content::{block_build_time, block_size, unit_movement};
+use crate::game::content::{block_build_time, block_size};
 use crate::network::outbound::FrameEmit;
 use crate::network::world::{
     ControlledUnit, DynamicTile, DynamicWorld, PendingBuild, SessionPlayer,
@@ -63,33 +63,6 @@ pub(crate) fn force_projector_absorbs_explosion(
         projector.production_progress += damage * 2.0;
     }
     true
-}
-
-pub(crate) fn flyer_spawn_world(
-    world: &DynamicWorld,
-    tile_x: i16,
-    tile_y: i16,
-    unit_type: i16,
-) -> (f32, f32) {
-    let flying = unit_movement(unit_type).flying;
-    let air_use = world.wave_rules.read().air_use_spawns;
-    if !flying || air_use {
-        return (f32::from(tile_x) * 8.0, f32::from(tile_y) * 8.0);
-    }
-    let cx = world.width as f32 * 4.0;
-    let cy = world.height as f32 * 4.0;
-    let sx = f32::from(tile_x) * 8.0;
-    let sy = f32::from(tile_y) * 8.0;
-    let dx = sx - cx;
-    let dy = sy - cy;
-    let len = dx.hypot(dy).max(1.0);
-    let span = world.width.max(world.height) as f32 * 8.0 * std::f32::consts::SQRT_2;
-    // WaveSpawner.margin = 0: clamp to the map edge, not ±80 (ASTRA W03).
-    let max_x = world.width as f32 * 8.0;
-    let max_y = world.height as f32 * 8.0;
-    let x = (cx + dx / len * span).clamp(0.0, max_x);
-    let y = (cy + dy / len * span).clamp(0.0, max_y);
-    (x, y)
 }
 
 pub(crate) fn simulate_remaining(

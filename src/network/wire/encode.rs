@@ -840,6 +840,17 @@ pub(crate) fn write_puddle_sync(
     Ok(())
 }
 
+/// WaveSpawner.spawnEffect carries world coordinates and the short TypeIO
+/// UnitType reference. The full unit state follows through the normal sync.
+pub(crate) fn encode_spawn_effect(unit: &EnemyUnit) -> std::io::Result<Vec<u8>> {
+    let mut payload = Vec::with_capacity(14);
+    payload.write_f(unit.x)?;
+    payload.write_f(unit.y)?;
+    payload.write_f(unit.rotation)?;
+    payload.write_s(unit.unit_type)?;
+    frame_generated_packet(SPAWN_EFFECT_PACKET_ID, &payload, false)
+}
+
 pub(crate) fn encode_unit_spawn_payload(
     world: &DynamicWorld,
     unit: &EnemyUnit,

@@ -1746,6 +1746,7 @@ mod tests {
         let world = tiny_world("r01-msav-rules");
         {
             let mut rules = world.wave_rules.write();
+            rules.waves_enabled = true;
             rules.wait_enemies = true;
             rules.unit_cap = 24;
             rules.win_wave = 40;
@@ -1903,6 +1904,7 @@ public class AstraMsavRules {
 
         let reloaded = load_msav_world(&msav, "r01-reload").expect("reload exported MSAV");
         let restored = crate::network::units::parse_wave_rules(&rules_json_from_world(&reloaded));
+        assert!(restored.waves_enabled);
         assert!(restored.wait_enemies);
         assert_eq!(restored.unit_cap, 24);
         assert_eq!(restored.win_wave, 40);

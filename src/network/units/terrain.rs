@@ -36,6 +36,13 @@ pub(super) fn surface_block(world: &DynamicWorld, x: i32, y: i32) -> Option<(i16
     ))
 }
 
+/// Geometry.circle clips to the map bounds for wave core clearance.
+pub(crate) fn solid_tile(world: &DynamicWorld, x: i32, y: i32) -> bool {
+    surface_block(world, x, y).is_some_and(|(block, open)| {
+        building_check_solid(block, open) || block_navigation(floor_at_tile(world, x, y)).solid
+    })
+}
+
 pub(crate) fn solid_under(world: &DynamicWorld, u: &EnemyUnit) -> bool {
     let (x, y) = (world_to_tile(u.x), world_to_tile(u.y));
     surface_block(world, x, y).is_none_or(|(block, open)| {
@@ -86,6 +93,19 @@ impl Landings {
                     .get(&id)
                     .is_some_and(|other| unit_is_grounded(other.elevation))
         })
+    }
+}
+
+/// resetLegs chooses a new stride both on entry and on unloading.
+pub(super) fn initial_stride(world: &DynamicWorld, u: &EnemyUnit, distance: f32) {
+    if let Some(body) = Body::sample(u) {
+        let mut contact = body.first_contact();
+        contact.distance = distance;
+        world
+            .game_state
+            .extras
+            .ground_contacts
+            .insert(u.id, contact);
     }
 }
 

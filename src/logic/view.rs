@@ -18,11 +18,6 @@ pub(crate) fn mathf_range_from_unit(unit: f32, range: f32) -> f32 {
     -range + unit * (range + range)
 }
 
-/// Runtime Arc `Mathf.range` using the process RNG (not a Java-identical sequence).
-pub(crate) fn mathf_range(range: f32) -> f32 {
-    mathf_range_from_unit(rand::random::<f32>(), range)
-}
-
 /// Official SpawnUnitI world coords: `World.unconv(logic) + jitter`.
 /// `World.unconv` is tiles × 8; jitter matches `Mathf.range(0.01f)` per axis.
 pub(crate) fn spawn_world_position(
@@ -1243,68 +1238,20 @@ impl<'a> WorldView<'a> {
         if !crate::network::economy::can_create_unit(self.world, team, unit_type) {
             return None;
         }
-        let id = self
-            .world
-            .next_enemy_id
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (spawn_x, spawn_y) = spawn_world_position(
-            logic_x,
-            logic_y,
-            mathf_range(SPAWN_POSITION_JITTER),
-            mathf_range(SPAWN_POSITION_JITTER),
-        );
-        let mut unit = crate::network::world::EnemyUnit {
-            id,
-            unit_type,
-            entity_class: spec.entity_class,
-            team,
-            x: spawn_x,
-            y: spawn_y,
-            rotation: rotation as f32,
-            health: spec.health,
-            shield: 0.0,
-            status_effect: -1,
-            status_duration: f32::MAX,
-            statuses: Vec::new(),
-            velocity_x: 0.0,
-            velocity_y: 0.0,
-            elevation: 0.0,
-            payloads: Vec::new(),
-            flag: 0.0,
-            items: Vec::new(),
-            mine_progress: 0.0,
-            attack_reload: 0.0,
-            secondary_attack_reload: 0.0,
-            tertiary_attack_reload: 0.0,
-            quaternary_attack_reload: 0.0,
-            move_speed: spec.speed,
-            attack_damage: spec.attack_damage,
-            attack_reload_time: spec.attack_reload,
-            attack_range: spec.attack_range,
-            authority: crate::network::world::UnitAuthority::DefaultAi,
-            build_plans: Vec::new(),
-            update_building: true,
-            missile_retarget: 0.0,
-            missile_target: None,
-            missile_shooter: None,
-            navanax_emp_reload: [0.0; 2],
-            navanax_emp_side: [false; 2],
-            navanax_lasers: Default::default(),
-            missile_source_position: None,
-            missile_source_generation: None,
-            missile_time: 0.0,
-            status_agg: Default::default(),
-            mech_base_rotation: None,
-            ability_runtime: None,
-            ability_data: Vec::new(),
-            drown_progress: 0.0,
-            stored_order: None,
+        let point = {
+            let mut state = self.world.game_state.extras.destruction.lock();
+            spawn_world_position(
+                logic_x,
+                logic_y,
+                mathf_range_from_unit(state.rand.next_float(), SPAWN_POSITION_JITTER),
+                mathf_range_from_unit(state.rand.next_float(), SPAWN_POSITION_JITTER),
+            )
         };
-        // P0-01: logic-spawned allies get their team's default controller.
-        unit.authority = crate::network::units::default_unit_authority(self.world, &unit);
+        let mut unit =
+            crate::network::units::new_body(self.world, spec, team, point, rotation as f32, true);
+        let id = unit.id;
         if effect {
-            crate::network::units::StatusContainer::apply_status(&mut unit, 3, 30.0);
-            crate::network::units::StatusContainer::apply_status(&mut unit, 21, 60.0);
+            crate::network::combat::enemy::spawn_effect(self.out, &mut unit);
         }
         self.world.register_unit_group(id);
         self.world.enemies.insert(id, unit.clone());
@@ -1365,42 +1312,11 @@ impl<'a> WorldView<'a> {
             crate::network::combat::enemy::spawn_wave(self.world, self.out);
             return;
         }
-        let wave = self
-            .world
-            .game_state
-            .wave
-            .load(std::sync::atomic::Ordering::Relaxed)
-            .saturating_sub(1);
-        let packed = ((tile_x as i32) << 16) | (tile_y as i32 & 0xffff);
-        let groups = {
-            let rules = self.world.wave_rules.read();
-            if rules.is_default() {
-                crate::network::units::initial_official_wave_groups(wave)
-            } else {
-                crate::network::units::map_wave_spawns(wave, &rules)
-                    .into_iter()
-                    .filter(|group| group.spawn < 0 || group.spawn == packed)
-                    .collect()
-            }
-        };
-        let team = self.world.wave_rules.read().wave_team;
-        let tile_x = tile_x as i16;
-        let tile_y = tile_y as i16;
-        for group in groups {
-            let team = group.team.unwrap_or(team);
-            for _ in 0..group.amount {
-                let id = self
-                    .world
-                    .next_enemy_id
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                crate::network::combat::enemy::insert_wave_unit(
-                    self.world, &group, team, tile_x, tile_y, id, wave,
-                );
-            }
-        }
-        self.world.game_state.enemies_count.store(
-            crate::network::combat::enemy::hostile_unit_count(self.world),
-            std::sync::atomic::Ordering::Relaxed,
+        crate::network::combat::enemy::spawn_wave_at(
+            self.world,
+            self.out,
+            tile_x as f32,
+            tile_y as f32,
         );
     }
 
