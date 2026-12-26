@@ -4457,7 +4457,7 @@ fn conduit_leak_policy_matches_regular_plated_and_reinforced_blocks() {
     let front = (11 << 16) | 10;
     let puddle = world.puddles.puddles.get(&front).unwrap();
     assert!(
-        (puddle.accepting - 10.0).abs() < 0.001,
+        (puddle.amount - 10.0).abs() < 0.001,
         "one leaking step deposits currentAmount/1.5 = 10 into the puddle"
     );
 }
@@ -4614,7 +4614,7 @@ fn liquid_router_dumps_to_neighbor_and_conduit_leaks_to_puddle() {
     let front = (21 << 16) | 20;
     let puddle = world.puddles.puddles.get(&front).unwrap();
     assert!(
-        (puddle.accepting - 10.0).abs() < 0.001,
+        (puddle.amount - 10.0).abs() < 0.001,
         "conduit still dumps to a puddle when the front tile is empty"
     );
 }

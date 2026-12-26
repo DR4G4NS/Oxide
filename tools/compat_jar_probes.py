@@ -38,6 +38,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckUnitBodies.java"),
          str(REPO_ROOT / "tools/inspect/ExportUnitStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBlockStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportItemStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportLiquidStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLogicIds.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
@@ -46,6 +48,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPuddles.java"),
          str(REPO_ROOT / "tools/inspect/CheckSensors.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
@@ -185,20 +188,15 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
-    stats = subprocess.run(
-        ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportUnitStats"],
-        capture_output=True, text=True,
-    )
-    if stats.returncode or stats.stdout != (REPO_ROOT / "src/game/unit_stats.tsv").read_text():
-        fail(f"Unit statistics differ from initialized target JAR: {stats.stderr}")
-    print("OK initialized unit statistics")
-    blocks = subprocess.run(
-        ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportBlockStats"],
-        capture_output=True, text=True,
-    )
-    if blocks.returncode or blocks.stdout != (REPO_ROOT / "src/game/block_stats.tsv").read_text():
-        fail(f"Block flags and capacities differ from initialized target JAR: {blocks.stderr}")
-    print("OK initialized block flags and capacities")
+    for family in ("Unit", "Block", "Item", "Liquid"):
+        stats = subprocess.run(
+            ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", f"Export{family}Stats"],
+            capture_output=True, text=True,
+        )
+        source = REPO_ROOT / f"src/game/{family.lower()}_stats.tsv"
+        if stats.returncode or stats.stdout != source.read_text():
+            fail(f"{family} statistics differ from initialized target JAR: {stats.stderr}")
+        print(f"OK initialized {family} statistics")
     ids = subprocess.run(
         ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportLogicIds"],
         capture_output=True, text=True,
@@ -309,6 +307,9 @@ def main() -> int:
             "arc_gameplay_random_streams_match_signed_seeds_and_resume",
             "walkers_cross_two_channels_with_seeded_stride_phases",
         ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
+            "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
+        ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")
         fixture_probe(jar_path, tmp_path, "OXIDE_ORDERS_FIXTURES", [
             "command_stances_and_miner_targets_follow_live_ore_quadrants",
             "miner_transfer_ticks_and_command_queue_match_client",

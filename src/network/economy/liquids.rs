@@ -756,11 +756,12 @@ pub(crate) fn simulate_liquids(
                             source.liquid_amount = 0.0;
                             source.stored_liquid = -1;
                         }
+                        drop(source);
                         // P1: the leaked liquid becomes an authoritative
                         // puddle on the front tile (official
                         // Conduit.moveLiquidForward -> Puddles.deposit).
                         if liquid >= 0 {
-                            world.puddles.deposit(front, liquid, leaked);
+                            world.puddles.deposit_from(front, key, liquid, leaked);
                         }
                         changed = true;
                     }
@@ -789,8 +790,7 @@ pub(crate) fn tile_block_at(world: &DynamicWorld, position: i32) -> Option<i16> 
 
 /// B9: official `PuddleComp.update` spread passability — a neighbor
 /// receives the deposit only when `block() == air || liquid.moveThroughBlocks`
-/// (JAR offsets 195-239). In 158.1 only neoplasm sets moveThroughBlocks, so
-/// for every modeled liquid this is exactly "in bounds and block == air".
+/// Neoplasm is permitted to spread across buildings.
 pub(crate) fn puddle_spread_passable(world: &DynamicWorld, position: i32, liquid: i16) -> bool {
     let moves_through_blocks =
         crate::network::buildings::puddles::liquid_moves_through_blocks(liquid);
@@ -814,7 +814,7 @@ pub(crate) fn simulate_puddle_tile_effects(
     let pulses = world.puddles.take_effect_pulses(delta);
     let mut changed = !pulses.is_empty();
     for pulse in pulses {
-        let (px, py) = puddle_world_center(pulse.tile);
+        let (px, py) = pulse.center;
         let rect_size = puddle_effect_rect_size(pulse.amount);
         if let Some(status) = liquid_status_effect(pulse.liquid) {
             for mut unit in world.enemies.iter_mut() {

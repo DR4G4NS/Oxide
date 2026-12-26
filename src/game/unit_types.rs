@@ -164,6 +164,13 @@ pub struct UnitStats {
     pub leg_max_length: f32,
     pub leg_continuous: bool,
     pub immunities: u32,
+    pub create_wreck: bool,
+    pub crash_damage_multiplier: f32,
+    pub fall_speed: f32,
+    pub wreck_health_multiplier: f32,
+    pub hittable: bool,
+    pub killable: bool,
+    pub vulnerable_with_payloads: bool,
 }
 
 pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =

@@ -23,6 +23,25 @@ use tracing::{debug, info, warn};
 
 use crate::network::buildings::construction::block_footprint_in;
 use crate::network::decoders::{read_typeio_object_raw, BuildPlan};
+
+pub(crate) fn apply_loaded_puddles(world: &DynamicWorld, puddles: &[PersistedPuddle]) {
+    use crate::network::buildings::puddles::{puddle_world_center, PuddleState};
+    for p in puddles {
+        world.puddles.restore(
+            p.position,
+            PuddleState {
+                center: p.center.unwrap_or_else(|| puddle_world_center(p.position)),
+                entity_id: p.entity_id,
+                liquid: p.liquid,
+                amount: p.amount,
+                accepting: 0.0,
+                spread_mask: 0b1111,
+                update_time: 0.0,
+            },
+        );
+    }
+}
+
 pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld) {
     for core in &loaded.team_cores {
         crate::network::world::register_team_core(
@@ -174,7 +193,10 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 || saved.puddles.iter().any(|puddle| {
                     !puddle.amount.is_finite()
                         || !(0.0..=70.0).contains(&puddle.amount)
-                        || !(0..12).contains(&puddle.liquid)
+                        || crate::game::content::liquid_stats(puddle.liquid).is_none()
+                        || puddle
+                            .center
+                            .is_some_and(|(x, y)| !x.is_finite() || !y.is_finite())
                         || puddle.entity_id < 0
                 })
                 || saved.rules_json.len() > 1_048_576
@@ -859,6 +881,7 @@ pub fn snapshot_persisted_world(
         .puddles
         .iter()
         .map(|entry| PersistedPuddle {
+            center: Some(entry.value().center),
             position: *entry.key(),
             liquid: entry.value().liquid,
             amount: entry.value().amount,

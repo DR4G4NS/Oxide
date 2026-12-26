@@ -52,6 +52,8 @@ pub struct PuddleState {
     /// come from the global entity counter; the port uses its own per-system
     /// counter so puddle ids never collide with unit ids.
     pub entity_id: i32,
+    /// World coordinates may be half-way between the source and receiving tile.
+    pub center: (f32, f32),
     pub liquid: i16,
     pub amount: f32,
     /// Incoming amount accepted this tick (official `accepting`).
@@ -115,6 +117,14 @@ impl Default for PuddleSystem {
     }
 }
 
+fn neighbors(tile: i32) -> [i32; 4] {
+    let x = (tile >> 16) as i16;
+    let y = tile as i16;
+    [(1, 0), (0, 1), (-1, 0), (0, -1)].map(|(dx, dy)| {
+        (i32::from(x.wrapping_add(dx)) << 16) | i32::from(y.wrapping_add(dy) as u16)
+    })
+}
+
 impl PuddleSystem {
     pub fn new() -> Self {
         Self::default()
@@ -129,30 +139,50 @@ impl PuddleSystem {
         self.puddles.insert(tile, state);
     }
 
-    /// Official `Puddles.deposit(tile, liquid, amount)`: accumulates on the
-    /// tile, capped at maxLiquid; the legacy single-status style rules:
-    /// same liquid accumulates, a different liquid reacts and only adds the
-    /// clamped remainder. Returns whether the puddle changed.
     pub fn deposit(&self, tile: i32, liquid: i16, amount: f32) -> bool {
-        if amount <= 0.0 || liquid < 0 {
+        self.deposit_from(tile, tile, liquid, amount)
+    }
+
+    /// An initial deposit is visible immediately. Later inflows of the same
+    /// liquid contribute their maximum during the next update.
+    pub fn deposit_from(&self, tile: i32, source: i32, liquid: i16, amount: f32) -> bool {
+        use dashmap::mapref::entry::Entry;
+        if !amount.is_finite()
+            || amount <= 0.0
+            || !crate::game::content::liquid_stats(liquid).is_some_and(|s| s.boil_point > 0.0)
+        {
             return false;
         }
-        let mut entry = self.puddles.entry(tile).or_insert_with(|| PuddleState {
-            entity_id: self.next_entity_id.fetch_add(1, Ordering::Relaxed),
-            liquid,
-            amount: 0.0,
-            accepting: 0.0,
-            spread_mask: 0b1111,
-            update_time: 0.0,
-        });
-        if entry.liquid == liquid {
-            // Same liquid: schedule acceptance (official `accepting`).
-            entry.accepting = entry.accepting.max(amount);
-        } else {
-            // Different liquid: react (simplified) and add the remainder.
-            let loss = react_liquids(entry.liquid, liquid, amount);
-            let added = (amount - loss).clamp(0.0, PUDDLE_MAX_LIQUID - entry.amount);
-            entry.accepting += added;
+        let fire = match self.puddles.entry(tile) {
+            Entry::Vacant(entry) => {
+                let (x, y) = puddle_world_center(tile);
+                let (sx, sy) = puddle_world_center(source);
+                entry.insert(PuddleState {
+                    entity_id: self.next_entity_id.fetch_add(1, Ordering::Relaxed),
+                    center: ((x + sx) * 0.5, (y + sy) * 0.5),
+                    liquid,
+                    amount: amount.min(PUDDLE_MAX_LIQUID),
+                    accepting: 0.0,
+                    spread_mask: 0b1111,
+                    update_time: 0.0,
+                });
+                false
+            }
+            Entry::Occupied(mut entry) => {
+                let state = entry.get_mut();
+                if state.liquid == liquid {
+                    state.accepting = state.accepting.max(amount);
+                    false
+                } else {
+                    let burn = reacts_with_fire(state.liquid, liquid);
+                    state.amount = (state.amount + react_liquids(state.liquid, liquid, amount))
+                        .clamp(0.0, PUDDLE_MAX_LIQUID);
+                    burn
+                }
+            }
+        };
+        if fire {
+            self.create_fire(tile);
         }
         true
     }
@@ -165,59 +195,45 @@ impl PuddleSystem {
     pub fn tick(&self, delta_ticks: f32) -> bool {
         let delta = delta_ticks.max(0.0);
         let mut changed = false;
-        // Spread pass: collect tiles that are over the spread threshold.
-        let mut spread = Vec::new();
-        let mut expired = Vec::new();
-        for mut entry in self.puddles.iter_mut() {
+        // EntityGroup updates run in insertion order. An inflow to a later
+        // puddle is processed this frame, including a newly created neighbor.
+        let mut order: Vec<_> = self
+            .puddles
+            .iter()
+            .map(|p| (p.entity_id, *p.key()))
+            .collect();
+        order.sort_unstable();
+        let mut pending: std::collections::VecDeque<_> =
+            order.into_iter().map(|(_, p)| p).collect();
+        while let Some(tile) = pending.pop_front() {
+            let Some(mut entry) = self.puddles.get_mut(&tile) else {
+                continue;
+            };
             let liquid = entry.liquid;
-            let viscosity = liquid_viscosity(liquid);
-            let add_speed = if entry.accepting > 0.0 { 3.0 } else { 0.0 };
-            let evaporation = delta * (1.0 - viscosity) / (5.0 + add_speed);
-            entry.amount = (entry.amount - evaporation).max(0.0);
-            entry.amount += entry.accepting;
+            let denominator = if entry.accepting > 0.0 { 8.0 } else { 5.0 };
+            let evaporation = delta * (1.0 - liquid_viscosity(liquid)) / denominator;
+            let amount = (entry.amount - evaporation + entry.accepting).min(PUDDLE_MAX_LIQUID);
             entry.accepting = 0.0;
-            entry.amount = entry.amount.min(PUDDLE_MAX_LIQUID);
-            if entry.amount <= 0.0 {
-                expired.push(*entry.key());
-            } else if entry.amount >= PUDDLE_MAX_LIQUID / 1.5 {
-                spread.push((*entry.key(), liquid, entry.amount, entry.spread_mask));
-            }
             changed = true;
-        }
-        for tile in expired {
-            self.puddles.remove(&tile);
-        }
-        // Official spread (PuddleComp.update JAR offsets 98-257):
-        // `deposited = min((amount - max/1.5) / 4, 0.3*delta)` reaches ONLY
-        // neighbors whose `block() == air || liquid.moveThroughBlocks`, and
-        // the origin loses `deposited * targets`; a puddle emptied by the
-        // spread is removed (official `amount <= 0 -> remove`).
-        for (tile, liquid, amount, spread_mask) in spread {
-            let deposited = ((amount - PUDDLE_MAX_LIQUID / 1.5) / 4.0).min(0.3 * delta);
-            if deposited <= 0.0 {
+            if amount <= 0.0 {
+                drop(entry);
+                self.puddles.remove(&tile);
                 continue;
             }
-            let x = (tile >> 16) as i16;
-            let y = tile as i16;
-            let mut targets = 0u8;
-            for (index, (dx, dy)) in [(1i16, 0i16), (-1, 0), (0, 1), (0, -1)].iter().enumerate() {
-                if spread_mask & (1 << index) == 0 {
+            let fraction = ((amount - PUDDLE_MAX_LIQUID / 1.5) / 4.0).clamp(0.0, 0.3 * delta);
+            let mask = entry.spread_mask & 15;
+            entry.amount = amount - fraction * mask.count_ones() as f32;
+            drop(entry);
+            if fraction <= 0.0 {
+                continue;
+            }
+            for (index, neighbor) in neighbors(tile).into_iter().enumerate() {
+                if mask & (1 << index) == 0 {
                     continue;
                 }
-                let neighbor = ((i32::from(x + dx)) << 16) | i32::from(y + dy);
-                // Same-liquid deposits accumulate in `accepting`; reactions
-                // consume part of the poured amount.
-                self.deposit(neighbor, liquid, deposited);
-                targets += 1;
-                changed = true;
-            }
-            if targets > 0 {
-                if let Some(mut origin) = self.puddles.get_mut(&tile) {
-                    origin.amount = (origin.amount - deposited * f32::from(targets)).max(0.0);
-                    if origin.amount <= 0.0 {
-                        drop(origin);
-                        self.puddles.remove(&tile);
-                    }
+                let fresh = !self.puddles.contains_key(&neighbor);
+                if self.deposit_from(neighbor, tile, liquid, fraction) && fresh {
+                    pending.push_back(neighbor);
                 }
             }
         }
@@ -231,19 +247,17 @@ impl PuddleSystem {
     /// the effective `Tile.block()` lookup. Standalone puddle tests that
     /// never call this keep the default all-passable mask.
     pub fn refresh_spread_masks(&self, passable: impl Fn(i32, i16) -> bool) {
-        for mut entry in self.puddles.iter_mut() {
-            let position = *entry.key();
-            let liquid = entry.liquid;
-            let x = (position >> 16) as i16;
-            let y = position as i16;
-            let mut mask = 0u8;
-            for (index, (dx, dy)) in [(1i16, 0i16), (-1, 0), (0, 1), (0, -1)].iter().enumerate() {
-                let neighbor = ((i32::from(x + dx)) << 16) | i32::from(y + dy);
+        let jobs: Vec<_> = self.puddles.iter().map(|p| (*p.key(), p.liquid)).collect();
+        for (position, liquid) in jobs {
+            let mut mask = 0;
+            for (index, neighbor) in neighbors(position).into_iter().enumerate() {
                 if passable(neighbor, liquid) {
                     mask |= 1 << index;
                 }
             }
-            entry.spread_mask = mask;
+            if let Some(mut entry) = self.puddles.get_mut(&position) {
+                entry.spread_mask = mask;
+            }
         }
     }
 
@@ -290,6 +304,7 @@ impl PuddleSystem {
 /// and `updateTime <= 0`. The world owner applies unit status / fire.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PuddleEffectPulse {
+    pub center: (f32, f32),
     pub tile: i32,
     pub liquid: i16,
     pub amount: f32,
@@ -304,6 +319,7 @@ impl PuddleSystem {
         for mut entry in self.puddles.iter_mut() {
             if entry.amount >= PUDDLE_MAX_LIQUID / 2.0 && entry.update_time <= 0.0 {
                 pulses.push(PuddleEffectPulse {
+                    center: entry.center,
                     tile: *entry.key(),
                     liquid: entry.liquid,
                     amount: entry.amount,
@@ -355,86 +371,46 @@ impl PuddleSystem {
     }
 }
 
-/// Official `Puddles.reactPuddle` simplified: flammable + hot liquids create
-/// fire (reported through the return as full consumption is NOT modeled —
-/// the port keeps the puddle amount but flags the reaction via the loss);
-/// hot + cold liquids lose part of the poured amount (steam). Returns the
-/// amount lost to the reaction.
+fn reacts_with_fire(dest: i16, liquid: i16) -> bool {
+    (liquid_flammability(dest) > 0.3 && liquid_temperature(liquid) > 0.7)
+        || (liquid_flammability(liquid) > 0.3 && liquid_temperature(dest) > 0.7)
+}
+
+/// Signed change in the existing puddle on contact with another liquid.
 pub fn react_liquids(dest: i16, liquid: i16, amount: f32) -> f32 {
-    let dest_flammable = liquid_flammability(dest) > 0.3;
-    let dest_hot = liquid_temperature(dest) > 0.7;
-    let liquid_flammable = liquid_flammability(liquid) > 0.3;
-    let liquid_hot = liquid_temperature(liquid) > 0.7;
-    if (dest_flammable && liquid_hot) || (liquid_flammable && dest_hot) {
-        // Fire reaction: the poured amount is consumed by the flame.
-        amount
-    } else if dest_hot && liquid_temperature(liquid) < 0.55 {
+    if reacts_with_fire(dest, liquid) {
+        0.0
+    } else if liquid_temperature(dest) > 0.7 && liquid_temperature(liquid) < 0.55 {
         -0.1 * amount
-    } else if liquid_hot && dest_temperature(dest) < 0.55 {
+    } else if liquid_temperature(liquid) > 0.7 && liquid_temperature(dest) < 0.55 {
         -0.7 * amount
+    } else if dest == 4 && liquid == 0 {
+        // CellLiquid neoplasm converts incoming water.
+        amount
     } else {
         0.0
     }
 }
 
-/// Official liquid properties used by the puddle model (158.1 Liquids):
-/// viscosity, flammability and temperature in 0..1.
 fn liquid_viscosity(liquid: i16) -> f32 {
-    match liquid {
-        0 => 0.5,  // water
-        1 => 0.8,  // slag
-        2 => 0.4,  // oil
-        3 => 0.5,  // cryofluid
-        4 => 0.8,  // plasma
-        5 => 0.5,  // fuel
-        6 => 0.7,  // ozone
-        7 => 0.6,  // hydrogen
-        8 => 0.4,  // nitrogen
-        9 => 0.4,  // argon
-        10 => 0.4, // neon
-        _ => 0.5,
-    }
+    crate::game::content::liquid_stats(liquid).map_or(0.5, |stats| stats.viscosity)
 }
 
-/// Official `Liquid.moveThroughBlocks` (158.1): the base Liquid
-/// constructor defaults it to false (JAR Liquid.<init> offsets 58-61); only
-/// neoplasm sets it true (Liquids$5 offset 38), and neoplasm is not among
-/// the modeled liquid ids. The spread pass therefore reaches only
-/// `block == air` tiles for every modeled liquid; a future neoplasm-like
-/// liquid would return true here.
 pub(crate) fn liquid_moves_through_blocks(liquid: i16) -> bool {
-    let _ = liquid;
-    false
+    crate::game::content::liquid_stats(liquid).is_some_and(|stats| stats.move_through_blocks)
 }
 
 pub(crate) fn liquid_flammability(liquid: i16) -> f32 {
-    match liquid {
-        2 => 1.2, // oil
-        5 => 1.2, // fuel
-        _ => 0.0,
-    }
+    crate::game::content::liquid_stats(liquid).map_or(0.0, |stats| stats.flammability)
 }
 
 pub(crate) fn liquid_temperature(liquid: i16) -> f32 {
-    match liquid {
-        1 => 1.0,  // slag (Liquids.java temperature = 1f)
-        3 => 0.25, // cryofluid
-        4 => 1.0,  // plasma
-        _ => 0.5,
-    }
+    crate::game::content::liquid_stats(liquid).map_or(0.5, |stats| stats.temperature)
 }
 
-/// Official `Liquid.effect` for vanilla liquids (158.1 `Liquids.java`).
-/// `None` means `StatusEffects.none` — no unit status is applied.
 pub fn liquid_status_effect(liquid: i16) -> Option<i16> {
-    use crate::game::status::{STATUS_FREEZING, STATUS_MELTING, STATUS_TARRED, STATUS_WET};
-    match liquid {
-        0 => Some(STATUS_WET),
-        1 => Some(STATUS_MELTING),
-        2 => Some(STATUS_TARRED),
-        3 => Some(STATUS_FREEZING),
-        _ => None,
-    }
+    let status = crate::game::content::liquid_stats(liquid)?.effect;
+    (status > 0).then_some(status)
 }
 
 /// Official `liquid.temperature > 0.7` gate for `Fires.create` in
@@ -454,7 +430,7 @@ pub fn puddle_effect_rect_size(amount: f32) -> f32 {
 pub fn puddle_world_center(tile: i32) -> (f32, f32) {
     let x = (tile >> 16) as i16;
     let y = tile as i16;
-    (f32::from(x) * 8.0 + 4.0, f32::from(y) * 8.0 + 4.0)
+    (f32::from(x) * 8.0, f32::from(y) * 8.0)
 }
 
 pub fn axis_aligned_overlap(ax: f32, ay: f32, asize: f32, bx: f32, by: f32, bsize: f32) -> bool {
@@ -464,12 +440,6 @@ pub fn axis_aligned_overlap(ax: f32, ay: f32, asize: f32, bx: f32, by: f32, bsiz
         && (ax + ahalf) > (bx - bhalf)
         && (ay - ahalf) < (by + bhalf)
         && (ay + ahalf) > (by - bhalf)
-}
-
-fn dest_temperature(_dest: i16) -> f32 {
-    // Identity for the cold-puddle branch: the port models the four liquids
-    // with temperature above; anything else is cold.
-    0.5
 }
 
 #[cfg(test)]
@@ -482,8 +452,8 @@ mod tests {
         assert!(system.deposit((10 << 16) | 20, 0, 30.0));
         let state = system.puddles.get(&((10 << 16) | 20)).unwrap();
         assert_eq!(state.liquid, 0);
-        assert_eq!(state.amount, 0.0);
-        assert_eq!(state.accepting, 30.0);
+        assert_eq!(state.amount, 30.0);
+        assert_eq!(state.accepting, 0.0);
         drop(state);
         assert!(system.tick(1.0));
         let state = system.puddles.get(&((10 << 16) | 20)).unwrap();
@@ -508,16 +478,15 @@ mod tests {
             }
         }
         assert!(system.puddles.is_empty(), "water puddle evaporates");
-        // Oil (viscosity 0.4) evaporates faster than water.
+        // Oil has viscosity 0.75, so each tick evaporates only 0.05.
         let oil = PuddleSystem::new();
         oil.deposit((6 << 16) | 6, 2, 10.0);
-        for _ in 0..200 {
+        for _ in 0..199 {
             oil.tick(1.0);
-            if oil.puddles.is_empty() {
-                break;
-            }
         }
-        assert!(oil.puddles.is_empty(), "oil puddle evaporates");
+        assert_eq!(oil.puddles.len(), 1);
+        oil.tick(1.0);
+        assert!(oil.puddles.is_empty(), "oil puddle evaporates on tick 200");
     }
 
     #[test]
@@ -525,7 +494,7 @@ mod tests {
         let system = PuddleSystem::new();
         system.deposit((10 << 16) | 10, 0, 70.0);
         system.tick(1.0);
-        // With accepting=70 the puddle reaches the spread threshold and
+        // With initial amount 70 the puddle reaches the spread threshold and
         // deposits into the four orthogonal neighbors.
         let neighbors = [
             (11 << 16) | 10,
@@ -556,7 +525,7 @@ mod tests {
         let origin = system.puddles.get(&((10 << 16) | 10)).unwrap();
         // deposited = min((70 - 46.6667)/4, 0.3*1) = 0.3; three targets.
         assert!(
-            (origin.amount - (70.0 - 0.3 * 3.0)).abs() < 0.001,
+            (origin.amount - (69.9 - 0.3 * 3.0)).abs() < 0.001,
             "origin loses deposited * targets, got {}",
             origin.amount
         );
@@ -579,7 +548,7 @@ mod tests {
         open.tick(1.0);
         let origin = open.puddles.get(&((30 << 16) | 30)).unwrap();
         assert!(
-            (origin.amount - (70.0 - 0.3 * 4.0)).abs() < 0.001,
+            (origin.amount - (69.9 - 0.3 * 4.0)).abs() < 0.001,
             "four targets subtract 4 * deposited, got {}",
             origin.amount
         );
@@ -592,15 +561,20 @@ mod tests {
         edge.tick(1.0);
         assert_eq!(
             edge.puddles.get(&0).unwrap().amount,
-            70.0,
-            "no passable neighbor means no spread and no subtraction"
+            69.9,
+            "a closed tile only loses the evaporated amount"
         );
     }
 
     #[test]
     fn liquid_reactions_consume_or_reduce() {
-        // Flammable (oil) + hot (slag): the poured amount is consumed.
-        assert_eq!(react_liquids(2, 1, 10.0), 10.0);
+        // Flammable oil and hot slag ignite without adding to the pool.
+        assert_eq!(react_liquids(2, 1, 10.0), 0.0);
+        let system = PuddleSystem::new();
+        system.deposit(0, 2, 12.0);
+        system.deposit(0, 1, 10.0);
+        assert!(system.has_fire(0));
+        assert_eq!(system.puddles.get(&0).unwrap().amount, 12.0);
         // Hot + cold: partial loss.
         assert_eq!(react_liquids(1, 0, 10.0), -0.1 * 10.0);
         // Same-ish cold pair: no reaction.
@@ -641,5 +615,57 @@ mod tests {
         }
         assert!(system.puddles.is_empty());
         assert!(system.take_effect_pulses(1.0).is_empty());
+    }
+
+    #[test]
+    fn puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks() {
+        use crate::network::{codec::Writes, wire::write_puddle_sync};
+        fn record(system: &PuddleSystem, pos: i32, data: &mut Vec<u8>) {
+            let state = system.puddles.get(&pos);
+            data.write_bool(state.is_some()).unwrap();
+            if let Some(p) = state {
+                write_puddle_sync(data, &p, pos, p.center.0, p.center.1).unwrap();
+                data.write_f(p.accepting).unwrap();
+            }
+        }
+        let mut data = Vec::new();
+        let durations = [100, 167, 200, 100, 334, 167, 100, 0, 0, 0, 0];
+        for (liquid, duration) in durations.into_iter().enumerate() {
+            let system = PuddleSystem::new();
+            let pos = ((liquid as i32 + 6) << 16) | 6;
+            system.deposit_from(pos, pos - (1 << 16), liquid as i16, 10.0);
+            for tick in 0..=480 {
+                if tick > 0 {
+                    system.tick(1.0);
+                }
+                assert_eq!(
+                    system.puddles.contains_key(&pos),
+                    tick < duration,
+                    "liquid {liquid} tick {tick}"
+                );
+                record(&system, pos, &mut data);
+            }
+        }
+        let system = PuddleSystem::new();
+        let pos = (14 << 16) | 14;
+        system.deposit(pos, 0, 70.0);
+        for tick in 1..=480 {
+            if matches!(tick, 80 | 162 | 358 | 361) {
+                system.deposit(pos, 0, 8.0);
+                system.deposit(pos, 0, 13.0);
+            }
+            system.tick(1.0);
+            for cell in [pos, pos + (1 << 16), pos + 1, pos - (1 << 16), pos - 1] {
+                record(&system, cell, &mut data);
+            }
+            if tick == 1 {
+                let east = system.puddles.get(&(pos + (1 << 16))).unwrap();
+                assert_eq!(east.center, (116.0, 112.0));
+                assert!((east.amount - 0.2).abs() < 1e-5);
+            }
+        }
+        if let Some(dir) = std::env::var_os("OXIDE_TERRAIN_FIXTURES") {
+            std::fs::write(std::path::Path::new(&dir).join("puddle.bin"), data).unwrap();
+        }
     }
 }

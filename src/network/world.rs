@@ -405,6 +405,8 @@ pub struct PersistedWorld {
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct PersistedPuddle {
     pub(crate) position: i32,
+    #[serde(default)]
+    pub(crate) center: Option<(f32, f32)>,
     pub(crate) liquid: i16,
     pub(crate) amount: f32,
     pub(crate) entity_id: i32,

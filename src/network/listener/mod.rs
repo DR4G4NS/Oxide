@@ -402,22 +402,7 @@ impl NetworkListener {
         for (name, value) in &loaded.logic_flags {
             world.logic_flags.insert(name.clone(), *value);
         }
-        // Authoritative puddles (revision 14, round 73): restored with their
-        // stable entity ids so clients that rejoin see the same puddle
-        // entities; the allocator advances past the loaded ids.
-        for puddle in &loaded.puddles {
-            world.puddles.restore(
-                puddle.position,
-                crate::network::buildings::puddles::PuddleState {
-                    entity_id: puddle.entity_id,
-                    liquid: puddle.liquid,
-                    amount: puddle.amount,
-                    accepting: 0.0,
-                    spread_mask: 0b1111,
-                    update_time: 0.0,
-                },
-            );
-        }
+        crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
         *world.game_state.game_stats.write() = loaded.game_stats;
         if let Some(items) = loaded.core_items {
             *world.game_state.core_items.write() = items.clone();

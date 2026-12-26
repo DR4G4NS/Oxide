@@ -1070,8 +1070,16 @@ fn write_msav_entities_region_with_units(
         chunk.extend_from_slice(&amount.to_be_bytes());
         chunk.extend_from_slice(&liquid.to_be_bytes());
         chunk.extend_from_slice(&position.to_be_bytes());
-        let x = (*position >> 16) as f32 * 8.0 + 4.0;
-        let y = (*position & 0xFFFF) as f32 * 8.0 + 4.0;
+        let (x, y) = runtime
+            .and_then(|world| {
+                world
+                    .puddles
+                    .puddles
+                    .get(position)
+                    .filter(|p| p.entity_id == *entity_id)
+                    .map(|p| p.center)
+            })
+            .unwrap_or_else(|| crate::network::buildings::puddles::puddle_world_center(*position));
         chunk.extend_from_slice(&x.to_be_bytes());
         chunk.extend_from_slice(&y.to_be_bytes());
         out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());

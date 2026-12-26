@@ -441,12 +441,18 @@ fn restore_puddle(world: &DynamicWorld, entity_id: i32, body: &[u8]) -> std::io:
     let amount = cursor.read_f()?;
     let liquid = cursor.read_s()?;
     let position = cursor.read_i()?;
-    let _x = cursor.read_f()?;
-    let _y = cursor.read_f()?;
-    if liquid >= 0 && amount.is_finite() && amount > 0.0 {
+    let x = cursor.read_f()?;
+    let y = cursor.read_f()?;
+    if crate::game::content::liquid_stats(liquid).is_some()
+        && x.is_finite()
+        && y.is_finite()
+        && amount.is_finite()
+        && amount > 0.0
+    {
         world.puddles.restore(
             position,
             PuddleState {
+                center: (x, y),
                 entity_id,
                 liquid,
                 amount,
@@ -1062,6 +1068,7 @@ mod tests {
         world.puddles.restore(
             (3 << 16) | 3,
             crate::network::buildings::puddles::PuddleState {
+                center: (24.0, 24.0),
                 entity_id: 13_000,
                 liquid: 0,
                 amount: 40.0,

@@ -10689,7 +10689,7 @@ fn puddle_entities_ride_the_entity_snapshot_stream_with_class_13() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let position = (10 << 16) | 12;
     world.puddles.deposit(position, 0, 35.0); // water
-    world.puddles.tick(1.0); // official: deposit queues `accepting`, update applies it
+    world.puddles.tick(1.0); // first evaporation step
     let payloads = encode_enemy_entity_snapshots(&world).unwrap();
     assert_eq!(payloads.len(), 1);
     let payload = &payloads[0];
@@ -10715,8 +10715,8 @@ fn puddle_entities_ride_the_entity_snapshot_stream_with_class_13() {
     );
     let x = f32::from_be_bytes(body[15..19].try_into().unwrap());
     let y = f32::from_be_bytes(body[19..23].try_into().unwrap());
-    assert_eq!(x, 10.0 * 8.0 + 4.0);
-    assert_eq!(y, 12.0 * 8.0 + 4.0);
+    assert_eq!(x, 10.0 * 8.0);
+    assert_eq!(y, 12.0 * 8.0);
     assert_eq!(body.len(), 23, "exact Puddle.writeSync size");
 }
 
@@ -10727,7 +10727,7 @@ fn puddles_survive_the_json_checkpoint_round_trip() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let position = (22 << 16) | 7;
     world.puddles.deposit(position, 1, 60.0); // slag
-    world.puddles.tick(1.0); // apply the queued deposit
+    world.puddles.tick(1.0); // first evaporation step
     let path = std::env::temp_dir().join(format!(
         "mindustry-puddle-persist-test-{}.json",
         std::process::id()
@@ -10758,6 +10758,28 @@ fn puddles_survive_the_json_checkpoint_round_trip() {
         .find(|puddle| puddle.position == position)
         .expect("origin puddle persisted");
     assert_eq!(origin.liquid, 1);
+    assert_eq!(origin.center, Some((176.0, 56.0)));
+    let east = loaded
+        .puddles
+        .iter()
+        .find(|p| p.position == position + (1 << 16))
+        .unwrap();
+    assert_eq!(east.center, Some((180.0, 56.0)));
+    let legacy: crate::network::world::PersistedPuddle =
+        serde_json::from_value(serde_json::json!({
+            "position":position, "entity_id": 1234, "amount": 5.0, "liquid":1
+        }))
+        .unwrap();
+    world.puddles.clear();
+    crate::network::wire::persistence::apply_loaded_puddles(&world, &[legacy]);
+    let current = world.puddles.puddles.get(&position).unwrap().clone();
+    assert_eq!((current.center, current.entity_id), ((176.0, 56.0), 1234));
+    world.puddles.clear();
+    crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
+    assert_eq!(
+        world.puddles.puddles.get(&east.position).unwrap().center,
+        (180.0, 56.0)
+    );
     assert!(
         origin.amount > 50.0 && origin.amount <= 60.0,
         "{}",

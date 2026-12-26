@@ -14,7 +14,7 @@ public final class ExportUnitStats {
         Vars.content.createBaseContent();
         Vars.state = new mindustry.core.GameState();
         Vars.content.init();
-        System.out.println("# id entity_class health speed armor mounts build_speed mine_tier mine_speed item_capacity range accel drag rotate_speed omni_movement abilities mine_range build_range mine_walls mine_floor mine_hardness_scaling flowfield_path_type control_path_type can_drown drown_time_multiplier use_unit_cap logic_controllable player_controllable can_boost internal is_enemy ground_solidity allowed_in_payloads payload_capacity default_command commands stances env_enabled env_disabled env_required command_ai mine_items boost_when_mining max_range type_payload_capacity boost_multiplier rise_speed descent_speed wobble floor_multiplier hovering mech tank crawl water_move leg_count leg_length leg_base_offset leg_straightness base_leg_straightness leg_straight_length lock_leg_base crawl_slowdown crawl_slowdown_frac rotate_move_first strafe_penalty leg_groups leg_forward_scale leg_move_space leg_pair_offset leg_length_scale leg_min_length leg_max_length leg_continuous immunities");
+        System.out.println("# id entity_class health speed armor mounts build_speed mine_tier mine_speed item_capacity range accel drag rotate_speed omni_movement abilities mine_range build_range mine_walls mine_floor mine_hardness_scaling flowfield_path_type control_path_type can_drown drown_time_multiplier use_unit_cap logic_controllable player_controllable can_boost internal is_enemy ground_solidity allowed_in_payloads payload_capacity default_command commands stances env_enabled env_disabled env_required command_ai mine_items boost_when_mining max_range type_payload_capacity boost_multiplier rise_speed descent_speed wobble floor_multiplier hovering mech tank crawl water_move leg_count leg_length leg_base_offset leg_straightness base_leg_straightness leg_straight_length lock_leg_base crawl_slowdown crawl_slowdown_frac rotate_move_first strafe_penalty leg_groups leg_forward_scale leg_move_space leg_pair_offset leg_length_scale leg_min_length leg_max_length leg_continuous immunities create_wreck crash_damage_multiplier fall_speed wreck_health_multiplier hittable killable vulnerable_with_payloads");
         for (UnitType type : Vars.content.units()) {
             var probe = type.constructor.get();
             probe.type = type;
@@ -29,7 +29,7 @@ public final class ExportUnitStats {
             for (var item : type.mineItems) mineItems |= 1 << item.id;
             for (var command : type.commands) commands |= 1 << command.id;
             for (var stance : type.stances) stances |= 1 << stance.id;
-            System.out.printf(Locale.ROOT, "%d\t%d\t%s\t%s\t%s\t%d\t%s\t%d\t%s\t%d\t%s\t%s\t%s\t%s\t%b\t%d\t%s\t%s\t%b\t%b\t%b\t%d\t%d\t%b\t%s\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%b\t%d\t%b\t%s\t%s\t%s\t%s\t%s\t%b\t%s\t%b\t%b\t%b\t%b\t%b\t%d\t%s\t%s\t%s\t%s\t%s\t%b\t%s\t%s\t%b\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%b\t%d%n",
+            System.out.printf(Locale.ROOT, "%d\t%d\t%s\t%s\t%s\t%d\t%s\t%d\t%s\t%d\t%s\t%s\t%s\t%s\t%b\t%d\t%s\t%s\t%b\t%b\t%b\t%d\t%d\t%b\t%s\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%b\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%b\t%d\t%b\t%s\t%s\t%s\t%s\t%s\t%b\t%s\t%b\t%b\t%b\t%b\t%b\t%d\t%s\t%s\t%s\t%s\t%s\t%b\t%s\t%s\t%b\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%b\t%d\t%b\t%s\t%s\t%s\t%b\t%b\t%b%n",
                 type.id, type.constructor.get().classId(), type.health, type.speed, type.armor,
                 type.weapons.size, type.buildSpeed, type.mineTier, type.mineSpeed, type.itemCapacity,
                 type.range, type.accel, type.drag, type.rotateSpeed, type.omniMovement, type.abilities.size,
@@ -73,7 +73,14 @@ public final class ExportUnitStats {
                 type.legMinLength,
                 type.legMaxLength,
                 type.legContinuousMove,
-                immunities);
+                immunities,
+                type.createWreck,
+                type.crashDamageMultiplier,
+                type.fallSpeed,
+                type.wreckHealthMultiplier,
+                type.hittable,
+                type.killable,
+                type.vulnerableWithPayloads);
         }
     }
 }

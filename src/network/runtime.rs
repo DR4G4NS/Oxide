@@ -347,6 +347,15 @@ pub fn spawn_runtime_commands(
                         }
                         world.next_enemy_id.store(next_enemy_id, Ordering::Relaxed);
                         cancel_transient_world_actions(&world);
+                        world.game_state.extras.ground_contacts.clear();
+                        world.game_state.extras.logic_controls.clear();
+                        world.game_state.extras.logic_transfer_times.clear();
+                        world.game_state.extras.pending_mined_items.lock().clear();
+                        world.puddles.clear();
+                        crate::network::wire::persistence::apply_loaded_puddles(
+                            &world,
+                            &loaded.puddles,
+                        );
                         world.restore_payload_ids();
                         world.restore_assembler_drones(loaded.assembler_drones);
                         *world.team_build_plans.write() = loaded.team_build_plans;

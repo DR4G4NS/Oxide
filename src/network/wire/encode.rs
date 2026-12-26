@@ -755,8 +755,7 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
     // Puddles ride the same batched stream after the units (official
     // Groups.sync iteration; entity order is irrelevant to the client).
     for (position, puddle) in &puddles {
-        let x = ((position >> 16) as f32 * 8.0) + 4.0;
-        let y = ((position & 0xFFFF) as f32 * 8.0) + 4.0;
+        let (x, y) = puddle.center;
         entities.write_i(puddle.entity_id)?;
         entities.write_b(PUDDLE_ENTITY_CLASS_ID)?;
         write_puddle_sync(&mut entities, puddle, *position, x, y)?;

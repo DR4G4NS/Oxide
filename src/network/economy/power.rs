@@ -185,31 +185,15 @@ pub(crate) fn continuous_liquid_efficiency(
 }
 
 pub(crate) fn item_explosiveness(item: i16) -> f32 {
-    match item {
-        14 => 1.2,  // blast-compound
-        15 => 0.4,  // pyratite
-        12 => 0.24, // surge-alloy
-        _ => 0.0,
-    }
+    crate::game::content::item_stats(item).map_or(0.0, |stats| stats.explosiveness)
 }
 
 pub(crate) fn item_flammability(item: i16) -> f32 {
-    match item {
-        5 => 1.0,   // coal
-        13 => 1.15, // spore-pod
-        14 => 0.4,  // blast-compound
-        15 => 1.4,  // pyratite
-        _ => 0.0,
-    }
+    crate::game::content::item_stats(item).map_or(0.0, |stats| stats.flammability)
 }
 
 pub(crate) fn item_radioactivity(item: i16) -> f32 {
-    match item {
-        7 => 1.0,  // thorium
-        11 => 0.6, // phase-fabric
-        20 => 1.5, // fissile-matter
-        _ => 0.0,
-    }
+    crate::game::content::item_stats(item).map_or(0.0, |stats| stats.radioactivity)
 }
 
 pub(crate) fn active_cycle_item(tile: &DynamicTile, accepted: impl Fn(i16) -> bool) -> Option<i16> {

@@ -50,12 +50,59 @@ pub struct BlockStats {
     pub floor_status_duration: f32,
     pub liquid_drop: i16,
     pub liquid_multiplier: f32,
+    pub size: u8,
+    pub insulated: bool,
+    pub base_explosiveness: f32,
+    pub explosiveness_scale: f32,
+    pub flammability_scale: f32,
+    pub explosion_item_cap: i32,
+    pub buffered_power: bool,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));
 
 pub fn block_stats(id: i16) -> BlockStats {
     BLOCK_STATS.get(id as usize).copied().unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ItemStats {
+    pub explosiveness: f32,
+    pub flammability: f32,
+    pub radioactivity: f32,
+    pub charge: f32,
+    pub hardness: u8,
+    pub cost: f32,
+    pub health_scaling: f32,
+    pub low_priority: bool,
+    pub buildable: bool,
+}
+
+pub fn item_stats(id: i16) -> Option<&'static ItemStats> {
+    static DATA: &[ItemStats] = &include!(concat!(env!("OUT_DIR"), "/item_stats.rs"));
+    DATA.get(id as usize)
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LiquidStats {
+    pub explosiveness: f32,
+    pub flammability: f32,
+    pub temperature: f32,
+    pub heat_capacity: f32,
+    pub viscosity: f32,
+    pub gas: bool,
+    pub coolant: bool,
+    pub block_reactive: bool,
+    pub move_through_blocks: bool,
+    pub incinerable: bool,
+    pub boil_point: f32,
+    pub cap_puddles: bool,
+    pub effect: i16,
+}
+
+pub fn liquid_stats(id: i16) -> Option<&'static LiquidStats> {
+    static DATA: &[LiquidStats] = &include!(concat!(env!("OUT_DIR"), "/liquid_stats.rs"));
+    DATA.get(id as usize)
 }
 
 /// Initialized Block.itemDrop and Floor.wallOre. A natural solid block
