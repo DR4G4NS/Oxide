@@ -10721,8 +10721,11 @@ fn pathfinder_costs_and_first_steps_cover_every_tile_before_and_after_refresh() 
 
 fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
     use crate::network::codec::Writes;
-    use crate::network::combat::enemy::{build_navigation_field_toward, NavigationClass};
+    use crate::network::combat::enemy::{
+        build_control_costs, build_navigation_field_toward, NavigationClass,
+    };
     use crate::network::units::mining::choose_flow_step;
+    use crate::network::units::unit_orders::control_clear_line;
 
     let mut world = erekir_test_world();
     world.game_state.simulation_version = version;
@@ -10799,6 +10802,9 @@ fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
             for (team, capture) in [(1, false), (2, true)] {
                 world.wave_rules.write().core_capture = capture;
                 let mut field = build_navigation_field_toward(&world, class, x, y, team);
+                let control =
+                    build_control_costs(&world, NavigationClass::for_control(unit_type), team);
+                let hit_size = crate::game::content::unit_movement(unit_type).hit_size;
                 assert_eq!(field.len(), 1600);
                 assert_eq!(
                     field.passable[19 * 40 + 14],
@@ -10820,6 +10826,7 @@ fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
                         assert_eq!(field[(y * 40 + x) as usize], 0);
                     }
                     data.write_b(code).unwrap();
+                    data.write_s(unit_type).unwrap();
                     data.write_b(team).unwrap();
                     data.write_i((x << 16) | y).unwrap();
                     data.write_bool(capture).unwrap();
@@ -10835,6 +10842,31 @@ fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
                         .unwrap();
                         data.write_bool(field.passable[i]).unwrap();
                         data.write_i(step as i32).unwrap();
+                        let cost = control.terrain[i];
+                        data.write_i(if cost == u32::MAX / 4 {
+                            -1
+                        } else {
+                            cost as i32
+                        })
+                        .unwrap();
+                        let start = ((i % 40) as f32 * 8.0, (i / 40) as f32 * 8.0);
+                        let destination = if refresh {
+                            let dx = if i % 40 < 20 { 15.5 } else { -15.5 };
+                            let dy = if i / 40 < 20 { 8.5 } else { -8.5 };
+                            (start.0 + dx, start.1 + dy)
+                        } else {
+                            (x as f32 * 8.0, y as f32 * 8.0)
+                        };
+                        data.write_f(destination.0).unwrap();
+                        data.write_f(destination.1).unwrap();
+                        data.write_bool(control_clear_line(
+                            &world,
+                            &control.terrain,
+                            start,
+                            destination,
+                            hit_size,
+                        ))
+                        .unwrap();
                     }
                 }
             }
@@ -10847,4 +10879,36 @@ fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn ordered_navigation_tracks_door_revisions_and_respects_the_shoreline() {
+    use crate::network::units::ordered_unit_path;
+    let mut world = erekir_test_world();
+    world.floors.fill(33);
+    for x in 4..=20 {
+        world.floors[10 * 40 + x] = 21;
+    }
+    let mut unit = ground_unit_on_tile(1, 25, (6 << 16) | 10, 100.0, 0.0);
+    unit.team = 1;
+    unit.x = 48.0;
+    unit.y = 80.0;
+    let door = (12 << 16) | 10;
+    let mut tile = erekir_tile(door, 228, 0);
+    tile.door_open = false;
+    world.tiles.insert(door, tile);
+    assert!(ordered_unit_path(&world, &unit, 120.0, 80.0).unreachable);
+    world.tiles.get_mut(&door).unwrap().door_open = true;
+    crate::network::combat::invalidate_navigation_for_block(&world, 228);
+    let reachable = ordered_unit_path(&world, &unit, 120.0, 80.0);
+    assert!(reachable.should_move);
+    assert_eq!(reachable.dest_y, 80.0);
+    assert!(ordered_unit_path(&world, &unit, 120.0, 104.0).unreachable);
+    assert!(ordered_unit_path(&world, &unit, -8.0, 80.0).unreachable);
+
+    unit.unit_type = 0;
+    unit.y = 32.0;
+    let direct = ordered_unit_path(&world, &unit, 154.0, 33.0);
+    assert!(direct.should_move && direct.next.is_none());
+    assert_eq!((direct.dest_x, direct.dest_y), (154.0, 33.0));
 }

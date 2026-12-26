@@ -110,6 +110,13 @@ pub struct UnitStats {
     pub mine_floor: bool,
     pub mine_hardness_scaling: bool,
     pub flowfield_path_type: u8,
+    pub control_path_type: u8,
+    pub can_drown: bool,
+    pub drown_time_multiplier: f32,
+    pub use_unit_cap: bool,
+    pub logic_controllable: bool,
+    pub player_controllable: bool,
+    pub can_boost: bool,
 }
 
 pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =
@@ -128,7 +135,7 @@ pub const RULES_ENV_DEFAULT: i32 = 1 | 8 | 32 | 64 | 128;
 /// (6-9) require payloadCapacity. enterPayload (5) is issued to reconstructors
 /// by every player-commandable type.
 pub fn unit_type_allows_command(id: i16, command: u8) -> bool {
-    if !unit_player_controllable_like(id) {
+    if !unit_player_controllable(id) {
         return false;
     }
     match command {
@@ -142,8 +149,8 @@ pub fn unit_type_allows_command(id: i16, command: u8) -> bool {
     }
 }
 
-fn unit_player_controllable_like(id: i16) -> bool {
-    !matches!(id, 46 | 53 | 55 | 62..=68)
+pub fn unit_player_controllable(id: i16) -> bool {
+    unit_stats(id).is_some_and(|stats| stats.player_controllable)
 }
 
 /// Official v160.5 internal UnitTypes: hidden `block`, `dummy`, and the generated
@@ -158,7 +165,7 @@ pub fn unit_type_internal(id: i16) -> bool {
 /// for all seven vanilla missile content types, and `UnitTypes.assemblyDrone`
 /// overrides it to false. Unknown IDs retain the default true value.
 pub fn unit_type_use_unit_cap(id: i16) -> bool {
-    !matches!(id, 46 | 53 | 55 | 63..=68)
+    unit_stats(id).is_none_or(|stats| stats.use_unit_cap)
 }
 
 /// Official `UnitType.isEnemy` (desktop 160.5 dump). Default is true.
@@ -320,8 +327,8 @@ pub fn unit_supports_env(id: i16, env: i32) -> bool {
 }
 
 /// Official v160.5 `UnitType.logicControllable`: true unless
-/// explicitly disabled. False for exactly nine content ids:
-/// - `manifold` (62) and `assembly-drone` (63) — UnitTypes.java 4572/4613;
+/// explicitly disabled. False for the following content ids:
+/// - `manifold` (62), `assembly-drone` (63) and `dummy` (64).
 /// - every `MissileUnitType` (MissileUnitType.java 18 sets the flag false):
 ///   anthicus-missile (46), quell-missile (53), disrupt-missile (55),
 ///   and the scathe missiles (65-68).
@@ -329,7 +336,7 @@ pub fn unit_supports_env(id: i16, env: i32) -> bool {
 /// `ubind` refuses these types (`type.logicControllable` gate in
 /// LExecutor.UnitBindI) — the type never reaches the round-robin cache.
 pub fn unit_type_logic_controllable(id: i16) -> bool {
-    !matches!(id, 46 | 53 | 55 | 62..=68)
+    unit_stats(id).is_none_or(|stats| stats.logic_controllable)
 }
 
 /// Official unit content name by id (None for unregistered ids).

@@ -16,7 +16,7 @@ use crate::network::world::*;
 use dashmap::DashMap;
 
 use crate::network::buildings::construction::dynamic_at;
-use crate::network::combat::enemy::{base_building_at, navigation_index, tile_is_leg_solid};
+use crate::network::combat::enemy::{base_building_at, control_costs, navigation_index};
 use crate::network::combat::unit_combat::{
     effective_unit_build_speed, effective_unit_speed, invalidate_navigation_for_block,
 };
@@ -44,7 +44,86 @@ pub(crate) fn ordered_unit_step(
     result.should_move.then_some((result.dest_x, result.dest_y))
 }
 
-/// Observable ControlPathfinder.getPathPosition / PathfindResult (v159.7).
+/// Short moves check the unit's tile collision box. Long moves only skip
+/// the path search when the whole line has the minimum travel cost.
+pub(crate) fn control_clear_line(
+    world: &DynamicWorld,
+    terrain: &[u32],
+    from: (f32, f32),
+    to: (f32, f32),
+    size: f32,
+) -> bool {
+    let (mut x, mut y) = (world_to_tile(from.0), world_to_tile(from.1));
+    let (tx, ty) = (world_to_tile(to.0), world_to_tile(to.1));
+    let Some(start) = navigation_index(world, x, y) else {
+        return false;
+    };
+    let (dx, dy) = ((tx - x).abs(), (ty - y).abs());
+    let (sx, sy) = ((tx - x).signum(), (ty - y).signum());
+    let mut balance = dx - dy;
+    let near = (from.0 - to.0).hypot(from.1 - to.1) < 20.0;
+    let limit = if near {
+        let initial = terrain[start];
+        if initial >= u32::MAX / 4 {
+            50
+        } else {
+            (initial + 1).clamp(50, 7000)
+        }
+    } else {
+        2
+    };
+    let half_width = (8.0 + (size * 0.66).min(7.8)) * 0.5;
+    while let Some(index) = navigation_index(world, x, y) {
+        if terrain[index] >= limit {
+            return false;
+        }
+        if near {
+            for (nx, ny) in [(x + 1, y), (x, y + 1), (x - 1, y), (x, y - 1)] {
+                if navigation_index(world, nx, ny).is_some_and(|i| terrain[i] >= limit)
+                    && segment_touches_tile(from, to, (nx, ny), half_width)
+                {
+                    return false;
+                }
+            }
+        }
+        if (x, y) == (tx, ty) {
+            return true;
+        }
+        let twice = balance * 2;
+        if twice > -dy {
+            x += sx;
+            balance -= dy;
+        }
+        if twice < dx {
+            y += sy;
+            balance += dx;
+        }
+    }
+    false
+}
+
+fn segment_touches_tile(start: (f32, f32), end: (f32, f32), tile: (i32, i32), radius: f32) -> bool {
+    let (mut enter, mut exit) = (0.0_f32, 1.0_f32);
+    for (a, b, center) in [(start.0, end.0, tile.0), (start.1, end.1, tile.1)] {
+        let offset = center as f32 * 8.0 - a;
+        if a == b {
+            if offset.abs() > radius {
+                return false;
+            }
+            continue;
+        }
+        let first = (offset - radius) / (b - a);
+        let last = (offset + radius) / (b - a);
+        enter = enter.max(first.min(last));
+        exit = exit.min(first.max(last));
+        if enter > exit {
+            return false;
+        }
+    }
+    true
+}
+
+/// Immediate direct destination or the next waypoint for a commanded unit.
 pub(crate) fn ordered_unit_path(
     world: &DynamicWorld,
     unit: &EnemyUnit,
@@ -53,8 +132,6 @@ pub(crate) fn ordered_unit_path(
 ) -> PathfindResult {
     const IMPASSABLE: u32 = u32::MAX / 4;
     let flying = unit.elevation >= 0.09;
-    let naval = crate::game::content::unit_movement(unit.unit_type).naval
-        || matches!(unit.unit_type, 25..=34);
     if flying {
         return PathfindResult {
             should_move: true,
@@ -64,11 +141,11 @@ pub(crate) fn ordered_unit_path(
             unreachable: false,
         };
     }
-    let legs = crate::game::content::unit_movement(unit.unit_type).allow_leg_step;
+    let class = NavigationClass::for_control(unit.unit_type);
     let start_x = crate::network::combat::enemy::world_to_tile_in_map(unit.x, world.width);
     let start_y = crate::network::combat::enemy::world_to_tile_in_map(unit.y, world.height);
-    let goal_x = crate::network::combat::enemy::world_to_tile_in_map(target_x, world.width);
-    let goal_y = crate::network::combat::enemy::world_to_tile_in_map(target_y, world.height);
+    let goal_x = world_to_tile(target_x);
+    let goal_y = world_to_tile(target_y);
     let Some(start) = navigation_index(world, start_x, start_y) else {
         return PathfindResult {
             should_move: false,
@@ -87,7 +164,16 @@ pub(crate) fn ordered_unit_path(
             unreachable: true,
         };
     };
-    if start == goal {
+    let grid = control_costs(world, class, unit.team);
+    if start == goal
+        || control_clear_line(
+            world,
+            &grid.terrain,
+            (unit.x, unit.y),
+            (target_x, target_y),
+            unit_hit_size(unit.unit_type),
+        )
+    {
         return PathfindResult {
             should_move: true,
             dest_x: target_x,
@@ -108,52 +194,34 @@ pub(crate) fn ordered_unit_path(
         .filter(|tile| {
             tile.team == unit.team && reconstructor_upgrade(tile.block, unit.unit_type).is_some()
         })
-        .map(|tile| tile.position);
-    let passable_cost = |x: i32, y: i32, goal_cell: bool| {
-        let Some(index) = navigation_index(world, x, y) else {
-            return IMPASSABLE;
-        };
-        if goal_cell {
-            return 1;
-        }
-        let floor_id = crate::network::combat::floor_at_tile(world, x, y);
-        let floor = crate::game::content::block_navigation(floor_id);
+        .map(|tile| {
+            let mut positions = tile.occupied.clone();
+            positions.push(tile.position);
+            positions
+        });
+    let avoids_hazards = crate::game::unit_types::unit_stats(unit.unit_type)
+        .is_some_and(|stats| stats.can_drown)
+        && !grid.dangerous[start];
+    let passable_cost = |index: usize, x: i32, y: i32| {
         let position = (x << 16) | (y as u16 as i32);
-        let dynamic = dynamic_at(world, position);
-        if dynamic
+        if payload_destination
             .as_ref()
-            .is_some_and(|tile| Some(tile.position) == payload_destination)
+            .is_some_and(|cells| cells.contains(&position))
         {
             return 1;
         }
-        let base = base_building_at(world, position);
-        let (block, team) = dynamic
-            .as_ref()
-            .map(|tile| (tile.block, tile.team))
-            .or_else(|| {
-                base.as_ref()
-                    .map(|building| (building.block, building.team))
-            })
-            .unwrap_or((world.base_blocks[index], 0));
-        if legs
-            && tile_is_leg_solid(
-                block,
-                floor_id,
-                world.tile_data.get(index).copied().unwrap_or(0),
-            )
+        if index != start
+            && (grid.terrain[index] >= 7000
+                || (class == NavigationClass::Naval && !grid.water[index])
+                || (avoids_hazards && grid.dangerous[index]))
         {
             return IMPASSABLE;
         }
-        let navigation = crate::game::content::block_navigation(block);
-        let check_solid = dynamic.as_ref().map_or_else(
-            || crate::game::content::building_check_solid(block, false),
-            |tile| crate::game::content::building_check_solid(tile.block, tile.door_open),
-        );
-        if !legs && check_solid && !(team == unit.team && navigation.team_passable) {
-            return IMPASSABLE;
-        }
-        1 + u32::from(floor.deep) * 6000 + u32::from(floor.damages) * 30
+        grid.terrain[index].min(6999)
     };
+    // Keep an inaccessible target as the search origin (e.g. an attack on
+    // a wall), but never enter its tile unless the command can pass it.
+    let goal_passable = passable_cost(goal, goal_x, goal_y) < IMPASSABLE;
 
     let total = (world.width * world.height).max(0) as usize;
     let mut costs = vec![IMPASSABLE; total];
@@ -176,7 +244,7 @@ pub(crate) fn ordered_unit_path(
             let Some(next) = navigation_index(world, nx, ny) else {
                 continue;
             };
-            let step = passable_cost(nx, ny, next == goal);
+            let step = passable_cost(next, nx, ny);
             if step >= IMPASSABLE {
                 continue;
             }
@@ -197,6 +265,9 @@ pub(crate) fn ordered_unit_path(
             unreachable: true,
         };
     }
+    if !goal_passable {
+        costs[goal] = IMPASSABLE;
+    }
     let Some(next) = choose_navigation_step(&costs, world.width, world.height, start) else {
         return PathfindResult {
             should_move: false,
@@ -210,17 +281,8 @@ pub(crate) fn ordered_unit_path(
     let next_y = next as i32 / world.width;
     let dest_x = next_x as f32 * 8.0;
     let dest_y = next_y as f32 * 8.0;
-    let mut should_move = true;
-    if naval {
-        let can_pass_next = passable_cost(next_x, next_y, next == goal) < IMPASSABLE;
-        let on_dest_tile =
-            start_x == (dest_x / 8.0).floor() as i32 && start_y == (dest_y / 8.0).floor() as i32;
-        if !can_pass_next && on_dest_tile {
-            should_move = false;
-        }
-    }
     PathfindResult {
-        should_move,
+        should_move: true,
         dest_x,
         dest_y,
         next: Some((next_x, next_y)),

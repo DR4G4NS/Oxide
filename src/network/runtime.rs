@@ -634,6 +634,11 @@ pub fn spawn_runtime_commands(
                             .game_state
                             .infinite_resources
                             .store(next.infinite_resources, Ordering::Relaxed);
+                        if current.core_capture != next.core_capture
+                            || current.wave_team != next.wave_team
+                        {
+                            world.navigation_revision.fetch_add(1, Ordering::Relaxed);
+                        }
                         *current = next;
                         world.persistence_dirty.store(true, Ordering::Relaxed);
                         frame

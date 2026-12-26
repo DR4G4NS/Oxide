@@ -150,6 +150,15 @@ pub(crate) enum NavigationClass {
 }
 
 impl NavigationClass {
+    pub(crate) fn for_control(id: i16) -> Self {
+        match crate::game::unit_types::unit_stats(id).map(|v| v.control_path_type) {
+            Some(1) => Self::Hover,
+            Some(2) => Self::Legs,
+            Some(3) => Self::Naval,
+            _ => Self::Ground,
+        }
+    }
+
     pub(crate) fn for_unit(id: i16) -> Self {
         match crate::game::unit_types::unit_stats(id).map(|v| v.flowfield_path_type) {
             Some(1) => Self::Legs,
@@ -193,6 +202,64 @@ pub(crate) struct TowardNavigationCache {
     revision: u64,
     dimensions: (i32, i32),
     fields: Vec<TowardNavigationEntry>,
+    controls: Vec<(NavigationClass, u8, Arc<ControlCosts>)>,
+}
+
+impl TowardNavigationCache {
+    fn observe(&mut self, world: &DynamicWorld) {
+        let revision = world.navigation_revision.load(Ordering::Relaxed);
+        if self.revision != revision || self.dimensions != (world.width, world.height) {
+            self.fields.clear();
+            self.controls.clear();
+            self.revision = revision;
+            self.dimensions = (world.width, world.height);
+        }
+    }
+}
+
+/// CommandAI and LogicAI share a terrain cost grid per movement class and team.
+/// The individual order is deliberately absent from the key.
+pub(crate) struct ControlCosts {
+    pub terrain: Vec<u32>,
+    pub dangerous: Vec<bool>,
+    pub water: Vec<bool>,
+}
+
+pub(crate) fn build_control_costs(
+    world: &DynamicWorld,
+    class: NavigationClass,
+    team: u8,
+) -> ControlCosts {
+    let cells = navigation_cells(world);
+    ControlCosts {
+        terrain: (0..cells.len())
+            .map(|i| path_cell_cost(world, &cells, i, class, team, true))
+            .collect(),
+        dangerous: cells.iter().map(|c| c.dangerous).collect(),
+        water: cells.iter().map(|c| !c.ground && !c.solid).collect(),
+    }
+}
+
+pub(crate) fn control_costs(
+    world: &DynamicWorld,
+    class: NavigationClass,
+    team: u8,
+) -> Arc<ControlCosts> {
+    let mut cache = world.toward_navigation.lock();
+    cache.observe(world);
+    if let Some((_, _, costs)) = cache
+        .controls
+        .iter()
+        .find(|(kind, owner, _)| *owner == team && *kind == class)
+    {
+        return costs.clone();
+    }
+    let costs = Arc::new(build_control_costs(world, class, team));
+    if cache.controls.len() >= 8 {
+        cache.controls.remove(0);
+    }
+    cache.controls.push((class, team, costs.clone()));
+    costs
 }
 
 struct TowardNavigationEntry {
@@ -211,13 +278,8 @@ pub(crate) fn navigation_field_toward(
     goal_y: i32,
     agent_team: u8,
 ) -> Arc<NavigationGrid> {
-    let revision = world.navigation_revision.load(Ordering::Relaxed);
     let mut cache = world.toward_navigation.lock();
-    if cache.revision != revision || cache.dimensions != (world.width, world.height) {
-        cache.fields.clear();
-        cache.revision = revision;
-        cache.dimensions = (world.width, world.height);
-    }
+    cache.observe(world);
     if let Some(entry) = cache.fields.iter_mut().find(|entry| {
         entry.class == class && entry.team == agent_team && entry.goal == (goal_x, goal_y)
     }) {
@@ -382,9 +444,10 @@ fn path_cell_cost(
     index: usize,
     class: NavigationClass,
     team: u8,
+    controlled: bool,
 ) -> u32 {
     let cell = cells[index];
-    if class == NavigationClass::Legs {
+    if !controlled && class == NavigationClass::Legs {
         return if cell.legs_blocked {
             NO_PATH
         } else {
@@ -396,6 +459,8 @@ fn path_cell_cost(
     let mut near_solid = false;
     let mut near_water = false;
     let mut near_ground = false;
+    let mut near_deep = cell.deep;
+    let mut near_leg_solid = false;
     let mut surrounded = cell.deep;
     for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
         if let Some(i) = navigation_index(world, x + dx, y + dy) {
@@ -403,11 +468,22 @@ fn path_cell_cost(
             near_solid |= other.wall;
             near_water |= other.liquid && other.deep;
             near_ground |= other.ground;
+            near_deep |= other.deep;
+            near_leg_solid |= other.legs_blocked;
             surrounded &= other.deep;
         }
     }
+    if class == NavigationClass::Legs {
+        return if cell.legs_blocked {
+            NO_PATH
+        } else {
+            1 + u32::from(near_deep) * 8
+                + u32::from(cell.deep) * 6000
+                + u32::from(near_leg_solid) * 3
+        };
+    }
     let health_cost = u32::from(cell.health) * 5;
-    if class == NavigationClass::Naval {
+    if !controlled && class == NavigationClass::Naval {
         let land = !cell.liquid || cell.solid && (cell.team == team || cell.team == 0);
         let base = if land { 7000 } else { 1 + health_cost };
         return base
@@ -418,7 +494,17 @@ fn path_cell_cost(
     if cell.solid && (cell.team == 0 || (cell.team == team && !cell.team_passable)) {
         return NO_PATH;
     }
-    let base = 1 + health_cost + u32::from(near_solid) * 2;
+    let enemy_wall = u32::from(cell.solid && cell.team != team && cell.team != 0) * 1_000_000;
+    if class == NavigationClass::Naval {
+        return (if cell.liquid { 1 } else { 6000 })
+            + enemy_wall
+            + u32::from(near_solid || near_ground) * 6;
+    }
+    let base = if controlled {
+        1 + enemy_wall + u32::from(near_solid) * 6
+    } else {
+        1 + health_cost + u32::from(near_solid) * 2
+    };
     if class == NavigationClass::Hover {
         return base;
     }
@@ -429,7 +515,9 @@ fn path_cell_cost(
     {
         return NO_PATH;
     }
-    base + u32::from(near_water) * 6 + u32::from(cell.deep) * 6000 + u32::from(cell.damaging) * 30
+    base + u32::from(near_water) * if controlled { 8 } else { 6 }
+        + u32::from(cell.deep) * 6000
+        + u32::from(cell.damaging) * if controlled { 50 } else { 30 }
 }
 
 pub(crate) fn build_navigation_field_class(
@@ -474,7 +562,7 @@ fn build_navigation_grid(
 ) -> NavigationGrid {
     let cells = navigation_cells(world);
     let travel: Vec<_> = (0..cells.len())
-        .map(|i| path_cell_cost(world, &cells, i, class, agent_team))
+        .map(|i| path_cell_cost(world, &cells, i, class, agent_team, false))
         .collect();
     let passable = travel
         .iter()

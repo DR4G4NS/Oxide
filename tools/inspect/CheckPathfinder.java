@@ -91,9 +91,23 @@ public final class CheckPathfinder {
                 boolean open = in.readBoolean();
                 if (tile.build instanceof DoorBuild door) door.open = open;
             }
-            int fields = in.readInt(), errors = 0, moves = 0;
+            var farRay = ControlPathfinder.class.getDeclaredMethod("raycast", int.class,
+                Pathfinder.PathCost.class, int.class, int.class, int.class, int.class);
+            var nearRay = ControlPathfinder.class.getDeclaredMethod("raycastRect", int.class, float.class,
+                float.class, float.class, float.class, int.class, Pathfinder.PathCost.class,
+                int.class, int.class, int.class, int.class, float.class);
+            farRay.setAccessible(true);
+            nearRay.setAccessible(true);
+            int fields = in.readInt(), errors = 0, moves = 0, clear = 0;
             for (int i = 0; i < fields; i++) {
-                int type = in.readUnsignedByte(), team = in.readUnsignedByte();
+                int type = in.readUnsignedByte();
+                var unit = Vars.content.unit(in.readShort());
+                int team = in.readUnsignedByte();
+                var cost = ControlPathfinder.costTypes.get(unit.pathCostId);
+                var probe = unit.constructor.get();
+                probe.hitSize(unit.hitSize);
+                var box = new arc.math.geom.Rect();
+                probe.hitboxTile(box);
                 Tile goal = Vars.world.tile(in.readInt());
                 Vars.state.rules.coreCapture = in.readBoolean();
                 boolean refresh = in.readBoolean();
@@ -113,6 +127,22 @@ public final class CheckPathfinder {
                     int weight = in.readInt();
                     boolean canEnter = in.readBoolean();
                     int step = in.readInt();
+                    int control = in.readInt();
+                    int expected = cost.getCost(team, Vars.pathfinder.get(tile.x, tile.y));
+                    float dx = in.readFloat(), dy = in.readFloat();
+                    boolean visible = in.readBoolean();
+                    int endX = World.toTile(dx), endY = World.toTile(dy);
+                    boolean direct = !(boolean)(tile.within(dx, dy, Vars.tilesize * 2.5f)
+                        ? nearRay.invoke(null, expected, tile.worldx(), tile.worldy(), dx, dy, team, cost,
+                            tile.x, tile.y, endX, endY, Vars.tilesize + box.height)
+                        : farRay.invoke(null, team, cost, tile.x, tile.y, endX, endY));
+                    if (direct) clear++;
+                    if (control != expected || visible != direct) {
+                        if (fieldErrors++ < 2) System.err.printf(
+                            "unit=%s team=%d pos=(%d,%d) to=(%f,%f) control=%d/%d clear=%b/%b%n",
+                            unit.name, team, tile.x, tile.y, dx, dy, control, expected, visible, direct);
+                        errors++;
+                    }
                     int actual = field.getNextTile(tile).array();
                     if (actual != pos) moves++;
                     if (field.completeWeights[pos] != weight || canEnter != field.canEnter(pos) || actual != step) {
@@ -124,10 +154,10 @@ public final class CheckPathfinder {
                     }
                 }
             }
-            if (in.read() != -1 || fields < 12 || moves <= w*h || errors != 0) {
+            if (in.read() != -1 || fields < 12 || moves <= w*h || clear <= w*h || errors != 0) {
                 throw new AssertionError("Pathfinder fields=" + fields + " moves=" + moves + " errors=" + errors);
             }
-            System.out.printf("OK Pathfinder live fields=%d cells=%d moves=%d%n", fields, fields*w*h, moves);
+            System.out.printf("OK Pathfinder + ControlPathfinder live fields=%d cells=%d moves=%d clear=%d%n", fields, fields*w*h, moves, clear);
         }
     }
 }

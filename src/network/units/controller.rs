@@ -7,9 +7,7 @@ use crate::network::world::*;
 use crate::network::units::unit_orders::order_target_building_exists;
 use crate::state::game_state::GameMode;
 
-pub(crate) fn unit_player_controllable(unit_type: i16) -> bool {
-    !matches!(unit_type, 46 | 53 | 55 | 62..=68)
-}
+pub(crate) use crate::game::unit_types::unit_player_controllable;
 
 /// Whether vanilla `UnitType.controller` creates CommandAI for this unit.
 /// In PvP no team is an AI team; in wave/attack/sandbox modes only the rules'

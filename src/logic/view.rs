@@ -956,6 +956,9 @@ impl<'a> WorldView<'a> {
                     .extras
                     .floor_overrides
                     .insert(pos, block);
+                self.world
+                    .navigation_revision
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let overlay = crate::network::combat::overlay_at_tile(self.world, tile_x, tile_y);
                 if let Ok(frame) =
                     crate::network::wire::calls::encode_set_floor_frame(pos, block, overlay)

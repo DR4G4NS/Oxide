@@ -260,7 +260,7 @@ def main() -> int:
             readback_key="OXIDE_OFFICIAL_UNIT_BODIES")
         fixture_probe(jar_path, tmp_path, "OXIDE_PATH_FIXTURES", [
             "pathfinder_costs_and_first_steps_cover_every_tile_before_and_after_refresh",
-        ], "CheckPathfinder", "OK Pathfinder live fields=48 cells=76800")
+        ], "CheckPathfinder", "OK Pathfinder + ControlPathfinder live fields=48 cells=76800")
         fixture_probe(jar_path, tmp_path, "OXIDE_MINING_FIXTURES", [
             "unit_mining_terrain_and_beam_drills_match_initialized_client_for_480_ticks",
         ], "CheckMining", "OK BeamDrill ticks=480 blocks=2 snapshot and save")
