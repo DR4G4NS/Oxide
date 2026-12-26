@@ -1048,6 +1048,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,

@@ -1474,8 +1474,24 @@ pub(crate) struct PendingProjectile {
     pub(crate) pattern: [f32; 3],
 }
 
+/// Integrator state for a live moving bullet. Continuous effects and
+/// zero-speed hits do not have a velocity or a first movement frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BulletMotion {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub age: f32,
+    pub weave: f32,
+    pub launched: f32,
+    pub last_interval: f32,
+    pub detonate: Option<f32>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Projectile {
+    pub(crate) motion: Option<BulletMotion>,
     pub(crate) target_id: i32,
     /// Id of the unit that fired the projectile (used by allied SAP lifesteal).
     /// -1 for building-fired projectiles (turrets, alpha), which never lifesteal.

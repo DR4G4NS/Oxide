@@ -5800,6 +5800,7 @@ fn ability_projectile(id: i32, team: u8, damage: f32, x: f32, y: f32) -> (i32, P
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,

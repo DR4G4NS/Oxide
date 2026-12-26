@@ -1240,7 +1240,7 @@ pub(crate) fn placement_footprint_is_replaceable(
     })
 }
 
-fn building_world_center(position: i32, block: i16) -> (f32, f32) {
+pub(crate) fn building_world_center(position: i32, block: i16) -> (f32, f32) {
     let tx = (position >> 16) as i16 as f32;
     let ty = position as i16 as f32;
     let size = f32::from(crate::game::content::block_size(block));

@@ -386,6 +386,9 @@ pub(crate) const SHOCKWAVE_TOWER_BLOCK: i16 = 254;
 pub(crate) const CYANOGEN_LIQUID: i16 = 10;
 
 pub(crate) fn projectile_position(projectile: &Projectile) -> (f32, f32) {
+    if let Some(motion) = projectile.motion {
+        return (motion.x, motion.y);
+    }
     let progress = if projectile.total_ticks <= 0.0001 {
         1.0
     } else {
@@ -624,31 +627,12 @@ pub(crate) fn building_time_scale(world: &DynamicWorld, position: i32) -> f32 {
     world
         .overdrive_boosts
         .get(&position)
-        .map_or(1.0, |boost| boost.multiplier.max(1.0))
+        .map_or(1.0, |boost| boost.multiplier.max(0.0))
 }
 
-/// Official `Block.canOverdrive == false` set (Serpulo) — EMP boosts only
-/// buildings that can be overdriven and have a power module.
 pub(crate) fn block_can_emp_boost(block: i16) -> bool {
-    !matches!(
-        block,
-        203..=208 // heat producers (electric/slag/phase heaters, redirectors, router)
-            | 210 // carbide-crucible (HeatCrafter)
-            | 212 // surge-crucible (HeatCrafter)
-            | 213 // cyanogen-synthesizer (HeatCrafter)
-            | 214 // phase-synthesizer (HeatCrafter)
-            | 215 // heat reactor
-            | 216..=244 // walls, doors, thruster
-            | 247..=248 // overdrive projector / dome
-            | 268..=269 // overflow/underflow gates
-            | 286..=294 // conduits, liquid router, liquid bridges
-            | 302..=304 // power nodes, surge tower
-            | 306..=307 // batteries
-            | 339..=344 // cores
-            | 408..=409 // payload loader / unloader
-            | 428 // landing pad
-            | 433..=441 // logic processors, memory, displays, canvas
-    )
+    let stats = crate::game::content::block_stats(block);
+    stats.has_power && stats.can_overdrive
 }
 
 pub(crate) fn block_is_suppressable(block: i16) -> bool {
@@ -1311,28 +1295,21 @@ pub(crate) fn absorb_enemy_projectile(
     projectile: &Projectile,
     delta_ticks: f32,
 ) -> bool {
-    if projectile.team == 1 || projectile.damage_interval.is_some() {
+    if projectile.damage_interval.is_some()
+        || crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
+            .is_some_and(|b| !b.absorbable)
+    {
         return false;
     }
-    let progress = if projectile.total_ticks <= 0.0001 {
-        1.0
-    } else {
-        (1.0 - projectile.remaining_ticks / projectile.total_ticks).clamp(0.0, 1.0)
-    };
-    let next_remaining = (projectile.remaining_ticks - delta_ticks.max(0.0)).max(0.0);
-    let next_progress = if projectile.total_ticks <= 0.0001 {
-        1.0
-    } else {
-        (1.0 - next_remaining / projectile.total_ticks).clamp(0.0, 1.0)
-    };
-    let start_x = projectile.source_x + (projectile.target_x - projectile.source_x) * progress;
-    let start_y = projectile.source_y + (projectile.target_y - projectile.source_y) * progress;
-    let end_x = projectile.source_x + (projectile.target_x - projectile.source_x) * next_progress;
-    let end_y = projectile.source_y + (projectile.target_y - projectile.source_y) * next_progress;
+    let ((start_x, start_y), (end_x, end_y)) = projectile.segment(delta_ticks);
     let candidates: Vec<_> = world
         .tiles
         .iter()
-        .filter(|tile| tile.block == FORCE_PROJECTOR_BLOCK && !force_broken(tile))
+        .filter(|tile| {
+            tile.block == FORCE_PROJECTOR_BLOCK
+                && tile.team != projectile.team
+                && !force_broken(tile)
+        })
         .filter_map(|tile| {
             let x = (tile.position >> 16) as i16 as f32 * 8.0;
             let y = tile.position as i16 as f32 * 8.0;
@@ -1350,7 +1327,9 @@ pub(crate) fn absorb_enemy_projectile(
         return false;
     };
     if let Some(mut projector) = world.tiles.get_mut(&position) {
-        projector.production_progress += projectile.damage.max(0.0);
+        projector.production_progress += projectile.damage.max(0.0)
+            * crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
+                .map_or(1.0, |b| b.shield_damage_multiplier);
         let maximum =
             FORCE_SHIELD_HEALTH + FORCE_PHASE_SHIELD_BOOST * projector.output_liquid_amount;
         if projector.production_progress >= maximum {

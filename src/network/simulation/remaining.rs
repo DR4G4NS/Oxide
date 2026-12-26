@@ -628,11 +628,13 @@ fn simulate_parallax_and_segment(
         let range = 180.0;
         let mut best: Option<(i32, f32)> = None;
         for projectile in world.projectiles.iter() {
-            if projectile.team == team {
+            if projectile.team == team
+                || !crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
+                    .is_some_and(|b| b.hittable)
+            {
                 continue;
             }
-            let px = (projectile.source_x + projectile.target_x) * 0.5;
-            let py = (projectile.source_y + projectile.target_y) * 0.5;
+            let (px, py) = crate::network::economy::projectile_position(&projectile);
             let dist = (px - tx).hypot(py - ty);
             if dist <= range && best.is_none_or(|(_, best_d)| dist < best_d) {
                 best = Some((*projectile.key(), dist));

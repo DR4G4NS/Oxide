@@ -65,6 +65,9 @@ pub(crate) use turrets::{
     simulate_base_menders, simulate_base_turrets, simulate_turrets, ControlledWeaponInput,
     ManualAim,
 };
+mod contact;
+mod homing;
+mod motion;
 mod projectiles;
 pub(crate) use projectiles::{
     encode_create_bullet_payload, encode_projectile_replay_payload, enemy_projectile_volley,
@@ -101,8 +104,7 @@ pub(crate) use damage::{
     nearest_player_building_in_range, point_hits_segment, point_segment_distance,
     simulate_player_combat, spawn_cyerce_fragments, spawn_reign_fragments, spawn_toxopid_fragments,
     unit_effective_armor, unit_health_rule, unit_immune_to_status, AlliedPierceTarget,
-    EnemyPierceTarget, EnemyRailTarget, EMP_HEAL_PERCENT, EMP_POWER_DAMAGE_SCL, EMP_TIME_DURATION,
-    EMP_TIME_INCREASE,
+    EnemyPierceTarget, EnemyRailTarget,
 };
 pub(crate) use destruction::{advance_destruction, fireball};
 
@@ -645,6 +647,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -739,6 +742,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -824,6 +828,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -914,6 +919,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -969,6 +975,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -1035,6 +1042,7 @@ mod tests {
                 source_position: None,
                 damage_interval: Some(5.0),
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -1115,6 +1123,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -1165,6 +1174,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -1220,6 +1230,7 @@ mod tests {
                     source_position: None,
                     damage_interval: None,
                     damage_timer: 0.0,
+                    motion: None,
                     collided: Vec::new(),
                     aim_x: -1.0,
                     aim_y: -1.0,
@@ -1347,7 +1358,7 @@ mod tests {
         (connections, rx)
     }
 
-    fn lightning_test_projectile(_id: i32, bullet_id: i16, impact_x: f32) -> Projectile {
+    pub(super) fn lightning_test_projectile(_id: i32, bullet_id: i16, impact_x: f32) -> Projectile {
         Projectile {
             target_id: -1,
             shooter_id: -1,
@@ -1380,6 +1391,7 @@ mod tests {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
@@ -2084,21 +2096,20 @@ mod tests {
     }
 
     #[test]
-    fn heal_bolt_homes_to_allied_unit_not_closer_enemy() {
-        // heals() bolts pass bullet.team as closestTarget's team filter: they
-        // scan ALLIED units only and never lock opposing units, no matter how
-        // much closer the enemy is.
+    fn heal_bolt_still_tracks_hostile_units_before_buildings() {
+        // A healing round also accepts damaged friendly buildings. Its unit
+        // predicate targets hostile units, even if an ally is closer.
         let (world, connections) = test_world();
         let mut foe = enemy_unit(1);
         foe.x = 55.0;
-        foe.y = 12.0; // closer than the ally, outside this tick's collision segment
+        foe.y = 25.0;
         world.enemies.insert(1, foe);
         let ally = crate::network::world::PlayerCombatState {
             uuid: "ally".into(),
             player_id: 7,
             unit_id: 901,
             x: 70.0,
-            y: 20.0,
+            y: -20.0,
             health: 40.0,
             shield: 0.0,
             status_effect: -1,
@@ -2124,7 +2135,7 @@ mod tests {
 
         simulate_projectiles(&world, &connections, 1.0);
         // Capped steering turned the stored impact point by exactly one
-        // 4-degree step toward the ALLY (heading +x -> +4 deg): (50, 0) +
+        // 4-degree step toward the enemy (heading +x -> +4 deg): (50, 0) +
         // 50 * (cos 4deg, sin 4deg) -- never snapped onto either candidate.
         let tracked = world.projectiles.get(&13).unwrap();
         let expected_x = 50.0 + 50.0 * 4.0f32.to_radians().cos();
@@ -2132,7 +2143,7 @@ mod tests {
         assert!(
             (tracked.target_x - expected_x).abs() < 1.0e-3
                 && (tracked.target_y - expected_y).abs() < 1.0e-3,
-            "heal bolt must steer toward the ally at the capped rate, got ({}, {})",
+            "heal bolt must steer toward the enemy at the capped rate, got ({}, {})",
             tracked.target_x,
             tracked.target_y
         );
@@ -2142,3 +2153,6 @@ mod tests {
 
 #[cfg(test)]
 mod parity_regressions;
+
+#[cfg(test)]
+mod motion_tests;

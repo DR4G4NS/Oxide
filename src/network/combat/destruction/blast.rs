@@ -4,10 +4,10 @@
 use super::{DynamicWorld, FrameEmit};
 use crate::game::content::{block_stats, unit_movement};
 use crate::game::unit_types::unit_stats;
-use crate::network::buildings::{construction::dynamic_at, snapshot::is_core_block};
+use crate::network::buildings::snapshot::is_core_block;
 use crate::network::combat::{
     damage::{apply_incoming_unit_damage_in_world, damage_core_at, damage_player},
-    enemy::{base_building_at, damage_building, navigation_index, world_to_tile},
+    enemy::{damage_building, navigation_index, world_to_tile},
     kill_enemy,
 };
 use crate::network::wire::encode::{
@@ -123,34 +123,83 @@ struct Obstacle {
     health: f32,
 }
 
-fn obstacle(world: &DynamicWorld, x: i32, y: i32, ignore: Option<u8>) -> Option<Obstacle> {
-    navigation_index(world, x, y)?;
-    let pos = (x << 16) | y;
-    let tile = if let Some(t) = dynamic_at(world, pos) {
-        Obstacle {
-            pos: t.position,
-            block: t.block,
-            team: t.team,
-            health: t.health,
+/// Snapshot footprints once. The damage ray pays for each occupied cell,
+/// including multiple cells on the same side of a large building.
+fn obstacles(world: &DynamicWorld, hit: Impact) -> HashMap<(i32, i32), Obstacle> {
+    use crate::network::world::{registered_core_teams, team_core_snapshot};
+    let mut cells = HashMap::new();
+    let (tx, ty) = (world_to_tile(hit.x), world_to_tile(hit.y));
+    let extent = (hit.radius / 8.0).min(100.0).ceil() as i32;
+    let mut add = |pos: i32, block, team, health| {
+        if Some(team) == hit.ignore || block == 0 || health <= 0.0 {
+            return;
         }
-    } else if let Some(t) = base_building_at(world, pos) {
-        Obstacle {
-            pos: t.position,
-            block: t.block,
-            team: t.team,
-            health: t.health,
+        let size = i32::from(block_stats(block).size);
+        let x = (pos >> 16) - (size - 1) / 2;
+        let y = i32::from(pos as i16) - (size - 1) / 2;
+        if tx + extent < x || tx - extent >= x + size || ty + extent < y || ty - extent >= y + size
+        {
+            return;
         }
-    } else if pos == world.core_position {
-        Obstacle {
-            pos,
-            block: 339,
-            team: 1,
-            health: *world.game_state.core_health.read(),
+        for cx in x..x + size {
+            for cy in y..y + size {
+                if navigation_index(world, cx, cy).is_some() {
+                    cells.insert(
+                        (cx - tx, cy - ty),
+                        Obstacle {
+                            pos,
+                            block,
+                            team,
+                            health,
+                        },
+                    );
+                }
+            }
         }
-    } else {
-        return None;
     };
-    (tile.block != 0 && tile.health > 0.0 && ignore != Some(tile.team)).then_some(tile)
+    if team_core_snapshot(world, 1).is_empty() {
+        add(
+            world.core_position,
+            339,
+            1,
+            *world.game_state.core_health.read(),
+        );
+    }
+    for team in registered_core_teams(world) {
+        for c in team_core_snapshot(world, team) {
+            add(c.position, c.block, team, c.health);
+        }
+    }
+    for b in world.base_buildings.iter() {
+        add(b.position, b.block, b.team, b.health)
+    }
+    for b in world.tiles.iter() {
+        add(b.position, b.block, b.team, b.health)
+    }
+    cells
+}
+
+pub(in crate::network::combat) fn splash_structures(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    team: u8,
+    x: f32,
+    y: f32,
+    damage: f32,
+    radius: f32,
+) -> bool {
+    structures(
+        world,
+        out,
+        Impact {
+            ignore: Some(team),
+            x,
+            y,
+            damage,
+            radius,
+            crash: false,
+        },
+    )
 }
 
 fn damage_structure(world: &DynamicWorld, out: &dyn FrameEmit, tile: Obstacle, damage: f32) {
@@ -171,8 +220,15 @@ fn damage_structure(world: &DynamicWorld, out: &dyn FrameEmit, tile: Obstacle, d
     }
 }
 
-fn structures(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) {
-    let (tx, ty) = (world_to_tile(hit.x), world_to_tile(hit.y));
+fn structures(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) -> bool {
+    if hit.damage <= 0.0 || hit.radius <= 0.0 {
+        return false;
+    }
+    let cells = obstacles(world, hit);
+    if cells.is_empty() {
+        return false;
+    }
+    let mut changed = false;
     let radius = (hit.radius / 8.0).min(100.0);
     if hit.crash {
         let extent = radius as i32;
@@ -181,21 +237,21 @@ fn structures(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) {
                 if x * x + y * y > extent * extent {
                     continue;
                 }
-                if let Some(tile) = obstacle(world, tx + x, ty + y, hit.ignore) {
+                if let Some(&tile) = cells.get(&(x, y)) {
+                    changed = true;
                     damage_structure(world, out, tile, hit.damage);
                 }
             }
         }
-        return;
+        return changed;
     }
-    if let Some(center) = obstacle(world, tx, ty, hit.ignore) {
+    if let Some(&center) = cells.get(&(0, 0)) {
         let size = f32::from(block_stats(center.block).size);
         if size > 1.0 && center.health > hit.damage {
             damage_structure(world, out, center, hit.damage * size.min(radius * 0.4));
-            return;
+            return true;
         }
     }
-    let mut cached = HashMap::new();
     let mut hits = BTreeMap::new();
     let rays = (radius * std::f32::consts::TAU).ceil() as i32;
     let spacing = std::f64::consts::TAU / f64::from(rays);
@@ -206,10 +262,7 @@ fn structures(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) {
         let mut paid = 0.0;
         for (dx, dy) in Ray::new(end_x, end_y) {
             let key = (dx, dy);
-            let Some(tile) = *cached
-                .entry(key)
-                .or_insert_with(|| obstacle(world, tx + dx, ty + dy, hit.ignore))
-            else {
+            let Some(&tile) = cells.get(&key) else {
                 continue;
             };
             let relative = (dx * dx + dy * dy) as f32 / (radius * radius);
@@ -224,7 +277,9 @@ fn structures(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) {
     }
     for (tile, amount) in hits.into_values() {
         damage_structure(world, out, tile, amount);
+        changed |= amount > 0.0;
     }
+    changed
 }
 
 /// A four-connected line including the epicenter and excluding the outer

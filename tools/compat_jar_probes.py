@@ -40,6 +40,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportBlockStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportItemStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLiquidStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportBulletStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLogicIds.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
@@ -49,6 +50,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
+         str(REPO_ROOT / "tools/inspect/CheckProjectileMotion.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckFires.java"),
          str(REPO_ROOT / "tools/inspect/CheckSpills.java"),
@@ -192,7 +194,7 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
-    for family in ("Unit", "Block", "Item", "Liquid"):
+    for family in ("Unit", "Block", "Item", "Liquid", "Bullet"):
         stats = subprocess.run(
             ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", f"Export{family}Stats"],
             capture_output=True, text=True,
@@ -312,6 +314,12 @@ def main() -> int:
             "arc_gameplay_random_streams_match_signed_seeds_and_resume",
             "walkers_cross_two_channels_with_seeded_stride_phases",
         ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "moving_projectile_launch_drag_weave_and_lifetime_follow_the_owner",
+            "flak_arms_on_interval_and_detonates_after_the_delay",
+            "artillery_over_multiple_core_cells_matches_the_shot_and_blast_radius",
+            "guiding_and_healing_projectiles_choose_the_versioned_aim_before_weaving",
+        ], "CheckProjectileMotion", f"OK Bullet motion and guidance build={target.build} samples=14110")
         fixture_probe(jar_path, tmp_path, "OXIDE_DEATH_FIXTURES", [
             "unit_inventory_destruction_matches_every_item_and_damage_rules",
             "aircraft_fall_before_impact_and_only_carried_buildings_detonate",

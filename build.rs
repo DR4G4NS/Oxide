@@ -6,6 +6,7 @@ fn main() {
     generate_stats("block", "BlockStats");
     generate_stats("item", "ItemStats");
     generate_stats("liquid", "LiquidStats");
+    generate_stats("bullet", "BulletStats");
 }
 
 fn generate_stats(name: &str, ty: &str) {
@@ -31,6 +32,11 @@ fn generate_stats(name: &str, ty: &str) {
         write!(&mut rows, "{ty} {{").unwrap();
         for key in &keys {
             let value = values.next().expect("missing content stat");
+            // A zero-speed spawnUnit carrier can have an unbounded nominal lifetime.
+            if name == "bullet" && *key == "lifetime" && value == "Infinity" {
+                rows.push_str("lifetime: f32::INFINITY,");
+                continue;
+            }
             assert!(
                 matches!(value, "true" | "false") || value.parse::<f32>().is_ok_and(f32::is_finite)
             );

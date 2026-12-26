@@ -184,6 +184,7 @@ pub fn spawn_team_projectile(
             source_position,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,

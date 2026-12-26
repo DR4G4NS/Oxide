@@ -170,6 +170,7 @@ pub(super) fn spawn_directed_projectile(
             source_position,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: target_x,
             aim_y: target_y,
@@ -276,6 +277,7 @@ pub(crate) fn spawn_enemy_horizon_bomb(
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
@@ -334,18 +336,8 @@ pub(crate) struct EnemyProjectileVolley {
     pub(crate) pierce_buildings: u8,
 }
 
-/// Approximate TargetPriority (TargetPriority.java: wall -3, transport -1,
-/// base 0, turret 1, core 2) for the blocks the port can classify.
 pub(crate) fn building_target_priority(block: i16) -> i8 {
-    if matches!(block, 339..=344) {
-        2 // cores
-    } else if crate::network::buildings::snapshot::is_snapshot_item_turret(block)
-        || matches!(block, 356 | 359 | 384 | 385)
-    {
-        1 // turrets
-    } else {
-        0 // base blocks (walls not separately classified yet)
-    }
+    crate::game::content::block_stats(block).target_priority as i8
 }
 
 pub(crate) const RISSO_GUN: EnemyProjectileVolley = EnemyProjectileVolley {
@@ -1440,29 +1432,32 @@ pub(crate) fn enemy_projectile_volley(unit_type: i16) -> Option<EnemyProjectileV
             mount_offset: 9.0,
             homing_delay: -1.0,
         }),
-        34 => Some(EnemyProjectileVolley {
-            bullet_id: 60,
-            shots: 1,
-            direct_damage: 60.0,
-            splash_damage: 70.0,
-            splash_radius: 100.0,
-            speed: 5.0,
-            lifetime: 60.0,
-            inaccuracy: 0.0,
-            velocity_random: 0.0,
-            homing_range: 0.0,
-            homing_power: 0.0,
-            collides_air: true,
-            collides_ground: true,
-            heals: false,
-            status_effect: 10,
-            status_duration: 480.0,
-            pierce_units: 0,
-            pierce_buildings: 0,
-            mirrored_mounts: 2,
-            mount_offset: 17.5,
-            homing_delay: -1.0,
-        }),
+        34 => {
+            let b = crate::game::bullet_catalog::bullet_stats(60)?;
+            Some(EnemyProjectileVolley {
+                bullet_id: 60,
+                shots: 1,
+                direct_damage: b.damage,
+                splash_damage: b.splash_damage,
+                splash_radius: b.splash_damage_radius,
+                speed: 5.0,
+                lifetime: 60.0,
+                inaccuracy: 0.0,
+                velocity_random: 0.0,
+                homing_range: 0.0,
+                homing_power: 0.0,
+                collides_air: true,
+                collides_ground: true,
+                heals: true,
+                status_effect: b.status,
+                status_duration: b.status_duration,
+                pierce_units: 0,
+                pierce_buildings: 0,
+                mirrored_mounts: 2,
+                mount_offset: 17.5,
+                homing_delay: -1.0,
+            })
+        }
         8 => Some(VELA_BEAM),
         9 => Some(CORVUS_LASER),
         11 => Some(ATRAX_SLAG),
@@ -1550,6 +1545,7 @@ fn spawn_navanax_laser(
             source_position: None,
             damage_interval: Some(5.0),
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
@@ -1720,9 +1716,77 @@ pub(crate) fn spawn_unit_projectile_for_team(
     shot_index: u8,
     team: u8,
 ) -> i32 {
-    if let Some(owner) = Some((false, shooter_id)) {
-        world.weapon_aims.insert(owner, (target_x, target_y));
-    }
+    spawn_weapon_round(
+        world,
+        out,
+        shooter_id,
+        target_id,
+        target_position,
+        volley,
+        source_x,
+        source_y,
+        target_x,
+        target_y,
+        mount_lateral,
+        shot_index,
+        team,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_enemy_projectile(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    source_id: i32,
+    target_position: Option<i32>,
+    target_core: bool,
+    volley: EnemyProjectileVolley,
+    source_x: f32,
+    source_y: f32,
+    target_x: f32,
+    target_y: f32,
+    mount_lateral: f32,
+    shot_index: u8,
+) -> i32 {
+    spawn_weapon_round(
+        world,
+        out,
+        source_id,
+        source_id,
+        target_position,
+        volley,
+        source_x,
+        source_y,
+        target_x,
+        target_y,
+        mount_lateral,
+        shot_index,
+        2,
+        Some(target_core),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_weapon_round(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    shooter_id: i32,
+    target_id: i32,
+    target_position: Option<i32>,
+    volley: EnemyProjectileVolley,
+    source_x: f32,
+    source_y: f32,
+    target_x: f32,
+    target_y: f32,
+    mount_lateral: f32,
+    shot_index: u8,
+    team: u8,
+    wave_target_core: Option<bool>,
+) -> i32 {
+    world
+        .weapon_aims
+        .insert((false, shooter_id), (target_x, target_y));
     let dx = target_x - source_x;
     let dy = target_y - source_y;
     let distance = dx.hypot(dy);
@@ -1751,13 +1815,20 @@ pub(crate) fn spawn_unit_projectile_for_team(
     let velocity_scale = 1.0 + (shot_fraction * 2.0 - 1.0) * volley.velocity_random;
     let maximum_travel = projectile_maximum_travel(volley, velocity_scale);
     let collision = crate::game::bullet_catalog::bullet_collision(volley.bullet_id);
-    let physical = collision.collides && unit_weapon_beam_length(volley.bullet_id).is_none();
+    let physical = collision.collides
+        && unit_weapon_beam_length(volley.bullet_id).is_none()
+        && spawn_unit_bullet_payload(volley.bullet_id).is_none();
     let travel = if physical && !collision.scale_life {
         maximum_travel
     } else {
         distance.min(maximum_travel)
     };
-    let angle = dy.atan2(dx).to_degrees() + angle_offset;
+    let heading = if physical {
+        crate::game::arc_angle(dx, dy)
+    } else {
+        dy.atan2(dx).to_degrees()
+    };
+    let angle = heading + angle_offset;
     let (sin, cos) = angle.to_radians().sin_cos();
     let (impact_x, impact_y) = (source_x + cos * travel, source_y + sin * travel);
     let adjusted_speed = volley.speed * velocity_scale;
@@ -1767,7 +1838,8 @@ pub(crate) fn spawn_unit_projectile_for_team(
         volley.lifetime
     };
     let lifetime_scale = if physical && collision.scale_life {
-        total_ticks / volley.lifetime.max(0.0001)
+        crate::game::bullet_catalog::bullet_stats(volley.bullet_id)
+            .map_or(1.0, |b| (distance / b.range.max(0.0001)).clamp(0.0, 1.0))
     } else {
         1.0
     };
@@ -1786,201 +1858,72 @@ pub(crate) fn spawn_unit_projectile_for_team(
     }
     let projectile_id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
     let rule = fire_damage_rule(world, team, false);
-    world.projectiles.insert(
-        projectile_id,
-        Projectile {
-            target_id,
-            shooter_id,
-            team,
-            bullet_id: volley.bullet_id,
-            damage: volley.direct_damage * rule,
-            splash_damage: volley.splash_damage * rule,
-            splash_radius: volley.splash_radius,
-            status_effect: volley.status_effect,
-            status_duration: volley.status_duration,
-            pierce_units: volley.pierce_units,
-            pierce_buildings: volley.pierce_buildings,
-            spawn_reign_frags: volley.bullet_id == 12,
-            homing_range: volley.homing_range,
-            homing_power: volley.homing_power,
-            homing_delay: volley.homing_delay,
-            collides_air: volley.collides_air,
-            collides_ground: volley.collides_ground,
-            heals: volley.heals,
-            enemy_target_position: target_position,
-            enemy_target_core: false,
-            apply_direct_on_impact: true,
-            armor_multiplier: if volley.bullet_id == 60 { 0.8 } else { 1.0 },
-            remaining_ticks: total_ticks,
-            total_ticks,
-            source_x,
-            source_y,
-            target_x: impact_x,
-            target_y: impact_y,
-            lifetime_scale,
-            source_position: None,
-            damage_interval: continuous_damage_interval(volley.bullet_id),
-            damage_timer: 0.0,
-            collided: Vec::new(),
-            aim_x: target_x,
-            aim_y: target_y,
-        },
-    );
+    let mut projectile = Projectile {
+        target_id,
+        shooter_id,
+        team,
+        bullet_id: volley.bullet_id,
+        damage: volley.direct_damage * rule,
+        splash_damage: volley.splash_damage * rule,
+        splash_radius: volley.splash_radius,
+        status_effect: volley.status_effect,
+        status_duration: volley.status_duration,
+        pierce_units: volley.pierce_units,
+        pierce_buildings: volley.pierce_buildings,
+        spawn_reign_frags: volley.bullet_id == 12,
+        homing_range: volley.homing_range,
+        homing_power: volley.homing_power,
+        homing_delay: volley.homing_delay,
+        collides_air: volley.collides_air,
+        collides_ground: volley.collides_ground,
+        heals: volley.heals,
+        enemy_target_position: target_position,
+        enemy_target_core: wave_target_core.unwrap_or(false),
+        apply_direct_on_impact: wave_target_core.is_none_or(|core| {
+            distance <= maximum_travel + 0.001 && (volley.pierce_buildings == 0 || core)
+        }),
+        armor_multiplier: projectile_armor_multiplier(volley.bullet_id),
+        remaining_ticks: total_ticks,
+        total_ticks,
+        source_x,
+        source_y,
+        target_x: impact_x,
+        target_y: impact_y,
+        lifetime_scale,
+        source_position: None,
+        damage_interval: continuous_damage_interval(volley.bullet_id),
+        damage_timer: 0.0,
+        motion: None,
+        collided: Vec::new(),
+        aim_x: target_x,
+        aim_y: target_y,
+    };
+    let mut emitted_angle = angle;
+    let mut emitted_speed = velocity_scale;
+    let mut emitted_life = lifetime_scale;
+    if delay <= 0.0 && physical {
+        let owner = world
+            .enemies
+            .get(&shooter_id)
+            .map(|u| (u.velocity_x, u.velocity_y))
+            .unwrap_or_default();
+        projectile.launch_motion(world, projectile_id, angle, velocity_scale, owner);
+        if let Some((a, speed)) = projectile.emission() {
+            emitted_angle = a;
+            emitted_speed = speed;
+            emitted_life = projectile.lifetime_scale;
+        }
+    }
+    world.projectiles.insert(projectile_id, projectile);
     if let Ok(payload) = encode_create_bullet_payload(
         volley.bullet_id,
         team,
         source_x,
         source_y,
-        angle,
+        emitted_angle,
         volley.direct_damage * rule,
-        velocity_scale,
-        lifetime_scale,
-    ) {
-        if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-            launch_or_schedule_projectile(
-                world,
-                out,
-                projectile_id,
-                delay,
-                frame,
-                [mount_lateral, angle_offset, velocity_scale],
-            );
-        }
-    }
-    projectile_id
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_enemy_projectile(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    source_id: i32,
-    target_position: Option<i32>,
-    target_core: bool,
-    volley: EnemyProjectileVolley,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    mount_lateral: f32,
-    shot_index: u8,
-) -> i32 {
-    if let Some(owner) = Some((false, source_id)) {
-        world.weapon_aims.insert(owner, (target_x, target_y));
-    }
-    let dx = target_x - source_x;
-    let dy = target_y - source_y;
-    let distance = dx.hypot(dy);
-    // Mirror geometry (WeaponsComp): the muzzle sits at local (weapon.x * side,
-    // weapon.y) rotated by unit.rotation - 90. With facing ~ aim direction the
-    // offset is perpendicular to the aim line: mount_lateral * (sin, -cos).
-    // The aim vector is computed FROM THE ACTUAL MUZZLE so every mount's shot
-    // converges on the target point, like vanilla bullets fired at a target.
-    let (source_x, source_y) = if mount_lateral != 0.0 && distance > 0.001 {
-        (
-            source_x + mount_lateral * dy / distance,
-            source_y - mount_lateral * dx / distance,
-        )
-    } else {
-        (source_x, source_y)
-    };
-    let dx = target_x - source_x;
-    let dy = target_y - source_y;
-    let distance = dx.hypot(dy);
-    let shot_fraction = if volley.shots <= 1 {
-        0.5
-    } else {
-        f32::from(shot_index) / f32::from(volley.shots - 1)
-    };
-    let angle_offset = (shot_fraction - 0.5) * volley.inaccuracy;
-    let velocity_scale = 1.0 + (shot_fraction * 2.0 - 1.0) * volley.velocity_random;
-    let maximum_travel = projectile_maximum_travel(volley, velocity_scale);
-    let collision = crate::game::bullet_catalog::bullet_collision(volley.bullet_id);
-    let physical = collision.collides && unit_weapon_beam_length(volley.bullet_id).is_none();
-    let travel = if physical && !collision.scale_life {
-        maximum_travel
-    } else {
-        distance.min(maximum_travel)
-    };
-    let angle = dy.atan2(dx).to_degrees() + angle_offset;
-    let (sin, cos) = angle.to_radians().sin_cos();
-    let (impact_x, impact_y) = (source_x + cos * travel, source_y + sin * travel);
-    let adjusted_speed = volley.speed * velocity_scale;
-    let total_ticks = if adjusted_speed > 0.0 {
-        travel / adjusted_speed
-    } else {
-        volley.lifetime
-    };
-    let lifetime_scale = if physical && collision.scale_life {
-        total_ticks / volley.lifetime.max(0.0001)
-    } else {
-        1.0
-    };
-    let delay = volley_shot_delay(volley.bullet_id) * f32::from(shot_index);
-    if let Some(id) = spawn_launcher_unit(
-        world,
-        volley.bullet_id,
-        2,
-        Some(source_id),
-        None,
-        source_x,
-        source_y,
-        angle,
-    ) {
-        return id;
-    }
-    let projectile_id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-    let rule = fire_damage_rule(world, 2, false);
-    world.projectiles.insert(
-        projectile_id,
-        Projectile {
-            target_id: source_id,
-            shooter_id: source_id,
-            team: 2,
-            bullet_id: volley.bullet_id,
-            damage: volley.direct_damage * rule,
-            splash_damage: volley.splash_damage * rule,
-            splash_radius: volley.splash_radius,
-            status_effect: volley.status_effect,
-            status_duration: volley.status_duration,
-            pierce_units: volley.pierce_units,
-            pierce_buildings: volley.pierce_buildings,
-            spawn_reign_frags: volley.bullet_id == 12,
-            homing_range: volley.homing_range,
-            homing_power: volley.homing_power,
-            homing_delay: volley.homing_delay,
-            collides_air: volley.collides_air,
-            collides_ground: volley.collides_ground,
-            heals: volley.heals,
-            enemy_target_position: target_position,
-            enemy_target_core: target_core,
-            apply_direct_on_impact: distance <= maximum_travel + 0.001
-                && (volley.pierce_buildings == 0 || target_core),
-            armor_multiplier: if volley.bullet_id == 60 { 0.8 } else { 1.0 },
-            remaining_ticks: total_ticks,
-            total_ticks,
-            source_x,
-            source_y,
-            target_x: impact_x,
-            target_y: impact_y,
-            lifetime_scale,
-            source_position: None,
-            damage_interval: continuous_damage_interval(volley.bullet_id),
-            damage_timer: 0.0,
-            collided: Vec::new(),
-            aim_x: target_x,
-            aim_y: target_y,
-        },
-    );
-    if let Ok(payload) = encode_create_bullet_payload(
-        volley.bullet_id,
-        2,
-        source_x,
-        source_y,
-        angle,
-        volley.direct_damage * rule,
-        velocity_scale,
-        lifetime_scale,
+        emitted_speed,
+        emitted_life,
     ) {
         if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
             launch_or_schedule_projectile(
@@ -2105,19 +2048,19 @@ fn maybe_surge_wall_lightning(
 }
 
 pub(crate) fn projectile_armor_multiplier(bullet_id: i16) -> f32 {
-    match bullet_id {
-        129 => 4.0, // Lancer LaserBulletType.
-        _ => 1.0,
-    }
+    crate::game::bullet_catalog::bullet_stats(bullet_id).map_or(1.0, |b| {
+        if b.pierce_armor {
+            0.0
+        } else {
+            b.armor_multiplier
+        }
+    })
 }
 
 /// Official BulletType.buildingDamageMultiplier for splash applied to buildings.
 pub(crate) fn projectile_building_damage_multiplier(bullet_id: i16) -> f32 {
-    match bullet_id {
-        188 => 0.1,
-        191 => 0.2,
-        _ => 1.0,
-    }
+    crate::game::bullet_catalog::bullet_stats(bullet_id)
+        .map_or(1.0, |b| b.building_damage_multiplier)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2161,18 +2104,16 @@ pub(crate) fn encode_projectile_replay_payload(
     let (x, y) = if continuous {
         (projectile.source_x, projectile.source_y)
     } else {
-        let progress = 1.0 - remaining_fraction;
-        (
-            projectile.source_x + (projectile.target_x - projectile.source_x) * progress,
-            projectile.source_y + (projectile.target_y - projectile.source_y) * progress,
-        )
+        projectile_position(projectile)
     };
     let (target_x, target_y) = if continuous {
         current_target.unwrap_or((projectile.target_x, projectile.target_y))
     } else {
         (projectile.target_x, projectile.target_y)
     };
-    let angle = (target_y - y).atan2(target_x - x).to_degrees();
+    let (angle, speed) = projectile
+        .emission()
+        .unwrap_or_else(|| ((target_y - y).atan2(target_x - x).to_degrees(), 1.0));
     encode_create_bullet_payload(
         projectile.bullet_id,
         projectile.team,
@@ -2180,7 +2121,7 @@ pub(crate) fn encode_projectile_replay_payload(
         y,
         angle,
         projectile.damage,
-        1.0,
+        speed,
         (projectile.lifetime_scale * remaining_fraction).max(0.001),
     )
 }
@@ -2334,30 +2275,27 @@ fn simulate_ballistic_projectile(
     id: i32,
     mut projectile: Projectile,
     delta_ticks: f32,
+    homing_aim: Option<(f32, f32)>,
 ) -> bool {
     let mut collision = crate::game::bullet_catalog::bullet_collision(projectile.bullet_id);
     collision.air &= projectile.collides_air;
     collision.ground &= projectile.collides_ground;
-    let progress = |remaining: f32| {
-        if projectile.total_ticks <= 0.00001 {
-            1.0
-        } else {
-            (1.0 - remaining / projectile.total_ticks).clamp(0.0, 1.0)
-        }
+    let (from, to) = projectile.segment(delta_ticks);
+    let remaining = if projectile.motion.is_some() {
+        projectile.advance_motion(world, delta_ticks.max(0.0), homing_aim);
+        projectile.remaining_ticks
+    } else {
+        projectile.remaining_ticks - delta_ticks.max(0.0)
     };
-    let point = |fraction: f32| {
-        (
-            projectile.source_x + (projectile.target_x - projectile.source_x) * fraction,
-            projectile.source_y + (projectile.target_y - projectile.source_y) * fraction,
-        )
+    let stats = crate::game::bullet_catalog::bullet_stats(projectile.bullet_id);
+    let shield_damage = projectile.damage * stats.map_or(1.0, |b| b.shield_damage_multiplier);
+    let intercepted = |x, y| {
+        stats.is_none_or(|b| b.absorbable)
+            && (oct_force_field_absorb(world, projectile.team, x, y, shield_damage)
+                || quasar_force_field_absorb(world, projectile.team, x, y, shield_damage)
+                || tecta_shield_arc_absorb(world, projectile.team, x, y, shield_damage))
     };
-    let from = point(progress(projectile.remaining_ticks));
-    let remaining = projectile.remaining_ticks - delta_ticks.max(0.0);
-    let to = point(progress(remaining));
-    if oct_force_field_absorb(world, projectile.team, to.0, to.1, projectile.damage)
-        || quasar_force_field_absorb(world, projectile.team, to.0, to.1, projectile.damage)
-        || tecta_shield_arc_absorb(world, projectile.team, to.0, to.1, projectile.damage)
-    {
+    if intercepted(to.0, to.1) {
         world.projectiles.remove(&id);
         return true;
     }
@@ -2374,14 +2312,28 @@ fn simulate_ballistic_projectile(
         if projectile.collided.contains(&target) {
             continue;
         }
-        let (x, y) = (
-            from.0 + (to.0 - from.0) * fraction,
-            from.1 + (to.1 - from.1) * fraction,
+        let contact = if projectile.motion.is_some()
+            && matches!(
+                target,
+                ProjectileHit::Building(_) | ProjectileHit::Core(_, _)
+            ) {
+            let Some(c) =
+                super::contact::BuildingContact::on_segment(world, &projectile, target, from, to)
+            else {
+                continue;
+            };
+            Some(c)
+        } else {
+            None
+        };
+        let (x, y) = contact.map_or(
+            (
+                from.0 + (to.0 - from.0) * fraction,
+                from.1 + (to.1 - from.1) * fraction,
+            ),
+            |c| c.point,
         );
-        if oct_force_field_absorb(world, projectile.team, x, y, projectile.damage)
-            || quasar_force_field_absorb(world, projectile.team, x, y, projectile.damage)
-            || tecta_shield_arc_absorb(world, projectile.team, x, y, projectile.damage)
-        {
+        if intercepted(x, y) {
             removed = true;
             changed = true;
             break;
@@ -2438,14 +2390,18 @@ fn projectile_impact_effects(
             projectile_building_damage_multiplier(p.bullet_id),
             collision.air && p.collides_air,
             collision.ground && p.collides_ground,
+            crate::game::bullet_catalog::bullet_stats(p.bullet_id)
+                .is_some_and(|b| b.scaled_splash_damage),
         );
     }
     if let Some(percent) = projectile_splash_heal_percent(p.bullet_id) {
         changed |=
             apply_splash_building_heal_for_team(world, out, p.team, x, y, p.splash_radius, percent);
     }
-    if p.bullet_id == 60 {
-        changed |= apply_emp_bullet_effects(world, out, p.team, x, y, p.splash_radius, p.damage);
+    if let Some(emp) =
+        crate::game::bullet_catalog::bullet_stats(p.bullet_id).filter(|b| b.emp_radius > 0.0)
+    {
+        changed |= apply_emp_bullet_effects(world, out, p.team, x, y, emp.emp_radius, emp.damage);
     }
     if p.spawn_reign_frags {
         spawn_reign_fragments(
@@ -2540,224 +2496,17 @@ pub(crate) fn simulate_projectiles(
             world_changed = true;
             continue;
         }
-        // Official BulletType.updateHoming calls Units.closestTarget every
-        // tick around the original aim (or current position when unset): the missile homes toward the NEAREST
-        // opposing live target inside homingRange, retargeting as units move
-        // or die. Snapshot first and drop the guard before touching another
-        // map (DashMap DM rule).
-        // Official BulletType.updateHoming: the whole homing block is gated
-        // on homingPower > 1.0E-4 and bullet.time >= homingDelay. Below that
-        // power the bullet flies BALLISTICALLY -- it never re-aims.
-        let homing_aim: Option<(f32, f32)> = if world.projectiles.get(&id).is_some_and(|p| {
-            p.homing_range > 0.0
-                && p.homing_power > 0.0001
-                && p.total_ticks - p.remaining_ticks >= p.homing_delay
-                && p.damage_interval.is_none()
-        }) {
-            let (
-                progress,
-                source_x,
-                source_y,
-                target_x,
-                target_y,
-                homing_range,
-                team,
-                aim_tile,
-                collides_air,
-                collides_ground,
-                heals,
-                aim_x,
-                aim_y,
-            ) = {
-                let p = world.projectiles.get(&id).unwrap();
-                (
-                    1.0 - p.remaining_ticks / p.total_ticks,
-                    p.source_x,
-                    p.source_y,
-                    p.target_x,
-                    p.target_y,
-                    p.homing_range,
-                    p.team,
-                    p.enemy_target_position,
-                    p.collides_air,
-                    p.collides_ground,
-                    p.heals,
-                    p.aim_x,
-                    p.aim_y,
-                )
-            };
-            let bx = if aim_x >= 0.0 {
-                aim_x
-            } else {
-                source_x + (target_x - source_x) * progress
-            };
-            let by = if aim_y >= 0.0 {
-                aim_y
-            } else {
-                source_y + (target_y - source_y) * progress
-            };
-            // Official updateHoming / Units.closestTarget order:
-            // 1. heals() branch or aimTile.build (non-heals, collidesGround).
-            // 2. nearest opposing UNIT passing checkTarget(air, ground) --
-            //    units ALWAYS outrank buildings.
-            // 3. only with no unit in range: opposing buildings by
-            //    TargetPriority (core 2 > turret 1 > base 0 > wall -3),
-            //    nearest first within equal priority.
-            let mut best: Option<(f32, (f32, f32))> = None;
-            let unit_in_range = |out: &mut Option<(f32, (f32, f32))>,
-                                 current: Option<(f32, (f32, f32))>,
-                                 ux: f32,
-                                 uy: f32,
-                                 hit_size: f32|
-             -> bool {
-                // Units.java:301-303: dst2 - hitSize^2 < range^2, strict,
-                // so big units are hittable from slightly farther.
-                let distance_sq = (ux - bx).hypot(uy - by);
-                if (distance_sq * distance_sq - hit_size * hit_size) >= homing_range * homing_range
-                {
-                    return false;
-                }
-                if current.is_none_or(|(d, _)| distance_sq < d) {
-                    *out = Some((distance_sq, (ux, uy)));
-                }
-                true
-            };
-            // Step 1 (non-heals): b.aimTile.build outranks every
-            // closestTarget candidate when the shooter aimed at an opposing
-            // building and collidesGround allows hitting it.
-            if !heals {
-                if let Some(aim_position) = aim_tile.filter(|_| collides_ground) {
-                    if let Some(tile) = world.tiles.get(&aim_position) {
-                        if tile.block != 0 && tile.team != team {
-                            let tx = (tile.position >> 16) as i16 as f32 * 8.0;
-                            let ty = tile.position as i16 as f32 * 8.0;
-                            best = Some(((tx - bx).hypot(ty - by), (tx, ty)));
-                        }
-                    } else if let Some(building) = world.base_buildings.get(&aim_position) {
-                        if building.team != team {
-                            let bx2 = (building.position >> 16) as i16 as f32 * 8.0;
-                            let by2 = building.position as i16 as f32 * 8.0;
-                            best = Some(((bx2 - bx).hypot(by2 - by), (bx2, by2)));
-                        }
-                    }
-                }
-            }
-            if best.is_none() {
-                let mut found_unit = false;
-                // Vanilla closestTarget aims at the OPPOSING team for normal
-                // bullets; heals() bolts pass targetTeam = bullet.team, so they
-                // scan ALLIED units (checkTarget only -- no damaged gate on
-                // units, unlike allied buildings).
-                let scan_allied_units = heals;
-                if (team == 2) != scan_allied_units {
-                    for entry in world.players.iter() {
-                        if entry.dead || possessed_unit_id(world, *entry.key()).is_some() {
-                            continue;
-                        }
-                        // PlayerCombatState carries no unit type; treat riders as
-                        // grounded (collidesGround is true for every homing id).
-                        found_unit |= {
-                            let snapshot = best;
-                            unit_in_range(&mut best, snapshot, entry.x, entry.y, 0.0)
-                        };
-                    }
-                } else {
-                    for entry in world.enemies.iter() {
-                        let movement = crate::game::content::unit_movement(entry.unit_type);
-                        let flying = movement.flying || entry.elevation > 0.01;
-                        // Unit.checkTarget(collidesAir, collidesGround).
-                        if (!collides_air && flying) || (!collides_ground && !flying) {
-                            continue;
-                        }
-                        let hit_size =
-                            crate::network::combat::unit_combat::unit_hit_size(entry.unit_type);
-                        found_unit |= {
-                            let snapshot = best;
-                            unit_in_range(&mut best, snapshot, entry.x, entry.y, hit_size)
-                        };
-                    }
-                }
-                if !found_unit && collides_ground {
-                    // findEnemyTile: highest TargetPriority wins regardless of
-                    // distance; ties break by distance (BlockIndexer.java:470+).
-                    let mut building_best: Option<(i8, f32, (f32, f32))> = None;
-                    for tile in world.tiles.iter() {
-                        if tile.block == 0 || tile.team == team {
-                            continue;
-                        }
-                        let priority = building_target_priority(tile.block);
-                        let tx = (tile.position >> 16) as i16 as f32 * 8.0;
-                        let ty = tile.position as i16 as f32 * 8.0;
-                        let hit_size =
-                            f32::from(crate::game::content::block_size(tile.block)) * 8.0;
-                        let effective = (tx - bx).hypot(ty - by) - hit_size / 2.0;
-                        if effective >= homing_range {
-                            continue;
-                        }
-                        // heals() bolts home toward damaged ALLIED buildings
-                        // only (closestTarget with targetTeam = bullet.team);
-                        // they NEVER target enemies. Normal bullets keep the
-                        // opposing-team filter.
-                        let candidate_team_ok = if heals {
-                            tile.team == team
-                                && tile.health < crate::game::content::block_health(tile.block)
-                        } else {
-                            tile.team != team
-                        };
-                        if candidate_team_ok {
-                            let candidate = (priority, effective, (tx, ty));
-                            let replace = match building_best {
-                                None => true,
-                                Some((bp, bd, _)) => {
-                                    priority > bp || (priority == bp && effective < bd)
-                                }
-                            };
-                            if replace {
-                                building_best = Some(candidate);
-                            }
-                        }
-                    }
-                    for building in world.base_buildings.iter() {
-                        if heals {
-                            if building.team != team
-                                || building.health
-                                    >= crate::game::content::block_health(building.block)
-                            {
-                                continue;
-                            }
-                        } else if building.team == team {
-                            continue;
-                        }
-                        let bx2 = (building.position >> 16) as i16 as f32 * 8.0;
-                        let by2 = building.position as i16 as f32 * 8.0;
-                        let priority = building_target_priority(building.block);
-                        let hit_size =
-                            f32::from(crate::game::content::block_size(building.block)) * 8.0;
-                        let effective = (bx2 - bx).hypot(by2 - by) - hit_size / 2.0;
-                        if effective >= homing_range {
-                            continue;
-                        }
-                        let candidate = (priority, effective, (bx2, by2));
-                        let replace = match building_best {
-                            None => true,
-                            Some((bp, bd, _)) => {
-                                priority > bp || (priority == bp && effective < bd)
-                            }
-                        };
-                        if replace {
-                            building_best = Some(candidate);
-                        }
-                    }
-                    if let Some((_, _, aim)) = building_best {
-                        best = Some((0.0, aim));
-                    }
-                }
-            }
-            best.map(|(_, aim)| aim)
-        } else {
-            None
-        };
-        if let Some((tx, ty)) = homing_aim {
+        let candidate = world
+            .projectiles
+            .get(&id)
+            .filter(|p| p.homing_range > 0.0 && p.homing_power > 0.0001)
+            .map(|p| p.clone());
+        let homing_aim = candidate
+            .as_ref()
+            .and_then(|p| super::homing::aim(world, p, delta_ticks));
+        if let Some((tx, ty)) =
+            homing_aim.filter(|_| candidate.as_ref().is_some_and(|p| p.motion.is_none()))
+        {
             if let Some(mut projectile) = world.projectiles.get_mut(&id) {
                 // Official BulletType.updateHoming steering:
                 // vel.setAngle(Angles.moveToward(vel.angle(), angleTo(target),
@@ -2820,7 +2569,8 @@ pub(crate) fn simulate_projectiles(
             })
             .map(|p| p.clone());
         if let Some(projectile) = ballistic {
-            world_changed |= simulate_ballistic_projectile(world, out, id, projectile, delta_ticks);
+            world_changed |=
+                simulate_ballistic_projectile(world, out, id, projectile, delta_ticks, homing_aim);
             continue;
         }
         let impact = if let Some(mut projectile) = world.projectiles.get_mut(&id) {
@@ -3420,7 +3170,8 @@ fn advance_pending_projectiles(
     out: &dyn crate::network::outbound::FrameEmit,
     delta: f32,
 ) -> HashMap<i32, f32> {
-    let ids: Vec<_> = world.pending_projectiles.iter().map(|p| *p.key()).collect();
+    let mut ids: Vec<_> = world.pending_projectiles.iter().map(|p| *p.key()).collect();
+    ids.sort_unstable();
     let mut launched = HashMap::new();
     for id in ids {
         let ready = if let Some(mut shot) = world.pending_projectiles.get_mut(&id) {
@@ -3462,14 +3213,24 @@ fn advance_pending_projectiles(
                     projectile.target_y = source_y + heading.sin() * distance;
                     projectile.aim_x = aim_x;
                     projectile.aim_y = aim_y;
+                    projectile.launch_motion(
+                        world,
+                        id,
+                        heading.to_degrees(),
+                        pattern[2],
+                        (shooter.velocity_x, shooter.velocity_y),
+                    );
+                    let (angle, velocity_scale) = projectile
+                        .emission()
+                        .unwrap_or((heading.to_degrees(), pattern[2]));
                     if let Ok(payload) = encode_create_bullet_payload(
                         projectile.bullet_id,
                         projectile.team,
                         source_x,
                         source_y,
-                        heading.to_degrees(),
+                        angle,
                         projectile.damage,
-                        pattern[2],
+                        velocity_scale,
                         projectile.lifetime_scale,
                     ) {
                         if let Ok(updated) =
@@ -3478,6 +3239,12 @@ fn advance_pending_projectiles(
                             frame = updated;
                         }
                     }
+                }
+                if projectile.shooter_id < 0 {
+                    let angle = (projectile.target_y - projectile.source_y)
+                        .atan2(projectile.target_x - projectile.source_x)
+                        .to_degrees();
+                    projectile.launch_motion(world, id, angle, pattern[2], (0.0, 0.0));
                 }
                 world.projectiles.insert(id, projectile);
                 out.broadcast(frame);

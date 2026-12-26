@@ -170,11 +170,12 @@ pub(crate) fn damage_projectile_target(
             projectile.status_duration,
         ),
         ProjectileHit::Unit(id) => {
-            damage_allied_unit_combat(
+            damage_armored_unit(
                 world,
                 out,
                 id,
-                damage * projectile.armor_multiplier,
+                damage,
+                projectile.armor_multiplier,
                 projectile.status_effect,
                 projectile.status_duration,
             ) > 0.0
@@ -401,6 +402,26 @@ fn damage_allied_unit_combat(
     status_effect: i16,
     status_duration: f32,
 ) -> f32 {
+    damage_armored_unit(
+        world,
+        out,
+        unit_id,
+        damage,
+        1.0,
+        status_effect,
+        status_duration,
+    )
+}
+
+fn damage_armored_unit(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    unit_id: i32,
+    damage: f32,
+    armor_multiplier: f32,
+    status_effect: i16,
+    status_duration: f32,
+) -> f32 {
     let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
         return 0.0;
     };
@@ -408,7 +429,7 @@ fn damage_allied_unit_combat(
         return 0.0;
     }
     let health_before = snapshot.health;
-    let dealt = apply_incoming_unit_damage_in_world(world, &snapshot, damage, 1.0);
+    let dealt = apply_incoming_unit_damage_in_world(world, &snapshot, damage, armor_multiplier);
     let died = {
         let Some(mut unit) = world.enemies.get_mut(&unit_id) else {
             return 0.0;
@@ -893,6 +914,7 @@ pub(crate) fn spawn_reign_fragments(
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -974,6 +996,7 @@ pub(crate) fn spawn_cyerce_fragments(
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -1055,6 +1078,7 @@ pub(crate) fn spawn_toxopid_fragments(
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -1503,6 +1527,7 @@ pub(crate) fn apply_allied_splash_damage_for_team(
         building_damage_multiplier,
         true,
         true,
+        false,
     )
 }
 
@@ -1521,7 +1546,25 @@ pub(crate) fn apply_splash_damage_filtered(
     building_damage_multiplier: f32,
     air: bool,
     ground: bool,
+    scaled_splash: bool,
 ) -> bool {
+    let scale = |ux: f32, uy: f32, size: f32| {
+        let distance = (ux - x).hypot(uy - y);
+        let edge = if scaled_splash {
+            (distance - size * 0.5).max(0.0)
+        } else {
+            distance
+        };
+        if edge >= radius {
+            return None;
+        }
+        let fraction = if radius > 0.00001 {
+            1.0 - edge / radius
+        } else {
+            1.0
+        };
+        Some(damage * (fraction + (1.0 - fraction) * 0.4))
+    };
     let ids: Vec<_> = world
         .enemies
         .iter()
@@ -1529,10 +1572,21 @@ pub(crate) fn apply_splash_damage_filtered(
             let flying = unit.elevation >= 0.09
                 || crate::game::content::unit_movement(unit.unit_type).flying;
             unit.team != team
-                && (unit.x - x).hypot(unit.y - y) <= radius
-                && if flying { air } else { ground }
+                && unit.health > 0.0
+                && if flying {
+                    air
+                } else {
+                    ground && unit.elevation < 0.001
+                }
+                && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
+                    s.hittable || (s.vulnerable_with_payloads && !unit.payloads.is_empty())
+                })
         })
-        .map(|unit| unit.id)
+        .filter_map(|unit| {
+            let size = crate::game::content::unit_movement(unit.unit_type).hit_size;
+            let amount = scale(unit.x, unit.y, size)?;
+            Some((unit.id, amount, size))
+        })
         .collect();
     if crate::network::simulation::remaining::force_projector_absorbs_explosion(
         world, team, x, y, damage,
@@ -1541,10 +1595,19 @@ pub(crate) fn apply_splash_damage_filtered(
     }
     let mut dead = Vec::new();
     let mut changed = false;
-    for id in ids {
+    for (id, amount, size) in ids {
         if let Some(mut unit) = world.enemies.get_mut(&id) {
-            let scaled = damage * unit_damage_scale;
-            let dealt = apply_incoming_unit_damage_in_world(world, &unit, scaled, 1.0);
+            let dealt =
+                apply_incoming_unit_damage_in_world(world, &unit, amount, unit_damage_scale);
+            let dx = unit.x - x;
+            let dy = unit.y - y;
+            let distance = dx.hypot(dy);
+            if size > 0.0 && distance > 0.0 && radius > 0.0 {
+                let force = (1.0 - distance / radius).abs() * 2.0
+                    / (size * size * std::f32::consts::PI * distance);
+                unit.velocity_x += dx * force;
+                unit.velocity_y += dy * force;
+            }
             let absorbed = unit.shield.min(dealt);
             unit.shield -= absorbed;
             unit.health = (unit.health - (dealt - absorbed)).max(0.0);
@@ -1572,90 +1635,33 @@ pub(crate) fn apply_splash_damage_filtered(
         let players: Vec<_> = world
             .players
             .iter()
-            .filter(|p| !p.dead && p.team != team && (p.x - x).hypot(p.y - y) <= radius)
-            .map(|p| p.unit_id)
-            .collect();
-        for id in players {
-            if possessed_unit_id(world, id).is_none() {
-                changed |= damage_player(
-                    world,
-                    out,
-                    id,
-                    damage * unit_damage_scale,
-                    status_effect,
-                    status_duration,
+            .filter(|p| !p.dead && p.team != team)
+            .filter_map(|p| {
+                let kind = crate::network::wire::unit_control::player_core_unit_content_id(
+                    world, p.team, p.x, p.y,
                 );
+                scale(p.x, p.y, crate::game::content::unit_movement(kind).hit_size)
+                    .map(|amount| (p.unit_id, amount))
+            })
+            .collect();
+        for (id, amount) in players {
+            if possessed_unit_id(world, id).is_none() {
+                changed |= damage_player(world, out, id, amount, status_effect, status_duration);
             }
         }
     }
     if !ground {
         return changed;
     }
-    let mut seen = HashSet::new();
-    let mut core_teams = registered_core_teams(world);
-    if !core_teams.contains(&1) {
-        core_teams.push(1);
-    }
-    for core_team in core_teams {
-        if core_team == team {
-            continue;
-        }
-        let mut cores = team_core_snapshot(world, core_team);
-        if cores.is_empty() && core_team == 1 && *world.game_state.core_health.read() > 0.0 {
-            cores.push(TeamCore {
-                position: world.core_position,
-                block: 339,
-                health: *world.game_state.core_health.read(),
-                max_health: world.core_max_health,
-            });
-        }
-        for core in cores {
-            seen.insert(core.position);
-            let (cx, cy) = core_world_xy(core.position);
-            if (cx - x).hypot(cy - y) <= radius {
-                damage_core_at(
-                    world,
-                    out,
-                    core_team,
-                    core.position,
-                    damage * building_damage_multiplier,
-                );
-                changed = true;
-            }
-        }
-    }
-    let mut positions: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block != 0 && tile.team != team && seen.insert(tile.position))
-        .filter_map(|tile| {
-            let tile_x = (tile.position >> 16) as i16 as f32 * 8.0;
-            let tile_y = tile.position as i16 as f32 * 8.0;
-            ((tile_x - x).hypot(tile_y - y) <= radius).then_some(tile.position)
-        })
-        .collect();
-    positions.extend(world.base_buildings.iter().filter_map(|building| {
-        if building.team == team || !seen.insert(building.position) {
-            return None;
-        }
-        let building_x = (building.position >> 16) as i16 as f32 * 8.0;
-        let building_y = building.position as i16 as f32 * 8.0;
-        ((building_x - x).hypot(building_y - y) <= radius).then_some(building.position)
-    }));
-    for position in positions {
-        if let Some((destroyed, health)) =
-            damage_building(world, position, damage * building_damage_multiplier)
-        {
-            if destroyed {
-                if let Ok(frame) = encode_build_destroyed_frame(position) {
-                    out.broadcast(frame);
-                }
-            } else if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                out.broadcast(frame);
-            }
-            changed = true;
-        }
-    }
+    changed |= super::destruction::splash_structures(
+        world,
+        out,
+        team,
+        x,
+        y,
+        damage * building_damage_multiplier,
+        radius,
+    );
     changed
 }
 
@@ -1829,17 +1835,19 @@ pub(crate) fn apply_enemy_splash_damage(
 // Navanax EmpBulletType (158.1): radius = 100, healPercent = 20,
 // timeIncrease = 3, timeDuration = 60 * 20 = 1200, powerDamageScl = 3,
 // damage = 60 (so the power strike deals 60 * 3 = 180).
-pub(crate) const EMP_HEAL_PERCENT: f32 = 20.0;
-pub(crate) const EMP_TIME_INCREASE: f32 = 3.0;
-pub(crate) const EMP_TIME_DURATION: f32 = 1200.0;
-pub(crate) const EMP_POWER_DAMAGE_SCL: f32 = 3.0;
+/// A laser-absorbing structure intercepts the EMP before it reaches a unit
+/// or power building on the other side.
+fn emp_blocked(world: &DynamicWorld, team: u8, x: f32, y: f32, tx: f32, ty: f32) -> bool {
+    let packed = |x, y| (world_to_tile(x) << 16) | i32::from(world_to_tile(y) as u16);
+    crate::network::buildings::power::raycast_tiles(packed(x, y), packed(tx, ty), |cell| {
+        let block = crate::network::buildings::effective_block(world, cell);
+        crate::game::content::block_stats(block).absorb_lasers
+            && effective_building_team(world, cell) != team
+    })
+}
 
-/// Building-side Navanax EMP effects (bullet_id 60), applied once per impact on
-/// top of the regular splash: allied power buildings are healed for
-/// healPercent/100 * maxHealth and boosted timeIncrease x for timeDuration ticks,
-/// while enemy power buildings take damage * powerDamageScl. Mirrors
-/// EmpBulletType.hit; enemy units are already handled by the splash step
-/// (unitDamageScl 0.8 + electrified) and are not touched here.
+/// The electrical pulse follows radial damage. Its strength is independent
+/// of distance within the EMP radius, with an additional power-graph test.
 pub(crate) fn apply_emp_bullet_effects(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -1849,7 +1857,87 @@ pub(crate) fn apply_emp_bullet_effects(
     radius: f32,
     damage: f32,
 ) -> bool {
+    let Some(stats) = crate::game::bullet_catalog::bullet_stats(60) else {
+        return false;
+    };
     let mut changed = false;
+    let unshielded = |tx: f32, ty: f32, size: f32| {
+        crate::game::within(x, y, tx, ty, radius + size / 2.0)
+            && !emp_blocked(world, team, x, y, tx, ty)
+    };
+    let targets: Vec<_> = world
+        .enemies
+        .iter()
+        .filter_map(|u| {
+            let body = crate::game::unit_types::unit_stats(u.unit_type)?;
+            (u.team != team
+                && u.health > 0.0
+                && (body.hittable || (body.vulnerable_with_payloads && !u.payloads.is_empty())))
+            .then(|| {
+                (
+                    u.id,
+                    u.x,
+                    u.y,
+                    crate::game::content::unit_movement(u.unit_type).hit_size,
+                )
+            })
+        })
+        .collect();
+    for (id, ux, uy, size) in targets {
+        if unshielded(ux, uy, size) {
+            changed |= damage_allied_unit_combat(
+                world,
+                out,
+                id,
+                damage * stats.emp_unit_damage,
+                stats.status,
+                stats.status_duration,
+            ) > 0.0;
+        }
+    }
+    let players: Vec<_> = world
+        .players
+        .iter()
+        .filter(|p| !p.dead && p.team != team)
+        .map(|p| (p.unit_id, p.x, p.y, p.team))
+        .collect();
+    for (id, px, py, player_team) in players {
+        let kind = crate::network::wire::unit_control::player_core_unit_content_id(
+            world,
+            player_team,
+            px,
+            py,
+        );
+        if possessed_unit_id(world, id).is_none()
+            && unshielded(px, py, crate::game::content::unit_movement(kind).hit_size)
+        {
+            changed |= damage_player(
+                world,
+                out,
+                id,
+                damage * stats.emp_unit_damage,
+                stats.status,
+                stats.status_duration,
+            );
+        }
+    }
+    // Read all production before any building is disabled by the pulse.
+    let vertices = power_role_vertices(world);
+    let components = power_graph_components(world, &vertices);
+    let producing: HashSet<_> = vertices
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (tile, _))| {
+            effective_power_role(world, tile, 1.0)
+                .filter(|role| role.production > 0.0)
+                .map(|_| components[i])
+        })
+        .collect();
+    let active: HashSet<_> = vertices
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (tile, _))| producing.contains(&components[i]).then_some(tile.position))
+        .collect();
     let mut seen = HashSet::new();
     let mut positions: Vec<_> = world
         .tiles
@@ -1881,37 +1969,51 @@ pub(crate) fn apply_emp_bullet_effects(
                     .map(|building| (building.team, building.block))
             })
             .unwrap_or((0, 0));
-        if block == 0 || power_role(block).is_none() {
+        if block == 0 || !crate::game::content::block_stats(block).has_power {
             continue;
         }
         if building_team == team {
             if let Some(health) =
-                heal_building_for_team(world, position, team, EMP_HEAL_PERCENT, 0.0)
+                heal_building_for_team(world, position, team, stats.heal_percent, 0.0)
             {
                 if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
                     out.broadcast(frame);
                 }
                 changed = true;
             }
-            if block_can_emp_boost(block)
-                && building_time_scale(world, position) < EMP_TIME_INCREASE
+            if block_can_emp_boost(block) && building_time_scale(world, position) < stats.emp_boost
             {
                 world
                     .overdrive_boosts
                     .entry(position)
                     .and_modify(|boost| {
-                        boost.multiplier = boost.multiplier.max(EMP_TIME_INCREASE);
-                        boost.remaining_ticks = boost.remaining_ticks.max(EMP_TIME_DURATION);
+                        boost.multiplier = boost.multiplier.max(stats.emp_boost);
+                        boost.remaining_ticks = boost.remaining_ticks.max(stats.emp_duration);
                     })
                     .or_insert(TimedBoost {
-                        multiplier: EMP_TIME_INCREASE,
-                        remaining_ticks: EMP_TIME_DURATION,
+                        multiplier: stats.emp_boost,
+                        remaining_ticks: stats.emp_duration,
                     });
                 changed = true;
             }
-        } else if let Some((destroyed, health)) =
-            damage_building(world, position, damage * EMP_POWER_DAMAGE_SCL)
-        {
+        } else if active.contains(&position) {
+            let (tx, ty) =
+                crate::network::buildings::construction::building_world_center(position, block);
+            if emp_blocked(world, team, x, y, tx, ty) {
+                continue;
+            }
+            world.overdrive_boosts.insert(
+                position,
+                TimedBoost {
+                    multiplier: stats.emp_slowdown,
+                    remaining_ticks: stats.emp_duration,
+                },
+            );
+            let Some((destroyed, health)) =
+                damage_building(world, position, damage * stats.emp_power_damage)
+            else {
+                continue;
+            };
             if destroyed {
                 if let Ok(frame) = encode_build_destroyed_frame(position) {
                     out.broadcast(frame);
@@ -2174,6 +2276,7 @@ fn spawn_scathe_artillery_frags(
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,

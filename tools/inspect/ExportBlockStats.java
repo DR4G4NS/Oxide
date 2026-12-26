@@ -5,6 +5,8 @@ import mindustry.core.ContentLoader;
 import mindustry.game.Team;
 import mindustry.logic.Ranged;
 import mindustry.world.meta.BlockFlag;
+import mindustry.world.blocks.defense.Wall;
+import mindustry.world.blocks.defense.ShieldWall;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.blocks.production.Pump;
 import mindustry.world.blocks.production.SolidPump;
@@ -19,7 +21,7 @@ public final class ExportBlockStats {
         Vars.content.createBaseContent();
         Vars.state = new mindustry.core.GameState();
         Vars.content.init();
-        System.out.println("# id\tflags\titems\tliquids\talways_allow_deposit\titem_capacity\tliquid_capacity\tpower_capacity\trange\tliquid_filter\titem_filter\thas_building\thas_items\thas_liquids\toutput_liquid\tpump_liquid\tfloor_speed\tfloor_drag\tdrown_time\tshallow\tis_liquid\tfloor_damage\tfloor_status\tfloor_status_duration\tliquid_drop\tliquid_multiplier\tsize\tinsulated\tbase_explosiveness\texplosiveness_scale\tflammability_scale\texplosion_item_cap\tbuffered_power");
+        System.out.println("# id\tflags\titems\tliquids\talways_allow_deposit\titem_capacity\tliquid_capacity\tpower_capacity\trange\tliquid_filter\titem_filter\thas_building\thas_items\thas_liquids\toutput_liquid\tpump_liquid\tfloor_speed\tfloor_drag\tdrown_time\tshallow\tis_liquid\tfloor_damage\tfloor_status\tfloor_status_duration\tliquid_drop\tliquid_multiplier\tsize\tinsulated\tbase_explosiveness\texplosiveness_scale\tflammability_scale\texplosion_item_cap\tbuffered_power\ttargetable\ttarget_priority\tdeflect_chance\tlightning_chance\tlightning_damage\tlightning_length\tshield_health\tbreak_cooldown\tregen_speed\tabsorb_lasers\tcan_overdrive\thas_power\tpower_usage");
         for (var block : Vars.content.blocks()) {
             int flags = 0, liquids = 0, items = 0;
             for (var flag : BlockFlag.all) if (block.flags.contains(flag)) flags |= 1 << flag.ordinal();
@@ -30,7 +32,9 @@ public final class ExportBlockStats {
             int output = block instanceof GenericCrafter c && c.outputLiquid != null ? c.outputLiquid.liquid.id : -1;
             var floor = block instanceof mindustry.world.blocks.environment.Floor f ? f : null;
             int pump = block instanceof SolidPump s ? s.result.id : block instanceof Pump ? -2 : -1;
-            System.out.printf(Locale.ROOT, "%d\t%d\t%d\t%s\t%b\t%d\t%s\t%s\t%s\t%d\t%d\t%b\t%b\t%b\t%d\t%d\t%s\t%s\t%s\t%b\t%b\t%s\t%d\t%s\t%d\t%s\t%d\t%b\t%s\t%s\t%s\t%d\t%b%n", block.id, flags,
+            Wall wall = block instanceof Wall w ? w : null;
+            ShieldWall shield = block instanceof ShieldWall s ? s : null;
+            System.out.printf(Locale.ROOT, "%d\t%d\t%d\t%s\t%b\t%d\t%s\t%s\t%s\t%d\t%d\t%b\t%b\t%b\t%d\t%d\t%s\t%s\t%s\t%b\t%b\t%s\t%d\t%s\t%d\t%s\t%d\t%b\t%s\t%s\t%s\t%d\t%b\t%b\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%b\t%b\t%b\t%s%n", block.id, flags,
                 block.hasItems ? block.itemCapacity : 0,
                 block.hasLiquids ? block.liquidCapacity : 0f, block.alwaysAllowDeposit,
                 block.itemCapacity, block.liquidCapacity, block.consPower == null ? 0f : block.consPower.capacity,
@@ -51,7 +55,17 @@ public final class ExportBlockStats {
                 block.explosivenessScale,
                 block.flammabilityScale,
                 build == null ? 0 : build.explosionItemCap(),
-                block.consPower != null && block.consPower.buffered);
+                block.consPower != null && block.consPower.buffered,
+                block.targetable, block.priority,
+                wall == null ? -1f : wall.chanceDeflect,
+                wall == null ? -1f : wall.lightningChance,
+                wall == null ? 0f : wall.lightningDamage,
+                wall == null ? 0 : wall.lightningLength,
+                shield == null ? 0f : shield.shieldHealth,
+                shield == null ? 0f : shield.breakCooldown,
+                shield == null ? 0f : shield.regenSpeed,
+                block.absorbLasers, block.canOverdrive, block.hasPower,
+                block.consPower == null ? 0f : block.consPower.usage);
         }
     }
 }

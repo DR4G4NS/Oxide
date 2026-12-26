@@ -57,6 +57,19 @@ pub struct BlockStats {
     pub flammability_scale: f32,
     pub explosion_item_cap: i32,
     pub buffered_power: bool,
+    pub targetable: bool,
+    pub target_priority: f32,
+    pub deflect_chance: f32,
+    pub lightning_chance: f32,
+    pub lightning_damage: f32,
+    pub lightning_length: i32,
+    pub shield_health: f32,
+    pub break_cooldown: f32,
+    pub regen_speed: f32,
+    pub absorb_lasers: bool,
+    pub can_overdrive: bool,
+    pub has_power: bool,
+    pub power_usage: f32,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

@@ -1,0 +1,101 @@
+//! A projectile checks its building ray before unit collisions. The blast
+//! starts at the post-movement position unless the tile center is closer.
+use super::enemy::world_to_tile;
+use crate::game::bullet_catalog::bullet_stats;
+use crate::game::content::{block_health, block_size, block_under_bullets};
+use crate::network::buildings::power::raycast_tiles;
+use crate::network::world::{team_core_snapshot, DynamicWorld, Projectile, ProjectileHit};
+
+type Point = (f32, f32);
+
+#[derive(Clone, Copy)]
+pub(super) struct BuildingContact {
+    pub block: i16,
+    pub pos: i32,
+    pub team: u8,
+    pub point: Point,
+}
+
+impl BuildingContact {
+    pub(super) fn on_segment(
+        world: &DynamicWorld,
+        p: &Projectile,
+        target: ProjectileHit,
+        from: Point,
+        to: Point,
+    ) -> Option<Self> {
+        let (pos, block, team, health) = match target {
+            ProjectileHit::Core(team, pos) => {
+                let block = team_core_snapshot(world, team)
+                    .into_iter()
+                    .find(|b| b.position == pos)
+                    .map_or(339, |b| b.block);
+                (pos, block, team, block_health(block))
+            }
+            ProjectileHit::Building(pos) => {
+                let (block, team, health) = world
+                    .tiles
+                    .get(&pos)
+                    .map(|b| (b.block, b.team, b.health))
+                    .or_else(|| {
+                        world
+                            .base_buildings
+                            .get(&pos)
+                            .map(|b| (b.block, b.team, b.health))
+                    })?;
+                (pos, block, team, health)
+            }
+            _ => return None,
+        };
+        let stats = bullet_stats(p.bullet_id)?;
+        if team == p.team
+            && stats.heal_percent > 0.0
+            && (health >= block_health(block) || (5..=20).contains(&block))
+        {
+            return None;
+        }
+        let size = i32::from(block_size(block));
+        let left = (pos >> 16) - (size - 1) / 2;
+        let bottom = i32::from(pos as i16) - (size - 1) / 2;
+        let contains =
+            |x, y| (left..left + size).contains(&x) && (bottom..bottom + size).contains(&y);
+        let packed = |(x, y): Point| (world_to_tile(x) << 16) | i32::from(world_to_tile(y) as u16);
+        let origin = (p.source_x, p.source_y);
+        let aim = (world_to_tile(p.aim_x), world_to_tile(p.aim_y));
+        let aimed = p.enemy_target_position == Some(pos) || contains(aim.0, aim.1);
+        let under = block_under_bullets(block)
+            && team != p.team
+            && !stats.hit_under
+            && !aimed
+            && (p.aim_x != -1.0 || p.aim_y != -1.0);
+        let distance = |(x, y): Point, (tx, ty): Point| (x - tx) * (x - tx) + (y - ty) * (y - ty);
+        let mut point = None;
+        raycast_tiles(packed(from), packed(to), |cell| {
+            let cx = cell >> 16;
+            let cy = i32::from(cell as i16);
+            if !contains(cx, cy) {
+                return false;
+            }
+            let center = (cx as f32 * 8.0, cy as f32 * 8.0);
+            if under
+                && (!stats.pierce
+                    || distance(center, origin).sqrt()
+                        <= distance((aim.0 as f32 * 8.0, aim.1 as f32 * 8.0), origin).sqrt() + 2.0)
+            {
+                return false;
+            }
+            point = Some(if distance(from, center) < distance(from, to) {
+                center
+            } else {
+                to
+            });
+            true
+        });
+        Some(Self {
+            block,
+            pos,
+            team,
+            point: point?,
+        })
+    }
+}

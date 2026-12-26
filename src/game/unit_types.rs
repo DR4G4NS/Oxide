@@ -171,6 +171,8 @@ pub struct UnitStats {
     pub hittable: bool,
     pub killable: bool,
     pub vulnerable_with_payloads: bool,
+    pub targetable: bool,
+    pub knockback_multiplier: f32,
 }
 
 pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =

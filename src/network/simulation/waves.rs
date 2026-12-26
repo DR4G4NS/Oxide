@@ -226,7 +226,11 @@ pub fn simulate_enemy_point_defense(world: &DynamicWorld, delta_ticks: f32) -> b
                 let target = world
                     .projectiles
                     .iter()
-                    .filter(|projectile| projectile.team != defender.team)
+                    .filter(|projectile| {
+                        projectile.team != defender.team
+                            && crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
+                                .is_some_and(|b| b.hittable)
+                    })
                     .filter_map(|projectile| {
                         let (x, y) = projectile_position(&projectile);
                         let distance = (x - defender.x).hypot(y - defender.y);

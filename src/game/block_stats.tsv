@@ -1,448 +1,448 @@
-# id	flags	items	liquids	always_allow_deposit	item_capacity	liquid_capacity	power_capacity	range	liquid_filter	item_filter	has_building	has_items	has_liquids	output_liquid	pump_liquid	floor_speed	floor_drag	drown_time	shallow	is_liquid	floor_damage	floor_status	floor_status_duration	liquid_drop	liquid_multiplier	size	insulated	base_explosiveness	explosiveness_scale	flammability_scale	explosion_item_cap	buffered_power
-0	0	0	0.0	false	10	-1.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-1	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-2	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-3	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-4	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-5	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-6	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-7	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-8	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-9	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-10	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	6	false	0.0	1.0	1.0	10	false
-11	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	7	false	0.0	1.0	1.0	10	false
-12	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	8	false	0.0	1.0	1.0	10	false
-13	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	9	false	0.0	1.0	1.0	10	false
-14	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	10	false	0.0	1.0	1.0	10	false
-15	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	11	false	0.0	1.0	1.0	10	false
-16	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	12	false	0.0	1.0	1.0	10	false
-17	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	13	false	0.0	1.0	1.0	10	false
-18	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	14	false	0.0	1.0	1.0	10	false
-19	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	15	false	0.0	1.0	1.0	10	false
-20	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	16	false	0.0	1.0	1.0	10	false
-21	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.2	1.0	200.0	false	true	0.0	6	120.0	0	1.5	1	false	0.0	1.0	1.0	0	false
-22	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.5	1.0	0.0	false	true	0.0	6	90.0	0	1.0	1	false	0.0	1.0	1.0	0	false
-23	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.5	1.0	0.0	false	true	0.0	6	90.0	0	1.0	1	false	0.0	1.0	1.0	0	false
-24	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.18	1.0	200.0	false	true	0.0	6	140.0	0	1.5	1	false	0.0	1.0	1.0	0	false
-25	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.75	1.0	0.0	true	true	0.0	6	60.0	0	1.0	1	false	0.0	1.0	1.0	0	false
-26	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.8	1.0	0.0	true	true	0.0	6	50.0	0	1.0	1	false	0.0	1.0	1.0	0	false
-27	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.8	1.0	0.0	true	true	0.0	6	50.0	0	1.0	1	false	0.0	1.0	1.0	0	false
-28	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.19	1.0	230.0	false	true	0.0	12	240.0	2	1.0	1	false	0.0	1.0	1.0	0	false
-29	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.5	1.0	150.0	false	true	0.0	2	240.0	3	0.5	1	false	0.0	1.0	1.0	0	false
-30	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.19	1.0	230.0	false	true	0.0	8	240.0	1	1.0	1	false	0.0	1.0	1.0	0	false
-31	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-32	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-33	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-34	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-35	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-36	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-37	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-38	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-39	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-40	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-41	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-42	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.6	1.0	0.0	false	false	0.0	7	30.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-43	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-44	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-45	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-46	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-47	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-48	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-49	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-50	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-51	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-52	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-53	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-54	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-55	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-56	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-57	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-58	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.9	0.4	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-59	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.3	1.0	200.0	false	true	0.0	-1	0.0	5	1.0	1	false	0.0	1.0	1.0	0	false
-60	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-61	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-62	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-63	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-64	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-65	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-66	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-67	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-68	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-69	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-70	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-71	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-72	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-73	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-74	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.9	0.35	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-75	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	0.6	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-76	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-77	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-78	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-79	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-80	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-81	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-82	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-83	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-84	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-85	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-86	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-87	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-88	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-89	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-90	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-91	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-92	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-93	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-94	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-95	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-96	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-97	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-98	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-99	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-100	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-101	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-102	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-103	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-104	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-105	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-106	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-107	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-108	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-109	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-110	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-111	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-112	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-113	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-114	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-115	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-116	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-117	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-118	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-119	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-120	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-121	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-122	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-123	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-124	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-125	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-126	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-127	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-128	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-129	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-130	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-131	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-132	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-133	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-134	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-135	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-136	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-137	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-138	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-139	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-140	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-141	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-142	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-143	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-144	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-145	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-146	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-147	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-148	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-149	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-150	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-151	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-152	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-153	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-154	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-155	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-156	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-157	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-158	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-159	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-160	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-161	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-162	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-163	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-164	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-165	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-166	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-167	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-168	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-169	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-170	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-171	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-172	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-173	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-174	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-175	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-176	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-177	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-178	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-179	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-180	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-181	131088	10	0.0	false	10	10.0	0.0	0.0	0	32	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-182	131088	20	60.0	false	20	60.0	0.0	0.0	1	32	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false
-183	131088	10	0.0	false	10	10.0	0.0	0.0	0	48	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-184	131088	30	0.0	false	30	10.0	0.0	0.0	0	32816	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	30	false
-185	131088	10	0.0	false	10	10.0	0.0	0.0	0	18	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-186	131088	10	60.0	false	10	60.0	0.0	0.0	4	64	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-187	131088	30	0.0	false	30	10.0	0.0	0.0	0	144	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	30	false
-188	131088	20	0.0	false	20	10.0	0.0	0.0	0	579	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false
-189	131088	10	36.0	false	10	36.0	0.0	0.0	1	64	true	true	true	3	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-190	131088	10	0.0	false	10	10.0	0.0	0.0	0	50	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-191	131088	10	0.0	false	10	10.0	0.0	0.0	0	40960	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-192	131088	10	10.0	false	10	10.0	0.0	0.0	0	256	true	true	true	1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-193	131072	10	40.0	false	10	40.0	0.0	0.0	2	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-194	131072	20	72.0	false	20	72.0	0.0	0.0	2	256	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false
-195	131088	10	60.0	false	10	60.0	0.0	0.0	0	8192	true	true	true	2	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-196	131088	10	0.0	false	10	10.0	0.0	0.0	0	256	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-197	131088	10	60.0	false	10	60.0	0.0	0.0	4	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-198	0	0	10.0	false	10	10.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-199	147472	30	0.0	false	30	10.0	0.0	0.0	0	24	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	30	false
-200	131088	0	50.0	false	0	50.0	0.0	0.0	1	0	true	true	true	7	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	0	false
-201	131088	0	60.0	false	0	60.0	0.0	0.0	0	0	true	true	true	9	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	0	false
-202	131072	10	30.0	false	10	30.0	0.0	0.0	128	65536	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-203	131072	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	0	false
-204	131072	0	120.0	false	0	120.0	0.0	0.0	2	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	0	false
-205	131072	10	0.0	false	10	10.0	0.0	0.0	0	2048	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-206	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-207	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-208	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-209	0	0	10.0	false	10	10.0	0.0	0.0	2	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-210	131088	20	0.0	false	20	10.0	0.0	0.0	0	131080	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false
-211	131088	10	80.0	false	10	80.0	0.0	0.0	2	16	true	true	true	6	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-212	131088	20	400.0	false	20	400.0	0.0	0.0	2	512	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false
-213	131088	10	80.0	false	10	80.0	0.0	0.0	32	8	true	true	true	10	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-214	131088	40	40.0	false	40	40.0	0.0	0.0	128	144	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	40	false
-215	131072	20	10.0	false	20	10.0	0.0	0.0	512	128	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false
-216	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-217	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-218	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-219	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-220	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	true	0.0	1.0	1.0	10	false
-221	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	true	0.0	1.0	1.0	10	false
-222	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-223	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-224	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-225	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-226	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-227	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-228	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-229	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-230	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-231	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-232	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-233	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-234	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-235	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-236	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-237	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-238	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-239	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-240	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-241	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-242	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-243	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-244	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-245	65536	10	0.0	false	10	10.0	0.0	40.0	0	512	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-246	65536	10	0.0	false	10	10.0	0.0	85.0	0	2048	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-247	0	10	0.0	false	10	10.0	0.0	80.0	0	2048	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-248	0	10	0.0	false	10	10.0	0.0	200.0	0	2560	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-249	1024	10	60.0	false	10	60.0	0.0	0.0	9	2048	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-250	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-251	16384	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-252	16392	0	30.0	false	10	30.0	0.0	200.0	512	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-253	65536	10	10.0	false	10	10.0	0.0	0.0	256	2048	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-254	0	0	15.0	false	10	15.0	0.0	0.0	1024	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-255	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-256	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-257	0	3	0.0	false	3	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	3	false
-258	0	3	0.0	false	3	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	3	false
-259	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-260	0	3	0.0	false	3	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	3	false
-261	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-262	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-263	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-264	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-265	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-266	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false
-267	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	1	false
-268	0	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-269	0	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-270	0	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-271	131072	120	0.0	false	120	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	120	false
-272	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false
-273	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false
-274	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false
-275	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false
-276	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false
-277	0	4	0.0	false	4	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	4	false
-278	0	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-279	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-280	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-281	0	200	100.0	false	200	100.0	0.0	0.0	512	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	200	false
-282	4096	100	0.0	false	100	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	100	false
-283	0	0	20.0	false	10	20.0	0.0	0.0	0	0	true	false	true	-1	-2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-284	0	0	80.0	false	10	80.0	0.0	0.0	0	0	true	false	true	-1	-2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-285	0	0	200.0	false	10	200.0	0.0	0.0	0	0	true	false	true	-1	-2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-286	0	0	20.0	false	10	20.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.5	0.5	10	false
-287	0	0	40.0	false	10	40.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.4	0.4	10	false
-288	0	0	50.0	false	10	50.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.32	0.32	10	false
-289	0	0	120.0	false	10	120.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.16666667	0.16666667	10	false
-290	0	0	700.0	false	10	700.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-291	0	0	1800.0	false	10	1800.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-292	0	0	10.0	false	10	10.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-293	0	0	100.0	false	10	100.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.2	0.2	10	false
-294	0	0	100.0	false	10	100.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.2	0.2	10	false
-295	0	0	160.0	false	10	160.0	0.0	0.0	256	0	true	false	true	-1	-2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-296	0	0	50.0	false	10	50.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.4	0.4	10	false
-297	0	0	10.0	false	10	10.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-298	0	0	120.0	false	10	120.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.16666667	0.16666667	10	false
-299	0	0	150.0	false	10	150.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.26666668	0.26666668	10	false
-300	0	0	1000.0	false	10	1000.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-301	0	0	2700.0	false	10	2700.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-302	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-303	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-304	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-305	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	true	0.0	1.0	1.0	10	false
-306	64	0	0.0	false	10	10.0	4000.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	1.0	1.0	1.0	10	true
-307	64	0	0.0	false	10	10.0	50000.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	true
-308	131076	10	0.0	false	10	10.0	0.0	0.0	0	57376	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	5.0	1.0	1.0	10	false
-309	131076	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	5.0	1.0	1.0	10	false
-310	131076	10	60.0	false	10	60.0	0.0	0.0	1	57376	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	5.0	1.0	1.0	10	false
-311	131076	10	60.0	false	10	60.0	0.0	0.0	8	32768	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false
-312	131076	10	0.0	false	10	10.0	0.0	0.0	0	1050752	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	5.0	1.0	1.0	10	false
-313	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	5.0	1.0	1.0	10	false
-314	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false
-315	131204	30	30.0	false	30	30.0	0.0	0.0	8	128	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	30	false
-316	131204	10	80.0	false	10	80.0	0.0	0.0	8	16384	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	5.0	1.0	1.0	10	false
-317	16384	0	0.0	false	10	10.0	1000.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	true
-318	16384	0	0.0	false	10	10.0	40000.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	true
-319	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-320	147460	0	20.0	false	10	20.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false
-321	131076	0	100.0	false	10	100.0	0.0	0.0	160	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false
-322	131076	0	150.0	false	10	150.0	0.0	0.0	34	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false
-323	131076	0	30.0	false	10	30.0	0.0	0.0	1024	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	5.0	1.0	1.0	10	false
-324	131076	10	80.0	false	10	80.0	0.0	0.0	33	2048	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	5.0	1.0	1.0	10	false
-325	512	10	30.0	false	10	30.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-326	512	10	35.0	false	10	35.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-327	512	10	48.0	false	10	48.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-328	512	20	60.0	false	20	60.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	20	false
-329	0	0	40.0	false	10	40.0	0.0	0.0	0	0	true	false	true	-1	0	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-330	131088	10	80.0	false	10	80.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-331	0	10	40.0	false	10	40.0	0.0	0.0	1	16	true	true	true	-1	2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-332	131088	0	60.0	false	0	60.0	0.0	0.0	0	0	true	true	true	0	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	0	false
-333	16896	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-334	16896	20	10.0	false	20	10.0	0.0	0.0	256	8	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false
-335	16896	10	10.0	false	10	10.0	0.0	0.0	256	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-336	16896	20	30.0	false	20	30.0	0.0	0.0	768	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false
-337	16896	40	100.0	false	40	100.0	0.0	0.0	129	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	40	false
-338	16896	60	40.0	false	60	40.0	0.0	0.0	1280	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	60	false
-339	16385	4000	0.0	true	4000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	4000	false
-340	16385	9000	0.0	true	9000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	9000	false
-341	16385	13000	0.0	true	13000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	13000	false
-342	16385	2000	0.0	true	2000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	2000	false
-343	16385	3000	0.0	true	3000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	3000	false
-344	16385	4000	0.0	true	4000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	6	false	0.0	1.0	1.0	4000	false
-345	131074	300	0.0	false	300	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	300	false
-346	131074	1000	0.0	false	1000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	1000	false
-347	131074	160	0.0	false	160	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	160	false
-348	131074	900	0.0	false	900	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	900	false
-349	147464	10	20.0	false	10	20.0	0.0	160.0	9	521	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-350	147464	10	20.0	false	10	20.0	0.0	220.0	9	262	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-351	147464	10	20.0	false	10	20.0	0.0	60.0	9	32800	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-352	147464	10	20.0	false	10	20.0	0.0	235.0	9	33288	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-353	147720	0	10.0	false	10	10.0	0.0	110.0	15	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-354	147464	0	20.0	false	10	20.0	0.0	165.0	9	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-355	147464	0	20.0	false	10	20.0	0.0	90.0	9	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-356	16392	0	0.0	false	10	10.0	0.0	300.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-357	147464	10	20.0	false	10	20.0	0.0	240.0	9	53248	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-358	147464	10	20.0	false	10	20.0	0.0	190.0	9	33417	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-359	16392	0	0.0	false	10	10.0	0.0	180.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-360	147720	0	40.0	false	10	40.0	0.0	190.0	15	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-361	147464	10	20.0	false	10	20.0	0.0	90.0	9	192	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-362	147464	10	20.0	false	10	20.0	0.0	290.0	9	50696	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-363	147464	10	20.0	false	10	20.0	0.0	200.0	9	21508	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-364	147464	10	60.0	false	10	60.0	0.0	500.0	9	4096	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-365	147464	10	120.0	false	10	120.0	0.0	260.0	9	32904	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-366	147464	0	60.0	false	10	60.0	0.0	195.0	9	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-367	147464	10	20.0	false	10	20.0	0.0	190.0	1	720896	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-368	147464	10	20.0	false	10	20.0	0.0	125.0	1	262664	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-369	147464	0	50.0	false	10	50.0	0.0	130.0	1152	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-370	147464	10	20.0	false	10	20.0	0.0	390.0	257	786560	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-371	147464	10	20.0	false	10	20.0	0.0	310.0	1	135808	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-372	147464	0	0.0	false	10	20.0	0.0	368.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-373	147464	0	20.0	false	10	20.0	0.0	250.0	512	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-374	147464	10	20.0	false	10	20.0	0.0	1350.0	1	530432	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false
-375	147464	10	20.0	false	10	20.0	0.0	300.0	1	4096	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-376	147464	0	0.0	false	10	20.0	0.0	410.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-377	131072	60	0.0	false	60	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	60	false
-378	131072	60	0.0	false	60	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	60	false
-379	131072	70	0.0	false	70	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	70	false
-380	131072	80	0.0	false	80	10.0	0.0	0.0	0	520	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	80	false
-381	131072	260	0.0	false	260	10.0	0.0	0.0	0	580	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	260	false
-382	131072	1700	600.0	false	1700	600.0	0.0	0.0	8	1600	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	7	false	0.0	1.0	1.0	1700	false
-383	131072	2000	1800.0	false	2000	1800.0	0.0	0.0	8	7680	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	9	false	0.0	1.0	1.0	2000	false
-384	32	0	0.0	false	10	10.0	0.0	60.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-385	32	0	96.0	false	10	96.0	0.0	145.0	9	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-386	147456	100	0.0	false	100	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false
-387	147456	140	0.0	false	140	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	140	false
-388	147456	140	0.0	false	140	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	140	false
-389	131072	80	30.0	false	80	30.0	0.0	0.0	256	131584	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	80	false
-390	131072	120	30.0	false	120	30.0	0.0	0.0	256	131584	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	120	false
-391	131072	100	30.0	false	100	30.0	0.0	0.0	256	131584	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false
-392	131072	200	100.0	false	200	100.0	0.0	0.0	512	640	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	200	false
-393	139264	10	90.0	false	10	90.0	0.0	0.0	1024	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-394	139264	10	120.0	false	10	120.0	0.0	0.0	1024	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-395	139264	10	120.0	false	10	120.0	0.0	0.0	1024	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-396	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-397	32	0	30.0	false	10	30.0	0.0	100.0	128	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-398	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-399	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-400	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-401	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-402	147456	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-403	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-404	131072	100	0.0	false	100	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false
-405	131072	320	0.0	false	320	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	320	false
-406	131072	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-407	131072	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-408	147456	100	100.0	false	100	100.0	0.0	0.0	0	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false
-409	147456	100	100.0	false	100	100.0	0.0	0.0	0	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false
-410	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-411	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-412	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-413	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-414	0	0	10000.0	false	10	10000.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-415	0	0	10000.0	false	10	10000.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-416	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-417	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false
-418	131072	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false
-419	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-420	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-421	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-422	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-423	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-424	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-425	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-426	2048	100	0.0	false	100	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false
-427	2048	100	40.0	false	100	40.0	0.0	0.0	4	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	100	false
-428	0	100	3000.0	false	100	3000.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	100	false
-429	0	25000	0.0	false	25000	10.0	0.0	0.0	0	643	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	7	false	0.0	1.0	1.0	25000	false
-430	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-431	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-432	0	0	0.0	false	10	10.0	0.0	80.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-433	0	0	0.0	false	10	10.0	0.0	176.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-434	0	0	48.0	false	10	48.0	0.0	336.0	8	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-435	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-436	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-437	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-438	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	6	false	0.0	1.0	1.0	10	false
-439	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-440	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false
-441	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false
-442	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-443	0	0	0.0	false	10	10.0	0.0	3.4028235E38	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-444	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-445	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
-446	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false
+# id	flags	items	liquids	always_allow_deposit	item_capacity	liquid_capacity	power_capacity	range	liquid_filter	item_filter	has_building	has_items	has_liquids	output_liquid	pump_liquid	floor_speed	floor_drag	drown_time	shallow	is_liquid	floor_damage	floor_status	floor_status_duration	liquid_drop	liquid_multiplier	size	insulated	base_explosiveness	explosiveness_scale	flammability_scale	explosion_item_cap	buffered_power	targetable	target_priority	deflect_chance	lightning_chance	lightning_damage	lightning_length	shield_health	break_cooldown	regen_speed	absorb_lasers	can_overdrive	has_power	power_usage
+0	0	0	0.0	false	10	-1.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+1	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+2	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+3	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+4	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+5	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+6	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+7	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+8	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+9	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+10	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	6	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+11	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	7	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+12	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	8	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+13	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	9	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+14	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	10	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+15	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	11	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+16	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	12	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+17	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	13	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+18	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	14	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+19	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	15	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+20	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	16	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+21	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.2	1.0	200.0	false	true	0.0	6	120.0	0	1.5	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+22	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.5	1.0	0.0	false	true	0.0	6	90.0	0	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+23	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.5	1.0	0.0	false	true	0.0	6	90.0	0	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+24	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.18	1.0	200.0	false	true	0.0	6	140.0	0	1.5	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+25	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.75	1.0	0.0	true	true	0.0	6	60.0	0	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+26	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.8	1.0	0.0	true	true	0.0	6	50.0	0	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+27	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.8	1.0	0.0	true	true	0.0	6	50.0	0	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+28	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.19	1.0	230.0	false	true	0.0	12	240.0	2	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+29	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.5	1.0	150.0	false	true	0.0	2	240.0	3	0.5	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+30	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.19	1.0	230.0	false	true	0.0	8	240.0	1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+31	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+32	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+33	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+34	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+35	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+36	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+37	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+38	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+39	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+40	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+41	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+42	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.6	1.0	0.0	false	false	0.0	7	30.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+43	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+44	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+45	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+46	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+47	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+48	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+49	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+50	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+51	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+52	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+53	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+54	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+55	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+56	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+57	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+58	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.9	0.4	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+59	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.3	1.0	200.0	false	true	0.0	-1	0.0	5	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+60	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+61	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+62	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+63	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+64	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+65	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+66	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+67	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+68	32768	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+69	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+70	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+71	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+72	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+73	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+74	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	0.9	0.35	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+75	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	0.6	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+76	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+77	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+78	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+79	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+80	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+81	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+82	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+83	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+84	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+85	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+86	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+87	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+88	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+89	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+90	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+91	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+92	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+93	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+94	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+95	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+96	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+97	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+98	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+99	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+100	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+101	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+102	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+103	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+104	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+105	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+106	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+107	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+108	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+109	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+110	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+111	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+112	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+113	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+114	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+115	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+116	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+117	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+118	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+119	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+120	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+121	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+122	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+123	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+124	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+125	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+126	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+127	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+128	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+129	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+130	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+131	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+132	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+133	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+134	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+135	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+136	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+137	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+138	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+139	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+140	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+141	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+142	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+143	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+144	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+145	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+146	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+147	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+148	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+149	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+150	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+151	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+152	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+153	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+154	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+155	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+156	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+157	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+158	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+159	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+160	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+161	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+162	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+163	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+164	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+165	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+166	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+167	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+168	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+169	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+170	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+171	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+172	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+173	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+174	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+175	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+176	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+177	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+178	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+179	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+180	0	0	0.0	false	10	10.0	0.0	0.0	0	0	false	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+181	131088	10	0.0	false	10	10.0	0.0	0.0	0	32	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+182	131088	20	60.0	false	20	60.0	0.0	0.0	1	32	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.8
+183	131088	10	0.0	false	10	10.0	0.0	0.0	0	48	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.5
+184	131088	30	0.0	false	30	10.0	0.0	0.0	0	32816	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	30	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	4.0
+185	131088	10	0.0	false	10	10.0	0.0	0.0	0	18	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.6
+186	131088	10	60.0	false	10	60.0	0.0	0.0	4	64	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.0
+187	131088	30	0.0	false	30	10.0	0.0	0.0	0	144	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	30	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	5.0
+188	131088	20	0.0	false	20	10.0	0.0	0.0	0	579	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	4.0
+189	131088	10	36.0	false	10	36.0	0.0	0.0	1	64	true	true	true	3	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.0
+190	131088	10	0.0	false	10	10.0	0.0	0.0	0	50	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.2
+191	131088	10	0.0	false	10	10.0	0.0	0.0	0	40960	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.4
+192	131088	10	10.0	false	10	10.0	0.0	0.0	0	256	true	true	true	1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.0
+193	131072	10	40.0	false	10	40.0	0.0	0.0	2	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.1
+194	131072	20	72.0	false	20	72.0	0.0	0.0	2	256	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	4.0
+195	131088	10	60.0	false	10	60.0	0.0	0.0	0	8192	true	true	true	2	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.7
+196	131088	10	0.0	false	10	10.0	0.0	0.0	0	256	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.5
+197	131088	10	60.0	false	10	60.0	0.0	0.0	4	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.7
+198	0	0	10.0	false	10	10.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.5
+199	147472	30	0.0	false	30	10.0	0.0	0.0	0	24	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	30	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	5.0
+200	131088	0	50.0	false	0	50.0	0.0	0.0	1	0	true	true	true	7	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.0
+201	131088	0	60.0	false	0	60.0	0.0	0.0	0	0	true	true	true	9	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	2.0
+202	131072	10	30.0	false	10	30.0	0.0	0.0	128	65536	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.5
+203	131072	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	1.6666666
+204	131072	0	120.0	false	0	120.0	0.0	0.0	2	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+205	131072	10	0.0	false	10	10.0	0.0	0.0	0	2048	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+206	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+207	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+208	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+209	0	0	10.0	false	10	10.0	0.0	0.0	2	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+210	131088	20	0.0	false	20	10.0	0.0	0.0	0	131080	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	2.0
+211	131088	10	80.0	false	10	80.0	0.0	0.0	2	16	true	true	true	6	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.033333335
+212	131088	20	400.0	false	20	400.0	0.0	0.0	2	512	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.5
+213	131088	10	80.0	false	10	80.0	0.0	0.0	32	8	true	true	true	10	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	2.0
+214	131088	40	40.0	false	40	40.0	0.0	0.0	128	144	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	40	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	8.0
+215	131072	20	10.0	false	20	10.0	0.0	0.0	512	128	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+216	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+217	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+218	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+219	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+220	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	true	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	true	false	false	0.0
+221	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	true	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	true	false	false	0.0
+222	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+223	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+224	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	10.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+225	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	10.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+226	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	0.05	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+227	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	0.05	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+228	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+229	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+230	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+231	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+232	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+233	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+234	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+235	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+236	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+237	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+238	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+239	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+240	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	0.05	30.0	17	0.0	0.0	0.0	false	false	false	0.0
+241	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	0.05	30.0	17	0.0	0.0	0.0	false	false	false	0.0
+242	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+243	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	-1.0	-1.0	20.0	17	0.0	0.0	0.0	false	false	false	0.0
+244	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	-3.0	8.0	-1.0	20.0	17	900.0	600.0	2.0	false	false	true	0.05
+245	65536	10	0.0	false	10	10.0	0.0	40.0	0	512	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.3
+246	65536	10	0.0	false	10	10.0	0.0	85.0	0	2048	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.5
+247	0	10	0.0	false	10	10.0	0.0	80.0	0	2048	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	3.5
+248	0	10	0.0	false	10	10.0	0.0	200.0	0	2560	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	10.0
+249	1024	10	60.0	false	10	60.0	0.0	0.0	9	2048	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	4.0
+250	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	false	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+251	16384	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.6
+252	16392	0	30.0	false	10	30.0	0.0	200.0	512	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.0
+253	65536	10	10.0	false	10	10.0	0.0	0.0	256	2048	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.0
+254	0	0	15.0	false	10	15.0	0.0	0.0	1024	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.6666666
+255	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	5.0
+256	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	5.0
+257	0	3	0.0	false	3	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	3	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+258	0	3	0.0	false	3	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	3	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+259	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+260	0	3	0.0	false	3	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	3	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+261	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+262	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+263	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.3
+264	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+265	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+266	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+267	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	1	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+268	0	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+269	0	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+270	0	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+271	131072	120	0.0	false	120	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	120	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.75
+272	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+273	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+274	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+275	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+276	0	1	0.0	false	1	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	1	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+277	0	4	0.0	false	4	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	4	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+278	0	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+279	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.016666668
+280	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.05
+281	0	200	100.0	false	200	100.0	0.0	0.0	512	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	200	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.13333334
+282	4096	100	0.0	false	100	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	100	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+283	0	0	20.0	false	10	20.0	0.0	0.0	0	0	true	false	true	-1	-2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+284	0	0	80.0	false	10	80.0	0.0	0.0	0	0	true	false	true	-1	-2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.3
+285	0	0	200.0	false	10	200.0	0.0	0.0	0	0	true	false	true	-1	-2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.3
+286	0	0	20.0	false	10	20.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.5	0.5	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+287	0	0	40.0	false	10	40.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.4	0.4	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+288	0	0	50.0	false	10	50.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.32	0.32	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+289	0	0	120.0	false	10	120.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.16666667	0.16666667	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+290	0	0	700.0	false	10	700.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+291	0	0	1800.0	false	10	1800.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+292	0	0	10.0	false	10	10.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+293	0	0	100.0	false	10	100.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.2	0.2	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+294	0	0	100.0	false	10	100.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.2	0.2	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.3
+295	0	0	160.0	false	10	160.0	0.0	0.0	256	0	true	false	true	-1	-2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+296	0	0	50.0	false	10	50.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.4	0.4	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+297	0	0	10.0	false	10	10.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+298	0	0	120.0	false	10	120.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.16666667	0.16666667	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+299	0	0	150.0	false	10	150.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	0.26666668	0.26666668	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+300	0	0	1000.0	false	10	1000.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+301	0	0	2700.0	false	10	2700.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+302	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.0
+303	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.0
+304	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.0
+305	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	true	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+306	64	0	0.0	false	10	10.0	4000.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	1.0	1.0	1.0	10	true	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.0
+307	64	0	0.0	false	10	10.0	50000.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	true	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.0
+308	131076	10	0.0	false	10	10.0	0.0	0.0	0	57376	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+309	131076	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+310	131076	10	60.0	false	10	60.0	0.0	0.0	1	57376	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+311	131076	10	60.0	false	10	60.0	0.0	0.0	8	32768	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+312	131076	10	0.0	false	10	10.0	0.0	0.0	0	1050752	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+313	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+314	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+315	131204	30	30.0	false	30	30.0	0.0	0.0	8	128	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	30	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+316	131204	10	80.0	false	10	80.0	0.0	0.0	8	16384	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	25.0
+317	16384	0	0.0	false	10	10.0	1000.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	true	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+318	16384	0	0.0	false	10	10.0	40000.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	true	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+319	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.0
+320	147460	0	20.0	false	10	20.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+321	131076	0	100.0	false	10	100.0	0.0	0.0	160	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+322	131076	0	150.0	false	10	150.0	0.0	0.0	34	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+323	131076	0	30.0	false	10	30.0	0.0	0.0	1024	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+324	131076	10	80.0	false	10	80.0	0.0	0.0	33	2048	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	5.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.0
+325	512	10	30.0	false	10	30.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+326	512	10	35.0	false	10	35.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+327	512	10	48.0	false	10	48.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.1
+328	512	20	60.0	false	20	60.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	20	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.0
+329	0	0	40.0	false	10	40.0	0.0	0.0	0	0	true	false	true	-1	0	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.5
+330	131088	10	80.0	false	10	80.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.3333334
+331	0	10	40.0	false	10	40.0	0.0	0.0	1	16	true	true	true	-1	2	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.0
+332	131088	0	60.0	false	0	60.0	0.0	0.0	0	0	true	true	true	0	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.5
+333	16896	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.18333334
+334	16896	20	10.0	false	20	10.0	0.0	0.0	256	8	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.0
+335	16896	10	10.0	false	10	10.0	0.0	0.0	256	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.15
+336	16896	20	30.0	false	20	30.0	0.0	0.0	768	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	20	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.8
+337	16896	40	100.0	false	40	100.0	0.0	0.0	129	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	40	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	2.6666667
+338	16896	60	40.0	false	60	40.0	0.0	0.0	1280	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	60	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	6.0
+339	16385	4000	0.0	true	4000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	4000	false	true	2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+340	16385	9000	0.0	true	9000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	9000	false	true	2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+341	16385	13000	0.0	true	13000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	13000	false	true	2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+342	16385	2000	0.0	true	2000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	2000	false	true	2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+343	16385	3000	0.0	true	3000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	3000	false	true	2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+344	16385	4000	0.0	true	4000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	6	false	0.0	1.0	1.0	4000	false	true	2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+345	131074	300	0.0	false	300	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	300	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+346	131074	1000	0.0	false	1000	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	1000	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+347	131074	160	0.0	false	160	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	160	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+348	131074	900	0.0	false	900	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	900	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+349	147464	10	20.0	false	10	20.0	0.0	160.0	9	521	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+350	147464	10	20.0	false	10	20.0	0.0	220.0	9	262	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+351	147464	10	20.0	false	10	20.0	0.0	60.0	9	32800	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+352	147464	10	20.0	false	10	20.0	0.0	235.0	9	33288	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+353	147720	0	10.0	false	10	10.0	0.0	110.0	15	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+354	147464	0	20.0	false	10	20.0	0.0	165.0	9	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	6.0
+355	147464	0	20.0	false	10	20.0	0.0	90.0	9	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.3
+356	16392	0	0.0	false	10	10.0	0.0	300.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.3
+357	147464	10	20.0	false	10	20.0	0.0	240.0	9	53248	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+358	147464	10	20.0	false	10	20.0	0.0	190.0	9	33417	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+359	16392	0	0.0	false	10	10.0	0.0	180.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	8.0
+360	147720	0	40.0	false	10	40.0	0.0	190.0	15	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+361	147464	10	20.0	false	10	20.0	0.0	90.0	9	192	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+362	147464	10	20.0	false	10	20.0	0.0	290.0	9	50696	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+363	147464	10	20.0	false	10	20.0	0.0	200.0	9	21508	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+364	147464	10	60.0	false	10	60.0	0.0	500.0	9	4096	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	10.0
+365	147464	10	120.0	false	10	120.0	0.0	260.0	9	32904	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+366	147464	0	60.0	false	10	60.0	0.0	195.0	9	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	17.0
+367	147464	10	20.0	false	10	20.0	0.0	190.0	1	720896	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+368	147464	10	20.0	false	10	20.0	0.0	125.0	1	262664	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+369	147464	0	50.0	false	10	50.0	0.0	130.0	1152	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+370	147464	10	20.0	false	10	20.0	0.0	390.0	257	786560	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+371	147464	10	20.0	false	10	20.0	0.0	310.0	1	135808	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+372	147464	0	0.0	false	10	20.0	0.0	368.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	5.0
+373	147464	0	20.0	false	10	20.0	0.0	250.0	512	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.3333333
+374	147464	10	20.0	false	10	20.0	0.0	1350.0	1	530432	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+375	147464	10	20.0	false	10	20.0	0.0	300.0	1	4096	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+376	147464	0	0.0	false	10	20.0	0.0	410.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	1.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	40.0
+377	131072	60	0.0	false	60	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	60	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.2
+378	131072	60	0.0	false	60	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	60	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.2
+379	131072	70	0.0	false	70	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	70	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.2
+380	131072	80	0.0	false	80	10.0	0.0	0.0	0	520	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	80	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.0
+381	131072	260	0.0	false	260	10.0	0.0	0.0	0	580	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	260	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	6.0
+382	131072	1700	600.0	false	1700	600.0	0.0	0.0	8	1600	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	7	false	0.0	1.0	1.0	1700	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	13.0
+383	131072	2000	1800.0	false	2000	1800.0	0.0	0.0	8	7680	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	9	false	0.0	1.0	1.0	2000	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	25.0
+384	32	0	0.0	false	10	10.0	0.0	60.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.0
+385	32	0	96.0	false	10	96.0	0.0	145.0	9	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	5.0
+386	147456	100	0.0	false	100	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.5
+387	147456	140	0.0	false	140	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	140	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.5
+388	147456	140	0.0	false	140	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	140	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.5
+389	131072	80	30.0	false	80	30.0	0.0	0.0	256	131584	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	80	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.0
+390	131072	120	30.0	false	120	30.0	0.0	0.0	256	131584	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	120	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	2.5
+391	131072	100	30.0	false	100	30.0	0.0	0.0	256	131584	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	2.5
+392	131072	200	100.0	false	200	100.0	0.0	0.0	512	640	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	200	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	4.5
+393	139264	10	90.0	false	10	90.0	0.0	0.0	1024	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	2.5
+394	139264	10	120.0	false	10	120.0	0.0	0.0	1024	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	2.5
+395	139264	10	120.0	false	10	120.0	0.0	0.0	1024	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.0
+396	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.5
+397	32	0	30.0	false	10	30.0	0.0	100.0	128	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.0
+398	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+399	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+400	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+401	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+402	147456	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.5
+403	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.0
+404	131072	100	0.0	false	100	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	1.0
+405	131072	320	0.0	false	320	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	320	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.0
+406	131072	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	2.5
+407	131072	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	5.0
+408	147456	100	100.0	false	100	100.0	0.0	0.0	0	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.0
+409	147456	100	100.0	false	100	100.0	0.0	0.0	0	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	2.0
+410	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	true	0.0
+411	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	3.4028235E38
+412	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+413	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+414	0	0	10000.0	false	10	10000.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+415	0	0	10000.0	false	10	10000.0	0.0	0.0	0	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+416	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+417	131072	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	5	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+418	131072	0	0.0	false	0	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	0	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+419	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	false	-2.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+420	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.05
+421	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+422	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+423	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+424	0	10	0.0	false	10	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	0.0
+425	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+426	2048	100	0.0	false	100	10.0	0.0	0.0	0	0	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	100	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	4.0
+427	2048	100	40.0	false	100	40.0	0.0	0.0	4	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	100	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	8.0
+428	0	100	3000.0	false	100	3000.0	0.0	0.0	1	0	true	true	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	4	false	0.0	1.0	1.0	100	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+429	0	25000	0.0	false	25000	10.0	0.0	0.0	0	643	true	true	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	7	false	0.0	1.0	1.0	25000	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	true	10.0
+430	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+431	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+432	0	0	0.0	false	10	10.0	0.0	80.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+433	0	0	0.0	false	10	10.0	0.0	176.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+434	0	0	48.0	false	10	48.0	0.0	336.0	8	0	true	false	true	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+435	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+436	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+437	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+438	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	6	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+439	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+440	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	2	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+441	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	3	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+442	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	true	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+443	0	0	0.0	false	10	10.0	0.0	3.4028235E38	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	false	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+444	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	false	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	false	false	0.0
+445	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	false	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0
+446	0	0	0.0	false	10	10.0	0.0	0.0	0	0	true	false	false	-1	-1	1.0	1.0	0.0	false	false	0.0	-1	0.0	-1	1.0	1	false	0.0	1.0	1.0	10	false	false	0.0	-1.0	-1.0	0.0	0	0.0	0.0	0.0	false	true	false	0.0

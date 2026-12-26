@@ -1,0 +1,286 @@
+//! Moving rounds integrate velocity in world coordinates. The initial update
+//! is at the muzzle, which matters for delayed bursts and close targets.
+use crate::engine::arc_rand::ArcRand;
+use crate::game::bullet_catalog::{bullet_collision, bullet_stats, BulletStats};
+use crate::game::{arc_angle, arc_cos, arc_sin};
+use crate::network::units::unit_move_toward_angle;
+use crate::network::world::{BulletMotion, DynamicWorld, Projectile};
+
+type Point = (f32, f32);
+
+fn polar(angle: f32, speed: f32) -> Point {
+    let a = angle.to_radians();
+    (speed * arc_cos(a), speed * arc_sin(a))
+}
+
+fn length(x: f32, y: f32) -> f32 {
+    (x * x + y * y).sqrt()
+}
+
+fn scaled(rand: &mut ArcRand, low: f32, high: f32) -> f32 {
+    if low == 1.0 && high == 1.0 {
+        1.0
+    } else {
+        low + rand.next_float() * (high - low)
+    }
+}
+
+impl BulletMotion {
+    fn next_position(self, delta: f32) -> Point {
+        if self.age == 0.0 {
+            (self.x, self.y)
+        } else {
+            (self.x + self.vx * delta, self.y + self.vy * delta)
+        }
+    }
+
+    fn steer(&mut self, point: Point, delta: f32) {
+        let angle = unit_move_toward_angle(
+            arc_angle(self.vx, self.vy),
+            arc_angle(point.0 - self.x, point.1 - self.y),
+            delta,
+        );
+        (self.vx, self.vy) = polar(angle, length(self.vx, self.vy));
+    }
+
+    fn update(
+        &mut self,
+        stats: &BulletStats,
+        delta: f32,
+        target: Option<Point>,
+        aim: Option<Point>,
+    ) {
+        (self.x, self.y) = self.next_position(delta);
+        if self.age != 0.0 {
+            let drag = (1.0 - stats.drag * delta).max(0.0);
+            self.vx *= drag;
+            self.vy *= drag;
+        }
+        if stats.accel != 0.0 {
+            let speed = length(self.vx, self.vy);
+            if speed > 0.0 {
+                let scale = (speed + stats.accel * delta) / speed;
+                self.vx *= scale;
+                self.vy *= scale;
+            }
+        }
+        if let Some(point) = target {
+            self.steer(point, stats.homing_power * delta * 50.0);
+        }
+        if let Some(point) = aim {
+            self.steer(point, stats.follow_aim_speed * delta);
+        }
+        if self.weave != 0.0 {
+            let phase =
+                f64::from(self.age) / f64::from(stats.weave_scale) + std::f64::consts::FRAC_PI_2;
+            let turn = f64::from((phase.sin() as f32 * self.weave * delta).to_radians());
+            let (sin, cos) = (turn.sin() as f32, turn.cos() as f32);
+            (self.vx, self.vy) = (self.vx * cos - self.vy * sin, self.vy * cos + self.vx * sin);
+        }
+        self.age += delta;
+    }
+
+    pub(crate) fn heading(self) -> (f32, f32) {
+        (arc_angle(self.vx, self.vy), length(self.vx, self.vy))
+    }
+}
+
+impl Projectile {
+    /// The client constructs a bullet with no owner. Encode the effective
+    /// velocity here so replays and clients also inherit shooter motion.
+    pub(super) fn emission(&self) -> Option<Point> {
+        let stats = bullet_stats(self.bullet_id)?;
+        let (angle, speed) = self.motion?.heading();
+        Some((angle, speed / stats.speed))
+    }
+
+    pub(crate) fn segment(&self, delta: f32) -> (Point, Point) {
+        if let Some(motion) = self.motion {
+            return ((motion.x, motion.y), motion.next_position(delta.max(0.0)));
+        }
+        let position = |remaining: f32| {
+            let t = if self.total_ticks <= 0.00001 {
+                1.0
+            } else {
+                (1.0 - remaining / self.total_ticks).clamp(0.0, 1.0)
+            };
+            (
+                self.source_x + (self.target_x - self.source_x) * t,
+                self.source_y + (self.target_y - self.source_y) * t,
+            )
+        };
+        (
+            position(self.remaining_ticks),
+            position(self.remaining_ticks - delta.max(0.0)),
+        )
+    }
+
+    /// Snapshot velocity only once the shot has actually left the mount.
+    pub(super) fn launch_motion(
+        &mut self,
+        world: &DynamicWorld,
+        id: i32,
+        angle: f32,
+        velocity_scale: f32,
+        owner: Point,
+    ) {
+        let Some(stats) = bullet_stats(self.bullet_id) else {
+            return;
+        };
+        if self.damage_interval.is_some()
+            || !bullet_collision(self.bullet_id).collides
+            || stats.speed <= 0.0
+            || stats.instant_disappear
+        {
+            return;
+        }
+        let (angle, speed, mut lifetime) = {
+            let mut effects = world.game_state.extras.destruction.lock();
+            let rand = &mut effects.rand;
+            let angle = angle + (stats.angle_offset + rand.range(stats.random_angle_offset));
+            let speed = stats.speed
+                * velocity_scale
+                * scaled(
+                    rand,
+                    stats.velocity_scale_rand_min,
+                    stats.velocity_scale_rand_max,
+                );
+            let lifetime = stats.lifetime
+                * self.lifetime_scale
+                * scaled(rand, stats.life_scale_rand_min, stats.life_scale_rand_max);
+            (angle, speed, lifetime)
+        };
+        let (mut vx, mut vy) = polar(angle, speed);
+        if stats.keep_velocity {
+            let old = length(vx, vy);
+            vx += owner.0;
+            vy += owner.1;
+            let new = length(vx, vy);
+            if stats.scale_keep_velocity && new > old {
+                lifetime *= old / new;
+            }
+        }
+        let mut weave = stats.weave_mag;
+        if weave != 0.0 && stats.weave_random {
+            // Arc randomSeed(id, 0, 1) discards one draw for a power-of-two upper endpoint.
+            let mut local = ArcRand::new(i64::from(id));
+            local.next_long();
+            if local.below(2) == 1 {
+                weave = -weave;
+            }
+        }
+        self.motion = Some(BulletMotion {
+            x: self.source_x,
+            y: self.source_y,
+            vx,
+            vy,
+            age: 0.0,
+            weave,
+            launched: *world.game_state.simulation_time.read(),
+            last_interval: 0.0,
+            detonate: None,
+        });
+        self.total_ticks = lifetime;
+        self.remaining_ticks = lifetime;
+        self.lifetime_scale = lifetime / stats.lifetime.max(0.00001);
+        if stats.keep_velocity && owner != (0.0, 0.0) {
+            self.target_x = self.source_x + vx * lifetime;
+            self.target_y = self.source_y + vy * lifetime;
+        }
+    }
+
+    pub(super) fn advance_motion(
+        &mut self,
+        world: &DynamicWorld,
+        delta: f32,
+        target: Option<Point>,
+    ) {
+        let Some(motion) = &mut self.motion else {
+            return;
+        };
+        let Some(stats) = bullet_stats(self.bullet_id) else {
+            return;
+        };
+        let aim = if stats.follow_aim_speed > 0.0 {
+            world
+                .weapon_aims
+                .get(&(false, self.shooter_id))
+                .map(|entry| *entry)
+        } else {
+            None
+        };
+        let age = motion.age;
+        let primed = motion.detonate;
+        motion.update(stats, delta, target, aim);
+        // BulletType checks interval shots and proximity in this order,
+        // sharing timer 2. Malign emits lightning instead of priming a blast.
+        let now = motion.launched + age;
+        if stats.interval_bullet >= 0
+            && age >= stats.interval_delay
+            && (now - motion.last_interval >= stats.bullet_interval || now < motion.last_interval)
+        {
+            motion.last_interval = now;
+        }
+        if stats.flak_range > 0.0
+            && age >= stats.flak_delay
+            && motion.detonate.is_none()
+            && (now - motion.last_interval >= stats.flak_interval || now < motion.last_interval)
+        {
+            motion.last_interval = now;
+            if in_flak_range(
+                world,
+                self.team,
+                self.bullet_id,
+                motion.x,
+                motion.y,
+                stats.flak_range,
+            ) {
+                motion.detonate = Some(age + stats.explode_delay);
+            }
+        }
+        self.remaining_ticks = if primed.is_some_and(|deadline| age >= deadline) {
+            0.0
+        } else {
+            self.total_ticks - motion.age
+        };
+        self.target_x = motion.x + motion.vx * self.remaining_ticks;
+        self.target_y = motion.y + motion.vy * self.remaining_ticks;
+    }
+}
+
+fn in_flak_range(world: &DynamicWorld, team: u8, id: i16, x: f32, y: f32, range: f32) -> bool {
+    let collision = bullet_collision(id);
+    let hit = |kind, tx, ty| {
+        let size = crate::game::content::unit_movement(kind).hit_size;
+        crate::game::within(x, y, tx, ty, range + size * 0.5)
+    };
+    if world.enemies.iter().any(|unit| {
+        let air =
+            crate::game::content::unit_movement(unit.unit_type).flying || unit.elevation >= 0.09;
+        unit.team != team
+            && unit.health > 0.0
+            && ((collision.air && air) || (collision.ground && !air && unit.elevation < 0.001))
+            && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
+                s.targetable || (s.vulnerable_with_payloads && !unit.payloads.is_empty())
+            })
+            && hit(unit.unit_type, unit.x, unit.y)
+    }) {
+        return true;
+    }
+    collision.air
+        && world.players.iter().any(|player| {
+            !player.dead
+                && player.team != team
+                && crate::network::world::possessed_unit_id(world, player.unit_id).is_none()
+                && hit(
+                    crate::network::wire::unit_control::player_core_unit_content_id(
+                        world,
+                        player.team,
+                        player.x,
+                        player.y,
+                    ),
+                    player.x,
+                    player.y,
+                )
+        })
+}
