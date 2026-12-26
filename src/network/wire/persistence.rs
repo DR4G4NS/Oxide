@@ -1131,6 +1131,19 @@ pub(crate) fn encode_construct_finish(
     )
 }
 
+/// A restored job or historical building has no living author. TypeIO
+/// reserves a complete five-byte null reference for that case.
+pub(crate) fn write_builder_ref(payload: &mut Vec<u8>, unit: i32) -> std::io::Result<()> {
+    use crate::network::codec::Writes;
+    if unit < 0 {
+        payload.write_b(0)?;
+        payload.write_i(0)
+    } else {
+        payload.write_b(2)?;
+        payload.write_i(unit)
+    }
+}
+
 pub(crate) fn encode_construct_finish_for_unit(
     unit_id: i32,
     position: i32,
@@ -1143,8 +1156,7 @@ pub(crate) fn encode_construct_finish_for_unit(
     let mut payload = Vec::new();
     payload.write_i(position)?;
     payload.write_s(block)?;
-    payload.write_b(2)?; // normal unit reference
-    payload.write_i(unit_id)?;
+    write_builder_ref(&mut payload, unit_id)?;
     payload.write_b(rotation)?;
     payload.write_b(team)?;
     payload.extend_from_slice(&outbound_typeio_object(config));

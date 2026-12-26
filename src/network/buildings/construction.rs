@@ -31,7 +31,7 @@ use crate::network::units::unit_orders::{unit_construction_work, unit_within_bui
 use crate::network::wire::auth::{actor_action_allowed, player_team};
 use crate::network::wire::encode::frame_generated_packet;
 use crate::network::wire::persistence::{
-    encode_construct_finish, outbound_typeio_object, valid_build_position,
+    encode_construct_finish, outbound_typeio_object, valid_build_position, write_builder_ref,
 };
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
 use crate::state::game_state::{GameMode, GameState};
@@ -1992,8 +1992,7 @@ pub(crate) fn encode_begin_place_for_unit(
     let x = (position >> 16) as i16 as i32;
     let y = position as i16 as i32;
     let mut payload = Vec::new();
-    payload.write_b(2)?; // normal unit reference
-    payload.write_i(unit_id)?;
+    write_builder_ref(&mut payload, unit_id)?;
     payload.write_s(block)?;
     payload.write_b(team)?;
     payload.write_i(x)?;
@@ -2008,8 +2007,7 @@ pub(crate) fn encode_begin_break(unit: i32, team: u8, position: i32) -> std::io:
     let x = (position >> 16) as i16 as i32;
     let y = position as i16 as i32;
     let mut payload = Vec::new();
-    payload.write_b(2)?;
-    payload.write_i(unit)?;
+    write_builder_ref(&mut payload, unit)?;
     payload.write_b(team)?;
     payload.write_i(x)?;
     payload.write_i(y)?;
@@ -2032,8 +2030,7 @@ fn deconstruct_payload(position: i32, block: i16, unit: i32) -> std::io::Result<
     let mut payload = Vec::new();
     payload.write_i(position)?;
     payload.write_s(block)?;
-    payload.write_b(2)?;
-    payload.write_i(unit)?;
+    write_builder_ref(&mut payload, unit)?;
     Ok(payload)
 }
 

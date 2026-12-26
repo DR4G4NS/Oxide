@@ -255,10 +255,13 @@ pub(crate) async fn replay_active_projectiles(
 
 pub async fn replay_dynamic_tiles(
     writer: &mut OwnedWriteHalf,
-    player: &SessionPlayer,
-    tiles: &DashMap<i32, DynamicTile>,
+    world: &DynamicWorld,
 ) -> std::io::Result<()> {
-    let mut snapshot: Vec<_> = tiles.iter().map(|tile| tile.value().clone()).collect();
+    let mut snapshot: Vec<_> = world
+        .tiles
+        .iter()
+        .map(|tile| tile.value().clone())
+        .collect();
     snapshot.sort_unstable_by_key(|tile| tile.position);
     for tile in snapshot {
         if tile.block == 0 {
@@ -267,22 +270,31 @@ pub async fn replay_dynamic_tiles(
             send_generated_packet(writer, REMOVE_TILE_PACKET_ID, &payload, false).await?;
             continue;
         }
-        // ConstructBlock tiles are not finished buildings. ConstructFinish
-        // with id 5..=20 would spawn an empty ConstructBuild (`current = air`)
-        // that updateTile removes; BeginPlace + BlockSnapshot replay the
-        // vanilla writeSync progress/previous/current the shader reads.
         if crate::network::buildings::construction::is_construct_block(tile.block) {
+            // Player requests have a matching BeginPlace below. Autonomous
+            // work and partially dismantled sites may exist solely as tiles.
+            // Instantiate the correct class before the first BlockSnapshot.
+            if !world.pending_builds.contains_key(&tile.position)
+                && !world.pending_breaks.contains_key(&tile.position)
+            {
+                let frame = crate::network::wire::calls::encode_set_tile_frame(
+                    tile.position,
+                    tile.block,
+                    tile.team,
+                    i32::from(tile.rotation),
+                )?;
+                writer.write_all(&frame).await?;
+            }
             continue;
         }
-        let team = tile.team;
-        let plan = BuildPlan {
-            breaking: false,
-            position: tile.position,
-            block: tile.block,
-            rotation: tile.rotation,
-            config: tile.config,
-        };
-        let payload = encode_construct_finish(player, &plan, tile.rotation, team)?;
+        let payload = crate::network::wire::encode_construct_finish_for_unit(
+            -1,
+            tile.position,
+            tile.block,
+            tile.rotation,
+            tile.team,
+            &tile.config,
+        )?;
         send_generated_packet(writer, CONSTRUCT_FINISH_PACKET_ID, &payload, false).await?;
     }
     Ok(())

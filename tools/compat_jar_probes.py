@@ -34,6 +34,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportContentCounts.java"),
          str(REPO_ROOT / "tools/inspect/CheckArmoredConveyor.java"),
          str(REPO_ROOT / "tools/inspect/CheckPartialBuild.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBuilderReplay.java"),
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
@@ -374,6 +375,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "partial_construct_reverses_over_480_ticks_and_preserves_breaking_plan",
         ], "CheckPartialBuild", "OK partial build ticks=480 remote break and resources")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
+            "joining_replays_autonomous_sites_and_actual_builder_refs_before_snapshot",
+        ], "CheckBuilderReplay", f"OK builder replay build={target.build} packets=7 sites=5")
         fixture_probe(jar_path, tmp_path, "OXIDE_ASSEMBLER_FIXTURE_DIR", [
             "assembler_progress_and_typed_payloads_survive_480_tick_snapshot_window",
             "assembler_received_unit_and_block_payloads_have_complete_in_transit_snapshots",

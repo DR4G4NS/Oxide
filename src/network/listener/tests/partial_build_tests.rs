@@ -188,3 +188,141 @@ fn partial_construct_stalls_then_survives_pause_reload_and_resume() {
         &[BEGIN_PLACE_PACKET_ID, CONSTRUCT_FINISH_PACKET_ID]
     );
 }
+
+#[tokio::test]
+async fn joining_replays_autonomous_sites_and_actual_builder_refs_before_snapshot() {
+    use crate::network::{
+        buildings::construction::construct_block_id,
+        codec::Writes,
+        protocol::{
+            BEGIN_BREAK_PACKET_ID, BEGIN_PLACE_PACKET_ID, CONSTRUCT_FINISH_PACKET_ID,
+            SET_TILE_PACKET_ID,
+        },
+        session::{replay_dynamic_tiles, replay_pending_breaks, replay_pending_builds},
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+    };
+
+    let (world, mut owner, _, _) = setup();
+    world.tiles.clear();
+    world.pending_builds.clear();
+    world.pending_breaks.clear();
+    owner.controlled_unit = ControlledUnit::Standard(87654);
+    // First a completed wall awaiting a player's break. The remaining
+    // positions hold an active player, a restored job and two unit sites.
+    for x in [40, 44, 48, 52, 56] {
+        let pos = (x << 16) | 48;
+        let cells = vec![pos, pos + 1, pos + 65536, pos + 65537];
+        let block = 217;
+        let team = 2;
+        let last_seen = std::time::Instant::now();
+        let mut tile = DynamicTile {
+            position: pos,
+            block,
+            occupied: cells.clone(),
+            team,
+            enabled: true,
+            health: 100.,
+            ..Default::default()
+        };
+        if x == 40 {
+            world.pending_breaks.insert(
+                pos,
+                PendingBreak {
+                    position: pos,
+                    block,
+                    occupied: cells,
+                    dynamic: true,
+                    team,
+                    builder: owner.clone(),
+                    last_seen,
+                    remaining_ticks: crate::game::content::block_build_time(block),
+                },
+            );
+        } else {
+            tile.block = construct_block_id(block);
+            tile.stored_item = if x == 56 { block } else { 0 };
+            tile.stored_amount = i32::from(block);
+            tile.production_progress = (x - 40) as f32 / 32.;
+            tile.payload_accum = vec![0., 0., 12.];
+            if x <= 48 {
+                let mut builder = owner.clone();
+                if x == 48 {
+                    builder.unit_id = -1;
+                    builder.controlled_unit = ControlledUnit::Core;
+                }
+                world.pending_builds.insert(
+                    pos,
+                    PendingBuild {
+                        activity: BuildActivity::Idle,
+                        position: pos,
+                        block,
+                        previous_block: 0,
+                        rotation: 0,
+                        config: vec![0],
+                        occupied: cells,
+                        team,
+                        builder,
+                        last_seen,
+                        assist_progress: 0.,
+                        remaining_ticks: 40.,
+                        applied_assist: 0.,
+                    },
+                );
+            }
+        }
+        world.tiles.insert(pos, tile);
+    }
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = TcpStream::connect(server.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (_, mut writer) = server.accept().await.unwrap().0.into_split();
+    replay_dynamic_tiles(&mut writer, &world).await.unwrap();
+    replay_pending_builds(&mut writer, &world.pending_builds)
+        .await
+        .unwrap();
+    replay_pending_breaks(&mut writer, &world.pending_breaks)
+        .await
+        .unwrap();
+    for frame in encode_block_snapshots(&world, &HashMap::new()).unwrap() {
+        writer.write_all(&frame).await.unwrap();
+    }
+    writer.shutdown().await.unwrap();
+    let mut raw = Vec::new();
+    client.read_to_end(&mut raw).await.unwrap();
+    let mut remaining = raw.as_slice();
+    let mut data = Vec::new();
+    for (i, kind) in [
+        CONSTRUCT_FINISH_PACKET_ID,
+        SET_TILE_PACKET_ID,
+        SET_TILE_PACKET_ID,
+        BEGIN_PLACE_PACKET_ID,
+        BEGIN_PLACE_PACKET_ID,
+        BEGIN_BREAK_PACKET_ID,
+        BLOCK_SNAPSHOT_PACKET_ID,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let packet = read_tcp_packet(&mut remaining).unwrap();
+        assert_eq!(packet[0], kind);
+        match i {
+            0 => assert_eq!(&packet[7..12], &[0; 5]),
+            3 | 5 => {
+                assert_eq!(packet[1], 2);
+                assert_eq!(&packet[2..6], &87654i32.to_be_bytes());
+                assert_eq!(packet[if i == 3 { 8 } else { 6 }], 2);
+            }
+            4 => assert_eq!(&packet[1..6], &[0; 5]),
+            6 => assert_eq!(&packet[1..3], &5i16.to_be_bytes()),
+            _ => {}
+        }
+        data.write_i((packet.len() - 1) as i32).unwrap();
+        data.extend_from_slice(&packet[1..]);
+    }
+    assert!(remaining.is_empty());
+    fixture("replay-builders.bin", &data);
+}

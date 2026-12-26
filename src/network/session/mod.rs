@@ -660,7 +660,7 @@ pub async fn handle_tcp(
                 world.player_sessions.insert(player.unit_id, player.clone());
                 send_player_spawn(&mut writer, player, &world).await?;
                 send_all_player_snapshots(&mut writer, &world).await?;
-                replay_dynamic_tiles(&mut writer, player, &world.tiles).await?;
+                replay_dynamic_tiles(&mut writer, &world).await?;
                 let mut damaged_buildings: Vec<_> = world
                     .tiles
                     .iter()
