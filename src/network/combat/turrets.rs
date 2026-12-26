@@ -17,30 +17,15 @@ pub(crate) fn default_turret_ammo(block: i16) -> Option<TurretAmmo> {
     (0..22).find_map(|item| turret_ammo(block, item))
 }
 
-/// Direct `collidesTeam` healing for player-triggerable unit projectiles.
-/// Splash-only healers, Pulsar's nested lightning and RepairBeamWeapon mounts
-/// use separate paths.
-pub(crate) const fn projectile_direct_heal_percent(bullet_id: i16) -> Option<f32> {
-    match bullet_id {
-        14 => Some(5.0), // nova LaserBoltBulletType
-        17 => Some(10.0),
-        18 => Some(1.0),
-        20 => Some(25.0),
-        37 | 38 => Some(5.5),
-        39 => Some(3.0),
-        51 => Some(5.5),
-        53 => Some(1.5),
-        _ => None,
-    }
+pub(crate) fn projectile_direct_heal_percent(bullet_id: i16) -> Option<f32> {
+    let b = crate::game::bullet_catalog::bullet_stats(bullet_id)?;
+    (b.heal_percent > 0.0 && crate::game::bullet_catalog::bullet_collision(bullet_id).team)
+        .then_some(b.heal_percent)
 }
 
-pub(crate) const fn projectile_splash_heal_percent(bullet_id: i16) -> Option<f32> {
-    match bullet_id {
-        40 => Some(15.0), // quad bomb
-        52 => Some(4.0),  // retusa mine
-        57 => Some(2.8),  // cyerce plasma-missile fragments
-        _ => None,
-    }
+pub(crate) fn projectile_splash_heal_percent(bullet_id: i16) -> Option<f32> {
+    let b = crate::game::bullet_catalog::bullet_stats(bullet_id)?;
+    (b.heal_percent > 0.0 && b.splash_damage_radius > 0.0).then_some(b.heal_percent)
 }
 
 /// First damaged allied building intersected by the authoritative mouse ray.

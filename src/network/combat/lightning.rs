@@ -1,20 +1,7 @@
-//! Authoritative lightning chains (official `Lightning.create` /
-//! `LightningBulletType`).
-//!
-//! Vanilla semantics (core/src/mindustry/entities/Lightning.java, v159.7
-//! oracle): a bolt walks `length / 2` segments from the impact point. Each
-//! segment creates a `lightningType` bullet at the current point (that bullet
-//! deals the bolt damage) and then jumps to the FURTHEST enemy within a 30 u
-//! box that was not hit before in the same chain (max 8 distinct units); when
-//! no unit is found, the rotation strays by a random ±20° and the chain
-//! advances 15 u.
-//!
-//! The server emits one CreateBullet frame per segment using the FREE wire ids
-//! 1 (`Bullets.damageLightning`, hits air + ground), 2
-//! (`damageLightningGround`) and 3 (`damageLightningAir`), and applies the
-//! per-segment damage to the chained enemy directly.
-
-use super::*;
+//! Lightning creates independent, short-lived damage bullets. The branch
+//! picks units by hitbox and distance. A segment can be intercepted or miss.
+use super::{destruction::Chain, secondary::Owner, *};
+use crate::game::bullet_catalog::{bullet_collision, bullet_stats, BulletStats};
 
 /// Free wire id for `Bullets.damageLightning` (hits air and ground).
 pub(crate) const LIGHTNING_BULLET_ALL: i16 = 1;
@@ -27,9 +14,6 @@ pub(crate) const LIGHTNING_BULLET_AIR: i16 = 3;
 const CHAIN_HIT_RANGE: f32 = 30.0;
 /// Official `Lightning.maxChain`: distinct units one chain may visit.
 const MAX_CHAIN_UNITS: usize = 8;
-/// Official stray applied when no unit is found: `random.range(20f)`.
-const SEGMENT_STRAY_DEGREES: f32 = 20.0;
-
 /// Which units a lightning chain may visit (official collidesAir/collidesGround).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LightningTarget {
@@ -53,47 +37,32 @@ pub(crate) struct LightningSpec {
     pub(crate) target: LightningTarget,
 }
 
-/// Lightning parameters for bullets that spawn chains on impact.
-///
-/// Oracle: UnitTypes.java (v159.7 tree).
-/// - scepter-weapon/scepter-mount (9/10): `lightning = 2, lightningLength = 6,
-///   lightningDamage = 20` (BasicBulletType, default full-circle cone).
-/// - pulsar heal-shotgun (15): the weapon IS a `LightningBulletType`
-///   (`damage = 15, lightningLength = 8, lightningLengthRand = 7`), so its
-///   single root spawns at fire time; the headless model keeps the chain at
-///   impact instead (documented deviation).
-/// - arkyid large-purple-mount (26): artillery bullet with `lightning = 3,
-///   lightningLength = 10`; `lightningDamage` defaults to the bullet damage.
-pub(crate) fn lightning_spec(bullet_id: i16) -> Option<LightningSpec> {
-    match bullet_id {
-        9 | 10 => Some(LightningSpec {
-            roots: 2,
-            length: 6,
-            length_rand: 0,
-            damage: 20.0,
-            target: LightningTarget::All,
-        }),
-        15 => Some(LightningSpec {
-            roots: 1,
-            length: 8,
-            length_rand: 7,
-            damage: 15.0,
-            target: LightningTarget::All,
-        }),
-        26 => Some(LightningSpec {
-            roots: 3,
-            length: 10,
-            length_rand: 0,
-            damage: 12.0,
-            target: LightningTarget::All,
-        }),
-        _ => None,
+fn target(air: bool, ground: bool) -> LightningTarget {
+    match (air, ground) {
+        (false, true) => LightningTarget::Ground,
+        (true, false) => LightningTarget::Air,
+        _ => LightningTarget::All,
     }
 }
 
-/// Small deterministic splitmix64 generator. Lightning is random in vanilla;
-/// the server needs reproducible simulations, so every chain derives its
-/// generator from the projectile id plus the root index.
+pub(crate) fn lightning_spec(bullet_id: i16) -> Option<LightningSpec> {
+    let b = bullet_stats(bullet_id)?;
+    let c = bullet_collision(bullet_id);
+    let roots = if b.lightning_bullet { 1 } else { b.lightning };
+    (roots > 0).then_some(LightningSpec {
+        roots: roots as u8,
+        length: b.lightning_length as u8,
+        length_rand: b.lightning_length_rand as u8,
+        damage: if b.lightning_damage < 0.0 {
+            b.damage
+        } else {
+            b.lightning_damage
+        },
+        target: target(c.air, c.ground),
+    })
+}
+
+/// Local deterministic choices for scripted deaths and wave loadouts.
 pub(crate) struct DetRand(u64);
 
 impl DetRand {
@@ -113,20 +82,6 @@ impl DetRand {
     pub(crate) fn unit_f32(&mut self) -> f32 {
         (self.next_u64() >> 40) as f32 / (1u32 << 24) as f32
     }
-
-    /// Uniform `[-range, range]` (official `random.range(20f)` shape).
-    fn symmetric_range(&mut self, range: f32) -> f32 {
-        (self.unit_f32() * 2.0 - 1.0) * range
-    }
-
-    /// Inclusive integer `[0, bound]` (official `Mathf.random(int)` shape).
-    fn inclusive(&mut self, bound: u8) -> u8 {
-        if bound == 0 {
-            0
-        } else {
-            (self.next_u64() % (u64::from(bound) + 1)) as u8
-        }
-    }
 }
 
 fn chain_bullet_id(target: LightningTarget) -> i16 {
@@ -134,15 +89,6 @@ fn chain_bullet_id(target: LightningTarget) -> i16 {
         LightningTarget::All => LIGHTNING_BULLET_ALL,
         LightningTarget::Ground => LIGHTNING_BULLET_GROUND,
         LightningTarget::Air => LIGHTNING_BULLET_AIR,
-    }
-}
-
-fn unit_matches_target(unit_type: i16, target: LightningTarget) -> bool {
-    let flying = crate::game::content::unit_movement(unit_type).flying;
-    match target {
-        LightningTarget::All => true,
-        LightningTarget::Ground => !flying,
-        LightningTarget::Air => flying,
     }
 }
 
@@ -160,115 +106,153 @@ pub(super) fn furthest_chain_enemy(
         return None;
     }
     let mut best: Option<(i32, f32, f32, f32)> = None;
-    for entry in world.enemies.iter() {
-        let unit = entry.value();
-        if unit.team == team || hit.contains(&unit.id) {
-            continue;
+    let mut consider = |id, kind, ux: f32, uy: f32, air: bool, ground: bool| {
+        if hit.contains(&id)
+            || (target == LightningTarget::Air && !air)
+            || (target == LightningTarget::Ground && !ground)
+        {
+            return;
         }
-        if !unit_matches_target(unit.unit_type, target) {
-            continue;
-        }
-        let dx = unit.x - x;
-        let dy = unit.y - y;
-        let half = (CHAIN_HIT_RANGE + unit_hit_size(unit.unit_type)) * 0.5;
+        let dx = ux - x;
+        let dy = uy - y;
+        let half = (CHAIN_HIT_RANGE + unit_hit_size(kind)) * 0.5;
         if dx.abs() >= half || dy.abs() >= half {
+            return;
+        }
+        let d = dx * dx + dy * dy;
+        if d < (CHAIN_HIT_RANGE * 2.0).powi(2)
+            && best.is_none_or(|(old, _, _, distance)| d > distance || (d == distance && id < old))
+        {
+            best = Some((id, ux, uy, d));
+        }
+    };
+    for unit in world.enemies.iter() {
+        if unit.team == team || unit.health <= 0.0 {
             continue;
         }
-        let distance = dx.hypot(dy);
-        if distance >= CHAIN_HIT_RANGE * 2.0 {
-            continue;
-        }
-        let better = match best {
-            None => true,
-            Some((_, _, _, best_distance)) => {
-                distance > best_distance
-                    || (distance - best_distance).abs() < 0.001 && unit.id < best.unwrap().0
+        let air =
+            crate::game::content::unit_movement(unit.unit_type).flying || unit.elevation >= 0.09;
+        consider(
+            unit.id,
+            unit.unit_type,
+            unit.x,
+            unit.y,
+            air,
+            !air && unit.elevation < 0.001,
+        );
+    }
+    if target != LightningTarget::Ground {
+        for player in world.players.iter() {
+            if player.team == team
+                || player.dead
+                || possessed_unit_id(world, player.unit_id).is_some()
+            {
+                continue;
             }
-        };
-        if better {
-            best = Some((unit.id, unit.x, unit.y, distance));
+            let kind = crate::network::wire::unit_control::player_core_unit_content_id(
+                world,
+                player.team,
+                player.x,
+                player.y,
+            );
+            consider(player.unit_id, kind, player.x, player.y, true, false);
         }
     }
     best.map(|(id, ux, uy, _)| (id, ux, uy))
 }
 
-/// Apply one segment's damage to the chained enemy (shield first, then
-/// armoured health, mirroring the allied direct-damage path).
-fn apply_chain_damage(world: &DynamicWorld, unit_id: i32, damage: f32) -> bool {
-    let mut changed = false;
-    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-        let applied = super::apply_incoming_unit_damage_in_world(world, &unit, damage, 1.0);
-        let absorbed = unit.shield.min(applied);
-        unit.shield -= absorbed;
-        unit.health -= applied - absorbed;
-        changed = true;
-    }
-    changed
+fn length(world: &DynamicWorld, base: i16, extra: i16) -> i32 {
+    let add = world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .below(extra.max(0) as u32 + 1);
+    i32::from(base) + add as i32
 }
 
-fn emit_chain_segment(
+pub(super) fn strike(
+    world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
-    team: u8,
-    x: f32,
-    y: f32,
+    owner: Owner,
+    b: &BulletStats,
+    at: (f32, f32),
     angle: f32,
-    damage: f32,
-    target: LightningTarget,
 ) {
-    if let Ok(payload) =
-        encode_create_bullet_payload(chain_bullet_id(target), team, x, y, angle, damage, 1.0, 1.0)
-    {
-        if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
+    let c = bullet_collision(b.lightning_type);
+    let roots = if b.lightning_bullet { 1 } else { b.lightning };
+    for _ in 0..roots {
+        let angle = if b.lightning_bullet {
+            angle
+        } else {
+            angle
+                + world
+                    .game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .rand
+                    .range(b.lightning_cone * 0.5)
+                + b.lightning_angle
+        };
+        let arc = Chain {
+            owner,
+            bullet: b.lightning_type,
+            damage: if b.lightning_damage < 0.0 || b.lightning_bullet {
+                b.damage
+            } else {
+                b.lightning_damage
+            },
+            length: length(world, b.lightning_length, b.lightning_length_rand),
+            target: target(c.air, c.ground),
+            pierce_cap: b.pierce_cap,
+        };
+        arc.create(world, out, at, angle);
     }
 }
 
-/// Spawn `spec.roots` authoritative lightning chains from an impact point.
-/// Returns whether any enemy took damage (world changed).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_impact_lightning(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     team: u8,
     spec: LightningSpec,
-    projectile_id: i32,
+    _projectile_id: i32,
     source_x: f32,
     source_y: f32,
     impact_x: f32,
     impact_y: f32,
 ) -> bool {
-    let travel_angle = (impact_y - source_y)
-        .atan2(impact_x - source_x)
-        .to_degrees();
-    let mut world_changed = false;
-    for root in 0..u64::from(spec.roots) {
-        // Deterministic per (projectile, root): identical inputs reproduce
-        // identical chains across ticks and restarts.
-        let mut rng = DetRand::new((projectile_id as u64) << 8 | root.wrapping_add(1));
-        let mut x = impact_x;
-        let mut y = impact_y;
-        // Official BulletType.createLightning call: rotation + range(cone/2),
-        // default lightningCone = 360.
-        let mut root_angle = travel_angle + rng.symmetric_range(180.0);
-        let segments = (spec.length + rng.inclusive(spec.length_rand)) / 2;
-        let mut hit: Vec<i32> = Vec::new();
-        for _ in 0..segments {
-            emit_chain_segment(out, team, x, y, root_angle, spec.damage, spec.target);
-            if let Some((unit_id, unit_x, unit_y)) =
-                furthest_chain_enemy(world, team, x, y, &hit, spec.target)
-            {
-                hit.push(unit_id);
-                world_changed |= apply_chain_damage(world, unit_id, spec.damage);
-                x = unit_x;
-                y = unit_y;
-            } else {
-                root_angle += rng.symmetric_range(SEGMENT_STRAY_DEGREES);
-                let radians = root_angle.to_radians();
-                x += radians.cos() * (CHAIN_HIT_RANGE / 2.0);
-                y += radians.sin() * (CHAIN_HIT_RANGE / 2.0);
-            }
-        }
+    let heading = crate::game::arc_angle(impact_x - source_x, impact_y - source_y);
+    for _ in 0..spec.roots {
+        let angle = heading + world.game_state.extras.destruction.lock().rand.range(180.0);
+        let arc = Chain {
+            owner: Owner::team(team),
+            bullet: chain_bullet_id(spec.target),
+            damage: spec.damage,
+            length: length(world, i16::from(spec.length), i16::from(spec.length_rand)),
+            target: spec.target,
+            pierce_cap: -1,
+        };
+        arc.create(world, out, (impact_x, impact_y), angle);
     }
-    world_changed
+    spec.roots > 0
+}
+
+pub(crate) fn shock_mine_lightning(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    team: u8,
+    x: f32,
+    y: f32,
+) {
+    for _ in 0..4 {
+        let angle = world.game_state.extras.destruction.lock().rand.next_float() * 360.0;
+        Chain {
+            bullet: LIGHTNING_BULLET_GROUND,
+            ..Chain::neutral(team, 25.0, 10)
+        }
+        .create(world, out, (x, y), angle);
+    }
 }

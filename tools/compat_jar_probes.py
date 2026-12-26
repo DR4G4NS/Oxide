@@ -52,6 +52,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectileMotion.java"),
          str(REPO_ROOT / "tools/inspect/CheckWallContact.java"),
+         str(REPO_ROOT / "tools/inspect/CheckSecondary.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckFires.java"),
          str(REPO_ROOT / "tools/inspect/CheckSpills.java"),
@@ -315,8 +317,16 @@ def main() -> int:
             "arc_gameplay_random_streams_match_signed_seeds_and_resume",
             "walkers_cross_two_channels_with_seeded_stride_phases",
         ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "scepter_flight_hits_and_lightning_follow_the_entity_collision_phase",
+            "reign_fragments_do_not_repeat_when_a_piercing_round_expires",
+        ], "CheckBurst", f"OK Scepter flight and contacts build={target.build} ticks=37")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "initialized_fragments_periodic_shots_and_arcs_match_real_child_bodies",
+        ], "CheckSecondary", f"OK Secondary projectiles build={target.build}")
         fixture_probe(jar_path, tmp_path, "OXIDE_WALL_FIXTURES", [
             "wall_damage_deflection_and_return_lightning_match_the_contact_tick",
+            "mine_trigger_uses_rounded_tiles_ground_state_and_the_bullet_phase",
             "shield_charge_break_pause_and_regeneration_across_sync_boundaries",
         ], "CheckWallContact", f"OK Wall contacts and shield sync build={target.build}")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [

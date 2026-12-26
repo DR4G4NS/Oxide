@@ -499,64 +499,39 @@ pub(crate) fn simulate_shock_mines(
         let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
         };
-        if let Some(mut mine) = world.tiles.get_mut(&key) {
-            mine.production_progress = (mine.production_progress - delta_ticks).max(0.0);
-        }
         if snapshot.production_progress > 0.0 {
+            let next = (snapshot.production_progress - delta_ticks).max(0.0);
+            if let Some(mut mine) = world.tiles.get_mut(&key) {
+                mine.production_progress = next;
+            }
             changed = true;
+            if next > 0.0 {
+                continue;
+            }
+        }
+        if !snapshot.enabled || *world.game_state.simulation_time.read() < 80.0 {
             continue;
         }
-        if !snapshot.enabled {
+        let tx = snapshot.position >> 16;
+        let ty = i32::from(snapshot.position as i16);
+        if !world.enemies.iter().any(|enemy| {
+            enemy.team != snapshot.team
+                && enemy.health > 0.0
+                && enemy.elevation < 0.001
+                && !crate::game::content::unit_movement(enemy.unit_type).flying
+                && !crate::game::content::unit_hovering(enemy.unit_type)
+                && crate::network::combat::world_to_tile(enemy.x) == tx
+                && crate::network::combat::world_to_tile(enemy.y) == ty
+        }) {
             continue;
         }
-        let x = (snapshot.position >> 16) as i16 as f32 * 8.0;
-        let y = snapshot.position as i16 as f32 * 8.0;
-        let target = world
-            .enemies
-            .iter()
-            .filter(|enemy| enemy.team != snapshot.team && enemy.entity_class != 3)
-            .filter_map(|enemy| {
-                // ShockMineBuild.unitOn: the unit must occupy this 8×8 tile,
-                // not merely sit within an 8px radius of the center.
-                let on_tile =
-                    enemy.x >= x && enemy.x < x + 8.0 && enemy.y >= y && enemy.y < y + 8.0;
-                on_tile.then_some((enemy.id, (enemy.x - x).hypot(enemy.y - y)))
-            })
-            .min_by(|left, right| left.1.total_cmp(&right.1))
-            .map(|target| target.0);
-        let Some(target_id) = target else {
-            continue;
-        };
-
-        // ShockMine.triggered (Blocks.java 1978-1986): 4 Lightning.create
-        // tendrils of damageLightningGround, damage 25, length 10. The
-        // triggering unit is not extra-ticked; chain segments apply the damage.
-        let cx = x + 4.0;
-        let cy = y + 4.0;
-        crate::network::combat::spawn_impact_lightning(
+        crate::network::combat::shock_mine_lightning(
             world,
             out,
             snapshot.team,
-            crate::network::combat::LightningSpec {
-                roots: 4,
-                length: 10,
-                length_rand: 0,
-                damage: 25.0,
-                target: crate::network::combat::LightningTarget::Ground,
-            },
-            key,
-            cx,
-            cy,
-            cx,
-            cy,
+            tx as f32 * 8.0,
+            ty as f32 * 8.0,
         );
-        let dead = world
-            .enemies
-            .get(&target_id)
-            .is_none_or(|enemy| enemy.health <= 0.0);
-        if dead {
-            kill_enemy(world, out, target_id);
-        }
 
         let mut destroyed = false;
         let mut health_update = None;

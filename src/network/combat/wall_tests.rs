@@ -30,6 +30,7 @@ fn wall_damage_deflection_and_return_lightning_match_the_contact_tick() {
         ] {
             for seed in [0, 1, 2, 3, 97, 99, 101, 105, 1111, 1234] {
                 world.projectiles.clear();
+                *world.game_state.core_health.write() = 1100.0;
                 wall(&world, block);
                 world.tiles.get_mut(&POSITION).unwrap().transport_progress = 1.0;
                 world
@@ -73,6 +74,7 @@ fn wall_damage_deflection_and_return_lightning_match_the_contact_tick() {
                 data.write_i(ticks).unwrap();
                 data.write_f(t.health).unwrap();
                 data.write_f(t.shield).unwrap();
+                data.write_f(*world.game_state.core_health.read()).unwrap();
                 drop(t);
                 let ret = world.projectiles.iter().filter(|b| *b.key() != id).count();
                 returns += ret;
@@ -159,4 +161,50 @@ fn shield_charge_break_pause_and_regeneration_across_sync_boundaries() {
     }
     assert_eq!(low, 1.0);
     save("shield-wall.bin", data);
+}
+
+#[test]
+fn mine_trigger_uses_rounded_tiles_ground_state_and_the_bullet_phase() {
+    let (world, _) = tests::test_world();
+    let mut data = Vec::new();
+    let mut triggers = 0;
+    for now in [0.0, 79.0, 80.0, 240.0] {
+        for (kind, elevation) in [(0, 0.0), (5, 0.0), (5, 0.3), (15, 1.0), (49, 0.0)] {
+            for dx in [-4.01, -4.0, -3.99, 0.0, 3.99, 4.0, 7.99] {
+                world.projectiles.clear();
+                *world.game_state.simulation_time.write() = now;
+                world
+                    .game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .rand
+                    .set_seed(1111);
+                tests::insert_wall_at_team(&world, POSITION, 250, 1, 50.0);
+                let mut u = tests::enemy_unit(1);
+                u.x = 128.0 + dx;
+                u.y = 128.0;
+                u.unit_type = kind;
+                u.elevation = elevation;
+                u.health = 500.0;
+                world.enemies.insert(1, u);
+                crate::network::economy::simulate_shock_mines(&world, &NOOP, 1.0);
+                let mine = world.tiles.get(&POSITION).unwrap().health;
+                triggers += i32::from(mine < 50.0);
+                data.write_f(now).unwrap();
+                data.write_s(kind).unwrap();
+                data.write_f(elevation).unwrap();
+                data.write_f(dx).unwrap();
+                data.write_f(mine).unwrap();
+                data.write_i(world.projectiles.len() as i32).unwrap();
+                simulate_projectiles(&world, &NOOP, 1.0);
+                data.write_f(world.enemies.get(&1).unwrap().health).unwrap();
+                data.write_i(world.projectiles.len() as i32).unwrap();
+                data.write_l(world.game_state.extras.destruction.lock().rand.next_long())
+                    .unwrap();
+            }
+        }
+    }
+    assert_eq!(triggers, 16);
+    save("mine-hits.bin", data);
 }

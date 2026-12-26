@@ -2771,7 +2771,6 @@ fn active_projectile_replay_uses_remaining_position_and_lifetime() {
         status_duration: 0.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -6962,6 +6961,15 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         // Count every fragment emitted, including short-lived fragments
         // consumed before the parent hits its last target.
         let next_id = world.next_projectile_id.load(Ordering::Relaxed);
+        if spec.unit_type == REIGN.unit_type {
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(1111);
+        }
         let mut hit = false;
         for _ in 0..200 {
             hit |= simulate_projectiles(&world, &connections, 1.0);
@@ -6989,11 +6997,11 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             // aim, so both launcher volleys connect directly (frags included)
             // and the 70 HP buffer is consumed down to the floor.
             assert_eq!(world.players.get(&2_600_000).unwrap().health, 0.0);
-            // Both launchers emit fragments on the swept player collision
-            // and terminal impact (2 mounts x 2 impacts x 3 fragments).
+            // Each shot fragments on the player. Only the upper shot
+            // reaches the core. Expiry never repeats a previous burst.
             assert_eq!(
                 world.next_projectile_id.load(Ordering::Relaxed) - next_id,
-                12
+                9
             );
             assert!(!world.projectiles.is_empty());
             assert!(world.projectiles.iter().all(|projectile| {
@@ -7001,7 +7009,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                     && projectile.pierce_units == 3
                     && projectile.pierce_buildings == 3
             }));
-            simulate_projectiles(&world, &connections, 20.0);
+            fly_projectiles(&world, &connections, 25);
             world.players.remove(&2_600_000);
         }
         assert!(world.projectiles.is_empty());
@@ -7309,7 +7317,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -7374,7 +7381,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -7555,20 +7561,19 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     // Isolate the two Cyerce missiles from the escort's separate volleys.
     world.projectiles.retain(|_, p| p.bullet_id == 56);
     assert_eq!(world.projectiles.len(), 2);
+    let first_frag = world.next_projectile_id.load(Ordering::Relaxed);
     assert!(fly_projectiles(
         &world,
         &connections,
         travel_ticks.ceil() as usize
     ));
+    // Both launchers shed seven fragments. Some hit the core during
+    // the same update that creates them.
     assert_eq!(
-        world
-            .projectiles
-            .iter()
-            .filter(|projectile| projectile.bullet_id == 57)
-            .count(),
-        // Both mirrored launchers shed their frag ring: 2 x 7.
+        world.next_projectile_id.load(Ordering::Relaxed) - first_frag,
         14
     );
+    assert!(world.projectiles.iter().any(|p| p.bullet_id == 57));
     assert!(world
         .projectiles
         .iter()
@@ -7810,6 +7815,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         .get_mut(&projectile_building_position)
         .unwrap()
         .health = 200.0;
+    // Seed 0 puts two of the three Reign fragments inside the wall on
+    // creation. The JAR resolves 98 plus two 35-damage hits on tick seven.
+    world.game_state.extras.destruction.lock().rand.set_seed(0);
     spawn_allied_unit_projectile(
         &world,
         &connections,
@@ -7830,7 +7838,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             .get(&projectile_building_position)
             .unwrap()
             .health,
-        102.0
+        32.0
     );
     assert_eq!(
         world
@@ -8076,7 +8084,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -8151,7 +8158,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -8203,15 +8209,19 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     let mine_x = (i32::from(SPAWN_X) as f32 + 40.0) * 8.0;
     world
         .enemies
-        .insert(101, make_enemy(101, DAGGER, mine_x, core_y, 150.0));
+        .insert(101, make_enemy(101, DAGGER, mine_x, core_y, 500.0));
     assert!(simulate_shock_mines(&world, &connections, 6.0));
-    assert_eq!(world.enemies.get(&101).unwrap().health, 50.0);
+    assert_eq!(world.enemies.get(&101).unwrap().health, 500.0);
+    assert_eq!(world.projectiles.len(), 20);
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.projectiles.len(), 12);
+    assert_eq!(world.enemies.get(&101).unwrap().health, 300.0);
     let mine = world.tiles.get(&mine_position).unwrap();
     assert_eq!(mine.health, 43.0);
     assert_eq!(mine.production_progress, 80.0);
     drop(mine);
     assert!(simulate_shock_mines(&world, &connections, 6.0));
-    assert_eq!(world.enemies.get(&101).unwrap().health, 50.0);
+    assert_eq!(world.enemies.get(&101).unwrap().health, 300.0);
     assert_eq!(
         world.tiles.get(&mine_position).unwrap().production_progress,
         74.0
@@ -13859,7 +13869,6 @@ fn pvp_shot_damages_enemy_core_not_own() {
         status_duration: 0.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -14005,7 +14014,6 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -14052,7 +14060,6 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -15069,7 +15076,6 @@ fn oct_force_field_absorbs_damage_and_regenerates() {
         status_duration: 0.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -15252,7 +15258,6 @@ fn allied_sap_lifesteal_heals_the_shooter() {
         status_duration: 180.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -15329,7 +15334,6 @@ fn sap_lifesteal_skips_dead_players_and_caps_heal_by_target_health() {
         status_duration: 180.0,
         pierce_units: u8::MAX,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -15409,6 +15413,13 @@ fn scepter_burst_shot_delay_spaces_impacts_by_four_ticks() {
         3_003_000,
         legacy_weapons_make_enemy(3_003_000, DAGGER, core_x, core_y, 1_000.0),
     );
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
     for shot_index in 0..3 {
         spawn_allied_unit_projectile(
             &world,
@@ -15430,7 +15441,7 @@ fn scepter_burst_shot_delay_spaces_impacts_by_four_ticks() {
         .map(|projectile| projectile.total_ticks)
         .collect();
     lifetimes.sort_unstable_by(f32::total_cmp);
-    // Only the first shot is live; the others wait for creation at4/8ticks.
+    // The second and third shots wait four and eight ticks.
     assert_eq!(lifetimes, vec![27.0]);
     let mut delays: Vec<_> = world
         .pending_projectiles
@@ -15439,17 +15450,18 @@ fn scepter_burst_shot_delay_spaces_impacts_by_four_ticks() {
         .collect();
     delays.sort_unstable_by(f32::total_cmp);
     assert_eq!(delays, vec![4.0, 8.0]);
-    // The burst impacts are spaced 4 ticks apart: each step hits exactly
-    // one 70-damage bolt.
-    assert!(fly_projectiles(&world, &connections, 13));
-    // Each bolt impact also walks the official scepter lightning chains
-    // (2 roots x length 6 -> 3 segments of 20); with this geometry two
-    // segments land on the same target per impact: 70 + 2 x 20.
-    assert_eq!(world.enemies.get(&3_003_000).unwrap().health, 890.0);
-    assert!(fly_projectiles(&world, &connections, 4));
-    assert_eq!(world.enemies.get(&3_003_000).unwrap().health, 780.0);
-    assert!(fly_projectiles(&world, &connections, 4));
-    assert_eq!(world.enemies.get(&3_003_000).unwrap().health, 670.0);
+    let mut trace = Vec::new();
+    for tick in 1..=37 {
+        *world.game_state.simulation_time.write() = 240.0 + tick as f32 - 1.0;
+        simulate_projectiles(&world, &connections, 1.0);
+        trace.push(world.enemies.get(&3_003_000).unwrap().health);
+    }
+    // The two mounts use the Arc heading. The interval arcs and direct
+    // strikes hit at 13, 17 and 21 with this spread and seeded clock.
+    assert!(trace[0..12].iter().all(|hp| *hp == 1000.0));
+    assert!(trace[12..16].iter().all(|hp| *hp == 840.0));
+    assert!(trace[16..20].iter().all(|hp| *hp == 680.0));
+    assert!(trace[20..].iter().all(|hp| *hp == 525.0));
     assert!(world.projectiles.is_empty());
 }
 
@@ -15468,7 +15480,6 @@ fn toxopid_cannon_spawns_nine_fragments() {
         status_duration: 600.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -15598,7 +15609,6 @@ fn corvus_beam_heals_allied_building_twenty_five_percent() {
         status_duration: 0.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -15774,7 +15784,6 @@ fn atrax_ignores_burning_and_melting_statuses() {
         status_duration: 300.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -16536,7 +16545,6 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -17876,6 +17884,7 @@ fn c06_splash_beam_status_observers_and_disconnect() {
         body_x,
         body_y,
     );
+    simulate_projectiles(&world, &connections, 1.0);
     assert!(
         world.enemies.get(&3_100_080).unwrap().health < before_lightning,
         "lightning must chain onto the possessed body"
@@ -20683,7 +20692,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -21072,7 +21080,6 @@ fn corvus_laser_hits_once_over_full_lifetime() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -21142,7 +21149,6 @@ fn quell_launcher_routes_missile_insert_through_frag_carrier() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -21187,7 +21193,7 @@ fn scathe_launcher_fire_inserts_missile_with_no_splash() {
     // spawnUnit scathe-missile/-phase/-surge -- NO direct and NO splash
     // damage in vanilla (the damage lives in the missiles' shootOnDeath
     // death explosions 187/190/193, applied by kill_enemy). The
-    // surge-split frag carrier 194 carries no spawnUnit payload of its own.
+    // surge-split carrier 194 creates one missile per fragment.
     assert_eq!(spawn_unit_bullet_payload(186), Some(65));
     assert_eq!(spawn_unit_bullet_payload(189), Some(66));
     assert_eq!(spawn_unit_bullet_payload(192), Some(67));
@@ -21197,7 +21203,7 @@ fn scathe_launcher_fire_inserts_missile_with_no_splash() {
     assert_eq!(spawn_unit_bullet_payload(187), None);
     assert_eq!(spawn_unit_bullet_payload(190), None);
     assert_eq!(spawn_unit_bullet_payload(193), None);
-    assert_eq!(spawn_unit_bullet_payload(194), None);
+    assert_eq!(spawn_unit_bullet_payload(194), Some(68));
 
     // End-to-end: an fired scathe launcher inserts exactly ONE
     // scathe-missile at its muzzle and deals NO damage on expiry

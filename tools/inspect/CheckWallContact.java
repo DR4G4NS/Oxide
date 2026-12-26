@@ -21,6 +21,8 @@ public final class CheckWallContact {
 
     static void hits(Path dir) throws IOException {
         var tile=Vars.world.tile(16,16);
+        var coreTile=Vars.world.tile(20,20);
+        coreTile.setBlock(mindustry.content.Blocks.coreShard,Team.sharded,0);
         int cases=0, reflected=0, lightning=0;
         try(var in=new DataInputStream(Files.newInputStream(dir.resolve("wall-hits.bin")))){
             while(in.available()>0){
@@ -28,7 +30,7 @@ public final class CheckWallContact {
                 float x=in.readFloat(), y=in.readFloat(), damage=in.readFloat();
                 long seed=in.readLong();
                 int ticks=in.readInt();
-                float hp=in.readFloat(), shield=in.readFloat();
+                float hp=in.readFloat(), shield=in.readFloat(), core=in.readFloat();
                 int children=in.readInt();
                 boolean alive=in.readBoolean();
                 String at="wall="+block+" damage="+damage+" seed="+seed;
@@ -37,17 +39,19 @@ public final class CheckWallContact {
                 tile.setAir();
                 tile.setBlock(Vars.content.block(block), Team.crux,0);
                 var wall=tile.build;
+                coreTile.build.health=1100;
                 if(wall.power!=null) wall.power.status=1f;
                 wall.efficiency=wall.potentialEfficiency=1f;
                 Mathf.rand.setSeed(seed);
                 var b=Vars.content.bullet(6).create(null,Team.sharded,x,y,Angles.angle(x,y,128,128),damage,1f,1f,null,null,128,128);
                 int tick=0;
                 while(b.isAdded() && b.team==Team.sharded && ++tick<=60){
-                    b.updateLastPosition();
-                    b.update();
+                    Groups.bullet.updatePhysics();
+                    Groups.bullet.update();
                 }
                 check(at,"tick",ticks,tick);
                 check(at,"hp",hp,wall.health);
+                check(at,"core",core,coreTile.build.health);
                 check(at,"shield",shield,wall instanceof ShieldWallBuild w ? w.shield : 0f);
                 int spawned=Groups.bullet.size()-(b.isAdded()?1:0);
                 check(at,"bolts",children,spawned);
@@ -104,6 +108,49 @@ public final class CheckWallContact {
         System.out.println("ShieldWall.update ticks=1440 sync=4");
     }
 
+    static void mines(Path dir) throws IOException {
+        int cases=0,triggered=0;
+        var tile=Vars.world.tile(16,16);
+        try(var in=new DataInputStream(Files.newInputStream(dir.resolve("mine-hits.bin")))){
+            while(in.available()>0){
+                Groups.isClearing=true;
+                Groups.bullet.clear();
+                Groups.unit.clear();
+                Groups.isClearing=false;
+                Time.clear();
+                float now=in.readFloat();
+                Time.time=now;
+                Time.setInternalTime(now);
+                var u=Vars.content.unit(in.readShort()).create(Team.crux);
+                u.elevation=in.readFloat();
+                float dx=in.readFloat();
+                String label="clock="+now+" dx="+dx+" type="+u.type.name;
+                u.set(128+dx,128);
+                u.add();
+                u.health=500;
+                u.updateLastPosition();
+                tile.setAir();
+                tile.setBlock(mindustry.content.Blocks.shockMine,Team.sharded,0);
+                Vars.state.teams.updateTeamStats();
+                Groups.unit.updatePhysics();
+                Mathf.rand.setSeed(1111);
+                if(u.isGrounded()&&!u.type.hovering&&u.tileOn()==tile) tile.build.unitOn(u);
+                if(tile.build.health<50f) ++triggered;
+                check(label,"mine",in.readFloat(),tile.build.health);
+                check(label,"launched",in.readInt(),Groups.bullet.size());
+                Groups.bullet.updatePhysics();
+                Groups.bullet.update();
+                Groups.bullet.collide();
+                check(label,"unit",in.readFloat(),u.health);
+                check(label,"surviving",in.readInt(),Groups.bullet.size());
+                if(in.readLong()!=Mathf.rand.nextLong() && ++differences<16) System.err.println(label+" RNG mismatch");
+                ++cases;
+            }
+        }
+        if(cases!=140||triggered!=16) throw new AssertionError("Mine coverage "+cases+"/"+triggered);
+        System.out.println("ShockMine contacts="+cases+" triggered="+triggered);
+    }
+
     public static void main(String[] args) throws IOException {
         Version.init();
         CheckTerrain.init();
@@ -111,6 +158,7 @@ public final class CheckWallContact {
         Groups.unit.updatePhysics();
         hits(Path.of(args[0]));
         charge(Path.of(args[0]));
+        mines(Path.of(args[0]));
         if(differences!=0) throw new AssertionError("Wall differences="+differences);
         System.out.println("OK Wall contacts and shield sync build="+Version.buildString());
     }

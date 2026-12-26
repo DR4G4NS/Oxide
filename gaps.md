@@ -38,7 +38,7 @@ full vanilla parity. The target oracle remains the pinned 160.9 JAR.
 
 | Area and owner | Remaining behaviour or required evidence |
 |---|---|
-| Projectiles — `src/network/combat/projectiles.rs` | The two JARs agree on 500 moving launches including inherited velocity, ten guidance cases, 132 proximity fuses and 72 artillery, missile and EMP impacts. Spread sampling, periodic secondary shots and beam/rail impacts still need matching live traces. |
+| Projectiles — `src/network/combat/projectiles.rs` | The two JARs agree on 500 moving launches including inherited velocity, ten guidance cases, 132 proximity fuses and 72 artillery, missile and EMP impacts. The secondary firing probes cover 176 fragment, interval and lightning cases, 1,665 projectile bodies, 24 missiles and two timed volleys. Weapon spread and beam/rail impacts still need matching traces. |
 | Weapons — `src/network/simulation/units.rs`, `waves.rs` | Navanax EMP alternation and independent plasma-mount cadence have initialized-JAR trace regressions. Other units’ per-mount alternation/rotation and firing while mining/building across the order matrix still need matching JAR evidence. |
 | Destruction — `src/network/combat/destruction/` | The JARs agree on 264 unit inventory scenarios, eight falls and payload cases, and a fireball flight. Moving wrecks can still take further hits in vanilla. Interleaved deaths, charged payloads and explosions near shields need live comparisons. |
 | Support units — `src/network/units/mining.rs`, `simulation/units.rs` | Ore selection, available stances and a stationary 800-tick mining cycle match both clients. Flight to distant veins and passive abilities under every controller still need live traces. |

@@ -1,13 +1,10 @@
-# P2-A1 server-authoritative bullet inventory (Mindustry v159.7).
+# P2-A1 server-authoritative bullet inventory (Mindustry v160.9 and v160.5).
 # Columns: bullet_id, consumers, direct, splash, pierce, status, frag, continuous,
 # lightning, heal, point_defense, spawnUnit, sticky
 # Values: IMPLEMENTED | DEVIATION | — (not applicable / not used by this bullet)
 #
-# Turret families (113-196) share one row per family; see tools/BULLET_INVENTORY.md.
-# Generated from unit_weapons.tsv, listener.rs turret tables, economy.rs Erekir tables,
-# and combat.rs special-case handlers. Re-verify version-sensitive ids against
-# desktop.jar 159.7. Unlisted ids deal zero damage (C2 fail-closed).
-#
+# The initialized JAR determines IDs and referenced child types. See bullet_stats.tsv.
+# Unlisted ids deal zero damage. Child IDs can have their own status and collision filters.
 1	Bullets.damageLightning	IMPLEMENTED	—	—	—	—	—	IMPLEMENTED	—	—	—	—
 2	Bullets.damageLightningGround	IMPLEMENTED	—	—	—	—	—	IMPLEMENTED	—	—	—	—
 3	Bullets.damageLightningAir	IMPLEMENTED	—	—	—	—	—	IMPLEMENTED	—	—	—	—
@@ -115,3 +112,21 @@
 196	smite-turret	—	IMPLEMENTED	—	—	—	—	—	—	—	DEVIATION	—
 199	malign-turret	IMPLEMENTED	—	—	—	—	—	—	—	—	—	—
 187-195	scathe-missile-family	—	IMPLEMENTED	—	—	—	—	—	—	—	DEVIATION	—
+11	scepter interval	—	—	—	—	—	—	IMPLEMENTED	—	—	—	—
+16	pulsar healing lightning	IMPLEMENTED	—	—	IMPLEMENTED	—	—	IMPLEMENTED	IMPLEMENTED	—	—	—
+71	precept fragments	IMPLEMENTED	—	IMPLEMENTED	—	—	—	—	—	—	—	—
+73	vanquish fragments	IMPLEMENTED	IMPLEMENTED	—	—	—	—	—	—	—	—	—
+96	collaris fragments	IMPLEMENTED	IMPLEMENTED	IMPLEMENTED	—	—	—	—	—	—	—	—
+99	avert fragments	IMPLEMENTED	—	—	—	—	—	—	—	—	—	—
+101	obviate interval	—	—	—	—	—	—	IMPLEMENTED	—	—	—	—
+102	obviate lightning	IMPLEMENTED	—	—	IMPLEMENTED	—	—	IMPLEMENTED	—	—	—	—
+119	scatter fragments	IMPLEMENTED	—	—	—	—	—	—	—	—	—	—
+131	arc lightning	IMPLEMENTED	—	—	IMPLEMENTED	—	—	IMPLEMENTED	—	—	—	—
+151	ripple fragments	DEVIATION	—	—	—	—	—	—	—	—	—	—
+166	breach fragments	IMPLEMENTED	—	IMPLEMENTED	—	—	—	—	—	—	—	—
+182	disperse interval	IMPLEMENTED	—	—	IMPLEMENTED	—	—	IMPLEMENTED	—	—	—	—
+184	afflict fragments	IMPLEMENTED	—	IMPLEMENTED	—	—	—	—	—	—	—	—
+197	smite interval	—	—	—	—	—	—	IMPLEMENTED	—	—	—	—
+198	smite lightning	IMPLEMENTED	—	—	IMPLEMENTED	—	—	IMPLEMENTED	—	—	—	—
+200	malign interval	—	—	—	—	—	—	IMPLEMENTED	—	—	—	—
+201	malign lasers	DEVIATION	—	DEVIATION	—	—	—	—	—	—	—	—

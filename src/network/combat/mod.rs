@@ -86,9 +86,10 @@ pub(crate) use projectiles::{
     TOXOPID_CANNON, TOXOPID_SHRAPNEL, VELA_BEAM,
 };
 mod lightning;
+mod secondary;
 pub(crate) use lightning::{
-    lightning_spec, spawn_impact_lightning, DetRand, LightningSpec, LightningTarget,
-    LIGHTNING_BULLET_AIR, LIGHTNING_BULLET_ALL, LIGHTNING_BULLET_GROUND,
+    lightning_spec, shock_mine_lightning, spawn_impact_lightning, DetRand, LightningSpec,
+    LightningTarget, LIGHTNING_BULLET_AIR, LIGHTNING_BULLET_ALL, LIGHTNING_BULLET_GROUND,
 };
 
 mod damage;
@@ -102,9 +103,8 @@ pub(crate) use damage::{
     apply_splash_building_heal_for_team, apply_unit_armor, attack_elimination_winner,
     building_exists, damage_player, damage_team_core, enemy_armor, heal_team_core, kill_enemy,
     nearest_player_building_in_range, point_hits_segment, point_segment_distance,
-    simulate_player_combat, spawn_cyerce_fragments, spawn_reign_fragments, spawn_toxopid_fragments,
-    unit_effective_armor, unit_health_rule, unit_immune_to_status, AlliedPierceTarget,
-    EnemyPierceTarget, EnemyRailTarget,
+    simulate_player_combat, unit_effective_armor, unit_health_rule, unit_immune_to_status,
+    AlliedPierceTarget, EnemyPierceTarget, EnemyRailTarget,
 };
 pub(crate) use destruction::{advance_destruction, fireball};
 
@@ -626,7 +626,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -721,7 +720,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -807,7 +805,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -898,7 +895,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -954,7 +950,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -1021,7 +1016,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: u8::MAX,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -1102,7 +1096,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -1153,7 +1146,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -1193,8 +1185,12 @@ mod tests {
     fn p201_reign_and_cyerce_frags_spawn_on_parent_expiry() {
         let (world, _) = test_world();
         let (connections, mut _rx) = recording_connections();
-        world.enemies.insert(1, enemy_unit(1));
-        for (id, bullet_id, spawn_frags) in [(70, 12, true), (71, 56, false)] {
+        // Leave the 7-unit creation radius clear so a first-frame
+        // collision cannot consume a child before we count it.
+        let mut target = enemy_unit(1);
+        target.x = 80.0;
+        world.enemies.insert(1, target);
+        for (id, bullet_id) in [(70, 12), (71, 56)] {
             world.projectiles.insert(
                 id,
                 Projectile {
@@ -1209,7 +1205,6 @@ mod tests {
                     status_duration: 0.0,
                     pierce_units: 0,
                     pierce_buildings: 0,
-                    spawn_reign_frags: spawn_frags,
                     homing_range: 0.0,
                     homing_power: 0.0,
                     homing_delay: -1.0,
@@ -1371,7 +1366,6 @@ mod tests {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             collides_air: true,
@@ -1895,6 +1889,7 @@ mod tests {
                 .projectiles
                 .insert(7, lightning_test_projectile(7, 10, 100.0));
             simulate_projectiles(&world, &connections, 1.0);
+            simulate_projectiles(&world, &connections, 1.0);
             let healths: Vec<f32> = world.enemies.iter().map(|u| u.health).collect();
             (healths, capture_create_bullet_payloads(&mut rx))
         };
@@ -1916,7 +1911,7 @@ mod tests {
     }
 
     #[test]
-    fn pulsar_and_arkyid_lightning_use_the_free_wire_ids_with_java_chain_lengths() {
+    fn pulsar_and_arkyid_lightning_use_their_registered_bullet_types_and_chain_lengths() {
         // Pulsar heal-shotgun (15): LightningBulletType, 1 root, length
         // 8 + rand(7) → 4..=7 segments at 15 dmg.
         let (world, _) = test_world();
@@ -1932,8 +1927,8 @@ mod tests {
             pulsar_frames.len()
         );
         assert!(
-            pulsar_frames.iter().all(|id| *id == LIGHTNING_BULLET_ALL),
-            "pulsar lightningType hits air and ground"
+            pulsar_frames.iter().all(|id| *id == 16),
+            "Pulsar uses its own healing lightning type"
         );
 
         // Arkyid large-purple-mount (26): lightning = 3 roots x length 10 →
@@ -1947,8 +1942,10 @@ mod tests {
         let arkyid_frames = capture_create_bullet_payloads(&mut rx);
         assert_eq!(arkyid_frames.len(), 15, "3 roots x 5 segments");
         assert!(
-            arkyid_frames.iter().all(|id| *id == LIGHTNING_BULLET_ALL),
-            "arkyid chains use the free all-target lightning id"
+            arkyid_frames
+                .iter()
+                .all(|id| *id == LIGHTNING_BULLET_GROUND),
+            "Arkyid chains use the ground lightning id"
         );
     }
 
@@ -1988,6 +1985,7 @@ mod tests {
             100.0,
             0.0,
         );
+        simulate_projectiles(&world, &connections, 1.0);
         assert_eq!(
             world.enemies.get(&1).unwrap().health,
             100.0,
@@ -2010,6 +2008,7 @@ mod tests {
         walker.y = 0.0;
         world.enemies.insert(1, walker);
         spawn_impact_lightning(&world, &connections, 1, spec_air, 6, 0.0, 0.0, 100.0, 0.0);
+        simulate_projectiles(&world, &connections, 1.0);
         assert_eq!(
             world.enemies.get(&1).unwrap().health,
             100.0,
@@ -2159,3 +2158,6 @@ mod motion_tests;
 
 #[cfg(test)]
 mod wall_tests;
+
+#[cfg(test)]
+mod secondary_tests;

@@ -81,7 +81,15 @@ impl BulletMotion {
     }
 
     pub(crate) fn heading(self) -> (f32, f32) {
-        (arc_angle(self.vx, self.vy), length(self.vx, self.vy))
+        let speed = length(self.vx, self.vy);
+        (
+            if speed < 0.001 {
+                self.initial_angle
+            } else {
+                arc_angle(self.vx, self.vy)
+            },
+            speed,
+        )
     }
 }
 
@@ -91,7 +99,14 @@ impl Projectile {
     pub(super) fn emission(&self) -> Option<Point> {
         let stats = bullet_stats(self.bullet_id)?;
         let (angle, speed) = self.motion?.heading();
-        Some((angle, speed / stats.speed))
+        Some((
+            angle,
+            if stats.speed > 0.0 {
+                speed / stats.speed
+            } else {
+                1.0
+            },
+        ))
     }
 
     pub(crate) fn segment(&self, delta: f32) -> (Point, Point) {
@@ -134,6 +149,18 @@ impl Projectile {
         {
             return;
         }
+        self.initialize_motion(world, id, angle, velocity_scale, owner, stats);
+    }
+
+    pub(super) fn initialize_motion(
+        &mut self,
+        world: &DynamicWorld,
+        id: i32,
+        angle: f32,
+        velocity_scale: f32,
+        owner: Point,
+        stats: &BulletStats,
+    ) {
         let (angle, speed, mut lifetime) = {
             let mut effects = world.game_state.extras.destruction.lock();
             let rand = &mut effects.rand;
@@ -176,6 +203,7 @@ impl Projectile {
             vy,
             age: 0.0,
             weave,
+            initial_angle: angle,
             launched: *world.game_state.simulation_time.read(),
             last_interval: 0.0,
             detonate: None,
@@ -183,7 +211,9 @@ impl Projectile {
         self.total_ticks = lifetime;
         self.remaining_ticks = lifetime;
         self.lifetime_scale = lifetime / stats.lifetime.max(0.00001);
-        if stats.keep_velocity && owner != (0.0, 0.0) {
+        if self.target_x == self.source_x && self.target_y == self.source_y
+            || stats.keep_velocity && owner != (0.0, 0.0)
+        {
             self.target_x = self.source_x + vx * lifetime;
             self.target_y = self.source_y + vy * lifetime;
         }
@@ -194,12 +224,12 @@ impl Projectile {
         world: &DynamicWorld,
         delta: f32,
         target: Option<Point>,
-    ) {
+    ) -> bool {
         let Some(motion) = &mut self.motion else {
-            return;
+            return false;
         };
         let Some(stats) = bullet_stats(self.bullet_id) else {
-            return;
+            return false;
         };
         let aim = if stats.follow_aim_speed > 0.0 {
             world
@@ -215,10 +245,10 @@ impl Projectile {
         // BulletType checks interval shots and proximity in this order,
         // sharing timer 2. Malign emits lightning instead of priming a blast.
         let now = motion.launched + age;
-        if stats.interval_bullet >= 0
+        let emit = stats.interval_bullet >= 0
             && age >= stats.interval_delay
-            && (now - motion.last_interval >= stats.bullet_interval || now < motion.last_interval)
-        {
+            && (now - motion.last_interval >= stats.bullet_interval || now < motion.last_interval);
+        if emit {
             motion.last_interval = now;
         }
         if stats.flak_range > 0.0
@@ -245,6 +275,7 @@ impl Projectile {
         };
         self.target_x = motion.x + motion.vx * self.remaining_ticks;
         self.target_y = motion.y + motion.vy * self.remaining_ticks;
+        emit
     }
 }
 

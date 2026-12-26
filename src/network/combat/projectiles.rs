@@ -149,7 +149,6 @@ pub(super) fn spawn_directed_projectile(
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -193,7 +192,7 @@ pub(super) fn spawn_directed_projectile(
     projectile_id
 }
 
-fn fire_damage_rule(world: &DynamicWorld, team: u8, from_building: bool) -> f32 {
+pub(super) fn fire_damage_rule(world: &DynamicWorld, team: u8, from_building: bool) -> f32 {
     let rules = world.wave_rules.read();
     if from_building {
         rules.block_damage_multiplier * rules.team_rule(team).block_damage_multiplier
@@ -256,7 +255,6 @@ pub(crate) fn spawn_enemy_horizon_bomb(
             status_duration: 60.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -1524,7 +1522,6 @@ fn spawn_navanax_laser(
             status_duration: 0.0,
             pierce_units: u8::MAX,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -1870,7 +1867,6 @@ fn spawn_weapon_round(
         status_duration: volley.status_duration,
         pierce_units: volley.pierce_units,
         pierce_buildings: volley.pierce_buildings,
-        spawn_reign_frags: volley.bullet_id == 12,
         homing_range: volley.homing_range,
         homing_power: volley.homing_power,
         homing_delay: volley.homing_delay,
@@ -1966,34 +1962,6 @@ fn continuous_damage_interval(bullet_id: i16) -> Option<f32> {
 
 /// Bridge from the projectile impact path to the authoritative lightning
 /// chains (`Lightning.create`). No-op for bullets without a lightning spec.
-#[allow(clippy::too_many_arguments)]
-fn spawn_impact_lightning_for_bullet(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    team: u8,
-    bullet_id: i16,
-    projectile_id: i32,
-    source_x: f32,
-    source_y: f32,
-    impact_x: f32,
-    impact_y: f32,
-) -> bool {
-    match super::lightning_spec(bullet_id) {
-        Some(spec) => super::spawn_impact_lightning(
-            world,
-            out,
-            team,
-            spec,
-            projectile_id,
-            source_x,
-            source_y,
-            impact_x,
-            impact_y,
-        ),
-        None => false,
-    }
-}
-
 pub(crate) fn projectile_armor_multiplier(bullet_id: i16) -> f32 {
     crate::game::bullet_catalog::bullet_stats(bullet_id).map_or(1.0, |b| {
         if b.pierce_armor {
@@ -2148,107 +2116,86 @@ pub(crate) fn spawn_continuous_projectile_for_team(
 /// missile at the muzzle instead of becoming a bullet. Quell103 first flies
 /// as a real bullet and its104 fragment carrier spawns on termination.
 pub(crate) fn spawn_unit_bullet_payload(bullet_id: i16) -> Option<i16> {
-    match bullet_id {
-        92 => Some(46), // anthicus -> anthicus-missile
-        // quell: the launcher (103) carries an anonymous fragBullet carrier
-        // (port id 104, UnitTypes.java quell-weapon "workaround ... spawning
-        // on death"); the carrier's spawnUnit inserts quell-missile.
-        104 => Some(53),
-        106 => Some(55), // disrupt -> disrupt-missile
-        // scathe turret launchers (Blocks.java v160.5, economy/erekir.rs
-        // module comment): 186/189/192 are BulletType(0,0) payloads carrying
-        // spawnUnit scathe-missile/-phase/-surge; they never become bullet
-        // entities in vanilla. The surge-split(68) payload rides frag
-        // carrier 194 of the surge missile's own death explosion (193),
-        // which the port does not fly as a projectile - see README.
-        186 => Some(65), // scathe: scathe-missile
-        189 => Some(66), // scathe: scathe-missile-phase
-        192 => Some(67), // scathe: scathe-missile-surge
-        _ => None,
-    }
+    let kind = crate::game::bullet_catalog::bullet_stats(bullet_id)?.spawn_unit;
+    (kind >= 0).then_some(kind)
 }
 
-/// Official `BulletType.fragBullet` chains that end in a `spawnUnit` payload
-/// (quell-weapon, UnitTypes.java 159.7): when launcher 103 dies it creates
-/// exactly one frag of the anonymous carrier bullet 104 (fragBullets 1,
-/// fragRandomSpread 0, speed 0), whose `create` immediately spawns the unit.
-/// Vanilla never registers the carrier as a bullet entity (`create` returns
-/// before `init`), so this only reroutes the payload lookup - no projectile
-/// is spawned and no extra CreateBullet packet is emitted.
 pub(crate) fn spawn_unit_frag_carrier(bullet_id: i16) -> i16 {
-    match bullet_id {
-        103 => 104,
-        _ => bullet_id,
-    }
+    crate::game::bullet_catalog::bullet_stats(bullet_id)
+        .map(|s| s.frag_bullet)
+        .filter(|&child| spawn_unit_bullet_payload(child).is_some())
+        .unwrap_or(bullet_id)
 }
 
-/// Insert the spawnUnit payload of a launcher projectile at its impact point.
-/// Returns true when a unit joined `world.enemies`. Unit types without an
-/// enemy spec are refused (same rule as console spawn), keeping the old
-/// no-insert behaviour instead of guessing stats.
-#[allow(clippy::too_many_arguments)]
-fn spawn_projectile_unit(
-    world: &DynamicWorld,
-    bullet_id: i16,
-    team: u8,
-    shooter_id: i32,
-    source_x: f32,
-    source_y: f32,
-    x: f32,
-    y: f32,
-) -> bool {
-    if bullet_id != 104 {
-        return false;
-    }
-    let rotation = (y - source_y).atan2(x - source_x).to_degrees();
-    spawn_launcher_unit(
-        world,
-        bullet_id,
-        team,
-        (shooter_id >= 0).then_some(shooter_id),
-        None,
-        x,
-        y,
-        rotation,
-    )
-    .is_some()
+/// Bullet.update runs building raycasts and expiry. Groups.bullet.collide
+/// then checks the survivors, including the newly created children, against
+/// unit bodies. Keep the pre-update point until the second pass completes.
+enum Step {
+    Update(f32, Option<(f32, f32)>),
+    Units((f32, f32)),
 }
 
-/// Physical bullets collide with swept hitboxes as they travel. A cached aim
-/// is only a firing direction; it never authorizes remote damage to that target.
 fn simulate_ballistic_projectile(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     id: i32,
     mut projectile: Projectile,
-    delta_ticks: f32,
-    homing_aim: Option<(f32, f32)>,
+    step: Step,
 ) -> bool {
     let mut collision = crate::game::bullet_catalog::bullet_collision(projectile.bullet_id);
     collision.air &= projectile.collides_air;
     collision.ground &= projectile.collides_ground;
-    let (from, to) = projectile.segment(delta_ticks);
-    let remaining = if projectile.motion.is_some() {
-        projectile.advance_motion(world, delta_ticks.max(0.0), homing_aim);
-        projectile.remaining_ticks
-    } else {
-        projectile.remaining_ticks - delta_ticks.max(0.0)
+    let units = matches!(step, Step::Units(_));
+    let physical = projectile.motion.is_some();
+    let (from, to) = match step {
+        Step::Units(from) => (from, projectile.segment(0.0).0),
+        Step::Update(delta, aim) => {
+            let (from, to) = projectile.segment(delta);
+            if physical {
+                if projectile.advance_motion(world, delta.max(0.0), aim) {
+                    super::secondary::interval(world, out, &projectile, to);
+                }
+            } else {
+                projectile.remaining_ticks -= delta.max(0.0);
+            }
+            (from, to)
+        }
     };
     let stats = crate::game::bullet_catalog::bullet_stats(projectile.bullet_id);
     let shield_damage = projectile.damage * stats.map_or(1.0, |b| b.shield_damage_multiplier);
     let team = projectile.team;
     let intercepted = |x, y| {
-        stats.is_none_or(|b| b.absorbable)
+        !units
+            && stats.is_none_or(|b| b.absorbable)
             && (oct_force_field_absorb(world, team, x, y, shield_damage)
                 || quasar_force_field_absorb(world, team, x, y, shield_damage)
                 || tecta_shield_arc_absorb(world, team, x, y, shield_damage))
     };
     if intercepted(to.0, to.1) {
+        super::secondary::on_remove(world, out, &projectile, to, true);
         world.projectiles.remove(&id);
         return true;
     }
-    let hits = super::damage::projectile_line_targets(world, projectile.team, from, to, collision);
-    projectile.remaining_ticks = remaining;
+    let mut hits = Vec::new();
+    if collision.collides {
+        if !units {
+            hits =
+                super::damage::projectile_line_targets(world, projectile.team, from, to, collision);
+        }
+        if units || !physical {
+            hits.extend(super::damage::unit_line_targets(
+                world,
+                projectile.team,
+                from,
+                to,
+                collision,
+                physical,
+            ));
+            if !physical {
+                hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+        }
+    }
     (projectile.damage, projectile.splash_damage) = inventoried_hit(
         projectile.bullet_id,
         projectile.damage,
@@ -2286,6 +2233,9 @@ fn simulate_ballistic_projectile(
             changed = true;
             break;
         }
+        if units {
+            changed |= projectile_impact_effects(world, out, &projectile, x, y, true);
+        }
         changed |= super::damage::damage_projectile_target(world, out, target, &projectile);
         if let Some(c) = contact {
             if c.react(world, out, &mut projectile) && !collision.team {
@@ -2294,7 +2244,9 @@ fn simulate_ballistic_projectile(
                 break;
             }
         }
-        changed |= projectile_impact_effects(world, out, id, &projectile, x, y);
+        if !units {
+            changed |= projectile_impact_effects(world, out, &projectile, x, y, true);
+        }
         projectile.collided.push(target);
         let pierce = match target {
             ProjectileHit::Unit(_) | ProjectileHit::Player(_) => projectile.pierce_units,
@@ -2307,11 +2259,13 @@ fn simulate_ballistic_projectile(
     }
     if !removed && projectile.remaining_ticks <= 0.0 {
         if collision.despawn_hit {
-            changed |= projectile_impact_effects(world, out, id, &projectile, to.0, to.1);
+            changed |= projectile_impact_effects(world, out, &projectile, to.0, to.1, false);
         }
+        world.game_state.extras.destruction.lock().rand.next_float(); // despawn pitch
         removed = true;
     }
     if removed {
+        changed |= super::secondary::on_remove(world, out, &projectile, to, false);
         world.projectiles.remove(&id);
     } else {
         world.projectiles.insert(id, projectile);
@@ -2322,15 +2276,25 @@ fn simulate_ballistic_projectile(
 fn projectile_impact_effects(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
-    id: i32,
-    projectile: &Projectile,
+    p: &Projectile,
     x: f32,
     y: f32,
+    direct: bool,
 ) -> bool {
-    let p = projectile;
+    let at = (x, y);
+    let angle = super::secondary::heading(p);
+    let stats = crate::game::bullet_catalog::bullet_stats(p.bullet_id);
     // The hit sound samples its pitch even in a headless world.
     world.game_state.extras.destruction.lock().rand.next_float();
     let mut changed = false;
+    if let Some(b) = stats.filter(|b| {
+        direct
+            && b.frag_on_hit
+            && (b.pierce_frag_cap < 0 || p.collided.len() < b.pierce_frag_cap as usize)
+    }) {
+        changed |=
+            super::secondary::fragments(world, out, super::secondary::Owner::of(p), b, at, angle);
+    }
     if p.splash_damage > 0.0 && p.splash_radius > 0.0 {
         let collision = crate::game::bullet_catalog::bullet_collision(p.bullet_id);
         changed |= super::damage::apply_splash_damage_filtered(
@@ -2360,64 +2324,11 @@ fn projectile_impact_effects(
     {
         changed |= apply_emp_bullet_effects(world, out, p.team, x, y, emp.emp_radius, emp.damage);
     }
-    if p.spawn_reign_frags {
-        spawn_reign_fragments(
-            world,
-            out,
-            p.team,
-            p.target_id,
-            p.source_x,
-            p.source_y,
-            x,
-            y,
-        );
+    if let Some(b) = stats.filter(|b| b.lightning > 0) {
+        let center = p.motion.map_or(at, |m| (m.x, m.y));
+        super::lightning::strike(world, out, super::secondary::Owner::of(p), b, center, angle);
+        changed = true;
     }
-    if p.bullet_id == 56 {
-        spawn_cyerce_fragments(
-            world,
-            out,
-            p.team,
-            p.target_id,
-            p.source_x,
-            p.source_y,
-            x,
-            y,
-        );
-    }
-    if p.bullet_id == 28 {
-        changed |= spawn_toxopid_fragments(
-            world,
-            out,
-            p.team,
-            p.target_id,
-            p.shooter_id,
-            p.source_x,
-            p.source_y,
-            x,
-            y,
-        );
-    }
-    changed |= spawn_projectile_unit(
-        world,
-        spawn_unit_frag_carrier(p.bullet_id),
-        p.team,
-        p.shooter_id,
-        p.source_x,
-        p.source_y,
-        x,
-        y,
-    );
-    changed |= spawn_impact_lightning_for_bullet(
-        world,
-        out,
-        p.team,
-        p.bullet_id,
-        id,
-        p.source_x,
-        p.source_y,
-        x,
-        y,
-    );
     changed
 }
 
@@ -2431,7 +2342,21 @@ pub(crate) fn simulate_projectiles(
     let newly_launched = advance_pending_projectiles(world, out, delta_ticks);
     let mut ids: Vec<_> = world.projectiles.iter().map(|entry| *entry.key()).collect();
     ids.sort_unstable();
-    for id in ids {
+    let mut next_id = world.next_projectile_id.load(Ordering::Relaxed);
+    let mut checks = Vec::new();
+    let mut index = 0;
+    loop {
+        if index == ids.len() {
+            let end = world.next_projectile_id.load(Ordering::Relaxed);
+            if end <= next_id {
+                break;
+            }
+            ids.extend(next_id..end);
+            next_id = end;
+        }
+        let id = ids[index];
+        index += 1;
+
         let delta_ticks = newly_launched.get(&id).copied().unwrap_or(delta_ticks);
         if newly_launched.contains_key(&id) && delta_ticks <= 0.0 {
             continue;
@@ -2449,7 +2374,9 @@ pub(crate) fn simulate_projectiles(
             .get(&id)
             .is_some_and(|projectile| absorb_enemy_projectile(world, &projectile, delta_ticks));
         if absorbed {
-            world.projectiles.remove(&id);
+            if let Some((_, p)) = world.projectiles.remove(&id) {
+                super::secondary::on_remove(world, out, &p, p.segment(delta_ticks).1, true);
+            }
             world_changed = true;
             continue;
         }
@@ -2520,14 +2447,25 @@ pub(crate) fn simulate_projectiles(
             .get(&id)
             .filter(|p| {
                 p.damage_interval.is_none()
-                    && p.bullet_id != 15
-                    && spawn_unit_bullet_payload(p.bullet_id).is_none()
-                    && crate::game::bullet_catalog::bullet_collision(p.bullet_id).collides
+                    && (p.motion.is_some()
+                        || (p.bullet_id != 15
+                            && spawn_unit_bullet_payload(p.bullet_id).is_none()
+                            && crate::game::bullet_catalog::bullet_collision(p.bullet_id).collides))
             })
             .map(|p| p.clone());
         if let Some(projectile) = ballistic {
-            world_changed |=
-                simulate_ballistic_projectile(world, out, id, projectile, delta_ticks, homing_aim);
+            if let Some(m) = projectile.motion {
+                if crate::game::bullet_catalog::bullet_collision(projectile.bullet_id).collides {
+                    checks.push((id, (m.x, m.y)));
+                }
+            }
+            world_changed |= simulate_ballistic_projectile(
+                world,
+                out,
+                id,
+                projectile,
+                Step::Update(delta_ticks, homing_aim),
+            );
             continue;
         }
         let impact = if let Some(mut projectile) = world.projectiles.get_mut(&id) {
@@ -2561,7 +2499,6 @@ pub(crate) fn simulate_projectiles(
                     projectile.armor_multiplier,
                     projectile.pierce_units,
                     projectile.pierce_buildings,
-                    projectile.spawn_reign_frags,
                     projectile.homing_range,
                     projectile.remaining_ticks,
                     projectile.total_ticks,
@@ -2595,7 +2532,6 @@ pub(crate) fn simulate_projectiles(
                     projectile.armor_multiplier,
                     projectile.pierce_units,
                     projectile.pierce_buildings,
-                    projectile.spawn_reign_frags,
                     projectile.homing_range,
                     projectile.remaining_ticks,
                     projectile.total_ticks,
@@ -2626,7 +2562,6 @@ pub(crate) fn simulate_projectiles(
             armor_multiplier,
             pierce_units,
             pierce_buildings,
-            spawn_reign_frags,
             homing_range,
             remaining_ticks,
             impact_total_ticks,
@@ -2836,21 +2771,6 @@ pub(crate) fn simulate_projectiles(
                     damage,
                 );
             }
-            if expired && spawn_reign_frags {
-                spawn_reign_fragments(
-                    world, out, 2, target_id, source_x, source_y, impact_x, impact_y,
-                );
-            }
-            if expired && bullet_id == 56 {
-                spawn_cyerce_fragments(
-                    world, out, 2, target_id, source_x, source_y, impact_x, impact_y,
-                );
-            }
-            if expired && bullet_id == 28 {
-                world_changed |= spawn_toxopid_fragments(
-                    world, out, 2, target_id, shooter_id, source_x, source_y, impact_x, impact_y,
-                );
-            }
             if expired && matches!(bullet_id, 23..=25) && damage > 0.0 && sap_hit_something {
                 // SAP lifesteal (spiroct/arkyid): heal the shooter by
                 // sapStrength * beam damage, only when the beam actually hit
@@ -2866,27 +2786,8 @@ pub(crate) fn simulate_projectiles(
                 }
             }
             if expired {
-                // Only staged Quell103 terminates into a104 spawn-unit carrier.
-                // Direct launchers already spawned at the muzzle.
-                world_changed |= spawn_projectile_unit(
-                    world,
-                    spawn_unit_frag_carrier(bullet_id),
-                    team,
-                    shooter_id,
-                    source_x,
-                    source_y,
-                    impact_x,
-                    impact_y,
-                );
-                // Port model: a ballistic projectile "expires" exactly when it
-                // reaches its target point, so this is the official
-                // BulletType.hit() collision moment (Java only spawns chains
-                // here; despawnHit is false for every vanilla weapon). A
-                // target that dies mid-flight still yields a chain, which
-                // vanilla would not - an accepted edge-case divergence.
-                world_changed |= spawn_impact_lightning_for_bullet(
-                    world, out, team, bullet_id, id, source_x, source_y, impact_x, impact_y,
-                );
+                world_changed |=
+                    super::secondary::at_endpoint(world, out, id, (impact_x, impact_y));
                 world.projectiles.remove(&id);
             }
             continue;
@@ -3037,21 +2938,6 @@ pub(crate) fn simulate_projectiles(
                 damage,
             );
         }
-        if expired && spawn_reign_frags {
-            spawn_reign_fragments(
-                world, out, team, target_id, source_x, source_y, impact_x, impact_y,
-            );
-        }
-        if expired && bullet_id == 56 {
-            spawn_cyerce_fragments(
-                world, out, team, target_id, source_x, source_y, impact_x, impact_y,
-            );
-        }
-        if expired && bullet_id == 28 {
-            world_changed |= spawn_toxopid_fragments(
-                world, out, team, target_id, shooter_id, source_x, source_y, impact_x, impact_y,
-            );
-        }
         if expired && matches!(bullet_id, 23..=25) && damage > 0.0 {
             // Allied SAP lifesteal: heal the same-team shooter.
             // shooter by sapStrength * beam damage, mirroring the enemy side.
@@ -3065,21 +2951,7 @@ pub(crate) fn simulate_projectiles(
             }
         }
         if expired {
-            // Quell's staged carrier spawns on termination; direct launchers
-            // already spawned at the muzzle.
-            world_changed |= spawn_projectile_unit(
-                world,
-                spawn_unit_frag_carrier(bullet_id),
-                team,
-                shooter_id,
-                source_x,
-                source_y,
-                impact_x,
-                impact_y,
-            );
-            world_changed |= spawn_impact_lightning_for_bullet(
-                world, out, team, bullet_id, id, source_x, source_y, impact_x, impact_y,
-            );
+            world_changed |= super::secondary::at_endpoint(world, out, id, (impact_x, impact_y));
         }
         let persistent_beam = world
             .projectiles
@@ -3090,6 +2962,31 @@ pub(crate) fn simulate_projectiles(
         }
         if dead {
             kill_enemy(world, out, target_id);
+        }
+    }
+    let mut index = 0;
+    loop {
+        if index == checks.len() {
+            let end = world.next_projectile_id.load(Ordering::Relaxed);
+            if end <= next_id {
+                break;
+            }
+            for id in next_id..end {
+                if let Some(p) = world.projectiles.get(&id) {
+                    if let Some(m) = p.motion {
+                        checks.push((id, (m.x, m.y)));
+                    }
+                }
+            }
+            next_id = end;
+            if index == checks.len() {
+                break;
+            }
+        }
+        let (id, from) = checks[index];
+        index += 1;
+        if let Some(p) = world.projectiles.get(&id).map(|p| p.clone()) {
+            world_changed |= simulate_ballistic_projectile(world, out, id, p, Step::Units(from));
         }
     }
     world_changed
@@ -3211,7 +3108,7 @@ fn advance_pending_projectiles(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_launcher_unit(
+pub(super) fn spawn_launcher_unit(
     world: &DynamicWorld,
     bullet_id: i16,
     team: u8,
@@ -3222,6 +3119,14 @@ fn spawn_launcher_unit(
     angle: f32,
 ) -> Option<i32> {
     let unit_type = spawn_unit_bullet_payload(bullet_id)?;
+    let b = crate::game::bullet_catalog::bullet_stats(bullet_id)?;
+    let angle = {
+        let mut state = world.game_state.extras.destruction.lock();
+        let angle = angle + (b.angle_offset + state.rand.range(b.random_angle_offset));
+        // UnitComp initializes the missile's resupply timer during creation.
+        state.rand.next_float();
+        angle
+    };
     let source_generation = source_position.and_then(|p| {
         world
             .tiles
@@ -3236,8 +3141,8 @@ fn spawn_launcher_unit(
         missile.missile_source_generation = source_generation;
         if let Some(spec) = crate::game::unit_types::unit_missile_spec(unit_type) {
             if spec.acceleration_time <= 0.0 {
-                missile.velocity_x = angle.to_radians().cos() * spec.speed;
-                missile.velocity_y = angle.to_radians().sin() * spec.speed;
+                missile.velocity_x = crate::game::arc_cos(angle.to_radians()) * spec.speed;
+                missile.velocity_y = crate::game::arc_sin(angle.to_radians()) * spec.speed;
             }
         }
     }

@@ -1027,7 +1027,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,

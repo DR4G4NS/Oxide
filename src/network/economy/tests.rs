@@ -5779,7 +5779,6 @@ fn ability_projectile(id: i32, team: u8, damage: f32, x: f32, y: f32) -> (i32, P
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -6296,6 +6295,7 @@ fn surge_family_deaths_chain_deterministic_lightning() {
         victim.team = 1;
         world.enemies.insert(2, victim);
         kill_enemy(&world, &connections, 1);
+        crate::network::combat::simulate_projectiles(&world, &connections, 1.0);
         let expected = 5_000.0 - splash - roots as f32 * lightning_damage;
         let health = world.enemies.get(&2).unwrap().health;
         assert!(
@@ -8996,7 +8996,17 @@ fn shock_mine_fires_ground_lightning_on_enemy_unit_on() {
     mine.health = crate::game::content::block_health(250);
     world.tiles.insert(pos, mine);
 
-    let enemy = ground_unit_on_tile(1, 0, pos, 150.0, 0.0);
+    *world.game_state.simulation_time.write() = 240.0;
+    let mut enemy = ground_unit_on_tile(1, 0, pos, 150.0, 0.0);
+    // World.toTile rounds the point at +4 into the next cell.
+    world.enemies.insert(1, enemy.clone());
+    assert!(!simulate_shock_mines(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0
+    ));
+    enemy.x -= 4.0;
+    enemy.y -= 4.0;
     world.enemies.insert(enemy.id, enemy);
 
     assert!(simulate_shock_mines(
@@ -9004,6 +9014,7 @@ fn shock_mine_fires_ground_lightning_on_enemy_unit_on() {
         &crate::network::outbound::NOOP,
         1.0
     ));
+    crate::network::combat::simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.0);
     let health = world.enemies.get(&1).map(|e| e.health).unwrap_or(0.0);
     assert!(
         health < 150.0,

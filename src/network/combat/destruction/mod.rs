@@ -19,7 +19,7 @@ use crate::state::destruction::{
 };
 
 pub(crate) use hazards::fireball;
-pub(super) use hazards::{directed_lightning, tick_fireball};
+pub(super) use hazards::{directed_lightning, tick_fireball, Chain};
 
 fn crash_multiplier(world: &DynamicWorld, team: u8) -> f32 {
     let rules = world.wave_rules.read();

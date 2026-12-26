@@ -764,10 +764,10 @@ pub fn spawn_world_simulation(
             // updates; bullet-applied statuses must not affect movement/weapons
             // until the following tick's StatusComp pass.
             dirty |= simulate_pvp_player_damage(&world, &connections);
+            dirty |= simulate_shock_mines(&world, &connections, delta);
             dirty |= simulate_projectiles(&world, &connections, delta);
             dirty |= simulate_drowning(&world, &connections, delta);
             dirty |= simulate_player_combat(&world, &connections, delta);
-            dirty |= simulate_shock_mines(&world, &connections, delta);
             dirty |= simulate_auto_doors(&world, &connections, delta);
             dirty |= simulate_unit_elevation(&world, delta);
             dirty |= simulate_payload_carriers(&world, &connections, delta);

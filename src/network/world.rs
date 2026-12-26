@@ -1484,6 +1484,7 @@ pub(crate) struct BulletMotion {
     pub vy: f32,
     pub age: f32,
     pub weave: f32,
+    pub initial_angle: f32,
     pub launched: f32,
     pub last_interval: f32,
     pub detonate: Option<f32>,
@@ -1505,7 +1506,6 @@ pub(crate) struct Projectile {
     pub(crate) status_duration: f32,
     pub(crate) pierce_units: u8,
     pub(crate) pierce_buildings: u8,
-    pub(crate) spawn_reign_frags: bool,
     pub(crate) homing_range: f32,
     /// BulletType.homingPower for updateHoming steering: vanilla turns the
     /// bullet heading at most `homingPower * Time.delta * 50` degrees/tick.

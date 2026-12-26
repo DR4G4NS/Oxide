@@ -51,41 +51,6 @@ pub(crate) fn projectile_line_targets(
     collision: crate::game::bullet_catalog::BulletCollision,
 ) -> Vec<(f32, ProjectileHit)> {
     let mut targets = Vec::new();
-    if collision.air {
-        let players: Vec<_> = world
-            .players
-            .iter()
-            .filter(|p| !p.dead && p.team != team)
-            .map(|p| (p.unit_id, p.x, p.y))
-            .collect();
-        for (id, x, y) in players {
-            if possessed_unit_id(world, id).is_some() {
-                continue;
-            }
-            if let Some(t) = segment_hitbox_entry(from, to, (x, y), 4.0 + collision.hit_size * 0.5)
-            {
-                targets.push((t, ProjectileHit::Player(id)));
-            }
-        }
-    }
-    for unit in world.enemies.iter() {
-        if unit.team == team || unit.health <= 0.0 {
-            continue;
-        }
-        let movement = crate::game::content::unit_movement(unit.unit_type);
-        let flying = movement.flying || unit.elevation >= 0.09;
-        if (flying && !collision.air) || (!flying && !collision.ground) {
-            continue;
-        }
-        if let Some(t) = segment_hitbox_entry(
-            from,
-            to,
-            (unit.x, unit.y),
-            (movement.hit_size + collision.hit_size) * 0.5,
-        ) {
-            targets.push((t, ProjectileHit::Unit(unit.id)));
-        }
-    }
     if collision.ground && collision.tiles {
         let mut seen = HashSet::new();
         let mut core_teams = registered_core_teams(world);
@@ -139,6 +104,84 @@ pub(crate) fn projectile_line_targets(
     targets
 }
 
+/// EntityCollisions checks overlap at the start of the step, then a
+/// swept box at non-zero relative velocity. With one stationary axis the
+/// entry and exit quotients are reversed infinities on the JVM. Contact is
+/// therefore made on the next frame if the bodies still overlap then.
+fn moving_body_entry(
+    from: (f32, f32),
+    to: (f32, f32),
+    center: (f32, f32),
+    half: f32,
+) -> Option<f32> {
+    if (from.0 - center.0).abs() < half && (from.1 - center.1).abs() < half {
+        return Some(1.0);
+    }
+    if from.0 == to.0 || from.1 == to.1 {
+        return None;
+    }
+    if from.0.min(to.0) >= center.0 + half
+        || from.0.max(to.0) <= center.0 - half
+        || from.1.min(to.1) >= center.1 + half
+        || from.1.max(to.1) <= center.1 - half
+    {
+        return None;
+    }
+    segment_hitbox_entry(from, to, center, half)
+}
+
+pub(super) fn unit_line_targets(
+    world: &DynamicWorld,
+    team: u8,
+    from: (f32, f32),
+    to: (f32, f32),
+    collision: crate::game::bullet_catalog::BulletCollision,
+    physical: bool,
+) -> Vec<(f32, ProjectileHit)> {
+    let intersect = if physical {
+        moving_body_entry
+    } else {
+        segment_hitbox_entry
+    };
+    let mut targets = Vec::new();
+    if collision.air {
+        let players: Vec<_> = world
+            .players
+            .iter()
+            .filter(|p| !p.dead && p.team != team)
+            .map(|p| (p.unit_id, p.x, p.y))
+            .collect();
+        for (id, x, y) in players {
+            if possessed_unit_id(world, id).is_some() {
+                continue;
+            }
+            if let Some(t) = intersect(from, to, (x, y), 4.0 + collision.hit_size * 0.5) {
+                targets.push((t, ProjectileHit::Player(id)));
+            }
+        }
+    }
+    for unit in world.enemies.iter() {
+        if unit.team == team || unit.health <= 0.0 {
+            continue;
+        }
+        let movement = crate::game::content::unit_movement(unit.unit_type);
+        let flying = movement.flying || unit.elevation >= 0.09;
+        if (flying && !collision.air) || (!flying && !collision.ground) {
+            continue;
+        }
+        if let Some(t) = intersect(
+            from,
+            to,
+            (unit.x, unit.y),
+            (movement.hit_size + collision.hit_size) * 0.5,
+        ) {
+            targets.push((t, ProjectileHit::Unit(unit.id)));
+        }
+    }
+    targets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    targets
+}
+
 fn building_line_entry(from: (f32, f32), to: (f32, f32), position: i32, block: i16) -> Option<f32> {
     let size = crate::game::content::block_size(block);
     let offset = if size.is_multiple_of(2) { 4.0 } else { 0.0 };
@@ -183,6 +226,7 @@ pub(crate) fn damage_projectile_target(
         ProjectileHit::Building(position) => {
             if effective_building_team(world, position) == projectile.team {
                 if let Some(percent) = projectile_direct_heal_percent(projectile.bullet_id) {
+                    world.game_state.extras.destruction.lock().rand.next_float();
                     if let Some(health) =
                         heal_building_for_team(world, position, projectile.team, percent, 0.0)
                     {
@@ -857,253 +901,6 @@ pub(crate) fn point_segment_distance(
     let closest_x = source_x + dx * progress;
     let closest_y = source_y + dy * progress;
     ((point_x - closest_x).hypot(point_y - closest_y), progress)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_reign_fragments(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    team: u8,
-    source_id: i32,
-    parent_source_x: f32,
-    parent_source_y: f32,
-    x: f32,
-    y: f32,
-) {
-    let base_angle = (y - parent_source_y)
-        .atan2(x - parent_source_x)
-        .to_degrees();
-    for (angle_offset, velocity_scale, lifetime_scale) in
-        [(-30.0, 0.4, 0.34), (0.0, 0.7, 0.67), (30.0, 1.0, 1.0)]
-    {
-        let angle = base_angle + angle_offset;
-        let radians = angle.to_radians();
-        let lifetime = 20.0 * lifetime_scale;
-        let distance = 9.0 * velocity_scale * lifetime;
-        let target_x = x + radians.cos() * distance;
-        let target_y = y + radians.sin() * distance;
-        let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-        world.projectiles.insert(
-            id,
-            Projectile {
-                target_id: source_id,
-                shooter_id: source_id,
-                team,
-                bullet_id: 13,
-                damage: 20.0,
-                splash_damage: 15.0,
-                splash_radius: 10.0,
-                status_effect: -1,
-                status_duration: 0.0,
-                pierce_units: 3,
-                pierce_buildings: 3,
-                spawn_reign_frags: false,
-                homing_range: 0.0,
-                homing_power: 0.0,
-                homing_delay: -1.0,
-                collides_air: true,
-                collides_ground: true,
-                heals: false,
-                enemy_target_position: None,
-                enemy_target_core: false,
-                apply_direct_on_impact: false,
-                armor_multiplier: 1.0,
-                remaining_ticks: lifetime,
-                total_ticks: lifetime,
-                source_x: x,
-                source_y: y,
-                target_x,
-                target_y,
-                lifetime_scale,
-                source_position: None,
-                damage_interval: None,
-                damage_timer: 0.0,
-                motion: None,
-                collided: Vec::new(),
-                aim_x: -1.0,
-                aim_y: -1.0,
-            },
-        );
-        if let Ok(payload) = encode_create_bullet_payload(
-            13,
-            team,
-            x,
-            y,
-            angle,
-            20.0,
-            velocity_scale,
-            lifetime_scale,
-        ) {
-            if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
-            }
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_cyerce_fragments(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    team: u8,
-    source_id: i32,
-    parent_source_x: f32,
-    parent_source_y: f32,
-    x: f32,
-    y: f32,
-) {
-    let base_angle = (y - parent_source_y)
-        .atan2(x - parent_source_x)
-        .to_degrees();
-    for index in 0..7u8 {
-        let fraction = f32::from(index) / 6.0;
-        let angle = base_angle - 60.0 + fraction * 120.0;
-        let velocity_scale = 0.3 + fraction * 0.7;
-        let radians = angle.to_radians();
-        let lifetime = 60.0;
-        let distance = 3.9 * velocity_scale * lifetime;
-        let target_x = x + radians.cos() * distance;
-        let target_y = y + radians.sin() * distance;
-        let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-        world.projectiles.insert(
-            id,
-            Projectile {
-                target_id: source_id,
-                shooter_id: source_id,
-                team,
-                bullet_id: 57,
-                damage: 11.0,
-                splash_damage: 13.0,
-                splash_radius: 20.0,
-                status_effect: -1,
-                status_duration: 0.0,
-                pierce_units: 0,
-                pierce_buildings: 0,
-                spawn_reign_frags: false,
-                homing_range: 50.0,
-                homing_power: 0.2,
-                homing_delay: -1.0,
-                collides_air: true,
-                collides_ground: true,
-                heals: false,
-                enemy_target_position: None,
-                enemy_target_core: false,
-                apply_direct_on_impact: true,
-                armor_multiplier: 1.0,
-                remaining_ticks: lifetime,
-                total_ticks: lifetime,
-                source_x: x,
-                source_y: y,
-                target_x,
-                target_y,
-                lifetime_scale: 1.0,
-                source_position: None,
-                damage_interval: None,
-                damage_timer: 0.0,
-                motion: None,
-                collided: Vec::new(),
-                aim_x: -1.0,
-                aim_y: -1.0,
-            },
-        );
-        if let Ok(payload) =
-            encode_create_bullet_payload(57, 2, x, y, angle, 11.0, velocity_scale, 1.0)
-        {
-            if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
-            }
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_toxopid_fragments(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    team: u8,
-    target_id: i32,
-    shooter_id: i32,
-    parent_source_x: f32,
-    parent_source_y: f32,
-    x: f32,
-    y: f32,
-) -> bool {
-    // Official toxopid-cannon fragBullet (UnitTypes.java): ArtilleryBulletType
-    // (2.3, 30), lifetime 90, splash 40/70, sapped 600; 9 fragments with
-    // fragRandomSpread 360, fragVelocityMin/Max 0.2..1.0 and fragLifeMin 0.3.
-    // The official per-frag random angle is replaced by a deterministic
-    // full-circle spread (documented deviation).
-    let base_angle = (y - parent_source_y)
-        .atan2(x - parent_source_x)
-        .to_degrees();
-    for index in 0..9u8 {
-        let fraction = f32::from(index) / 9.0;
-        let angle = base_angle + fraction * 360.0;
-        let velocity_scale = 0.2 + fraction * 0.8;
-        let lifetime_scale = 0.3 + fraction * 0.7;
-        let radians = angle.to_radians();
-        let lifetime = 90.0 * lifetime_scale;
-        let distance = 2.3 * velocity_scale * lifetime;
-        let target_x = x + radians.cos() * distance;
-        let target_y = y + radians.sin() * distance;
-        let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-        world.projectiles.insert(
-            id,
-            Projectile {
-                target_id,
-                shooter_id,
-                team,
-                bullet_id: 29,
-                damage: 30.0,
-                splash_damage: 40.0,
-                splash_radius: 70.0,
-                status_effect: 9,
-                status_duration: 600.0,
-                pierce_units: 0,
-                pierce_buildings: 0,
-                spawn_reign_frags: false,
-                homing_range: 0.0,
-                homing_power: 0.0,
-                homing_delay: -1.0,
-                collides_air: true,
-                collides_ground: true,
-                heals: false,
-                enemy_target_position: None,
-                enemy_target_core: false,
-                apply_direct_on_impact: true,
-                armor_multiplier: 1.0,
-                remaining_ticks: lifetime,
-                total_ticks: lifetime,
-                source_x: x,
-                source_y: y,
-                target_x,
-                target_y,
-                lifetime_scale,
-                source_position: None,
-                damage_interval: None,
-                damage_timer: 0.0,
-                motion: None,
-                collided: Vec::new(),
-                aim_x: -1.0,
-                aim_y: -1.0,
-            },
-        );
-        if let Ok(payload) = encode_create_bullet_payload(
-            29,
-            team,
-            x,
-            y,
-            angle,
-            30.0,
-            velocity_scale,
-            lifetime_scale,
-        ) {
-            if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
-            }
-        }
-    }
-    true
 }
 
 pub(crate) fn building_exists(world: &DynamicWorld, position: i32) -> bool {
@@ -2259,7 +2056,6 @@ fn spawn_scathe_artillery_frags(
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,

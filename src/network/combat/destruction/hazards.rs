@@ -12,6 +12,7 @@ use crate::network::combat::{
     lightning::{furthest_chain_enemy, LightningTarget, LIGHTNING_BULLET_ALL},
     navigation_index,
     projectiles::spawn_directed_projectile,
+    secondary::{Owner, Shot},
     world_to_tile,
 };
 
@@ -108,67 +109,96 @@ pub(in crate::network::combat) fn directed_lightning(
     out: &dyn FrameEmit,
     team: u8,
     origin: (f32, f32),
-    mut angle: f32,
+    angle: f32,
     damage: f32,
     length: i32,
 ) {
-    let (mut x, mut y) = origin;
-    let count = length / 2;
-    let mut turn = {
-        let mut state = world.game_state.extras.destruction.lock();
-        let seed = state.next_lightning;
-        state.next_lightning = seed.wrapping_add(1);
-        ArcRand::new(i64::from(seed))
-    };
-    let mut hit = Vec::new();
-    let mut prev = None;
-    for _ in 0..count {
-        let dir = angle.to_radians();
-        let id = spawn_directed_projectile(
-            world,
-            out,
-            None,
-            -1,
-            LIGHTNING_BULLET_ALL,
-            x,
-            y,
-            x + arc_cos(dir) * 0.001,
-            y + arc_sin(dir) * 0.001,
+    Chain::neutral(team, damage, length).create(world, out, origin, angle);
+}
+
+pub(in crate::network::combat) struct Chain {
+    pub owner: Owner,
+    pub bullet: i16,
+    pub damage: f32,
+    pub length: i32,
+    pub target: LightningTarget,
+    pub pierce_cap: i16,
+}
+
+impl Chain {
+    pub fn neutral(team: u8, damage: f32, length: i32) -> Self {
+        Self {
+            owner: Owner::team(team),
+            bullet: LIGHTNING_BULLET_ALL,
             damage,
-            0.0001,
-            0.001,
-            1.0,
-            team,
-            Some(angle),
-        );
-        if let Some(mut bullet) = world.projectiles.get_mut(&id) {
-            bullet.status_effect = crate::game::status::STATUS_SHOCKED;
-            bullet.status_duration = 10.0;
+            length,
+            target: LightningTarget::All,
+            pierce_cap: -1,
         }
-        let pos = {
+    }
+
+    pub fn create(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        origin: (f32, f32),
+        mut angle: f32,
+    ) {
+        let Self {
+            owner,
+            bullet,
+            damage,
+            length,
+            target,
+            pierce_cap,
+        } = self;
+        let team = owner.team;
+        let (mut x, mut y) = origin;
+        let count = length / 2;
+        let mut turn = {
             let mut state = world.game_state.extras.destruction.lock();
-            state.rand.range(0.0); // BulletType.randomAngleOffset
-            (world_to_tile(x + state.rand.range(3.0)) << 16)
-                | i32::from(world_to_tile(y + state.rand.range(3.0)) as u16)
+            let seed = state.next_lightning;
+            state.next_lightning = seed.wrapping_add(1);
+            ArcRand::new(i64::from(seed))
         };
-        if let Some(last) = prev {
-            if raycast_tiles(last, pos, |cell| {
-                is_insulated_block(effective_block(world, cell))
-                    && effective_building_team(world, cell) != team
-            }) {
+        let mut hit = Vec::new();
+        let mut prev = None;
+        for _ in 0..count {
+            Shot {
+                owner,
+                kind: bullet,
+                at: (x, y),
+                angle,
+                speed: 1.0,
+                life: 1.0,
+                damage: Some(damage),
+            }
+            .create(world, out);
+            let pos = {
+                let mut state = world.game_state.extras.destruction.lock();
+                (world_to_tile(x + state.rand.range(3.0)) << 16)
+                    | i32::from(world_to_tile(y + state.rand.range(3.0)) as u16)
+            };
+            if let Some(last) = prev {
+                if raycast_tiles(last, pos, |cell| {
+                    is_insulated_block(effective_block(world, cell))
+                        && effective_building_team(world, cell) != team
+                }) {
+                    break;
+                }
+            }
+            prev = Some(pos);
+            if pierce_cap > 0 && hit.len() >= pierce_cap as usize {
                 break;
             }
-        }
-        prev = Some(pos);
-        if let Some((id, ux, uy)) =
-            furthest_chain_enemy(world, team, x, y, &hit, LightningTarget::All)
-        {
-            hit.push(id);
-            (x, y) = (ux, uy);
-        } else {
-            angle += turn.range(20.0);
-            x += arc_cos(angle.to_radians()) * 15.0;
-            y += arc_sin(angle.to_radians()) * 15.0;
+            if let Some((id, ux, uy)) = furthest_chain_enemy(world, team, x, y, &hit, target) {
+                hit.push(id);
+                (x, y) = (ux, uy);
+            } else {
+                angle += turn.range(20.0);
+                x += arc_cos(angle.to_radians()) * 15.0;
+                y += arc_sin(angle.to_radians()) * 15.0;
+            }
         }
     }
 }
