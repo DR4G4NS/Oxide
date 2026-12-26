@@ -8,9 +8,11 @@
 //! tail are all byte arrays, but they are not interchangeable protocols.
 
 pub(crate) mod base;
+pub(crate) mod buffer;
 pub(crate) mod construction;
 #[cfg(test)]
 mod construction_tests;
+pub mod junction;
 pub(crate) use construction::{
     add_team_plan, apply_build_plans, base_block, base_origin, block_footprint, block_footprint_in,
     construct_block_id, consume_requirements, consume_requirements_for, consume_requirements_impl,

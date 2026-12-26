@@ -204,21 +204,13 @@ pub(crate) fn accept_logistics_item_from(
             return false;
         };
         let output = offset_position(snapshot.position, direction);
-        if dynamic_at(world, output).is_none_or(|tile| tile.team != snapshot.team)
-            || snapshot
-                .junction_items
-                .iter()
-                .filter(|(stored_direction, _, _)| *stored_direction == direction)
-                .count()
-                >= 6
-        {
+        if dynamic_at(world, output).is_none_or(|tile| tile.team != snapshot.team) {
             return false;
         }
-        if let Some(mut junction) = world.tiles.get_mut(&target_key) {
-            junction.junction_items.push((direction, item, 26.0));
-            return true;
-        }
-        return false;
+        let now = *world.game_state.simulation_time.read();
+        return world.tiles.get_mut(&target_key).is_some_and(|mut t| {
+            crate::network::buildings::junction::accept(&mut t, direction, item, now)
+        });
     }
     if matches!(snapshot.block, 264 | 265 | 268 | 269) {
         let Some(source) = source else {
@@ -396,63 +388,7 @@ pub(crate) fn accept_logistics_item_from(
 }
 
 pub(crate) fn simulate_junctions(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == 261 && !tile.junction_items.is_empty())
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        if let Some(mut junction) = world.tiles.get_mut(&key) {
-            for (_, _, remaining) in &mut junction.junction_items {
-                *remaining = (*remaining - delta_ticks).max(0.0);
-            }
-            changed = true;
-        }
-        // Java Junction.updateTile walks the four directional buffers
-        // independently (Junction.java:55-76): a jammed output must not
-        // head-of-line block items whose own output direction is free.
-        loop {
-            let snapshot = world
-                .tiles
-                .get(&key)
-                .map(|junction| junction.junction_items.clone())
-                .unwrap_or_default();
-            let mut delivered = false;
-            for direction in 0..4u8 {
-                let Some((index, (_, item, _))) = snapshot
-                    .iter()
-                    .enumerate()
-                    .find(|(_, (dir, _, remaining))| *dir == direction && *remaining <= 0.0)
-                else {
-                    continue;
-                };
-                let item = *item;
-                let output = offset_position(key, direction);
-                if !accept_logistics_item_from(world, output, item, Some(key), 0) {
-                    // This direction's head is blocked; keep serving the
-                    // remaining directions.
-                    continue;
-                }
-                if let Some(mut junction) = world.tiles.get_mut(&key) {
-                    if index < junction.junction_items.len()
-                        && junction.junction_items[index].0 == direction
-                        && junction.junction_items[index].1 == item
-                    {
-                        junction.junction_items.remove(index);
-                        delivered = true;
-                        changed = true;
-                    }
-                }
-                break;
-            }
-            if !delivered {
-                break;
-            }
-        }
-    }
-    changed
+    crate::network::buildings::junction::advance(world, delta_ticks)
 }
 
 pub(crate) fn storage_capacity(block: i16) -> Option<i32> {

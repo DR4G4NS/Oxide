@@ -80,6 +80,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckProjectors.java"),
          str(REPO_ROOT / "tools/inspect/CheckBelts.java"),
          str(REPO_ROOT / "tools/inspect/CheckDistribution.java"),
+         str(REPO_ROOT / "tools/inspect/CheckJunction.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
@@ -395,6 +396,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "distribution_settings_and_cargo_survive_map_join_and_save",
         ], "CheckDistribution", f"OK distribution build={target.build} frames=42")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "four_junction_directions_retain_entry_times_through_congestion_boost_and_clock_reset",
+        ], "CheckJunction", f"OK junction build={target.build} ticks=960 reloads=8 accepted=696")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "turret_stacks_preserve_order_across_sync_reload_and_repeated_deliveries",
         ], "CheckTurretStacks", f"OK turret stacks build={target.build} blocks=26 ticks=8160 frames=69")

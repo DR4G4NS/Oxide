@@ -11582,4 +11582,5 @@ fn miner_transfer_ticks_and_command_queue_match_client() {
 }
 
 mod belts;
+mod junction;
 mod projectors;

@@ -2002,37 +2002,10 @@ pub fn encode_junction_sync(
     tile: &DynamicTile,
     world: Option<&DynamicWorld>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    super::base::header(output, tile, 8)?; // JunctionBuild has no ItemModule; it owns four directional buffers. Consume bit 8 is set.
+    super::base::header(output, tile, 8)?;
     super::base::finish(output, tile, 255, 255)?;
-
-    let simulation_time = world
-        .map(|world| *world.game_state.simulation_time.read())
-        .unwrap_or(0.0);
-    for direction in 0..4u8 {
-        let entries: Vec<_> = tile
-            .junction_items
-            .iter()
-            .filter(|(stored_direction, item, remaining)| {
-                *stored_direction == direction
-                    && (0..22).contains(item)
-                    && remaining.is_finite()
-                    && (0.0..=26.0).contains(remaining)
-            })
-            .take(6)
-            .collect();
-        output.write_b(u8::try_from(entries.len()).unwrap_or(6))?;
-        output.write_b(6)?;
-        for slot in 0..6 {
-            let packed = entries.get(slot).map_or(0, |(_, item, remaining)| {
-                let insertion_time = simulation_time - (26.0 - *remaining);
-                (i64::from(insertion_time.to_bits()) << 16) | i64::from(*item as u16)
-            });
-            output.write_l(packed)?;
-        }
-    }
-    Ok(())
+    let clock = world.map_or(0., |w| *w.game_state.simulation_time.read());
+    super::junction::write_tail(output, tile, clock)
 }
 
 pub fn encode_item_bridge_sync(

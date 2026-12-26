@@ -16,6 +16,7 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
     Belt(super::conveyor::Belt),
+    Junction(super::junction::Junction),
     Display([f32; 9]),
     Projector(super::projector::Projector),
     Processor(super::processor::Processor),
@@ -160,6 +161,7 @@ impl DynamicTile {
             && self.memory.iter().all(|n| n.is_finite())
             && match self.building_data.as_deref() {
                 Some(BuildingData::Belt(b)) => b.valid(self),
+                Some(BuildingData::Junction(j)) => j.valid(self.block),
                 Some(BuildingData::Projector(p)) => p.valid(self.block),
                 Some(BuildingData::Processor(p)) => p.valid(self.block),
                 Some(BuildingData::Display(m)) => {
@@ -205,15 +207,10 @@ impl DynamicTile {
             let data = self
                 .building_data
                 .get_or_insert_with(|| Box::new(BuildingData::Memory(BTreeMap::new())));
-            match data.as_mut() {
-                BuildingData::Belt(_)
-                | BuildingData::Processor(_)
-                | BuildingData::Display(_)
-                | BuildingData::Projector(_) => return false,
-                BuildingData::Memory(objects) => {
-                    objects.insert(index as u16, object);
-                }
-            }
+            let BuildingData::Memory(objects) = data.as_mut() else {
+                return false;
+            };
+            objects.insert(index as u16, object);
         } else {
             if let Some(BuildingData::Memory(objects)) = self.building_data.as_deref_mut() {
                 objects.remove(&(index as u16));
