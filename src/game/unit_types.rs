@@ -131,6 +131,9 @@ pub struct UnitStats {
     pub command_ai: bool,
     pub mine_items: u32,
     pub boost_when_mining: bool,
+    pub max_range: f32,
+    /// UnitComp.sense reads the raw content value even without Payloadc.
+    pub type_payload_capacity: f32,
 }
 
 pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =

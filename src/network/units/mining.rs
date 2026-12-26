@@ -19,6 +19,44 @@ use crate::network::combat::unit_combat::effective_unit_speed;
 use crate::network::combat::unit_combat::unit_collision_layer;
 use crate::network::wire::encode_build_health_update_frame;
 
+/// Sensor and entity sync must agree about the actual mining beam.
+pub(crate) fn active_mine_tile(
+    world: &DynamicWorld,
+    enemy: &EnemyUnit,
+    controlling_player: Option<&crate::network::world::SessionPlayer>,
+) -> Option<i32> {
+    use crate::network::world::UnitAuthority;
+    // Never scan for new ore during replication. Only show a beam for
+    // the live controller's validated target, inside the unit's range.
+    if let Some(player) = controlling_player {
+        player.mining_position
+    } else if matches!(enemy.authority, UnitAuthority::Logic { .. }) {
+        world.unit_orders.get(&enemy.id).and_then(|order| {
+            if order.target_kind != 6 {
+                return None;
+            }
+            let x = crate::network::combat::enemy::world_to_tile(order.target_x?);
+            let y = crate::network::combat::enemy::world_to_tile(order.target_y?);
+            ((0..world.width).contains(&x) && (0..world.height).contains(&y))
+                .then_some((x << 16) | y)
+        })
+    } else {
+        world
+            .mono_mining_targets
+            .get(&enemy.id)
+            .and_then(|target| target.mine_tile)
+    }
+    .filter(|&position| {
+        let Some(stats) = crate::game::unit_types::unit_stats(enemy.unit_type) else {
+            return false;
+        };
+        let x = (position >> 16) as f32 * 8.0;
+        let y = position as i16 as f32 * 8.0;
+        crate::game::within(x, y, enemy.x, enemy.y, stats.mine_range)
+            && crate::network::units::mining::unit_mine_result(world, stats, position).is_some()
+    })
+}
+
 /// MinerComp.getMineResult, independent of the issuing controller.
 pub(crate) fn unit_mine_result(
     world: &DynamicWorld,

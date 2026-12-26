@@ -174,6 +174,7 @@ pub enum Instr {
     Wait(Expr),
     GetLink(usize, Expr),
     Sensor(usize, Expr, LAccess),
+    SensorContent(usize, Expr, Expr),
     Print(Vec<Expr>),
     PrintChar(Expr),
     /// `draw <type> x y p1 p2 p3 p4`.
@@ -671,6 +672,21 @@ impl ExecutorState {
         }
     }
 
+    fn write_sensor(&mut self, dest: usize, value: SensorValue) {
+        let Some(v) = self.vars.get_mut(dest).filter(|v| !v.constant) else {
+            return;
+        };
+        if let SensorValue::Num(n) = value {
+            v.isobj = !n.is_finite();
+            v.numval = if v.isobj { 0.0 } else { n };
+            v.objval = LObject::Null;
+        } else if let SensorValue::Obj(o) = value {
+            v.isobj = true;
+            v.numval = 0.0;
+            v.objval = o;
+        }
+    }
+
     fn var_num(&self, idx: usize) -> f64 {
         self.vars.get(idx).map(LVar::num).unwrap_or(0.0)
     }
@@ -964,33 +980,22 @@ pub fn run_instruction(
                     .map(|w| w.sensor(&target, *item))
                     .unwrap_or(SensorValue::Num(0.0)),
             };
-            if let Some(v) = state.vars.get_mut(*dest) {
-                if !v.constant {
-                    match value {
-                        SensorValue::Num(n) => {
-                            v.isobj = false;
-                            v.numval = n;
-                            v.objval = LObject::Null;
-                        }
-                        SensorValue::Obj(o) => {
-                            v.isobj = true;
-                            v.numval = 0.0;
-                            v.objval = o;
-                        }
-                    }
-                }
-            }
+            state.write_sensor(*dest, value);
+        }
+        Instr::SensorContent(dest, target, content) => {
+            let target = state.eval(target);
+            let content = state.eval(content);
+            let value = world.map_or(SensorValue::Obj(LObject::Null), |w| {
+                w.content_sensor(&target.objval, &content.objval)
+            });
+            state.write_sensor(*dest, value);
         }
         Instr::Print(exprs) => {
             let mut text = String::new();
             for e in exprs {
                 let v = state.eval(e);
                 if v.isobj {
-                    if let LObject::Str(s) = &v.objval {
-                        text.push_str(s);
-                    } else {
-                        text.push_str("null");
-                    }
+                    text.push_str(&printi_to_string(&v, world));
                 } else {
                     text.push_str(&format_number(v.numval));
                 }
@@ -1424,29 +1429,8 @@ pub fn run_instruction(
             }
         }
         Instr::Lookup(kind, index, result) => {
-            let index = state.eval(index).num() as i16;
-            let name = match kind {
-                LookupKind::Block => crate::game::block_names::block_name_from_id(index),
-                LookupKind::Unit => unit_name_from_id(index),
-                LookupKind::Item => item_name_from_id(index),
-                LookupKind::Liquid => liquid_name_from_id(index),
-            };
-            if let Some(v) = state.vars.get_mut(*result) {
-                if !v.constant {
-                    match name {
-                        Some(name) => {
-                            v.isobj = true;
-                            v.numval = 0.0;
-                            v.objval = LObject::Str(name.to_string());
-                        }
-                        None => {
-                            v.isobj = false;
-                            v.numval = 0.0;
-                            v.objval = LObject::Null;
-                        }
-                    }
-                }
-            }
+            let object = kind.lookup(state.eval(index).num() as i32);
+            state.write_sensor(*result, SensorValue::Obj(object));
         }
         Instr::Fetch(kind, result, team, index, extra) => {
             // Official FetchI.run (desktop 158.1): `team.team()` null -> the
@@ -1996,7 +1980,9 @@ pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
             .unwrap_or("[object]")
             .to_string(),
         LObject::Str(s) => s.clone(),
-        LObject::Unit(id) => crate::logic::ops::unit_name_from_id(*id as i16)
+        LObject::Unit(id) => world
+            .and_then(|w| w.world.enemies.get(id))
+            .and_then(|unit| unit_name_from_id(unit.unit_type))
             .unwrap_or("[object]")
             .to_string(),
         LObject::Building(pos) => world
@@ -2008,13 +1994,14 @@ pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
             .unwrap_or("[object]")
             .to_string(),
         LObject::Team(id) => match *id {
+            0 => "derelict",
             1 => "sharded",
             2 => "crux",
             3 => "malis",
             4 => "green",
             5 => "blue",
             6 => "neoplastic",
-            other => return other.to_string(),
+            other => return format!("team#{other}"),
         }
         .to_string(),
         LObject::Null => "null".to_string(),

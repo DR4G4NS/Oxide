@@ -451,6 +451,7 @@ pub enum LookupKind {
     Unit,
     Item,
     Liquid,
+    Team,
 }
 
 /// `fetch <type> <result> <team> <index> [extra]` — official FetchType
@@ -531,6 +532,7 @@ impl LookupKind {
             "unit" => LookupKind::Unit,
             "item" => LookupKind::Item,
             "liquid" => LookupKind::Liquid,
+            "team" => LookupKind::Team,
             _ => return None,
         })
     }

@@ -38,7 +38,7 @@ pub(crate) fn payload_used(unit: &EnemyUnit) -> f32 {
                 f32::from(crate::game::content::block_size(build.tile.block) * 8).powi(2)
             }
         })
-        .sum()
+        .fold(0.0, |total, used| total + used)
 }
 
 pub(crate) fn payload_fits_limit(payload: &CarriedPayload, limit: f32) -> bool {

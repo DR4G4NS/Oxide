@@ -1779,10 +1779,14 @@ impl<'a> WorldView<'a> {
         };
         match key {
             SetPropKey::Access(LAccess::Health) => {
-                let max = crate::network::units::enemy_spec(unit.unit_type)
+                let max = crate::game::unit_types::unit_stats(unit.unit_type)
                     .map(|spec| spec.health)
                     .unwrap_or(unit.health.max(1.0));
                 unit.health = (value.num() as f32).clamp(0.0, max);
+                if unit.health <= 0.0 {
+                    drop(unit);
+                    self.world.game_state.extras.queue_unit_kill(id);
+                }
             }
             SetPropKey::Access(LAccess::Shield) => {
                 unit.shield = (value.num() as f32).max(0.0);
@@ -1796,13 +1800,20 @@ impl<'a> WorldView<'a> {
                     unit.team = value.num() as u8;
                 }
             }
+            SetPropKey::Access(LAccess::VelocityX) => {
+                unit.velocity_x = (value.num() * 8.0 / 60.0) as f32
+            }
+            SetPropKey::Access(LAccess::VelocityY) => {
+                unit.velocity_y = (value.num() * 8.0 / 60.0) as f32
+            }
             SetPropKey::Access(LAccess::Flag) => unit.flag = value.num(),
             SetPropKey::Access(LAccess::Rotation) => unit.rotation = value.num() as f32,
             SetPropKey::Item(item) => {
-                let amount = (value.num() as i32).max(0);
-                if let Some(entry) = unit.items.iter_mut().find(|(id, _)| *id == *item) {
-                    entry.1 = amount;
-                } else if amount > 0 {
+                let capacity = crate::game::unit_types::unit_stats(unit.unit_type)
+                    .map_or(0, |spec| spec.item_capacity);
+                let amount = (value.num() as i32).clamp(0, capacity);
+                unit.items.clear();
+                if amount > 0 {
                     unit.items.push((*item, amount));
                 }
             }
@@ -1872,149 +1883,6 @@ impl<'a> WorldView<'a> {
                 }
             }
             _ => {}
-        }
-    }
-
-    /// Sensor read for a unit object target (LObject::Unit).
-    pub fn unit_sensor(&self, unit_id: i32, item: LAccess) -> SensorValue {
-        let Some(unit) = self.world.enemies.get(&unit_id) else {
-            return SensorValue::Num(0.0);
-        };
-        match item {
-            LAccess::X => SensorValue::Num(f64::from(unit.x)),
-            LAccess::Y => SensorValue::Num(f64::from(unit.y)),
-            LAccess::Health => SensorValue::Num(f64::from(unit.health)),
-            LAccess::Team => SensorValue::Num(f64::from(unit.team)),
-            LAccess::Dead => SensorValue::Num(f64::from(unit.health <= 0.0)),
-            LAccess::Range => SensorValue::Num(f64::from(unit.attack_range)),
-            LAccess::Size => {
-                SensorValue::Num(crate::game::content::block_placement(0).size as f64 * 2.0)
-            }
-            LAccess::TotalItems => {
-                let total: i32 = unit.items.iter().map(|(_, amount)| *amount).sum();
-                SensorValue::Num(f64::from(total))
-            }
-            LAccess::Flag => SensorValue::Num(unit.flag),
-            LAccess::Shield => SensorValue::Num(f64::from(unit.shield)),
-            LAccess::Rotation => SensorValue::Num(f64::from(unit.rotation)),
-            LAccess::Flying => {
-                // Official UnitComp.java:88: `isFlying() { return elevation >= 0.09f; }`
-                SensorValue::Num(if unit.elevation >= 0.09 { 1.0 } else { 0.0 })
-            }
-            LAccess::MaxHealth => SensorValue::Num(
-                crate::network::units::enemy_spec(unit.unit_type)
-                    .map(|spec| f64::from(spec.health))
-                    .unwrap_or(0.0),
-            ),
-            LAccess::Speed => SensorValue::Num(
-                crate::network::units::enemy_spec(unit.unit_type)
-                    .map(|spec| f64::from(spec.speed))
-                    .unwrap_or(0.0),
-            ),
-            LAccess::Type => SensorValue::Num(f64::from(unit.unit_type)),
-            LAccess::Id => SensorValue::Num(f64::from(unit.id)),
-            LAccess::VelocityX => SensorValue::Num(f64::from(unit.velocity_x)),
-            LAccess::VelocityY => SensorValue::Num(f64::from(unit.velocity_y)),
-            LAccess::ShootX => SensorValue::Num(f64::from(unit.x)),
-            LAccess::ShootY => SensorValue::Num(f64::from(unit.y)),
-            LAccess::PayloadCount | LAccess::TotalPayload => {
-                SensorValue::Num(unit.payloads.len() as f64)
-            }
-            LAccess::FirstItem => SensorValue::Num(
-                unit.items
-                    .first()
-                    .map_or(-1.0, |(item, _)| f64::from(*item)),
-            ),
-            _ => SensorValue::Num(0.0),
-        }
-    }
-
-    pub fn sensor(&self, target: &LVar, item: LAccess) -> SensorValue {
-        use crate::network::buildings::snapshot::dynamic_tile_health;
-        match item {
-            LAccess::Time => {
-                return SensorValue::Num(
-                    f64::from(*self.world.game_state.simulation_time.read()) / 60.0,
-                );
-            }
-            LAccess::Tick => {
-                return SensorValue::Num(
-                    f64::from(*self.world.game_state.simulation_time.read()) / 6.0,
-                );
-            }
-            LAccess::WaveNumber => {
-                return SensorValue::Num(
-                    self.world
-                        .game_state
-                        .wave
-                        .load(std::sync::atomic::Ordering::Relaxed) as f64,
-                );
-            }
-            LAccess::Second => {
-                return SensorValue::Num(
-                    f64::from(*self.world.game_state.simulation_time.read()) / 60.0,
-                );
-            }
-            LAccess::Minute => {
-                return SensorValue::Num(
-                    f64::from(*self.world.game_state.simulation_time.read()) / 3600.0,
-                );
-            }
-            LAccess::This => {
-                return SensorValue::Obj(LObject::Building(self.processor_pos));
-            }
-            LAccess::Unit => return SensorValue::Obj(LObject::Null),
-            // Counter, Links and Ipt are executor state (handled in
-            // run_instruction); a building sensor never sees them.
-            LAccess::Counter | LAccess::Links | LAccess::Ipt => {
-                return SensorValue::Num(0.0);
-            }
-            _ => {}
-        }
-        let LObject::Building(pos) = target.objval else {
-            if let LObject::Unit(unit_id) = target.objval {
-                return self.unit_sensor(unit_id, item);
-            }
-            return SensorValue::Num(0.0);
-        };
-        let Some(tile) = self.world.tiles.get(&pos) else {
-            return SensorValue::Num(0.0);
-        };
-        match item {
-            LAccess::Health => SensorValue::Num(dynamic_tile_health(&tile) as f64),
-            LAccess::Team => SensorValue::Num(f64::from(tile.team)),
-            LAccess::Block => SensorValue::Num(f64::from(tile.block)),
-            LAccess::Enabled => SensorValue::Num(f64::from(tile.enabled)),
-            LAccess::TotalItems => {
-                let total: i64 = tile
-                    .inventory
-                    .iter()
-                    .map(|(_, amount)| *amount as i64)
-                    .sum();
-                SensorValue::Num(total as f64)
-            }
-            LAccess::TotalLiquids => SensorValue::Num(f64::from(tile.liquid_amount)),
-            LAccess::X => SensorValue::Num((pos >> 16) as i16 as f64 * 8.0),
-            LAccess::Y => SensorValue::Num(pos as i16 as f64 * 8.0),
-            LAccess::Size => {
-                SensorValue::Num(crate::game::content::block_placement(tile.block).size as f64)
-            }
-            LAccess::Range => SensorValue::Num(0.0),
-            LAccess::Dead => SensorValue::Num(0.0),
-            LAccess::MaxHealth => {
-                SensorValue::Num(f64::from(crate::game::content::block_health(tile.block)))
-            }
-            LAccess::Progress => SensorValue::Num(f64::from(tile.production_progress)),
-            LAccess::Ammo => SensorValue::Num(f64::from(tile.ammo_units)),
-            LAccess::FirstItem => SensorValue::Num(f64::from(tile.stored_item.max(-1))),
-            LAccess::LiquidCapacity => SensorValue::Num(f64::from(
-                crate::network::economy::liquid_capacity(tile.block).unwrap_or(0.0),
-            )),
-            LAccess::MemoryCapacity => SensorValue::Num(
-                crate::network::economy::memory_capacity(tile.block).unwrap_or(0) as f64,
-            ),
-            LAccess::TotalPower => SensorValue::Num(f64::from(tile.power_stored)),
-            _ => SensorValue::Num(0.0),
         }
     }
 }

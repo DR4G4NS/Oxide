@@ -28,6 +28,20 @@ pub struct BlockStats {
     pub items: i32,
     pub liquids: f32,
     pub always_allow_deposit: bool,
+    /// Raw content capacities are also exposed for blocks lacking a module.
+    pub item_capacity: i32,
+    pub liquid_capacity: f32,
+    pub power_capacity: f32,
+    pub range: f32,
+    pub liquid_filter: u32,
+    pub item_filter: u32,
+    pub has_building: bool,
+    pub has_items: bool,
+    pub has_liquids: bool,
+    /// The first output of a generic crafter, or -1.
+    pub output_liquid: i16,
+    /// -2 selects a floor drop, -1 is not a pump, otherwise the fixed output.
+    pub pump_liquid: i16,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

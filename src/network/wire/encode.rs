@@ -687,35 +687,11 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
             }
         }
         let controlling_player = controlling_session_for_unit(world, enemy.id);
-        // Never scan for new ore during replication. Only show a beam for
-        // the live controller's validated target, inside the unit's range.
-        let mining_position = if let Some(player) = &controlling_player {
-            player.mining_position
-        } else if matches!(enemy.authority, UnitAuthority::Logic { .. }) {
-            world.unit_orders.get(&enemy.id).and_then(|order| {
-                if order.target_kind != 6 {
-                    return None;
-                }
-                let x = crate::network::combat::enemy::world_to_tile(order.target_x?);
-                let y = crate::network::combat::enemy::world_to_tile(order.target_y?);
-                ((0..world.width).contains(&x) && (0..world.height).contains(&y))
-                    .then_some((x << 16) | y)
-            })
-        } else {
-            world
-                .mono_mining_targets
-                .get(&enemy.id)
-                .and_then(|target| target.mine_tile)
-        }
-        .filter(|&position| {
-            let Some(stats) = crate::game::unit_types::unit_stats(enemy.unit_type) else {
-                return false;
-            };
-            let x = (position >> 16) as f32 * 8.0;
-            let y = position as i16 as f32 * 8.0;
-            crate::game::within(x, y, enemy.x, enemy.y, stats.mine_range)
-                && crate::network::units::mining::unit_mine_result(world, stats, position).is_some()
-        });
+        let mining_position = crate::network::units::mining::active_mine_tile(
+            world,
+            &enemy,
+            controlling_player.as_ref(),
+        );
         let (aim_x, aim_y) = if let Some(player) = controlling_player.as_ref() {
             (player.mouse_x, player.mouse_y)
         } else if let Some(position) = mining_position {

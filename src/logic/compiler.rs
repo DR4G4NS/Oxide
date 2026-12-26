@@ -535,11 +535,12 @@ impl Assembler {
             }
             "sensor" => {
                 if args.len() >= 3 {
+                    let dest = self.var(&args[0]);
+                    let target = self.expr(&args[1..2]);
                     if let Some(item) = LAccess::parse(&args[2]) {
-                        let dest = self.var(&args[0]);
-                        let target = self.expr(&args[1..2]);
                         return Instr::Sensor(dest, target, item);
                     }
+                    return Instr::SensorContent(dest, target, self.expr(&args[2..3]));
                 }
                 Instr::NoOp
             }
@@ -893,11 +894,14 @@ impl Assembler {
                 Instr::NoOp
             }
             "lookup" => {
-                // lookup <type> <index> <result>
+                // Official order is kind, destination, index. Preserve
+                // unambiguous literal-first programs from older Oxide.
                 if args.len() >= 3 {
                     if let Some(kind) = LookupKind::parse(&args[0]) {
-                        let index = self.expr(&args[1..2]);
-                        let result = self.var(&args[2]);
+                        let legacy =
+                            parse_number(&args[1]).is_some() && parse_number(&args[2]).is_none();
+                        let result = self.var(&args[if legacy { 2 } else { 1 }]);
+                        let index = self.expr(if legacy { &args[1..2] } else { &args[2..3] });
                         return Instr::Lookup(kind, index, result);
                     }
                 }
@@ -1306,6 +1310,14 @@ impl Assembler {
         }
         // Official GlobalVars constants (not allocated as user variables).
         match token.as_str() {
+            "null" => return Expr::Content(LObject::Null),
+            "@ctrlProcessor" => return Expr::Num(1.0),
+            "@ctrlPlayer" => return Expr::Num(2.0),
+            "@ctrlCommand" => return Expr::Num(3.0),
+            "@blockCount" => return Expr::Num(LookupKind::Block.count() as f64),
+            "@unitCount" => return Expr::Num(LookupKind::Unit.count() as f64),
+            "@itemCount" => return Expr::Num(LookupKind::Item.count() as f64),
+            "@liquidCount" => return Expr::Num(LookupKind::Liquid.count() as f64),
             "true" => return Expr::Num(1.0),
             "false" => return Expr::Num(0.0),
             "@pi" | "π" => return Expr::Num(std::f64::consts::PI),

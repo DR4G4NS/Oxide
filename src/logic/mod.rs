@@ -25,7 +25,9 @@
 mod compiler;
 mod container;
 mod executor;
+mod lookup;
 mod ops;
+mod sensing;
 mod view;
 
 // Re-export the whole `logic` API under `crate::logic::*` exactly as it was

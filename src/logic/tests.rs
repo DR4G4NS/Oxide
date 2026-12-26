@@ -4050,13 +4050,22 @@ fn unit_max_health_and_speed_sensors_use_official_specs() {
         view.unit_sensor(110, LAccess::MaxHealth),
         SensorValue::Num(150.0)
     );
-    assert_eq!(view.unit_sensor(110, LAccess::Speed), SensorValue::Num(0.5));
+    assert_eq!(
+        view.unit_sensor(110, LAccess::Speed),
+        SensorValue::Num(3.75)
+    );
     assert_eq!(
         view.unit_sensor(110, LAccess::VelocityX),
-        SensorValue::Num(1.5)
+        SensorValue::Num(11.25)
     );
-    assert_eq!(view.unit_sensor(110, LAccess::Type), SensorValue::Num(0.0));
-    assert_eq!(view.unit_sensor(110, LAccess::Id), SensorValue::Num(110.0));
+    assert_eq!(
+        view.unit_sensor(110, LAccess::Type),
+        SensorValue::Obj(LObject::UnitType(0))
+    );
+    assert_eq!(
+        view.unit_sensor(110, LAccess::Id),
+        SensorValue::Obj(LObject::Null)
+    );
 }
 
 /// Audit H18: `control shoot x y shoot` stores the logic aim state on the
@@ -4292,3 +4301,71 @@ fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
         std::fs::write(std::path::PathBuf::from(dir).join("logic-items.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn lookup_uses_stable_logic_indices_and_typed_sensor_results() {
+    let world = logic_test_world("logic-ids");
+    let view = WorldView {
+        world: &world,
+        processor_pos: 0,
+        out: &crate::network::outbound::NOOP,
+    };
+    let program = compile(
+        "lookup block b 0
+sensor bname b @name
+sensor bidx b @id
+lookup liquid l 5
+sensor lidx l @id
+lookup team t 2
+sensor tid t @id
+lookup unit u 55
+sensor uidx u @id
+lookup item i @itemCount
+sensor missing i @dead
+set q 5
+lookup liquid la q
+print b
+print l
+print u
+print t
+end",
+    )
+    .unwrap();
+    let mut state = ExecutorState::new(program, vec![]);
+    state.run_tick(Some(&view), 18);
+    let obj = |name: &str| &state.vars[state.program.var_index(name).unwrap()].objval;
+    assert_eq!(obj("b"), &LObject::Block(181));
+    assert_eq!(obj("bname"), &LObject::Str("graphite-press".to_owned()));
+    assert_eq!(obj("l"), &LObject::Liquid(8));
+    assert_eq!(obj("la"), obj("l"));
+    assert_eq!(obj("u"), &LObject::UnitType(60));
+    assert_eq!(obj("t"), &LObject::Team(2));
+    assert_eq!(obj("i"), &LObject::Null);
+    assert_eq!(var_num(&state, "bidx"), 0.0);
+    assert_eq!(var_num(&state, "lidx"), 5.0);
+    assert_eq!(var_num(&state, "uidx"), 55.0);
+    assert_eq!(var_num(&state, "tid"), 2.0);
+    assert_eq!(var_num(&state, "missing"), 1.0);
+    assert_eq!(state.text_buffer, "graphite-presshydrogenemanatecrux");
+    for kind in [
+        LookupKind::Item,
+        LookupKind::Unit,
+        LookupKind::Block,
+        LookupKind::Liquid,
+        LookupKind::Team,
+    ] {
+        for id in 0..kind.count() as i32 {
+            let obj = kind.lookup(id);
+            assert_eq!(
+                view.sensor(&LVar::new_obj("", obj), LAccess::Id),
+                SensorValue::Num(f64::from(id))
+            );
+        }
+        assert_eq!(kind.lookup(-1), LObject::Null);
+        assert_eq!(kind.lookup(kind.count() as i32), LObject::Null);
+        assert_eq!(kind.lookup(65536), LObject::Null);
+    }
+}
+
+#[path = "sensor_tests.rs"]
+mod sensor_tests;
