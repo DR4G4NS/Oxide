@@ -100,7 +100,7 @@ impl Shot {
     ) -> Option<i32> {
         self.launch(world, out, Some(unit), aim)
     }
-    fn launch(
+    pub(super) fn launch(
         self,
         world: &DynamicWorld,
         out: &dyn FrameEmit,

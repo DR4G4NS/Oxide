@@ -1,0 +1,277 @@
+//! A single firing path for placed and map-loaded turrets on both planets.
+//! Take a tile snapshot before searching the world or resolving a hit.
+//! The instance check prevents delayed fire from reviving a replaced block.
+mod barrels;
+mod resources;
+mod search;
+
+use crate::game::{
+    arc_angle,
+    bullet_catalog::{bullet_collision, bullet_stats},
+    content::liquid_stats,
+    turrets::{ammunition, turret, OrdnanceStats, TurretStats},
+};
+use crate::network::{
+    buildings::{
+        construction::building_world_center,
+        turret::{self as store, FireControl, TurretTarget},
+    },
+    combat::{
+        aim::{self, Target},
+        mounts::{angle_distance, translate, turn},
+        secondary::{Owner, Shot},
+        targeting,
+    },
+    economy::{building_time_scale, erekir_heat_at, stored_liquid_amount},
+    outbound::FrameEmit,
+    units::controller::controlling_session_for_building,
+    wire::auth::player_team,
+    world::{DynamicTile, DynamicWorld, EnemyUnit, ProjectileHit},
+};
+
+type Point = (f32, f32);
+type Ammo = &'static OrdnanceStats;
+
+struct Gun<'a> {
+    world: &'a DynamicWorld,
+    out: &'a dyn FrameEmit,
+    tile: DynamicTile,
+    stats: &'static TurretStats,
+    control: FireControl,
+    rotation: f32,
+    last_length: f32,
+    origin: Point,
+    delta: f32,
+    scaled: f32,
+    efficiency: f32,
+    potential: f32,
+    cheat: bool,
+}
+
+pub(super) enum Phase {
+    Delayed,
+    Building(f32),
+}
+
+pub(super) fn step(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    mut tile: DynamicTile,
+    delta: f32,
+    phase: Phase,
+) -> bool {
+    let Some(stats) = turret(tile.block) else {
+        return false;
+    };
+    if delta <= 0.0 || !delta.is_finite() {
+        return false;
+    }
+    let cheat = world.wave_rules.read().team_rule(tile.team).cheat;
+    let origin = building_world_center(tile.position, tile.block);
+    let scaled = delta * building_time_scale(world, tile.position);
+    let state = store::ensure(&mut tile, stats);
+    let rotation = state.rotation;
+    let last_length = state.last_length;
+    let control = std::mem::take(&mut state.control);
+    let mut gun = Gun {
+        world,
+        out,
+        tile,
+        stats,
+        rotation,
+        last_length,
+        origin,
+        delta,
+        scaled,
+        efficiency: control.efficiency,
+        potential: control.potential,
+        control,
+        cheat,
+    };
+    match phase {
+        Phase::Delayed => gun.delayed(),
+        Phase::Building(power) => gun.update(power),
+    }
+    gun.control.potential = gun.potential;
+    gun.control.efficiency = gun.efficiency;
+    gun.save()
+}
+
+impl Gun<'_> {
+    fn save(mut self) -> bool {
+        let state = store::ensure(&mut self.tile, self.stats);
+        state.rotation = self.rotation;
+        state.last_length = self.last_length;
+        state.control = self.control;
+        let Some(mut live) = self.world.tiles.get_mut(&self.tile.position) else {
+            return false;
+        };
+        if live.identity() != self.tile.identity()
+            || live.team != self.tile.team
+            || live.block != self.tile.block
+        {
+            return false;
+        }
+        let dirty = live.rotation != self.tile.rotation
+            || live.production_progress != self.tile.production_progress
+            || live.power_stored != self.tile.power_stored
+            || live.ammo_units != self.tile.ammo_units
+            || live.stored_item != self.tile.stored_item
+            || live.liquid_inventory != self.tile.liquid_inventory
+            || live
+                .turret
+                .as_ref()
+                .is_none_or(|t| t.rotation != self.rotation || t.last_length != self.last_length);
+        live.rotation = self.tile.rotation;
+        live.production_progress = self.tile.production_progress;
+        live.turret = self.tile.turret;
+        live.power_stored = self.tile.power_stored;
+        live.ammo_units = self.tile.ammo_units;
+        live.stored_item = self.tile.stored_item;
+        live.stored_amount = self.tile.stored_amount;
+        live.stored_liquid = self.tile.stored_liquid;
+        live.liquid_amount = self.tile.liquid_amount;
+        live.liquid_inventory = self.tile.liquid_inventory;
+        live.logic_control = self.tile.logic_control;
+        dirty
+    }
+
+    fn charging(&self) -> bool {
+        self.stats.charge > 0.0 && !self.control.pending.is_empty()
+    }
+
+    fn warm_up(&mut self, manual: Option<Manual>) {
+        let c = &mut self.control;
+        let s = self.stats;
+        c.shooting = manual.map_or(c.target.is_some(), |m| m.shoot);
+        let charging = s.charge > 0.0 && !c.pending.is_empty();
+        let heat =
+            (c.shooting && self.potential > 0.0 && (s.heat <= 0.0 || c.heat > 0.0)) || charging;
+        if heat && !manual.is_some_and(|m| m.player) {
+            c.hold = s.warmup_hold;
+        }
+        let active = heat || c.hold > 0.0;
+        c.hold = (c.hold - self.delta).max(0.0);
+        let goal = f32::from(active);
+        let rate = self.delta * s.warmup_speed * if active { self.efficiency } else { 1.0 };
+        if s.linear_warmup {
+            c.warmup += (goal - c.warmup).clamp(-rate, rate);
+        } else {
+            c.warmup += (goal - c.warmup) * rate.clamp(0.0, 1.0);
+        }
+        c.charge = if charging {
+            (c.charge + self.delta / s.charge).min(1.0)
+        } else {
+            0.0
+        };
+        c.fired = false;
+    }
+
+    fn update(&mut self, power: f32) {
+        if self.stats.power > 0.0 {
+            self.tile.power_stored = power.clamp(0.0, 1.0);
+        }
+        if !self.tile.enabled {
+            self.efficiency = 0.0;
+            self.potential = 0.0;
+            self.control.optional_efficiency = 0.0;
+            return;
+        }
+        self.supply(power);
+        let mut target = self.control.target.and_then(|id| self.resolve(id));
+        if target.is_none() {
+            self.control.target = None;
+        }
+        let manual = self.manual();
+        self.warm_up(manual);
+        if self.control.logic_time > 0.0 {
+            self.control.logic_time -= self.delta;
+            if self.control.logic_time <= 0.0 {
+                self.tile.logic_control = None;
+            }
+        }
+        if self.stats.heat > 0.0 {
+            self.control.heat = erekir_heat_at(self.world, self.tile.position);
+        }
+        // Building.rotation stores the previous heading in quarter turns.
+        if crate::game::content::block_placement(self.tile.block).rotate {
+            self.tile.rotation = ((self.rotation / 90.0 + 0.5).floor() as i32).rem_euclid(4) as u8;
+        }
+        let ammo = self.loaded();
+        self.reload(ammo);
+        if let Some(a) = ammo {
+            let s = self.stats;
+            let now = *self.world.game_state.simulation_time.read();
+            let period = if self.control.target.is_some() {
+                s.switch_interval
+            } else {
+                s.target_interval
+            };
+            if now - self.control.last_search >= period || now < self.control.last_search {
+                self.control.last_search = now;
+                self.control.target = self.acquire(a);
+                target = self.control.target.and_then(|id| self.resolve(id));
+            }
+            if let Some((point, shoot)) = self.intent(manual, target, a) {
+                self.control.aim = point;
+                self.world
+                    .weapon_aims
+                    .insert((true, self.tile.position), point);
+                let angle = arc_angle(point.0 - self.origin.0, point.1 - self.origin.1);
+                if s.turn_charging || !self.charging() {
+                    let speed = if s.duration > 0.0 || s.continuous {
+                        self.efficiency
+                    } else {
+                        self.potential
+                    };
+                    let factor = if self.control.beam.is_some() {
+                        s.firing_speed
+                    } else {
+                        1.0
+                    };
+                    self.rotation = turn(
+                        self.rotation,
+                        angle,
+                        s.rotate_speed * self.scaled * speed * factor,
+                    );
+                }
+                if shoot && angle_distance(self.rotation, angle) < s.cone {
+                    self.control.fired = true;
+                    let ready = if s.duration > 0.0 {
+                        self.control.beam.is_none()
+                            && self.tile.production_progress <= 0.0
+                            && self.efficiency > 0.0
+                    } else if s.continuous {
+                        self.control.beam.is_none() && self.potential > 0.0
+                    } else {
+                        self.tile.production_progress >= s.reload
+                    };
+                    if ready && !self.charging() && self.control.warmup >= s.min_warmup {
+                        self.volley(a);
+                        if s.duration > 0.0 {
+                            self.tile.production_progress = s.reload;
+                        } else if !s.continuous {
+                            self.tile.production_progress %= s.reload;
+                        }
+                    }
+                }
+            }
+        }
+        self.follow(ammo.is_some());
+        if self.stats.liquid_cost > 0.0 {
+            if self.tile.liquid_amount >= self.stats.liquid_cost * 4.0 {
+                self.control.active = true;
+            } else if self.tile.liquid_amount < self.stats.liquid_cost {
+                self.control.active = false;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Manual {
+    point: Point,
+    unit: i32,
+    shoot: bool,
+    player: bool,
+}

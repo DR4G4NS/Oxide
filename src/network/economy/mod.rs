@@ -43,12 +43,10 @@ pub(crate) use spec::{
     accept_logistics_item, accept_logistics_item_from, angle_near, configured_item,
     configured_link, dominant_drill_ore, drill_parameters, dump_drill_item, factory_recipe,
     generator_fuel, incoming_bridge_sources, inventory_add, inventory_count, inventory_remove,
-    inventory_total, is_supported_item_turret, item_transport_capacity, item_transport_speed,
-    liquid_turret_weapon, mass_driver_state, move_toward_angle, offset_position,
-    power_turret_weapon, route_instant_item, simulate_junctions, simulate_reactors,
-    simulate_unloaders, storage_capacity, storage_linked_to_core, turret_ammo, turret_can_target,
-    turret_max_ammo, turret_shots, turret_target_allowed, unit_type_is_flying, valid_bridge_link,
-    valid_mass_driver_link, FactoryRecipe, TurretAmmo,
+    inventory_total, item_transport_capacity, item_transport_speed, mass_driver_state,
+    move_toward_angle, offset_position, route_instant_item, simulate_junctions, simulate_reactors,
+    simulate_unloaders, storage_capacity, storage_linked_to_core, valid_bridge_link,
+    valid_mass_driver_link, FactoryRecipe,
 };
 
 pub(crate) mod payload;
@@ -137,13 +135,11 @@ pub(crate) use erekir::{
     assembler_plan, assembler_tier, beam_drill_facing, configured_item_local, deliver_item_to,
     duct_accept_item, duct_bridge_input_occupied, duct_bridge_link, duct_output_targets,
     duct_speed, duct_store_item, dump_erekir_drill, erekir_drill_spec, erekir_heat_at,
-    erekir_liquid_turret_ammo, erekir_offset_by, erekir_power_turret_weapon,
-    erekir_turret_accept_ammo, erekir_turret_ammo_spec, erekir_turret_params,
-    erekir_turret_pull_ammo, heat_apply_craft, heat_block_spec, heat_inputs_available,
-    heat_value_at, is_erekir_conveyor_block, is_erekir_duct_block, is_erekir_turret_block,
-    module_tier, peek_unloader_item, ready_source_item, relative_direction, remove_source_item,
-    simulate_erekir_assemblers, simulate_erekir_crafters, simulate_erekir_drills,
-    simulate_erekir_ducts, simulate_erekir_turrets, simulate_heat_network, take_unloader_item,
+    erekir_offset_by, erekir_turret_accept_ammo, heat_apply_craft, heat_block_spec,
+    heat_inputs_available, heat_value_at, is_erekir_conveyor_block, is_erekir_duct_block,
+    is_erekir_turret_block, module_tier, peek_unloader_item, ready_source_item, relative_direction,
+    remove_source_item, simulate_erekir_assemblers, simulate_erekir_crafters,
+    simulate_erekir_drills, simulate_erekir_ducts, simulate_heat_network, take_unloader_item,
     wall_ore_drop, HeatKind,
 };
 

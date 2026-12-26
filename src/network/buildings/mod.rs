@@ -34,4 +34,5 @@ pub mod reactor;
 pub mod sandbox;
 pub mod snapshot;
 pub(crate) mod spills;
+pub mod turret;
 pub(crate) mod unit_block;

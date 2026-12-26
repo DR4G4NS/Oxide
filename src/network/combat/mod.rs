@@ -10,10 +10,6 @@
 use crate::network::buildings::construction::{dynamic_at, effective_building_team};
 use crate::network::buildings::snapshot::dynamic_tile_health;
 use crate::network::codec::Writes;
-use crate::network::economy::spec::{
-    inventory_remove, is_supported_item_turret, liquid_turret_weapon, power_turret_weapon,
-    turret_ammo, turret_can_target, turret_shots, TurretAmmo,
-};
 use crate::network::economy::*;
 use crate::network::protocol::*;
 use crate::network::simulation::{simulate_enemy_point_defense, simulate_enemy_statuses};
@@ -33,9 +29,6 @@ use std::io::Error;
 use std::sync::atomic::Ordering;
 use tracing::{debug, info, warn};
 
-/// Default ammo for a turret block: the first item entry in the official
-/// ammo table (used by prebuilt map turrets that have no simulated
-/// conveyor-fed stock).
 pub(crate) mod unit_combat;
 pub(crate) use unit_combat::{
     boost_properties, collect_allied_weapon_fire, collect_allied_weapon_fire_tick,
@@ -60,9 +53,8 @@ pub(crate) use enemy::{
 mod targeting;
 mod turrets;
 pub(crate) use turrets::{
-    controlled_building_weapon_input, damaged_allied_building_on_ray, default_turret_ammo,
-    projectile_direct_heal_percent, projectile_splash_heal_percent, resolve_manual_aim,
-    simulate_base_menders, simulate_base_turrets, simulate_turrets, ControlledWeaponInput,
+    advance_turret_rounds, damaged_allied_building_on_ray, projectile_direct_heal_percent,
+    projectile_splash_heal_percent, resolve_manual_aim, simulate_base_menders, simulate_turrets,
     ManualAim,
 };
 pub(crate) mod aim;
@@ -91,6 +83,7 @@ pub(crate) use projectiles::{
     TOXOPID_CANNON, TOXOPID_SHRAPNEL, VELA_BEAM,
 };
 mod lightning;
+mod liquid_rounds;
 mod secondary;
 pub(crate) use lightning::{
     lightning_spec, shock_mine_lightning, spawn_impact_lightning, DetRand, LightningSpec,
@@ -180,7 +173,6 @@ mod tests {
             logic_display_commands: DashMap::new(),
             base_drill_progress: DashMap::new(),
             base_factory_progress: DashMap::new(),
-            base_turret_progress: DashMap::new(),
             base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
@@ -1464,6 +1456,7 @@ mod tests {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,

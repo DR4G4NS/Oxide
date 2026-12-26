@@ -28,23 +28,6 @@ fn acquire(
     targeting::find_building(world, unit.team, at, range, false, under).map(|s| s.id())
 }
 
-fn target(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Option<aim::Target> {
-    match hit {
-        ProjectileHit::Unit(id) => world
-            .enemies
-            .get(&id)
-            .filter(|u| u.team != team && u.health > 0.0)
-            .map(|u| aim::Target::unit(&u)),
-        ProjectileHit::Player(id) => super::super::avatar::body(world, id)
-            .filter(|u| u.team != team)
-            .as_ref()
-            .map(aim::Target::unit),
-        _ => targeting::structure(world, hit)
-            .filter(|s| s.team != team)
-            .map(|s| s.target()),
-    }
-}
-
 pub(in crate::network::combat) fn update(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
@@ -91,7 +74,7 @@ pub(in crate::network::combat) fn update(
             }
             let aim = lock
                 .target
-                .and_then(|hit| target(world, u.team, hit))
+                .and_then(|hit| targeting::locked(world, u.team, hit))
                 .filter(|t| t.within(at, w.range + w.shoot_y.abs()));
             if aim.is_none() {
                 lock.target = None;

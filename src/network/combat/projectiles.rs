@@ -2046,10 +2046,11 @@ enum Step {
 fn simulate_ballistic_projectile(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
-    id: i32,
+    slot: &mut super::flight_order::Slot,
     mut projectile: Projectile,
     step: Step,
 ) -> bool {
+    let id = slot.id;
     let mut collision = crate::game::bullet_catalog::bullet_collision(projectile.bullet_id);
     collision.air &= projectile.collides_air;
     collision.ground &= projectile.collides_ground;
@@ -2062,12 +2063,22 @@ fn simulate_ballistic_projectile(
             let (from, to) = projectile.segment(delta);
             if physical {
                 if let Some(beam) = crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
-                    .filter(|b| b.continuous_length > 0.0)
+                    .filter(|b| b.continuous_interval > 0.0)
                 {
                     changed |= super::beams::pulse(world, out, &mut projectile, beam);
                 }
+                let age = projectile.motion.unwrap().age;
                 if projectile.advance_motion(world, delta.max(0.0), aim) {
                     super::secondary::interval(world, out, &projectile, to);
+                }
+                if crate::game::bullet_catalog::bullet_stats(projectile.bullet_id).is_some_and(
+                    |b| {
+                        b.liquid >= 0
+                            && super::liquid_rounds::consumed(world, out, b, to, id, age, delta)
+                    },
+                ) {
+                    world.projectiles.remove(&id);
+                    return true;
                 }
             } else {
                 projectile.remaining_ticks -= delta.max(0.0);
@@ -2176,6 +2187,9 @@ fn simulate_ballistic_projectile(
             break;
         }
     }
+    if removed || projectile.remaining_ticks <= 0.0 {
+        slot.removing(world);
+    }
     if !removed && projectile.remaining_ticks <= 0.0 {
         changed |= despawn(world, out, &projectile, to);
         removed = true;
@@ -2214,6 +2228,9 @@ pub(super) fn projectile_impact_effects(
     let at = (x, y);
     let angle = super::secondary::heading(p);
     let stats = crate::game::bullet_catalog::bullet_stats(p.bullet_id);
+    if let Some(b) = stats.filter(|b| b.liquid >= 0) {
+        return super::liquid_rounds::impact(world, out, b, at, 1.0);
+    }
     // The hit sound samples its pitch even in a headless world.
     world.game_state.extras.destruction.lock().rand.next_float();
     let mut changed = false;
@@ -2396,7 +2413,7 @@ pub(crate) fn simulate_projectiles(
             world_changed |= simulate_ballistic_projectile(
                 world,
                 out,
-                id,
+                slot,
                 projectile,
                 Step::Update(delta_ticks, homing_aim),
             );
@@ -2903,7 +2920,7 @@ pub(crate) fn simulate_projectiles(
         let Some(from) = slot.from else { continue };
         let id = slot.id;
         if let Some(p) = world.projectiles.get(&id).map(|p| p.clone()) {
-            world_changed |= simulate_ballistic_projectile(world, out, id, p, Step::Units(from));
+            world_changed |= simulate_ballistic_projectile(world, out, slot, p, Step::Units(from));
         }
     }
     group.finish(world);

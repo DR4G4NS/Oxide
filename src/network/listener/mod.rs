@@ -49,8 +49,7 @@ pub use crate::network::buildings::snapshot::{
     encode_variable_reactor_sync, encode_wall_crafter_sync, generic_crafter_time,
     is_batch_snapshot_supported, is_block_snapshot_supported, is_core_block,
     is_pickup_payload_supported, is_simple_liquid_snapshot, is_snapshot_item_turret,
-    power_node_links, turret_snapshot_rotation, valid_logic_config, write_liquid_module,
-    write_primary_liquid_module,
+    power_node_links, valid_logic_config, write_liquid_module, write_primary_liquid_module,
 };
 use crate::network::combat::*;
 pub use crate::network::decoders::{

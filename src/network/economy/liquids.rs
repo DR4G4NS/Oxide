@@ -20,6 +20,10 @@ pub(crate) fn memory_capacity(block: i16) -> Option<usize> {
 }
 
 pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
+    if crate::game::turrets::turret(block).is_some() {
+        let spec = crate::game::content::block_stats(block);
+        return spec.has_liquids.then_some(spec.liquid_capacity);
+    }
     match block {
         182 => Some(20.0),
         186 => Some(60.0),
@@ -68,10 +72,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         334 => Some(30.0),
         329 => Some(40.0),
         330 => Some(80.0),
-        353 => Some(10.0),
-        360 => Some(40.0),
-        369 => Some(50.0),
-        373 => Some(20.0),
         // Block.init sizes these tanks for ten seconds of consumption.
         382 | 383 | 389..=392 => {
             reconstructor_recipe(block).map(|recipe| (recipe.liquid_rate * 600.0).round())
@@ -141,24 +141,13 @@ pub(crate) fn set_crafter_liquid(tile: &mut DynamicTile, liquid: i16, amount: f3
 }
 
 pub(crate) fn liquid_can_output(block: i16, liquid: i16) -> bool {
+    if crate::game::turrets::turret(block).is_some() {
+        return false;
+    }
     !matches!(
         block,
-        182 | 186
-            | 200
-            | 201
-            | 315
-            | 316
-            | 321
-            | 322
-            | 324
-            | 330
-            | 335
-            | 336
-            | 353
-            | 360
-            | 382
-            | 383
-            | 389..=392 | 408 | 415
+        182 | 186 | 200 | 201 | 315 | 316 | 321 | 322 | 324 | 330 | 335 | 336 | 382 | 383 | 389
+            ..=392 | 408 | 415
     ) && (block != 189 || liquid == 3)
 }
 
@@ -307,6 +296,9 @@ pub(crate) fn resolve_liquid_destination(
 }
 
 pub(crate) fn same_liquid_amount(tile: &DynamicTile, liquid: i16) -> f32 {
+    if crate::game::turrets::turret(tile.block).is_some() {
+        return stored_liquid_amount(tile, liquid);
+    }
     if tile.stored_liquid == liquid || tile.liquid_amount <= 0.0001 {
         tile.liquid_amount.max(0.0)
     } else {
@@ -444,6 +436,14 @@ pub(crate) fn accept_liquid_from(
     let Some(capacity) = liquid_capacity(target.block) else {
         return 0.0;
     };
+    if let Some(spec) = crate::game::turrets::turret(target.block) {
+        return crate::network::buildings::turret::deliver_liquid(
+            &mut target,
+            spec,
+            liquid,
+            amount,
+        );
+    }
     if let Some(recipe) = reconstructor_recipe(target.block) {
         if recipe.liquid_id != liquid || recipe.liquid_rate <= 0.0 {
             return 0.0;
@@ -489,16 +489,7 @@ pub(crate) fn accept_liquid_from(
         0.0001
     };
     if target.liquid_amount >= switch_threshold && target.stored_liquid != liquid {
-        let can_switch_turret_ammo = liquid_turret_weapon(target.block, target.stored_liquid)
-            .is_some_and(|_| {
-                let per_bullet = if target.block == 360 { 2.5 } else { 1.0 };
-                target.liquid_amount <= per_bullet + 0.001
-            });
-        if !can_switch_turret_ammo {
-            return 0.0;
-        }
-        target.liquid_amount = 0.0;
-        target.stored_liquid = -1;
+        return 0.0;
     }
     if (is_conduit(target.block)
         || is_liquid_router(target.block)
@@ -515,9 +506,6 @@ pub(crate) fn accept_liquid_from(
         return 0.0;
     }
     if matches!(target.block, 315 | 316) && liquid != 3 {
-        return 0.0;
-    }
-    if matches!(target.block, 353 | 360) && liquid_turret_weapon(target.block, liquid).is_none() {
         return 0.0;
     }
     let accepted = amount

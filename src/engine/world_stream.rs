@@ -50,6 +50,8 @@ pub struct NetworkMap {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NetworkBuilding {
+    /// Subclass revision at the start of the map chunk.
+    pub revision: u8,
     pub position: i32,
     pub block: i16,
     pub health: f32,
@@ -1882,7 +1884,7 @@ fn read_network_map_remapped(
                     .ok_or_else(|| {
                         Error::new(ErrorKind::UnexpectedEof, "building chunk exceeds world")
                     })?;
-                let _revision = cursor.read_u8()?;
+                let revision = cursor.read_u8()?;
                 let raw_health = cursor.read_f32::<BigEndian>()?;
                 let raw_rotation = cursor.read_u8()?;
                 let rotation = raw_rotation & 0x7f;
@@ -1974,6 +1976,7 @@ fn read_network_map_remapped(
                 let x = (index % usize::from(width)) as i32;
                 let y = (index / usize::from(width)) as i32;
                 buildings.push(NetworkBuilding {
+                    revision,
                     position: (x << 16) | y,
                     block,
                     health,

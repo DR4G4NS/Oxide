@@ -63,6 +63,9 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckDefense.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlasma.java"),
          str(REPO_ROOT / "tools/inspect/CheckRepairBeams.java"),
+         str(REPO_ROOT / "tools/inspect/CheckTurretStacks.java"),
+         str(REPO_ROOT / "tools/inspect/CheckTurretFire.java"),
+         str(REPO_ROOT / "tools/inspect/CheckTurretHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
@@ -342,6 +345,15 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "legacy_units_fire_authoritative_volleys_over_complete_attack_cycles",
         ], "CheckVolleys", f"OK wave volleys build={target.build} ticks=3060 shots=325")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
+            "all_initialized_turrets_track_live_reload_barrels_consumption_and_launches",
+        ], "CheckTurretFire", f"OK turret firing build={target.build} ticks=56280")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
+            "autonomous_turrets_match_damage_coolant_and_power_across_live_hits",
+        ], "CheckTurretHits", f"OK turret hits build={target.build} ticks=34560 shots=5203 hits=61 bodies=186455")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
+            "turret_stacks_preserve_order_across_sync_reload_and_repeated_deliveries",
+        ], "CheckTurretStacks", f"OK turret stacks build={target.build} blocks=26 ticks=8160 frames=69")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "initialized_repair_beams_retarget_and_snap_across_all_nine_mounts",
         ], "CheckRepairBeams", f"OK Repair beams build={target.build} updates=3240")

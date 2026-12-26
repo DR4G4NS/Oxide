@@ -1305,51 +1305,10 @@ pub fn write_msav_complete(
     encoder.finish()
 }
 
-/// Module flags from the v158.1 content registry.  A DynamicTile can also
-/// carry a module on a block which normally has no such module (for example,
-/// an item can be injected into a wall by the server), hence the `!empty`
-/// checks below in addition to these official block flags.
-const OFFICIAL_ITEM_BLOCKS: &[i16] = &[
-    181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 199, 200,
-    201, 202, 203, 204, 205, 210, 211, 212, 213, 214, 215, 245, 246, 247, 248, 249, 253, 257, 258,
-    259, 260, 262, 263, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280,
-    281, 282, 308, 310, 311, 312, 315, 316, 324, 325, 326, 327, 328, 330, 331, 332, 333, 334, 335,
-    336, 337, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352, 357, 358,
-    361, 362, 363, 364, 365, 367, 368, 370, 371, 374, 375, 377, 378, 379, 380, 381, 382, 383, 386,
-    387, 388, 389, 390, 391, 392, 393, 394, 395, 404, 405, 406, 407, 408, 409, 412, 418, 422, 423,
-    424, 426, 427, 428, 429,
-];
-const OFFICIAL_POWER_BLOCKS: &[i16] = &[
-    182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200,
-    201, 202, 203, 210, 211, 212, 213, 214, 244, 245, 246, 247, 248, 249, 251, 252, 253, 254, 255,
-    256, 263, 271, 279, 280, 281, 284, 285, 294, 302, 303, 304, 306, 307, 308, 309, 310, 311, 312,
-    313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 327, 328, 329, 330, 331, 332, 333,
-    334, 335, 336, 337, 338, 354, 355, 356, 359, 364, 366, 372, 373, 376, 377, 378, 379, 380, 381,
-    382, 383, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 402, 403, 404,
-    405, 406, 407, 408, 409, 410, 411, 420, 421, 422, 423, 424, 426, 427, 429,
-];
-const OFFICIAL_LIQUID_BLOCKS: &[i16] = &[
-    182, 186, 189, 192, 193, 194, 195, 197, 198, 200, 201, 202, 204, 209, 211, 212, 213, 214, 215,
-    249, 252, 253, 254, 281, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296,
-    297, 298, 299, 300, 301, 310, 311, 315, 316, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329,
-    330, 331, 332, 334, 335, 336, 337, 338, 349, 350, 351, 352, 353, 354, 355, 357, 358, 360, 361,
-    362, 363, 364, 365, 366, 367, 368, 369, 370, 371, 373, 374, 375, 382, 383, 385, 389, 390, 391,
-    392, 393, 394, 395, 397, 408, 409, 414, 415, 427, 428, 434,
-];
-
-fn has_official_module(block: i16, modules: &[i16]) -> bool {
-    modules.binary_search(&block).is_ok()
-}
-
-fn is_storage_block(block: i16) -> bool {
-    // 345..348 are container/vault variants in v158.1.  Keep the two legacy
-    // ids as storage aliases too: old maps can retain those ids in DynamicTile
-    // data, and setting the bit is read-valid even when the current registry
-    // resolves the id to a wall.
-    matches!(block, 158 | 159 | 345..=348)
-}
-
 fn building_version(block: i16) -> u8 {
+    if let Some(stats) = crate::game::turrets::turret(block) {
+        return crate::network::buildings::turret::revision(stats);
+    }
     // Leading chunk byte is `Building.version()` of the *subclass*, used as
     // `read(Reads, byte revision)`. Confirmed against desktop.jar 158.1:
     // Building.version()=0 (no-op read), GeneratorBuild=1, LogicBuild=4.
@@ -1371,19 +1330,25 @@ fn write_building_base(
     out: &mut Vec<u8>,
     tile: &crate::network::world::DynamicTile,
 ) -> std::io::Result<()> {
+    if crate::game::turrets::turret(tile.block).is_some() {
+        return crate::network::buildings::snapshot::write_turret_base(
+            out,
+            tile,
+            tile.power_stored,
+        );
+    }
     out.extend_from_slice(&tile.health.to_be_bytes());
     out.push((tile.rotation & 0x7f) | 0x80);
     out.push(tile.team);
     out.push(3); // no fog: base format version
     out.push(u8::from(tile.enabled));
-    let has_items = !tile.inventory.is_empty()
-        || is_storage_block(tile.block)
-        || has_official_module(tile.block, OFFICIAL_ITEM_BLOCKS);
-    let has_power = tile.power_stored > 0.0
-        || !tile.power_links.is_empty()
-        || has_official_module(tile.block, OFFICIAL_POWER_BLOCKS);
+    // Preserve injected modules and storage aliases in legacy saves.
+    let block = crate::game::content::block_stats(tile.block);
+    let has_items =
+        block.has_items || !tile.inventory.is_empty() || matches!(tile.block, 158 | 159);
+    let has_power = block.has_power || tile.power_stored > 0.0 || !tile.power_links.is_empty();
     let has_liquids =
-        tile.stored_liquid >= 0 || has_official_module(tile.block, OFFICIAL_LIQUID_BLOCKS);
+        block.has_liquids || tile.stored_liquid >= 0 || !tile.liquid_inventory.is_empty();
     let bitmask =
         u8::from(has_items) | (u8::from(has_power) << 1) | (u8::from(has_liquids) << 2) | (1 << 3); // consume module is always present in v11
     out.push(bitmask);
@@ -1449,6 +1414,9 @@ fn write_building_tail(
     tile: &crate::network::world::DynamicTile,
     world: Option<&crate::network::world::DynamicWorld>,
 ) -> std::io::Result<()> {
+    if let Some(stats) = crate::game::turrets::turret(tile.block) {
+        return crate::network::buildings::turret::write_tail(out, tile, stats);
+    }
     // PowerGenerator.GeneratorBuild.write(): productionEfficiency and
     // generateTime. ConsumeGenerator (combustion/thermal/steam/etc.) and
     // SolarGenerator inherit this exact tail. DynamicTile does not track
@@ -1715,6 +1683,10 @@ pub fn apply_msav_building_tail(
 ) -> std::io::Result<()> {
     if extra.is_empty() {
         return Ok(());
+    }
+    if let Some(stats) = crate::game::turrets::turret(tile.block) {
+        use crate::network::buildings::turret;
+        return turret::read_tail(tile, extra, turret::revision(stats), stats);
     }
     match tile.block {
         200 | 201 => {
@@ -2472,6 +2444,7 @@ mod tests {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -2929,6 +2902,7 @@ mod tests {
                     duct_rec_dir: 0,
                     unloader_offset: 0,
                     conveyor_items: vec![],
+                    turret: None,
                     factory_command: None,
                     stack_state: 0,
                     stack_link: -1,
@@ -3408,6 +3382,7 @@ mod tests {
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: vec![],
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,

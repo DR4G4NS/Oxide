@@ -55,6 +55,7 @@ fn initialized_fragments_periodic_shots_and_arcs_match_real_child_bodies() {
                     beam_length: 0.0,
                     detonate: None,
                     just_spawned: true,
+                    keep_alive: false,
                     helix: None,
                 });
                 match mode {

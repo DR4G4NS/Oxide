@@ -270,6 +270,21 @@ impl<'a> Ray<'a> {
         result.min(limit)
     }
 
+    /// Point lasers collide only at their moving endpoint, including all
+    /// hittable units whose hitboxes intersect the one-unit square there.
+    pub fn point(&self, p: &Projectile) -> Vec<Contact> {
+        let mut targets = Vec::new();
+        if let Some(building) = self
+            .cells
+            .get(&cell(self.start))
+            .filter(|b| b.team != p.team)
+        {
+            targets.push(building.hit(self.start));
+        }
+        targets.extend(self.bodies(p, self.start, 0.5));
+        targets
+    }
+
     pub fn contacts(&self, p: &Projectile, stats: &BulletStats, length: f32) -> Vec<Contact> {
         let mut hits = Vec::new();
         let mut visited = HashSet::new();

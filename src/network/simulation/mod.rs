@@ -35,7 +35,6 @@ use crate::network::combat::projectile_direct_heal_percent;
 use crate::network::combat::resolve_manual_aim;
 use crate::network::combat::retusa_mine_shots_between;
 use crate::network::combat::simulate_base_menders;
-use crate::network::combat::simulate_base_turrets;
 use crate::network::combat::simulate_drowning;
 use crate::network::combat::simulate_player_combat;
 use crate::network::combat::simulate_projectiles;
@@ -82,7 +81,6 @@ use crate::network::economy::simulate_erekir_assemblers;
 use crate::network::economy::simulate_erekir_crafters;
 use crate::network::economy::simulate_erekir_drills;
 use crate::network::economy::simulate_erekir_ducts;
-use crate::network::economy::simulate_erekir_turrets;
 use crate::network::economy::simulate_factories;
 use crate::network::economy::simulate_force_projectors;
 use crate::network::economy::simulate_heat_network;
@@ -618,6 +616,7 @@ pub fn spawn_world_simulation(
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             *world.game_state.simulation_time.write() += delta;
             dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);
+            dirty |= crate::network::combat::advance_turret_rounds(&world, &connections, delta);
             dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);
             dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
             dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
@@ -720,7 +719,6 @@ pub fn spawn_world_simulation(
             dirty |= simulate_logistics(&world, delta, &power);
             dirty |= simulate_base_drills(&world, delta);
             dirty |= simulate_base_factories(&world, delta);
-            dirty |= simulate_base_turrets(&world, &connections, delta);
             dirty |= simulate_base_menders(&world, delta);
             dirty |= simulate_payload_conveyors(&world, &connections, delta);
             dirty |= simulate_payload_mass_drivers(&world, delta, &power);
@@ -736,7 +734,6 @@ pub fn spawn_world_simulation(
             dirty |= simulate_erekir_ducts(&world, delta, &power);
             dirty |= simulate_heat_network(&world, delta, &power);
             dirty |= simulate_erekir_drills(&world, delta, &power);
-            dirty |= simulate_erekir_turrets(&world, &connections, delta, &power);
             dirty |= simulate_erekir_assemblers(&world, &connections, delta, &power);
             dirty |= simulate_erekir_crafters(&world, delta, &power);
             dirty |= simulate_unit_factories(&world, &connections, delta, &power);

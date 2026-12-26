@@ -717,8 +717,9 @@ fn base_map_turrets_fire_at_enemies_in_range() {
         },
     );
     let connections = DashMap::new();
+    *world.game_state.simulation_time.write() = 240.0;
     assert!(
-        simulate_base_turrets(&world, &connections, 20.0),
+        simulate_turrets(&world, &connections, 20.0, &HashMap::new()),
         "fires on reload"
     );
     assert_eq!(world.projectiles.len(), 1, "one projectile spawned");
@@ -1140,79 +1141,69 @@ fn erekir_drill_specs_match_official_blocks() {
 
 #[test]
 fn erekir_turret_specs_match_official_blocks() {
-    // Reload/range/shots from Blocks.java v158.1 (anchored top-level
-    // fields); bullet ids from the registered content order verified
-    // against desktop.jar (113 + creation index).
-    let breach = erekir_turret_params(367).unwrap();
-    assert!((breach.0 - 40.0).abs() < 0.001 && (breach.1 - 190.0).abs() < 0.001);
-    let diffuse = erekir_turret_params(368).unwrap();
-    assert!((diffuse.0 - 30.0).abs() < 0.001 && (diffuse.1 - 125.0).abs() < 0.001);
-    assert_eq!(diffuse.2, 15); // ShootSpread(15, 4f)
-    assert!((diffuse.3 - 3.0).abs() < 0.001); // one ammoPerShot charge per volley
-    let titan = erekir_turret_params(370).unwrap();
-    // Official 159.7 JAR: reload = 60f * 2.3f = 138.
-    assert!((titan.0 - 138.0).abs() < 0.001 && (titan.1 - 390.0).abs() < 0.001);
-    assert!(titan.5); // ground only
-    let disperse = erekir_turret_params(371).unwrap();
-    assert!((disperse.0 - 9.0).abs() < 0.001 && (disperse.1 - 310.0).abs() < 0.001);
-    assert_eq!(disperse.2, 4); // 4 shots
-    assert!(disperse.4); // air only
-    let afflict = erekir_turret_params(372).unwrap();
-    assert!((afflict.0 - 50.0).abs() < 0.001 && (afflict.1 - 368.0).abs() < 0.001);
-    assert!((afflict.6 - 20.0).abs() < 0.001); // heatRequirement 20
-    let lustre = erekir_turret_params(373).unwrap();
-    assert!((lustre.1 - 250.0).abs() < 0.001);
-    let scathe = erekir_turret_params(374).unwrap();
-    assert!((scathe.0 - 600.0).abs() < 0.001 && (scathe.1 - 1350.0).abs() < 0.001);
-    assert!((scathe.3 - 15.0).abs() < 0.001); // ammoPerShot 15
-    assert!(scathe.5); // ground only
-    let smite = erekir_turret_params(375).unwrap();
-    assert!((smite.0 - 100.0).abs() < 0.001 && (smite.1 - 300.0).abs() < 0.001);
-    assert_eq!(smite.2, 5); // 5 barrels
-    let malign = erekir_turret_params(376).unwrap();
-    assert!((malign.0 - 3.5).abs() < 0.001 && (malign.1 - 410.0).abs() < 0.001);
-    assert!((malign.6 - 144.0).abs() < 0.001); // heatRequirement 144
-                                               // Ammo entries (Blocks.java ammo() + bullet registry ids).
-    let breach_beryllium = erekir_turret_ammo_spec(367, 16).unwrap();
-    assert_eq!(breach_beryllium.bullet_id, 163);
-    // Official 159.7 JAR runtime damage (tests/parity/fixtures/
-    // turret-ammo-159.json); the master Java tree later rebalanced to 85.
-    assert!((breach_beryllium.damage - 63.75).abs() < 0.001);
-    assert!((breach_beryllium.speed - 7.5).abs() < 0.001);
-    assert!(breach_beryllium.pierce);
-    let titan_thorium = erekir_turret_ammo_spec(370, 7).unwrap();
-    assert_eq!(titan_thorium.bullet_id, 172);
-    assert!((titan_thorium.damage - 262.5).abs() < 0.001);
-    assert!((titan_thorium.splash_damage - 350.0).abs() < 0.001);
-    assert!((titan_thorium.splash_radius - 65.0).abs() < 0.001);
-    let disperse_tungsten = erekir_turret_ammo_spec(371, 17).unwrap();
-    assert_eq!(disperse_tungsten.multiplier as i32, 3); // ammoMultiplier 3
-                                                        // scathe launchers 186/189/192 are BulletType(0f, 0f): NO direct or
-                                                        // splash damage; the damage lives in each missile's shootOnDeath death
-                                                        // explosion (see scathe_missile_deaths_apply_death_explosion_splash).
-    for (item, speed) in [(19, 4.6), (11, 2.5), (12, 4.4)] {
-        let launcher = erekir_turret_ammo_spec(374, item).unwrap();
-        assert!((launcher.damage - 0.0).abs() < 0.001);
-        assert!((launcher.splash_damage - 0.0).abs() < 0.001);
-        assert!((launcher.splash_radius - 0.0).abs() < 0.001);
-        assert!((launcher.speed - speed).abs() < 0.001);
+    use crate::game::{
+        bullet_catalog::bullet_stats,
+        turrets::{ammunition, turret},
+        unit_types::unit_missile_spec,
+    };
+    use crate::network::buildings::turret::{item_ammo, liquid_ammo};
+
+    for (id, reload, range, shots, cost) in [
+        (367, 40.0, 190.0, 1, 2),
+        (368, 30.0, 125.0, 15, 3),
+        (370, 138.0, 390.0, 1, 4),
+        (371, 9.0, 310.0, 4, 1),
+        (372, 50.0, 368.0, 1, 1),
+        (373, 10.0, 250.0, 1, 1),
+        (374, 600.0, 1350.0, 1, 15),
+        (375, 100.0, 300.0, 10, 2),
+        (376, 3.5, 410.0, 1, 1),
+    ] {
+        let t = turret(id).unwrap();
+        assert_eq!(
+            (t.reload, t.range, t.shots, t.ammo_per_shot),
+            (reload, range, shots, cost)
+        );
     }
-    let afflict_weapon = erekir_power_turret_weapon(372).unwrap();
-    // Official 159.7 JAR content ids: afflict 183, lustre 185, malign 199.
-    assert_eq!(afflict_weapon.bullet_id, 183);
-    assert!((afflict_weapon.damage - 180.0).abs() < 0.001);
-    let lustre_weapon = erekir_power_turret_weapon(373).unwrap();
-    assert_eq!(lustre_weapon.bullet_id, 185);
-    assert!((lustre_weapon.damage - 157.5).abs() < 0.001);
-    let malign_weapon = erekir_power_turret_weapon(376).unwrap();
-    assert_eq!(malign_weapon.bullet_id, 199);
-    // sublimate liquid ammo.
-    let sublimate_ozone = erekir_liquid_turret_ammo(369, 7).unwrap();
-    assert_eq!(sublimate_ozone.bullet_id, 170);
-    assert!((sublimate_ozone.damage - 45.0).abs() < 0.001);
-    let sublimate_cyanogen = erekir_liquid_turret_ammo(369, 10).unwrap();
-    assert_eq!(sublimate_cyanogen.bullet_id, 171);
-    assert!((sublimate_cyanogen.damage - 97.5).abs() < 0.001);
+    assert!(!turret(370).unwrap().air && turret(370).unwrap().ground);
+    assert!(turret(371).unwrap().air && !turret(371).unwrap().ground);
+    assert!(!turret(374).unwrap().air && turret(374).unwrap().ground);
+    assert_eq!(turret(372).unwrap().heat, 20.0);
+    assert_eq!(turret(376).unwrap().heat, 144.0);
+    assert_eq!(turret(376).unwrap().power, 40.0);
+    assert_eq!(turret(375).unwrap().volley(0).as_chunks::<2>().0.len(), 5);
+    let breach = item_ammo(367, 16).unwrap();
+    let b = bullet_stats(breach.bullet).unwrap();
+    assert_eq!(
+        (breach.bullet, b.damage, b.speed, b.pierce),
+        (163, 63.75, 7.5, true)
+    );
+    let titan = item_ammo(370, 7).unwrap();
+    let b = bullet_stats(titan.bullet).unwrap();
+    assert_eq!(
+        (
+            titan.bullet,
+            b.damage,
+            b.splash_damage,
+            b.splash_damage_radius
+        ),
+        (172, 262.5, 350.0, 65.0)
+    );
+    assert_eq!(item_ammo(371, 17).unwrap().multiplier, 3.0);
+    for (item, speed) in [(19, 4.6), (11, 2.5), (12, 4.4)] {
+        let launcher = bullet_stats(item_ammo(374, item).unwrap().bullet).unwrap();
+        assert_eq!((launcher.damage, launcher.splash_damage), (0.0, 0.0));
+        assert!(launcher.splash_damage_radius <= 0.0);
+        assert_eq!(unit_missile_spec(launcher.spawn_unit).unwrap().speed, speed);
+    }
+    for (block, bullet, damage) in [(372, 183, 180.0), (373, 185, 157.5), (376, 199, 70.0)] {
+        assert_eq!(ammunition(block)[0].bullet, bullet);
+        assert_eq!(bullet_stats(bullet).unwrap().damage, damage);
+    }
+    for (liquid, bullet, damage) in [(7, 170, 45.0), (10, 171, 97.5)] {
+        assert_eq!(liquid_ammo(369, liquid).unwrap().bullet, bullet);
+        assert_eq!(bullet_stats(bullet).unwrap().damage, damage);
+    }
 }
 
 #[test]
@@ -1277,7 +1268,8 @@ fn diffuse_fires_fifteen_projectiles_for_one_three_ammo_volley() {
         },
     );
 
-    assert!(simulate_erekir_turrets(
+    *world.game_state.simulation_time.write() = 240.0;
+    assert!(simulate_turrets(
         &world,
         &DashMap::new(),
         30.0,
@@ -1523,7 +1515,6 @@ fn erekir_test_world() -> DynamicWorld {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -1683,6 +1674,7 @@ fn erekir_tile(position: i32, block: i16, rotation: u8) -> DynamicTile {
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,

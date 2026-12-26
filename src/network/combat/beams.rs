@@ -179,6 +179,14 @@ pub(super) fn pulse(
         return false;
     }
     p.damage_timer = now;
+    if stats.continuous_length == 0.0 {
+        let point = Ray::new(world, p, (p.aim_x, p.aim_y), 0.0, 0.0);
+        let mut changed = false;
+        for c in point.point(p) {
+            changed |= hit(world, out, p, c);
+        }
+        return changed;
+    }
     let scale = if stats.beam_slope {
         1.0 - (m.age / p.total_ticks * 2.0 - 1.0).abs()
     } else if stats.beam_fade > 0.0 && m.age > p.total_ticks - stats.beam_fade {

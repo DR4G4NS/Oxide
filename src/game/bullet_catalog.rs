@@ -141,6 +141,13 @@ pub struct BulletStats {
     pub beam_fade: f32,
     pub beam_slope: bool,
     pub beam_timescale: bool,
+    pub liquid: i16,
+    pub liquid_amount: f32,
+    pub boil_time: f32,
+    pub trail_chance: f32,
+    pub trail_interval: f32,
+    pub trail_spread: f32,
+    pub trail_min_velocity: f32,
 }
 
 pub fn bullet_stats(id: i16) -> Option<&'static BulletStats> {

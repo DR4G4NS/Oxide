@@ -1,0 +1,501 @@
+//! Turret subclass state shared by item delivery, combat, saves and snapshots.
+//! Ammunition is an ordered stack, independent of the building's ItemModule.
+use crate::game::turrets::{ammunition, turret, OrdnanceStats, TurretStats};
+use crate::network::{
+    codec::{Reads, Writes},
+    world::DynamicTile,
+};
+use std::io::{Cursor, Error, ErrorKind, Result};
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TurretState {
+    pub rotation: f32,
+    pub last_length: f32,
+    pub magazine: Vec<(i16, i16)>,
+    #[serde(skip)]
+    pub(crate) control: FireControl,
+}
+
+impl Default for TurretState {
+    fn default() -> Self {
+        Self {
+            rotation: 90.0,
+            last_length: 0.0,
+            magazine: Vec::new(),
+            control: FireControl::default(),
+        }
+    }
+}
+
+/// Only the loading angle, counter, ammunition and beam length persist.
+/// Locks, delayed shots and emitter ownership belong to this instance.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FireControl {
+    pub aim: (f32, f32),
+    pub target: Option<TurretTarget>,
+    pub last_search: f32,
+    pub phase: usize,
+    pub shots: i32,
+    pub warmup: f32,
+    pub hold: f32,
+    pub charge: f32,
+    pub shooting: bool,
+    pub fired: bool,
+    pub active: bool,
+    pub heat: f32,
+    pub potential: f32,
+    pub efficiency: f32,
+    pub optional_efficiency: f32,
+    pub logic_time: f32,
+    pub pending: Vec<PendingRound>,
+    pub beam: Option<Beam>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurretTarget {
+    Body(crate::network::world::ProjectileHit),
+    Fire(i32),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PendingRound {
+    pub barrel: crate::game::turrets::BarrelStats,
+    pub ammo: &'static OrdnanceStats,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Beam {
+    pub id: i32,
+    pub time: f32,
+    pub offset: (f32, f32),
+    pub angle: f32,
+    pub ammo: &'static OrdnanceStats,
+}
+
+pub(crate) fn revision(stats: &TurretStats) -> u8 {
+    if stats.continuous {
+        3
+    } else if stats.item_turret() {
+        2
+    } else {
+        1
+    }
+}
+
+pub(crate) fn item_ammo(block: i16, item: i16) -> Option<&'static OrdnanceStats> {
+    ammunition(block)
+        .iter()
+        .find(|a| a.item >= 0 && a.item == item)
+}
+
+pub(crate) fn liquid_ammo(block: i16, liquid: i16) -> Option<&'static OrdnanceStats> {
+    ammunition(block)
+        .iter()
+        .find(|a| a.liquid >= 0 && a.liquid == liquid)
+}
+
+/// A liquid weapon can switch when at most one shot of the current
+/// liquid remains. The residue stays in its own LiquidModule slot.
+pub(crate) fn accepts_liquid(tile: &DynamicTile, stats: &TurretStats, id: i16) -> bool {
+    let block = crate::game::content::block_stats(tile.block);
+    if !block.has_liquids || crate::game::content::liquid_stats(id).is_none() {
+        return false;
+    }
+    if !stats.liquid_turret() {
+        return block.liquid_filter & (1u32 << id) != 0;
+    }
+    liquid_ammo(tile.block, id).is_some()
+        && (tile.stored_liquid == id
+            || liquid_ammo(tile.block, tile.stored_liquid)
+                .is_none_or(|old| tile.liquid_amount <= 1.0 / old.multiplier + 0.001))
+}
+
+pub(crate) fn set_liquid(tile: &mut DynamicTile, id: i16, amount: f32) {
+    if tile.stored_liquid >= 0
+        && tile.stored_liquid != id
+        && tile.liquid_amount > 0.0
+        && !tile
+            .liquid_inventory
+            .iter()
+            .any(|&(l, _)| l == tile.stored_liquid)
+    {
+        tile.liquid_inventory
+            .push((tile.stored_liquid, tile.liquid_amount));
+    }
+    tile.liquid_inventory.retain(|&(l, _)| l != id);
+    if amount > 0.0 {
+        tile.liquid_inventory.push((id, amount));
+        tile.liquid_inventory.sort_unstable_by_key(|e| e.0);
+    }
+    tile.stored_liquid = id;
+    tile.liquid_amount = amount.max(0.0);
+}
+
+pub(crate) fn deliver_liquid(
+    tile: &mut DynamicTile,
+    stats: &TurretStats,
+    id: i16,
+    amount: f32,
+) -> f32 {
+    if !accepts_liquid(tile, stats, id) {
+        return 0.0;
+    }
+    let current = crate::network::economy::stored_liquid_amount(tile, id);
+    let capacity = crate::game::content::block_stats(tile.block).liquid_capacity;
+    let accepted = amount.max(0.0).min((capacity - current).max(0.0));
+    if accepted > 0.0 {
+        set_liquid(tile, id, current + accepted);
+    }
+    accepted
+}
+
+fn legacy(tile: &DynamicTile, stats: &TurretStats) -> TurretState {
+    let mut state = TurretState::default();
+    if stats.continuous {
+        state.last_length = f32::from(crate::game::content::block_size(tile.block)) * 4.0;
+    }
+    if tile.ammo_units >= 1.0 && item_ammo(tile.block, tile.stored_item).is_some() {
+        state.magazine.push((
+            tile.stored_item,
+            (tile.ammo_units as i16).min(stats.max_ammo),
+        ));
+    }
+    state
+}
+
+pub(crate) fn ensure<'a>(tile: &'a mut DynamicTile, stats: &TurretStats) -> &'a mut TurretState {
+    if tile.turret.is_none() {
+        tile.turret = Some(Box::new(legacy(tile, stats)));
+    }
+    tile.turret.as_deref_mut().unwrap()
+}
+
+fn mirror(tile: &mut DynamicTile) {
+    let stack = &tile.turret.as_ref().unwrap().magazine;
+    tile.ammo_units = stack.iter().map(|&(_, n)| f32::from(n)).sum();
+    (tile.stored_item, tile.stored_amount) = stack
+        .last()
+        .and_then(|&(item, n)| {
+            item_ammo(tile.block, item).map(|a| (item, (f32::from(n) / a.multiplier).ceil() as i32))
+        })
+        .unwrap_or((-1, 0));
+}
+
+pub(crate) fn insert(tile: &mut DynamicTile, item: i16) -> bool {
+    let Some(stats) = turret(tile.block) else {
+        return false;
+    };
+    let Some(ammo) = item_ammo(tile.block, item) else {
+        return false;
+    };
+    if tile.ammo_units + ammo.multiplier > f32::from(stats.max_ammo) {
+        return false;
+    }
+    let rounds = ammo.multiplier as i16;
+    let stack = &mut ensure(tile, stats).magazine;
+    if let Some(idx) = stack.iter().position(|s| s.0 == item) {
+        let top = stack.len() - 1;
+        stack[idx].1 += rounds;
+        stack.swap(idx, top);
+    } else {
+        stack.push((item, rounds));
+    }
+    mirror(tile);
+    true
+}
+
+/// A depleted top entry can still be useful after another delivery.
+/// Preserve it and select the first lower entry that can cover a shot.
+pub(crate) fn select(tile: &mut DynamicTile, stats: &TurretStats) -> bool {
+    let stack = &mut ensure(tile, stats).magazine;
+    if stack.last().is_some_and(|s| s.1 >= stats.ammo_per_shot) {
+        return true;
+    }
+    let Some(i) = stack.iter().position(|s| s.1 >= stats.ammo_per_shot) else {
+        return false;
+    };
+    let top = stack.len() - 1;
+    stack.swap(i, top);
+    mirror(tile);
+    true
+}
+
+pub(crate) fn take(tile: &mut DynamicTile, stats: &TurretStats) -> bool {
+    if !select(tile, stats) {
+        return false;
+    }
+    let stack = &mut tile.turret.as_deref_mut().unwrap().magazine;
+    let head = stack.last_mut().unwrap();
+    head.1 -= stats.ammo_per_shot;
+    if head.1 == 0 {
+        stack.pop();
+    }
+    mirror(tile);
+    true
+}
+
+fn valid(state: &TurretState, stats: &TurretStats) -> bool {
+    let mut sum = 0;
+    state.rotation.is_finite()
+        && state.last_length.is_finite()
+        && state.last_length >= 0.0
+        && state.magazine.len() <= ammunition(stats.block).len()
+        && state
+            .magazine
+            .iter()
+            .enumerate()
+            .all(|(index, &(item, n))| {
+                sum += i32::from(n);
+                n > 0
+                    && sum <= i32::from(stats.max_ammo)
+                    && item_ammo(stats.block, item).is_some()
+                    && !state.magazine[..index].iter().any(|s| s.0 == item)
+            })
+}
+
+pub(crate) fn restore(tile: &mut DynamicTile) -> bool {
+    let Some(state) = tile.turret.as_ref() else {
+        return true;
+    };
+    let Some(stats) = turret(tile.block) else {
+        return false;
+    };
+    if !valid(state, stats) {
+        return false;
+    }
+    if stats.item_turret() {
+        mirror(tile);
+    }
+    true
+}
+
+pub(crate) fn write_tail(
+    output: &mut Vec<u8>,
+    tile: &DynamicTile,
+    stats: &TurretStats,
+) -> Result<()> {
+    let fallback;
+    let state = if let Some(state) = tile.turret.as_deref() {
+        state
+    } else {
+        fallback = legacy(tile, stats);
+        &fallback
+    };
+    if !valid(state, stats) || !tile.production_progress.is_finite() {
+        return Err(Error::new(ErrorKind::InvalidInput, "invalid turret state"));
+    }
+    output.write_f(tile.production_progress)?;
+    output.write_f(state.rotation)?;
+    if stats.item_turret() {
+        output.write_b(state.magazine.len() as u8)?;
+        for &(item, amount) in &state.magazine {
+            output.write_s(item)?;
+            output.write_s(amount)?;
+        }
+    }
+    if stats.continuous {
+        output.write_f(state.last_length)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn read_tail(
+    tile: &mut DynamicTile,
+    extra: &[u8],
+    revision: u8,
+    stats: &TurretStats,
+) -> Result<()> {
+    let mut input = Cursor::new(extra);
+    let mut state = TurretState::default();
+    if stats.continuous {
+        state.last_length = f32::from(crate::game::content::block_size(tile.block)) * 4.0;
+    }
+    let mut reload = 0.0;
+    if revision >= 1 {
+        reload = input.read_f()?;
+        state.rotation = input.read_f()?;
+    }
+    if stats.item_turret() {
+        let count = usize::from(input.read_b()?);
+        if count > ammunition(tile.block).len() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "too many turret ammo entries",
+            ));
+        }
+        for _ in 0..count {
+            let item = if revision < 2 {
+                i16::from(input.read_b()?)
+            } else {
+                input.read_s()?
+            };
+            let amount = input.read_s()?.min(stats.max_ammo);
+            state.magazine.push((item, amount));
+        }
+    }
+    if stats.continuous && revision >= 3 {
+        state.last_length = input.read_f()?;
+    }
+    if !valid(&state, stats) || !reload.is_finite() || input.position() != extra.len() as u64 {
+        return Err(Error::new(ErrorKind::InvalidData, "invalid turret data"));
+    }
+    tile.turret = Some(Box::new(state));
+    tile.production_progress = reload;
+    if stats.item_turret() {
+        mirror(tile);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::save_io::write_msav_building_chunk;
+    use crate::game::turrets::TURRETS;
+    use crate::network::buildings::snapshot::encode_turret_sync;
+    use std::collections::HashMap;
+
+    fn frame(out: &mut Vec<u8>, payload: &[u8]) {
+        out.write_i(payload.len() as i32).unwrap();
+        out.extend_from_slice(payload);
+    }
+
+    #[test]
+    fn turret_stacks_preserve_order_across_sync_reload_and_repeated_deliveries() {
+        let mut data = Vec::new();
+        for stats in TURRETS {
+            let mut tile = DynamicTile {
+                block: stats.block,
+                team: 1,
+                position: (16 << 16) | 16,
+                enabled: true,
+                health: 320.0,
+                production_progress: stats.reload * 0.35,
+                ..Default::default()
+            };
+            let state = ensure(&mut tile, stats);
+            state.rotation = 236.25;
+            if stats.continuous {
+                state.last_length = 61.5;
+            }
+            let options = ammunition(tile.block);
+            data.write_s(tile.block).unwrap();
+            for previous in 0..11 {
+                for level in [0.0, 0.5, 1.001, 2.501, 8.0] {
+                    tile.stored_liquid = previous;
+                    tile.liquid_amount = level;
+                    for id in 0..11 {
+                        data.write_bool(accepts_liquid(&tile, stats, id)).unwrap();
+                    }
+                }
+            }
+            tile.stored_liquid = -1;
+            tile.liquid_amount = 0.0;
+            if stats.item_turret() {
+                for tick in 1..=480 {
+                    let item = options[(tick * 7 + tick / 5) % options.len()].item;
+                    data.write_s(item).unwrap();
+                    data.write_bool(insert(&mut tile, item)).unwrap();
+                    let fire = tick % 3 != 0;
+                    let available = select(&mut tile, stats);
+                    data.write_bool(available).unwrap();
+                    if fire && available {
+                        let id = item_ammo(tile.block, tile.stored_item).unwrap().bullet;
+                        data.write_s(id).unwrap();
+                        assert!(take(&mut tile, stats));
+                    }
+                    data.write_s(tile.ammo_units as i16).unwrap();
+                    let stack = &tile.turret.as_ref().unwrap().magazine;
+                    data.write_b(stack.len() as u8).unwrap();
+                    for &(id, n) in stack {
+                        data.write_s(id).unwrap();
+                        data.write_s(n).unwrap();
+                    }
+                    if tick == 360 {
+                        let mut bytes = Vec::new();
+                        encode_turret_sync(&mut bytes, &tile, &HashMap::new(), None).unwrap();
+                        frame(&mut data, &bytes);
+                    }
+                }
+            }
+            let mut sync = Vec::new();
+            encode_turret_sync(&mut sync, &tile, &HashMap::new(), None).unwrap();
+            let chunk = write_msav_building_chunk(&tile).unwrap();
+            frame(&mut data, &sync);
+            frame(&mut data, &chunk);
+            let mut tail = Vec::new();
+            write_tail(&mut tail, &tile, stats).unwrap();
+            let mut copy = DynamicTile {
+                block: tile.block,
+                ..Default::default()
+            };
+            read_tail(&mut copy, &tail, revision(stats), stats).unwrap();
+            let mut again = Vec::new();
+            write_tail(&mut again, &copy, stats).unwrap();
+            assert_eq!(again, tail);
+            for end in 0..tail.len() {
+                assert!(read_tail(&mut copy, &tail[..end], revision(stats), stats).is_err());
+            }
+            assert!(chunk.ends_with(&tail) && sync.ends_with(&tail));
+            let mut json: DynamicTile =
+                serde_json::from_slice(&serde_json::to_vec(&tile).unwrap()).unwrap();
+            assert!(restore(&mut json));
+            assert_eq!(write_msav_building_chunk(&json).unwrap(), chunk);
+        }
+        if let Some(dir) = std::env::var_os("OXIDE_TURRET_FIXTURES") {
+            std::fs::write(std::path::Path::new(&dir).join("magazines.bin"), data).unwrap();
+        }
+    }
+
+    #[test]
+    fn legacy_ammo_ids_are_bounded_and_malformed_tails_never_replace_live_state() {
+        let mut t = DynamicTile {
+            block: 349,
+            ..Default::default()
+        };
+        let stats = turret(349).unwrap();
+        read_tail(&mut t, &[2, 0, 0, 4, 3, 0, 8], 0, stats).unwrap();
+        assert_eq!((t.stored_item, t.ammo_units), (3, 12.0));
+        for bad in [
+            &[1, 1, 0, 2][..],
+            &[1, 0, 0, 0],
+            &[2, 0, 0, 3, 0, 0, 3],
+            &[1, 0, 0, 1, 2],
+            &[255],
+        ] {
+            assert!(read_tail(&mut t, bad, 0, stats).is_err());
+            assert_eq!((t.stored_item, t.ammo_units), (3, 12.0));
+        }
+        assert!(insert(&mut t, 0));
+        assert_eq!(t.turret.unwrap().magazine, vec![(3, 8), (0, 6)]);
+    }
+}
+
+#[cfg(test)]
+mod liquids {
+    use super::*;
+    use crate::network::economy::stored_liquid_amount;
+
+    #[test]
+    fn coolant_and_fuel_keep_separate_capacities_and_residual_ammo() {
+        let mut t = DynamicTile {
+            block: 370,
+            ..Default::default()
+        };
+        let s = turret(t.block).unwrap();
+        assert_eq!(deliver_liquid(&mut t, s, 8, 25.0), 20.0);
+        assert_eq!(deliver_liquid(&mut t, s, 0, 25.0), 20.0);
+        assert_eq!(stored_liquid_amount(&t, 8), 20.0);
+        assert_eq!(deliver_liquid(&mut t, s, 3, 1.0), 0.0);
+        let mut t = DynamicTile {
+            block: 369,
+            ..Default::default()
+        };
+        let s = turret(t.block).unwrap();
+        assert_eq!(deliver_liquid(&mut t, s, 7, 1.0), 1.0);
+        assert_eq!(deliver_liquid(&mut t, s, 10, 1.0), 0.0);
+        set_liquid(&mut t, 7, 0.5);
+        assert_eq!(deliver_liquid(&mut t, s, 10, 1.0), 1.0);
+        assert_eq!(stored_liquid_amount(&t, 7), 0.5);
+    }
+}

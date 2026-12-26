@@ -205,8 +205,9 @@ impl Chain {
                 (x, y) = (ux, uy);
             } else {
                 angle += turn.range(20.0);
-                x += arc_cos(angle.to_radians()) * 15.0;
-                y += arc_sin(angle.to_radians()) * 15.0;
+                let (dx, dy) = crate::game::offset_degrees(angle, 15.0);
+                x += dx;
+                y += dy;
             }
         }
     }

@@ -11,6 +11,15 @@ type Point = (f32, f32);
 pub(super) struct Slot {
     pub id: i32,
     pub from: Option<Point>,
+    before_removal: Option<i32>,
+}
+
+impl Slot {
+    /// A direct hit creates its fragments while the parent still belongs
+    /// to the group. Despawn callbacks run after the parent leaves it.
+    pub fn removing(&mut self, world: &DynamicWorld) {
+        self.before_removal = Some(world.next_projectile_id.load(Ordering::Relaxed));
+    }
 }
 
 pub(super) struct Group {
@@ -45,7 +54,14 @@ impl Group {
             ids[first..].sort_unstable();
         }
         Self {
-            slots: ids.into_iter().map(|id| Slot { id, from: None }).collect(),
+            slots: ids
+                .into_iter()
+                .map(|id| Slot {
+                    id,
+                    from: None,
+                    before_removal: None,
+                })
+                .collect(),
             cursor: 0,
             next_id: world.next_projectile_id.load(Ordering::Relaxed),
             colliding: false,
@@ -59,10 +75,18 @@ impl Group {
                 .contains_key(&self.slots[self.cursor - 1].id)
         {
             self.cursor -= 1;
+            if let Some(limit) = self.slots[self.cursor].before_removal {
+                self.append(world, limit);
+            }
             self.slots.swap_remove(self.cursor);
         }
-        // Fragments, interval rounds and lightning can join the same pass.
-        let end = world.next_projectile_id.load(Ordering::Relaxed);
+        self.append(world, world.next_projectile_id.load(Ordering::Relaxed));
+        let entry = self.slots.get_mut(self.cursor)?;
+        self.cursor += 1;
+        Some(entry)
+    }
+
+    fn append(&mut self, world: &DynamicWorld, end: i32) {
         for id in self.next_id..end {
             if let Some(p) = world.projectiles.get(&id) {
                 let from = if self.colliding {
@@ -70,13 +94,14 @@ impl Group {
                 } else {
                     None
                 };
-                self.slots.push(Slot { id, from });
+                self.slots.push(Slot {
+                    id,
+                    from,
+                    before_removal: None,
+                });
             }
         }
         self.next_id = end;
-        let entry = self.slots.get_mut(self.cursor)?;
-        self.cursor += 1;
-        Some(entry)
     }
 
     pub fn collide(&mut self) {

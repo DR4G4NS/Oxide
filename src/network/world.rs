@@ -160,6 +160,9 @@ pub struct DynamicTile {
     pub transport_progress: f32,
     #[serde(default)]
     pub ammo_units: f32,
+    /// Current aim, beam length and ordered item ammunition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turret: Option<Box<crate::network::buildings::turret::TurretState>>,
     #[serde(default)]
     pub inventory: Vec<(i16, i32)>,
     /// Loaded assembler payloads (content id, amount) for UnitAssembler
@@ -304,6 +307,7 @@ impl Default for DynamicTile {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -746,8 +750,6 @@ pub struct DynamicWorld {
     pub(crate) base_drill_progress: DashMap<i32, f32>,
     /// Craft progress (ticks) for prebuilt map item factories.
     pub(crate) base_factory_progress: DashMap<i32, f32>,
-    /// Reload progress (ticks) for prebuilt map turrets (SOL-001).
-    pub(crate) base_turret_progress: DashMap<i32, f32>,
     /// Reload progress (ticks) for prebuilt map menders.
     pub(crate) base_mender_progress: DashMap<i32, f32>,
     /// Live logic executors for processor tiles (432-434), keyed by position.
@@ -1507,6 +1509,7 @@ pub(crate) struct BulletMotion {
     pub beam_length: f32,
     pub detonate: Option<f32>,
     pub just_spawned: bool,
+    pub keep_alive: bool,
     /// ShootHelix scale, signed magnitude and phase offset.
     pub helix: Option<(f32, f32, f32)>,
 }

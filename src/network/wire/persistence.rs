@@ -310,6 +310,9 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
     };
     let tiles = DashMap::new();
     for mut tile in saved {
+        if !crate::network::buildings::turret::restore(&mut tile) {
+            continue;
+        }
         let x = (tile.position >> 16) as i16 as i32;
         let y = tile.position as i16 as i32;
         let payload_valid = tile.payload.as_deref_mut().is_none_or(|payload| {
@@ -393,7 +396,8 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (construct || (-1..22).contains(&tile.stored_item))
             && (0..=1_000_000).contains(&tile.stored_amount)
             && tile.production_progress.is_finite()
-            && tile.production_progress >= 0.0
+            && (tile.production_progress >= 0.0
+                || tile.block == 366 && tile.production_progress >= -100.0)
             && tile.transport_progress.is_finite()
             && tile.transport_progress >= 0.0
             && tile.ammo_units.is_finite()

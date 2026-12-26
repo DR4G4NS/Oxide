@@ -99,6 +99,23 @@ pub(super) fn structure(world: &DynamicWorld, hit: ProjectileHit) -> Option<Stru
     s.filter(|t| t.health > 0.0 && t.block > 0)
 }
 
+pub(super) fn locked(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Option<Target> {
+    match hit {
+        ProjectileHit::Unit(id) => world
+            .enemies
+            .get(&id)
+            .filter(|u| u.team != team && u.health > 0.0)
+            .map(|u| Target::unit(&u)),
+        ProjectileHit::Player(id) => super::avatar::body(world, id)
+            .filter(|u| u.team != team)
+            .as_ref()
+            .map(Target::unit),
+        _ => structure(world, hit)
+            .filter(|s| s.team != team)
+            .map(|s| s.target()),
+    }
+}
+
 pub(super) fn find_building(
     world: &DynamicWorld,
     team: u8,

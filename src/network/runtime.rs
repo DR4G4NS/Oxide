@@ -917,7 +917,6 @@ mod tests {
             logic_display_commands: DashMap::new(),
             base_drill_progress: DashMap::new(),
             base_factory_progress: DashMap::new(),
-            base_turret_progress: DashMap::new(),
             base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
@@ -1109,6 +1108,7 @@ mod tests {
         // --- Hop 3: Sandbox -> Attack ---
         // Attack gains the wave team's core as an extra spawn point.
         let enemy_core = vec![crate::engine::world_stream::NetworkBuilding {
+            revision: 0,
             position: (9 << 16) | 9,
             block: 344,
             health: 100.0,
@@ -1166,6 +1166,7 @@ mod tests {
         );
         // Attack adds the wave team's core positions, deduplicated.
         let cores = vec![crate::engine::world_stream::NetworkBuilding {
+            revision: 0,
             position: (9 << 16) | 9,
             block: 344,
             health: 100.0,

@@ -249,6 +249,11 @@ impl<'a> WorldView<'a> {
         }
         let (x, y) = aim.unwrap_or((0.0, 0.0));
         if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
+            if let Some(stats) = crate::game::turrets::turret(tile.block) {
+                crate::network::buildings::turret::ensure(&mut tile, stats)
+                    .control
+                    .logic_time = 120.0;
+            }
             tile.logic_control = Some((x, y, if shooting { 1.0 } else { 0.0 }, unit_id));
         }
     }

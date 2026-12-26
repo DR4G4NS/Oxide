@@ -15,8 +15,7 @@ use crate::network::economy::items_for_team;
 use crate::network::economy::payload::{decode_constructor_recipe, valid_payload_mass_driver_link};
 use crate::network::economy::spec::{
     configured_item, configured_link, factory_recipe, generator_fuel, inventory_count,
-    liquid_turret_weapon, mass_driver_state, power_turret_weapon, storage_capacity,
-    storage_linked_to_core, turret_ammo, turret_can_target, turret_max_ammo, valid_bridge_link,
+    mass_driver_state, storage_capacity, storage_linked_to_core, valid_bridge_link,
     valid_mass_driver_link,
 };
 use crate::network::economy::*;
@@ -1789,16 +1788,14 @@ pub fn is_simple_liquid_snapshot(block: i16) -> bool {
 }
 
 pub fn is_snapshot_item_turret(block: i16) -> bool {
-    matches!(
-        block,
-        349 | 350 | 351 | 352 | 357 | 358 | 361..=365 | 367 | 368 | 370 | 371 | 374 | 375
-    )
+    crate::game::turrets::turret(block).is_some_and(|s| s.item_turret())
 }
 
 pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    if matches!(tile.block, 200 | 201 | 335 | 336 | 382 | 383 | 389..=392)
+    if (matches!(tile.block, 200 | 201 | 335 | 336 | 382 | 383 | 389..=392)
+        || crate::game::turrets::turret(tile.block).is_some())
         && !tile.liquid_inventory.is_empty()
     {
         let liquids: Vec<_> = tile
@@ -2393,111 +2390,60 @@ pub fn encode_turret_sync(
     output: &mut Vec<u8>,
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
-    world: Option<&DynamicWorld>,
+    _world: Option<&DynamicWorld>,
+) -> std::io::Result<()> {
+    let stats = crate::game::turrets::turret(tile.block).ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a firing turret")
+    })?;
+    write_turret_base(
+        output,
+        tile,
+        power
+            .get(&tile.position)
+            .copied()
+            .unwrap_or(tile.power_stored),
+    )?;
+    super::turret::write_tail(output, tile, stats)
+}
+
+pub(crate) fn write_turret_base(
+    output: &mut Vec<u8>,
+    tile: &DynamicTile,
+    power: f32,
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
-
-    let item_turret = is_snapshot_item_turret(tile.block);
-    let liquid_turret = matches!(tile.block, 353 | 360 | 369);
-    // Official 158.1 module flags (verified against server-release.jar):
-    // item turrets carry ItemModule + LiquidModule (coolant), power turrets
-    // carry PowerModule (+ LiquidModule for lancer/arc/meltdown). Foreshadow
-    // is an ItemTurret that also consumes power + coolant (bitmask 7).
-    let has_items = item_turret;
-    let has_power = (!item_turret && !liquid_turret) || tile.block == 364;
-    let has_liquids = item_turret || liquid_turret || matches!(tile.block, 354 | 355 | 366 | 373);
-    let efficiency = if item_turret {
-        f32::from(tile.ammo_units > 0.0)
-    } else if liquid_turret {
-        f32::from(tile.liquid_amount > 0.0001)
+    let block = game_content::block_stats(tile.block);
+    let (efficiency, optional) = if !tile.enabled {
+        (0.0, 0.0)
+    } else if let Some(state) = &tile.turret {
+        (state.control.efficiency, state.control.optional_efficiency)
     } else {
-        power.get(&tile.position).copied().unwrap_or(0.0)
-    }
-    .clamp(0.0, 1.0);
+        // Older saves have no stored consumption sample.
+        (if block.has_power { power } else { 1.0 }, 1.0)
+    };
     output.write_f(dynamic_tile_health(tile))?;
     output.write_b(tile.rotation | 128)?;
     output.write_b(tile.team)?;
     output.write_b(3)?;
-    output.write_b(1)?;
-    // moduleBitmask(): items(1)|power(2)|liquids(4)|1<<3(8) — the official
-    // BuildingComp.moduleBitmask() always sets 1<<3 ("old consume module");
-    // the client skips it on read, but byte parity requires it.
+    output.write_bool(tile.enabled)?;
     output.write_b(
-        u8::from(has_items) | (u8::from(has_power) << 1) | (u8::from(has_liquids) << 2) | 8,
+        u8::from(block.has_items)
+            | (u8::from(block.has_power) << 1)
+            | (u8::from(block.has_liquids) << 2)
+            | 8,
     )?;
-    if has_items {
-        output.write_s(0)?; // ItemTurret keeps ammunition in its own AmmoEntry queue.
+    if block.has_items {
+        output.write_s(0)?; // ammunition lives in the subclass
     }
-    if has_power {
-        output.write_s(0)?;
-        output.write_f(efficiency)?;
+    if block.has_power {
+        write_power_module(output, tile, power)?;
     }
-    if has_liquids {
+    if block.has_liquids {
         write_liquid_module(output, tile)?;
     }
-    output.write_b((efficiency * 255.0) as u8)?;
-    output.write_b(255)?;
-
-    let reload_counter = if tile.block == 366 {
-        power_turret_weapon(tile.block)
-            .map(|weapon| (weapon.reload - tile.production_progress).clamp(0.0, weapon.reload))
-            .unwrap_or(0.0)
-    } else {
-        tile.production_progress.max(0.0)
-    };
-    output.write_f(reload_counter)?;
-    output.write_f(turret_snapshot_rotation(tile, world))?;
-    if item_turret {
-        if tile.stored_item >= 0 && tile.ammo_units >= 1.0 {
-            output.write_b(1)?;
-            output.write_s(tile.stored_item)?;
-            output.write_s(
-                tile.ammo_units
-                    .round()
-                    .clamp(1.0, turret_max_ammo(tile.block)) as i16,
-            )?;
-        } else {
-            output.write_b(0)?;
-        }
-    }
-    if matches!(tile.block, 369 | 373) {
-        output.write_f(0.0)?; // ContinuousTurretBuild.lastLength
-    }
+    output.write_b((efficiency.clamp(0.0, 1.0) * 255.0) as u8)?;
+    output.write_b((optional.clamp(0.0, 1.0) * 255.0) as u8)?;
     Ok(())
-}
-
-pub fn turret_snapshot_rotation(tile: &DynamicTile, world: Option<&DynamicWorld>) -> f32 {
-    let weapon = turret_ammo(tile.block, tile.stored_item)
-        .or_else(|| power_turret_weapon(tile.block))
-        .or_else(|| liquid_turret_weapon(tile.block, tile.stored_liquid));
-    let Some((world, weapon)) = world.zip(weapon) else {
-        return 90.0;
-    };
-    let x = (tile.position >> 16) as i16 as f32 * 8.0;
-    let y = tile.position as i16 as f32 * 8.0;
-    if let Some(controller) = controlling_session_for_building(world, tile.position) {
-        if player_team(world, &controller) == tile.team
-            && controller.mouse_x.is_finite()
-            && controller.mouse_y.is_finite()
-            && (controller.mouse_x - x).hypot(controller.mouse_y - y) > 0.001
-        {
-            return (controller.mouse_y - y)
-                .atan2(controller.mouse_x - x)
-                .to_degrees();
-        }
-    }
-    world
-        .enemies
-        .iter()
-        .filter(|enemy| enemy.team != tile.team && turret_can_target(tile.block, enemy.unit_type))
-        .filter_map(|enemy| {
-            let distance = (enemy.x - x).hypot(enemy.y - y);
-            (distance <= weapon.range).then_some((distance, enemy.x, enemy.y))
-        })
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-        .map_or(90.0, |(_, target_x, target_y)| {
-            (target_y - y).atan2(target_x - x).to_degrees()
-        })
 }
 
 pub fn encode_generic_crafter_sync(

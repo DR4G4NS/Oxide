@@ -448,6 +448,7 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
             unloader_offset: 0,
             conveyor_items: Vec::new(),
             team: building.team,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,

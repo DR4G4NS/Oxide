@@ -387,7 +387,6 @@ mod authority_tests {
             logic_display_commands: dashmap::DashMap::new(),
             base_drill_progress: dashmap::DashMap::new(),
             base_factory_progress: dashmap::DashMap::new(),
-            base_turret_progress: dashmap::DashMap::new(),
             base_mender_progress: dashmap::DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new({
@@ -2352,7 +2351,6 @@ mod p2b1_unit_ai_breadth_tests {
             logic_display_commands: DashMap::new(),
             base_drill_progress: DashMap::new(),
             base_factory_progress: DashMap::new(),
-            base_turret_progress: DashMap::new(),
             base_mender_progress: DashMap::new(),
             team_build_plans: RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: RwLock::new({

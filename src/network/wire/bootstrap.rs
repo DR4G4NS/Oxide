@@ -145,6 +145,7 @@ fn network_building_state(
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -159,6 +160,17 @@ fn network_building_state(
                 "Ignored invalid unit building data at {}: {}",
                 tile.position, err
             ),
+        }
+    } else if let Some(stats) = crate::game::turrets::turret(tile.block) {
+        if !building.extra_data.is_empty() {
+            if let Err(err) = crate::network::buildings::turret::read_tail(
+                &mut tile,
+                &building.extra_data,
+                building.revision,
+                stats,
+            ) {
+                warn!("Ignored invalid turret data at {}: {}", tile.position, err);
+            }
         }
     } else {
         let _ = crate::engine::save_io::apply_msav_building_tail(&mut tile, &building.extra_data);
@@ -532,7 +544,6 @@ pub(crate) fn fresh_world_from_template_for_mode(
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(team_build_plans),
         network_template: Arc::new(network_template),

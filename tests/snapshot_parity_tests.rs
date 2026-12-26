@@ -63,6 +63,7 @@ fn tile(block: i16) -> DynamicTile {
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -794,7 +795,7 @@ fn unit_factory_snapshot_writes_progress_plan_payload_and_power_links() {
     assert_eq!(input.read_b().unwrap(), 1 | 2 | 8);
     read_item_module(&mut input, &[(9, 8), (5, 10)]);
     read_power_module(&mut input, &[link], 0.0);
-    read_base_tail_powered(&mut input);
+    read_base_tail(&mut input, 0, 0); // optionalEfficiency is capped by efficiency
     assert_eq!(input.read_f().unwrap(), 0.0, "payVector.x");
     assert_eq!(input.read_f().unwrap(), 0.0, "payVector.y");
     assert_eq!(input.read_f().unwrap(), 180.0, "payRotation");
@@ -964,8 +965,8 @@ fn reconstructor_prime_refabricator_uses_revision_3_layout() {
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 0.0);
     read_liquid_module(&mut input, &[]);
-    read_base_tail_powered(&mut input);
-    // PayloadBlockBuild.write (rotation 2 => payRotation 180 degrees)
+    read_base_tail(&mut input, 0, 0); // optionalEfficiency is capped by efficiency
+                                      // PayloadBlockBuild.write (rotation 2 => payRotation 180 degrees)
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 180.0);
@@ -988,7 +989,7 @@ fn reconstructor_command_lands_in_command_slot_not_optional_efficiency() {
     assert_eq!(input.read_b().unwrap(), 1 | 2 | 8, "module bits");
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 0.0);
-    read_base_tail_powered(&mut input);
+    read_base_tail(&mut input, 0, 0); // optionalEfficiency is capped by efficiency
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 180.0, "payRotation (rotation 2)");

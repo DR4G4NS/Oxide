@@ -64,164 +64,6 @@ pub(crate) fn item_transport_capacity(block: i16) -> Option<i32> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct TurretAmmo {
-    pub(crate) multiplier: f32,
-    pub(crate) bullet_id: i16,
-    pub(crate) damage: f32,
-    pub(crate) speed: f32,
-    pub(crate) range: f32,
-    pub(crate) reload: f32,
-    pub(crate) ammo_per_shot: f32,
-}
-
-pub(crate) fn turret_ammo(block: i16, item: i16) -> Option<TurretAmmo> {
-    let (multiplier, bullet_id, damage, speed, range, reload, ammo_per_shot) = match (block, item) {
-        // duo
-        (349, 0) => (2.0, 113, 9.0, 2.5, 160.0, 20.0, 1.0),
-        (349, 3) => (4.0, 114, 18.0, 3.5, 176.0, 20.0, 1.0),
-        (349, 9) => (5.0, 115, 12.0, 3.0, 160.0, 20.0, 1.0),
-        // scatter: consumeAmmoOnce=true, so one ammo unit pays for both shots.
-        (350, 8) => (5.0, 116, 72.0, 4.0, 220.0, 18.0, 1.0),
-        (350, 1) => (4.0, 117, 87.0, 4.2, 220.0, 18.0, 1.0),
-        (350, 2) => (5.0, 118, 96.0, 4.0, 220.0, 18.0, 1.0),
-        // scorch
-        (351, 5) => (3.0, 120, 17.0, 3.35, 60.0, 6.0, 1.0),
-        (351, 15) => (10.0, 121, 30.0, 4.0, 60.0, 6.0, 1.0),
-        // hail (direct + splash damage)
-        (352, 3) => (2.0, 122, 53.0, 3.0, 235.0, 60.0, 1.0),
-        (352, 9) => (3.0, 123, 53.0, 3.0, 235.0, 60.0, 1.0),
-        (352, 15) => (4.0, 124, 70.0, 3.0, 235.0, 60.0, 1.0),
-        // salvo, four shots per volley
-        (358, 0) => (5.0, 135, 60.0, 2.5, 190.0, 29.0, 4.0),
-        (358, 3) => (4.0, 136, 124.0, 3.5, 222.0, 29.0, 4.0),
-        (358, 9) => (5.0, 138, 92.0, 3.0, 190.0, 29.0, 4.0),
-        (358, 7) => (4.0, 139, 112.0, 4.0, 190.0, 29.0, 4.0),
-        (358, 15) => (5.0, 137, 160.0, 3.2, 190.0, 29.0, 4.0),
-        // swarmer, four missiles
-        (357, 14) => (5.0, 132, 220.0, 3.7, 240.0, 34.285_713, 4.0),
-        (357, 15) => (5.0, 133, 228.0, 3.7, 240.0, 34.285_713, 4.0),
-        (357, 12) => (4.0, 134, 212.0, 3.7, 240.0, 34.285_713, 4.0),
-        // fuse: consumeAmmoOnce=true, so one ammo unit pays for all three beams.
-        (361, 6) => (4.0, 144, 198.0, 0.0, 90.0, 35.0, 1.0),
-        (361, 7) => (5.0, 145, 315.0, 0.0, 90.0, 35.0, 1.0),
-        // ripple: ammoPerShot=2 and consumeAmmoOnce=true for the four-shell volley.
-        (362, 3) => (2.0, 146, 440.0, 3.0, 290.0, 120.0, 2.0),
-        (362, 9) => (3.0, 147, 440.0, 3.0, 290.0, 120.0, 2.0),
-        (362, 15) => (4.0, 148, 552.0, 3.0, 290.0, 120.0, 2.0),
-        (362, 14) => (4.0, 149, 520.0, 2.0, 290.0, 120.0, 2.0),
-        (362, 10) => (2.0, 150, 520.0, 3.4, 290.0, 120.0, 2.0),
-        // cyclone
-        (363, 2) => (2.0, 152, 51.0, 4.0, 200.0, 10.0, 1.0),
-        (363, 14) => (5.0, 154, 53.0, 4.0, 200.0, 10.0, 1.0),
-        (363, 10) => (4.0, 155, 45.5, 4.0, 200.0, 10.0, 1.0),
-        (363, 12) => (5.0, 157, 88.0, 4.5, 200.0, 10.0, 1.0),
-        // foreshadow
-        (364, 12) => (1.0, 158, 1350.0, 0.0, 500.0, 200.0, 5.0),
-        // spectre
-        (365, 3) => (4.0, 159, 50.0, 7.5, 260.0, 7.0, 1.0),
-        (365, 7) => (2.0, 160, 80.0, 8.0, 260.0, 7.0, 1.0),
-        (365, 15) => (3.0, 161, 90.0, 7.0, 260.0, 7.0, 1.0),
-        _ => return None,
-    };
-    Some(TurretAmmo {
-        multiplier,
-        bullet_id,
-        damage,
-        speed,
-        range,
-        reload,
-        ammo_per_shot,
-    })
-}
-
-pub(crate) fn is_supported_item_turret(block: i16) -> bool {
-    matches!(
-        block,
-        349 | 350 | 351 | 352 | 357 | 358 | 361 | 362 | 363 | 364 | 365
-    )
-}
-
-pub(crate) fn turret_max_ammo(block: i16) -> f32 {
-    if block == 364 {
-        40.0
-    } else {
-        30.0
-    }
-}
-
-pub(crate) fn power_turret_weapon(block: i16) -> Option<TurretAmmo> {
-    let (bullet_id, damage, range, reload) = match block {
-        354 => (129, 140.0, 165.0, 80.0),
-        355 => (130, 20.0, 90.0, 35.0),
-        366 => (162, 78.0, 195.0, 90.0),
-        _ => return None,
-    };
-    Some(TurretAmmo {
-        multiplier: 0.0,
-        bullet_id,
-        damage,
-        speed: 0.0,
-        range,
-        reload,
-        ammo_per_shot: 0.0,
-    })
-}
-
-pub(crate) fn liquid_turret_weapon(block: i16, liquid: i16) -> Option<TurretAmmo> {
-    let (bullet_id, damage, speed, range, reload, ammo_per_shot) = match (block, liquid) {
-        (353, 0) => (125, 0.0, 3.5, 110.0, 3.0, 1.0),
-        (353, 1) => (126, 4.0, 3.5, 110.0, 3.0, 1.0),
-        (353, 3) => (127, 0.0, 3.5, 110.0, 3.0, 1.0),
-        (353, 2) => (128, 0.0, 3.5, 110.0, 3.0, 1.0),
-        // LiquidTurret consumes once per volley: 1 / ammoMultiplier(.4) = 2.5.
-        (360, 0) => (140, 0.4, 4.0, 190.0, 3.0, 2.5),
-        (360, 1) => (141, 9.5, 4.0, 190.0, 3.0, 2.5),
-        (360, 3) => (142, 0.4, 4.0, 190.0, 3.0, 2.5),
-        (360, 2) => (143, 0.4, 4.0, 190.0, 3.0, 2.5),
-        _ => return None,
-    };
-    Some(TurretAmmo {
-        multiplier: 0.0,
-        bullet_id,
-        damage,
-        speed,
-        range,
-        reload,
-        ammo_per_shot,
-    })
-}
-
-pub(crate) fn turret_shots(block: i16) -> u8 {
-    match block {
-        350 => 2,
-        360 => 2,
-        357 | 358 | 362 => 4,
-        361 => 3,
-        _ => 1,
-    }
-}
-
-/// Official v160.5 `UnitType.flying` registry. Keep this shared by both
-/// Serpulo and Erekir turret paths; `hovering` ground units (notably elude)
-/// deliberately do not count as air targets.
-pub(crate) fn unit_type_is_flying(unit_type: i16) -> bool {
-    crate::game::content::unit_movement(unit_type).flying
-}
-
-pub(crate) fn turret_target_allowed(unit_type: i16, air_only: bool, ground_only: bool) -> bool {
-    let is_air = unit_type_is_flying(unit_type);
-    (!air_only || is_air) && (!ground_only || !is_air)
-}
-
-pub(crate) fn turret_can_target(block: i16, unit_type: i16) -> bool {
-    match block {
-        350 => turret_target_allowed(unit_type, true, false),
-        351 | 352 | 354 | 355 | 362 => turret_target_allowed(unit_type, false, true),
-        _ => true,
-    }
-}
-
 pub(crate) fn dominant_drill_ore(
     world: &DynamicWorld,
     drill: &DynamicTile,
@@ -442,16 +284,8 @@ pub(crate) fn accept_logistics_item_from(
         target.stored_amount = i32::try_from(target.conveyor_items.len()).unwrap_or(i32::MAX);
         return true;
     }
-    if let Some(ammo) = turret_ammo(target.block, item) {
-        if (target.ammo_units > 0.0 && target.stored_item != item)
-            || target.ammo_units + ammo.multiplier > turret_max_ammo(target.block)
-        {
-            return false;
-        }
-        target.stored_item = item;
-        target.stored_amount += 1;
-        target.ammo_units += ammo.multiplier;
-        return true;
+    if crate::game::turrets::turret(target.block).is_some() {
+        return crate::network::buildings::turret::insert(&mut target, item);
     }
     if let Some(spec) = mender_spec(target.block) {
         if item != spec.booster_item || inventory_total(&target.inventory) >= 10 {
@@ -1149,34 +983,11 @@ pub(crate) fn offset_position(position: i32, rotation: u8) -> i32 {
 mod inventory_gate {
     #[test]
     fn turret_ammo_bullet_ids_are_inventoried() {
-        use super::{liquid_turret_weapon, power_turret_weapon, turret_ammo};
-        use crate::game::bullet_catalog::bullet_is_inventoried;
-        for block in 349..=376 {
-            for item in 0..22 {
-                if let Some(ammo) = turret_ammo(block, item) {
-                    assert!(
-                        bullet_is_inventoried(ammo.bullet_id),
-                        "turret {block} item {item} bullet {} missing from inventory (C2)",
-                        ammo.bullet_id
-                    );
-                }
-            }
-            if let Some(ammo) = power_turret_weapon(block) {
-                assert!(
-                    bullet_is_inventoried(ammo.bullet_id),
-                    "power turret {block} bullet {} missing from inventory (C2)",
-                    ammo.bullet_id
-                );
-            }
-            for liquid in 0..4 {
-                if let Some(ammo) = liquid_turret_weapon(block, liquid) {
-                    assert!(
-                        bullet_is_inventoried(ammo.bullet_id),
-                        "liquid turret {block} liquid {liquid} bullet {} missing (C2)",
-                        ammo.bullet_id
-                    );
-                }
-            }
+        for a in crate::game::turrets::ORDNANCE {
+            assert!(
+                crate::game::bullet_catalog::bullet_is_inventoried(a.bullet),
+                "unregistered turret ammo {a:?}"
+            );
         }
     }
 }

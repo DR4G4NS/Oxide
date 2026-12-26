@@ -2152,6 +2152,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2196,6 +2197,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         stored_item: 15,
         production_progress: 342.0,
         inventory: vec![(5, 1)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2232,6 +2234,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         power_stored: 2_000.0,
         power_links: Vec::new(),
         liquid_inventory: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2257,6 +2260,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         transport_progress: 0.4,
         output_liquid_amount: 0.25,
         inventory: vec![(9, 2)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2297,6 +2301,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         transport_progress: 0.75,
         output_liquid_amount: 0.5,
         inventory: vec![(11, 1)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2329,6 +2334,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         block: 284,
         stored_liquid: 0,
         liquid_amount: 12.5,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2361,6 +2367,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         message: None,
         stored_liquid: 0,
         liquid_amount: 8.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2393,6 +2400,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         message: None,
         stored_item: 3,
         stored_amount: 2,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2427,6 +2435,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         message: None,
         stored_item: 0,
         stored_amount: 4,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2474,6 +2483,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         logic_control: None,
         block: 261,
         junction_items: vec![(0, 3, 13.0), (2, 0, 26.0)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2513,6 +2523,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         stored_amount: 3,
         ammo_units: 6.0,
         production_progress: 10.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2542,6 +2553,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         position: lancer_position,
         block: 354,
         production_progress: 20.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2571,6 +2583,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         position: meltdown_position,
         block: 366,
         production_progress: 60.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2590,7 +2603,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0); // empty LiquidModule
     assert_eq!(input.read_b().unwrap(), 204);
     assert_eq!(input.read_b().unwrap(), 255);
-    assert_eq!(input.read_f().unwrap(), 30.0);
+    assert_eq!(input.read_f().unwrap(), 60.0);
     assert_eq!(input.read_f().unwrap(), 90.0);
     assert_eq!(input.position() as usize, input.get_ref().len());
 
@@ -2600,6 +2613,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         stored_liquid: 0,
         liquid_amount: 7.5,
         production_progress: 2.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2625,6 +2639,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         block: 266,
         stored_item: 3,
         stored_amount: 1,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2649,6 +2664,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
             config: vec![5, 0, 0, 3],
             enabled: true,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -2679,6 +2695,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         enabled: true,
         message: None,
         inventory: vec![(0, 12)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2943,6 +2960,7 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -2990,6 +3008,7 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -3042,6 +3061,7 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -4148,6 +4168,7 @@ fn survival_break_plan_leaves_previous_block_standing() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -4959,6 +4980,7 @@ fn block_health_multiplier_reduces_building_damage() {
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -5090,6 +5112,7 @@ fn official_sharded_unit_cap_uses_rules_and_core_modifier() {
     use crate::engine::world_stream::NetworkBuilding;
 
     let core = NetworkBuilding {
+        revision: 0,
         position: 0,
         block: 339,
         health: 1_100.0,
@@ -5186,7 +5209,6 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -5244,6 +5266,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -5505,6 +5528,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -6393,7 +6417,6 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -6591,7 +6614,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -8351,7 +8373,6 @@ fn navanax_suppression_blocks_allied_healing() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -8537,7 +8558,6 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -8689,7 +8709,6 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -8751,6 +8770,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: Vec::new(),
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,
@@ -9116,7 +9136,6 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -9174,6 +9193,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9251,7 +9271,21 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
 
     let power = compute_power_efficiency(&world);
     assert_eq!(power[&arc_position], 0.0);
-    simulate_turrets(&world, &connections, 70.0, &power);
+    *world.game_state.simulation_time.write() = 240.0;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    let update = |power: &std::collections::HashMap<i32, f32>| {
+        *world.game_state.simulation_time.write() += 1.0;
+        simulate_turrets(&world, &connections, 1.0, power);
+    };
+    for _ in 0..70 {
+        update(&power);
+    }
     assert_eq!(
         world.tiles.get(&arc_position).unwrap().production_progress,
         0.0
@@ -9301,6 +9335,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9311,23 +9346,39 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
     let power = compute_power_efficiency(&world);
     let expected_efficiency = 1.6 / 3.3;
     assert!((power[&arc_position] - expected_efficiency).abs() < 0.0001);
-    simulate_turrets(&world, &connections, 35.0, &power);
+    for _ in 0..35 {
+        update(&power);
+    }
     assert!(world.projectiles.is_empty());
     assert!(
         (world.tiles.get(&arc_position).unwrap().production_progress - 35.0 * expected_efficiency)
             .abs()
             < 0.0001
     );
-    simulate_turrets(&world, &connections, 38.0, &power);
-    assert_eq!(world.projectiles.len(), 1);
-    simulate_projectiles(&world, &connections, 1.0);
-    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 80.0);
-
-    let frame = packet_rx.try_recv().unwrap();
+    for _ in 0..38 {
+        update(&power);
+    }
     assert_eq!(
-        read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0],
-        CREATE_BULLET_PACKET_ID
+        world
+            .projectiles
+            .iter()
+            .filter(|b| b.bullet_id == 130)
+            .count(),
+        1
     );
+    let lightning_count = world.projectiles.len();
+    assert!(lightning_count > 1);
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 88.0);
+    for _ in 0..lightning_count {
+        let frame = packet_rx.try_recv().unwrap();
+        assert_eq!(
+            read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0],
+            CREATE_BULLET_PACKET_ID
+        );
+    }
+    assert!(packet_rx.try_recv().is_err());
+    world.projectiles.clear();
 
     world.tiles.remove(&arc_position);
     world.tiles.remove(&solar_position);
@@ -9373,6 +9424,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9382,32 +9434,60 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
     );
     let mut full_power = std::collections::HashMap::new();
     full_power.insert(arc_position, 1.0);
-    simulate_turrets(&world, &connections, 90.0, &full_power);
-    assert_eq!(world.projectiles.len(), 1);
-    simulate_projectiles(&world, &connections, 4.0);
-    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 5_000.0);
-    simulate_projectiles(&world, &connections, 1.0);
-    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 4_922.0);
-
-    simulate_turrets(&world, &connections, 200.0, &full_power);
-    assert_eq!(world.projectiles.len(), 1);
+    crate::network::buildings::placement::after_placement(&world, arc_position, &[0]);
+    for _ in 0..90 {
+        update(&full_power);
+    }
+    assert!(world.projectiles.is_empty());
     assert_eq!(
         world.tiles.get(&arc_position).unwrap().production_progress,
-        0.0
+        90.0
     );
-    simulate_projectiles(&world, &connections, 225.0);
+
+    let cool = || {
+        for _ in 0..452 {
+            crate::network::buildings::turret::set_liquid(
+                &mut world.tiles.get_mut(&arc_position).unwrap(),
+                0,
+                60.0,
+            );
+            update(&full_power);
+            if !world.projectiles.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(world.projectiles.len(), 1);
+    };
+    cool();
+    crate::network::units::StatusContainer::refresh_status_aggregate(
+        &mut *world.enemies.get_mut(&enemy_id).unwrap(),
+    );
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 4_922.0);
+    for _ in 0..4 {
+        update(&full_power);
+        simulate_projectiles(&world, &connections, 1.0);
+        assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 4_922.0);
+    }
+    update(&full_power);
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 4_844.0);
+    for _ in 0..250 {
+        update(&full_power);
+        simulate_projectiles(&world, &connections, 1.0);
+    }
     assert!(world.projectiles.is_empty());
-    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 1_412.0);
+    // 46 pulses during sustain plus 3 while the beam fades.
+    assert_eq!(
+        world.enemies.get(&enemy_id).unwrap().health,
+        5_000.0 - 49.0 * 78.0
+    );
     assert_eq!(
         read_packet(std::io::Cursor::new(&packet_rx.try_recv().unwrap()[2..])).unwrap()[0],
         CREATE_BULLET_PACKET_ID
     );
     assert!(packet_rx.try_recv().is_err());
-
-    simulate_turrets(&world, &connections, 89.0, &full_power);
-    assert!(world.projectiles.is_empty());
-    simulate_turrets(&world, &connections, 1.0, &full_power);
-    assert_eq!(world.projectiles.len(), 1);
+    cool();
     cancel_transient_world_actions(&world);
     assert!(world.projectiles.is_empty());
 }
@@ -9476,7 +9556,6 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -9534,6 +9613,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9583,6 +9663,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9694,6 +9775,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9703,24 +9785,41 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     );
     assert!(accept_logistics_item(&world, duo_position, 0));
     assert_eq!(world.tiles.get(&duo_position).unwrap().ammo_units, 2.0);
-    let ripple_ammo = turret_ammo(362, 15).unwrap();
-    assert_eq!(ripple_ammo.bullet_id, 148);
-    assert_eq!(ripple_ammo.damage, 552.0);
-    assert_eq!(ripple_ammo.ammo_per_shot, 2.0);
-    assert_eq!(turret_ammo(350, 8).unwrap().ammo_per_shot, 1.0);
-    let fuse_ammo = turret_ammo(361, 7).unwrap();
-    assert_eq!(fuse_ammo.bullet_id, 145);
-    assert_eq!(fuse_ammo.speed, 0.0);
-    assert_eq!(fuse_ammo.ammo_per_shot, 1.0);
-    assert_eq!(liquid_turret_weapon(360, 0).unwrap().ammo_per_shot, 2.5);
-    // Swarmer and salvo explicitly opt out of consumeAmmoOnce in Java.
-    assert_eq!(turret_ammo(357, 14).unwrap().ammo_per_shot, 4.0);
-    assert_eq!(turret_ammo(358, 0).unwrap().ammo_per_shot, 4.0);
-    let foreshadow_ammo = turret_ammo(364, 12).unwrap();
-    assert_eq!(foreshadow_ammo.bullet_id, 158);
-    assert_eq!(foreshadow_ammo.damage, 1350.0);
-    assert_eq!(foreshadow_ammo.ammo_per_shot, 5.0);
-    assert_eq!(turret_max_ammo(364), 40.0);
+    use crate::game::{bullet_catalog::bullet_stats, turrets::turret};
+    use crate::network::buildings::turret::{item_ammo, liquid_ammo};
+    let unit_type_is_flying = |unit| crate::game::content::unit_movement(unit).flying;
+    let turret_can_target = |block, unit| {
+        let t = turret(block).unwrap();
+        if unit_type_is_flying(unit) {
+            t.air
+        } else {
+            t.ground
+        }
+    };
+    let ripple = item_ammo(362, 15).unwrap();
+    assert_eq!(ripple.bullet, 148);
+    let b = bullet_stats(ripple.bullet).unwrap();
+    assert_eq!(
+        (b.damage + b.splash_damage) * turret(362).unwrap().shots as f32,
+        552.0
+    );
+    assert_eq!(turret(362).unwrap().ammo_per_shot, 2);
+    assert_eq!(turret(350).unwrap().ammo_per_shot, 1);
+    let fuse = item_ammo(361, 7).unwrap();
+    assert_eq!(fuse.bullet, 145);
+    assert_eq!(bullet_stats(fuse.bullet).unwrap().speed, 0.0);
+    assert_eq!(turret(361).unwrap().ammo_per_shot, 1);
+    assert_eq!(1.0 / liquid_ammo(360, 0).unwrap().multiplier, 2.5);
+    for block in [357, 358] {
+        let t = turret(block).unwrap();
+        assert!(!t.consume_once);
+        assert_eq!(t.ammo_per_shot as usize * t.shots, 4);
+    }
+    let foreshadow = item_ammo(364, 12).unwrap();
+    assert_eq!(foreshadow.bullet, 158);
+    assert_eq!(bullet_stats(foreshadow.bullet).unwrap().damage, 1350.0);
+    assert_eq!(turret(364).unwrap().ammo_per_shot, 5);
+    assert_eq!(turret(364).unwrap().max_ammo, 40);
     assert_eq!(power_role(364).unwrap().demand, 10.0);
     assert!(turret_can_target(350, FLARE.unit_type));
     assert!(!turret_can_target(350, DAGGER.unit_type));
@@ -9777,6 +9876,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -10058,12 +10158,22 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         },
     );
     let power = compute_power_efficiency(&world);
-    simulate_turrets(&world, &connections, 20.0, &power);
-    let first_projectile_changed_world = simulate_projectiles(&world, &connections, 40.0);
-    simulate_turrets(&world, &connections, 20.0, &power);
-    let second_projectile_changed_world = simulate_projectiles(&world, &connections, 40.0);
+    *world.game_state.simulation_time.write() = 240.0;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    let mut shot_dirty = false;
+    for _ in 0..90 {
+        *world.game_state.simulation_time.write() += 1.0;
+        simulate_turrets(&world, &connections, 1.0, &power);
+        shot_dirty |= simulate_projectiles(&world, &connections, 1.0);
+    }
     assert!(
-        first_projectile_changed_world || second_projectile_changed_world,
+        shot_dirty,
         "allied projectile damage must dirty persistence"
     );
     assert!(!world.enemies.contains_key(&3_000_002));
@@ -10232,6 +10342,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: Vec::new(),
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,
@@ -10288,6 +10399,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10345,6 +10457,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10407,6 +10520,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: Vec::new(),
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,
@@ -10470,6 +10584,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10482,8 +10597,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     assert_eq!(accept_liquid(&world, tsunami, 0, 1.0), 1.0);
     {
         let mut tile = world.tiles.get_mut(&tsunami).unwrap();
-        tile.stored_liquid = 1;
-        tile.liquid_amount = 10.0;
+        crate::network::buildings::turret::set_liquid(&mut tile, 1, 10.0);
     }
     let tsunami_target = 3_000_004;
     world.enemies.insert(
@@ -10493,7 +10607,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             unit_type: DAGGER.unit_type,
             entity_class: DAGGER.entity_class,
             team: 2,
-            x: 70.0 * 8.0 + 100.0,
+            x: 70.0 * 8.0 + 40.0,
             y: 70.0 * 8.0,
             rotation: 180.0,
             health: 100.0,
@@ -10534,13 +10648,34 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             stored_order: None,
         },
     );
+    // Status multipliers update with the unit, once per tick.
+    crate::network::units::StatusContainer::refresh_status_aggregate(
+        &mut *world.enemies.get_mut(&tsunami_target).unwrap(),
+    );
     let power = compute_power_efficiency(&world);
-    simulate_turrets(&world, &connections, 3.0, &power);
-    // LiquidTurret.useAmmo (158.1): removes 1f / ammoMultiplier(0.4) = 2.5
+    world.tiles.get_mut(&tsunami).unwrap().turret =
+        Some(Box::new(crate::network::buildings::turret::TurretState {
+            rotation: 0.0,
+            ..Default::default()
+        }));
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    for _ in 0..3 {
+        *world.game_state.simulation_time.write() += 1.0;
+        simulate_turrets(&world, &connections, 1.0, &power);
+    }
+    // LiquidTurret.useAmmo removes 1f / ammoMultiplier(0.4) = 2.5
     // liquid per shot; one reload (3 ticks) leaves 10 - 2.5.
     assert_eq!(world.tiles.get(&tsunami).unwrap().liquid_amount, 7.5);
     assert_eq!(world.projectiles.len(), 2);
-    simulate_projectiles(&world, &connections, 30.0);
+    for _ in 0..30 {
+        simulate_projectiles(&world, &connections, 1.0);
+    }
     assert_eq!(world.enemies.get(&tsunami_target).unwrap().health, 90.5);
     world.enemies.remove(&tsunami_target);
 
@@ -10598,6 +10733,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: Vec::new(),
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,
@@ -10743,6 +10879,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10801,6 +10938,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10857,6 +10995,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -11341,7 +11480,6 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -11951,6 +12089,7 @@ fn runtime_built_core_registers_team_and_reregisters_on_destroy() {
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -12050,6 +12189,7 @@ fn erekir_like_tile(position: i32, block: i16) -> DynamicTile {
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -12211,6 +12351,7 @@ fn canvas_config_stores_packed_pixels_and_rejects_wrong_lengths() {
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -12314,6 +12455,7 @@ fn pvp_ownership_blocks_cross_team_config_and_break() {
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -12372,6 +12514,7 @@ fn pvp_ownership_blocks_cross_team_config_and_break() {
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -13435,6 +13578,7 @@ fn power_node_config_write_updates_power_links_both_directions() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -13609,6 +13753,7 @@ fn attack_mode_adds_enemy_cores_as_spawn_points() {
     let mut spawns = vec![(10, 10), (11, 10)];
     let buildings = [
         crate::engine::world_stream::NetworkBuilding {
+            revision: 0,
             position: (40 << 16) | 100,
             block: 341,
             health: 6000.0,
@@ -13622,6 +13767,7 @@ fn attack_mode_adds_enemy_cores_as_spawn_points() {
             extra_data: Vec::new(),
         },
         crate::engine::world_stream::NetworkBuilding {
+            revision: 0,
             position: (160 << 16) | 100,
             block: 341,
             health: 6000.0,
@@ -13635,6 +13781,7 @@ fn attack_mode_adds_enemy_cores_as_spawn_points() {
             extra_data: Vec::new(),
         },
         crate::engine::world_stream::NetworkBuilding {
+            revision: 0,
             position: (90 << 16) | 100,
             block: 350, // not a core
             health: 500.0,
@@ -14888,6 +15035,7 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -15138,6 +15286,7 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -15690,6 +15839,7 @@ fn corvus_beam_heals_allied_building_twenty_five_percent() {
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -15784,6 +15934,7 @@ fn corvus_beam_heals_allied_building_twenty_five_percent() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -16041,7 +16192,6 @@ fn item_bridge_transfers_across_linked_endpoints() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -16096,6 +16246,7 @@ fn item_bridge_transfers_across_linked_endpoints() {
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -16250,7 +16401,6 @@ fn client_command_dispatch_votekick_requires_players() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -18582,6 +18732,7 @@ fn p010_factory_command_is_typed_metadata_not_config_suffix() {
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -19947,6 +20098,7 @@ fn p1_map_building_tail_only_becomes_config_when_typeio_valid() {
     use crate::engine::world_stream::NetworkBuilding;
     let make = |extra_data: Vec<u8>| {
         let building = NetworkBuilding {
+            revision: 0,
             position: (45 << 16) | 100,
             block: 264, // sorter
             health: 100.0,
@@ -20534,7 +20686,6 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -20743,7 +20894,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({

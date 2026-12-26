@@ -17,7 +17,7 @@ use crate::state::weapons::{Armament, Command, Mount, ScheduledRound};
 
 type Point = (f32, f32);
 
-fn translate(origin: Point, degrees: f32, x: f32, y: f32) -> Point {
+pub(super) fn translate(origin: Point, degrees: f32, x: f32, y: f32) -> Point {
     let a = degrees.to_radians();
     let (sin, cos) = (arc_sin(a), arc_cos(a));
     (

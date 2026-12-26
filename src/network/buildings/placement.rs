@@ -29,6 +29,22 @@ pub fn after_placement(
         .map(|t| (occupied_cells(position, &t), t.block))
     {
         crate::network::units::mining::update_ore_index(world, &cells, block);
+        if let Some(s) = crate::game::turrets::turret(block) {
+            if let Some(mut tile) = world
+                .tiles
+                .get_mut(&position)
+                .filter(|t| t.turret.is_none())
+            {
+                if s.duration > 0.0 {
+                    tile.production_progress = s.reload;
+                }
+                let placement = tile.rotation;
+                let state = super::turret::ensure(&mut tile, s);
+                if crate::game::content::block_placement(block).rotate {
+                    state.rotation = f32::from(placement) * 90.0;
+                }
+            }
+        }
     }
     let before: HashMap<i32, (Vec<i32>, Vec<u8>)> = world
         .tiles
@@ -340,7 +356,6 @@ mod tests {
             logic_display_commands: DashMap::new(),
             base_drill_progress: DashMap::new(),
             base_factory_progress: DashMap::new(),
-            base_turret_progress: DashMap::new(),
             base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),

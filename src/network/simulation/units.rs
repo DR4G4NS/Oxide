@@ -1008,6 +1008,7 @@ pub(crate) fn finish_ai_reconstruction(
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: Vec::new(),
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,

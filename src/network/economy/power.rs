@@ -18,6 +18,9 @@ use super::*;
 
 pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
     let (production, demand, node_range, battery_capacity) = match block {
+        id if crate::game::turrets::turret(id).is_some_and(|s| s.power > 0.0) => {
+            (0.0, crate::game::turrets::turret(id)?.power, 0.0, 0.0)
+        }
         302 => (0.0, 0.0, 6.0 * 8.0, 0.0),
         303 => (0.0, 0.0, 15.0 * 8.0, 0.0),
         304 => (0.0, 0.0, 40.0 * 8.0, 0.0),
@@ -88,12 +91,6 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         336 => (0.0, 0.8, 0.0, 0.0),
         337 => (0.0, 2.666_666_7, 0.0, 0.0),
         338 => (0.0, 6.0, 0.0, 0.0),
-        354 => (0.0, 6.0, 0.0, 0.0),
-        355 => (0.0, 3.3, 0.0, 0.0),
-        364 => (0.0, 10.0, 0.0, 0.0),
-        366 => (0.0, 17.0, 0.0, 0.0),
-        372 => (0.0, 5.0, 0.0, 0.0),
-        373 => (0.0, 200.0 / 60.0, 0.0, 0.0),
         377..=379 => (0.0, 1.2, 0.0, 0.0),
         380 => (0.0, 3.0, 0.0, 0.0),
         381 => (0.0, 6.0, 0.0, 0.0),
@@ -145,7 +142,6 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         244 => (0.0, 0.05, 0.0, 0.0), // shielded-wall
         255 => (0.0, 0.15, 0.0, 0.0), // shield-projector
         256 => (0.0, 0.15, 0.0, 0.0), // large-shield-projector
-        376 => (0.0, 3.0, 0.0, 0.0),  // malign
         402 => (0.0, 1.75, 0.0, 0.0), // payload-mass-driver
         403 => (0.0, 2.5, 0.0, 0.0),  // large-payload-mass-driver
         421 => (0.0, 1.0, 0.0, 0.0),  // legacy-mech-pad
@@ -338,6 +334,19 @@ pub(crate) fn output_item_fits(
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     if !tile.enabled {
         return false;
+    }
+    if let Some(stats) = crate::game::turrets::turret(tile.block) {
+        let control = tile.turret.as_ref().map(|state| &state.control);
+        let shooting = control.is_some_and(|c| c.shooting);
+        if stats.continuous {
+            return shooting && (stats.fuel < 0 || stored_liquid_amount(tile, stats.fuel) > 0.0);
+        }
+        if stats.duration > 0.0 {
+            return shooting
+                || control.is_some_and(|c| c.fired || c.beam.is_some() || c.target.is_some());
+        }
+        return (shooting || tile.production_progress < stats.reload)
+            && (!stats.item_turret() || tile.ammo_units >= f32::from(stats.ammo_per_shot));
     }
     if let Some(spec) = crate::network::economy::erekir_drill_spec(tile.block) {
         return inventory_total(&tile.inventory) < spec.item_capacity

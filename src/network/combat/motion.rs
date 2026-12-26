@@ -85,7 +85,12 @@ impl BulletMotion {
             let (sin, cos) = (turn.sin() as f32, turn.cos() as f32);
             (self.vx, self.vy) = (self.vx * cos - self.vy * sin, self.vy * cos + self.vx * sin);
         }
-        self.age += delta;
+        if self.keep_alive {
+            self.keep_alive = false;
+            self.launched += delta;
+        } else {
+            self.age += delta;
+        }
     }
 
     pub(crate) fn heading(self) -> (f32, f32) {
@@ -221,6 +226,7 @@ impl Projectile {
             beam_length: 0.0,
             detonate: None,
             just_spawned: true,
+            keep_alive: false,
             helix: None,
         });
         self.total_ticks = lifetime;
@@ -257,6 +263,21 @@ impl Projectile {
         let age = motion.age;
         let primed = motion.detonate;
         motion.update(stats, delta, target, aim);
+        // Trail probability consumes the same generator as the next salvo,
+        // including on a headless server. No vanilla interval trail has spread.
+        if stats.trail_chance > 0.0
+            && (stats.trail_min_velocity <= 0.0
+                || motion.vx * motion.vx + motion.vy * motion.vy
+                    >= stats.trail_min_velocity * stats.trail_min_velocity)
+        {
+            let mut state = world.game_state.extras.destruction.lock();
+            if f64::from(state.rand.next_float()) < f64::from(stats.trail_chance) * f64::from(delta)
+                && stats.trail_spread > 0.0
+            {
+                state.rand.next_float();
+                state.rand.next_float();
+            }
+        }
         // BulletType checks interval shots and proximity in this order,
         // sharing timer 2. Malign emits lightning instead of priming a blast.
         let now = motion.launched + age;

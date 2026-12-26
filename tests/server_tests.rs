@@ -494,6 +494,7 @@ fn test_network_world_map_is_authoritatively_decoded() {
     assert_eq!(
         map.buildings,
         vec![oxide::engine::world_stream::NetworkBuilding {
+            revision: 1,
             position: (40 << 16) | 100,
             block: 341,
             health: 6000.0,
