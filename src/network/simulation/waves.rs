@@ -200,72 +200,7 @@ pub fn simulate_aegires_energy_fields(
     changed
 }
 
-pub fn simulate_enemy_point_defense(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    let defenders: Vec<_> = world
-        .enemies
-        .iter()
-        .filter_map(|unit| {
-            let (reload, range, damage, mounts) = match unit.unit_type {
-                31 => (9.0, 100.0, 17.0, 1),
-                33 => (4.0, 180.0, 30.0, 2),
-                _ => return None,
-            };
-            Some((unit.id, reload, range, damage, mounts))
-        })
-        .collect();
-    let mut changed = false;
-    for (defender_id, reload, range, damage, mounts) in defenders {
-        let Some(mut defender) = world.enemies.get_mut(&defender_id) else {
-            continue;
-        };
-        defender.secondary_attack_reload += effective_unit_reload_delta(&defender, delta_ticks);
-        let damage = damage * effective_unit_damage_multiplier(&defender);
-        while defender.secondary_attack_reload >= reload {
-            let mut fired = false;
-            for _ in 0..mounts {
-                let target = world
-                    .projectiles
-                    .iter()
-                    .filter(|projectile| {
-                        projectile.team != defender.team
-                            && crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
-                                .is_some_and(|b| b.hittable)
-                    })
-                    .filter_map(|projectile| {
-                        let (x, y) = projectile_position(&projectile);
-                        let distance = (x - defender.x).hypot(y - defender.y);
-                        (distance <= range).then_some((distance, *projectile.key()))
-                    })
-                    .min_by(|left, right| left.0.total_cmp(&right.0))
-                    .map(|(_, id)| id);
-                let Some(target) = target else {
-                    break;
-                };
-                let remove = world
-                    .projectiles
-                    .get_mut(&target)
-                    .is_some_and(|mut projectile| {
-                        if projectile.damage > damage {
-                            projectile.damage -= damage;
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                if remove {
-                    world.projectiles.remove(&target);
-                }
-                fired = true;
-                changed = true;
-            }
-            if !fired {
-                break;
-            }
-            defender.secondary_attack_reload -= reload;
-        }
-    }
-    changed
-}
+pub use crate::network::combat::mounts::defense::update as simulate_enemy_point_defense;
 
 pub fn simulate_enemy_statuses(
     world: &DynamicWorld,
@@ -377,7 +312,7 @@ pub fn simulate_waves_and_enemies(
     simulate_navanax_suppression(world, delta_ticks);
     simulate_oct_force_fields(world, delta_ticks);
     simulate_tecta_shield_arcs(world, delta_ticks);
-    simulate_enemy_point_defense(world, delta_ticks);
+    simulate_enemy_point_defense(world, out, delta_ticks);
     let mut exploded = Vec::new();
     crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);
     // RtsAI.assignSquads/handleSquad (RtsAI.java): same-type units within

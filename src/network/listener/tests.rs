@@ -7402,9 +7402,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             aim_y: -1.0,
         },
     );
-    assert!(simulate_enemy_point_defense(&world, 9.0));
+    assert!(simulate_enemy_point_defense(&world, &connections, 9.0));
     assert_eq!(world.projectiles.get(&4_990_001).unwrap().damage, 13.0);
-    assert!(simulate_enemy_point_defense(&world, 9.0));
+    assert!(simulate_enemy_point_defense(&world, &connections, 9.0));
     assert!(!world.projectiles.contains_key(&4_990_001));
     world.enemies.get_mut(&61).unwrap().rotation = 180.0;
     wave_launches(&world, &connections, 10);
@@ -7467,8 +7467,12 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             },
         );
     }
-    assert!(simulate_enemy_point_defense(&world, 4.0));
+    assert!(simulate_enemy_point_defense(&world, &connections, 4.0));
     assert!(!world.projectiles.contains_key(&4_990_010));
+    // Both pairs can lock onto the same projectile. Another search
+    // eight ticks later can see the remaining projectile.
+    assert!(world.projectiles.contains_key(&4_990_011));
+    assert!(simulate_enemy_point_defense(&world, &connections, 8.0));
     assert!(!world.projectiles.contains_key(&4_990_011));
     world
         .enemies

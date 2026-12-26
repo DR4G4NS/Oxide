@@ -622,3 +622,109 @@ fn flying_attack_runs_turn_past_the_target_and_obey_release_windows() {
     assert!(total > 20, "released {total} rounds");
     save("bullet-flights.bin", data);
 }
+
+#[test]
+fn point_defense_follows_moving_targets_and_tracks_each_initialized_mount() {
+    use super::secondary::{Owner, Shot};
+    use crate::game::mounts::weapon_mounts;
+    let (world, _) = tests::test_world();
+    let mut data = Vec::new();
+    let mut intercepted = 0;
+    for kind in [31, 33, 44] {
+        for scenario in 0..12 {
+            world.enemies.clear();
+            world.game_state.extras.weapons.clear();
+            world.projectiles.clear();
+            let mut u = tests::enemy_unit(41);
+            u.unit_type = kind;
+            u.team = 1;
+            u.x = 432.0;
+            u.y = 432.0;
+            u.rotation = scenario as f32 * 30.0;
+            world.enemies.insert(41, u);
+            world.wave_rules.write().unit_damage_multiplier =
+                if scenario % 2 == 0 { 1.0 } else { 0.75 };
+            let ids: Vec<_> = (0..7)
+                .map(|i| {
+                    Shot {
+                        owner: Owner::team(if i == 0 { 1 } else { 2 }),
+                        kind: if i == 1 { 7 } else { 6 },
+                        at: (432.0, 432.0),
+                        angle: 0.0,
+                        speed: 1.0,
+                        life: 1.0,
+                        damage: Some(match i {
+                            2 => 13.0,
+                            3 => 133.0,
+                            4 => 48.0,
+                            _ => 240.0,
+                        }),
+                    }
+                    .create(&world, &NOOP)
+                    .unwrap()
+                })
+                .collect();
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(1111);
+            for tick in 1..=96 {
+                let t = tick as f32;
+                let dir = if scenario % 3 == 1 { -1.0 } else { 1.0 };
+                let offsets = [
+                    (0.0, 0.0),
+                    (5.0, 1.0),
+                    (61.0 - t * 0.75, 34.0),
+                    (-150.0 + t * 2.0, -12.0),
+                    (65.0, 98.0 - t),
+                    (-62.0, 7.0 - t),
+                    (-18.0 + t * 0.1, 142.0 - t * 2.5),
+                ];
+                for (&id, (dx, dy)) in ids.iter().zip(offsets) {
+                    let (x, y) = (432.0 + dir * dx, 432.0 + dy);
+                    if let Some(mut p) = world.projectiles.get_mut(&id) {
+                        let m = p.motion.as_mut().unwrap();
+                        (m.x, m.y) = (x, y);
+                    }
+                    data.write_f(x).unwrap();
+                    data.write_f(y).unwrap();
+                }
+                mounts::defense::update(&world, &NOOP, 1.0);
+                let state = world.game_state.extras.weapons.get(&41).unwrap();
+                for w in weapon_mounts(kind).iter().filter(|w| w.point_defense) {
+                    let m = state.mounts[usize::from(w.index)];
+                    data.write_bool(m.command.shoot).unwrap();
+                    data.write_bool(m.command.rotate).unwrap();
+                    for f in [
+                        m.command.aim.0,
+                        m.command.aim.1,
+                        m.rotation,
+                        m.target_rotation,
+                        m.reload,
+                        m.retarget,
+                        m.warmup,
+                    ] {
+                        data.write_f(f).unwrap();
+                    }
+                }
+                drop(state);
+                for id in &ids {
+                    let b = world.projectiles.get(id);
+                    data.write_bool(b.is_some()).unwrap();
+                    data.write_f(b.map_or(0.0, |p| p.damage)).unwrap();
+                }
+                for (index, damage) in [(0, 240.0), (1, 240.0)] {
+                    assert_eq!(world.projectiles.get(&ids[index]).unwrap().damage, damage);
+                }
+            }
+            intercepted += ids.len() - world.projectiles.len();
+            data.write_l(world.game_state.extras.destruction.lock().rand.next_long())
+                .unwrap();
+        }
+    }
+    assert_eq!(intercepted, 82);
+    save("bullet-defense.bin", data);
+}

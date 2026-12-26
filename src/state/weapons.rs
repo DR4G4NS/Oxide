@@ -16,6 +16,8 @@ pub(crate) struct Mount {
     pub target_rotation: f32,
     pub reload: f32,
     pub idle: f32,
+    pub target: Option<i32>,
+    pub retarget: f32,
     pub warmup: f32,
     pub side: bool,
     pub charging: bool,

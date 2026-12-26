@@ -1083,7 +1083,6 @@ mod tests {
         defender.team = 1;
         defender.x = 0.0;
         defender.y = 0.0;
-        defender.secondary_attack_reload = 9.0;
         world.enemies.insert(10, defender);
         world.projectiles.insert(
             60,
@@ -1125,16 +1124,16 @@ mod tests {
                 aim_y: -1.0,
             },
         );
-        assert!(simulate_enemy_point_defense(&world, 9.0));
+        assert!(simulate_enemy_point_defense(
+            &world,
+            &crate::network::outbound::NOOP,
+            9.0
+        ));
         assert!(
             world.projectiles.is_empty(),
             "10 dmg bolt removed by 17 dmg PD"
         );
 
-        {
-            let mut defender = world.enemies.get_mut(&10).unwrap();
-            defender.secondary_attack_reload = 0.0;
-        }
         world.projectiles.insert(
             61,
             Projectile {
@@ -1175,7 +1174,12 @@ mod tests {
                 aim_y: -1.0,
             },
         );
-        assert!(simulate_enemy_point_defense(&world, 9.0));
+        // Reload is complete after nine ticks. The previous lock lasts
+        // fifteen ticks before the next search can select the replacement.
+        let out = &crate::network::outbound::NOOP;
+        assert!(!simulate_enemy_point_defense(&world, out, 9.0));
+        assert_eq!(world.projectiles.get(&61).unwrap().damage, 100.0);
+        assert!(simulate_enemy_point_defense(&world, out, 6.0));
         let remaining = world.projectiles.get(&61).unwrap();
         assert!(
             (remaining.damage - 83.0).abs() < 0.001,

@@ -2264,10 +2264,7 @@ fn simulate_ballistic_projectile(
         }
     }
     if !removed && projectile.remaining_ticks <= 0.0 {
-        if collision.despawn_hit {
-            changed |= projectile_impact_effects(world, out, &projectile, to.0, to.1, false);
-        }
-        world.game_state.extras.destruction.lock().rand.next_float(); // despawn pitch
+        changed |= despawn(world, out, &projectile, to);
         removed = true;
     }
     if removed {
@@ -2276,6 +2273,20 @@ fn simulate_ballistic_projectile(
     } else {
         world.projectiles.insert(id, projectile);
     }
+    changed
+}
+
+/// Expiry and point defense both call BulletType.despawned. A collision
+/// which has already applied its impact takes the separate removal path.
+pub(super) fn despawn(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    p: &Projectile,
+    at: (f32, f32),
+) -> bool {
+    let changed = crate::game::bullet_catalog::bullet_collision(p.bullet_id).despawn_hit
+        && projectile_impact_effects(world, out, p, at.0, at.1, false);
+    world.game_state.extras.destruction.lock().rand.next_float(); // despawn pitch
     changed
 }
 

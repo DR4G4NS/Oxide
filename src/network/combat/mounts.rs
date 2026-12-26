@@ -1,4 +1,5 @@
 //! Unit weapon origins, aim and per-round launch parameters.
+pub(crate) mod defense;
 use super::secondary::{Owner, Shot};
 use crate::game::{
     arc_angle, arc_cos, arc_sin,
@@ -205,10 +206,17 @@ fn trigger(
     } else {
         control
     };
+    // Automatic weapons warm using the previous trigger state, before
+    // choosing the new target for this frame.
+    let warm_trigger = if !w.controllable && w.auto_target {
+        m.command.shoot
+    } else {
+        control.shoot
+    };
     m.command = control;
     let before = m.reload;
     m.reload = (m.reload - super::effective_unit_reload_delta(unit, delta)).max(0.0);
-    let warming = (can_fire && control.shoot) || m.charging || m.continuous.is_some();
+    let warming = (can_fire && warm_trigger) || m.charging || m.continuous.is_some();
     let target = if warming { 1.0 } else { 0.0 };
     let change = delta * w.shoot_warmup_speed;
     if w.linear_warmup {
