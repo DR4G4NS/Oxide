@@ -8,21 +8,17 @@ use dashmap::DashMap;
 use super::*;
 
 pub(crate) fn unit_move_physics(unit_type: i16) -> (f32, f32, f32, bool, f32) {
-    // (speed, accel, drag, omni_movement, rotate_speed)
-    // Official UnitType defaults: accel 0.5 / drag 0.4 for ground; flying
-    // units typically use accel 0.08 / drag 0.04 (flare).
-    if let Some(spec) = crate::game::unit_types::unit_missile_spec(unit_type) {
-        return (spec.speed, spec.accel, spec.drag, false, spec.rotate_speed);
-    }
-    let movement = crate::game::content::unit_movement(unit_type);
-    let spec_speed = enemy_spec(unit_type).map(|spec| spec.speed).unwrap_or(1.0);
-    match unit_type {
-        15 => (FLARE.speed, 0.08, 0.04, false, 5.0),
-        0 => (DAGGER.speed, 0.5, 0.3, true, 10.0),
-        _ if movement.flying => (spec_speed, 0.08, 0.04, false, 5.0),
-        _ if movement.naval => (spec_speed, 0.4, 0.3, true, 6.0),
-        _ => (spec_speed, 0.5, 0.3, true, 10.0),
-    }
+    crate::game::unit_types::unit_stats(unit_type)
+        .map(|stats| {
+            (
+                stats.speed,
+                stats.accel,
+                stats.drag,
+                stats.omni_movement,
+                stats.rotate_speed,
+            )
+        })
+        .unwrap_or((1.0, 0.5, 0.3, true, 5.0))
 }
 
 pub(crate) fn unit_move_toward_angle(current: f32, target: f32, max_delta: f32) -> f32 {

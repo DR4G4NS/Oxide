@@ -66,6 +66,16 @@ pub(crate) fn network_building_tile(
     building: &crate::engine::world_stream::NetworkBuilding,
     occupied: Vec<i32>,
 ) -> DynamicTile {
+    network_building_state(building, occupied).0
+}
+
+fn network_building_state(
+    building: &crate::engine::world_stream::NetworkBuilding,
+    occupied: Vec<i32>,
+) -> (
+    DynamicTile,
+    Option<crate::network::buildings::unit_block::UnitBlockLinks>,
+) {
     let (stored_liquid, liquid_amount) = building
         .liquids
         .iter()
@@ -141,7 +151,18 @@ pub(crate) fn network_building_tile(
         stack_cooldown: 0.0,
         generation: 0,
     };
-    let _ = crate::engine::save_io::apply_msav_building_tail(&mut tile, &building.extra_data);
+    if matches!(tile.block, 377..=383 | 386..=396) {
+        let mut decoded = tile.clone();
+        match crate::network::buildings::unit_block::read_tail(&mut decoded, &building.extra_data) {
+            Ok(links) => return (decoded, Some(links)),
+            Err(err) => warn!(
+                "Ignored invalid unit building data at {}: {}",
+                tile.position, err
+            ),
+        }
+    } else {
+        let _ = crate::engine::save_io::apply_msav_building_tail(&mut tile, &building.extra_data);
+    }
     if matches!(tile.block, 259 | 279) && tile.conveyor_items.is_empty() {
         for &(item, count) in &tile.inventory {
             for _ in 0..count.min(10) {
@@ -159,7 +180,7 @@ pub(crate) fn network_building_tile(
             tile.stack_link = tile.position;
         }
     }
-    tile
+    (tile, None)
 }
 
 pub fn fresh_world_from_template(
@@ -496,10 +517,15 @@ pub(crate) fn fresh_world_from_template_for_mode(
     // and the authoritative tiles registry from the same decoded NetworkBuilding;
     // this is also what makes hot-host worlds retain inventories/modules.
     let initial_tiles = DashMap::new();
+    let mut unit_links = Vec::new();
     for building in &base_map.buildings {
         let occupied = block_footprint_in(width, height, building.position, building.block)
             .unwrap_or_else(|| vec![building.position]);
-        initial_tiles.insert(building.position, network_building_tile(building, occupied));
+        let (tile, links) = network_building_state(building, occupied);
+        initial_tiles.insert(building.position, tile);
+        if let Some(links) = links {
+            unit_links.push((building.position, links));
+        }
     }
     let team_build_plans = crate::engine::world_stream::inspect_team_plans(&network_template)?;
     // Official WaveSpawner: in Attack mode the enemy (waveTeam) cores are
@@ -604,6 +630,10 @@ pub(crate) fn fresh_world_from_template_for_mode(
         building_last_damage: DashMap::new(),
         repair_beam_strengths: DashMap::new(),
     };
+    world.game_state.extras.assembler_drones.lock().clear();
+    for (position, links) in unit_links {
+        crate::network::buildings::unit_block::restore_links(&world, position, links);
+    }
     crate::network::core_inventory::initialize_loadout(&world);
     Ok(world)
 }

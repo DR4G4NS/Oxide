@@ -678,40 +678,17 @@ pub(crate) fn boost_should_land_near_target(world: &DynamicWorld, unit: &EnemyUn
 pub(crate) const BUILDER_RANGE: f32 = 220.0;
 
 pub(crate) fn builder_unit_hit_size(unit_type: i16) -> Option<f32> {
-    match unit_type {
-        5 => Some(8.0),
-        6 => Some(11.0),
-        7 => Some(13.0),
-        8 => Some(24.0),
-        21 => Some(9.0),
-        22 => Some(16.05),
-        23 => Some(36.0),
-        24 => Some(66.0),
-        _ => None,
-    }
+    unit_build_speed(unit_type)?;
+    Some(crate::game::content::unit_movement(unit_type).hit_size)
 }
 
 pub(crate) fn unit_build_speed(unit_type: i16) -> Option<f32> {
-    match unit_type {
-        5 => Some(0.3),
-        6 => Some(0.5),
-        21 => Some(0.4),
-        7 => Some(1.1),
-        8 => Some(3.0),
-        22 => Some(2.6),
-        23 => Some(2.5),
-        24 => Some(4.0),
-        35 => Some(0.5),  // alpha
-        36 => Some(0.75), // beta
-        37 => Some(1.0),  // gamma
-        _ => None,
-    }
+    let speed = crate::game::unit_types::unit_stats(unit_type)?.build_speed;
+    (speed > 0.0).then_some(speed)
 }
 
-/// Official `UnitType.buildRange` — vanilla 158.1 never overrides the
-/// default `Vars.buildingRange` (220).
-pub(crate) fn unit_build_range(_unit_type: i16) -> f32 {
-    BUILDER_RANGE
+pub(crate) fn unit_build_range(unit_type: i16) -> f32 {
+    crate::game::unit_types::unit_stats(unit_type).map_or(BUILDER_RANGE, |stats| stats.build_range)
 }
 
 pub(crate) fn unit_plan_world(position: i32) -> (f32, f32) {

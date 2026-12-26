@@ -673,6 +673,7 @@ fn fetch_resolves_units_buildings_and_count_in_world() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -719,6 +720,7 @@ fn fetch_resolves_units_buildings_and_count_in_world() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -1171,6 +1173,7 @@ fn ubind_insert_unit(
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );

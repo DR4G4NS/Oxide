@@ -525,10 +525,17 @@ pub(crate) fn encode_initial_entity_snapshot_in(
         entities.write_f(health)?;
         entities.write_bool(player.shooting && health > 0.0)?;
         entities.write_i(player.mining_position.unwrap_or(-1))?;
-        entities.write_b(1)?; // weapon mounts
-        entities.write_b(0)?; // mount flags
-        entities.write_f(player.mouse_x)?;
-        entities.write_f(player.mouse_y)?;
+        let mounts = enemy_weapon_mount_count(core_content_id);
+        entities.write_b(mounts)?;
+        for _ in 0..mounts {
+            entities.write_b(if player.shooting && health > 0.0 {
+                3
+            } else {
+                0
+            })?;
+            entities.write_f(player.mouse_x)?;
+            entities.write_f(player.mouse_y)?;
+        }
         if core_class_id == PAYLOAD_UNIT_CLASS_ID {
             // PayloadUnit.writeSync: payload count after mounts, before plans.
             entities.write_i(0)?;
@@ -541,10 +548,13 @@ pub(crate) fn encode_initial_entity_snapshot_in(
             valid_item_stack(player.carried_item, player.carried_amount);
         entities.write_s(carried_item)?;
         entities.write_i(carried_amount)?;
-        if let Some(state) = combat.filter(|state| state.status_effect >= 0) {
-            entities.write_i(1)?;
-            entities.write_s(state.status_effect)?;
-            entities.write_f(state.status_duration)?;
+        if let Some(state) = combat {
+            crate::network::units::unit_fields::write_statuses(
+                &mut entities,
+                &state.statuses,
+                state.status_effect,
+                state.status_duration,
+            )?;
         } else {
             entities.write_i(0)?;
         }
@@ -1098,22 +1108,16 @@ pub(crate) fn write_unit_sync(
         (aim_x, aim_y)
     };
     let timed_kill_lifetime = if unit.entity_class == 39 {
-        // TimedKillUnit (all MissileUnitType content): the JAR emits
-        // `lifetime` after isShooting and `time` after the team byte. The
-        // port does not age missiles yet, so `time` mirrors `lifetime`
-        // (residual gap: no self-expiry simulation).
+        // Network and save codecs carry lifetime and elapsed time.
         crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0)
     } else {
         0.0
     };
-    output.write_b(0)?; // abilities
+    crate::network::units::unit_fields::write_abilities(output, unit)?;
     output.write_f(aim_x)?;
     output.write_f(aim_y)?;
-    if unit.entity_class == 36 {
-        // BuildingTetherPayloadUnit (manifold/assembly-drone) writes a
-        // TypeIO building reference between aimY and the controller; the
-        // port does not model the tether, so it stays null (-1).
-        output.write_i(-1)?;
+    if matches!(unit.entity_class, 36 | 49) {
+        output.write_i(world.map_or(-1, |world| world.drone_building(unit.id)))?;
     }
     if matches!(unit.entity_class, 4 | 17 | 19 | 32) {
         output.write_f(unit.rotation)?; // mech base rotation
@@ -1124,7 +1128,7 @@ pub(crate) fn write_unit_sync(
     } else {
         unit.elevation.clamp(0.0, 1.0)
     })?;
-    output.write_l(0)?; // flag
+    output.write_d(unit.flag)?; // flag
     output.write_f(unit.health)?;
     let attacking = world
         .and_then(|world| controlling_session_for_unit(world, unit.id))
@@ -1182,44 +1186,22 @@ pub(crate) fn write_unit_sync(
     output.write_f(unit.rotation)?;
     output.write_f(unit.shield)?;
     output.write_bool(false)?; // spawned by core
-    let (carried_item, carried_amount) = if unit.unit_type == MONO.unit_type {
-        valid_item_stack(
-            unit.tertiary_attack_reload.round() as i16 - 1,
-            unit.secondary_attack_reload.max(0.0).round() as i32,
-        )
-    } else {
-        (0, 0)
-    };
+    let (carried_item, carried_amount) =
+        crate::network::units::unit_fields::unit_stack(unit).unwrap_or((0, 0));
     output.write_s(carried_item)?;
     output.write_i(carried_amount)?;
-    // B14: official UnitEntity.write revision 9 (JAR offsets 147-191)
-    // emits the StatusEntry COLLECTION (`i count + [s id + f duration]`),
-    // falling back to the legacy single status only when the collection is
-    // empty (mirrors the MSAV body in save_io.rs).
-    if !unit.statuses.is_empty() {
-        output.write_i(i32::try_from(unit.statuses.len()).unwrap_or(i32::MAX))?;
-        for entry in &unit.statuses {
-            output.write_s(entry.effect)?;
-            output.write_f(entry.time.max(0.0))?;
-        }
-    } else if unit.status_effect >= 0 {
-        output.write_i(1)?;
-        output.write_s(unit.status_effect)?;
-        output.write_f(unit.status_duration.max(0.0))?;
-    } else {
-        output.write_i(0)?;
-    }
+    crate::network::units::unit_fields::write_statuses(
+        output,
+        &unit.statuses,
+        unit.status_effect,
+        unit.status_duration,
+    )?;
     output.write_b(unit.team)?;
     if unit.entity_class == 39 {
-        // TimedKillUnit.time: the live self-destruct countdown (aged each
-        // tick by simulate_waves_and_enemies); units from older checkpoints
-        // without an aged countdown mirror the full lifetime.
-        let remaining = if unit.missile_time > 0.0 {
-            unit.missile_time
-        } else {
-            timed_kill_lifetime
-        };
-        output.write_f(remaining)?;
+        output.write_f(crate::network::units::controller::missile_age(
+            unit,
+            timed_kill_lifetime,
+        ))?;
     }
     output.write_s(unit.unit_type)?;
     output.write_bool(

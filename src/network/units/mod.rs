@@ -31,6 +31,7 @@ pub(crate) use mining::{
     UnitAvoidanceRequest, ORE_CELL_TILES,
 };
 pub(crate) mod controller;
+pub(crate) mod unit_fields;
 pub(crate) use controller::{
     apply_controller_snapshot, controlling_player_for_building, controlling_player_for_unit,
     controlling_session_for_building, controlling_session_for_unit, finalize_controller_after_load,
@@ -138,6 +139,7 @@ mod status_tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: Default::default(),
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         }
     }
@@ -438,6 +440,7 @@ mod authority_tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: Default::default(),
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         }
     }
@@ -1199,6 +1202,7 @@ mod command_queue_tests {
             players: Vec::new(),
             building_commands: Vec::new(),
             unit_orders: vec![order],
+            assembler_drones: Vec::new(),
             team_build_plans: Default::default(),
             team_cores: Vec::new(),
             team_items: Vec::new(),
@@ -2367,6 +2371,7 @@ mod p2b1_unit_ai_breadth_tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         }
     }

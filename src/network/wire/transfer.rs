@@ -33,64 +33,8 @@ pub(crate) fn nearest_opposing_unit(
         .map(|(_, id, x, y)| (id, x, y))
 }
 
-// Every id is listed explicitly (no range patterns) so this table stays a
-// 1:1 auditable mirror of the desktop.jar probe dump.
-#[allow(clippy::manual_range_patterns)]
 pub(crate) fn enemy_weapon_mount_count(unit_type: i16) -> u8 {
-    // Authoritative v160.5 oracle (desktop.jar): full ContentLoader dump with
-    // per-type UnitType.init applied, so every mirror weapon is counted the
-    // way UnitType.init appends flipped copies to `weapons` and WeaponsComp
-    // sizes its mounts array. Weapon.mirror defaults TRUE.
-    match unit_type {
-        0 | 1 | 2 => 2,
-        3 => 6,
-        4 | 5 | 6 | 7 => 2,
-        8 => 3,
-        9 | 10 => 1,
-        11 => 2,
-        12 => 4,
-        13 => 8,
-        14 => 3,
-        15 => 1,
-        16 | 17 => 2,
-        18 | 19 => 6,
-        20 => 0,
-        21 => 2,
-        22 => 4,
-        23 => 1,
-        24 => 0,
-        25 => 3,
-        26 => 4,
-        27 | 28 => 3,
-        29 => 1,
-        30 => 4,
-        31 => 3,
-        32 | 33 => 4,
-        34 => 6,
-        35 | 36 | 37 => 2,
-        38 | 39 | 40 => 1,
-        41 => 5,
-        42 | 43 => 1,
-        44 => 4,
-        45 => 2,
-        46 => 1,
-        47 | 48 | 49 => 2,
-        50 | 51 => 1,
-        52 => 2,
-        53 => 1,
-        54 => 2,
-        55 => 1,
-        56 | 57 => 0,
-        58 => 1,
-        59 => 3,
-        60 => 2,
-        61 | 62 | 63 | 64 => 0,
-        65 | 66 => 1,
-        67 => 2,
-        68 => 1,
-        69 => 0,
-        _ => 1,
-    }
+    crate::game::unit_types::unit_stats(unit_type).map_or(1, |stats| stats.mounts)
 }
 
 #[derive(Clone, Copy)]

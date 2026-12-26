@@ -111,6 +111,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 players: Vec::new(),
                 building_commands: Vec::new(),
                 unit_orders: Vec::new(),
+                assembler_drones: Vec::new(),
                 map_name: None,
                 team_build_plans: crate::engine::typeio::TeamBlocks::default(),
                 team_cores: Vec::new(),
@@ -137,6 +138,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_players,
         saved_building_commands,
         saved_unit_orders,
+        assembler_drones,
         map_name,
         team_build_plans,
         saved_team_cores,
@@ -230,6 +232,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.players,
                 saved.building_commands,
                 saved.unit_orders,
+                saved.assembler_drones,
                 (!saved.map_name.is_empty()).then_some(saved.map_name),
                 saved.team_build_plans,
                 saved.team_cores,
@@ -247,6 +250,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             None,
             None,
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -639,6 +643,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         players,
         building_commands,
         unit_orders,
+        assembler_drones,
         map_name,
         team_build_plans,
         team_cores,
@@ -860,6 +865,14 @@ pub fn snapshot_persisted_world(
         })
         .collect();
     puddle_snapshot.sort_unstable_by_key(|puddle| puddle.position);
+    let mut assembler_drones: Vec<_> = state
+        .extras
+        .assembler_drones
+        .lock()
+        .iter()
+        .map(|(pos, bind)| (*pos, bind.clone()))
+        .collect();
+    assembler_drones.sort_unstable_by_key(|(position, _)| *position);
     let saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
@@ -875,6 +888,7 @@ pub fn snapshot_persisted_world(
         players,
         building_commands: building_command_snapshot,
         unit_orders: unit_order_snapshot,
+        assembler_drones,
         team_build_plans: team_build_plans.clone(),
         team_cores,
         team_items,

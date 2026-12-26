@@ -92,6 +92,7 @@ fn compare_floor_status_fixture(fixture: &Value) -> Result<(), String> {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         }
     }

@@ -33,3 +33,4 @@ pub mod puddles;
 pub mod reactor;
 pub mod sandbox;
 pub mod snapshot;
+pub(crate) mod unit_block;

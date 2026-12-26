@@ -1,0 +1,134 @@
+//! Unit fields shared by the save and entity sync encoders.
+use crate::game::status::{ActiveStatus, DynamicStatus, STATUS_DYNAMIC};
+use crate::network::codec::{Reads, Writes};
+use crate::network::world::EnemyUnit;
+use std::io::{Error, ErrorKind, Result};
+
+pub(crate) fn write_abilities(output: &mut Vec<u8>, unit: &EnemyUnit) -> Result<()> {
+    let count =
+        crate::game::unit_types::unit_stats(unit.unit_type).map_or(0, |stats| stats.abilities);
+    output.write_b(count)?;
+    for index in 0..count as usize {
+        output.write_f(unit.ability_data.get(index).copied().unwrap_or_default())?;
+    }
+    Ok(())
+}
+
+/// The Mono AI stores its stack in its mining accumulators until offload.
+/// Logic-controlled units and loaded saves can have a normal ItemStack.
+pub(crate) fn unit_stack(unit: &EnemyUnit) -> Option<(i16, i32)> {
+    let stack = unit
+        .items
+        .iter()
+        .copied()
+        .find(|&(_, count)| count > 0)
+        .or_else(|| {
+            (unit.unit_type == 20).then(|| {
+                (
+                    (unit.tertiary_attack_reload.round() as i16).saturating_sub(1),
+                    unit.secondary_attack_reload.round() as i32,
+                )
+            })
+        })?;
+    let (item, amount) = super::controller::valid_item_stack(stack.0, stack.1);
+    (amount > 0).then_some((item, amount))
+}
+
+pub(crate) fn write_statuses(
+    output: &mut Vec<u8>,
+    statuses: &[ActiveStatus],
+    legacy_effect: i16,
+    legacy_time: f32,
+) -> Result<()> {
+    let fallback;
+    let entries = if statuses.is_empty() && legacy_effect >= 0 {
+        fallback = [ActiveStatus::simple(legacy_effect, legacy_time)];
+        &fallback[..]
+    } else {
+        statuses
+    };
+    output.write_i(entries.len() as i32)?;
+    for status in entries {
+        output.write_s(status.effect)?;
+        output.write_f(status.time.max(0.0))?;
+        if status.effect != STATUS_DYNAMIC {
+            continue;
+        }
+        // TypeIO.writeStatus omits default multipliers. A dynamic entry
+        // always has a flag byte, even if no multiplier is set.
+        let Some(data) = &status.dynamic else {
+            output.write_b(0)?;
+            continue;
+        };
+        let values = [
+            data.damage,
+            data.health,
+            data.speed,
+            data.reload,
+            data.build_speed,
+            data.drag,
+        ];
+        let armor = data.armor_override.filter(|a| *a >= 0.0);
+        let mut flags = u8::from(armor.is_some()) << 6;
+        for (bit, value) in values.iter().enumerate() {
+            flags |= u8::from(*value != 1.0) << bit;
+        }
+        output.write_b(flags)?;
+        for value in values.into_iter().filter(|v| *v != 1.0).chain(armor) {
+            output.write_f(value)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn read_statuses(input: &mut impl Reads) -> Result<Vec<ActiveStatus>> {
+    let count = input.read_i()?;
+    if !(0..=256).contains(&count) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid unit status count",
+        ));
+    }
+    let mut entries = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let effect = input.read_s()?;
+        let time = input.read_f()?;
+        if !crate::game::content::valid_content_id(5, effect) || time.is_nan() {
+            return Err(Error::new(ErrorKind::InvalidData, "invalid unit status"));
+        }
+        let mut status = ActiveStatus::simple(effect, time);
+        if effect == STATUS_DYNAMIC {
+            let flags = input.read_b()?;
+            if flags & 0x80 != 0 {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "unknown dynamic status field",
+                ));
+            }
+            let mut value = |bit: u8| -> Result<f32> {
+                if flags & (1 << bit) == 0 {
+                    return Ok(1.0);
+                }
+                let value = input.read_f()?;
+                if !value.is_finite() {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "invalid dynamic status value",
+                    ));
+                }
+                Ok(value)
+            };
+            status.dynamic = Some(DynamicStatus {
+                damage: value(0)?,
+                health: value(1)?,
+                speed: value(2)?,
+                reload: value(3)?,
+                build_speed: value(4)?,
+                drag: value(5)?,
+                armor_override: (flags & 64 != 0).then(|| value(6)).transpose()?,
+            });
+        }
+        entries.push(status);
+    }
+    Ok(entries)
+}

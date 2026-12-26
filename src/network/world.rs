@@ -361,6 +361,9 @@ pub struct PersistedWorld {
     pub(crate) building_commands: Vec<BuildingCommand>,
     #[serde(default)]
     pub(crate) unit_orders: Vec<UnitOrder>,
+    /// Optional in revision 15 so existing checkpoints still load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) assembler_drones: Vec<(i32, crate::state::game_state::AssemblerDroneBind)>,
     /// Per-team build plans carried by the map (SaveVersion.writeTeamBlocks);
     /// revision 9 persists them so a save/load cycle does not drop them.
     #[serde(default)]
@@ -585,6 +588,7 @@ pub struct LoadedWorld {
     pub players: Vec<PlayerCombatState>,
     pub building_commands: Vec<BuildingCommand>,
     pub unit_orders: Vec<UnitOrder>,
+    pub(crate) assembler_drones: Vec<(i32, crate::state::game_state::AssemblerDroneBind)>,
     pub map_name: Option<String>,
     pub team_build_plans: crate::engine::typeio::TeamBlocks,
     pub(crate) team_cores: Vec<PersistedTeamCore>,
@@ -874,6 +878,37 @@ impl DynamicWorld {
         }
     }
 
+    /// Resolve tethers only after both the buildings and the unit list exist.
+    /// A drone may have one owner and must belong to that assembler's team.
+    pub(crate) fn restore_assembler_drones(
+        &self,
+        bindings: Vec<(i32, crate::state::game_state::AssemblerDroneBind)>,
+    ) {
+        let mut restored = std::collections::HashMap::new();
+        let mut assigned = std::collections::HashSet::new();
+        for (position, mut bind) in bindings {
+            let Some(team) = self
+                .tiles
+                .get(&position)
+                .filter(|tile| matches!(tile.block, 393..=395))
+                .map(|tile| tile.team)
+            else {
+                continue;
+            };
+            if restored.contains_key(&position) || !(0.0..=1.0).contains(&bind.progress) {
+                continue;
+            }
+            bind.unit_ids.truncate(4);
+            bind.unit_ids.retain(|id| {
+                self.enemies.get(id).is_some_and(|unit| {
+                    unit.unit_type == 63 && unit.team == team && unit.health > 0.0
+                }) && assigned.insert(*id)
+            });
+            restored.insert(position, bind);
+        }
+        *self.game_state.extras.assembler_drones.lock() = restored;
+    }
+
     /// Assembly-drone ids currently tethered to a UnitAssembler tile.
     pub(crate) fn assembler_drone_ids(&self, position: i32) -> Vec<i32> {
         self.game_state
@@ -883,6 +918,17 @@ impl DynamicWorld {
             .get(&position)
             .map(|bind| bind.unit_ids.clone())
             .unwrap_or_default()
+    }
+
+    /// TypeIO building reference for a live BuildingTetherPayloadUnit.
+    pub(crate) fn drone_building(&self, id: i32) -> i32 {
+        self.game_state
+            .extras
+            .assembler_drones
+            .lock()
+            .iter()
+            .find_map(|(&position, bind)| bind.unit_ids.contains(&id).then_some(position))
+            .unwrap_or(-1)
     }
 
     /// Swap-remove `id` from `Groups.unit` order (unordered Seq).
@@ -1246,6 +1292,9 @@ pub struct EnemyUnit {
     pub elevation: f32,
     #[serde(default)]
     pub payloads: Vec<CarriedPayload>,
+    /// Per-ability floats in content order, shared by Unit.write and writeSync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ability_data: Vec<f32>,
     /// Logic flag (setflag via ucontrol flag; read by radar/sensor).
     #[serde(default)]
     pub flag: f64,

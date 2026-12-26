@@ -1326,6 +1326,7 @@ pub(crate) fn insert_wave_unit(
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: Default::default(),
+        ability_data: Vec::new(),
         drown_progress: 0.0,
     };
     if group.status_effect >= 0 {
@@ -1429,6 +1430,7 @@ fn payload_unit_for_wave(unit_type: i16, team: u8) -> Option<EnemyUnit> {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: Default::default(),
+        ability_data: Vec::new(),
         drown_progress: 0.0,
     })
 }

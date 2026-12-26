@@ -344,6 +344,7 @@ pub fn spawn_runtime_commands(
                         }
                         world.next_enemy_id.store(next_enemy_id, Ordering::Relaxed);
                         cancel_transient_world_actions(&world);
+                        world.restore_assembler_drones(loaded.assembler_drones);
                         *world.team_build_plans.write() = loaded.team_build_plans;
                         crate::network::simulation::remaining::restore_pending_from_construct(
                             &world,
@@ -894,6 +895,7 @@ mod tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         }
     }

@@ -2051,59 +2051,7 @@ pub(crate) fn unit_immune_to_status(unit_type: i16, status_effect: i16) -> bool 
 }
 
 pub(crate) fn enemy_armor(unit_type: i16) -> f32 {
-    match unit_type {
-        1 => 4.0,   // mace
-        2 => 9.0,   // fortress
-        3 => 20.0,  // scepter
-        4 => 30.0,  // reign
-        5 => 1.0,   // nova
-        6 => 4.0,   // pulsar
-        7 => 9.0,   // quasar
-        8 => 16.0,  // vela
-        9 => 14.0,  // corvus
-        11 => 3.0,  // atrax
-        12 => 9.0,  // spiroct
-        13 => 14.0, // arkyid
-        14 => 22.0, // toxopid
-        16 => 3.0,  // horizon
-        17 => 5.0,  // zenith
-        18 => 17.0, // antumbra
-        19 => 22.0, // eclipse
-        22 => 3.0,  // mega
-        23 => 10.0, // quad
-        24 => 20.0, // oct
-        25 => 2.0,  // risso
-        26 => 4.0,  // minke
-        27 => 7.0,  // bryde
-        28 => 12.0, // sei
-        29 => 16.0, // omura
-        30 => 3.0,  // retusa
-        31 => 4.0,  // oxynoe
-        32 => 6.0,  // cyerce
-        33 => 12.0, // aegires
-        34 => 20.0, // navanax
-        38 => 6.0,  // stell
-        39 => 8.0,  // locus
-        40 => 11.0, // precept
-        41 => 20.0, // vanquish
-        42 => 26.0, // conquer
-        43 => 4.0,  // merui
-        44 => 5.0,  // cleroi
-        45 => 7.0,  // anthicus
-        47 => 5.0,  // tecta
-        48 => 9.0,  // collaris
-        49 => 1.0,  // elude
-        50 => 3.0,  // avert
-        51 => 6.0,  // obviate
-        52 => 4.0,  // quell
-        54 => 9.0,  // disrupt
-        56 => 2.0,  // renale
-        57 => 12.0, // latum
-        58 => 1.0,  // evoke
-        59 => 2.0,  // incite
-        60 => 3.0,  // emanate
-        _ => 0.0,
-    }
+    crate::game::unit_types::unit_stats(unit_type).map_or(0.0, |stats| stats.armor)
 }
 
 pub(crate) fn apply_unit_armor(damage: f32, armor: f32) -> f32 {

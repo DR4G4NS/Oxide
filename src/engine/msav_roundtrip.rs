@@ -277,7 +277,7 @@ fn vanilla_entity_slot(class_id: u8) -> WorldEntitySlot {
     match class_id {
         13 => WorldEntitySlot::Puddle,
         0 | 2 | 3 | 4 | 5 | 16 | 17 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 29 | 30 | 31 | 32 | 33
-        | 36 | 39 | 43 | 45 | 46 => WorldEntitySlot::Unit,
+        | 36 | 39 | 43 | 45 | 46 | 49 => WorldEntitySlot::Unit,
         6 | 7 | 8 | 9 | 10 | 11 | 12 | 14 | 15 | 28 | 35 | 42 => WorldEntitySlot::Skip,
         _ => WorldEntitySlot::Unknown,
     }
@@ -1113,6 +1113,7 @@ mod tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         }
     }

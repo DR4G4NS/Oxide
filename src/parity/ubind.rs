@@ -60,6 +60,7 @@ pub(super) fn ubind_probe_unit(id: i32, team: u8, flag: f64) -> crate::network::
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: Default::default(),
+        ability_data: Vec::new(),
         drown_progress: 0.0,
     }
 }

@@ -155,6 +155,7 @@ fn allied_multi_mount_timers_match_official_volleys() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
     };
     let mut antumbra = make(1, ANTUMBRA, ANTUMBRA.health);
@@ -1541,6 +1542,7 @@ fn export_desktop_158_post_join_fixtures() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         };
         if unit_type == 22 {
@@ -1585,6 +1587,7 @@ fn export_desktop_158_post_join_fixtures() {
                 missile_source_generation: None,
                 missile_time: 0.0,
                 status_agg: None,
+                ability_data: Vec::new(),
                 drown_progress: 0.0,
             }));
             let wall_position = (42 << 16) | 100;
@@ -3047,6 +3050,7 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -4760,10 +4764,12 @@ fn alpha_entity_snapshot_writes_pause_building_flag() {
     cursor.read_f().unwrap();
     cursor.read_bool().unwrap();
     cursor.read_i().unwrap();
-    cursor.read_b().unwrap();
-    cursor.read_b().unwrap();
-    cursor.read_f().unwrap();
-    cursor.read_f().unwrap();
+    assert_eq!(cursor.read_b().unwrap(), 2, "both Alpha mounts");
+    for _ in 0..2 {
+        cursor.read_b().unwrap();
+        cursor.read_f().unwrap();
+        cursor.read_f().unwrap();
+    }
     cursor.read_i().unwrap();
     cursor.read_f().unwrap();
     cursor.read_f().unwrap();
@@ -4839,10 +4845,12 @@ fn alpha_entity_snapshot_writes_pending_builder_plans() {
     cursor.read_f().unwrap();
     cursor.read_bool().unwrap();
     cursor.read_i().unwrap();
-    cursor.read_b().unwrap();
-    cursor.read_b().unwrap();
-    cursor.read_f().unwrap();
-    cursor.read_f().unwrap();
+    assert_eq!(cursor.read_b().unwrap(), 2, "both Alpha mounts");
+    for _ in 0..2 {
+        cursor.read_b().unwrap();
+        cursor.read_f().unwrap();
+        cursor.read_f().unwrap();
+    }
     let plan_count = cursor.read_i().unwrap();
     assert_eq!(
         plan_count, 1,
@@ -5318,6 +5326,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -5559,7 +5568,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     )
     .unwrap();
     let mut sync = std::io::Cursor::new(sync);
-    assert_eq!(sync.read_b().unwrap(), 0);
+    assert_eq!(sync.read_b().unwrap(), 1); // Nova RepairFieldAbility
+    assert_eq!(sync.read_f().unwrap(), 0.0);
     let _aim_x = sync.read_f().unwrap();
     let _aim_y = sync.read_f().unwrap();
     let _base_rotation = sync.read_f().unwrap();
@@ -6580,6 +6590,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
     };
     let core_x = SPAWN_X as f32 * 8.0;
@@ -8233,6 +8244,7 @@ fn navanax_suppression_blocks_allied_healing() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
     };
     let suppressible = |position: i32, block: i16, team: u8, health: f32| {
@@ -8616,6 +8628,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -9038,6 +9051,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -9452,6 +9466,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -9843,6 +9858,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -9925,6 +9941,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -10289,6 +10306,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -11085,6 +11103,7 @@ fn legacy_weapons_make_enemy(id: i32, spec: EnemySpec, x: f32, y: f32, health: f
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
     }
 }
@@ -11134,9 +11153,8 @@ fn missile_and_tether_unit_sync_layouts_match_v1597_classes() {
     assert_eq!(r.read_i().unwrap(), 0);
     assert_eq!(r.read_i().unwrap(), 0); // statuses
     assert_eq!(r.read_b().unwrap(), 2); // team
-                                        // TimedKillUnit.time mirrors lifetime
-                                        // (the port does not age missiles yet).
-    assert!((r.read_f().unwrap() - 99.6).abs() < 0.001);
+                                        // TimedKillUnit.time starts at zero and grows towards lifetime.
+    assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_s().unwrap(), 46); // type id
     assert!(!r.read_bool().unwrap()); // updateBuilding
     assert_eq!(r.read_f().unwrap(), 0.0); // vel.x
@@ -11301,7 +11319,11 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
         write_unit_sync(&mut body, None, &unit, 110.0, 210.0, None, None).unwrap();
 
         let mut r = Cursor::new(body.clone());
-        assert_eq!(r.read_b().unwrap(), 0); // abilities
+        let count = if unit_type == 56 { 3 } else { 4 };
+        assert_eq!(r.read_b().unwrap(), count);
+        for _ in 0..count {
+            assert_eq!(r.read_f().unwrap(), 0.0);
+        }
         assert_eq!(r.read_f().unwrap(), 110.0);
         assert_eq!(r.read_f().unwrap(), 210.0);
         assert_eq!(r.read_b().unwrap(), 2); // AI controller
@@ -11340,7 +11362,8 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
     write_unit_sync(&mut body, None, &unit, 110.0, 210.0, None, None).unwrap();
 
     let mut r = Cursor::new(body.clone());
-    assert_eq!(r.read_b().unwrap(), 0); // abilities
+    assert_eq!(r.read_b().unwrap(), 1); // Elude ability
+    assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 110.0);
     assert_eq!(r.read_f().unwrap(), 210.0);
     assert_eq!(r.read_b().unwrap(), 2); // AI controller
@@ -12268,6 +12291,7 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
     };
     world.enemies.insert(ally.id, ally);
@@ -14097,10 +14121,12 @@ fn pvp_snapshots_carry_real_teams_not_fixed_sharded() {
     body.read_f().unwrap();
     body.read_bool().unwrap();
     body.read_i().unwrap();
-    body.read_b().unwrap();
-    body.read_b().unwrap();
-    body.read_f().unwrap();
-    body.read_f().unwrap();
+    assert_eq!(body.read_b().unwrap(), 2, "both Alpha mounts");
+    for _ in 0..2 {
+        body.read_b().unwrap();
+        body.read_f().unwrap();
+        body.read_f().unwrap();
+    }
     body.read_i().unwrap();
     body.read_f().unwrap();
     body.read_f().unwrap();
@@ -14402,6 +14428,7 @@ fn legacy_units_allied_volleys_match_official_tables() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
     };
     let count = |fire: &[AlliedWeaponFire], bullet_id: i16| {
@@ -14624,6 +14651,7 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -21501,4 +21529,117 @@ fn factory_ban_survives_snapshot_checkpoint_and_msav() {
             assert_eq!(tile.inventory, initial);
         }
     }
+}
+
+#[test]
+fn all_unit_classes_preserve_complete_save_and_sync_bodies() {
+    use crate::engine::save_io::{read_unit_write, write_unit_entity_body};
+    use crate::game::unit_types::{unit_missile_lifetime, UNIT_NAMES};
+    use std::io::Cursor;
+    let mut entries = Vec::new();
+    for &(id, name) in UNIT_NAMES {
+        let spec = enemy_spec(id).unwrap();
+        let mut unit =
+            legacy_weapons_make_enemy(1000 + i32::from(id), spec, 32.0, 56.0, spec.health);
+        unit.rotation = 37.0;
+        unit.velocity_x = 1.25;
+        unit.velocity_y = -0.75;
+        unit.flag = 7.0;
+        let stats = crate::game::unit_types::unit_stats(id).unwrap();
+        unit.ability_data = (0..stats.abilities).map(|i| f32::from(i) + 0.25).collect();
+        if stats.item_capacity > 0 {
+            unit.items = vec![(1, 3)];
+        }
+        let mut status =
+            crate::game::status::ActiveStatus::simple(crate::game::status::STATUS_DYNAMIC, 48.0);
+        status.dynamic = Some(crate::game::status::DynamicStatus {
+            damage: 2.0,
+            speed: 0.8,
+            build_speed: 1.5,
+            armor_override: Some(7.0),
+            ..Default::default()
+        });
+        unit.statuses = vec![status];
+        if let Some(lifetime) = unit_missile_lifetime(id) {
+            unit.missile_time = lifetime - 12.0;
+        }
+        let mut sync = Vec::new();
+        write_unit_sync(&mut sync, None, &unit, 80.0, 120.0, None, None).unwrap();
+        let body = write_unit_entity_body(&unit, unit.entity_class, None).unwrap();
+        let from_java = std::env::var_os("OXIDE_OFFICIAL_UNIT_BODIES").map(|dir| {
+            std::fs::read(std::path::PathBuf::from(dir).join(format!("jar-{id}.unit"))).unwrap()
+        });
+        for body in std::iter::once(&body).chain(from_java.as_ref()) {
+            let mut input = Cursor::new(body.as_slice());
+            let parsed = read_unit_write(&mut input, unit.entity_class).unwrap();
+            assert_eq!(input.position() as usize, body.len(), "unread {name} bytes");
+            assert_eq!(parsed.unit_type, id, "{name}");
+            assert_eq!((parsed.x, parsed.y), (32.0, 56.0), "{name}");
+            assert_eq!(
+                (parsed.velocity_x, parsed.velocity_y),
+                (1.25, -0.75),
+                "{name}"
+            );
+            assert_eq!(parsed.flag, 7.0, "{name}");
+            assert_eq!(parsed.items, unit.items, "{name}");
+            assert_eq!(parsed.statuses, unit.statuses, "{name}");
+            assert_eq!(parsed.ability_data, unit.ability_data, "{name}");
+            assert!(
+                (parsed.missile_time - unit.missile_time).abs() < 0.001,
+                "{name}"
+            );
+            assert_eq!(parsed.team, unit.team, "{name}");
+            assert_eq!(parsed.health, unit.health, "{name}");
+            assert_eq!(parsed.rotation, unit.rotation, "{name}");
+        }
+        entries.extend_from_slice(&id.to_be_bytes());
+        entries.push(unit.entity_class);
+        for bytes in [body, sync] {
+            entries.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
+            entries.extend_from_slice(&bytes);
+        }
+    }
+    if let Some(path) = std::env::var_os("OXIDE_CLIENT_FIXTURES") {
+        std::fs::write(
+            std::path::PathBuf::from(path).join("all-units.bin"),
+            entries,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn assembler_checkpoint_resumes_drone_timer_without_duplicating_the_first_drone() {
+    let (world, _, _, _) = legacy_weapons_test_world();
+    let position = (70 << 16) | 78;
+    let mut assembler = erekir_like_tile(position, 393);
+    assembler.enabled = true;
+    world.tiles.insert(position, assembler);
+    let power = HashMap::from([(position, 1.0)]);
+    let tick = |delta| {
+        crate::network::economy::simulate_repair_and_cargo(&world, delta, &power);
+    };
+    tick(240.0);
+    let original = world.assembler_drone_ids(position);
+    assert_eq!(original.len(), 1);
+    tick(120.0);
+    let mut stored = checkpoint_roundtrip(&world, "assembler-bindings");
+    assert_eq!(stored.assembler_drones.len(), 1);
+    let bind = &mut stored.assembler_drones[0].1;
+    assert_eq!(bind.progress, 0.5);
+    // Stale and duplicate references cannot take up a slot.
+    bind.unit_ids.extend([original[0], 42]);
+    world.game_state.extras.assembler_drones.lock().clear();
+    world.enemies.clear();
+    for unit in stored.enemies {
+        world.enemies.insert(unit.id, unit);
+    }
+    world.restore_assembler_drones(stored.assembler_drones);
+    assert_eq!(world.assembler_drone_ids(position), original);
+    assert_eq!(world.drone_building(original[0]), position);
+    tick(119.0);
+    assert_eq!(world.assembler_drone_ids(position), original);
+    tick(1.0);
+    assert_eq!(world.assembler_drone_ids(position).len(), 2);
+    assert_eq!(world.enemies.len(), 2);
 }

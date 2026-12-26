@@ -35,6 +35,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckArmoredConveyor.java"),
          str(REPO_ROOT / "tools/inspect/CheckPartialBuild.java"),
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
+         str(REPO_ROOT / "tools/inspect/CheckUnitBodies.java"),
+         str(REPO_ROOT / "tools/inspect/ExportUnitStats.java"),
          str(REPO_ROOT / "tools/inspect/InspectBulletCollision.java"),
          str(REPO_ROOT / "tools/inspect/InspectUnitProduction.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitReload.java"),
@@ -71,15 +73,19 @@ def run_probe(jar: Path, *args: str) -> None:
 
 
 def fixture_probe(jar: Path, directory: Path, env_key: str, tests: list[str],
-                  probe: str, marker: str) -> None:
+                  probe: str, marker: str, *, readback_key: str | None = None) -> None:
     env = dict(os.environ, CARGO_TERM_COLOR="never", **{env_key: str(directory)})
-    for test in tests:
+
+    def run_test(test: str) -> None:
         generated = subprocess.run(
             ["cargo", "test", "--lib", test, "--", "--test-threads=1"],
             cwd=REPO_ROOT, env=env, capture_output=True, text=True,
         )
         if generated.returncode or "1 passed; 0 failed" not in generated.stdout:
             fail(f"{test} fixture generation failed:\n{generated.stdout}\n{generated.stderr}")
+
+    for test in tests:
+        run_test(test)
     checked = subprocess.run(
         ["java", "-cp", f"{jar}:{TOOLS_CLASSES}", probe, str(directory)],
         capture_output=True, text=True,
@@ -87,6 +93,11 @@ def fixture_probe(jar: Path, directory: Path, env_key: str, tests: list[str],
     if checked.returncode or marker not in checked.stdout:
         fail(f"{probe} failed:\n{checked.stdout}\n{checked.stderr}")
     print(checked.stdout.strip())
+    if readback_key:
+        env[readback_key] = str(directory)
+        for test in tests:
+            run_test(test)
+        print(f"OK Rust readback of {probe} output")
 
 
 def main() -> int:
@@ -161,6 +172,13 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
+    stats = subprocess.run(
+        ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportUnitStats"],
+        capture_output=True, text=True,
+    )
+    if stats.returncode or stats.stdout != (REPO_ROOT / "src/game/unit_stats.tsv").read_text():
+        fail(f"Unit statistics differ from initialized target JAR: {stats.stderr}")
+    print("OK initialized unit statistics")
     priority = subprocess.run(
         ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportUnitTargetPriority"],
         capture_output=True, text=True,
@@ -216,7 +234,12 @@ def main() -> int:
         ], "CheckReconstructorSnapshots", "OK reconstructor complete snapshots")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
             "factory_ban_survives_snapshot_checkpoint_and_msav",
-        ], "CheckWorldSave", "OK full MSAV factory deselection ticks=600")
+            "msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally",
+        ], "CheckWorldSave", "OK full MSAV assembler tiers=6")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
+            "all_unit_classes_preserve_complete_save_and_sync_bodies",
+        ], "CheckUnitBodies", "OK unit bodies types=70 complete save and sync",
+            readback_key="OXIDE_OFFICIAL_UNIT_BODIES")
         fixture_probe(jar_path, tmp_path, "OXIDE_SUPPORT_FIXTURES", [
             "plastanium_line_fed_by_multitile_drill_survives_inspection",
             "support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact",

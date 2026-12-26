@@ -1113,63 +1113,7 @@ pub fn encode_unit_assembler_sync(
     // payload) + f32 progress + byte unit count + int unit ids +
     // PayloadSeq (negated size) + TypeIO.writeVecNullable(commandPos).
     encode_basic_modules_sync(output, tile, power, true, true, true)?;
-    let (x, y) = crate::network::economy::unit_block_pay_vector(tile);
-    output.write_f(x)?;
-    output.write_f(y)?;
-    output.write_f(tile.payload_rotation)?;
-    if let Some(payload) = tile.payload.as_deref() {
-        write_carried_payload(output, payload)?;
-    } else {
-        output.write_bool(false)?;
-    }
-    // JAR progress is a 0..1 fraction of the active plan time
-    // (progress += edelta * speed * eff / plan.time, UnitAssembler.java:527).
-    // Tier 0 without a linked module (the only state reachable while the
-    // world snapshot is unavailable) uses the base plan time.
-    let tier = world
-        .map(|w| crate::network::economy::assembler_tier(w, tile))
-        .unwrap_or(0)
-        .min(1);
-    let build_time = crate::network::economy::assembler_plan(tile.block, tier)
-        .map(|(_, time, _)| time)
-        .unwrap_or(1.0);
-    let fraction = (tile.production_progress / build_time).clamp(0.0, 1.0);
-    output.write_f(fraction)?;
-    // UnitAssemblerBuild.write: b units.size then each unit id. Empty when
-    // the world snapshot is unavailable (parallel encode path).
-    let drones = world
-        .map(|world| world.assembler_drone_ids(tile.position))
-        .unwrap_or_default();
-    let count = drones.len().min(4);
-    output.write_b(u8::try_from(count).unwrap_or(0))?;
-    for id in drones.iter().take(count) {
-        output.write_i(*id)?;
-    }
-    // PayloadSeq.write: s(-size), then per entry b(contentType ordinal),
-    // s(content id), i(amount). Empty inventory -> s(0) (legacy empty seq).
-    let entries: Vec<&(i16, i32)> = tile
-        .payload_inventory
-        .iter()
-        .filter(|(_, n)| *n > 0)
-        .collect();
-    #[allow(clippy::cast_possible_wrap)]
-    output.write_s(-(entries.len() as i16))?;
-    for (content, amount) in entries {
-        // Vanilla assembler plans contain UnitPayloads and block payloads.
-        // These six unit IDs cover both tiers, including retained stacks
-        // after a module changes the selected tier. ContentType.unit=6;
-        // ContentType.block=1 in the pinned 160.5 JAR.
-        output.write_b(if matches!(*content, 38 | 39 | 43 | 44 | 49 | 50) {
-            6
-        } else {
-            1
-        })?;
-        output.write_s(*content)?;
-        output.write_i(*amount)?;
-    }
-    output.write_f(f32::NAN)?; // commandPos x
-    output.write_f(f32::NAN)?; // commandPos y
-    Ok(())
+    super::unit_block::write_tail(output, tile, world)
 }
 
 pub fn encode_payload_block_base_sync(
@@ -1181,16 +1125,7 @@ pub fn encode_payload_block_base_sync(
     // UnitAssemblerModuleBuild inherits PayloadBlockBuild.write: base +
     // payVector.x/y + payRotation + Payload.write.
     encode_basic_modules_sync(output, tile, power, false, true, false)?;
-    let (x, y) = crate::network::economy::unit_block_pay_vector(tile);
-    output.write_f(x)?;
-    output.write_f(y)?;
-    output.write_f(tile.payload_rotation)?;
-    if let Some(payload) = tile.payload.as_deref() {
-        write_carried_payload(output, payload)?;
-    } else {
-        output.write_bool(false)?;
-    }
-    Ok(())
+    super::unit_block::write_tail(output, tile, None)
 }
 
 pub fn encode_light_sync(
@@ -1770,27 +1705,7 @@ fn encode_unit_factory_sync_in_world(
     output.write_b(255)?; // optional efficiency
 
     // PayloadBlockBuild.write: payVector, payRotation, Payload.write.
-    let (pay_x, pay_y) = crate::network::economy::unit_block_pay_vector(tile);
-    output.write_f(pay_x)?;
-    output.write_f(pay_y)?;
-    output.write_f(crate::network::economy::unit_block_pay_rotation(tile))?;
-    if let Some(payload) = tile.payload.as_deref() {
-        write_carried_payload(output, payload)?;
-    } else {
-        output.write_bool(false)?;
-    }
-
-    // UnitFactoryBuild revision 3: progress, currentPlan, commandPos, command.
-    output.write_f(tile.production_progress.max(0.0))?;
-    let plan =
-        crate::network::wire::tile_config::resolved_unit_factory_plan(tile.block, &tile.config)
-            .map(|(plan, _)| plan)
-            .unwrap_or(-1);
-    output.write_s(plan)?;
-    output.write_f(f32::NAN)?;
-    output.write_f(f32::NAN)?;
-    output.write_b(configured_unit_command(tile).unwrap_or(255))?;
-    Ok(())
+    super::unit_block::write_tail(output, tile, world)
 }
 
 pub fn encode_reconstructor_sync(
@@ -1854,20 +1769,7 @@ fn encode_reconstructor_sync_in_world(
     // command=null and a ~1% optionalEfficiency).
     output.write_b((efficiency.clamp(0.0, 1.0) * 255.0) as u8)?;
     output.write_b(255)?; // optionalEfficiency: nominal 1.0
-    let (pay_x, pay_y) = crate::network::economy::unit_block_pay_vector(tile);
-    output.write_f(pay_x)?;
-    output.write_f(pay_y)?;
-    output.write_f(crate::network::economy::unit_block_pay_rotation(tile))?;
-    if let Some(payload) = tile.payload.as_deref() {
-        write_carried_payload(output, payload)?;
-    } else {
-        output.write_bool(false)?;
-    }
-    output.write_f(tile.production_progress.max(0.0))?; // progress
-    output.write_f(f32::NAN)?; // commandPos.x (null)
-    output.write_f(f32::NAN)?; // commandPos.y (null)
-    output.write_b(configured_unit_command(tile).unwrap_or(255))?; // command
-    Ok(())
+    super::unit_block::write_tail(output, tile, world)
 }
 
 pub fn is_simple_liquid_snapshot(block: i16) -> bool {

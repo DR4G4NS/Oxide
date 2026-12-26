@@ -529,6 +529,7 @@ impl NetworkListener {
             world.persistence_dirty.store(true, Ordering::Relaxed);
         }
         if has_checkpoint {
+            world.restore_assembler_drones(loaded.assembler_drones);
             *world.team_build_plans.write() = loaded.team_build_plans;
         }
         // Only materialized ConstructBlocks carry resumable work. Never

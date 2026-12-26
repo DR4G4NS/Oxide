@@ -1,14 +1,14 @@
 //! Unit content registry (SOL-AUDIT P1: unified UnitTypes registry).
 //!
 //! This module is the single owner of the unit content table for the
-//! 160.5 target. The id<->name pairs were dumped from the pinned desktop JAR
+//! 160.9 target. The id<->name pairs were dumped from the pinned desktop JAR
 //! by enumerating `Vars.content.units()` (70 UnitTypes, including Erekir
 //! units and internal missiles) — IDs are never inferred from source order.
 //!
 //! Per ARCHITECTURE.md, domain modules (logic, network/units, save_io)
 //! delegate here instead of keeping their own unit tables.
 
-/// Official v160.5 unit content ids and names (JAR dump, 70 entries).
+/// Official v160.9 unit content ids and names (JAR dump, 70 entries).
 pub const UNIT_NAMES: &[(i16, &str)] = &[
     (0, "dagger"),
     (1, "mace"),
@@ -82,8 +82,41 @@ pub const UNIT_NAMES: &[(i16, &str)] = &[
     (69, "turret-unit-build-tower"),
 ];
 
-/// Number of registered unit content ids in the v160.5 target.
+/// Number of registered unit content ids in the v160.9 target.
 pub const UNIT_COUNT: usize = UNIT_NAMES.len();
+
+/// Values after content initialization, including mirrored weapons. Regenerate
+/// with tools/inspect/ExportUnitStats.java. Both pinned JARs verify the TSV.
+#[derive(Clone, Copy, Debug)]
+pub struct UnitStats {
+    pub entity_class: u8,
+    pub health: f32,
+    pub speed: f32,
+    pub armor: f32,
+    pub mounts: u8,
+    pub build_speed: f32,
+    pub mine_tier: i8,
+    pub mine_speed: f32,
+    pub item_capacity: i32,
+    pub range: f32,
+    pub accel: f32,
+    pub drag: f32,
+    pub rotate_speed: f32,
+    pub omni_movement: bool,
+    pub abilities: u8,
+    pub mine_range: f32,
+    pub build_range: f32,
+    pub mine_walls: bool,
+    pub mine_floor: bool,
+    pub mine_hardness_scaling: bool,
+}
+
+pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =
+    include!(concat!(env!("OUT_DIR"), "/unit_stats.rs"));
+
+pub fn unit_stats(id: i16) -> Option<&'static UnitStats> {
+    UNIT_STATS.get(id as usize)
+}
 
 /// Official `Vars.defaultEnv` (v160.5): terrestrial + spores + groundOil +
 /// groundWater + oxygen.

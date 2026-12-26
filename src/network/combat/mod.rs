@@ -225,6 +225,7 @@ mod tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         }
     }
@@ -1669,8 +1670,8 @@ mod tests {
     }
     #[test]
     fn timed_kill_missiles_self_expire_like_timedkillunit() {
-        // TimedKillUnit.updateTile: time -= Time.delta, kill at zero. The
-        // wire declares the countdown; wave simulation must honor it.
+        // The simulation counts down to zero. TimedKillComp on the client
+        // receives the corresponding elapsed time up to lifetime.
         let (world, connections) = test_world();
         let mut missile = enemy_unit(1);
         missile.unit_type = 46; // anthicus-missile

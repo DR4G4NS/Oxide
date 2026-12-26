@@ -5,8 +5,6 @@ use crate::network::units::*;
 use crate::network::world::*;
 
 use crate::network::units::unit_orders::order_target_building_exists;
-use crate::network::wire::encode::write_unit_plans_queue;
-use crate::network::wire::transfer::enemy_weapon_mount_count;
 use crate::state::game_state::GameMode;
 
 pub(crate) fn unit_player_controllable(unit_type: i16) -> bool {
@@ -453,74 +451,34 @@ pub(crate) fn unit_save_revision(entity_class: u8) -> i16 {
         5 | 17 | 18 | 26 => 7,    // PayloadUnit, nova, poly, oct
         0 | 19 | 29 | 30 | 31 | 32 | 33 => 5, // LegacyAlpha, pulsar, LegacyBeta/Gamma, ...
         36 | 39 => 3,             // missiles (TimedKillUnit / others)
+        49 => 0,                  // TargetDummyUnit
         43 | 45 | 46 => 2,        // TankUnit, ElevationMoveUnit, CrawlUnit
         _ => 9,
     }
 }
 
-/// TypeIO UnitPayload uses the entity's save codec (`Unit.write`), not its
-/// network sync codec. Keep this byte-for-byte aligned with generated v158.1
-/// unit classes so PayloadUnit snapshots remain readable by the desktop client.
+/// Rust stores ticks remaining. Java TimedKillComp stores elapsed time.
+/// An unset timer in an old checkpoint represents a freshly spawned unit.
+pub(crate) fn missile_age(unit: &EnemyUnit, lifetime: f32) -> f32 {
+    if unit.missile_time > 0.0 {
+        (lifetime - unit.missile_time).clamp(0.0, lifetime)
+    } else {
+        0.0
+    }
+}
+
+/// UnitPayload embeds the same Unit.write body as a world entity. It has
+/// no world entity ID, and no reference to a live controlling player.
 pub(crate) fn write_unit_payload(output: &mut Vec<u8>, unit: &EnemyUnit) -> std::io::Result<()> {
     use crate::network::codec::Writes;
-
     output.write_bool(true)?;
-    output.write_b(0)?; // Payload.payloadUnit
+    output.write_b(0)?;
     output.write_b(unit.entity_class)?;
-    output.write_s(unit_save_revision(unit.entity_class))?;
-    output.write_b(0)?; // abilities
-    if matches!(unit.entity_class, 4 | 17 | 19 | 32) {
-        output.write_f(unit.rotation)?; // mech baseRotation
-    }
-    write_unit_controller_sync(output, None, unit)?;
-    output.write_f(unit.elevation.clamp(0.0, 1.0))?;
-    output.write_l(0)?; // flag
-    output.write_f(unit.health)?;
-    output.write_bool(false)?;
-    output.write_i(-1)?; // mining tile
-    let mounts = enemy_weapon_mount_count(unit.unit_type);
-    output.write_b(mounts)?;
-    for _ in 0..mounts {
-        output.write_b(0)?;
-        output.write_f(unit.x)?;
-        output.write_f(unit.y)?;
-    }
-    if matches!(unit.entity_class, 5 | 23 | 26) {
-        output.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;
-        for carried in &unit.payloads {
-            write_carried_payload(output, carried)?;
-        }
-    }
-    write_unit_plans_queue(output, &unit.build_plans, false)?;
-    output.write_f(unit.rotation)?;
-    output.write_f(unit.shield)?;
-    output.write_bool(false)?;
-    output.write_s(-1)?; // carried item
-    output.write_i(0)?;
-    // B14: official UnitEntity.write revision 9 (JAR offsets 147-191)
-    // emits the StatusEntry COLLECTION (`i count + [s id + f duration]`),
-    // falling back to the legacy single status only when the collection is
-    // empty (mirrors the MSAV body in save_io.rs).
-    if !unit.statuses.is_empty() {
-        output.write_i(i32::try_from(unit.statuses.len()).unwrap_or(i32::MAX))?;
-        for entry in &unit.statuses {
-            output.write_s(entry.effect)?;
-            output.write_f(entry.time.max(0.0))?;
-        }
-    } else if unit.status_effect >= 0 {
-        output.write_i(1)?;
-        output.write_s(unit.status_effect)?;
-        output.write_f(unit.status_duration.max(0.0))?;
-    } else {
-        output.write_i(0)?;
-    }
-    output.write_b(unit.team)?;
-    output.write_s(unit.unit_type)?;
-    output.write_bool(unit.update_building)?; // updateBuilding
-    output.write_f(unit.velocity_x)?;
-    output.write_f(unit.velocity_y)?;
-    output.write_f(unit.x)?;
-    output.write_f(unit.y)?;
+    output.extend_from_slice(&crate::engine::save_io::write_unit_entity_body(
+        unit,
+        unit.entity_class,
+        None,
+    )?);
     Ok(())
 }
 

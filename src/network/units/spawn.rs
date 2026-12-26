@@ -121,6 +121,7 @@ pub(crate) fn spawn_enemy_units(
                     0.0
                 },
                 status_agg: Default::default(),
+                ability_data: Vec::new(),
                 drown_progress: 0.0,
             },
         );
@@ -197,6 +198,7 @@ pub(crate) fn spawn_unit_world(
                 0.0
             },
             status_agg: Default::default(),
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         },
     );
@@ -238,695 +240,117 @@ pub(crate) fn repair_field_spec(unit_type: i16) -> Option<(f32, f32, f32)> {
         .map(|(_, amount, reload, range)| (*amount, *reload, *range))
 }
 
-pub(crate) const DAGGER: EnemySpec = EnemySpec {
-    unit_type: 0,
-    entity_class: 4,
-    health: 150.0,
-    speed: 0.5,
-    attack_damage: 9.0,
-    attack_reload: 13.0,
-    attack_range: 145.0,
-};
-pub(crate) const MACE: EnemySpec = EnemySpec {
-    unit_type: 1,
-    entity_class: 4,
-    health: 550.0,
-    speed: 0.5,
-    attack_damage: 74.0,
-    attack_reload: 22.0,
-    attack_range: 50.0,
-};
-pub(crate) const CRAWLER: EnemySpec = EnemySpec {
-    unit_type: 10,
-    entity_class: 4,
-    health: 150.0,
-    speed: 1.0,
-    attack_damage: 81.0,
-    attack_reload: 24.0,
-    attack_range: 28.0,
-};
+// Keep default wave definitions and every spawn path on the same unit data.
+pub(crate) const DAGGER: EnemySpec = registered_spec(0);
+pub(crate) const MACE: EnemySpec = registered_spec(1);
+pub(crate) const CRAWLER: EnemySpec = registered_spec(10);
+pub(crate) const FORTRESS: EnemySpec = registered_spec(2);
+pub(crate) const SCEPTER: EnemySpec = registered_spec(3);
+pub(crate) const REIGN: EnemySpec = registered_spec(4);
+pub(crate) const NOVA: EnemySpec = registered_spec(5);
+pub(crate) const PULSAR: EnemySpec = registered_spec(6);
+pub(crate) const QUASAR: EnemySpec = registered_spec(7);
+pub(crate) const VELA: EnemySpec = registered_spec(8);
+pub(crate) const ATRAX: EnemySpec = registered_spec(11);
+pub(crate) const SPIROCT: EnemySpec = registered_spec(12);
+pub(crate) const FLARE: EnemySpec = registered_spec(15);
+pub(crate) const MONO: EnemySpec = registered_spec(20);
+pub(crate) const RISSO: EnemySpec = registered_spec(25);
+pub(crate) const RETUSA: EnemySpec = registered_spec(30);
+pub(crate) const HORIZON: EnemySpec = registered_spec(16);
+pub(crate) const ZENITH: EnemySpec = registered_spec(17);
+pub(crate) const ANTUMBRA: EnemySpec = registered_spec(18);
+pub(crate) const CORVUS: EnemySpec = registered_spec(9);
+pub(crate) const TOXOPID: EnemySpec = registered_spec(14);
 
-pub(crate) const FORTRESS: EnemySpec = EnemySpec {
-    unit_type: 2,
-    entity_class: 4,
-    health: 900.0,
-    speed: 0.43,
-    attack_damage: 20.0,
-    attack_reload: 60.0,
-    attack_range: 240.0,
-};
-pub(crate) const SCEPTER: EnemySpec = EnemySpec {
-    unit_type: 3,
-    entity_class: 4,
-    health: 9_000.0,
-    speed: 0.36,
-    attack_damage: 210.0,
-    attack_reload: 45.0,
-    attack_range: 216.0,
-};
-pub(crate) const REIGN: EnemySpec = EnemySpec {
-    unit_type: 4,
-    entity_class: 4,
-    health: 24_000.0,
-    speed: 0.4,
-    attack_damage: 80.0,
-    attack_reload: 9.0,
-    attack_range: 195.0,
-};
-pub(crate) const NOVA: EnemySpec = EnemySpec {
-    unit_type: 5,
-    entity_class: 17,
-    health: 200.0,
-    speed: 0.55,
-    attack_damage: 13.0,
-    attack_reload: 30.0,
-    attack_range: 156.0,
-};
-pub(crate) const PULSAR: EnemySpec = EnemySpec {
-    unit_type: 6,
-    entity_class: 19,
-    health: 320.0,
-    speed: 0.7,
-    attack_damage: 45.0,
-    attack_reload: 36.0,
-    attack_range: 80.0,
-};
-pub(crate) const QUASAR: EnemySpec = EnemySpec {
-    unit_type: 7,
-    entity_class: 32,
-    health: 640.0,
-    speed: 0.5,
-    attack_damage: 45.0,
-    attack_reload: 55.0,
-    attack_range: 160.0,
-};
-pub(crate) const VELA: EnemySpec = EnemySpec {
-    unit_type: 8,
-    entity_class: 4,
-    health: 8_200.0,
-    speed: 0.44,
-    attack_damage: 35.0,
-    attack_reload: 155.0,
-    attack_range: 180.0,
-};
-pub(crate) const ATRAX: EnemySpec = EnemySpec {
-    unit_type: 11,
-    entity_class: 24,
-    health: 600.0,
-    speed: 0.6,
-    attack_damage: 13.0,
-    attack_reload: 9.0,
-    attack_range: 100.0,
-};
-pub(crate) const SPIROCT: EnemySpec = EnemySpec {
-    unit_type: 12,
-    entity_class: 21,
-    health: 1_000.0,
-    speed: 0.54,
-    attack_damage: 46.0,
-    attack_reload: 14.0,
-    attack_range: 75.0,
-};
-pub(crate) const FLARE: EnemySpec = EnemySpec {
-    unit_type: 15,
-    entity_class: 3,
-    health: 70.0,
-    speed: 2.7,
-    attack_damage: 27.0,
-    attack_reload: 80.0,
-    attack_range: 150.0,
-};
-pub(crate) const MONO: EnemySpec = EnemySpec {
-    unit_type: 20,
-    entity_class: 16,
-    health: 100.0,
-    speed: 1.5,
-    attack_damage: 0.0,
-    attack_reload: 1.0,
-    attack_range: 50.0,
-};
-pub(crate) const RISSO: EnemySpec = EnemySpec {
-    unit_type: 25,
-    entity_class: 20,
-    health: 280.0,
-    speed: 1.1,
-    attack_damage: 9.0,
-    attack_reload: 13.0,
-    attack_range: 175.5,
-};
-pub(crate) const RETUSA: EnemySpec = EnemySpec {
-    unit_type: 30,
-    entity_class: 20,
-    health: 270.0,
-    speed: 0.9,
-    attack_damage: 12.0,
-    attack_reload: 22.0,
-    attack_range: 100.0,
-};
-pub(crate) const HORIZON: EnemySpec = EnemySpec {
-    unit_type: 16,
-    entity_class: 3,
-    health: 340.0,
-    speed: 1.65,
-    attack_damage: 27.0,
-    attack_reload: 24.0,
-    attack_range: 140.0,
-};
-pub(crate) const ZENITH: EnemySpec = EnemySpec {
-    unit_type: 17,
-    entity_class: 3,
-    health: 700.0,
-    speed: 1.7,
-    attack_damage: 14.0,
-    attack_reload: 40.0,
-    attack_range: 140.0,
-};
-pub(crate) const ANTUMBRA: EnemySpec = EnemySpec {
-    unit_type: 18,
-    entity_class: 3,
-    health: 7_200.0,
-    speed: 0.8,
-    attack_damage: 110.0,
-    attack_reload: 20.0,
-    attack_range: 200.0,
-};
-pub(crate) const CORVUS: EnemySpec = EnemySpec {
-    unit_type: 9,
-    entity_class: 24,
-    // UnitTypes.java corvus: health 18000, armor 9, speed 0.3;
-    // LaserBulletType damage 560, reload 350, length 460.
-    health: 18_000.0,
-    speed: 0.3,
-    attack_damage: 560.0,
-    attack_reload: 350.0,
-    attack_range: 460.0,
-};
-pub(crate) const TOXOPID: EnemySpec = EnemySpec {
-    unit_type: 14,
-    entity_class: 33,
-    // UnitTypes.java toxopid: health 22000, armor 13, speed 0.5;
-    // attack stats preserved from the previously verified inline spec
-    // (shrapnel volley total 220, reload 30, engagement range 180).
-    health: 22_000.0,
-    speed: 0.5,
-    attack_damage: 220.0,
-    attack_reload: 30.0,
-    attack_range: 180.0,
-};
+/// The legacy combat model aggregates multi-shot weapons into one attack.
+/// Keep its damage, reload and engagement radius separate from UnitType.range.
+const fn registered_spec(unit_type: i16) -> EnemySpec {
+    let stats = crate::game::unit_types::UNIT_STATS[unit_type as usize];
+    let (attack_damage, attack_reload, attack_range) = match unit_type {
+        0 => (9.0, 13.0, 145.0),       // dagger
+        1 => (74.0, 22.0, 50.0),       // mace
+        2 => (20.0, 60.0, 240.0),      // fortress
+        3 => (210.0, 45.0, 216.0),     // scepter
+        4 => (80.0, 9.0, 195.0),       // reign
+        5 => (13.0, 30.0, 156.0),      // nova
+        6 => (45.0, 36.0, 80.0),       // pulsar
+        7 => (45.0, 55.0, 160.0),      // quasar
+        8 => (35.0, 155.0, 180.0),     // vela
+        9 => (560.0, 350.0, 460.0),    // corvus
+        10 => (81.0, 24.0, 28.0),      // crawler
+        11 => (13.0, 9.0, 100.0),      // atrax
+        12 => (46.0, 14.0, 75.0),      // spiroct
+        13 => (40.0, 9.0, 180.0),      // arkyid
+        14 => (220.0, 30.0, 180.0),    // toxopid
+        15 => (27.0, 80.0, 150.0),     // flare
+        16 => (27.0, 24.0, 140.0),     // horizon
+        17 => (14.0, 40.0, 140.0),     // zenith
+        18 => (110.0, 20.0, 200.0),    // antumbra
+        19 => (115.0, 45.0, 300.0),    // eclipse
+        20 => (0.0, 1.0, 50.0),        // mono
+        21 => (12.0, 30.0, 130.0),     // poly
+        22 => (10.0, 24.0, 180.0),     // mega
+        23 => (374.0, 55.0, 140.0),    // quad
+        24 => (0.0, 1.0, 200.0),       // oct
+        25 => (9.0, 13.0, 175.5),      // risso
+        26 => (43.5, 10.0, 220.0),     // minke
+        27 => (85.0, 65.0, 268.0),     // bryde
+        28 => (87.0, 45.0, 260.0),     // sei
+        29 => (1_250.0, 110.0, 500.0), // omura
+        30 => (12.0, 22.0, 100.0),     // retusa
+        31 => (23.0, 5.0, 100.0),      // oxynoe
+        32 => (25.0, 60.0, 200.0),     // cyerce
+        33 => (80.0, 30.0, 180.0),     // aegires
+        34 => (110.0, 65.0, 300.0),    // navanax
+        35 => (9.0, 13.0, 145.0),      // alpha
+        36 => (11.0, 13.0, 150.0),     // beta
+        37 => (14.0, 13.0, 160.0),     // gamma
+        38 => (30.0, 50.0, 160.0),     // stell
+        39 => (36.0, 18.0, 130.0),     // locus
+        40 => (90.0, 80.0, 196.0),     // precept
+        41 => (112.5, 80.0, 180.0),    // vanquish
+        42 => (270.0, 100.0, 280.0),   // conquer
+        43 => (30.0, 63.0, 138.0),     // merui
+        44 => (22.5, 33.0, 140.0),     // cleroi
+        45 => (1.5, 130.0, 100.0),     // anthicus
+        46 => (140.0, 1.0, 25.0),      // anthicus-missile
+        47 => (38.25, 40.0, 231.0),    // tecta
+        48 => (195.0, 130.0, 330.0),   // collaris
+        49 => (12.0, 40.0, 150.0),     // elude
+        50 => (22.0, 35.0, 90.0),      // avert
+        51 => (56.25, 140.0, 180.0),   // obviate
+        52 => (52.5, 55.0, 128.0),     // quell
+        53 => (110.0, 1.0, 25.0),      // quell-missile
+        54 => (2.25, 70.0, 100.0),     // disrupt
+        55 => (140.0, 1.0, 25.0),      // disrupt-missile
+        56 => (0.0, 1.0, 8.0),         // renale
+        57 => (0.0, 1.0, 8.0),         // latum
+        58 => (0.0, 20.0, 60.0),       // evoke
+        59 => (0.0, 20.0, 60.0),       // incite
+        60 => (0.0, 20.0, 65.0),       // emanate
+        61 => (0.0, 1.0, 8.0),         // block
+        62 => (0.0, 1.0, 8.0),         // manifold
+        63 => (0.0, 1.0, 8.0),         // assembly-drone
+        64 => (0.0, 1.0, 8.0),         // dummy
+        65 => (1_000.0, 1.0, 65.0),    // scathe-missile
+        66 => (320.0, 1.0, 120.0),     // scathe-missile-phase
+        67 => (1_800.0, 1.0, 40.0),    // scathe-missile-surge
+        68 => (180.0, 1.0, 35.0),      // scathe-missile-surge-split
+        69 => (0.0, 1.0, 8.0),         // turret-unit-build-tower
+        _ => unreachable!(),
+    };
+    EnemySpec {
+        unit_type,
+        entity_class: stats.entity_class,
+        health: stats.health,
+        speed: stats.speed,
+        attack_damage,
+        attack_reload,
+        attack_range,
+    }
+}
 
 pub(crate) fn enemy_spec(unit_type: i16) -> Option<EnemySpec> {
-    match unit_type {
-        0 => Some(DAGGER),
-        1 => Some(MACE),
-        2 => Some(FORTRESS),
-        3 => Some(SCEPTER),
-        4 => Some(REIGN),
-        5 => Some(NOVA),
-        6 => Some(PULSAR),
-        7 => Some(QUASAR),
-        8 => Some(VELA),
-        9 => Some(CORVUS),
-        14 => Some(TOXOPID),
-        10 => Some(CRAWLER),
-        11 => Some(ATRAX),
-        12 => Some(SPIROCT),
-        15 => Some(FLARE),
-        16 => Some(HORIZON),
-        17 => Some(ZENITH),
-        18 => Some(ANTUMBRA),
-        20 => Some(MONO),
-        21 => Some(EnemySpec {
-            unit_type: 21,
-            entity_class: 18,
-            health: 400.0,
-            speed: 2.6,
-            attack_damage: 12.0,
-            attack_reload: 30.0,
-            attack_range: 130.0,
-        }),
-        22 => Some(EnemySpec {
-            unit_type: 22,
-            entity_class: 5,
-            health: 460.0,
-            speed: 2.5,
-            attack_damage: 10.0,
-            attack_reload: 24.0,
-            attack_range: 180.0,
-        }),
-        23 => Some(EnemySpec {
-            unit_type: 23,
-            entity_class: 23,
-            health: 6_000.0,
-            speed: 1.2,
-            attack_damage: 374.0,
-            attack_reload: 55.0,
-            attack_range: 140.0,
-        }),
-        24 => Some(EnemySpec {
-            unit_type: 24,
-            entity_class: 26,
-            health: 24_000.0,
-            speed: 0.8,
-            attack_damage: 0.0,
-            attack_reload: 1.0,
-            attack_range: 200.0,
-        }),
-        25 => Some(RISSO),
-        26 => Some(EnemySpec {
-            unit_type: 26,
-            entity_class: 20,
-            health: 600.0,
-            speed: 0.9,
-            attack_damage: 43.5,
-            attack_reload: 10.0,
-            attack_range: 220.0,
-        }),
-        27 => Some(EnemySpec {
-            unit_type: 27,
-            entity_class: 20,
-            health: 910.0,
-            speed: 0.85,
-            attack_damage: 85.0,
-            attack_reload: 65.0,
-            attack_range: 268.0,
-        }),
-        28 => Some(EnemySpec {
-            unit_type: 28,
-            entity_class: 20,
-            health: 11_000.0,
-            speed: 0.73,
-            attack_damage: 87.0,
-            attack_reload: 45.0,
-            attack_range: 260.0,
-        }),
-        29 => Some(EnemySpec {
-            unit_type: 29,
-            entity_class: 20,
-            health: 22_000.0,
-            speed: 0.62,
-            attack_damage: 1_250.0,
-            attack_reload: 110.0,
-            attack_range: 500.0,
-        }),
-        30 => Some(RETUSA),
-        31 => Some(EnemySpec {
-            unit_type: 31,
-            entity_class: 20,
-            health: 560.0,
-            speed: 0.83,
-            attack_damage: 23.0,
-            attack_reload: 5.0,
-            attack_range: 100.0,
-        }),
-        32 => Some(EnemySpec {
-            unit_type: 32,
-            entity_class: 20,
-            health: 870.0,
-            speed: 0.86,
-            attack_damage: 25.0,
-            attack_reload: 60.0,
-            attack_range: 200.0,
-        }),
-        33 => Some(EnemySpec {
-            unit_type: 33,
-            entity_class: 20,
-            health: 12_000.0,
-            speed: 0.7,
-            attack_damage: 80.0,
-            attack_reload: 30.0,
-            attack_range: 180.0,
-        }),
-        34 => Some(EnemySpec {
-            unit_type: 34,
-            entity_class: 20,
-            health: 20_000.0,
-            speed: 0.65,
-            attack_damage: 110.0,
-            attack_reload: 65.0,
-            attack_range: 300.0,
-        }),
-        // Campaign mechs (UnitTypes.java v159.7: alpha 150hp/3.0 speed,
-        // beta 170hp/3.3, gamma 220hp/3.55). ASTRA C07: these are world
-        // units/tick, same scale as dagger 0.5 is NOT applied here.
-        35 => Some(EnemySpec {
-            unit_type: 35,
-            entity_class: 4,
-            health: 150.0,
-            speed: 3.0,
-            attack_damage: 9.0,
-            attack_reload: 13.0,
-            attack_range: 145.0,
-        }),
-        36 => Some(EnemySpec {
-            unit_type: 36,
-            entity_class: 4,
-            health: 170.0,
-            speed: 3.3,
-            attack_damage: 11.0,
-            attack_reload: 13.0,
-            attack_range: 150.0,
-        }),
-        37 => Some(EnemySpec {
-            unit_type: 37,
-            entity_class: 4,
-            health: 220.0,
-            speed: 3.55,
-            attack_damage: 14.0,
-            attack_reload: 13.0,
-            attack_range: 160.0,
-        }),
-        13 => Some(EnemySpec {
-            unit_type: 13,
-            entity_class: 29,
-            health: 8_000.0,
-            speed: 0.62,
-            attack_damage: 40.0,
-            attack_reload: 9.0,
-            attack_range: 180.0,
-        }),
-        19 => Some(EnemySpec {
-            unit_type: 19,
-            entity_class: 3,
-            health: 22_000.0,
-            speed: 0.54,
-            attack_damage: 115.0,
-            attack_reload: 45.0,
-            attack_range: 300.0,
-        }),
-        // ---- Erekir units (UnitTypes.java v158.1 + unit_weapons.tsv) ----
-        38 => Some(EnemySpec {
-            unit_type: 38,
-            entity_class: 43,
-            health: 850.0,
-            speed: 0.75,
-            attack_damage: 30.0,
-            attack_reload: 50.0,
-            attack_range: 160.0,
-        }),
-        39 => Some(EnemySpec {
-            unit_type: 39,
-            entity_class: 43,
-            health: 2_100.0,
-            speed: 0.7,
-            attack_damage: 36.0,
-            attack_reload: 18.0,
-            attack_range: 130.0,
-        }),
-        40 => Some(EnemySpec {
-            unit_type: 40,
-            entity_class: 43,
-            health: 5_000.0,
-            speed: 0.64,
-            attack_damage: 90.0,
-            attack_reload: 80.0,
-            attack_range: 196.0,
-        }),
-        41 => Some(EnemySpec {
-            unit_type: 41,
-            entity_class: 43,
-            health: 11_000.0,
-            speed: 0.63,
-            attack_damage: 112.5,
-            attack_reload: 80.0,
-            attack_range: 180.0,
-        }),
-        42 => Some(EnemySpec {
-            unit_type: 42,
-            entity_class: 43,
-            health: 22_000.0,
-            speed: 0.48,
-            attack_damage: 270.0,
-            attack_reload: 100.0,
-            attack_range: 280.0,
-        }),
-        43 => Some(EnemySpec {
-            unit_type: 43,
-            entity_class: 24,
-            health: 680.0,
-            speed: 0.72,
-            attack_damage: 30.0,
-            attack_reload: 63.0,
-            attack_range: 138.0,
-        }),
-        44 => Some(EnemySpec {
-            unit_type: 44,
-            entity_class: 24,
-            health: 1_100.0,
-            speed: 0.6,
-            attack_damage: 22.5,
-            attack_reload: 33.0,
-            attack_range: 140.0,
-        }),
-        47 => Some(EnemySpec {
-            unit_type: 47,
-            entity_class: 24,
-            health: 6_500.0,
-            speed: 0.6,
-            attack_damage: 38.25,
-            attack_reload: 40.0,
-            attack_range: 231.0,
-        }),
-        48 => Some(EnemySpec {
-            unit_type: 48,
-            entity_class: 24,
-            health: 18_000.0,
-            speed: 1.1,
-            attack_damage: 195.0,
-            attack_reload: 130.0,
-            attack_range: 330.0,
-        }),
-        49 => Some(EnemySpec {
-            unit_type: 49,
-            entity_class: 45,
-            health: 600.0,
-            speed: 1.8,
-            attack_damage: 12.0,
-            attack_reload: 40.0,
-            attack_range: 150.0,
-        }),
-        50 => Some(EnemySpec {
-            unit_type: 50,
-            entity_class: 3,
-            health: 1_100.0,
-            speed: 2.0,
-            attack_damage: 22.0,
-            attack_reload: 35.0,
-            attack_range: 90.0,
-        }),
-        51 => Some(EnemySpec {
-            unit_type: 51,
-            entity_class: 3,
-            health: 2_300.0,
-            speed: 1.8,
-            attack_damage: 56.25,
-            attack_reload: 140.0,
-            attack_range: 180.0,
-        }),
-        52 => Some(EnemySpec {
-            unit_type: 52,
-            entity_class: 5,
-            health: 6_000.0,
-            speed: 1.1,
-            attack_damage: 52.5,
-            attack_reload: 55.0,
-            attack_range: 128.0,
-        }),
-        54 => Some(EnemySpec {
-            unit_type: 54,
-            entity_class: 5,
-            health: 12_000.0,
-            speed: 1.0,
-            attack_damage: 2.25,
-            attack_reload: 70.0,
-            attack_range: 100.0,
-        }),
-        // Neoplasm crawlers (UnitTypes.java 158.1). Latum's SpawnDeathAbility
-        // needs a live spec so death can spawn renal without a factory.
-        56 => Some(EnemySpec {
-            unit_type: 56,
-            entity_class: 46,
-            health: 500.0,
-            speed: 1.2,
-            attack_damage: 0.0,
-            attack_reload: 1.0,
-            attack_range: 8.0,
-        }),
-        57 => Some(EnemySpec {
-            unit_type: 57,
-            entity_class: 46,
-            health: 20_000.0,
-            speed: 1.0,
-            attack_damage: 0.0,
-            attack_reload: 1.0,
-            attack_range: 8.0,
-        }),
-        // ---- Remaining vanilla UnitTypes (UnitTypes.java / Blocks.java /
-        // BuildTurret.java v159.7). Entity classes confirmed against the
-        // desktop.jar 159.7 EntityMapping idMap bytecode: LegsUnit=24
-        // (anthicus), TimedKillUnit=39 (all MissileUnitType content),
-        // PayloadUnit=5 (evoke/incite/emanate), BlockUnitUnit=2 (block and
-        // the generated turret-unit-build-tower),
-        // BuildingTetherPayloadUnit=36 (manifold/assembly-drone).
-        // anthicus: hp/speed from UnitTypes.java; launcher bullet deals
-        // 0.75 x 2 shots and spawns the missile (range follows the disrupt
-        // launcher precedent because bullet speed is 0).
-        45 => Some(EnemySpec {
-            unit_type: 45,
-            entity_class: 24,
-            health: 2_700.0,
-            speed: 0.65,
-            attack_damage: 1.5,
-            attack_reload: 130.0,
-            attack_range: 100.0,
-        }),
-        // anthicus-missile: ExplosionBulletType(140f, 25f) on a shootOnDeath
-        // weapon (reload 1); range = splash radius.
-        46 => Some(EnemySpec {
-            unit_type: 46,
-            entity_class: 39,
-            health: 55.0,
-            speed: 3.35,
-            attack_damage: 140.0,
-            attack_reload: 1.0,
-            attack_range: 25.0,
-        }),
-        // quell-missile: ExplosionBulletType(110f, 25f) on death.
-        53 => Some(EnemySpec {
-            unit_type: 53,
-            entity_class: 39,
-            health: 45.0,
-            speed: 4.3,
-            attack_damage: 110.0,
-            attack_reload: 1.0,
-            attack_range: 25.0,
-        }),
-        // disrupt-missile: ExplosionBulletType(140f, 25f) on death.
-        55 => Some(EnemySpec {
-            unit_type: 55,
-            entity_class: 39,
-            health: 70.0,
-            speed: 4.6,
-            attack_damage: 140.0,
-            attack_reload: 1.0,
-            attack_range: 25.0,
-        }),
-        // Erekir core units: RepairBeamWeapon (reload 20, bullet maxRange
-        // 60/60/65) heals instead of damaging, so attack_damage stays 0.
-        58 => Some(EnemySpec {
-            unit_type: 58,
-            entity_class: 5,
-            health: 300.0,
-            speed: 5.6,
-            attack_damage: 0.0,
-            attack_reload: 20.0,
-            attack_range: 60.0,
-        }),
-        59 => Some(EnemySpec {
-            unit_type: 59,
-            entity_class: 5,
-            health: 500.0,
-            speed: 7.0,
-            attack_damage: 0.0,
-            attack_reload: 20.0,
-            attack_range: 60.0,
-        }),
-        60 => Some(EnemySpec {
-            unit_type: 60,
-            entity_class: 5,
-            health: 700.0,
-            speed: 7.5,
-            attack_damage: 0.0,
-            attack_reload: 20.0,
-            attack_range: 65.0,
-        }),
-        // Hidden internal `block` UnitType (hp 1, speed 0).
-        61 => Some(EnemySpec {
-            unit_type: 61,
-            entity_class: 2,
-            health: 1.0,
-            speed: 0.0,
-            attack_damage: 0.0,
-            attack_reload: 1.0,
-            attack_range: 8.0,
-        }),
-        // manifold / assembly-drone: BuildingTetherPayloadUnit flyers with
-        // no weapons (CargoAI / AssemblerAI).
-        62 => Some(EnemySpec {
-            unit_type: 62,
-            entity_class: 36,
-            health: 200.0,
-            speed: 3.5,
-            attack_damage: 0.0,
-            attack_reload: 1.0,
-            attack_range: 8.0,
-        }),
-        63 => Some(EnemySpec {
-            unit_type: 63,
-            entity_class: 36,
-            health: 90.0,
-            speed: 1.3,
-            attack_damage: 0.0,
-            attack_reload: 1.0,
-            attack_range: 8.0,
-        }),
-        // TargetDummyUnit created by the v160 target-dummy block.
-        64 => Some(EnemySpec {
-            unit_type: 64,
-            entity_class: 49,
-            health: 200.0,
-            speed: 1.1,
-            attack_damage: 0.0,
-            attack_reload: 1.0,
-            attack_range: 8.0,
-        }),
-        // Scathe missile family (Blocks.java): ExplosionBulletType splash
-        // damage on a shootOnDeath weapon (reload 1); range = splash radius.
-        65 => Some(EnemySpec {
-            unit_type: 65,
-            entity_class: 39,
-            health: 240.0,
-            speed: 4.6,
-            attack_damage: 1_000.0,
-            attack_reload: 1.0,
-            attack_range: 65.0,
-        }),
-        66 => Some(EnemySpec {
-            unit_type: 66,
-            entity_class: 39,
-            health: 500.0,
-            speed: 2.5,
-            attack_damage: 320.0,
-            attack_reload: 1.0,
-            attack_range: 120.0,
-        }),
-        67 => Some(EnemySpec {
-            unit_type: 67,
-            entity_class: 39,
-            health: 300.0,
-            speed: 4.4,
-            attack_damage: 1_800.0,
-            attack_reload: 1.0,
-            attack_range: 40.0,
-        }),
-        68 => Some(EnemySpec {
-            unit_type: 68,
-            entity_class: 39,
-            health: 50.0,
-            speed: 4.8,
-            attack_damage: 180.0,
-            attack_reload: 1.0,
-            attack_range: 35.0,
-        }),
-        // Generated by BuildTurret.init(): hp 1, speed 0, BlockUnitUnit.
-        69 => Some(EnemySpec {
-            unit_type: 69,
-            entity_class: 2,
-            health: 1.0,
-            speed: 0.0,
-            attack_damage: 0.0,
-            attack_reload: 1.0,
-            attack_range: 8.0,
-        }),
-        _ => None,
-    }
+    ((unit_type as usize) < crate::game::unit_types::UNIT_COUNT).then(|| registered_spec(unit_type))
 }

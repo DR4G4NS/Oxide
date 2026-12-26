@@ -1053,3 +1053,103 @@ fn assembler_module_in_transit_snapshots_and_actual_json_checkpoint_keep_payload
         assert!(loaded.payload.is_some());
     }
 }
+
+#[test]
+fn msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally() {
+    use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
+    use crate::network::world::BuildingCommand;
+    for block in 393..=395 {
+        for tier in 0..=1 {
+            let (mut world, source) = empty_assembler_with_input(block, tier, 0);
+            world.floors.fill(33);
+            world.tiles.remove(&source);
+            let (_, time, requirements) = assembler_plan(block, tier).unwrap();
+            let (unit, wall) = (requirements[0].0, requirements[1].0);
+            let unit_in_transit = tier == 0;
+            let incoming = if unit_in_transit { unit } else { wall };
+            {
+                let mut tile = world.tiles.get_mut(&ASSEMBLER_POSITION).unwrap();
+                tile.production_progress = time * 0.375;
+                tile.payload_inventory = vec![(unit, 2), (wall, 3)];
+                tile.payload = Some(Box::new(assembler_input_payload(incoming, unit_in_transit)));
+                tile.payload_accum = vec![-13.0, 2.0];
+                tile.payload_rotation = 95.0;
+                tile.stored_liquid = CYANOGEN_LIQUID;
+                tile.liquid_amount = 37.0;
+            }
+            let module = offset_position_by(ASSEMBLER_POSITION, 0, 18);
+            if tier == 1 {
+                let mut tile = world.tiles.get_mut(&module).unwrap();
+                tile.payload = Some(Box::new(assembler_input_payload(unit, true)));
+                tile.payload_accum = vec![4.0, -1.0];
+                tile.payload_rotation = 183.0;
+            }
+            let mut drone = ground_unit_on_tile(803, 63, ASSEMBLER_POSITION, 100.0, 1.0);
+            drone.team = 1;
+            world.enemies.insert(803, drone);
+            world.game_state.extras.assembler_drones.lock().insert(
+                ASSEMBLER_POSITION,
+                crate::state::game_state::AssemblerDroneBind {
+                    unit_ids: vec![803],
+                    progress: 0.0,
+                },
+            );
+            world.building_commands.insert(
+                ASSEMBLER_POSITION,
+                BuildingCommand {
+                    position: ASSEMBLER_POSITION,
+                    target_x: 210.0,
+                    target_y: 75.0,
+                },
+            );
+            let save = save_msav_world(&world).unwrap();
+            if let Ok(directory) = std::env::var("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+                std::fs::write(
+                    std::path::Path::new(&directory).join(format!("assembler-{block}-{tier}.msav")),
+                    &save,
+                )
+                .unwrap();
+            }
+            let loaded = load_msav_world(&save, "oxide-assembler").unwrap();
+            let tile = loaded.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+            assert_eq!(assembler_tier(&loaded, &tile), tier);
+            assert_eq!(
+                tile.production_progress,
+                time * 0.375,
+                "block={block} tier={tier}"
+            );
+            assert_eq!(tile.payload_inventory, [(unit, 2), (wall, 3)]);
+            assert_eq!(tile.payload_accum, [-13.0, 2.0]);
+            assert_eq!(tile.payload_rotation, 95.0);
+            assert_eq!(tile.liquid_amount, 37.0);
+            assert_eq!(loaded.assembler_drone_ids(ASSEMBLER_POSITION), [803]);
+            assert_eq!(loaded.enemies.get(&803).unwrap().unit_type, 63);
+            assert_eq!(loaded.enemies.get(&803).unwrap().entity_class, 36);
+            let target = loaded.building_commands.get(&ASSEMBLER_POSITION).unwrap();
+            assert_eq!((target.target_x, target.target_y), (210.0, 75.0));
+            drop(target);
+            match tile.payload.as_deref().unwrap() {
+                CarriedPayload::Unit(held) => assert_eq!(held.unit_type, incoming),
+                CarriedPayload::Build(held) => assert_eq!(held.tile.block, incoming),
+            }
+            if tier == 1 {
+                let module = loaded.tiles.get(&module).unwrap();
+                assert_eq!(module.payload_accum, [4.0, -1.0]);
+                assert_eq!(module.payload_rotation, 183.0);
+                assert!(
+                    matches!(module.payload.as_deref(), Some(CarriedPayload::Unit(held)) if held.unit_type == unit)
+                );
+            }
+            let power = HashMap::new();
+            let mut before = Vec::new();
+            let mut after = Vec::new();
+            let source = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+            encode_dynamic_tile_sync(&mut before, &source, &power, Some(&world)).unwrap();
+            encode_dynamic_tile_sync(&mut after, &tile, &power, Some(&loaded)).unwrap();
+            assert_eq!(
+                before, after,
+                "snapshot changed after MSAV reload, block={block}, tier={tier}"
+            );
+        }
+    }
+}

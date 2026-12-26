@@ -1407,6 +1407,7 @@ impl<'a> WorldView<'a> {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: Default::default(),
+            ability_data: Vec::new(),
             drown_progress: 0.0,
         };
         // P0-01: logic-spawned allies get their team's default controller.

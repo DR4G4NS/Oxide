@@ -113,8 +113,8 @@ fn partial_construct_reverses_over_480_ticks_and_preserves_breaking_plan() {
             let entity = encode_initial_entity_snapshot_in(&builder, None, Some(&world)).unwrap();
             fixture("partial-entity-360.bin", &entity);
             // Two counts, entity id, class, abilities, aim, controller,
-            // elevation, flag, health, shooting, mine tile and one mount.
-            let queue = 4 + 4 + 1 + 1 + 8 + 5 + 4 + 8 + 4 + 1 + 4 + 10;
+            // elevation, flag, health, shooting, mine tile and both Alpha mounts.
+            let queue = 4 + 4 + 1 + 1 + 8 + 5 + 4 + 8 + 4 + 1 + 4 + 1 + 2 * 9;
             assert_eq!(&entity[queue..queue + 4], &1i32.to_be_bytes());
             assert_eq!(entity[queue + 4], 1, "remote beam must be a break");
             assert_eq!(&entity[queue + 5..queue + 9], &ORIGIN.to_be_bytes());
