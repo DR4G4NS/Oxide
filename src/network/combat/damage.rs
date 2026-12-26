@@ -1754,13 +1754,30 @@ pub(crate) fn apply_enemy_splash_damage(
 // damage = 60 (so the power strike deals 60 * 3 = 180).
 /// A laser-absorbing structure intercepts the EMP before it reaches a unit
 /// or power building on the other side.
-fn emp_blocked(world: &DynamicWorld, team: u8, x: f32, y: f32, tx: f32, ty: f32) -> bool {
-    let packed = |x, y| (world_to_tile(x) << 16) | i32::from(world_to_tile(y) as u16);
-    crate::network::buildings::power::raycast_tiles(packed(x, y), packed(tx, ty), |cell| {
+pub(super) fn first_absorber(
+    world: &DynamicWorld,
+    team: u8,
+    from: (f32, f32),
+    to: (f32, f32),
+) -> Option<i32> {
+    let packed = |(x, y)| (world_to_tile(x) << 16) | i32::from(world_to_tile(y) as u16);
+    let mut hit = None;
+    crate::network::buildings::power::raycast_tiles(packed(from), packed(to), |cell| {
         let block = crate::network::buildings::effective_block(world, cell);
-        crate::game::content::block_stats(block).absorb_lasers
+        if crate::game::content::block_stats(block).absorb_lasers
             && effective_building_team(world, cell) != team
-    })
+        {
+            hit = Some(cell);
+            true
+        } else {
+            false
+        }
+    });
+    hit
+}
+
+fn emp_blocked(world: &DynamicWorld, team: u8, x: f32, y: f32, tx: f32, ty: f32) -> bool {
+    first_absorber(world, team, (x, y), (tx, ty)).is_some()
 }
 
 /// The electrical pulse follows radial damage. Its strength is independent

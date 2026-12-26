@@ -6135,6 +6135,8 @@ fn quell_and_disrupt_suppression_fields() {
     assert_eq!(heal_building_for_team(&world, near, 1, 50.0, 0.0), None);
     world.enemies.remove(&1);
     assert!(simulate_navanax_suppression(&world, 481.0));
+    assert!(world.heal_suppression.contains_key(&near));
+    assert!(simulate_navanax_suppression(&world, 1.0));
     assert!(!world.heal_suppression.contains_key(&near));
     assert!(heal_building_for_team(&world, near, 1, 50.0, 0.0).is_some());
 
@@ -6150,6 +6152,8 @@ fn quell_and_disrupt_suppression_fields() {
     assert!(simulate_navanax_suppression(&world, 180.0));
     assert!(world.heal_suppression.contains_key(&near));
     assert!(simulate_navanax_suppression(&world, 721.0));
+    assert!(world.heal_suppression.contains_key(&near));
+    assert!(simulate_navanax_suppression(&world, 1.0));
     assert!(!world.heal_suppression.contains_key(&near));
 }
 

@@ -319,5 +319,75 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
     }
 }
 
+/// Rotate the local offset around the unit before the field is queried.
+fn center(u: &EnemyUnit, s: &FieldStats) -> (f32, f32) {
+    let angle = (u.rotation - 90.) * (std::f32::consts::PI / 180.);
+    let (sin, cos) = (crate::game::arc_sin(angle), crate::game::arc_cos(angle));
+    (u.x + (s.x * cos - s.y * sin), u.y + (s.x * sin + s.y * cos))
+}
+
+fn activations(world: &DynamicWorld, kind: u8, dt: f32) -> Vec<(EnemyUnit, &'static FieldStats)> {
+    use crate::game::abilities::{field, SUPPRESSION};
+    let mut result = vec![];
+    for id in world.active_unit_ids() {
+        let Some(s) = world
+            .enemies
+            .get(&id)
+            .filter(|u| u.health > 0.)
+            .and_then(|u| field(u.unit_type, kind))
+        else {
+            continue;
+        };
+        let Some(mut u) = world.enemies.get_mut(&id).filter(|u| u.unit_type == s.unit) else {
+            continue;
+        };
+        // Suppression's reload describes effect duration. Its pulse period
+        // is the maximum delay, including on the slow Disrupt emitter.
+        let period = if kind == SUPPRESSION {
+            s.duration
+        } else {
+            s.reload
+        };
+        let timer = &mut u.ability_runtime.get_or_insert_with(Default::default).timer;
+        *timer += dt;
+        if *timer >= period {
+            *timer = 0.;
+            result.push((u.clone(), s));
+        }
+    }
+    result
+}
+
+pub(crate) fn suppress(world: &DynamicWorld, delta: f32) -> bool {
+    use crate::game::{abilities::SUPPRESSION, content::block_placement};
+    let dt = delta.max(0.);
+    let mut changed = !world.heal_suppression.is_empty();
+    world.heal_suppression.retain(|_, t| {
+        *t -= dt;
+        *t >= 0.
+    });
+    for (u, s) in activations(world, SUPPRESSION, dt) {
+        let (x, y) = center(&u, s);
+        let duration = s.reload + 1.;
+        super::targeting::visit_structures(world, |b| {
+            if b.block <= 0 || u.team == b.team || block_placement(b.block).privileged {
+                return;
+            }
+            let t = b.target();
+            if within(x, y, t.point.0, t.point.1, s.range + t.radius) {
+                world
+                    .heal_suppression
+                    .entry(b.pos)
+                    .and_modify(|time| *time = time.max(duration))
+                    .or_insert(duration);
+                changed = true;
+            }
+        });
+    }
+    changed
+}
+
+pub(crate) mod energy;
+
 #[cfg(test)]
 mod tests;

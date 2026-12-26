@@ -78,6 +78,12 @@ pub(crate) fn simulate_regen_projectors(
         let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
         };
+        if !snapshot.enabled || building_heal_suppressed(world, key, snapshot.block) {
+            if let Some(mut t) = world.tiles.get_mut(&key) {
+                t.transport_progress = 0.;
+            }
+            continue;
+        }
         let center_x = (snapshot.position >> 16) as i16 as f32 * 8.0;
         let center_y = snapshot.position as i16 as f32 * 8.0;
         let half_extent = 28.0 * 8.0 / 2.0;
@@ -91,11 +97,13 @@ pub(crate) fn simulate_regen_projectors(
                 tile.block != 0
                     && tile.team == snapshot.team
                     && in_range(tile.position)
+                    && !building_heal_suppressed(world, tile.position, tile.block)
                     && dynamic_tile_health(&tile)
                         < crate::game::content::block_health(tile.block) - 0.0001
             }) || world.base_buildings.iter().any(|building| {
                 building.team == snapshot.team
                     && in_range(building.position)
+                    && !building_heal_suppressed(world, building.position, building.block)
                     && building.health < crate::game::content::block_health(building.block) - 0.0001
             }) || (in_range(crate::network::world::core_position_for_team(
                 world,
@@ -139,11 +147,12 @@ pub(crate) fn simulate_regen_projectors(
         }
         let multiplier = if optional { 2.0 } else { 1.0 };
         let heal_fraction = multiplier * (4.0 / 60.0) * scaled_delta * efficiency / 100.0;
-        for target in world
-            .tiles
-            .iter()
-            .filter(|tile| tile.block != 0 && tile.team == snapshot.team && in_range(tile.position))
-        {
+        for target in world.tiles.iter().filter(|tile| {
+            tile.block != 0
+                && tile.team == snapshot.team
+                && in_range(tile.position)
+                && !building_heal_suppressed(world, tile.position, tile.block)
+        }) {
             let maximum = crate::game::content::block_health(target.block);
             if dynamic_tile_health(&target) < maximum - 0.0001 {
                 dynamic_heals
@@ -152,11 +161,11 @@ pub(crate) fn simulate_regen_projectors(
                     .or_insert(maximum * heal_fraction);
             }
         }
-        for target in world
-            .base_buildings
-            .iter()
-            .filter(|building| building.team == snapshot.team && in_range(building.position))
-        {
+        for target in world.base_buildings.iter().filter(|building| {
+            building.team == snapshot.team
+                && in_range(building.position)
+                && !building_heal_suppressed(world, building.position, building.block)
+        }) {
             let maximum = crate::game::content::block_health(target.block);
             if target.health < maximum - 0.0001 {
                 base_heals
@@ -412,7 +421,7 @@ pub(crate) fn block_can_emp_boost(block: i16) -> bool {
 }
 
 pub(crate) fn block_is_suppressable(block: i16) -> bool {
-    matches!(block, 245 | 246 | 253) // mend and regen projectors
+    crate::game::content::block_stats(block).suppressable
 }
 
 pub(crate) fn building_heal_suppressed(world: &DynamicWorld, position: i32, block: i16) -> bool {
@@ -420,7 +429,7 @@ pub(crate) fn building_heal_suppressed(world: &DynamicWorld, position: i32, bloc
         && world
             .heal_suppression
             .get(&position)
-            .is_some_and(|t| *t > 0.0)
+            .is_some_and(|t| *t >= 0.0)
 }
 
 // Oct ForceFieldAbility(140, 4, 7000, 60*8, 8, 0) values (UnitTypes.java
@@ -641,82 +650,7 @@ pub(crate) fn tecta_shield_arc_absorb(
     false
 }
 
-pub(crate) fn simulate_navanax_suppression(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    let mut changed = false;
-    let keys: Vec<_> = world
-        .heal_suppression
-        .iter()
-        .map(|entry| *entry.key())
-        .collect();
-    for position in keys {
-        if let Some(mut remaining) = world.heal_suppression.get_mut(&position) {
-            *remaining = (*remaining - delta_ticks.max(0.0)).max(0.0);
-            if *remaining <= 0.0 {
-                drop(remaining);
-                world.heal_suppression.remove(&position);
-            }
-            changed = true;
-        }
-    }
-    // SuppressionFieldAbility: pulse every maxDelay (90), duration = reload+1.
-    // Navanax 34: range 200, reload 90. Quell 52: range 200, reload 480.
-    // Disrupt 54: range 320, reload 900 (only the active middle field).
-    let sources: Vec<_> = world
-        .enemies
-        .iter()
-        .filter_map(|unit| {
-            let (range, duration) = match unit.unit_type {
-                34 => (200.0, 91.0),
-                52 => (200.0, 481.0),
-                54 => (320.0, 901.0),
-                _ => return None,
-            };
-            Some((unit.id, unit.team, unit.x, unit.y, range, duration))
-        })
-        .collect();
-    for (source_id, team, x, y, range, duration) in sources {
-        let activations = {
-            let Some(mut source) = world.enemies.get_mut(&source_id) else {
-                continue;
-            };
-            source.tertiary_attack_reload += delta_ticks.max(0.0);
-            let activations = (source.tertiary_attack_reload / 90.0).floor() as usize;
-            source.tertiary_attack_reload %= 90.0;
-            activations
-        };
-        if activations == 0 {
-            continue;
-        }
-        let mut seen = HashSet::new();
-        let mut positions: Vec<_> = world
-            .tiles
-            .iter()
-            .filter(|tile| tile.block != 0 && tile.team != team && seen.insert(tile.position))
-            .filter_map(|tile| {
-                let tile_x = (tile.position >> 16) as i16 as f32 * 8.0;
-                let tile_y = tile.position as i16 as f32 * 8.0;
-                ((tile_x - x).hypot(tile_y - y) <= range).then_some(tile.position)
-            })
-            .collect();
-        positions.extend(world.base_buildings.iter().filter_map(|building| {
-            if building.team == team || !seen.insert(building.position) {
-                return None;
-            }
-            let building_x = (building.position >> 16) as i16 as f32 * 8.0;
-            let building_y = building.position as i16 as f32 * 8.0;
-            ((building_x - x).hypot(building_y - y) <= range).then_some(building.position)
-        }));
-        for position in positions {
-            let _ = world
-                .heal_suppression
-                .entry(position)
-                .and_modify(|remaining| *remaining = remaining.max(duration))
-                .or_insert(duration);
-            changed = true;
-        }
-    }
-    changed
-}
+pub(crate) use crate::network::combat::abilities::suppress as simulate_navanax_suppression;
 
 pub(crate) const FORCE_PROJECTOR_BLOCK: i16 = 249;
 pub(crate) const FORCE_RADIUS: f32 = 101.7;

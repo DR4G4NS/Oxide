@@ -1063,11 +1063,3 @@ pub fn spawn_world_simulation(
         }
     });
 }
-
-#[derive(Clone, Copy)]
-enum AegiresFieldTarget {
-    Unit(i32, bool),
-    Player(i32),
-    Building(i32, bool),
-    Core,
-}

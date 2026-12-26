@@ -130,7 +130,11 @@ pub(crate) fn simulate_unit_repair_towers(
     let keys: Vec<i32> = world
         .tiles
         .iter()
-        .filter(|tile| tile.block == UNIT_REPAIR_TOWER && tile.enabled)
+        .filter(|tile| {
+            tile.block == UNIT_REPAIR_TOWER
+                && tile.enabled
+                && !super::building_heal_suppressed(world, tile.position, tile.block)
+        })
         .map(|tile| *tile.key())
         .collect();
     let mut changed = false;
@@ -179,7 +183,11 @@ pub(crate) fn simulate_build_towers(
     let keys: Vec<i32> = world
         .tiles
         .iter()
-        .filter(|tile| tile.block == BUILD_TOWER && tile.enabled)
+        .filter(|tile| {
+            tile.block == BUILD_TOWER
+                && tile.enabled
+                && !super::building_heal_suppressed(world, tile.position, tile.block)
+        })
         .map(|tile| *tile.key())
         .collect();
     let mut changed = false;

@@ -212,7 +212,7 @@ pub(super) fn find_building(
     under: bool,
 ) -> Option<Structure> {
     let mut best: Option<(f32, f32, Structure)> = None;
-    let mut consider = |s: Structure| {
+    let consider = |s: Structure| {
         if s.team == 0 || (s.team == team) != friend || s.health <= 0.0 || s.block <= 0 {
             return;
         }
@@ -234,6 +234,13 @@ pub(super) fn find_building(
             best = Some((priority, d, s));
         }
     };
+    visit_structures(world, consider);
+    best.map(|(_, _, s)| s)
+}
+
+/// Visit every root building once, including static buildings and all cores.
+/// The callback must not look up another tile while a map guard is held.
+pub(super) fn visit_structures(world: &DynamicWorld, mut consider: impl FnMut(Structure)) {
     let mut seen = std::collections::HashSet::new();
     for t in world.tiles.iter() {
         seen.insert(t.position);
@@ -252,7 +259,6 @@ pub(super) fn find_building(
         }
     }
     visit_cores(world, consider);
-    best.map(|(_, _, s)| s)
 }
 
 /// A ray through any occupied tile resolves to the owning building.

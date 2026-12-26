@@ -236,3 +236,5 @@ fn team_tree_retains_traversal_order_after_subdivision_and_boundary_crossings() 
         std::fs::write(std::path::Path::new(&dir).join("field-order.bin"), stream).unwrap();
     }
 }
+
+mod area;

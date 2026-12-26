@@ -578,10 +578,32 @@ pub(crate) fn heal_building_for_team(
     percent: f32,
     amount: f32,
 ) -> Option<f32> {
+    heal_owned_building(world, position, team, percent, amount, true)
+}
+
+/// Direct Healthc.heal is independent of a projector's own ability to
+/// operate. EnergyFieldAbility has already filtered its candidates.
+pub(crate) fn heal_direct(
+    world: &DynamicWorld,
+    position: i32,
+    team: u8,
+    amount: f32,
+) -> Option<f32> {
+    heal_owned_building(world, position, team, 0., amount, false)
+}
+
+fn heal_owned_building(
+    world: &DynamicWorld,
+    position: i32,
+    team: u8,
+    percent: f32,
+    amount: f32,
+    check_suppression: bool,
+) -> Option<f32> {
     if let Some(mut tile) = world.tiles.get_mut(&position) {
         if tile.block == 0
             || tile.team != team
-            || building_heal_suppressed(world, position, tile.block)
+            || (check_suppression && building_heal_suppressed(world, position, tile.block))
         {
             return None;
         }
@@ -595,7 +617,9 @@ pub(crate) fn heal_building_for_team(
         return Some(health);
     }
     let mut building = world.base_buildings.get_mut(&position)?;
-    if building.team != team || building_heal_suppressed(world, position, building.block) {
+    if building.team != team
+        || (check_suppression && building_heal_suppressed(world, position, building.block))
+    {
         return None;
     }
     let maximum = crate::game::content::block_health(building.block);

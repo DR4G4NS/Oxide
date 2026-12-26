@@ -28,6 +28,8 @@ pub fn after_placement(
         .get(&position)
         .map(|t| (occupied_cells(position, &t), t.block))
     {
+        // A replacement has a fresh BuildingComp.healSuppressionTime.
+        world.heal_suppression.remove(&position);
         crate::network::units::mining::update_ore_index(world, &cells, block);
         if matches!(block,377..=383|386..=392) {
             if let Some(Some(command)) =

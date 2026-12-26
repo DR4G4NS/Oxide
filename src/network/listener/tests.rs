@@ -8610,6 +8610,8 @@ fn navanax_suppression_blocks_allied_healing() {
     assert!(world.heal_suppression.contains_key(&mend_position));
     world.enemies.remove(&51);
     assert!(simulate_navanax_suppression(&world, 91.0));
+    assert!(world.heal_suppression.contains_key(&mend_position));
+    assert!(simulate_navanax_suppression(&world, 1.0));
     assert!(!world.heal_suppression.contains_key(&mend_position));
     assert!(heal_building_for_team(&world, mend_position, 1, 50.0, 0.0).is_some());
 }

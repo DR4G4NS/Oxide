@@ -96,6 +96,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckCargo.java"),
          str(REPO_ROOT / "tools/inspect/CheckStackLines.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnloader.java"),
+         str(REPO_ROOT / "tools/inspect/CheckArea.java"),
          str(REPO_ROOT / "tools/inspect/CheckFields.java"),
          str(REPO_ROOT / "tools/inspect/CheckPads.java"),
          str(REPO_ROOT / "tools/inspect/CheckDrivers.java"),
@@ -451,6 +452,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unloader_balances_four_neighbors_and_core_access_over_960_ticks",
         ], "CheckUnloader", f"OK unloader build={target.build} ticks=3840")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "offensive_fields_follow_offsets_suppression_boundaries_and_energy_interception",
+        ], "CheckArea", f"OK area fields build={target.build} suppressed=10770 pulses=69 targets=105840 buildings=51840")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unit_fields_track_individual_reload_attachment_range_and_smart_healing",
             "team_tree_retains_traversal_order_after_subdivision_and_boundary_crossings",
