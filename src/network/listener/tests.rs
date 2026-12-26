@@ -6667,7 +6667,17 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
 
     assert!(simulate_waves_and_enemies(&world, &connections, 6.0).0);
     assert!(!world.enemies.contains_key(&1));
-    assert_eq!(*world.game_state.core_health.read(), 6000.0 - 81.0);
+    assert_eq!(*world.game_state.core_health.read(), 6000.0);
+    assert_eq!(
+        world
+            .projectiles
+            .iter()
+            .filter(|b| b.bullet_id == 21)
+            .count(),
+        1
+    );
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(*world.game_state.core_health.read(), 5880.32);
     assert_eq!(world.enemies.get(&4).unwrap().health, 60.0);
     assert_eq!(world.enemies.get(&5).unwrap().shield, 2.4);
     let horizon = world.enemies.get(&2).unwrap();

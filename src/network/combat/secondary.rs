@@ -6,7 +6,7 @@ use super::projectiles::{
 };
 use super::{frame_generated_packet, CREATE_BULLET_PACKET_ID};
 use crate::game::bullet_catalog::{bullet_collision, bullet_stats, BulletStats};
-use crate::game::{arc_angle, arc_cos, arc_sin};
+use crate::game::{arc_angle, offset_degrees};
 use crate::network::outbound::FrameEmit;
 use crate::network::world::{DynamicWorld, Projectile};
 use std::sync::atomic::Ordering;
@@ -89,6 +89,22 @@ pub(super) struct Shot {
 
 impl Shot {
     pub(super) fn create(self, world: &DynamicWorld, out: &dyn FrameEmit) -> Option<i32> {
+        self.launch(world, out, None)
+    }
+    pub(super) fn create_from_unit(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        unit: &crate::network::world::EnemyUnit,
+    ) -> Option<i32> {
+        self.launch(world, out, Some(unit))
+    }
+    fn launch(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        unit: Option<&crate::network::world::EnemyUnit>,
+    ) -> Option<i32> {
         let Self {
             owner,
             kind,
@@ -112,7 +128,14 @@ impl Shot {
             );
         }
         let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-        let scale = owner.multiplier(world);
+        let scale = unit.map_or_else(
+            || owner.multiplier(world),
+            |unit| {
+                super::effective_unit_damage_multiplier(unit)
+                    * fire_damage_rule(world, owner.team, false)
+            },
+        );
+        let velocity = unit.map_or_else(|| owner.velocity(world), |u| (u.velocity_x, u.velocity_y));
         let collision = bullet_collision(kind);
         let mut p = Projectile {
             target_id: -1,
@@ -151,7 +174,7 @@ impl Shot {
             aim_x: -1.0,
             aim_y: -1.0,
         };
-        p.initialize_motion(world, id, angle, speed, owner.velocity(world), b);
+        p.initialize_motion(world, id, angle, speed, velocity, b);
         let (angle, speed) = p.emission().unwrap_or((angle, speed));
         if let Ok(payload) = encode_create_bullet_payload(
             kind,
@@ -203,10 +226,7 @@ pub(super) fn fragments(
             let life = b.frag_life_min + rand.next_float() * (b.frag_life_max - b.frag_life_min);
             (len, a, speed, life)
         };
-        let offset = (
-            arc_cos(angle.to_radians()) * len,
-            arc_sin(angle.to_radians()) * len,
-        );
+        let offset = offset_degrees(angle, len);
         let shot = Shot {
             owner,
             kind: b.frag_bullet,

@@ -570,21 +570,8 @@ pub fn simulate_waves_and_enemies(
         }
         if shooting {
             if enemy.unit_type == CRAWLER.unit_type {
-                if let Some((position, _, _)) = building_target {
-                    // dashmap-guard: allow DM900 reason="damage_building operates on world.tiles, while this live guard belongs to world.enemies"
-                    if let Some((destroyed, health)) =
-                        damage_building(world, position, enemy.attack_damage * damage_multiplier)
-                    {
-                        if destroyed {
-                            destroyed_buildings.insert(position);
-                            health_updates.remove(&position);
-                        } else {
-                            health_updates.insert(position, health);
-                        }
-                    }
-                } else {
-                    core_damage += enemy.attack_damage * damage_multiplier;
-                }
+                // The death weapon schedules the explosion once. Its blast
+                // hits the surrounding bodies and the covered building cells.
                 exploded.push(enemy.id);
                 continue;
             }
@@ -1103,11 +1090,7 @@ pub fn simulate_waves_and_enemies(
         world.enemies.insert(enemy.id, enemy);
     }
     for id in exploded {
-        world.enemies.remove(&id);
-        world.unregister_unit_group(id);
-        // P0-01: kamikaze deaths previously leaked the unit's order; control
-        // associations die with the unit.
-        crate::network::units::detach_unit_control(world, id);
+        kill_enemy(world, out, id);
     }
     if core_damage > 0.0 {
         // The wave enemy attacks the sharded core (team 1) in survival/attack.

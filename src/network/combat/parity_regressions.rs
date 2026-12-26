@@ -455,6 +455,8 @@ fn parity_missile_proximity_detonation_matches_official_acquisition_and_layers()
                 "missile{missile_type} target{target_type} distance{distance} team{team}"
             );
             if expected {
+                assert_eq!(world.enemies.get(&42).unwrap().health, 10_000.0);
+                simulate_projectiles(&world, &out, 1.0);
                 assert!(world.enemies.get(&42).unwrap().health < 10_000.0);
             }
         }

@@ -68,6 +68,7 @@ pub(crate) use turrets::{
 mod contact;
 mod homing;
 mod motion;
+mod mounts;
 mod projectiles;
 pub(crate) use projectiles::{
     encode_create_bullet_payload, encode_projectile_replay_payload, enemy_projectile_volley,
@@ -2161,3 +2162,6 @@ mod wall_tests;
 
 #[cfg(test)]
 mod secondary_tests;
+
+#[cfg(test)]
+mod mount_tests;

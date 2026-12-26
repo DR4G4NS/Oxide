@@ -201,7 +201,11 @@ impl Projectile {
             y: self.source_y,
             vx,
             vy,
-            age: 0.0,
+            age: if stats.instant_disappear {
+                lifetime + 1.0
+            } else {
+                0.0
+            },
             weave,
             initial_angle: angle,
             launched: *world.game_state.simulation_time.read(),

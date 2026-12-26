@@ -6161,18 +6161,27 @@ fn latum_spawns_five_renale_on_death() {
 /// firing death-explosion bullet 193 whose createFrags fan (fragBullets=5,
 /// fragSpread=20) produces frags at deathRotation + {-40,-20,0,+20,+40}
 /// degrees; each frag has spawnUnit -> scathe-missile-surge-split (68).
-/// Each split spawns at death point + trns(angle, range(1..7)) with its
-/// rotation set to that angle; the range offset is deterministic per
-/// (dying unit id, frag index).
+/// The split offsets are relative to the muzzle, sampled from the Arc stream.
 #[test]
 fn surge_missile_death_inserts_five_splits_in_frag_fan() {
     let world = erekir_test_world();
     let connections = DashMap::new();
-    let tile = (10 << 16) | 10;
+    let tile = (12 << 16) | 10;
     let mut unit = ground_unit_on_tile(1, 67, tile, 300.0, 0.0);
+    unit.x = 96.0;
+    unit.y = 80.0;
     unit.rotation = 90.0;
     world.enemies.insert(1, unit);
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
     kill_enemy(&world, &connections, 1);
+    assert_eq!(world.projectiles.len(), 1);
+    simulate_projectiles(&world, &connections, 1.0);
     assert!(!world.enemies.contains_key(&1));
     let splits: Vec<_> = world
         .enemies
@@ -6181,17 +6190,14 @@ fn surge_missile_death_inserts_five_splits_in_frag_fan() {
         .map(|unit| (unit.team, unit.x, unit.y, unit.rotation, unit.health))
         .collect();
     assert_eq!(splits.len(), 5);
-    let center_x = 10.0 * 8.0 + 4.0;
-    let center_y = 10.0 * 8.0 + 4.0;
-    for (index, expected_angle) in [50.0f32, 70.0, 90.0, 110.0, 130.0].iter().enumerate() {
-        // Mirror of the implementation's deterministic offset.
-        let mut rng = crate::network::combat::DetRand::new((1u64 << 8) | (index as u64 + 1));
-        let len = 1.0 + rng.unit_f32() * (7.0 - 1.0);
-        let radians = (*expected_angle).to_radians();
-        let (expected_x, expected_y) = (
-            center_x + radians.cos() * len,
-            center_y + radians.sin() * len,
-        );
+    // Initialized surge missile, 90 degrees, seed 1111 in the JAR.
+    for (expected_angle, expected_x, expected_y) in [
+        (50.0, 103.723434, 86.24552),
+        (70.0, 101.842316, 85.31347),
+        (90.0, 101.0, 84.97311),
+        (110.0, 99.247284, 87.81396),
+        (130.0, 98.23218, 86.29842),
+    ] {
         let entry = splits
             .iter()
             .find(|split| (split.3 - expected_angle).abs() < 0.001)
@@ -6220,83 +6226,76 @@ fn other_scathe_family_deaths_insert_no_split() {
     for id in 1..=3 {
         kill_enemy(&world, &connections, id);
     }
+    simulate_projectiles(&world, &connections, 1.0);
     assert!(world.enemies.is_empty());
 }
 
-/// Vanilla scathe damage model (Blocks.java v159.7): the launcher bullets
-/// 186/189/192 carry NO splash; each missile's shootOnDeath death explosion
-/// applies its own splash at the DEATH point with buildingDamageMultiplier
-/// 0.1: 65 -> ExplosionBulletType(1000f, 65f), 66 -> (320f, 120f),
-/// 67 -> (1800f, 40f), 68 -> (180f, 35f).
+/// Building health after the first projectile tick, including falloff and
+/// lightning. The second wall lies outside the largest splash radius.
 #[test]
 fn scathe_missile_deaths_apply_death_explosion_splash() {
-    let cases: &[(i16, f32, f32)] = &[
-        (65, 1_000.0, 65.0),
-        (66, 320.0, 120.0),
-        (67, 1_800.0, 40.0),
-        (68, 180.0, 35.0),
-    ];
-    for &(unit_type, splash, radius) in cases.iter() {
+    for (unit_type, expected_near) in [(65, 4900.947), (66, 4968.089), (67, 4779.5), (68, 4957.588)]
+    {
         let world = erekir_test_world();
         let connections = DashMap::new();
-        // Missile dies at tile (12,10) centre (100, 84). Walls (block 216,
-        // health 320, armor 0) at (14,10) sit ~16u away -- inside every
-        // radius above; the wall at (28,10) sits ~128u away -- outside all.
-        let missile_tile = (12 << 16) | 10;
-        let health = crate::network::units::enemy_spec(unit_type).unwrap().health;
-        world.enemies.insert(
-            1,
-            ground_unit_on_tile(1, unit_type, missile_tile, health, 0.0),
-        );
+        let mut missile = ground_unit_on_tile(1, unit_type, (12 << 16) | 10, 240.0, 0.0);
+        missile.x = 96.0;
+        missile.y = 80.0;
+        missile.rotation = 90.0;
+        world.enemies.insert(1, missile);
         let near = (14 << 16) | 10;
         let far = (28 << 16) | 10;
         for position in [near, far] {
             let mut wall = erekir_tile(position, 216, 0);
-            wall.health = crate::game::content::block_health(216);
+            wall.health = 5000.0;
             world.tiles.insert(position, wall);
         }
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
         kill_enemy(&world, &connections, 1);
-        // Buildings take splash * buildingDamageMultiplier (0.1).
-        let expected_near = crate::game::content::block_health(216) - splash * 0.1;
+        assert_eq!(world.projectiles.len(), 1);
+        simulate_projectiles(&world, &connections, 1.0);
         assert!(
             (world.tiles.get(&near).unwrap().health - expected_near).abs() < 0.001,
-            "unit {unit_type} splash {splash} r{radius}: near wall {}",
+            "unit {unit_type} wall health {}",
             world.tiles.get(&near).unwrap().health
         );
-        assert!(
-            (world.tiles.get(&far).unwrap().health - crate::game::content::block_health(216)).abs()
-                < 0.001,
-            "unit {unit_type}: far wall must stay outside radius {radius}"
-        );
+        assert_eq!(world.tiles.get(&far).unwrap().health, 5000.0);
     }
 }
 
-/// Bullet 193 (scathe-missile-surge death): lightning = 10 x 45 damage with
-/// lightningLength = 12 -> six segments per root; bullet 195 (surge-split
-/// death): lightning = 4 x 25 with lightningLength = 6 -> three segments per
-/// root. With exactly one opposing unit inside the 30u chain box every root
-/// hits it once, so the total is deterministic: roots * lightningDamage.
+/// The initialized target takes a distance-scaled blast followed by ten
+/// 45-damage segments or four 25-damage segments on the same tick.
 #[test]
 fn surge_family_deaths_chain_deterministic_lightning() {
-    let cases: &[(i16, usize, f32, f32)] = &[(67, 10, 45.0, 1_800.0), (68, 4, 25.0, 180.0)];
-    for &(unit_type, roots, lightning_damage, splash) in cases.iter() {
+    for (unit_type, expected) in [(67, 2949.8474), (68, 4742.84)] {
         let world = erekir_test_world();
         let connections = DashMap::new();
-        let missile_tile = (12 << 16) | 10;
-        let health = crate::network::units::enemy_spec(unit_type).unwrap().health;
-        world.enemies.insert(
-            1,
-            ground_unit_on_tile(1, unit_type, missile_tile, health, 0.0),
-        );
-        // One opposing (team 1) dagger ~16u from the death point. C06: splash
-        // hits live EnemyUnits on the opposing team, same as vanilla
-        // ExplosionBulletType, then the lightning chain walks that body.
-        let mut victim = ground_unit_on_tile(2, 0, (14 << 16) | 10, 5_000.0, 0.0);
+        let mut missile = ground_unit_on_tile(1, unit_type, (12 << 16) | 10, 240.0, 0.0);
+        missile.x = 96.0;
+        missile.y = 80.0;
+        missile.rotation = 90.0;
+        world.enemies.insert(1, missile);
+        let mut victim = ground_unit_on_tile(2, 0, (14 << 16) | 10, 5000.0, 0.0);
+        victim.x = 112.0;
+        victim.y = 80.0;
         victim.team = 1;
         world.enemies.insert(2, victim);
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
         kill_enemy(&world, &connections, 1);
-        crate::network::combat::simulate_projectiles(&world, &connections, 1.0);
-        let expected = 5_000.0 - splash - roots as f32 * lightning_damage;
+        assert_eq!(world.projectiles.len(), 1);
+        simulate_projectiles(&world, &connections, 1.0);
         let health = world.enemies.get(&2).unwrap().health;
         assert!(
             (health - expected).abs() < 0.001,
@@ -6307,40 +6306,43 @@ fn surge_family_deaths_chain_deterministic_lightning() {
 
 /// Enemy-team scathe missiles keep their split fan through the explosion:
 /// killing a surge missile inserts the five surge-splits AND applies the
-/// 1800/40 death explosion (walls within 40u take 180).
+/// 1800/40 death explosion together with the returning sparks.
 #[test]
 fn surge_missile_death_applies_explosion_and_keeps_split_fan() {
     let world = erekir_test_world();
     let connections = DashMap::new();
     let missile_tile = (12 << 16) | 10;
     let mut unit = ground_unit_on_tile(1, 67, missile_tile, 300.0, 0.0);
+    unit.x = 96.0;
+    unit.y = 80.0;
     unit.rotation = 90.0;
     world.enemies.insert(1, unit);
     let near = (14 << 16) | 10;
     let mut wall = erekir_tile(near, 216, 0);
-    wall.health = crate::game::content::block_health(216);
+    wall.health = 5000.0;
     world.tiles.insert(near, wall);
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
     kill_enemy(&world, &connections, 1);
+    assert_eq!(world.projectiles.len(), 1);
+    simulate_projectiles(&world, &connections, 1.0);
     let splits = world
         .enemies
         .iter()
         .filter(|entry| entry.unit_type == 68)
         .count();
     assert_eq!(splits, 5);
-    let expected_near = crate::game::content::block_health(216) - 1_800.0 * 0.1;
+    let expected_near = 4779.5;
     assert!((world.tiles.get(&near).unwrap().health - expected_near).abs() < 0.001);
 }
 
-/// Vanilla createFrags of the scathe death explosions (Blocks.java v159.7):
-/// explosion 187 (scathe-missile death) carries fragBullets = 7 artillery
-/// shells -- bullet 188, splash 100 / radius 40, buildingDamageMultiplier
-/// 0.1; explosion 190 (scathe-missile-phase death) carries 7 shells --
-/// bullet 191, splash 120 / radius 56, multiplier 0.2. The shells are real
-/// short-lived projectiles with no direct hit (collides = false). Explosions
-/// 193/195 carry no artillery frags (193's frag is the spawnUnit carrier of
-/// the surge-split chain).
-/// The frag fan geometry is a pure function of (dying unit id, frag index):
-/// two identical kills must insert identical projectile sets across runs.
+/// The seven projectiles use Arc's global stream for offsets and speed.
+/// Replaying a seed must reproduce the entire fan.
 #[test]
 fn scathe_frag_fan_is_deterministic_across_runs() {
     let run = || -> Vec<(f32, f32, f32, f32, f32)> {
@@ -6349,7 +6351,16 @@ fn scathe_frag_fan_is_deterministic_across_runs() {
         let mut unit = ground_unit_on_tile(1, 65, (12 << 16) | 10, 240.0, 0.0);
         unit.rotation = 37.0;
         world.enemies.insert(1, unit);
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
         kill_enemy(&world, &connections, 1);
+        assert_eq!(world.projectiles.len(), 1);
+        simulate_projectiles(&world, &connections, 1.0);
         let mut rows: Vec<_> = world
             .projectiles
             .iter()
@@ -6379,7 +6390,16 @@ fn scathe_missile_death_inserts_seven_artillery_frags() {
     let mut unit = ground_unit_on_tile(1, 65, (12 << 16) | 10, 240.0, 0.0);
     unit.rotation = 0.0;
     world.enemies.insert(1, unit);
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
     kill_enemy(&world, &connections, 1);
+    assert_eq!(world.projectiles.len(), 1);
+    simulate_projectiles(&world, &connections, 1.0);
     let frags: Vec<_> = world
         .projectiles
         .iter()
@@ -6404,7 +6424,16 @@ fn scathe_artillery_frag_applies_building_damage_multiplier() {
     unit.team = 2;
     unit.rotation = 0.0;
     world.enemies.insert(1, unit);
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
     kill_enemy(&world, &connections, 1);
+    assert_eq!(world.projectiles.len(), 1);
+    simulate_projectiles(&world, &connections, 1.0);
     let dest = world
         .projectiles
         .iter()

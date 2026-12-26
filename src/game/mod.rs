@@ -1,6 +1,7 @@
 pub mod block_names;
 pub mod bullet_catalog;
 pub mod content;
+pub mod mounts;
 pub mod status;
 pub mod unit_types;
 
@@ -13,23 +14,36 @@ pub(crate) fn within(x: f32, y: f32, tx: f32, ty: f32, range: f32) -> bool {
 
 /// Arc's 14-bit sine lookup uses bin midpoints, except on the four
 /// cardinal axes. Generate it once so movement and projectile code agree.
-pub(crate) fn arc_sin(radians: f32) -> f32 {
-    const COUNT: usize = 1 << 14;
+const ARC_SINE_COUNT: usize = 1 << 14;
+fn sin_lookup(index: i32) -> f32 {
     static TABLE: std::sync::OnceLock<Box<[f32]>> = std::sync::OnceLock::new();
     let values = TABLE.get_or_init(|| {
-        let mut samples: Box<[f32]> = (0..COUNT)
+        let mut samples: Box<[f32]> = (0..ARC_SINE_COUNT)
             .map(|i| {
-                let a = (i as f32 + 0.5) / COUNT as f32 * std::f32::consts::TAU;
+                let a = (i as f32 + 0.5) / ARC_SINE_COUNT as f32 * std::f32::consts::TAU;
                 f64::from(a).sin() as f32
             })
             .collect();
         for (i, v) in [0.0, 1.0, 0.0, -1.0].into_iter().enumerate() {
-            samples[i * COUNT / 4] = v;
+            samples[i * ARC_SINE_COUNT / 4] = v;
         }
         samples
     });
-    let index = (radians * (COUNT as f32 / std::f32::consts::TAU)) as i32;
-    values[index as usize & (COUNT - 1)]
+    values[index as usize & (ARC_SINE_COUNT - 1)]
+}
+
+pub(crate) fn arc_sin(radians: f32) -> f32 {
+    sin_lookup((radians * (ARC_SINE_COUNT as f32 / std::f32::consts::TAU)) as i32)
+}
+
+/// Angles.trnsx/y(angle, length) indexes the table directly in degrees.
+/// Rounding after a radian conversion can land in the adjacent bin.
+pub(crate) fn offset_degrees(angle: f32, length: f32) -> (f32, f32) {
+    const SCALE: f32 = ARC_SINE_COUNT as f32 / 360.0;
+    (
+        sin_lookup(((angle + 90.0) * SCALE) as i32) * length,
+        sin_lookup((angle * SCALE) as i32) * length,
+    )
 }
 
 pub(crate) fn arc_cos(radians: f32) -> f32 {

@@ -717,7 +717,7 @@ pub(super) fn damage_structure(
         .insert(position, *world.game_state.simulation_time.read());
     if let Some(mut tile) = world.tiles.get_mut(&position) {
         let max_health = crate::game::content::block_health(tile.block);
-        if tile.health <= 0.0 || tile.health > max_health {
+        if tile.health <= 0.0 || tile.health == f32::MAX || !tile.health.is_finite() {
             tile.health = max_health;
         }
         // BulletType.damageMultiplier already applied the shooter's rule at

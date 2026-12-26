@@ -41,6 +41,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportItemStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLiquidStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBulletStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportMountStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLogicIds.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
@@ -53,6 +54,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckProjectileMotion.java"),
          str(REPO_ROOT / "tools/inspect/CheckWallContact.java"),
          str(REPO_ROOT / "tools/inspect/CheckSecondary.java"),
+         str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckFires.java"),
@@ -197,7 +199,7 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
-    for family in ("Unit", "Block", "Item", "Liquid", "Bullet"):
+    for family in ("Unit", "Block", "Item", "Liquid", "Bullet", "Mount"):
         stats = subprocess.run(
             ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", f"Export{family}Stats"],
             capture_output=True, text=True,
@@ -321,6 +323,9 @@ def main() -> int:
             "scepter_flight_hits_and_lightning_follow_the_entity_collision_phase",
             "reign_fragments_do_not_repeat_when_a_piercing_round_expires",
         ], "CheckBurst", f"OK Scepter flight and contacts build={target.build} ticks=37")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "death_weapons_use_the_actual_muzzle_and_wait_for_projectile_update",
+        ], "CheckDeathWeapons", f"OK Death weapons build={target.build}")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "initialized_fragments_periodic_shots_and_arcs_match_real_child_bodies",
         ], "CheckSecondary", f"OK Secondary projectiles build={target.build}")

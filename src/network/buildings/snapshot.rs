@@ -1882,8 +1882,8 @@ pub fn write_primary_liquid_module(
 
 pub fn dynamic_tile_health(tile: &DynamicTile) -> f32 {
     let maximum = crate::game::content::block_health(tile.block);
-    if tile.health.is_finite() && tile.health > 0.0 {
-        tile.health.min(maximum)
+    if tile.health.is_finite() && tile.health > 0.0 && tile.health != f32::MAX {
+        tile.health
     } else {
         maximum
     }
