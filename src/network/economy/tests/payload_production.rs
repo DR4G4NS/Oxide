@@ -135,17 +135,29 @@ fn enter_payload_waits_for_space_and_keeps_only_one_unit() {
             ..Default::default()
         },
     );
-    assert!(!crate::network::units::apply_ordered_unit_movement(
-        &world, &unit, 1.
-    ));
+    // Waiting is an active controller step. A full holder cannot
+    // make the unit abandon its order or accelerate toward another tile.
+    for _ in 0..60 {
+        assert!(crate::network::units::apply_ordered_unit_movement(
+            &world, &unit, 1.
+        ));
+        unit = world.enemies.get(&41).unwrap().clone();
+        assert_eq!(
+            (unit.x, unit.y, unit.velocity_x, unit.velocity_y),
+            (128., 128., 0., 0.)
+        );
+        assert_eq!(world.unit_orders.get(&41).unwrap().target_id, AT);
+    }
     assert!(!crate::network::economy::simulate_unit_payload_entries(
         &world, &NOOP, 1.
     ));
     assert_eq!(world.unit_orders.get(&41).unwrap().target_id, AT);
     world.tiles.get_mut(&AT).unwrap().payload = None;
-    assert!(crate::network::economy::simulate_unit_payload_entries(
-        &world, &NOOP, 1.
+    assert!(crate::network::units::apply_ordered_unit_movement(
+        &world, &unit, 1.
     ));
+    assert!(!world.enemies.contains_key(&41));
+    assert!(!world.game_state.extras.entry_targets.contains_key(&41));
     assert!(!crate::network::economy::simulate_unit_payload_entries(
         &world, &NOOP, 1.
     ));

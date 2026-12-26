@@ -176,12 +176,15 @@ pub fn simulate_allied_units(
             .unit_orders
             .get(&allied_id)
             .is_some_and(|o| matches!(o.command, 6..=9));
-        let ordered_movement =
-            carrier_motion || apply_ordered_unit_movement(world, &snapshot, delta_ticks);
+        let ordered_movement = carrier_motion
+            || crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
         if ordered_movement {
             changed = true;
             if let Some(current) = world.enemies.get(&allied_id) {
                 snapshot = current.clone();
+            } else {
+                // The controller can transfer this unit into a payload building.
+                continue;
             }
         }
         let command = world
@@ -436,6 +439,7 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
                 && crate::game::unit_types::unit_stats(snapshot.unit_type)
                     .is_some_and(|stats| stats.boost_when_mining);
             mining
+                || world.unit_orders.get(&id).is_some_and(|o| o.command == 5)
                 || (unit_has_stance(world, id, 5)
                     && !boost_should_land_near_target(world, &snapshot))
         }));

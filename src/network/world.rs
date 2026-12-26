@@ -997,6 +997,8 @@ impl DynamicWorld {
     pub fn unregister_unit_group(&self, id: i32) {
         self.game_state.extras.payload_transfers.remove(&id);
         self.game_state.extras.formation_slots.remove(&id);
+        self.game_state.extras.entry_targets.remove(&id);
+        self.game_state.extras.path_requests.remove(&id);
         self.game_state.extras.weapons.remove(&id);
         self.game_state.extras.logic_controls.remove(&id);
         self.game_state.extras.ground_contacts.remove(&id);

@@ -573,6 +573,8 @@ pub(crate) fn unit_possessed_by(world: &DynamicWorld, unit_id: i32) -> Option<i3
 pub(crate) fn detach_unit_control(world: &DynamicWorld, unit_id: i32) {
     world.game_state.extras.payload_transfers.remove(&unit_id);
     world.game_state.extras.formation_slots.remove(&unit_id);
+    world.game_state.extras.entry_targets.remove(&unit_id);
+    world.game_state.extras.path_requests.remove(&unit_id);
     world.unit_orders.remove(&unit_id);
     for mut session in world.player_sessions.iter_mut() {
         if session.controlled_unit.standard_id() == Some(unit_id) {

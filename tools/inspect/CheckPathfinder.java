@@ -50,6 +50,23 @@ public final class CheckPathfinder {
         }
     }
 
+    // Run one complete path worker cycle between entity ticks. The live
+    // worker has a wall-clock budget that would make replay nondeterministic.
+    static void work()throws Exception{
+        var owner=Vars.controlPath.getClass();
+        var queue=owner.getDeclaredField("queue");
+        queue.setAccessible(true);
+        ((arc.util.TaskQueue)queue.get(Vars.controlPath)).run();
+        var fields=owner.getDeclaredField("fields");
+        fields.setAccessible(true);
+        var map=(arc.struct.LongMap<?>)fields.get(Vars.controlPath);
+        for(Object field:map.values()){
+            var update=owner.getDeclaredMethod("updateFields",field.getClass(),long.class);
+            update.setAccessible(true);
+            update.invoke(Vars.controlPath,field,Long.MAX_VALUE);
+        }
+    }
+
     static void pack() throws Exception {
         int[] tiles = new int[Vars.world.width() * Vars.world.height()];
         var field = Pathfinder.class.getDeclaredField("tiles");

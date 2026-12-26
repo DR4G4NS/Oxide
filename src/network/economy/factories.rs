@@ -1182,7 +1182,7 @@ pub(crate) fn reconstructor_item_capacity(block: i16, item: i16) -> i32 {
 /// cargo clears. Admission is checked separately when the unit arrives.
 pub(crate) fn entry_destination(t: &DynamicTile, unit: &EnemyUnit) -> bool {
     t.team == unit.team
-        && (matches!(t.block,393..=395|402..=405|417)
+        && (matches!(t.block,393..=395|398..=405|417)
             || reconstructor_upgrade(t.block, unit.unit_type).is_some())
 }
 
@@ -1194,7 +1194,8 @@ fn within_entry_range(world: &DynamicWorld, unit: &EnemyUnit, t: &DynamicTile) -
     {
         let (x, y) = building_center(t.position, t.block);
         let limit = f32::from(block_size(t.block)) * 8. * 0.7 + movement.hit_size * 0.5;
-        (unit.x - x).hypot(unit.y - y) < limit
+        let (dx, dy) = (unit.x - x, unit.y - y);
+        dx * dx + dy * dy < limit * limit
     } else {
         unit_on_building_footprint(world, unit, t)
     }
@@ -1208,70 +1209,91 @@ pub(crate) fn simulate_unit_payload_entries(
     out: &dyn crate::network::outbound::FrameEmit,
     _delta_ticks: f32,
 ) -> bool {
-    use crate::network::combat::enemy::world_to_tile;
-    let mut candidates: Vec<_> = world
-        .unit_orders
-        .iter()
-        .filter(|v| v.command == 5)
-        .map(|v| {
-            let target = if v.target_kind == 1 && v.target_id >= 0 {
-                Some(v.target_id)
-            } else {
-                v.target_x
-                    .zip(v.target_y)
-                    .map(|(x, y)| (world_to_tile(x) << 16) | (world_to_tile(y) & 0xffff))
-            };
-            (v.unit_id, target, v.stances)
-        })
-        .collect();
-    candidates.sort_unstable_by_key(|v| v.0);
     let mut changed = false;
-    for (id, pos, stances) in candidates {
-        let Some(mut unit) = world.enemies.get(&id).map(|u| u.clone()) else {
+    for id in world.active_unit_ids() {
+        let Some(order) = world
+            .unit_orders
+            .get(&id)
+            .filter(|o| o.command == 5)
+            .map(|o| o.clone())
+        else {
             continue;
         };
-        let Some(t) = dynamic_at(world, pos.unwrap_or_else(|| unit_tile_position(&unit))) else {
+        let Some(u) = world.enemies.get(&id).map(|u| u.clone()) else {
             continue;
         };
-        if !entry_destination(&t, &unit)
-            || t.payload.is_some()
-            || !unit_allowed_in_payloads(unit.unit_type)
-            || unit_spawned_by_core(unit.unit_type)
-            || !within_entry_range(world, &unit, &t)
-        {
-            continue;
-        }
-        unit.authority = UnitAuthority::Command;
-        unit.stored_order = Some(Box::new(UnitOrder {
-            unit_id: id,
-            stances,
-            ..Default::default()
-        }));
-        let (x, y, angle) = (unit.x, unit.y, unit.rotation);
-        let cargo = CarriedPayload::Unit(unit);
-        if !front_accepts_payload(world, &t, &t, &cargo) {
-            continue;
-        }
-        let Some(mut live) = world.tiles.get_mut(&t.position).filter(|v| {
-            v.identity() == t.identity()
-                && v.team == t.team
-                && v.block == t.block
-                && v.payload.is_none()
-        }) else {
-            continue;
-        };
-        live.payload = Some(Box::new(cargo));
-        initialize_received_unit_payload(&mut live, x, y, angle);
-        drop(live);
-        if let Ok(frame) = encode_unit_entered_payload_frame(id, t.position) {
-            out.broadcast(frame);
-        }
-        world.enemies.remove(&id);
-        world.unregister_unit_group(id);
-        crate::network::units::detach_unit_control(world, id);
-        changed = true;
+        changed |= admit(world, out, &order, u);
     }
     changed
+}
+
+/// Admission can only consume the entity once the destination accepts the
+/// actual passenger. Recheck the building generation when committing.
+pub(crate) fn admit(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    order: &UnitOrder,
+    mut unit: EnemyUnit,
+) -> bool {
+    use crate::network::combat::enemy::world_to_tile;
+    let id = unit.id;
+    let stances = order.stances;
+    let pos = if order.target_kind == 1 && order.target_id >= 0 {
+        Some(order.target_id)
+    } else {
+        order
+            .target_x
+            .zip(order.target_y)
+            .map(|(x, y)| (world_to_tile(x) << 16) | (world_to_tile(y) & 0xffff))
+    };
+    let Some(t) = dynamic_at(world, pos.unwrap_or_else(|| unit_tile_position(&unit))) else {
+        return false;
+    };
+    if !entry_destination(&t, &unit)
+        || t.payload.is_some()
+        || !unit_allowed_in_payloads(unit.unit_type)
+        || unit_spawned_by_core(unit.unit_type)
+        || !within_entry_range(world, &unit, &t)
+    {
+        return false;
+    }
+    unit.authority = UnitAuthority::Command;
+    unit.stored_order = Some(Box::new(UnitOrder {
+        unit_id: id,
+        stances,
+        ..Default::default()
+    }));
+    let (x, y, angle) = (unit.x, unit.y, unit.rotation);
+    let cargo = CarriedPayload::Unit(unit);
+    if !front_accepts_payload(world, &t, &t, &cargo) {
+        return false;
+    }
+    let Some(mut live) = world.tiles.get_mut(&t.position).filter(|v| {
+        v.identity() == t.identity()
+            && v.team == t.team
+            && v.block == t.block
+            && v.payload.is_none()
+    }) else {
+        return false;
+    };
+    live.payload = Some(Box::new(cargo));
+    if matches!(live.block, 398..=401) {
+        crate::network::buildings::payload_conveyor::receive(
+            &mut live,
+            None,
+            *world.game_state.simulation_time.read(),
+        );
+    } else {
+        initialize_received_unit_payload(&mut live, x, y, angle);
+    }
+    drop(live);
+    if let Ok(frame) = encode_unit_entered_payload_frame(id, t.position) {
+        out.broadcast(frame);
+    }
+    world.enemies.remove(&id);
+    world.unregister_unit_group(id);
+    crate::network::units::detach_unit_control(world, id);
+    true
 }
 
 pub(crate) fn encode_unit_entered_payload_frame(

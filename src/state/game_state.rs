@@ -42,6 +42,10 @@ pub struct WorldExtras {
     pub(crate) physics: Mutex<super::physics::Physics>,
     pub(crate) command_batches: Mutex<HashMap<(i32, u8), CommandBatch>>,
     pub(crate) payload_transfers: DashMap<i32, PayloadTransfer>,
+    /// Destination and last observation of non-direct controller requests.
+    pub(crate) path_requests: DashMap<i32, ((i32, i32), f32)>,
+    /// Previous controller frame's payload target, keyed by building instance.
+    pub(crate) entry_targets: DashMap<i32, (i32, u64)>,
     pub(crate) formation_slots: DashMap<i32, FormationSlot>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
@@ -230,6 +234,8 @@ impl Default for WorldExtras {
             physics: Mutex::default(),
             command_batches: Mutex::default(),
             payload_transfers: DashMap::new(),
+            path_requests: DashMap::new(),
+            entry_targets: DashMap::new(),
             formation_slots: DashMap::new(),
             weapons: DashMap::new(),
             rounds: Mutex::default(),

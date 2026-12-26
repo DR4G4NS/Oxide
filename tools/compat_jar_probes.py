@@ -72,6 +72,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckFormation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPhysics.java"),
          str(REPO_ROOT / "tools/inspect/CheckCarriers.java"),
+         str(REPO_ROOT / "tools/inspect/CheckUnitEntry.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicControl.java"),
          str(REPO_ROOT / "tools/inspect/CheckSettings.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
@@ -560,6 +561,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
         ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "direct_entry_compares_every_payload_building_and_unit_at_range_boundaries",
+            "moving_entry_matches_flight_boost_and_direct_ground_approaches",
+        ], "CheckUnitEntry", f"OK unit entry build={target.build} tests=24360 entered=1631 steps=1907")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "command_cargo_circuits_move_board_unload_and_repeat",
         ], "CheckCarriers", f"OK carrier routes build={target.build} ticks=24000 loaded=300 released=279")

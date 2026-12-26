@@ -2,6 +2,7 @@
 mod fire_tests;
 #[path = "spill_tests.rs"]
 mod spill_tests;
+mod unit_entry;
 use super::*;
 
 /// Independent Rust mirror of v159.7 `ApplicationTests.blockInventories`.
@@ -9442,7 +9443,20 @@ fn c01_enter_payload_moves_from_outside_footprint() {
     let snapshot = world.enemies.get(&7).unwrap().clone();
     let x0 = snapshot.x;
     assert!(crate::network::units::apply_ordered_unit_movement(
-        &world, &snapshot, 16.0
+        &world, &snapshot, 1.0
+    ));
+    let submitted = world.enemies.get(&7).unwrap().clone();
+    assert_eq!((submitted.x, submitted.velocity_x), (x0, 0.));
+    assert!(crate::network::units::apply_ordered_unit_movement(
+        &world, &submitted, 1.
+    ));
+    let accelerated = world.enemies.get(&7).unwrap().clone();
+    assert_eq!(accelerated.x, x0);
+    assert!(accelerated.velocity_x < 0.);
+    assert!(crate::network::units::apply_ordered_unit_movement(
+        &world,
+        &accelerated,
+        1.
     ));
     let after = world.enemies.get(&7).unwrap();
     assert!(

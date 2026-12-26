@@ -544,6 +544,9 @@ pub(crate) fn apply_player_commands(
             }
         }
         if became_active {
+            if command == 5 {
+                crate::network::units::unit_orders::waypoint::snap(world, *unit_id, actor_team);
+            }
             world.game_state.extras.formation_slots.remove(unit_id);
             // P0-01: an ACTIVE RTS target gives the order Command authority
             // (`commandUnits` acts on CommandAI controllers only); logic

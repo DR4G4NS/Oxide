@@ -98,7 +98,6 @@ use crate::network::economy::simulate_separators;
 use crate::network::economy::simulate_shock_mines;
 use crate::network::economy::simulate_shockwave_towers;
 use crate::network::economy::simulate_unit_factories;
-use crate::network::economy::simulate_unit_payload_entries;
 use crate::network::economy::spec::{
     accept_logistics_item_from, angle_near, generator_fuel, inventory_add, inventory_count,
     inventory_remove, inventory_total, move_toward_angle, offset_position, storage_capacity,
@@ -738,7 +737,6 @@ pub fn spawn_world_simulation(
             dirty |= simulate_erekir_assemblers(&world, &connections, delta, &power);
             dirty |= simulate_erekir_crafters(&world, delta, &power);
             dirty |= simulate_unit_factories(&world, &connections, delta, &power);
-            dirty |= simulate_unit_payload_entries(&world, &connections, delta);
             dirty |= simulate_reconstructors(&world, &connections, delta, &power);
             dirty |= simulate_menders(&world, &connections, delta, &power);
             dirty |= simulate_repair_and_cargo(&world, delta, &power);

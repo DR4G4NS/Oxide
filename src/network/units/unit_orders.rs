@@ -55,6 +55,18 @@ pub(crate) fn control_clear_line(
     to: (f32, f32),
     size: f32,
 ) -> bool {
+    let near = (from.0 - to.0).hypot(from.1 - to.1) < 20.0;
+    control_ray(world, terrain, from, to, size, near)
+}
+
+fn control_ray(
+    world: &DynamicWorld,
+    terrain: &[u32],
+    from: (f32, f32),
+    to: (f32, f32),
+    size: f32,
+    near: bool,
+) -> bool {
     let (mut x, mut y) = (world_to_tile(from.0), world_to_tile(from.1));
     let (tx, ty) = (world_to_tile(to.0), world_to_tile(to.1));
     let Some(start) = navigation_index(world, x, y) else {
@@ -63,7 +75,6 @@ pub(crate) fn control_clear_line(
     let (dx, dy) = ((tx - x).abs(), (ty - y).abs());
     let (sx, sy) = ((tx - x).signum(), (ty - y).signum());
     let mut balance = dx - dy;
-    let near = (from.0 - to.0).hypot(from.1 - to.1) < 20.0;
     let limit = if near {
         let initial = terrain[start];
         if initial >= u32::MAX / 4 {
@@ -503,6 +514,20 @@ pub(crate) fn apply_ordered_unit_movement(
     snapshot: &EnemyUnit,
     delta_ticks: f32,
 ) -> bool {
+    drive_order(
+        world,
+        &crate::network::outbound::NOOP,
+        snapshot,
+        delta_ticks,
+    )
+}
+
+pub(crate) fn drive_order(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    snapshot: &EnemyUnit,
+    delta_ticks: f32,
+) -> bool {
     // CommandAI.updateUnit's invalidation sweep (CommandAI.java:136-139)
     // runs every update, before anything consumes a target: queued Healthc
     // entries (buildings, units) that are no longer valid leave the queue.
@@ -522,6 +547,10 @@ pub(crate) fn apply_ordered_unit_movement(
     // ASTRA C03: holdPosition is a movement gate, not a weapon gate.
     if unit_has_stance(world, snapshot.id, 6) {
         return false;
+    }
+    if order.command == 5 && order.target_kind <= 1 {
+        waypoint::enter(world, out, snapshot, &order, delta_ticks);
+        return true;
     }
     let (mut target_x, mut target_y) = match (order.target_x, order.target_y) {
         (Some(x), Some(y)) => (x, y),
@@ -577,21 +606,10 @@ pub(crate) fn apply_ordered_unit_movement(
         return false;
     }
     let stop_distance = if unit_has_stance(world, snapshot.id, 4) {
-        1.0
-    } else if order.command == 5 {
-        // Official CommandAI.java:290: enterPayload stops within 4 world
-        // units of the exact target so the unit can stand on the building.
-        4.0
+        1.
     } else {
-        10.0
+        10.
     };
-    if distance <= stop_distance && order.command == 5 && order.queue.is_empty() {
-        let tile = (crate::network::combat::enemy::world_to_tile(target_x) << 16)
-            | (crate::network::combat::enemy::world_to_tile(target_y) & 0xffff);
-        if dynamic_at(world, tile).is_some_and(|t| entry_destination(&t, snapshot)) {
-            return false;
-        }
-    }
     if distance <= stop_distance {
         // Reached the destination — official `finishPath()`
         // (CommandAI.java:391-396): the active target is dropped and the
@@ -699,6 +717,9 @@ pub(crate) fn advance_unit_order(world: &DynamicWorld, unit_id: i32) {
     let target = (next.x, next.y);
     set_order_active_target(&mut order, next);
     drop(order);
+    if let Some(team) = world.enemies.get(&unit_id).map(|u| u.team) {
+        waypoint::snap(world, unit_id, team);
+    }
     super::formation::retarget(world, unit_id, target);
 }
 
