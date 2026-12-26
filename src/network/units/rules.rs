@@ -714,16 +714,11 @@ pub(crate) struct TeamRule {
     pub(crate) cheat: bool,
     pub(crate) fill_items: bool,
     pub(crate) infinite_resources: bool,
-    /// Official `TeamRule.prebuildAi` (Rules.java:357).
-    /// P1-E1: **DEFERRED BREADTH** — BlockIndexer / BuilderAI / Logic core
-    /// spawn; no prebuild subsystem in the server port.
+    /// Creates one flagged construction unit for each core.
     pub(crate) prebuild_ai: bool,
-    /// Official `TeamRule.buildAi` (Rules.java:360).
-    /// P1-E1: **DEFERRED BREADTH** — BaseBuilderAI (gated by `!pvp` in
-    /// Logic.java:555); no builder-AI tick in the server port.
+    /// Enables resource replenishment and base design outside PvP.
     pub(crate) build_ai: bool,
-    /// Official `TeamRule.buildAiTier` default 1 (Rules.java:362).
-    /// P1-E1: **DEFERRED BREADTH** — BaseBuilderAI place interval.
+    /// Interpolates the base design interval between twelve and two ticks.
     pub(crate) build_ai_tier: f32,
     pub(crate) ai_core_spawn: bool,
     /// Official `TeamRule.rtsAi` (Rules.java:365).

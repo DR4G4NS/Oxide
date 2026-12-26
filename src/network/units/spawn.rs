@@ -101,6 +101,59 @@ pub(crate) fn spawn_unit_world(
     Some(id)
 }
 
+/// Both autonomous commanders and base builders replenish the ship
+/// belonging to the first core, using different limits and timers.
+pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bool {
+    use crate::{
+        game::unit_types::core_block_unit_type,
+        network::{
+            buildings::construction::building_world_center, economy::count_unit_type_with_payloads,
+            wire::unit_control::player_core_unit_content_id, world::team_core_snapshot,
+        },
+    };
+    let cores = team_core_snapshot(world, team);
+    let Some(first) = cores.first() else {
+        return false;
+    };
+    let Some(kind) = core_block_unit_type(first.block) else {
+        return false;
+    };
+    let count = world
+        .enemies
+        .iter()
+        .map(|u| count_unit_type_with_payloads(&u, team, kind))
+        .sum::<usize>();
+    let players = world
+        .players
+        .iter()
+        .filter(|p| {
+            !p.dead
+                && p.team == team
+                && !world.enemies.contains_key(&p.unit_id)
+                && player_core_unit_content_id(world, team, p.x, p.y) == kind
+        })
+        .count();
+    if count + players >= cores.len() * multiplier {
+        return false;
+    }
+    // Unit creation initializes the controller timers before the core is drawn.
+    let Some(id) = spawn_unit_world(world, kind, team, 0., 0., 0.) else {
+        return false;
+    };
+    let index = world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .below(cores.len() as u32);
+    let core = cores[index as usize];
+    if let Some(mut u) = world.enemies.get_mut(&id) {
+        (u.x, u.y) = building_world_center(core.position, core.block);
+    }
+    true
+}
+
 /// Construct a unit with its actual chassis, abilities, controller and
 /// creation timers. A wave or logic spawn runs unloaded() after add().
 pub(crate) fn new_body(

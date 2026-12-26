@@ -6,7 +6,13 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Default)]
 pub(crate) struct Strategy {
     pub commanders: DashMap<u8, Commander>,
+    pub bases: DashMap<u8, Base>,
     pub units: DashMap<i32, Orders>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Base {
+    pub last_spawn: f32,
 }
 
 #[derive(Debug, Default)]

@@ -96,6 +96,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckWaveAI.java"),
          str(REPO_ROOT / "tools/inspect/CheckWaveLive.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeployment.java"),
+         str(REPO_ROOT / "tools/inspect/CheckTeamCores.java"),
          str(REPO_ROOT / "tools/inspect/CheckSquads.java"),
          str(REPO_ROOT / "tools/inspect/CheckSquadOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckMissileFlight.java"),
@@ -453,6 +454,9 @@ def main() -> int:
             "wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets",
             "latum_death_places_renale_with_independent_heading_and_controller_clocks",
         ], "CheckDeployment", f"OK wave deployment build={target.build} cases=22 units=2612 children=160 puddles=882")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "team_core_rules_refill_respawn_and_respect_pvp_and_editor",
+        ], "CheckTeamCores", f"OK team rules build={target.build} cases=84 ticks=72072 units=157467 stocks=192192 packets=150")
         fixture_probe(jar_path, tmp_path, "OXIDE_SQUAD_FIXTURES", [
             "squad_controller_priorities_defense_mobilization_and_core_clocks",
         ], "CheckSquads", f"OK squads build={target.build} cases=224 ticks=49536 decisions=416 orders=672 weights=624")

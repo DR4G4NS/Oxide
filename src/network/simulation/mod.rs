@@ -495,6 +495,7 @@ pub use logic::{
     simulate_logic, simulate_logic_build, simulate_logic_control_leases, simulate_logic_fire,
     simulate_logic_mining,
 };
+pub(crate) mod teams;
 pub(crate) mod waves;
 pub use waves::{
     simulate_aegires_energy_fields, simulate_enemy_point_defense, simulate_enemy_statuses,
@@ -615,7 +616,7 @@ pub fn spawn_world_simulation(
             dirty |= crate::network::combat::advance_turret_rounds(&world, &connections, delta);
             dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);
             dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
-            dirty |= crate::network::combat::rts::update(&world);
+            dirty |= teams::update(&world, &connections);
             dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
                 accept_logistics_item_from(world, position, item, source, 0)
             });

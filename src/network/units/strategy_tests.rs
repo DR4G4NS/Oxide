@@ -185,7 +185,7 @@ fn write_scenario(mode: i32, team: u8, seed: i32, data: &mut Vec<u8>) -> (usize,
         .rand
         .set_seed(seed as i64);
     *w.game_state.simulation_time.write() = 41.25;
-    rts::update(&w);
+    crate::network::simulation::teams::update(&w, &crate::network::outbound::NOOP);
     for p in hits {
         let block = w.tiles.get(&p).unwrap().block;
         rts::attacked(&w, team, p, block);
@@ -199,7 +199,7 @@ fn write_scenario(mode: i32, team: u8, seed: i32, data: &mut Vec<u8>) -> (usize,
     for frame in 1..=ticks {
         let now = 41.25 + frame as f32;
         *w.game_state.simulation_time.write() = now;
-        rts::update(&w);
+        crate::network::simulation::teams::update(&w, &crate::network::outbound::NOOP);
         let state = w.strategy.commanders.get(&team).unwrap();
         if state.last_update == now {
             visits += 1;
@@ -356,7 +356,7 @@ fn squad_orders_drive_actual_command_ai_until_engagement_or_abandonment() {
             }
             *w.game_state.simulation_time.write() = 1000.;
             w.game_state.extras.destruction.lock().rand.set_seed(7000);
-            rts::update(&w);
+            crate::network::simulation::teams::update(&w, &crate::network::outbound::NOOP);
             if (1..=3).contains(&mode) {
                 rts::attacked(&w, 2, position, 216);
             }
@@ -364,7 +364,7 @@ fn squad_orders_drive_actual_command_ai_until_engagement_or_abandonment() {
                 w.game_state.world_ticks.store(tick, Ordering::Relaxed);
                 *w.game_state.simulation_time.write() = 1120. + tick as f32;
                 collision::sample_motion(&w, 1.);
-                rts::update(&w);
+                crate::network::simulation::teams::update(&w, &crate::network::outbound::NOOP);
                 let snap = w.enemies.get(&id).unwrap().clone();
                 unit_orders::drive_order(&w, &NOOP, &snap, 1.);
                 if unit_stats(kind).unwrap().can_boost {

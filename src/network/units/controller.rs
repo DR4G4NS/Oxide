@@ -24,10 +24,12 @@ pub(crate) fn unit_uses_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUni
             return true;
         }
         let rules = world.wave_rules.read();
-        let pvp = mode == GameMode::Pvp;
+        let pvp = rules.pvp;
         // Official Team.isAI: waves/attack/campaign, not defaultTeam, not PvP.
         if rules.team_is_ai(unit.team, mode, pvp) {
-            return rules.team_rule(unit.team).rts_ai;
+            // Core ships use their own BuilderAI provider even on an RTS team.
+            return rules.team_rule(unit.team).rts_ai
+                && !crate::network::economy::unit_spawned_by_core(unit.unit_type);
         }
         true
     })

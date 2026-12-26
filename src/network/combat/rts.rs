@@ -2,23 +2,21 @@
 //! network representation stay with the individual CommandAI controllers.
 mod evaluation;
 
-use super::{targeting, unit_hit_size};
+use super::{aim::command::support::due, targeting, unit_hit_size};
 use crate::{
     game::{
         content::{block_stats, unit_movement},
-        unit_types::{core_block_unit_type, unit_stats},
+        unit_types::unit_stats,
         within,
     },
     network::{
         buildings::{construction::building_world_center, snapshot::is_core_block},
         economy::{default_unit_command, team_unit_cap},
         units::{
-            acquire_command_control, fresh_command_order, nearby, spawn_unit_world,
+            acquire_command_control, fresh_command_order, nearby, reinforce,
             unit_is_player_controlled, unit_uses_command_ai, TeamRule,
         },
-        world::{
-            team_core_snapshot, DynamicWorld, EnemyUnit, ProjectileHit, UnitAuthority, UnitOrder,
-        },
+        world::{DynamicWorld, EnemyUnit, ProjectileHit, UnitAuthority, UnitOrder},
     },
     state::strategy::{Commander, Defense},
 };
@@ -42,112 +40,31 @@ pub(crate) fn attacked(world: &DynamicWorld, team: u8, pos: i32, block: i16) {
     }
 }
 
-fn due(last: &mut f32, now: f32, period: f32) -> bool {
-    if now < *last || now - *last >= period {
-        *last = now;
-        true
-    } else {
-        false
-    }
-}
-
-fn active(world: &DynamicWorld, team: u8) -> bool {
-    let waves = {
-        let rules = world.wave_rules.read();
-        rules.waves_enabled && team == rules.wave_team
-    };
-    waves
-        || !team_core_snapshot(world, team).is_empty()
-        || world.tiles.iter().any(|b| b.team == team && b.block > 0)
-        || world
-            .base_buildings
-            .iter()
-            .any(|b| b.team == team && b.block > 0)
-        || team == 6 && world.enemies.iter().any(|u| u.team == team)
-}
-
-pub(crate) fn update(world: &DynamicWorld) -> bool {
-    let mut teams = {
-        let rules = world.wave_rules.read();
-        if rules.editor {
+pub(crate) fn update_team(world: &DynamicWorld, team: u8, rule: &TeamRule, now: f32) -> bool {
+    let damage = {
+        let mut commander = world.strategy.commanders.entry(team).or_insert_with(|| {
+            let phase = world.game_state.extras.destruction.lock().rand.next_float() * 120.;
+            Commander {
+                last_update: now - phase,
+                ..Default::default()
+            }
+        });
+        if !due(&mut commander.last_update, now, 120.) {
             return false;
         }
-        rules
-            .team_rules
-            .iter()
-            .filter(|(_, r)| r.rts_ai)
-            .map(|(&team, r)| (team, r.clone()))
-            .collect::<Vec<_>>()
+        std::mem::take(&mut commander.damaged)
     };
-    if teams.is_empty() {
-        return false;
-    }
-    teams.sort_by_key(|v| v.0);
-    let mut changed = false;
-    let now = *world.game_state.simulation_time.read();
-    for (team, rule) in teams {
-        if !active(world, team) {
-            continue;
-        }
-        let damage = {
-            let mut commander = world.strategy.commanders.entry(team).or_insert_with(|| {
-                let phase = world.game_state.extras.destruction.lock().rand.next_float() * 120.;
-                Commander {
-                    last_update: now - phase,
-                    ..Default::default()
-                }
-            });
-            if !due(&mut commander.last_update, now, 120.) {
-                continue;
-            }
-            std::mem::take(&mut commander.damaged)
-        };
-        changed |= assign(world, team, &rule, damage);
-        if rule.ai_core_spawn
-            && world
-                .strategy
-                .commanders
-                .get_mut(&team)
-                .is_some_and(|mut c| due(&mut c.last_spawn, now, 420.))
-        {
-            changed |= reinforce(world, team);
-        }
+    let mut changed = assign(world, team, rule, damage);
+    if rule.ai_core_spawn
+        && world
+            .strategy
+            .commanders
+            .get_mut(&team)
+            .is_some_and(|mut c| due(&mut c.last_spawn, now, 420.))
+    {
+        changed |= reinforce(world, team, 1);
     }
     changed
-}
-
-fn reinforce(world: &DynamicWorld, team: u8) -> bool {
-    let cores = team_core_snapshot(world, team);
-    let Some(first) = cores.first() else {
-        return false;
-    };
-    let Some(kind) = core_block_unit_type(first.block) else {
-        return false;
-    };
-    let count = world
-        .enemies
-        .iter()
-        .filter(|u| u.team == team && u.unit_type == kind)
-        .count();
-    if count >= cores.len() {
-        return false;
-    }
-    // Unit creation initializes the controller timers before the core is drawn.
-    let Some(id) = spawn_unit_world(world, kind, team, 0., 0., 0.) else {
-        return false;
-    };
-    let index = world
-        .game_state
-        .extras
-        .destruction
-        .lock()
-        .rand
-        .below(cores.len() as u32);
-    let core = cores[index as usize];
-    if let Some(mut u) = world.enemies.get_mut(&id) {
-        (u.x, u.y) = building_world_center(core.position, core.block);
-    }
-    true
 }
 
 #[derive(Clone, Copy)]

@@ -56,9 +56,10 @@ pub(crate) use controller::{
 mod spawn;
 pub(crate) use spawn::EnemySpec;
 pub(crate) use spawn::{
-    carried_body, enemy_spec, nearest_enemy_spawn, new_body, parse_unit_type, spawn_enemy_units,
-    spawn_unit_world, ANTUMBRA, ATRAX, CORVUS, CRAWLER, DAGGER, FLARE, FORTRESS, HORIZON, MACE,
-    MONO, NOVA, PULSAR, QUASAR, REIGN, RETUSA, RISSO, SCEPTER, SPIROCT, TOXOPID, VELA, ZENITH,
+    carried_body, enemy_spec, nearest_enemy_spawn, new_body, parse_unit_type, reinforce,
+    spawn_enemy_units, spawn_unit_world, ANTUMBRA, ATRAX, CORVUS, CRAWLER, DAGGER, FLARE, FORTRESS,
+    HORIZON, MACE, MONO, NOVA, PULSAR, QUASAR, REIGN, RETUSA, RISSO, SCEPTER, SPIROCT, TOXOPID,
+    VELA, ZENITH,
 };
 #[cfg(test)]
 mod death_tests;
@@ -71,6 +72,8 @@ mod deployment_tests;
 mod status;
 #[cfg(test)]
 mod strategy_tests;
+#[cfg(test)]
+mod team_tests;
 pub(crate) mod terrain;
 #[cfg(test)]
 mod terrain_tests;

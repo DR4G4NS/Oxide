@@ -1481,12 +1481,12 @@ mod tests {
         rules.waves_enabled = true;
         rules.team_rules.entry(2).or_default().rts_ai = true;
         drop(rules);
-        rts::update(world);
+        crate::network::simulation::teams::update(world, &crate::network::outbound::NOOP);
     }
     fn squad_decision(world: &DynamicWorld) -> std::collections::HashMap<i32, (i32, f32, f32)> {
         start_squad_ai(world);
         *world.game_state.simulation_time.write() += 120.;
-        rts::update(world);
+        crate::network::simulation::teams::update(world, &crate::network::outbound::NOOP);
         world
             .unit_orders
             .iter()

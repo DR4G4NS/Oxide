@@ -1022,7 +1022,7 @@ pub(crate) fn can_create_unit(world: &DynamicWorld, team: u8, unit_type: i16) ->
         && !world.wave_rules.read().unit_banned(unit_type)
 }
 
-fn count_unit_type_with_payloads(unit: &EnemyUnit, team: u8, unit_type: i16) -> usize {
+pub(crate) fn count_unit_type_with_payloads(unit: &EnemyUnit, team: u8, unit_type: i16) -> usize {
     // Teams.updateTeamStats counts units carried by live units recursively.
     // Building payloads remain outside the count until released.
     usize::from(unit.team == team && unit.unit_type == unit_type)
