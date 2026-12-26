@@ -25,8 +25,7 @@ use crate::network::combat::damage_player;
 use crate::network::combat::damaged_allied_building_on_ray;
 use crate::network::combat::enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone, damage_building,
-    enemy_circle_radius, enemy_max_health, hostile_unit_count, move_enemy_in_attack_orbit,
-    navigation_index, spawn_wave,
+    enemy_max_health, hostile_unit_count, navigation_index, spawn_wave,
 };
 use crate::network::combat::kill_enemy;
 use crate::network::combat::naval_weapon_volleys;

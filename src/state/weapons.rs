@@ -15,6 +15,7 @@ pub(crate) struct Mount {
     pub rotation: f32,
     pub target_rotation: f32,
     pub reload: f32,
+    pub idle: f32,
     pub warmup: f32,
     pub side: bool,
     pub charging: bool,
@@ -27,6 +28,8 @@ pub(crate) struct Mount {
 pub(crate) struct Armament {
     pub kind: i16,
     pub mounts: Vec<Mount>,
+    pub last_position: Option<(f32, f32)>,
+    pub turning_away: bool,
 }
 
 impl Armament {
@@ -38,7 +41,12 @@ impl Armament {
                 ..Mount::default()
             })
             .collect();
-        Self { kind, mounts }
+        Self {
+            kind,
+            mounts,
+            last_position: None,
+            turning_away: false,
+        }
     }
 }
 

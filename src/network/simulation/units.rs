@@ -221,37 +221,14 @@ pub fn simulate_allied_oxynoe_repair(
     else {
         return false;
     };
-    let shots = {
-        let Some(mut unit) = world.enemies.get_mut(&snapshot.id) else {
-            return false;
-        };
-        unit.attack_reload += effective_unit_reload_delta(&unit, delta_ticks);
-        let shots = (unit.attack_reload / 5.0).floor() as usize;
-        unit.attack_reload %= 5.0;
-        shots
-    };
-    let volley = enemy_projectile_volley(31).unwrap();
-    for shot in 0..shots {
-        // Weapon.mirror: both mirrored mounts fire each scheduled shot.
-        for mount in 0..crate::network::combat::volley_mount_count(volley) {
-            let lateral = crate::network::combat::volley_mount_lateral(volley, mount);
-            crate::network::combat::spawn_allied_unit_projectile_lateral(
-                world,
-                out,
-                snapshot.id,
-                -1,
-                Some(position),
-                volley,
-                snapshot.x,
-                snapshot.y,
-                target_x,
-                target_y,
-                lateral,
-                u8::try_from(shot).unwrap_or(u8::MAX),
-                snapshot.team,
-            );
-        }
-    }
+    let target = aim::Target::building(world, position, target_x, target_y);
+    aim::drive(
+        world,
+        out,
+        snapshot,
+        aim::Orders::attack(target),
+        delta_ticks,
+    );
     true
 }
 
@@ -262,24 +239,19 @@ pub fn simulate_allied_units(
 ) -> bool {
     // Snapshot first: `unit_bound_to_logic` reads `world.enemies` and must
     // not run while this map is iterated (DashMap shard deadlock).
-    let allied_ids: Vec<_> = world
-        .enemies
-        .iter()
-        .map(|unit| unit.clone())
-        .collect::<Vec<_>>()
-        .into_iter()
-        .filter(|unit| {
-            unit.entity_class != 39
-                && !unit_is_player_controlled(world, unit.id)
-                && (unit_bound_to_logic(world, unit.id) || unit_uses_command_ai(Some(world), unit))
-        })
-        .map(|unit| unit.id)
-        .collect();
     let mut changed = false;
-    for allied_id in allied_ids {
+    for allied_id in world.active_unit_ids() {
         let Some(mut snapshot) = world.enemies.get(&allied_id).map(|unit| unit.clone()) else {
             continue;
         };
+        if snapshot.entity_class == 39
+            || snapshot.health <= 0.0
+            || unit_is_player_controlled(world, allied_id)
+            || !(unit_bound_to_logic(world, allied_id)
+                || unit_uses_command_ai(Some(world), &snapshot))
+        {
+            continue;
+        }
         let ramming = unit_has_stance(world, allied_id, 4);
         let boosting = unit_has_stance(world, allied_id, 5) && snapshot.elevation > 0.0;
         if crate::network::units::unit_bound_to_logic(world, allied_id) {
@@ -299,10 +271,9 @@ pub fn simulate_allied_units(
                 simulate_logic_mining(world, &snapshot, delta_ticks);
                 changed = true;
             }
-            if unit_logic_firing(world, allied_id) {
-                simulate_logic_fire(world, out, &snapshot, delta_ticks);
-                changed = true;
-            }
+            // Even an idle trigger must cool down and release the previous order.
+            simulate_logic_fire(world, out, &snapshot, delta_ticks);
+            changed |= unit_logic_firing(world, allied_id);
             if unit_logic_building(world, allied_id) {
                 simulate_logic_build(world, out, &snapshot, delta_ticks);
                 changed = true;
@@ -349,303 +320,93 @@ pub fn simulate_allied_units(
             .map(|order| order.command)
             .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
         let hold_fire = unit_has_stance(world, allied_id, 1);
-        if !matches!(command, 0 | 5) && unit_mining(world, allied_id) {
+        if unit_mining(world, allied_id) && !matches!(command, 0 | 5) {
             simulate_logic_mining(world, &snapshot, delta_ticks);
             changed = true;
-            continue;
+        }
+        if unit_logic_building(world, allied_id) {
+            simulate_logic_build(world, out, &snapshot, delta_ticks);
+            changed = true;
         }
         if unit_logic_firing(world, allied_id) {
             simulate_logic_fire(world, out, &snapshot, delta_ticks);
             changed = true;
             continue;
         }
-        if unit_logic_building(world, allied_id) {
-            simulate_logic_build(world, out, &snapshot, delta_ticks);
-            changed = true;
-            continue;
-        }
-        if snapshot.unit_type == MONO.unit_type && command == 4 {
-            continue;
-        }
         if simulate_allied_oxynoe_repair(world, out, &snapshot, delta_ticks) {
             changed = true;
             continue;
         }
+        let mut target = None;
         if matches!(snapshot.unit_type, 21 | 22) {
-            let target = support_weapon_target(world, &snapshot);
-            if let Some(target) = target.filter(|_| !hold_fire && unit_can_shoot(&snapshot)) {
-                let distance = (target.x - snapshot.x).hypot(target.y - snapshot.y);
-                let fires = world.enemies.get_mut(&allied_id).and_then(|mut unit| {
-                    // Poly's mounts are fixed to its body; Mega's mounts
-                    // rotate independently toward the synchronized aim.
-                    if unit.unit_type == 21 {
-                        unit.rotation = (target.y - unit.y).atan2(target.x - unit.x).to_degrees();
-                    }
-                    collect_allied_weapon_fire_tick(&mut unit, delta_ticks, distance)
-                });
-                if let Some(fires) = fires {
-                    spawn_weapon_fire_for_team(
-                        world,
-                        out,
-                        &fires,
-                        snapshot.id,
-                        target.unit_id,
-                        target.building_position,
-                        snapshot.x,
-                        snapshot.y,
-                        target.x,
-                        target.y,
-                        snapshot.team,
-                    );
-                    changed |= !fires.is_empty();
-                }
-            } else if let Some(mut unit) = world.enemies.get_mut(&allied_id) {
-                crate::network::combat::unit_combat::accumulate_unit_weapon_timers(
-                    &mut unit,
-                    delta_ticks,
-                );
-            }
-            continue;
-        }
-        if matches!(command, 1..=4) {
-            continue;
-        }
-        if let Some((building_position, target_x, target_y)) =
-            ordered_opposing_building(world, &snapshot)
-        {
-            world
-                .weapon_aims
-                .insert((false, snapshot.id), (target_x, target_y));
-            let mut attack = false;
-            let mut authoritative_fire = None;
-            if let Some(mut ally) = world.enemies.get_mut(&allied_id) {
-                let distance = (target_x - ally.x).hypot(target_y - ally.y);
-                if distance <= ally.attack_range && !boosting {
-                    if !ramming && !ordered_movement {
-                        ally.velocity_x = 0.0;
-                        ally.velocity_y = 0.0;
-                    }
-                    if !hold_fire {
-                        authoritative_fire =
-                            collect_allied_weapon_fire_tick(&mut ally, delta_ticks, distance);
-                    } else {
-                        crate::network::combat::unit_combat::accumulate_unit_weapon_timers(
-                            &mut ally,
-                            delta_ticks,
-                        );
-                    }
-                    if authoritative_fire.is_none() && !hold_fire {
-                        ally.attack_reload += effective_unit_reload_delta(&ally, delta_ticks);
-                        if unit_can_shoot(&ally)
-                            && ally.attack_damage > 0.0
-                            && ally.attack_reload >= ally.attack_reload_time
-                        {
-                            ally.attack_reload %= ally.attack_reload_time.max(0.0001);
-                            attack = true;
-                        }
-                    }
-                }
-            }
-            if let Some(fires) = authoritative_fire {
-                spawn_weapon_fire_for_team(
-                    world,
-                    out,
-                    &fires,
-                    snapshot.id,
-                    -1,
-                    Some(building_position),
-                    snapshot.x,
-                    snapshot.y,
-                    target_x,
-                    target_y,
-                    snapshot.team,
-                );
-            } else if attack {
-                if let Some(volley) = enemy_projectile_volley(snapshot.unit_type) {
-                    let volley = scaled_projectile_volley(
-                        volley,
-                        effective_unit_damage_multiplier(&snapshot),
-                    );
-                    // Weapon.mirror: fire once per mount (flipped copy x -> -x).
-                    for mount in 0..crate::network::combat::volley_mount_count(volley) {
-                        let lateral = crate::network::combat::volley_mount_lateral(volley, mount);
-                        for shot_index in 0..volley.shots {
-                            crate::network::combat::spawn_allied_unit_projectile_lateral(
-                                world,
-                                out,
-                                snapshot.id,
-                                -1,
-                                Some(building_position),
-                                volley,
-                                snapshot.x,
-                                snapshot.y,
-                                target_x,
-                                target_y,
-                                lateral,
-                                shot_index,
-                                snapshot.team,
-                            );
-                        }
-                    }
-                } else if let Some((destroyed, health)) = damage_building(
-                    world,
-                    building_position,
-                    snapshot.attack_damage * effective_unit_damage_multiplier(&snapshot),
-                ) {
-                    if destroyed {
-                        advance_unit_order(world, allied_id);
-                        if let Ok(frame) = encode_build_destroyed_frame(building_position) {
-                            out.broadcast(frame);
-                        }
-                    } else if let Ok(frame) =
-                        encode_build_health_update_frame(&[(building_position, health)])
-                    {
-                        out.broadcast(frame);
-                    }
-                }
-            }
-            changed = true;
-            continue;
-        }
-        let ordered_target = world.unit_orders.get(&allied_id).and_then(|order| {
-            (order.target_kind == 2)
-                .then_some(order.target_id)
-                .and_then(|id| {
-                    world
-                        .enemies
-                        .get(&id)
-                        .filter(|target| target.team != snapshot.team)
-                        .map(|target| (target.id, target.x, target.y))
-                })
-        });
-        let Some((target_id, target_x, target_y)) = ordered_target
-            .or_else(|| nearest_opposing_unit(world, snapshot.team, snapshot.x, snapshot.y))
-        else {
-            if let Some(mut ally) = world.enemies.get_mut(&allied_id) {
-                crate::network::combat::unit_combat::accumulate_unit_weapon_timers(
-                    &mut ally,
-                    delta_ticks,
-                );
-                if !ordered_movement {
-                    ally.velocity_x = 0.0;
-                    ally.velocity_y = 0.0;
-                }
-            }
-            continue;
-        };
-        world
-            .weapon_aims
-            .insert((false, snapshot.id), (target_x, target_y));
-        let dx = target_x - snapshot.x;
-        let dy = target_y - snapshot.y;
-        let distance = dx.hypot(dy);
-        let routed = route_unit_movement(
-            world,
-            &snapshot,
-            target_x,
-            target_y,
-            delta_ticks,
-            if ramming { 1.0 } else { snapshot.attack_range },
-        );
-        let mut attack = false;
-        let mut authoritative_fire = None;
-        if let Some(mut ally) = world.enemies.get_mut(&allied_id) {
-            if distance <= ally.attack_range && ally.attack_damage > 0.0 && !boosting {
-                if !ramming && !ordered_movement {
-                    ally.velocity_x = 0.0;
-                    ally.velocity_y = 0.0;
-                }
-                if !hold_fire {
-                    authoritative_fire =
-                        collect_allied_weapon_fire_tick(&mut ally, delta_ticks, distance);
+            target = support_weapon_target(world, &snapshot).and_then(|t| {
+                if let Some(pos) = t.building_position {
+                    Some(aim::Target::building(world, pos, t.x, t.y))
                 } else {
-                    crate::network::combat::unit_combat::accumulate_unit_weapon_timers(
-                        &mut ally,
-                        delta_ticks,
-                    );
+                    aim::Target::lookup(world, t.unit_id)
                 }
-                if authoritative_fire.is_none() && !hold_fire {
-                    ally.attack_reload += effective_unit_reload_delta(&ally, delta_ticks);
-                    if unit_can_shoot(&ally) && ally.attack_reload >= ally.attack_reload_time {
-                        ally.attack_reload %= ally.attack_reload_time.max(0.0001);
-                        attack = true;
-                    }
-                }
-            }
-            if !ordered_movement && distance > 0.001 && (ramming || distance > ally.attack_range) {
-                if let Some((x, y, velocity_x, velocity_y, rotation)) = routed {
-                    ally.x = x;
-                    ally.y = y;
-                    ally.velocity_x = velocity_x;
-                    ally.velocity_y = velocity_y;
-                    ally.rotation = rotation;
-                } else {
-                    ally.velocity_x = 0.0;
-                    ally.velocity_y = 0.0;
-                }
-            }
-        }
-        if let Some(fires) = authoritative_fire {
-            spawn_weapon_fire_for_team(
-                world,
-                out,
-                &fires,
-                snapshot.id,
-                target_id,
-                None,
-                snapshot.x,
-                snapshot.y,
-                target_x,
-                target_y,
-                snapshot.team,
-            );
-        } else if attack {
-            if let Some(volley) = enemy_projectile_volley(snapshot.unit_type) {
-                let volley =
-                    scaled_projectile_volley(volley, effective_unit_damage_multiplier(&snapshot));
-                // Weapon.mirror: fire once per mount (flipped copy x -> -x).
-                for mount in 0..crate::network::combat::volley_mount_count(volley) {
-                    let lateral = crate::network::combat::volley_mount_lateral(volley, mount);
-                    for shot_index in 0..volley.shots {
-                        crate::network::combat::spawn_allied_unit_projectile_lateral(
-                            world,
-                            out,
-                            snapshot.id,
-                            target_id,
-                            None,
-                            volley,
-                            snapshot.x,
-                            snapshot.y,
-                            target_x,
-                            target_y,
-                            lateral,
-                            shot_index,
-                            snapshot.team,
-                        );
-                    }
-                }
+            });
+        } else if !matches!(command, 1..=4) {
+            if let Some((pos, x, y)) = ordered_opposing_building(world, &snapshot) {
+                target = Some(aim::Target::building(world, pos, x, y));
             } else {
-                let dead = if let Some(mut target) = world.enemies.get_mut(&target_id) {
-                    let damage = apply_incoming_unit_damage_in_world(
-                        world,
-                        &target,
-                        snapshot.attack_damage * effective_unit_damage_multiplier(&snapshot),
-                        1.0,
-                    );
-                    let absorbed = target.shield.min(damage);
-                    target.shield -= absorbed;
-                    target.health -= damage - absorbed;
-                    target.health <= 0.0
-                } else {
-                    false
-                };
-                if dead {
-                    kill_enemy(world, out, target_id);
+                let ordered = world
+                    .unit_orders
+                    .get(&allied_id)
+                    .filter(|order| order.target_kind == 2)
+                    .map(|order| order.target_id);
+                target = ordered
+                    .and_then(|id| {
+                        world
+                            .enemies
+                            .get(&id)
+                            .filter(|u| u.team != snapshot.team && u.health > 0.0)
+                            .map(|u| aim::Target::unit(&u))
+                    })
+                    .or_else(|| aim::acquire(world, &snapshot));
+            }
+            if let Some(t) = target {
+                let range = if ramming { 1.0 } else { snapshot.attack_range };
+                let origin = (snapshot.x, snapshot.y);
+                if !ordered_movement {
+                    let mut motion = None;
+                    if !t.within(origin, range) {
+                        motion = route_unit_movement(
+                            world,
+                            &snapshot,
+                            t.point.0,
+                            t.point.1,
+                            delta_ticks,
+                            range,
+                        );
+                    }
+                    if let Some(mut u) = world.enemies.get_mut(&allied_id) {
+                        if let Some((x, y, vx, vy, rotation)) = motion {
+                            (u.x, u.y) = (x, y);
+                            (u.velocity_x, u.velocity_y) = (vx, vy);
+                            u.rotation = rotation;
+                        } else if !ramming {
+                            u.velocity_x = 0.0;
+                            u.velocity_y = 0.0;
+                        }
+                        snapshot = u.clone();
+                    }
+                }
+                changed = true;
+            } else if !ordered_movement && !matches!(command, 1..=4) {
+                if let Some(mut u) = world.enemies.get_mut(&allied_id) {
+                    u.velocity_x = 0.0;
+                    u.velocity_y = 0.0;
                 }
             }
         }
-
-        changed = true;
+        let orders = aim::Orders {
+            target,
+            shoot: !boosting,
+            hold: hold_fire,
+            logic: false,
+        };
+        changed |= aim::drive(world, out, &snapshot, orders, delta_ticks).changed;
     }
     changed
 }
@@ -680,87 +441,52 @@ pub fn simulate_controlled_unit_weapons(
         if snapshot.health <= 0.0 || player_team(world, &controller) != snapshot.team {
             continue;
         }
-        // Stop a stuck manual trigger if snapshots cease without a clean
-        // disconnect. Autonomous mounts above remain active, like Java.
-        if !controller.shooting
-            || controller.last_shot.elapsed() > std::time::Duration::from_millis(500)
-        {
-            continue;
-        }
-        let Some(aim) = resolve_manual_aim(
-            world,
-            snapshot.team,
-            snapshot.x,
-            snapshot.y,
-            controller.mouse_x,
-            controller.mouse_y,
-            snapshot.attack_range,
-            |_| true,
-        ) else {
-            continue;
-        };
-        if let Some(healed) =
-            simulate_controlled_repair_beam(world, out, &snapshot, aim.x, aim.y, delta_ticks)
-        {
-            changed |= healed;
-            continue;
-        }
-        let fires = if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-            collect_manual_weapon_fire(&mut unit, delta_ticks, aim.distance)
+        let valid = controller.mouse_x.is_finite() && controller.mouse_y.is_finite();
+        let shoot = controller.shooting
+            && valid
+            && controller.last_shot.elapsed() <= std::time::Duration::from_millis(500);
+        let pointer = if valid {
+            (controller.mouse_x, controller.mouse_y)
         } else {
-            None
+            (snapshot.x, snapshot.y)
         };
-        let Some(fires) = fires else {
-            continue;
-        };
-        if !fires.is_empty() {
-            let can_heal_building = fires.iter().any(|fire| {
-                matches!(
-                    fire,
-                    AlliedWeaponFire::Projectile(volley)
-                        if projectile_direct_heal_percent(volley.bullet_id).is_some()
-                )
-            });
-            let heal_target = can_heal_building
-                .then(|| {
-                    damaged_allied_building_on_ray(
+        let aim = crate::network::combat::aim::pointer(&snapshot, pointer);
+        world.weapon_aims.insert((false, unit_id), aim);
+        if shoot && unit_can_shoot(&snapshot) {
+            if let Some(range) = erekir_repair_range(snapshot.unit_type) {
+                if let Some(ray) = resolve_manual_aim(
+                    world,
+                    snapshot.team,
+                    snapshot.x,
+                    snapshot.y,
+                    aim.0,
+                    aim.1,
+                    range,
+                    |_| true,
+                ) {
+                    changed |= simulate_controlled_repair_beam(
                         world,
-                        snapshot.team,
-                        snapshot.x,
-                        snapshot.y,
-                        aim.x,
-                        aim.y,
+                        out,
+                        &snapshot,
+                        ray.x,
+                        ray.y,
+                        delta_ticks,
                     )
-                })
-                .flatten()
-                .filter(|(_, target_x, target_y)| {
-                    let allied_distance = (*target_x - snapshot.x).hypot(*target_y - snapshot.y);
-                    world.enemies.get(&aim.target_id).is_none_or(|enemy| {
-                        allied_distance
-                            <= (enemy.x - snapshot.x).hypot(enemy.y - snapshot.y) + 0.001
-                    })
-                });
-            let (target_id, target_position, target_x, target_y) =
-                if let Some((position, target_x, target_y)) = heal_target {
-                    (-1, Some(position), target_x, target_y)
-                } else {
-                    (aim.target_id, None, aim.x, aim.y)
-                };
-            spawn_weapon_fire_for_team(
-                world,
-                out,
-                &fires,
-                snapshot.id,
-                target_id,
-                target_position,
-                snapshot.x,
-                snapshot.y,
-                target_x,
-                target_y,
-                snapshot.team,
-            );
+                    .unwrap_or(false);
+                }
+            }
         }
-        changed = true;
+        changed |= mounts::update(
+            world,
+            out,
+            &snapshot,
+            crate::state::weapons::Command {
+                aim,
+                shoot,
+                rotate: shoot,
+            },
+            delta_ticks,
+        );
     }
     changed
 }

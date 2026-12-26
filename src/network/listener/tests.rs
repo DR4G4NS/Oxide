@@ -2730,6 +2730,22 @@ fn non_finite_client_snapshot_is_rejected() {
 
 // BulletComp holds a newly created round at the muzzle for one frame.
 // Advance independent frames when the test needs elapsed travel time.
+/// Exercise the actual per-tick mount clocks without advancing the bullet group.
+/// Retain every launch so assertions can inspect the full sequence.
+fn wave_launches(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    ticks: usize,
+) -> (bool, Vec<i32>, Vec<(i32, f32)>) {
+    let mut result = (false, Vec::new(), Vec::new());
+    for _ in 0..ticks {
+        *world.game_state.simulation_time.write() += 1.0;
+        crate::network::combat::mounts::advance_scheduled(world, out, 1.0);
+        result = simulate_waves_and_enemies(world, out, 1.0);
+    }
+    result
+}
+
 fn fly_projectiles(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -5391,8 +5407,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             .is_some_and(|shooter| shooter.team == p.team)
     }));
     assert!(fly_projectiles(&world, &combat_connections, 100));
-    // Both mirrored daggers' bolts connect: 2 x 9 damage.
-    assert_eq!(world.enemies.get(&3_000_001).unwrap().health, 132.0);
+    // The loaded side fires once. The other side is gated until half reload.
+    assert_eq!(world.enemies.get(&3_000_001).unwrap().health, 141.0);
     {
         let mut target = world.enemies.get_mut(&3_000_001).unwrap();
         target.x = ally.x + ally.attack_range / 2.0;
@@ -5441,7 +5457,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert_eq!(world.tiles.get(&enemy_wall_position).unwrap().health, 320.0);
     assert_eq!(world.projectiles.iter().next().unwrap().bullet_id, 6);
     assert!(fly_projectiles(&world, &combat_connections, 100));
-    assert_eq!(world.tiles.get(&enemy_wall_position).unwrap().health, 302.0);
+    assert_eq!(world.tiles.get(&enemy_wall_position).unwrap().health, 311.0);
     world.tiles.remove(&enemy_wall_position);
     let reconstructor_position = ((i32::from(SPAWN_X) + 3) << 16) | (i32::from(SPAWN_Y) + 10);
     {
@@ -6682,12 +6698,14 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert_eq!(world.enemies.get(&5).unwrap().shield, 2.4);
     let horizon = world.enemies.get(&2).unwrap();
     assert!(horizon.velocity_x.abs() > 0.001 || horizon.velocity_y.abs() > 0.001);
-    assert_ne!(horizon.x, core_x + 100.0);
+    // FlyingAI changes velocity after integrating the preceding frame.
+    assert_eq!(horizon.x, core_x + 100.0);
     drop(horizon);
 
     world.enemies.get_mut(&4).unwrap().shield = 0.0;
     *world.game_state.simulation_time.write() = 300.0;
     simulate_waves_and_enemies(&world, &connections, 6.0);
+    assert_ne!(world.enemies.get(&2).unwrap().x, core_x + 100.0);
     assert_eq!(world.enemies.get(&4).unwrap().shield, 20.0);
     assert_eq!(apply_unit_armor(10.0, enemy_armor(MACE.unit_type)), 6.0);
     assert_eq!(apply_unit_armor(2.0, enemy_armor(REIGN.unit_type)), 0.2);
@@ -6695,13 +6713,23 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
 
     {
         let mut horizon = world.enemies.get_mut(&2).unwrap();
-        horizon.x = core_x + 40.0;
+        horizon.x = core_x + 14.0;
         horizon.y = core_y;
-        horizon.attack_reload = 0.0;
+        horizon.rotation = 180.0;
+        horizon.velocity_x = -1.5;
+        horizon.velocity_y = 0.0;
+        horizon.elevation = 1.0;
     }
     *world.game_state.core_health.write() = 6000.0;
-    simulate_waves_and_enemies(&world, &connections, HORIZON.attack_reload);
-    assert_eq!(world.projectiles.len(), 2);
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    wave_launches(&world, &connections, 1);
+    assert_eq!(world.projectiles.len(), 1);
     let bomb = world.projectiles.iter().next().unwrap();
     assert_eq!(bomb.team, 2);
     assert_eq!(bomb.bullet_id, 31);
@@ -6757,19 +6785,19 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     session.uuid = "horizon-target".into();
     world.player_sessions.insert(session.unit_id, session);
     assert_eq!(encode_all_player_snapshots(&world).unwrap().len(), 1);
-    assert!(simulate_projectiles(&world, &connections, 30.0));
+    assert!(fly_projectiles(&world, &connections, 31));
     assert!(world.projectiles.is_empty());
-    assert_eq!(*world.game_state.core_health.read(), 6000.0 - 54.0);
+    // A centered blast is absorbed by the multi-tile core.
+    assert_eq!(*world.game_state.core_health.read(), 6000.0 - 27.0 * 1.25);
     assert!(world
         .base_buildings
         .iter()
-        .all(|building| building.health == 320.0 - 54.0));
+        .all(|building| building.health == 320.0));
     {
         let player = world.players.get(&2_000_001).unwrap();
-        assert_eq!(player.health, 106.0);
-        assert_eq!(player.shield, 0.0);
-        // Horizon bomb applies `blasted` (18), which is reactive in
-        // 158.1 and never persists as a StatusEntry.
+        // Horizon bombs only affect ground targets. The core ship is airborne.
+        assert_eq!(player.health, 150.0);
+        assert_eq!(player.shield, 10.0);
         assert_eq!(player.status_effect, -1);
         assert_eq!(player.status_duration, 0.0);
     }
@@ -6862,8 +6890,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.enemies.clear();
     world.base_buildings.clear();
     world.projectiles.clear();
-    // Every one of these weapons is mirrored in the 159.7 JAR: both mounts
-    // fire every declared*2 ticks, so bursts carry twice the bullets.
+    // Count both alternating sides across a full reload cycle.
     for (id, spec, shots, bullet_id, volley_damage) in [
         (19, MACE, 2, 7, 74.0),
         // At 100 units, life scales with the initialized 240-unit range.
@@ -6932,8 +6959,16 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 spec.health,
             ),
         );
-        simulate_waves_and_enemies(&world, &connections, spec.attack_reload * 2.0);
-        assert_eq!(world.projectiles.len(), shots);
+        world.enemies.get_mut(&id).unwrap().rotation = 180.0;
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+        wave_launches(&world, &connections, (spec.attack_reload * 2.0) as usize);
+        assert_eq!(world.projectiles.len(), shots, "kind={}", spec.unit_type);
         assert!(world
             .projectiles
             .iter()
@@ -7120,16 +7155,19 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     );
     *world.game_state.core_health.write() = 6000.0;
     assert_eq!(enemy_weapon_mount_count(ANTUMBRA.unit_type), 6);
-    // Vanilla doubled mount cycles: the cannon pair fires every 24 ticks,
-    // each missiles-mount pair every 40 / 70; every burst carries one bullet
-    // PER MOUNT (two for each mirrored weapon).
-    simulate_waves_and_enemies(&world, &connections, 24.0);
-    assert_eq!(world.projectiles.len(), 2);
-    assert!(world
-        .projectiles
-        .iter()
-        .all(|projectile| projectile.bullet_id == 34 && projectile.damage == 55.0));
-    simulate_waves_and_enemies(&world, &connections, 16.0);
+    // The two missile pairs and the loaded side of the cannon fire
+    // independently. The fourth shot is the alternate cannon.
+    world.enemies.get_mut(&23).unwrap().rotation = 180.0;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    wave_launches(&world, &connections, 12);
+    assert_eq!(world.projectiles.len(), 3);
+    wave_launches(&world, &connections, 6);
     assert_eq!(world.projectiles.len(), 4);
     assert_eq!(
         world
@@ -7160,9 +7198,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert_eq!(*world.game_state.core_health.read(), 6000.0 - 220.0);
     {
         let player = world.players.get(&2_600_001).unwrap();
-        // The two impact points differ by mount. The Alpha is ten units
-        // above the core, so the upper blast deals more damage.
-        assert!((player.health - 109.0819).abs() < 0.0003);
+        // The two missiles are launched from different pivots. The pilot
+        // enters the blast area after the volley has left the mounts.
+        assert!((player.health - 104.38205).abs() < 0.0003);
         // Blasted is an instantaneous reaction, not a retained status.
         assert_eq!(player.status_effect, -1);
         assert_eq!(player.status_duration, 0.0);
@@ -7180,8 +7218,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     // pair every 26 ticks (2 bullets per burst), the unmirrored missile
     // launcher every 25.
     assert_eq!(enemy_weapon_mount_count(RISSO.unit_type), 3);
-    simulate_waves_and_enemies(&world, &connections, 50.0);
-    assert_eq!(world.projectiles.len(), 4);
+    world.enemies.get_mut(&24).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 50);
+    assert_eq!(world.projectiles.len(), 6);
     let count = |bullet_id: i16| {
         world
             .projectiles
@@ -7189,7 +7228,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             .filter(|projectile| projectile.bullet_id == bullet_id)
             .count()
     };
-    assert_eq!(count(41), 2);
+    assert_eq!(count(41), 4);
     assert!(world.projectiles.iter().any(|projectile| {
         projectile.bullet_id == 41 && projectile.damage == 9.0 && projectile.splash_damage == 0.0
     }));
@@ -7200,19 +7239,21 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 && projectile.splash_damage == 10.0
                 && projectile.splash_radius == 25.0)
     }));
-    let risso = world.enemies.get(&24).unwrap();
-    assert_eq!(risso.attack_reload, 24.0);
-    assert_eq!(risso.secondary_attack_reload, 0.0);
-    drop(risso);
+    let states = world.game_state.extras.weapons.get(&24).unwrap();
+    assert_eq!(
+        states.mounts.iter().map(|m| m.reload).collect::<Vec<_>>(),
+        [4.0, 17.0, 1.0]
+    );
+    drop(states);
     world.enemies.clear();
     world.projectiles.clear();
 
     // Mirrored weapons double their per-mount cycle and their burst size;
     // unmirrored ones keep the declared cadence.
     for (unit_type, delta, expected) in [
-        (26, 30.0, vec![(43, 2)]),
-        (27, 65.0, vec![(45, 1), (46, 4)]),
-        (28, 60.0, vec![(47, 6)]),
+        (26, 20, vec![(43, 0), (44, 1)]),
+        (27, 40, vec![(45, 1), (46, 4)]),
+        (28, 45, vec![(47, 6), (48, 3)]),
     ] {
         let spec = enemy_spec(unit_type).unwrap();
         world.enemies.insert(
@@ -7225,7 +7266,12 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 spec.health,
             ),
         );
-        simulate_waves_and_enemies(&world, &connections, delta);
+        world
+            .enemies
+            .get_mut(&(25 + i32::from(unit_type)))
+            .unwrap()
+            .rotation = 180.0;
+        wave_launches(&world, &connections, delta);
         for (bullet_id, count) in expected {
             assert_eq!(
                 world
@@ -7267,6 +7313,11 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         make_enemy(60, omura, core_x + 400.0, core_y, omura.health),
     );
     for (id, offset) in [(2_700_001, 300.0), (2_700_002, 200.0)] {
+        let mut session = player();
+        session.unit_id = id;
+        session.id = id - 1_000_000;
+        session.uuid = format!("omura-rail-{id}");
+        world.player_sessions.insert(id, session);
         world.players.insert(
             id,
             PlayerCombatState {
@@ -7287,23 +7338,21 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         );
     }
     *world.game_state.core_health.write() = 6000.0;
-    simulate_waves_and_enemies(&world, &connections, 110.0);
+    world.enemies.get_mut(&60).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 1);
     assert_eq!(world.projectiles.len(), 1);
     let rail = world.projectiles.iter().next().unwrap();
     assert_eq!(rail.bullet_id, 49);
-    assert_eq!(rail.damage, 1250.0);
-    // Audit H12: the nearest in-range player unit (core_x + 300) outranks
-    // the core as the railgun's aim point.
-    assert_eq!(rail.target_x, core_x + 300.0);
+    // A rail passes through the aimed unit. The first victim absorbs
+    // half its pre-hit health, leaving 250 damage for the next victim.
+    assert_eq!(rail.aim_x, core_x + 300.0);
+    assert_eq!(rail.target_x, core_x + 200.0);
+    assert_eq!(rail.damage, 0.0);
     drop(rail);
-    assert!(simulate_projectiles(&world, &connections, 1.0));
-    // Audit H12: the rail now terminates at its unit aim point (nearest
-    // in-range player): that player is pierced for 1250, the second segment
-    // (halved falloff, 625) lands on the core behind it, and the far player
-    // is never reached.
     assert_eq!(world.players.get(&2_700_001).unwrap().health, 750.0);
-    assert_eq!(world.players.get(&2_700_002).unwrap().health, 2000.0);
-    assert_eq!(*world.game_state.core_health.read(), 5375.0);
+    assert_eq!(world.players.get(&2_700_002).unwrap().health, 1750.0);
+    world.player_sessions.clear();
+    assert_eq!(*world.game_state.core_health.read(), 6000.0);
     world.players.clear();
     world.enemies.clear();
     world.projectiles.clear();
@@ -7357,8 +7406,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert_eq!(world.projectiles.get(&4_990_001).unwrap().damage, 13.0);
     assert!(simulate_enemy_point_defense(&world, 9.0));
     assert!(!world.projectiles.contains_key(&4_990_001));
-    // Mirrored plasma-mount pair fires every declared*2 ticks.
-    simulate_waves_and_enemies(&world, &connections, 10.0);
+    world.enemies.get_mut(&61).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 10);
     let plasma = world
         .projectiles
         .iter()
@@ -7495,46 +7544,26 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     apply_enemy_support_abilities(&world, &connections, 10.0);
     assert_eq!(world.tiles.get(&repair_position).unwrap().health, 307.5);
     world.tiles.remove(&repair_position);
-    simulate_waves_and_enemies(&world, &connections, 89.0);
-    assert_eq!(
+    world.enemies.remove(&63);
+    world.enemies.get_mut(&62).unwrap().rotation = 180.0;
+    // Retusa starts with a loaded mine launcher. Its second and third
+    // mines leave seven ticks apart. The gun pair alternates independently.
+    let count = |kind| {
         world
             .projectiles
             .iter()
-            .filter(|projectile| projectile.bullet_id == 51)
-            .count(),
-        4
-    );
-    assert!(!world
-        .projectiles
-        .iter()
-        .any(|projectile| projectile.bullet_id == 52));
-    simulate_waves_and_enemies(&world, &connections, 1.0);
-    assert_eq!(
-        world
-            .projectiles
-            .iter()
-            .filter(|projectile| projectile.bullet_id == 52)
-            .count(),
-        1
-    );
-    simulate_waves_and_enemies(&world, &connections, 7.0);
-    assert_eq!(
-        world
-            .projectiles
-            .iter()
-            .filter(|projectile| projectile.bullet_id == 52)
-            .count(),
-        2
-    );
-    simulate_waves_and_enemies(&world, &connections, 7.0);
-    assert_eq!(
-        world
-            .projectiles
-            .iter()
-            .filter(|projectile| projectile.bullet_id == 52)
-            .count(),
-        3
-    );
+            .filter(|p| p.bullet_id == kind)
+            .count()
+    };
+    wave_launches(&world, &connections, 1);
+    assert_eq!(count(52), 1);
+    wave_launches(&world, &connections, 7);
+    assert_eq!(count(52), 2);
+    wave_launches(&world, &connections, 7);
+    assert_eq!(count(52), 3);
+    wave_launches(&world, &connections, 73);
+    assert_eq!(count(51), 4);
+    assert_eq!(count(52), 3);
     let mine = world
         .projectiles
         .iter()
@@ -7556,8 +7585,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         .insert(65, make_enemy(65, DAGGER, core_x + 105.0, core_y, 100.0));
     apply_enemy_support_abilities(&world, &connections, 10.0);
     assert_eq!(world.enemies.get(&65).unwrap().health, 107.0);
-    // Mirrored missile mount: cycle is the declared reload doubled.
-    simulate_waves_and_enemies(&world, &connections, 120.0);
+    world.enemies.get_mut(&64).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 120);
     let missile = world
         .projectiles
         .iter()
@@ -7618,7 +7647,15 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         },
     );
     *world.game_state.core_health.write() = 6000.0;
-    simulate_waves_and_enemies(&world, &connections, 170.0);
+    world.enemies.get_mut(&69).unwrap().rotation = 180.0;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    wave_launches(&world, &connections, 12);
     // EMP mirrors alternate independently: the ready first mount fires once.
     assert_eq!(
         world
@@ -7637,7 +7674,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     let emp_target = world.players.get(&2_700_200).unwrap();
     // Direct impact and the independent EMP pulse are checked by CheckProjectileMotion.
     assert!(
-        (emp_target.health - 156.94986).abs() < 0.001,
+        (emp_target.health - 159.09326).abs() < 0.001,
         "health={}",
         emp_target.health
     );
@@ -7894,8 +7931,17 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert!((effective_unit_speed(&boosted) - DAGGER.speed * 1.15).abs() < 0.001);
     assert!((effective_unit_reload_delta(&boosted, 4.0) - 5.0).abs() < 0.001);
     drop(boosted);
-    assert!(simulate_allied_units(&world, &connections, 5.0));
-    // One burst of the mirrored plasma-mount pair: two bullets.
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    for _ in 0..8 {
+        assert!(simulate_allied_units(&world, &connections, 1.0));
+    }
+    // Alternating plasma mounts fire once each during this window.
     assert_eq!(
         world
             .projectiles
@@ -8764,14 +8810,14 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         },
     );
 
-    let (_, destroyed, health_updates) =
-        simulate_waves_and_enemies(&world, &DashMap::new(), DAGGER.attack_reload * 2.0);
+    let (_, destroyed, health_updates) = wave_launches(&world, &DashMap::new(), 26);
     assert!(destroyed.is_empty());
     assert!(health_updates.is_empty());
     assert_eq!(world.projectiles.len(), 2);
     let projectile = world.projectiles.iter().next().unwrap();
     assert_eq!(projectile.bullet_id, 6);
-    let attacked_position = projectile.enemy_target_position.unwrap();
+    let attacked_position =
+        (world_to_tile(projectile.aim_x) << 16) | world_to_tile(projectile.aim_y);
     drop(projectile);
     assert!(fly_projectiles(&world, &DashMap::new(), 26));
     assert_eq!((attacked_position >> 16) as i16 as i32, wall_x);
@@ -8841,8 +8887,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     // wall to weaken and destroy is the one that ended at 311 HP.
     world.tiles.get_mut(&hit_pos).unwrap().health = 5.0;
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-    let (_, destroyed, health_updates) =
-        simulate_waves_and_enemies(&world, &DashMap::new(), DAGGER.attack_reload * 2.0);
+    let (_, destroyed, health_updates) = wave_launches(&world, &DashMap::new(), 26);
     assert!(destroyed.is_empty());
     assert!(health_updates.is_empty());
     assert_eq!(world.projectiles.len(), 2);
@@ -8894,17 +8939,12 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         enemy.attack_reload = 0.0;
     }
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-    let (_, destroyed, health_updates) =
-        simulate_waves_and_enemies(&world, &DashMap::new(), DAGGER.attack_reload * 2.0);
+    let (_, destroyed, health_updates) = wave_launches(&world, &DashMap::new(), 26);
     assert!(destroyed.is_empty());
     assert!(health_updates.is_empty());
-    let base_position = world
-        .projectiles
-        .iter()
-        .next()
-        .unwrap()
-        .enemy_target_position
-        .unwrap();
+    let base_position = world.projectiles.iter().next().unwrap().clone();
+    let base_position =
+        (world_to_tile(base_position.aim_x) << 16) | world_to_tile(base_position.aim_y);
     assert!(fly_projectiles(&world, &DashMap::new(), 26));
     // Same official in-flight collision rule as the dynamic-wall phase:
     // the bullet may land on a neighbour of the targeted base building.
@@ -8925,8 +8965,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
 
     world.base_buildings.get_mut(&base_position).unwrap().health = 5.0;
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-    let (_, destroyed, _) =
-        simulate_waves_and_enemies(&world, &DashMap::new(), DAGGER.attack_reload * 2.0);
+    let (_, destroyed, _) = wave_launches(&world, &DashMap::new(), 26);
     assert!(destroyed.is_empty());
     assert!(fly_projectiles(&world, &DashMap::new(), 26));
     assert!(!world.base_buildings.contains_key(&base_position));
@@ -9611,7 +9650,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             stored_order: None,
         },
     );
-    simulate_waves_and_enemies(&world, &DashMap::new(), 26.0);
+    wave_launches(&world, &DashMap::new(), 26);
     assert_eq!(world.projectiles.len(), 2);
     simulate_projectiles(&world, &DashMap::new(), 0.0);
     assert!(state.game_over.load(Ordering::Relaxed));
@@ -11784,8 +11823,8 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
     assert!(!world.game_state.game_over.load(Ordering::Relaxed));
 
     // Natural flow: the enemy fires at the core and the projectile hits.
-    // Vanilla mirrored dagger weapon: both mounts fire every reload*2 ticks.
-    simulate_waves_and_enemies(&world, &connections, DAGGER.attack_reload * 2.0);
+    // Both sides of the alternating pair fire over a full reload cycle.
+    wave_launches(&world, &connections, 26);
     assert_eq!(world.projectiles.len(), 2);
     assert!(simulate_projectiles(&world, &connections, 0.0));
 
@@ -14309,7 +14348,7 @@ fn attack_mode_waves_destroy_player_core_and_game_over() {
     assert!(!world.game_state.game_over.load(Ordering::Relaxed));
     // Waves are active in attack mode: the dagger fires its bolt at the
     // core (core_world target) and the impact destroys it.
-    simulate_waves_and_enemies(&world, &connections, DAGGER.attack_reload * 2.0);
+    wave_launches(&world, &connections, 26);
     assert_eq!(world.projectiles.len(), 2);
     assert!(simulate_projectiles(&world, &connections, 0.0));
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
@@ -14511,121 +14550,134 @@ fn client_plan_snapshot_forward_is_scoped_to_actor_team() {
 }
 
 #[test]
-fn legacy_units_fire_authoritative_projectiles_without_instant_damage() {
-    let (world, connections, core_x, core_y) = legacy_weapons_test_world();
-    // (unit_type, spawn distance, simulated ticks, (bullet_id, count, damage)).
-    // Counts follow src/game/unit_weapons.tsv: multi-mount units fire each
-    // weapon on its own reload timer; volley.shots spawns one projectile
-    // per shot. After the fire call the core must be untouched: the attack
-    // is converted into projectiles instead of snapshot.attack_damage.
-    type LegacyWeaponCase = (i16, f32, f32, &'static [(i16, usize, f32)]);
-    // Mirrored weapons fire BOTH mounts every declared*2 ticks (vanilla
-    // UnitType.init doubles Weapon.reload for the flipped copy), so their
-    // windows are doubled and their burst counts are mounts x shots.
-    let cases: &[LegacyWeaponCase] = &[
-        (3, 100.0, 90.0, &[(10, 6, 70.0), (9, 12, 20.0)]),
-        (9, 100.0, 350.0, &[(20, 1, 560.0)]),
-        (11, 90.0, 18.0, &[(22, 2, 13.0)]),
-        (12, 60.0, 28.0, &[(23, 2, 23.0)]),
-        (13, 100.0, 90.0, &[(26, 2, 12.0), (25, 20, 40.0)]),
-        (14, 100.0, 60.0, &[(27, 4, 110.0)]),
-        (15, 100.0, 80.0, &[(30, 3, 9.0)]),
-        (19, 100.0, 90.0, &[(36, 2, 115.0), (35, 16, 15.0)]),
-        (21, 100.0, 60.0, &[(37, 2, 12.0)]),
-        (22, 100.0, 48.0, &[(38, 2, 10.0), (39, 2, 8.0)]),
-        (23, 100.0, 55.0, &[(40, 1, 154.0)]),
-    ];
-    for (unit_type, distance, delta, expected) in cases {
-        let spec = enemy_spec(*unit_type).unwrap();
-        let enemy_id = 3_000_000 + i32::from(*unit_type);
-        world.enemies.insert(
-            enemy_id,
-            legacy_weapons_make_enemy(enemy_id, spec, core_x + distance, core_y, spec.health),
-        );
-        let core_before = *world.game_state.core_health.read();
-        simulate_waves_and_enemies(&world, &connections, *delta);
-        assert_eq!(
-            *world.game_state.core_health.read(),
-            core_before,
-            "unit {unit_type} must not deal instant fallback damage"
-        );
-        let projectiles: Vec<_> = world
-            .projectiles
-            .iter()
-            .map(|entry| entry.value().clone())
-            .chain(
-                world
-                    .pending_projectiles
-                    .iter()
-                    .map(|entry| entry.projectile.clone()),
-            )
-            .collect();
-        for (bullet_id, count, damage) in *expected {
-            let hits: Vec<_> = projectiles
-                .iter()
-                .filter(|projectile| projectile.bullet_id == *bullet_id)
-                .collect();
-            assert_eq!(hits.len(), *count, "unit {unit_type} bullet {bullet_id}");
-            assert!(
-                hits.iter()
-                    .all(|projectile| { projectile.team == 2 && projectile.target_id == enemy_id }),
-                "unit {unit_type} bullet {bullet_id} must be team 2 from the shooter"
+fn legacy_units_fire_authoritative_volleys_over_complete_attack_cycles() {
+    use crate::compat_target::SimulationVersion;
+    use crate::network::codec::Writes;
+    for version in [SimulationVersion::Previous, SimulationVersion::Current] {
+        let mut data = Vec::new();
+        // CheckVolleys runs the same 180 updates in each pinned JAR.
+        type Case = (i16, f32, &'static [(i16, usize)]);
+        let cases: &[Case] = &[
+            (3, 6000.0, &[(9, 27), (10, 12)]),
+            (9, 5440.0, &[(1, 11), (20, 1)]),
+            (11, 6000.0, &[(22, 19)]),
+            (12, 5701.0, &[(23, 13)]),
+            (13, 4400.0, &[(25, 40), (26, 4)]),
+            (14, 4680.0, &[(27, 12), (28, 1)]),
+            (15, 6000.0, &[(30, 6)]),
+            (19, 5540.0, &[(35, 34), (36, 4)]),
+            (21, 6000.0, &[(37, 6)]),
+            (22, 6000.0, &[(38, 8), (39, 12)]),
+            (23, 6000.0, &[(40, 1)]),
+            (18, 6000.0, &[(33, 15), (34, 15)]),
+            (25, 6000.0, &[(41, 14), (42, 8)]),
+            // Minke's flak pair is air-only.
+            (26, 6000.0, &[(44, 6)]),
+            (27, 6000.0, &[(45, 3), (46, 18)]),
+            (28, 6000.0, &[(47, 24), (48, 9)]),
+            (29, 3500.0, &[(49, 2)]),
+        ];
+        for &(kind, final_health, expected) in cases {
+            let (mut world, out, x, y) = legacy_weapons_test_world();
+            world.game_state.simulation_version = version;
+            world.base_blocks[(world.width * i32::from(SPAWN_Y) + i32::from(SPAWN_X)) as usize] =
+                339;
+            let spec = enemy_spec(kind).unwrap();
+            let mut u = legacy_weapons_make_enemy(
+                1450,
+                spec,
+                x + if matches!(kind, 15 | 23) { 100.0 } else { 60.0 },
+                y,
+                spec.health,
             );
-            assert!(
-                hits.iter()
-                    .all(|projectile| (projectile.damage - *damage).abs() < 0.001),
-                "unit {unit_type} bullet {bullet_id} damage"
+            u.rotation = 180.0;
+            if crate::game::content::unit_movement(kind).flying {
+                u.elevation = 1.0
+            }
+            world.enemies.insert(u.id, u);
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(1111);
+            let mut counts = std::collections::BTreeMap::new();
+            for tick in 1..=180 {
+                wave_launches(&world, &out, 1);
+                let health = *world.game_state.core_health.read();
+                data.write_f(health).unwrap();
+                if final_health == 6000.0 {
+                    assert_eq!(
+                        health, 6000.0,
+                        "unexpected instant damage {kind} tick {tick}"
+                    );
+                }
+                let mut shots: Vec<_> = world
+                    .projectiles
+                    .iter()
+                    .map(|p| (*p.key(), p.clone()))
+                    .collect();
+                shots.sort_by_key(|(id, _)| *id);
+                data.write_b(shots.len() as u8).unwrap();
+                for (_, p) in shots {
+                    *counts.entry(p.bullet_id).or_insert(0) += 1;
+                    assert_eq!(p.team, 2);
+                    if kind == 9 && p.bullet_id != 20 {
+                        assert!(p.shooter_id == 1450 || p.shooter_id == -1);
+                    } else {
+                        assert_eq!(p.shooter_id, 1450, "kind {kind} bullet {}", p.bullet_id);
+                    }
+                    if p.bullet_id == 22 {
+                        assert_eq!((p.status_effect, p.status_duration), (8, 120.0));
+                    }
+                    if p.bullet_id == 23 {
+                        assert_eq!((p.status_effect, p.status_duration), (9, 180.0));
+                    }
+                    let m = p.motion.unwrap();
+                    data.write_s(p.bullet_id).unwrap();
+                    for f in [m.x, m.y, m.vx, m.vy, p.damage, p.total_ticks] {
+                        data.write_f(f).unwrap();
+                    }
+                }
+                world.projectiles.clear();
+            }
+            assert_eq!(
+                *world.game_state.core_health.read(),
+                final_health,
+                "kind {kind}"
+            );
+            assert_eq!(
+                counts.into_iter().collect::<Vec<_>>(),
+                expected,
+                "kind {kind}"
             );
         }
-        world.enemies.clear();
-        world.projectiles.clear();
-        world.pending_projectiles.clear();
+        if let Some(dir) = std::env::var_os("OXIDE_BULLET_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("bullet-volleys-{}.bin", version.name())),
+                data,
+            )
+            .unwrap();
+        }
     }
+}
 
-    // Status effects ride on the projectiles (tsv status_id -> server id).
-    let spec = enemy_spec(11).unwrap();
-    world.enemies.insert(
-        3_000_011,
-        legacy_weapons_make_enemy(3_000_011, spec, core_x + 90.0, core_y, spec.health),
-    );
-    simulate_waves_and_enemies(&world, &connections, 18.0);
-    let slag = world.projectiles.iter().next().unwrap().value().clone();
-    assert_eq!(slag.bullet_id, 22);
-    assert_eq!(slag.status_effect, 8); // melting
-    assert_eq!(slag.status_duration, 120.0);
-    world.enemies.clear();
-    world.projectiles.clear();
-
+#[test]
+fn spiroct_hits_only_the_nearest_target_and_heals_once() {
+    let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     let spec = enemy_spec(12).unwrap();
-    world.enemies.insert(
-        3_000_012,
-        legacy_weapons_make_enemy(3_000_012, spec, core_x + 60.0, core_y, spec.health),
-    );
-    simulate_waves_and_enemies(&world, &connections, 28.0);
-    let sap = world.projectiles.iter().next().unwrap().value().clone();
-    assert_eq!(sap.bullet_id, 23);
-    assert_eq!(sap.status_effect, 9); // sapped
-    assert_eq!(sap.status_duration, 180.0);
-    world.enemies.clear();
-    world.projectiles.clear();
-
-    // SAP lifesteal: a damaged spiroct heals sapStrength * damage when its
-    // beam expires; the player in the beam takes the damage and gets
-    // sapped, and the beam reaching the core damages it.
     let spiroct_id = 3_000_012;
-    world.enemies.insert(
-        spiroct_id,
-        legacy_weapons_make_enemy(spiroct_id, spec, core_x + 60.0, core_y, 500.0),
-    );
+    let mut spiroct = legacy_weapons_make_enemy(spiroct_id, spec, core_x + 76.0, core_y, 500.0);
+    spiroct.rotation = 180.0;
+    world.enemies.insert(spiroct_id, spiroct);
     world.players.insert(
         2_600_001,
         PlayerCombatState {
             uuid: "sap-target".into(),
             player_id: 1_600_001,
             unit_id: 2_600_001,
-            // Between the spiroct and its core target, clear of the core
-            // footprint: both mirrored mounts' beams converge past this
-            // point, so the rider takes both hits (2 x 23).
+            // Stand clear of the core, between it and the shooter.
             x: core_x + 30.0,
             y: core_y,
             health: 150.0,
@@ -14638,36 +14690,16 @@ fn legacy_units_fire_authoritative_projectiles_without_instant_damage() {
             team: 1,
         },
     );
-    simulate_waves_and_enemies(&world, &connections, 28.0);
-    for entry in world.projectiles.iter() {
-        let pr = entry.value();
-        eprintln!(
-            "PROBE b={} s=({},{}) t=({},{}) rem={}",
-            pr.bullet_id, pr.source_x, pr.source_y, pr.target_x, pr.target_y, pr.remaining_ticks
-        );
+    wave_launches(&world, &connections, 1);
+    assert_eq!(world.projectiles.len(), 1);
+    for _ in 0..2 {
+        assert_eq!(world.players.get(&2_600_001).unwrap().health, 127.0);
+        assert_eq!(world.players.get(&2_600_001).unwrap().status_effect, 9);
+        assert_eq!(*world.game_state.core_health.read(), 6000.0);
+        assert_eq!(world.enemies.get(&spiroct_id).unwrap().health, 509.2);
+        fly_projectiles(&world, &connections, 40);
     }
-    assert!(simulate_projectiles(&world, &connections, 40.0));
-    eprintln!(
-        "PROBE post: player={} core={} status={} shooter={}",
-        world.players.get(&2_600_001).unwrap().health,
-        *world.game_state.core_health.read(),
-        world.players.get(&2_600_001).unwrap().status_effect,
-        world.enemies.get(&spiroct_id).unwrap().health
-    );
-    // Both mirrored mounts converge their sap beams on the aim point: the
-    // rider takes both hits (2 x 23) and both beams pierce into the core.
-    assert_eq!(world.players.get(&2_600_001).unwrap().health, 104.0);
-    assert_eq!(world.players.get(&2_600_001).unwrap().status_effect, 9);
-    assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 46.0);
-    // SapBulletType heals inside the damage application: both beams hit.
-    assert_eq!(world.enemies.get(&spiroct_id).unwrap().health, 523.0);
-
-    // NOTE: the lifesteal is gated on the impact actually reaching a
-    // target (SapBulletType.applyDamage heals inside the damage
-    // application). A beam whose victim dies mid-flight now heals nothing;
-    // there is no reachable all-miss scenario here because the port's
-    // beams always fly to a live target point (core included, which the
-    // official SapBulletType also treats as a valid healing hit).
+    assert!(world.projectiles.is_empty());
 }
 
 #[test]
@@ -14802,7 +14834,7 @@ fn legacy_units_allied_volleys_match_official_tables() {
     }
     assert_eq!(
         (sap_strength(23), sap_strength(24), sap_strength(25)),
-        (0.5, 0.8, 0.85)
+        (0.4, 0.7, 0.85)
     );
 
     // Dual-mount table entries for the legacy units. Cycles are the vanilla
@@ -15007,8 +15039,11 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
             team: 1,
         },
     );
-    // In range: after one 155-tick reload the vela fires its beam.
-    simulate_waves_and_enemies(&world, &connections, 155.0);
+    // Vela starts loaded, charges for 39 ticks and emits from the live muzzle.
+    world.enemies.get_mut(&3_080_000).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 39);
+    assert!(world.projectiles.is_empty());
+    wave_launches(&world, &connections, 1);
     let beam = world.projectiles.iter().next().unwrap().clone();
     assert_eq!(beam.bullet_id, 18);
     assert_eq!(beam.damage, 35.0);
@@ -15026,9 +15061,12 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
     assert!(simulate_projectiles(&world, &connections, 5.0));
     assert_eq!(world.players.get(&2_600_000).unwrap().health, 150.0 - 70.0);
     assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 70.0);
-    // The remaining 150 ticks keep applying 35 every interval: 30 more hits.
-    assert!(simulate_projectiles(&world, &connections, 150.0));
-    assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 32.0 * 35.0);
+    // The fading beam falls short of the core during its final interval.
+    for _ in 0..150 {
+        simulate_projectiles(&world, &connections, 1.0);
+    }
+    assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 31.0 * 35.0);
+    assert!(world.projectiles.is_empty());
     world.enemies.clear();
     world.players.clear();
     world.projectiles.clear();
@@ -15304,7 +15342,7 @@ fn allied_sap_lifesteal_heals_the_shooter() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     assert_eq!(
         (sap_strength(23), sap_strength(24), sap_strength(25)),
-        (0.5, 0.8, 0.85)
+        (0.4, 0.7, 0.85)
     );
     let spiroct = enemy_spec(12).unwrap();
     let mut shooter = legacy_weapons_make_enemy(3_012_000, spiroct, core_x + 60.0, core_y, 500.0);
@@ -15351,20 +15389,20 @@ fn allied_sap_lifesteal_heals_the_shooter() {
         aim_x: -1.0,
         aim_y: -1.0,
     };
-    // spiroct-weapon: 23 damage * sapStrength 0.5 = 11.5 healed to the
+    // spiroct-weapon: 23 damage * sapStrength 0.4 = 9.2 healed to the
     // allied shooter; the enemy dagger takes the full 23.
     world.projectiles.insert(4_012_001, sap(23, 23.0, 5.0));
     assert!(simulate_projectiles(&world, &connections, 5.0));
     assert_eq!(world.enemies.get(&3_012_001).unwrap().health, 127.0);
-    assert_eq!(world.enemies.get(&3_012_000).unwrap().health, 511.5);
-    // mount-purple-weapon: 18 * 0.8 = 14.4; arkyid sap: 40 * 0.85 = 34.
+    assert_eq!(world.enemies.get(&3_012_000).unwrap().health, 509.2);
+    // mount-purple-weapon: 18 * 0.7 = 12.6; arkyid sap: 40 * 0.85 = 34.
     // After the first hit the dagger is sapped (healthMultiplier 0.8), so
     // ShieldComp.damage divides the next two shots: 18/0.8 + 40/0.8.
     world.projectiles.insert(4_012_002, sap(24, 18.0, 5.0));
     world.projectiles.insert(4_012_003, sap(25, 40.0, 5.0));
     assert!(simulate_projectiles(&world, &connections, 5.0));
     assert_eq!(world.enemies.get(&3_012_001).unwrap().health, 54.5);
-    assert_eq!(world.enemies.get(&3_012_000).unwrap().health, 559.9);
+    assert_eq!(world.enemies.get(&3_012_000).unwrap().health, 555.8);
     // A team-2 shooter never benefits from allied lifesteal.
     world.enemies.insert(
         3_012_002,
@@ -15453,7 +15491,7 @@ fn sap_lifesteal_skips_dead_players_and_caps_heal_by_target_health() {
     assert_eq!(world.enemies.get(&3_013_000).unwrap().health, 500.0);
 
     // Wounded live target: the heal is capped by the pre-hit health
-    // (min(10, 23) * 0.5 = 5), not by the full beam damage.
+    // min(10, 23) * Spiroct sapStrength (0.4) = 4.
     {
         let mut player = world.players.get_mut(&2_013_000).unwrap();
         player.dead = false;
@@ -15462,7 +15500,7 @@ fn sap_lifesteal_skips_dead_players_and_caps_heal_by_target_health() {
     world.projectiles.insert(4_013_002, sap(2_013_000, 23.0));
     assert!(simulate_projectiles(&world, &connections, 5.0));
     let shooter = world.enemies.get(&3_013_000).unwrap();
-    assert!((shooter.health - 505.0).abs() < 0.001);
+    assert!((shooter.health - 504.0).abs() < 0.001);
 }
 
 #[test]
@@ -17367,7 +17405,8 @@ fn w01_sandbox_holds_the_clock_and_still_simulates_units() {
     simulate_waves_and_enemies(&world, &connections, 12.0);
     let enemy = world.enemies.get(&3_100_001).unwrap();
     assert!(
-        enemy.attack_reload > 0.0 || (enemy.x - (core_x + 80.0)).abs() > 0.01,
+        world.game_state.extras.weapons.contains_key(&enemy.id)
+            || (enemy.x - (core_x + 80.0)).abs() > 0.01,
         "sandbox still simulates an already-present enemy"
     );
     drop(enemy);
@@ -21609,7 +21648,12 @@ fn astra_review_wave_weapons_reload_without_banking_idle_or_disarmed_shots() {
                 unit.x = x + 40.0;
                 unit.y = y;
             }
-            simulate_waves_and_enemies(&world, &out, 1.0);
+            for _ in 0..90 {
+                simulate_waves_and_enemies(&world, &out, 1.0);
+                if !world.projectiles.is_empty() {
+                    break;
+                }
+            }
             let count = world.projectiles.len();
             assert!(
                 count > 0 && count <= 10,
@@ -21644,7 +21688,7 @@ fn astra_review_wave_targeting_ignores_possession_avatar() {
         avatar.y = y - 10.0;
     }
     let mut shooter = legacy_weapons_make_enemy(3_900_003, DAGGER, x + 80.0, y, DAGGER.health);
-    shooter.attack_reload = 26.0;
+    shooter.rotation = 90.0;
     world.enemies.insert(shooter.id, shooter);
     simulate_waves_and_enemies(&world, &out, 1.0);
     assert!(!world.projectiles.is_empty());
@@ -21656,12 +21700,12 @@ fn astra_review_wave_targeting_ignores_possession_avatar() {
 
 #[test]
 fn astra_review_ordered_unit_keeps_course_while_firing() {
-    for hold_fire in [false, true] {
+    for (hold_fire, offset) in [(false, 0.0), (true, 0.0), (false, 40.0)] {
         let (world, out, x, y) = legacy_weapons_test_world();
         let mut ally = legacy_weapons_make_enemy(3_900_010, FLARE, x, y, FLARE.health);
         ally.team = 1;
         ally.elevation = 1.0;
-        ally.attack_reload = 100.0;
+        ally.velocity_x = FLARE.speed;
         world.enemies.insert(ally.id, ally.clone());
         world.unit_orders.insert(
             ally.id,
@@ -21680,7 +21724,7 @@ fn astra_review_ordered_unit_keeps_course_while_firing() {
         );
         world.enemies.insert(
             3_900_011,
-            legacy_weapons_make_enemy(3_900_011, DAGGER, x, y + 40.0, DAGGER.health),
+            legacy_weapons_make_enemy(3_900_011, DAGGER, x + 60.0, y + offset, DAGGER.health),
         );
         for _ in 0..10 {
             simulate_allied_units(&world, &out, 1.0);
@@ -21694,7 +21738,7 @@ fn astra_review_ordered_unit_keeps_course_while_firing() {
             (current.y - y).abs() < 0.1,
             "combat must not integrate a second movement"
         );
-        assert_eq!(world.projectiles.is_empty(), hold_fire);
+        assert_eq!(world.projectiles.is_empty(), hold_fire || offset != 0.0);
     }
 }
 

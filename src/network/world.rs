@@ -859,6 +859,25 @@ impl crate::network::units::StatusContainer for PlayerCombatState {
 }
 
 impl DynamicWorld {
+    /// Keep the entity group's update order stable across DashMap shard layouts.
+    /// Older saves and detached fixtures may lack registration metadata.
+    pub(crate) fn active_unit_ids(&self) -> Vec<i32> {
+        let mut ids = self.unit_group_order.lock().clone();
+        ids.retain(|id| self.enemies.contains_key(id));
+        if ids.len() != self.enemies.len() {
+            let known: std::collections::HashSet<_> = ids.iter().copied().collect();
+            let mut missing: Vec<_> = self
+                .enemies
+                .iter()
+                .map(|entry| *entry.key())
+                .filter(|id| !known.contains(id))
+                .collect();
+            missing.sort_unstable();
+            ids.extend(missing);
+        }
+        ids
+    }
+
     /// Append `id` to `Groups.unit` order. No-op if already present (Java
     /// `Unit.add` returns early when `added` is set).
     pub fn register_unit_group(&self, id: i32) {

@@ -56,6 +56,9 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckSecondary.java"),
          str(REPO_ROOT / "tools/inspect/CheckMounts.java"),
          str(REPO_ROOT / "tools/inspect/CheckBeams.java"),
+         str(REPO_ROOT / "tools/inspect/CheckAim.java"),
+         str(REPO_ROOT / "tools/inspect/CheckFlights.java"),
+         str(REPO_ROOT / "tools/inspect/CheckVolleys.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
@@ -329,6 +332,15 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "pvp_projectiles_hit_the_live_core_ship_or_the_intervening_wall",
         ], "CheckPlayerHits", f"OK PvP trajectories build={target.build}")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "legacy_units_fire_authoritative_volleys_over_complete_attack_cycles",
+        ], "CheckVolleys", f"OK wave volleys build={target.build} ticks=3060 shots=325")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "flying_attack_runs_turn_past_the_target_and_obey_release_windows",
+        ], "CheckFlights", f"OK FlyingAI build={target.build} ticks=1440")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "mount_lead_and_range_under_logic_control_match_moving_and_point_targets",
+        ], "CheckAim", f"OK Controller lead build={target.build} cases=3528 mounts=8496")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "beams_compare_piercing_cutoffs_absorption_sap_and_pulse_timing",
         ], "CheckBeams", f"OK Beam impacts build={target.build} cases=952")

@@ -9,8 +9,8 @@ use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::dynamic_tile_health;
 use crate::network::buildings::snapshot::*;
 use crate::network::combat::enemy::{
-    apply_enemy_support_abilities, damage_building, enemy_circle_radius, enemy_max_health,
-    hostile_unit_count, move_enemy_in_attack_orbit, spawn_wave, tether_follow_targets,
+    apply_enemy_support_abilities, damage_building, enemy_max_health, hostile_unit_count,
+    spawn_wave, tether_follow_targets,
 };
 use crate::network::combat::unit_combat::{
     effective_unit_damage_multiplier, effective_unit_reload_delta, effective_unit_speed,
@@ -378,10 +378,7 @@ pub fn simulate_waves_and_enemies(
     simulate_oct_force_fields(world, delta_ticks);
     simulate_tecta_shield_arcs(world, delta_ticks);
     simulate_enemy_point_defense(world, delta_ticks);
-    let mut core_damage = 0.0;
     let mut exploded = Vec::new();
-    let mut destroyed_buildings = HashSet::new();
-    let mut health_updates = HashMap::new();
     crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);
     // RtsAI.assignSquads/handleSquad (RtsAI.java): same-type units within
     // squadRadius (60 + hitSize*1.5) form a squad and share ONE target -
@@ -426,52 +423,12 @@ pub fn simulate_waves_and_enemies(
     // the write pass below never holds an enemies guard across an enemies
     // iteration (DashMap DM rule).
     let tether_targets = tether_follow_targets(world);
-    // ASTRA E02: snapshot hostile bodies before `enemies.iter_mut()`. Include
-    // factory units, not only PlayerCombatState avatars.
-    let hostile_targets: Vec<(i32, u8, f32, f32, f32, f32, bool)> = {
-        let possessing: HashSet<i32> = world
-            .player_sessions
-            .iter()
-            .filter(|session| session.controlled_unit.standard_id().is_some())
-            .map(|session| session.unit_id)
-            .collect();
-        let mut targets = Vec::new();
-        for player in world.players.iter() {
-            if player.dead || possessing.contains(&player.unit_id) {
-                continue;
-            }
-            let (vx, vy) = world
-                .player_sessions
-                .get(&player.unit_id)
-                .map(|session| (session.velocity_x, session.velocity_y))
-                .unwrap_or((0.0, 0.0));
-            targets.push((
-                player.unit_id,
-                player.team,
-                player.x,
-                player.y,
-                vx,
-                vy,
-                true, // Core ships are airborne; possessed bodies are listed below.
-            ));
-        }
-        for unit in world.enemies.iter() {
-            let flying = unit.elevation >= 0.09
-                || crate::game::content::unit_movement(unit.unit_type).flying;
-            targets.push((
-                unit.id,
-                unit.team,
-                unit.x,
-                unit.y,
-                unit.velocity_x,
-                unit.velocity_y,
-                flying,
-            ));
-        }
-        targets
-    };
-    let wave_units: Vec<_> = world.enemies.iter().map(|unit| unit.clone()).collect();
-    for mut enemy in wave_units {
+    // A beam may destroy another unit immediately. Re-read each body
+    // when its turn arrives so an earlier kill is never undone by a stale copy.
+    for id in world.active_unit_ids() {
+        let Some(mut enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
+            continue;
+        };
         if enemy.entity_class == 39 {
             continue;
         }
@@ -522,532 +479,29 @@ pub fn simulate_waves_and_enemies(
         if let Some((tether_x, tether_y)) = tether_targets.get(&enemy.id) {
             movement_target = (*tether_x, *tether_y);
         }
-        // Audit H12: units in range outrank buildings for AIMING; melee
-        // crawlers keep their kamikaze building rush.
-        let unit_target = if enemy.unit_type != CRAWLER.unit_type {
-            nearest_hostile_from_snapshot(
-                &hostile_targets,
-                enemy.id,
-                enemy.x,
-                enemy.y,
-                enemy.team,
-                enemy.attack_range,
-                enemy.unit_type,
-            )
-        } else {
+        let victim = if enemy.unit_type == CRAWLER.unit_type {
             None
-        };
-        let volley_speed = enemy_projectile_volley(enemy.unit_type)
-            .map(|volley| volley.speed)
-            .unwrap_or(3.0);
-        let (aim_x, aim_y) = match unit_target {
-            Some((_, px, py, vx, vy)) => {
-                intercept_aim(enemy.x, enemy.y, px, py, vx, vy, volley_speed)
-            }
-            None => building_target
-                .map(|(_, x, y)| (x, y))
-                .unwrap_or((target_x, target_y)),
-        };
-        world.weapon_aims.insert((false, enemy.id), (aim_x, aim_y));
-        let dx = aim_x - enemy.x;
-        let dy = aim_y - enemy.y;
-        let distance = if let Some((_, px, py, _, _)) = unit_target {
-            (px - enemy.x).hypot(py - enemy.y)
         } else {
-            dx.hypot(dy)
+            aim::acquire(world, &enemy)
         };
-        let reload_delta = effective_unit_reload_delta(&enemy, delta_ticks);
-        let damage_multiplier = effective_unit_damage_multiplier(&enemy);
-        let shooting = distance <= enemy.attack_range && unit_can_shoot(&enemy);
-        if !shooting {
-            // An idle or disabled weapon becomes ready, but cannot bank volleys.
-            crate::network::combat::unit_combat::accumulate_wave_weapon_timers(
-                &mut enemy,
-                delta_ticks,
-            );
-        } else if enemy.unit_type != CRAWLER.unit_type {
-            enemy.attack_reload += reload_delta;
+        let target = victim
+            .or_else(|| building_target.map(|(pos, x, y)| aim::Target::building(world, pos, x, y)))
+            .unwrap_or_else(|| {
+                aim::Target::building(world, world.core_position, target_x, target_y)
+            });
+        if crate::game::unit_types::unit_stats(enemy.unit_type).is_some_and(|s| s.circle_target) {
+            aim::attack_run(world, out, enemy, target, delta_ticks);
+            continue;
         }
+        let shooting =
+            target.within((enemy.x, enemy.y), enemy.attack_range) && unit_can_shoot(&enemy);
         if shooting {
             if enemy.unit_type == CRAWLER.unit_type {
-                // The death weapon schedules the explosion once. Its blast
-                // hits the surrounding bodies and the covered building cells.
                 exploded.push(enemy.id);
                 continue;
             }
-            if enemy.unit_type == ANTUMBRA.unit_type {
-                enemy.secondary_attack_reload += reload_delta;
-                enemy.tertiary_attack_reload += reload_delta;
-                while enemy.attack_reload >= 40.0 {
-                    enemy.attack_reload -= 40.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(ANTUMBRA_MISSILE, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.secondary_attack_reload >= 70.0 {
-                    enemy.secondary_attack_reload -= 70.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(ANTUMBRA_MISSILE, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.tertiary_attack_reload >= 24.0 {
-                    enemy.tertiary_attack_reload -= 24.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(ANTUMBRA_CANNON, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-            } else if enemy.unit_type == 34 {
-                for volley in crate::network::combat::unit_combat::collect_navanax_emp_mounts(
-                    &mut enemy,
-                    reload_delta,
-                    true,
-                ) {
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(volley, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-            } else if enemy.unit_type == RETUSA.unit_type {
-                while enemy.attack_reload >= 44.0 {
-                    enemy.attack_reload -= 44.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(RETUSA_BOLT, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                let previous = enemy.tertiary_attack_reload.max(0.0);
-                let current = previous + reload_delta;
-                let mine_shots = retusa_mine_shots_between(previous, current);
-                enemy.tertiary_attack_reload = current;
-                enemy.secondary_attack_reload = current % 90.0;
-                for _ in 0..mine_shots {
-                    spawn_enemy_projectile(
-                        world,
-                        out,
-                        enemy.id,
-                        building_target.map(|target| target.0),
-                        building_target.is_none(),
-                        scaled_projectile_volley(RETUSA_MINE, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                        volley_mount_lateral(RETUSA_MINE, 0),
-                        0,
-                    );
-                }
-            } else if enemy.unit_type == 3 {
-                // Scepter: scepter-weapon (45, 3-shot burst) + 2 scepter-mounts
-                // (12 / 15). Shot delay of the burst is not modeled.
-                enemy.secondary_attack_reload += reload_delta;
-                enemy.tertiary_attack_reload += reload_delta;
-                while enemy.attack_reload >= 90.0 {
-                    enemy.attack_reload -= 90.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(SCEPTER_BOLT, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.secondary_attack_reload >= 24.0 {
-                    enemy.secondary_attack_reload -= 24.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(SCEPTER_MOUNT, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.tertiary_attack_reload >= 30.0 {
-                    enemy.tertiary_attack_reload -= 30.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(SCEPTER_MOUNT, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-            } else if enemy.unit_type == 13 {
-                // Arkyid: large-purple-mount (45) + 3 spiroct-weapons
-                // (9 / 14 / 22); the third sap timer uses quaternary_attack_reload.
-                // Each sap timer fires its own mount (Weapon.x 4 / 9 / 14,
-                // each mirrored), so the shared SAP const gets the per-group
-                // lateral offset.
-                enemy.secondary_attack_reload += reload_delta;
-                enemy.tertiary_attack_reload += reload_delta;
-                enemy.quaternary_attack_reload += reload_delta;
-                while enemy.attack_reload >= 90.0 {
-                    enemy.attack_reload -= 90.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(ARKYID_ARTILLERY, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.secondary_attack_reload >= 18.0 {
-                    enemy.secondary_attack_reload -= 18.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(
-                            volley_with_mount_offset(ARKYID_SAP, 4.0),
-                            damage_multiplier,
-                        ),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.tertiary_attack_reload >= 28.0 {
-                    enemy.tertiary_attack_reload -= 28.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(
-                            volley_with_mount_offset(ARKYID_SAP, 9.0),
-                            damage_multiplier,
-                        ),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.quaternary_attack_reload >= 44.0 {
-                    enemy.quaternary_attack_reload -= 44.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(
-                            volley_with_mount_offset(ARKYID_SAP, 14.0),
-                            damage_multiplier,
-                        ),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-            } else if enemy.unit_type == 19 {
-                // Eclipse: large-laser-mount (45) + 2 large-artillery (9 / 12).
-                // Each artillery timer fires its own mount (Weapon.x 11 / 20,
-                // each mirrored), so the shared FLAK const gets the per-group
-                // lateral offset.
-                enemy.secondary_attack_reload += reload_delta;
-                enemy.tertiary_attack_reload += reload_delta;
-                while enemy.attack_reload >= 90.0 {
-                    enemy.attack_reload -= 90.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(ECLIPSE_LASER, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.secondary_attack_reload >= 18.0 {
-                    enemy.secondary_attack_reload -= 18.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(
-                            volley_with_mount_offset(ECLIPSE_FLAK, 11.0),
-                            damage_multiplier,
-                        ),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.tertiary_attack_reload >= 24.0 {
-                    enemy.tertiary_attack_reload -= 24.0;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(
-                            volley_with_mount_offset(ECLIPSE_FLAK, 20.0),
-                            damage_multiplier,
-                        ),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-            } else if let Some(((primary_reload, primary), (secondary_reload, secondary))) =
-                naval_weapon_volleys(enemy.unit_type)
-            {
-                enemy.secondary_attack_reload += reload_delta;
-                while enemy.attack_reload >= primary_reload {
-                    enemy.attack_reload -= primary_reload;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(primary, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-                while enemy.secondary_attack_reload >= secondary_reload {
-                    enemy.secondary_attack_reload -= secondary_reload;
-                    let locked_building = if unit_target.is_some() {
-                        None
-                    } else {
-                        building_target.map(|target| target.0)
-                    };
-                    spawn_enemy_volley(
-                        world,
-                        out,
-                        enemy.id,
-                        locked_building,
-                        building_target.is_none(),
-                        scaled_projectile_volley(secondary, damage_multiplier),
-                        enemy.x,
-                        enemy.y,
-                        aim_x,
-                        aim_y,
-                    );
-                }
-            } else {
-                // Vanilla UnitType.init doubles Weapon.reload for the flipped
-                // mirror copy, so a volley with N mounts fires both mounts
-                // every declared*2 ticks. Units without a volley (direct
-                // building damage fallback) keep the plain cadence.
-                let generic_cycle = enemy.attack_reload_time
-                    * f32::from(
-                        enemy_projectile_volley(enemy.unit_type)
-                            .map(volley_mount_count)
-                            .unwrap_or(1),
-                    );
-                while enemy.attack_reload >= generic_cycle {
-                    enemy.attack_reload -= generic_cycle;
-                    if enemy.unit_type == HORIZON.unit_type {
-                        for _ in 0..2 {
-                            spawn_enemy_horizon_bomb(
-                                world,
-                                out,
-                                enemy.id,
-                                damage_multiplier,
-                                enemy.x,
-                                enemy.y,
-                                aim_x,
-                                aim_y,
-                            );
-                        }
-                    } else if let Some(volley) = enemy_projectile_volley(enemy.unit_type) {
-                        spawn_enemy_volley(
-                            world,
-                            out,
-                            enemy.id,
-                            building_target.map(|target| target.0),
-                            building_target.is_none(),
-                            scaled_projectile_volley(volley, damage_multiplier),
-                            enemy.x,
-                            enemy.y,
-                            aim_x,
-                            aim_y,
-                        );
-                    } else if let Some((position, _, _)) = building_target {
-                        // dashmap-guard: allow DM900 reason="damage_building operates on world.tiles, while this live guard belongs to world.enemies"
-                        if let Some((destroyed, health)) = damage_building(
-                            world,
-                            position,
-                            enemy.attack_damage * damage_multiplier,
-                        ) {
-                            if destroyed {
-                                destroyed_buildings.insert(position);
-                                health_updates.remove(&position);
-                            } else {
-                                health_updates.insert(position, health);
-                            }
-                        }
-                    } else {
-                        core_damage += enemy.attack_damage * damage_multiplier;
-                    }
-                }
-            }
-            if let Some(radius) = enemy_circle_radius(enemy.unit_type) {
-                move_enemy_in_attack_orbit(&mut enemy, aim_x, aim_y, radius, delta_ticks);
-            } else {
-                enemy.velocity_x = 0.0;
-                enemy.velocity_y = 0.0;
-            }
+            enemy.velocity_x = 0.0;
+            enemy.velocity_y = 0.0;
         } else {
             let move_dx = movement_target.0 - enemy.x;
             let move_dy = movement_target.1 - enemy.y;
@@ -1087,29 +541,18 @@ pub fn simulate_waves_and_enemies(
                 }
             }
         }
-        world.enemies.insert(enemy.id, enemy);
+        world.enemies.insert(enemy.id, enemy.clone());
+        aim::drive(world, out, &enemy, aim::Orders::attack(target), delta_ticks);
     }
     for id in exploded {
         kill_enemy(world, out, id);
-    }
-    if core_damage > 0.0 {
-        // The wave enemy attacks the sharded core (team 1) in survival/attack.
-        // Per-team core damage + game-over handling lives in combat.rs
-        // (`damage_team_core`); it keeps GameState.core_health in sync.
-        let destroyed = crate::network::combat::damage_team_core(world, out, 1, core_damage);
-        if destroyed {
-            info!("The sharded core was destroyed; game over");
-        }
     }
     world
         .game_state
         .enemies_count
         .store(hostile_unit_count(world), Ordering::Relaxed);
-    (
-        true,
-        destroyed_buildings.into_iter().collect(),
-        health_updates.into_iter().collect(),
-    )
+    // Hits dispatch their own health and destruction frames.
+    (true, Vec::new(), Vec::new())
 }
 
 /// RtsAI-style squad assignment: same-type enemies within
@@ -1121,11 +564,8 @@ pub fn simulate_waves_and_enemies(
 /// Weapon.collidesAir / collidesGround for the attacker's primary mount.
 /// Horizon (16) and quad (23) are ground bombers (ASTRA E02).
 fn unit_weapon_air_ground(unit_type: i16) -> (bool, bool) {
-    // UnitType.targetAir / targetGround from the 159.7 content dump.
-    match unit_type {
-        2 | 11 | 16 | 23 => (false, true),
-        _ => (true, true),
-    }
+    crate::game::unit_types::unit_stats(unit_type)
+        .map_or((true, true), |s| (s.target_air, s.target_ground))
 }
 
 /// Snapshot-backed hostile lookup (ASTRA E02).
@@ -1181,25 +621,6 @@ pub(crate) fn nearest_player_unit_in_range(
         })
         .min_by(|left, right| left.0.total_cmp(&right.0))
         .map(|(_, id, x, y, vx, vy)| (id, x, y, vx, vy))
-}
-
-/// Official `Predict.intercept` approximation: lead time = distance /
-/// bullet speed (clamped to 2 s), aimed at the target's future position.
-pub(crate) fn intercept_aim(
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    velocity_x: f32,
-    velocity_y: f32,
-    bullet_speed: f32,
-) -> (f32, f32) {
-    let distance = (target_x - source_x).hypot(target_y - source_y);
-    if bullet_speed <= 0.01 || distance <= 0.01 {
-        return (target_x, target_y);
-    }
-    let lead = (distance / bullet_speed).clamp(0.0, 2.0);
-    (target_x + velocity_x * lead, target_y + velocity_y * lead)
 }
 
 pub(crate) fn squad_target_assignments(world: &DynamicWorld) -> HashMap<i32, (i32, f32, f32)> {

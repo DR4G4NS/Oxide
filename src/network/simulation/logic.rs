@@ -329,7 +329,7 @@ pub fn simulate_logic_fire(
     let (aim, boost) = controls
         .get(&snapshot.id)
         .map_or((None, false), |c| (c.aim, c.boost));
-    let Some(mut aim) = aim.or_else(|| {
+    let Some(aim) = aim.or_else(|| {
         // Compatibility with checkpoints that shared a single order slot.
         let order = world.unit_orders.get(&snapshot.id)?;
         if !matches!(order.target_kind, 7 | 8) {
@@ -343,66 +343,28 @@ pub fn simulate_logic_fire(
             shoot: order.target_kind == 7,
         })
     }) else {
+        crate::network::combat::aim::drive(world, out, snapshot, Default::default(), delta_ticks);
         return;
     };
     let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
         return;
     };
-    let mut extra = 0.0;
-    if let Some(id) = aim.unit {
-        if let Some(target) = world.enemies.get(&id) {
-            aim.x = target.x;
-            aim.y = target.y;
-            extra = crate::game::content::unit_movement(target.unit_type).hit_size / 2.0;
-        }
+    use crate::network::combat::aim::{drive, Orders, Target};
+    let target = if let Some(id) = aim.unit {
+        Target::lookup(world, id)
     } else if let Some(pos) = aim.building {
-        let block = crate::network::buildings::construction::effective_block(world, pos);
-        extra = f32::from(crate::game::content::block_size(block)) * 4.0;
-    }
-    let shoot = aim.shoot
-        && !(boost && stats.can_boost)
-        && stats.mounts > 0
-        && crate::game::within(
-            snapshot.x,
-            snapshot.y,
-            aim.x,
-            aim.y,
-            stats.max_range + extra,
-        );
-    controls.entry(snapshot.id).or_default().shooting = shoot;
-    world
-        .weapon_aims
-        .insert((false, snapshot.id), (aim.x, aim.y));
-    if !shoot {
-        return;
-    }
-    let dx = aim.x - snapshot.x;
-    let dy = aim.y - snapshot.y;
-    let fires = if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-        if stats.omni_movement {
-            let angle = dy.atan2(dx).to_degrees().rem_euclid(360.0);
-            unit.rotation =
-                unit_move_toward_angle(unit.rotation, angle, stats.rotate_speed * delta_ticks);
-        }
-        collect_allied_weapon_fire_tick(&mut unit, delta_ticks, dx.hypot(dy))
+        Some(Target::building(world, pos, aim.x, aim.y))
     } else {
-        None
+        Some(Target::position(aim.x, aim.y))
     };
-    if let Some(fires) = fires {
-        spawn_weapon_fire_for_team(
-            world,
-            out,
-            &fires,
-            snapshot.id,
-            aim.unit.unwrap_or(-1),
-            aim.building,
-            snapshot.x,
-            snapshot.y,
-            aim.x,
-            aim.y,
-            snapshot.team,
-        );
-    }
+    let order = Orders {
+        target,
+        logic: true,
+        shoot: aim.shoot && !(boost && stats.can_boost),
+        hold: false,
+    };
+    let result = drive(world, out, snapshot, order, delta_ticks);
+    controls.entry(snapshot.id).or_default().shooting = result.shooting;
 }
 
 pub fn simulate_logic_build(

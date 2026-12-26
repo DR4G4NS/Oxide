@@ -411,3 +411,214 @@ fn pvp_projectiles_hit_the_live_core_ship_or_the_intervening_wall() {
     }
     save("bullet-pvp.bin", data);
 }
+
+#[test]
+fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
+    use super::aim::{drive, Orders, Target};
+    use crate::compat_target::SimulationVersion;
+    use crate::game::mounts::weapon_mounts;
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let (mut world, _) = tests::test_world();
+        world.game_state.simulation_version = version;
+        *world.game_state.core_health.write() = 0.0;
+        let mut data = Vec::new();
+        let mut checked = 0;
+        for kind in 0..70 {
+            let weapons: Vec<_> = weapon_mounts(kind)
+                .iter()
+                .filter(|w| mounts::controlled(w) && !w.no_attack)
+                .collect();
+            if weapons.is_empty() {
+                continue;
+            }
+            let mut u = tests::enemy_unit(41);
+            u.unit_type = kind;
+            u.x = 80.0;
+            u.y = 86.0;
+            data.write_s(kind).unwrap();
+            data.write_b(weapons.len() as u8).unwrap();
+            for w in &weapons {
+                data.write_b(w.index).unwrap();
+            }
+            for i in 0..72 {
+                let a = (i as f32 * 41.3).to_radians();
+                let r = [2.0, 8.0, 42.0, 76.5, 128., 201., 393., 95., 115.][i % 9];
+                let point = (u.x + a.cos() * r, u.y + a.sin() * r);
+                let mut t = Target::position(point.0, point.1);
+                let body = i % 3 != 0;
+                if body {
+                    t.velocity = match (i / 3) % 4 {
+                        0 => (0.0, 1.4),
+                        1 => (-1.0, 0.0),
+                        2 => (2.0, -0.67),
+                        _ => (-3.0, 4.0),
+                    };
+                    t.radius = unit_hit_size(0) * 0.5;
+                }
+                u.rotation = (i as f32 * 73.0 + 17.0) % 360.0;
+                (u.velocity_x, u.velocity_y) = if i % 2 == 0 { (1.4, -0.6) } else { (0.0, 0.0) };
+                world.enemies.clear();
+                world.enemies.insert(u.id, u.clone());
+                world.projectiles.clear();
+                world.game_state.extras.rounds.lock().clear();
+                world.game_state.extras.laser_arcs.lock().clear();
+                let shoot = i % 5 != 0;
+                for f in [
+                    u.rotation,
+                    u.velocity_x,
+                    u.velocity_y,
+                    point.0,
+                    point.1,
+                    t.velocity.0,
+                    t.velocity.1,
+                ] {
+                    data.write_f(f).unwrap();
+                }
+                data.write_bool(body).unwrap();
+                data.write_bool(shoot).unwrap();
+                let flags = drive(
+                    &world,
+                    &NOOP,
+                    &u,
+                    Orders {
+                        logic: true,
+                        target: Some(t),
+                        shoot,
+                        hold: false,
+                    },
+                    1.0,
+                );
+                data.write_bool(flags.shooting).unwrap();
+                data.write_f(world.enemies.get(&41).unwrap().rotation)
+                    .unwrap();
+                let state = world.game_state.extras.weapons.get(&41).unwrap();
+                for w in &weapons {
+                    let cmd = state.mounts[usize::from(w.index)].command;
+                    data.write_bool(cmd.shoot).unwrap();
+                    data.write_bool(cmd.rotate).unwrap();
+                    data.write_f(cmd.aim.0).unwrap();
+                    data.write_f(cmd.aim.1).unwrap();
+                    checked += 1;
+                }
+                let (px, py) = super::aim::pointer(&u, point);
+                data.write_f(px).unwrap();
+                data.write_f(py).unwrap();
+            }
+        }
+        assert_eq!(checked, 118 * 72);
+        save(&format!("bullet-aim-{}.bin", version.name()), data);
+    }
+}
+
+#[test]
+fn beam_kill_before_the_victims_turn_survives_the_wave_pass() {
+    let (world, _) = tests::test_world();
+    world.wave_rules.write().waves_enabled = true;
+    *world.game_state.wave_time.write() = 900.0;
+    let mut quasar = tests::enemy_unit(42);
+    quasar.unit_type = 7;
+    quasar.x = 64.0;
+    quasar.y = 96.0;
+    quasar.attack_range = 150.0;
+    let mut dagger = tests::enemy_unit(41);
+    dagger.team = 3;
+    dagger.x = 112.0;
+    dagger.y = 95.0;
+    dagger.attack_range = 150.0;
+    dagger.health = 10.0;
+    for unit in [quasar, dagger] {
+        world.register_unit_group(unit.id);
+        world.enemies.insert(unit.id, unit);
+    }
+    crate::network::simulation::simulate_waves_and_enemies(&world, &NOOP, 1.0);
+    assert!(world.projectiles.iter().any(|p| p.bullet_id == 17));
+    assert!(!world.enemies.contains_key(&41));
+    assert!(!world.game_state.extras.weapons.contains_key(&41));
+    assert!(world.projectiles.iter().all(|p| p.shooter_id != 41));
+    assert_eq!(world.active_unit_ids(), vec![42]);
+}
+
+#[test]
+fn replacement_of_a_stale_id_preserves_the_live_order_even_at_equal_count() {
+    let (world, _) = tests::test_world();
+    for id in [45, 41, 42] {
+        world.enemies.insert(id, tests::enemy_unit(id));
+        world.register_unit_group(id);
+    }
+    world.enemies.remove(&41);
+    world.enemies.insert(43, tests::enemy_unit(43));
+    assert_eq!(world.active_unit_ids(), vec![45, 42, 43]);
+}
+
+#[test]
+fn flying_attack_runs_turn_past_the_target_and_obey_release_windows() {
+    use crate::network::combat::aim;
+    let (mut world, _) = tests::test_world();
+    world.core_position = (64 << 16) | 64;
+    let mut data = Vec::new();
+    let mut total = 0;
+    for kind in [15, 16, 23] {
+        world.enemies.clear();
+        world.game_state.extras.weapons.clear();
+        world.game_state.extras.rounds.lock().clear();
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+        let mut u = tests::enemy_unit(1450);
+        u.unit_type = kind;
+        u.elevation = 1.0;
+        u.x = 612.0;
+        u.y = 512.0;
+        u.rotation = 180.0;
+        world.enemies.insert(1450, u);
+        let t = aim::Target {
+            radius: 12.0,
+            ..aim::Target::position(512.0, 512.0)
+        };
+        for tick in 1..=480 {
+            *world.game_state.simulation_time.write() = 240.0 + tick as f32;
+            mounts::advance_scheduled(&world, &NOOP, 1.0);
+            let u = world.enemies.get(&1450).unwrap().clone();
+            aim::attack_run(&world, &NOOP, u, t, 1.0);
+            let u = world.enemies.get(&1450).unwrap().clone();
+            let m = world.game_state.extras.weapons.get(&1450).unwrap().mounts[0];
+            for f in [
+                u.x,
+                u.y,
+                u.velocity_x,
+                u.velocity_y,
+                u.rotation,
+                m.command.aim.0,
+                m.command.aim.1,
+                m.reload,
+            ] {
+                data.write_f(f).unwrap();
+            }
+            data.write_bool(m.command.shoot).unwrap();
+            let mut shots: Vec<_> = world
+                .projectiles
+                .iter()
+                .map(|p| (*p.key(), p.clone()))
+                .collect();
+            shots.sort_by_key(|p| p.0);
+            data.write_b(shots.len() as u8).unwrap();
+            total += shots.len();
+            for (_, shot) in shots {
+                data.write_s(shot.bullet_id).unwrap();
+                let m = shot.motion.unwrap();
+                for f in [m.x, m.y, m.vx, m.vy, shot.damage, shot.total_ticks] {
+                    data.write_f(f).unwrap();
+                }
+            }
+            world.projectiles.clear();
+        }
+        data.write_l(world.game_state.extras.destruction.lock().rand.next_long())
+            .unwrap();
+    }
+    assert!(total > 20, "released {total} rounds");
+    save("bullet-flights.bin", data);
+}

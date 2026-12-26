@@ -301,8 +301,10 @@ pub(crate) fn route_unit_movement(
     let speed = terrain_speed(world, snapshot);
     let mut remaining = speed * delta_ticks.max(0.0);
     let mut routed = snapshot.clone();
-    let mut velocity_x = 0.0;
-    let mut velocity_y = 0.0;
+    // Reuse momentum across route updates. Resetting on every waypoint kept
+    // aircraft below their minimum firing speed even on a straight path.
+    let mut velocity_x = snapshot.velocity_x;
+    let mut velocity_y = snapshot.velocity_y;
     let mut rotation = routed.rotation;
     let maximum_steps = ((world.width + world.height).max(1) * 2) as usize;
     for _ in 0..maximum_steps {

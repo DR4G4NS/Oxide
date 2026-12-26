@@ -93,7 +93,7 @@ pub(crate) use control::{
     integrate_unit_velocity, integrate_unit_velocity_drag, logic_accelerate_toward, logic_move_at,
     logic_movement_snapshot, release_command_control, switch_player_unit,
     switch_player_unit_with_snapshot, unit_move_physics, unit_move_toward_angle, unit_possessed_by,
-    update_logic_controller, LogicMovementSnapshot,
+    update_flight_wobble, update_logic_controller, LogicMovementSnapshot,
 };
 
 /// Official `UnitType` movement constants for LogicAI `moveAt`/`moveTo`.

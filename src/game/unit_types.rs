@@ -173,9 +173,19 @@ pub struct UnitStats {
     pub vulnerable_with_payloads: bool,
     pub targetable: bool,
     pub knockback_multiplier: f32,
+    pub target_air: bool,
+    pub target_ground: bool,
+    pub face_target: bool,
+    pub auto_drop_bombs: bool,
+    pub single_target: bool,
+    pub target_under_blocks: bool,
+    pub circle_target: bool,
+    pub aim_dst: f32,
+    pub auto_find_target: bool,
+    pub circle_target_radius: f32,
 }
 
-pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =
+pub static UNIT_STATS: [UnitStats; UNIT_COUNT] =
     include!(concat!(env!("OUT_DIR"), "/unit_stats.rs"));
 
 pub fn unit_stats(id: i16) -> Option<&'static UnitStats> {

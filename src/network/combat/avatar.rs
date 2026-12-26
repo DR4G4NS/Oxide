@@ -55,7 +55,7 @@ pub(crate) fn update(
     let Some(unit) = body(world, session.unit_id) else {
         return false;
     };
-    let aim = (session.mouse_x, session.mouse_y);
+    let aim = super::aim::pointer(&unit, (session.mouse_x, session.mouse_y));
     let shooting = session.shooting
         && session.last_shot.elapsed() <= std::time::Duration::from_millis(500)
         && aim.0.is_finite()

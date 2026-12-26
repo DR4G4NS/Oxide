@@ -52,11 +52,10 @@ pub(crate) use crate::network::units::terrain::simulate_drowning;
 pub(crate) use enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone,
     build_navigation_field_class, cancel_transient_world_actions, damage_building,
-    dynamic_building_tombstone, enemy_circle_radius, enemy_max_health, floor_at, floor_at_tile,
-    hostile_unit_count, move_enemy_in_attack_orbit, navigation_field_class,
-    navigation_field_toward, navigation_index, nearest_player_building, overlay_at,
-    overlay_at_tile, reregister_team_core, restore_base_buildings, spawn_wave, tile_is_leg_solid,
-    world_to_tile, NavigationClass, SupportRepairTarget,
+    dynamic_building_tombstone, enemy_max_health, floor_at, floor_at_tile, hostile_unit_count,
+    navigation_field_class, navigation_field_toward, navigation_index, nearest_player_building,
+    overlay_at, overlay_at_tile, reregister_team_core, restore_base_buildings, spawn_wave,
+    tile_is_leg_solid, world_to_tile, NavigationClass, SupportRepairTarget,
 };
 mod turrets;
 pub(crate) use turrets::{
@@ -65,6 +64,7 @@ pub(crate) use turrets::{
     simulate_base_menders, simulate_base_turrets, simulate_turrets, ControlledWeaponInput,
     ManualAim,
 };
+pub(crate) mod aim;
 pub(crate) mod avatar;
 mod beams;
 mod contact;

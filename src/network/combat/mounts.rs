@@ -23,7 +23,7 @@ fn translate(origin: Point, degrees: f32, x: f32, y: f32) -> Point {
     )
 }
 
-fn axis(unit: &EnemyUnit, weapon: &MountStats) -> Point {
+pub(super) fn axis(unit: &EnemyUnit, weapon: &MountStats) -> Point {
     translate((unit.x, unit.y), unit.rotation - 90.0, weapon.x, weapon.y)
 }
 
@@ -121,13 +121,13 @@ fn normalize(angle: f32) -> f32 {
     (angle % 360.0 + 360.0) % 360.0
 }
 
-fn angle_distance(from: f32, to: f32) -> f32 {
+pub(super) fn angle_distance(from: f32, to: f32) -> f32 {
     let (a, b) = (normalize(from), normalize(to));
     let d = (a - b).abs();
     d.min(360.0 - d)
 }
 
-fn turn(from: f32, to: f32, step: f32) -> f32 {
+pub(super) fn turn(from: f32, to: f32, step: f32) -> f32 {
     if angle_distance(from, to) < step {
         return to;
     }
@@ -196,6 +196,7 @@ fn trigger(
     control: Command,
     delta: f32,
     can_fire: bool,
+    speed: f32,
 ) -> bool {
     let i = usize::from(w.index);
     let m = &mut mounts[i];
@@ -231,7 +232,6 @@ fn trigger(
     } else {
         unit.rotation + w.base_rotation
     };
-    let speed = (unit.velocity_x * unit.velocity_x + unit.velocity_y * unit.velocity_y).sqrt();
     let ready = m.command.shoot
         && can_fire
         && selected
@@ -399,6 +399,27 @@ pub(crate) fn update(
     command: Command,
     delta: f32,
 ) -> bool {
+    update_with(
+        world,
+        out,
+        unit,
+        delta,
+        (unit.velocity_x, unit.velocity_y),
+        |_, m| {
+            m.idle = 0.0;
+            command
+        },
+    )
+}
+
+pub(super) fn update_with(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+    delta: f32,
+    velocity: (f32, f32),
+    mut command_for: impl FnMut(&MountStats, &mut Mount) -> Command,
+) -> bool {
     use crate::network::units::StatusContainer;
     let weapons = weapon_mounts(unit.unit_type);
     if weapons.is_empty() {
@@ -420,7 +441,17 @@ pub(crate) fn update(
         {
             m.continuous = None;
         }
-        let ready = trigger(&mut state.mounts, w, unit, command, delta.max(0.0), can);
+        let command = command_for(w, m);
+        let speed = (velocity.0 * velocity.0 + velocity.1 * velocity.1).sqrt();
+        let ready = trigger(
+            &mut state.mounts,
+            w,
+            unit,
+            command,
+            delta.max(0.0),
+            can,
+            speed,
+        );
         if w.continuous {
             follow_muzzle(world, unit, w, &state.mounts[i]);
         }

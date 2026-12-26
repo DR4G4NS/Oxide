@@ -2007,6 +2007,13 @@ fn support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact() {
     for unit_type in [21, 22] {
         for team in [1, 5] {
             let world = erekir_test_world();
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(1111);
             let out = DashMap::new();
             let mut unit = ground_unit_on_tile(800, unit_type, (8 << 16) | 8, 400.0, 1.0);
             unit.team = team;
@@ -2054,7 +2061,7 @@ fn support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact() {
             assert!(!world.projectiles.is_empty());
             if unit_type == 21 {
                 let rotation = world.enemies.get(&unit.id).unwrap().rotation;
-                let expected = (target.y - unit.y).atan2(target.x - unit.x).to_degrees();
+                let expected = crate::game::arc_angle(target.x - unit.x, target.y - unit.y);
                 assert!(
                     (rotation - expected).abs() < 0.001,
                     "Poly must face its fixed weapons toward the target"
@@ -2063,7 +2070,7 @@ fn support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact() {
             assert!(world
                 .projectiles
                 .iter()
-                .all(|p| p.team == team && p.enemy_target_position == Some(position)));
+                .all(|p| p.team == team && (p.aim_x, p.aim_y) == (target.x, target.y)));
             assert_eq!(
                 world.tiles.get(&position).unwrap().health,
                 40.0,
@@ -2100,14 +2107,17 @@ fn support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact() {
                 crate::game::content::block_health(216);
             let mut enemy = ground_unit_on_tile(801, 0, (19 << 16) | 8, 150.0, 0.0);
             enemy.team = 2;
-            world.enemies.insert(enemy.id, enemy);
+            world.enemies.insert(enemy.id, enemy.clone());
             let current = world.enemies.get(&unit.id).unwrap().clone();
             assert_eq!(
                 support_weapon_target(&world, &current).unwrap().unit_id,
                 801
             );
             simulate_allied_units(&world, &out, 1.0);
-            assert!(world.projectiles.iter().any(|p| p.target_id == 801));
+            assert!(world
+                .projectiles
+                .iter()
+                .any(|p| (p.aim_x, p.aim_y) == (enemy.x, enemy.y)));
             save_sync("enemy");
         }
     }

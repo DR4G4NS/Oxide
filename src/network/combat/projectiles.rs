@@ -1238,12 +1238,7 @@ pub(crate) fn unit_weapon_beam_length(bullet_id: i16) -> Option<f32> {
 
 /// SAP lifesteal strength per bullet id (SapBulletType.sapStrength).
 pub(crate) fn sap_strength(bullet_id: i16) -> f32 {
-    match bullet_id {
-        23 => 0.5,
-        24 => 0.8,
-        25 => 0.85,
-        _ => 0.0,
-    }
+    crate::game::bullet_catalog::bullet_stats(bullet_id).map_or(0.0, |b| b.sap_strength)
 }
 
 /// Weapon.shoot.shotDelay per bullet id: burst shots of a volley are fired

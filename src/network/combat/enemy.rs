@@ -911,39 +911,6 @@ pub(crate) fn dynamic_building_tombstone(building: &DynamicTile) -> DynamicTile 
     }
 }
 
-pub(crate) fn enemy_circle_radius(unit_type: i16) -> Option<f32> {
-    match unit_type {
-        15 => Some(60.0), // Flare
-        16 => Some(40.0), // Horizon bomber
-        _ => None,
-    }
-}
-
-pub(crate) fn move_enemy_in_attack_orbit(
-    enemy: &mut EnemyUnit,
-    target_x: f32,
-    target_y: f32,
-    radius: f32,
-    delta_ticks: f32,
-) {
-    let outward_x = enemy.x - target_x;
-    let outward_y = enemy.y - target_y;
-    let distance = outward_x.hypot(outward_y).max(0.001);
-    let tangent_x = -outward_y / distance;
-    let tangent_y = outward_x / distance;
-    let radial = ((distance - radius) / radius.max(1.0)).clamp(-1.0, 1.0);
-    let desired_x = tangent_x - outward_x / distance * radial;
-    let desired_y = tangent_y - outward_y / distance * radial;
-    let desired_length = desired_x.hypot(desired_y).max(0.001);
-    let velocity_x = desired_x / desired_length * enemy.move_speed;
-    let velocity_y = desired_y / desired_length * enemy.move_speed;
-    enemy.velocity_x = velocity_x;
-    enemy.velocity_y = velocity_y;
-    enemy.x += velocity_x * delta_ticks;
-    enemy.y += velocity_y * delta_ticks;
-    enemy.rotation = velocity_y.atan2(velocity_x).to_degrees();
-}
-
 /// AI stand-in for FlyingFollowAI (quell 52 / disrupt 54) and HugAI
 /// (renale 56 / latum 57): shadow the nearest friendly unit whose
 /// `EnemySpec.health` ("large" proxy; hitSize is not tabulated for the
