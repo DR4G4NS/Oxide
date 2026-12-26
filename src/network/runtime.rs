@@ -6,7 +6,6 @@
 
 use crate::network::combat::enemy::cancel_transient_world_actions;
 use crate::network::combat::enemy::hostile_unit_count;
-use crate::network::combat::enemy::restore_base_buildings;
 use crate::network::listener::apply_loaded_team_cores;
 use crate::network::listener::apply_loaded_team_items;
 use crate::network::listener::mode_transition_rules;
@@ -196,7 +195,7 @@ pub fn spawn_runtime_commands(
                             &world.building_commands,
                             &world.unit_orders,
                             &world.team_build_plans.read(),
-                            (&world.cores, &world.team_core_lists),
+                            world.as_ref(),
                             &world.logic_flags,
                             &world.puddles,
                             checkpoint_rules_json(&world),
@@ -311,12 +310,7 @@ pub fn spawn_runtime_commands(
                         }
                         let _guard = world.persistence_lock.lock();
                         world.tiles.clear();
-                        for tile in loaded.tiles.iter() {
-                            crate::network::world::note_building_generation(tile.generation);
-                            world.tiles.insert(*tile.key(), tile.value().clone());
-                        }
-                        crate::network::buildings::power::normalize_power_links(&world);
-                        restore_base_buildings(&world, &loaded.base_building_health);
+                        crate::network::wire::persistence::apply_loaded_tiles(&world, &loaded);
                         apply_loaded_team_cores(&world, &loaded);
                         apply_loaded_team_items(&world, &loaded);
                         apply_loaded_wave_rules(&world, &loaded);
@@ -395,9 +389,6 @@ pub fn spawn_runtime_commands(
                         if let Some(wave_time) = loaded.wave_time {
                             *world.game_state.wave_time.write() = wave_time;
                         }
-                        if let Some(core_health) = loaded.core_health {
-                            *world.game_state.core_health.write() = core_health;
-                        }
                         // Game-over is ephemeral runtime state: a console
                         // `load` never restores a finished game.
                         world
@@ -415,7 +406,7 @@ pub fn spawn_runtime_commands(
                             &world.building_commands,
                             &world.unit_orders,
                             &world.team_build_plans.read(),
-                            (&world.cores, &world.team_core_lists),
+                            world.as_ref(),
                             &world.logic_flags,
                             &world.puddles,
                             checkpoint_rules_json(&world),

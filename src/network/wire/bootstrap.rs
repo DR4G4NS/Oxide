@@ -373,7 +373,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
         .buildings
         .iter()
         .find(|building| building.position == core_position)
-        .map(|building| building.health)
+        .map(|building| crate::game::content::block_health(building.block))
         .unwrap_or_else(initial_core_health);
     // Keep every core in registration order. `cores` is a compatibility map
     // containing the first core for each team; the list is authoritative.
@@ -387,7 +387,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
                 position: building.position,
                 block: building.block,
                 health: building.health,
-                max_health: building.health,
+                max_health: crate::game::content::block_health(building.block),
             };
             team_core_lists
                 .entry(building.team)
@@ -396,6 +396,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
             cores.entry(building.team).or_insert(core);
         }
     }
+    *state.core_health.write() = cores.get(&1).map_or(core_max_health, |core| core.health);
     let core_summary: Vec<_> = team_core_lists
         .iter()
         .flat_map(|entry| {
@@ -719,7 +720,6 @@ pub fn host_map(
         Ordering::Relaxed,
     );
     crate::network::core_inventory::initialize_loadout(&world);
-    *state.core_health.write() = world.core_max_health;
     state.game_over.store(false, Ordering::Relaxed);
     *state.simulation_time.write() = 0.0;
     state.enemies_count.store(0, Ordering::Relaxed);
@@ -845,7 +845,7 @@ pub fn host_map(
         &world.building_commands,
         &world.unit_orders,
         &world.team_build_plans.read(),
-        (&world.cores, &world.team_core_lists),
+        world.as_ref(),
         &world.logic_flags,
         &world.puddles,
         crate::network::wire::persistence::checkpoint_rules_json(&world),

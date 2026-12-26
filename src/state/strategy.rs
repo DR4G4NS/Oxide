@@ -23,6 +23,20 @@ impl Default for CoreOrder {
 }
 
 impl CoreOrder {
+    pub fn snapshot(&self) -> Vec<u8> {
+        self.0.lock().clone()
+    }
+
+    pub fn reset(&self, teams: &[u8]) {
+        let mut order = self.0.lock();
+        order.clear();
+        for &team in teams {
+            if !order.contains(&team) {
+                order.push(team);
+            }
+        }
+    }
+
     pub fn register(&self, team: u8) {
         let mut order = self.0.lock();
         if !order.contains(&team) {

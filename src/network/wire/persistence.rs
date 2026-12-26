@@ -51,7 +51,43 @@ pub(crate) fn apply_loaded_puddles(world: &DynamicWorld, puddles: &[PersistedPud
     }
 }
 
+/// Reinstall the complete dynamic map for new snapshots. Legacy saves
+/// only contain changes to the template, including explicit empty cells.
+pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
+    world.tile_footprint.clear();
+    if loaded.core_team_order.is_some() {
+        world.tiles.clear();
+    } else {
+        let covered: Vec<_> = loaded
+            .tiles
+            .iter()
+            .flat_map(|t| t.occupied.clone())
+            .collect();
+        for p in covered {
+            world.tiles.remove(&p);
+        }
+    }
+    for tile in loaded.tiles.iter() {
+        note_building_generation(tile.generation);
+        world.tiles.insert(tile.position, tile.value().clone());
+    }
+    for tile in world.tiles.iter() {
+        if tile.block != 0 {
+            for &p in &tile.occupied {
+                world.tile_footprint.insert(p, tile.position);
+            }
+        }
+    }
+    crate::network::combat::enemy::restore_base_buildings(world, &loaded.base_building_health);
+    crate::network::buildings::power::normalize_power_links(world);
+}
+
 pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld) {
+    if let Some(order) = &loaded.core_team_order {
+        world.team_core_lists.clear();
+        world.cores.clear();
+        world.strategy.core_order.reset(order);
+    }
     for core in &loaded.team_cores {
         crate::network::world::register_team_core(
             world,
@@ -60,13 +96,27 @@ pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld
                 position: core.position,
                 block: core.block,
                 health: core.health,
-                max_health: core.max_health,
+                max_health: crate::game::content::block_health(core.block),
             },
         );
     }
-    if let Some(health) = loaded.core_health {
-        if let Some(mut entry) = world.cores.get_mut(&1) {
-            entry.health = health;
+    if let Some(health) = loaded
+        .core_health
+        .filter(|_| loaded.core_team_order.is_none())
+    {
+        let primary = crate::network::world::team_core_snapshot(world, 1)
+            .first()
+            .copied();
+        if let Some(mut first) = primary {
+            first.health = health.min(first.max_health);
+            if let Some(mut tile) = world
+                .tiles
+                .get_mut(&first.position)
+                .filter(|t| t.team == 1 && t.block == first.block)
+            {
+                tile.health = first.health;
+            }
+            crate::network::world::register_team_core(world, 1, first);
         } else {
             // Map without a sharded core (custom): synthesize the legacy one.
             crate::network::world::register_team_core(
@@ -74,15 +124,18 @@ pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld
                 1,
                 TeamCore {
                     position: world.core_position,
-                    block: 339,
-                    health,
+                    block: (339..=344)
+                        .find(|&id| crate::game::content::block_health(id) == world.core_max_health)
+                        .unwrap_or(339),
+                    health: health.min(world.core_max_health),
                     max_health: world.core_max_health,
                 },
             );
         }
     }
-    if let Some(entry) = world.cores.get(&1) {
-        *world.game_state.core_health.write() = entry.health;
+    if loaded.core_team_order.is_some() || loaded.core_health.is_some() {
+        let health = world.cores.get(&1).map_or(0., |entry| entry.health);
+        *world.game_state.core_health.write() = health;
     }
 }
 
@@ -143,6 +196,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 map_name: None,
                 team_build_plans: crate::engine::typeio::TeamBlocks::default(),
                 team_cores: Vec::new(),
+                core_team_order: None,
                 team_items: Vec::new(),
                 simulation_time: None,
                 logic_flags: Vec::new(),
@@ -170,6 +224,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         assembler_drones,
         map_name,
         team_build_plans,
+        core_team_order,
         saved_team_cores,
         saved_team_items,
         saved_simulation_time,
@@ -180,14 +235,24 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_rules_json,
     ) = match saved {
         PersistedWorldCompat::Current(mut saved) => {
+            let health_limit = (339..=344)
+                .map(crate::game::content::block_health)
+                .fold(initial_core_health(), f32::max);
             if !matches!(saved.version, 1..=15)
+                || saved
+                    .core_team_order
+                    .as_ref()
+                    .is_some_and(|order| order.len() > 256)
+                || saved.team_cores.len()
+                    > (map_width.max(0) as usize).saturating_mul(map_height.max(0) as usize)
+                || saved.team_items.len() > 256
                 || saved.core_items.len() > 256
                 || saved.core_items.iter().any(|amount| *amount < 0)
                 || saved.wave == 0
                 || !saved.wave_time.is_finite()
                 || saved.wave_time < 0.0
                 || !saved.core_health.is_finite()
-                || !(0.0..=6000.0).contains(&saved.core_health)
+                || !(0.0..=health_limit).contains(&saved.core_health)
                 || saved.base_building_health.len() > 4096
                 || saved
                     .base_building_health
@@ -274,6 +339,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.assembler_drones,
                 (!saved.map_name.is_empty()).then_some(saved.map_name),
                 saved.team_build_plans,
+                saved.core_team_order,
                 saved.team_cores,
                 saved.team_items,
                 Some(saved.simulation_time),
@@ -298,6 +364,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             None,
             crate::engine::typeio::TeamBlocks::default(),
+            None,
             Vec::new(),
             Vec::new(),
             None,
@@ -310,6 +377,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
     };
     let tiles = DashMap::new();
     for mut tile in saved {
+        // Empty overrides use no health. Old checkpoints can contain
+        // the former sentinel, zero or Air's content health (-1).
+        if tile.block == 0 && matches!(tile.health, -1.0 | f32::MAX) {
+            tile.health = 0.;
+        }
         crate::network::buildings::logic_io::restore_canvas(&mut tile);
         if !tile.modifiers.valid()
             || !tile.valid_building_data()
@@ -477,7 +549,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (tile.health == 0.0
                 || (0.0..=crate::game::content::block_health(tile.block)).contains(&tile.health))
         {
-            if tile.health == 0.0 {
+            if tile.block != 0 && tile.health == 0.0 {
                 tile.health = crate::game::content::block_health(tile.block);
             }
             // Round 74: legacy saves can hold hundreds of items in one stack
@@ -672,14 +744,13 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 }
         })
         .collect();
-    // Persisted per-team cores: valid teams (1..=250, 0/2 excluded), packed
-    // positions inside the map and finite health within the block maximum.
+    // Team IDs are unsigned bytes. Crux and custom teams can own live
+    // cores and items even when the map uses a different wave team.
+    let mut centers = HashSet::new();
     let team_cores: Vec<PersistedTeamCore> = saved_team_cores
         .into_iter()
         .filter(|core| {
-            (1..=250).contains(&core.team)
-                && core.team != 2
-                && (core.position >> 16) as i16 as i32 >= 0
+            (core.position >> 16) >= 0
                 && core.position as i16 as i32 >= 0
                 && ((core.position >> 16) as i16 as i32) < map_width
                 && (core.position as i16 as i32) < map_height
@@ -688,15 +759,15 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 && (0.0..=core.max_health).contains(&core.health)
                 && core.max_health.is_finite()
                 && core.max_health > 0.0
+                && core.max_health <= crate::game::content::block_health(core.block)
+                && centers.insert(core.position)
         })
         .collect();
-    // Persisted per-team item inventories: valid teams (1..=250, 0/2
-    // excluded — team 1 lives in `core_items`), sane lengths and amounts.
+    // The legacy core_items field owns sharded inventory exclusively.
     let team_items: Vec<PersistedTeamItems> = saved_team_items
         .into_iter()
         .filter(|entry| {
-            (1..=250).contains(&entry.team)
-                && entry.team != 2
+            entry.team > 1
                 && entry.items.len() <= 256
                 && entry.items.iter().all(|amount| *amount >= 0)
         })
@@ -716,6 +787,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         map_name,
         team_build_plans,
         team_cores,
+        core_team_order,
         team_items,
         simulation_time: saved_simulation_time,
         logic_flags: saved_logic_flags,
@@ -817,6 +889,19 @@ pub(crate) fn sanitize_unit_payloads(
 
 pub trait CorePersistenceSource {
     fn snapshot(&self) -> Vec<PersistedTeamCore>;
+    fn team_order(&self) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+impl CorePersistenceSource for &DynamicWorld {
+    fn snapshot(&self) -> Vec<PersistedTeamCore> {
+        (&self.cores, &self.team_core_lists).snapshot()
+    }
+
+    fn team_order(&self) -> Option<Vec<u8>> {
+        Some(self.strategy.core_order.snapshot())
+    }
 }
 
 impl CorePersistenceSource for &DashMap<u8, TeamCore> {
@@ -845,10 +930,13 @@ impl CorePersistenceSource for (&DashMap<u8, TeamCore>, &DashMap<u8, Vec<TeamCor
                 max_health: core.max_health,
             }));
         }
-        // Legacy-only worlds may not have initialized the list map.
-        if result.is_empty() {
-            result.extend(self.0.snapshot());
-        }
+        // Some legacy or partially migrated teams have no list yet.
+        result.extend(
+            self.0
+                .snapshot()
+                .into_iter()
+                .filter(|row| !self.1.contains_key(&row.team)),
+        );
         result
     }
 }
@@ -903,7 +991,8 @@ pub fn snapshot_persisted_world(
         .collect();
     unit_order_snapshot.sort_unstable_by_key(|order| order.unit_id);
     let mut team_cores = cores.snapshot();
-    team_cores.sort_unstable_by_key(|core| core.team);
+    // Equal teams retain registration order, even for many-core maps.
+    team_cores.sort_by_key(|core| core.team);
     // Per-team item inventories (revision 11): team 1 stays in the legacy
     // `core_items` field above; every other team is snapshotted here. Sorted
     // snapshot first, no DashMap guards held on the serialized data.
@@ -961,6 +1050,7 @@ pub fn snapshot_persisted_world(
         unit_orders: unit_order_snapshot,
         assembler_drones,
         team_build_plans: team_build_plans.clone(),
+        core_team_order: cores.team_order(),
         team_cores,
         team_items,
         simulation_time: *state.simulation_time.read(),

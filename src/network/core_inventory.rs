@@ -87,7 +87,7 @@ pub(crate) fn core_item_capacity(world: &DynamicWorld, team: u8) -> i32 {
     // Legacy/custom worlds may expose only `core_position`; preserve that
     // compatibility as a sharded core instead of turning every deposit into
     // a rejection. Prefer the actual tile/base block when it is available.
-    if cores.is_empty() && team == 1 {
+    if cores.is_empty() && team == 1 && *world.game_state.core_health.read() > 0. {
         let position = world.core_position;
         let x = (position >> 16) as i16 as i32;
         let y = position as i16 as i32;

@@ -1191,6 +1191,42 @@ mod tests {
 
     /// Independent Rust mirror of v159.7 `ApplicationTests.saveLoad`.
     ///
+    #[test]
+    fn msav_damaged_cores_preserve_current_health_and_can_heal_to_content_maximum() {
+        for block in 339..=344 {
+            let mut world = tiny_world("damaged-core");
+            let p = (7 << 16) | 7;
+            let max = crate::game::content::block_health(block);
+            let occupied =
+                crate::network::buildings::construction::block_footprint(&world, p, block).unwrap();
+            world.core_position = p;
+            world.core_max_health = max;
+            *world.game_state.core_health.write() = max - 300.;
+            world.tiles.insert(
+                p,
+                DynamicTile {
+                    position: p,
+                    block,
+                    team: 1,
+                    health: max - 300.,
+                    occupied,
+                    ..Default::default()
+                },
+            );
+            let bytes = save_msav_world(&world).unwrap();
+            let loaded = load_msav_world(&bytes, "damaged-core").unwrap();
+            assert_eq!(loaded.core_max_health(), max);
+            let core = crate::network::world::team_core_snapshot(&loaded, 1)[0];
+            assert_eq!((core.health, core.max_health), (max - 300., max));
+            assert_eq!(*loaded.game_state.core_health.read(), max - 300.);
+            assert_eq!(
+                crate::network::combat::heal_core_at(&loaded, 1, p, 600.),
+                Some(max)
+            );
+            assert_eq!(loaded.tiles.get(&p).unwrap().health, max);
+        }
+    }
+
     /// The upstream scenario saves a map with a core and a dagger whose health
     /// is set to 30, then verifies the unit, health, dimensions and core/team
     /// state after loading.  This uses the current Save13 writer/reader and

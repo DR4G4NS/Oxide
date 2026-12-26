@@ -17,8 +17,7 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tracing::{debug, error, info, warn};
 
 use crate::network::buildings::{
-    config as building_config, placement as building_placement, power as power_nodes, reactor,
-    sandbox::SandboxSystem,
+    config as building_config, placement as building_placement, reactor, sandbox::SandboxSystem,
 };
 // P2: block snapshot codecs live in the snapshot domain; re-export the
 // public entry points so existing callers and integration tests keep
@@ -389,6 +388,7 @@ impl NetworkListener {
                 "legacy save has no map identity; use a new --save-file for the selected MSAV",
             )));
         }
+        crate::network::wire::persistence::apply_loaded_tiles(&world, &loaded);
         apply_loaded_team_cores(&world, &loaded);
         apply_loaded_team_items(&world, &loaded);
         apply_loaded_wave_rules(&world, &loaded);
@@ -413,10 +413,6 @@ impl NetworkListener {
         if let Some(wave_time) = loaded.wave_time {
             *world.game_state.wave_time.write() = wave_time;
             *self.state.wave_time.write() = wave_time;
-        }
-        if let Some(core_health) = loaded.core_health {
-            *world.game_state.core_health.write() = core_health;
-            *self.state.core_health.write() = core_health;
         }
         // Game-over is ephemeral runtime state (like the official server,
         // which does not serialize state.gameOver): a restart always boots
@@ -472,47 +468,6 @@ impl NetworkListener {
                 }
             }
         }
-        if loaded.core_health.is_none() {
-            *world.game_state.core_health.write() = world.core_max_health;
-            *self.state.core_health.write() = world.core_max_health;
-        }
-        let saved_base_health: HashMap<_, _> = loaded
-            .base_building_health
-            .iter()
-            .map(|entry| (entry.position, entry.health))
-            .collect();
-        for template in &world.base_building_templates {
-            let destroyed = loaded
-                .tiles
-                .get(&template.position)
-                .is_some_and(|tile| tile.block == 0);
-            if !destroyed {
-                let maximum = crate::game::content::block_health(template.block);
-                let health = saved_base_health
-                    .get(&template.position)
-                    .copied()
-                    .filter(|health| (0.0..=maximum).contains(health))
-                    .unwrap_or(template.health)
-                    .clamp(f32::MIN_POSITIVE, maximum);
-                world.base_buildings.insert(
-                    template.position,
-                    BaseBuildingState {
-                        health,
-                        inventory: Vec::new(),
-                        ..template.clone()
-                    },
-                );
-            }
-        }
-        // Saved dynamic entries override the map template, while untouched map
-        // buildings (including their decoded modules) remain present.
-        for entry in loaded.tiles.iter() {
-            world.tiles.insert(*entry.key(), entry.value().clone());
-        }
-        // Saved links/configs may come from an older server revision or a map
-        // whose reverse PowerModule edge was incomplete. Repair them before
-        // the simulation or the first client can observe the world.
-        power_nodes::normalize_power_links(&world);
         if crate::network::core_inventory::clamp_core_inventories(&world) {
             info!("Clamped persisted core inventory to the loaded core topology");
             world.persistence_dirty.store(true, Ordering::Relaxed);

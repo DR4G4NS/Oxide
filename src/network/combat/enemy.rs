@@ -942,7 +942,11 @@ pub(crate) fn restore_base_buildings(
         if world
             .tiles
             .get(&template.position)
-            .is_some_and(|tile| tile.block == 0)
+            .is_some_and(|tile| tile.block != template.block || tile.team != template.team)
+            || world
+                .tile_footprint
+                .get(&template.position)
+                .is_some_and(|origin| *origin != template.position)
         {
             continue;
         }

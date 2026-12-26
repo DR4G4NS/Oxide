@@ -1280,6 +1280,14 @@ pub(crate) fn heal_core_at(world: &DynamicWorld, team: u8, pos: i32, amount: f32
             core.health = health;
         }
     }
+    // The dynamic map is also the source for save and join building bodies.
+    if let Some(mut tile) = world
+        .tiles
+        .get_mut(&pos)
+        .filter(|tile| tile.team == team && (339..=344).contains(&tile.block))
+    {
+        tile.health = health;
+    }
     Some(health)
 }
 

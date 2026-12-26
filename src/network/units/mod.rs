@@ -1252,6 +1252,7 @@ mod command_queue_tests {
             unit_orders: vec![order],
             assembler_drones: Vec::new(),
             team_build_plans: Default::default(),
+            core_team_order: None,
             team_cores: Vec::new(),
             team_items: Vec::new(),
             simulation_time: 0.0,

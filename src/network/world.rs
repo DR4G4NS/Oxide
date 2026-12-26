@@ -382,6 +382,10 @@ pub struct PersistedWorld {
     /// revision 9 persists them so a save/load cycle does not drop them.
     #[serde(default)]
     pub(crate) team_build_plans: crate::engine::typeio::TeamBlocks,
+    /// Presence marks a complete topology, including teams that lost their
+    /// last core. Older checkpoints overlaid their records on map defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) core_team_order: Option<Vec<u8>>,
     /// Per-team cores (position + current health). Revision 10; saves from
     /// earlier revisions have no entry and re-derive the cores from the map.
     #[serde(default)]
@@ -445,13 +449,8 @@ pub struct PersistedTeamCore {
     pub(crate) max_health: f32,
 }
 
-/// A registered core for one team: packed tile position, block id, current
-/// health and maximum health. Populated at map load from the MSAV
-/// `NetworkBuilding` list (core blocks 339-344; one core per team — when a
-/// map carries several cores for the same team, the first is kept). Maps
-/// without cores (custom maps) and teams beyond the map's core set fall back
-/// to the legacy single core (`DynamicWorld.core_position` /
-/// `GameState.core_health`).
+/// One registered core. Registration order determines the team's primary
+/// core and is preserved independently of the packed tile addresses.
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 pub struct TeamCore {
     pub(crate) position: i32,
@@ -611,6 +610,7 @@ pub struct LoadedWorld {
     pub map_name: Option<String>,
     pub team_build_plans: crate::engine::typeio::TeamBlocks,
     pub(crate) team_cores: Vec<PersistedTeamCore>,
+    pub(crate) core_team_order: Option<Vec<u8>>,
     /// Persisted per-team item inventories (revision 11; empty for v<=10).
     pub(crate) team_items: Vec<PersistedTeamItems>,
     /// Persisted simulation ticks (revision 12; None for v<=11).
@@ -971,11 +971,11 @@ impl DynamicWorld {
     }
 
     pub fn core_position(&self) -> i32 {
-        self.core_position
+        core_position_for_team(self, self.wave_rules.read().default_team)
     }
 
     pub fn core_max_health(&self) -> f32 {
-        self.core_max_health
+        core_max_health_for_team(self, self.wave_rules.read().default_team)
     }
 
     pub fn team_build_plans(

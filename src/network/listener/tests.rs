@@ -22229,6 +22229,7 @@ fn astra_review_checkpoint_keeps_factory_output_and_payload_order() {
 #[path = "cache_repair_regressions.rs"]
 mod cache_repair_regressions;
 
+mod checkpoint_topology;
 mod partial_build_tests;
 
 fn checkpoint_roundtrip(world: &DynamicWorld, scenario: &str) -> LoadedWorld {
@@ -22250,7 +22251,7 @@ fn checkpoint_roundtrip(world: &DynamicWorld, scenario: &str) -> LoadedWorld {
         &world.building_commands,
         &world.unit_orders,
         &world.team_build_plans.read(),
-        &world.cores,
+        world,
         &world.logic_flags,
         &world.puddles,
         crate::engine::msav_roundtrip::rules_json_from_world(world),
