@@ -692,37 +692,21 @@ pub(crate) fn recently_damaged(world: &DynamicWorld, position: i32) -> bool {
         .any(|(pos, seen)| *pos == position && tick.saturating_sub(*seen) <= 240)
 }
 
-/// Phase walls 224/225: `chanceDeflect = 10` → P(deflect) = min(1, 10/damage).
-fn wall_deflects(world: &DynamicWorld, position: i32, block: i16, damage: f32) -> bool {
-    if !matches!(block, 224 | 225) {
-        return false;
-    }
-    let chance = (10.0 / damage.max(1.0)).min(1.0);
-    let tick = *world.game_state.simulation_time.read() as i64;
-    let mut rand = crate::engine::arc_rand::ArcRand::new((i64::from(position) << 16) ^ tick);
-    rand.next_float() < chance
-}
-
-/// Surge walls 226/227: `lightningChance = 0.05`, 20 damage, length 17 tiles.
-fn wall_surge_lightning(world: &DynamicWorld, position: i32, block: i16, team: u8) {
-    if !matches!(block, 226 | 227) {
-        return;
-    }
-    let tick = *world.game_state.simulation_time.read() as i64;
-    let mut rand =
-        crate::engine::arc_rand::ArcRand::new((i64::from(position) << 16) ^ tick ^ 0x5A17);
-    if rand.next_float() >= 0.05 {
-        return;
-    }
-    let wx = (position >> 16) as i16 as f32 * 8.0;
-    let wy = position as i16 as f32 * 8.0;
-    world.game_state.extras.queue_wall_lightning(wx, wy, team);
-}
-
 pub(crate) fn damage_building(
     world: &DynamicWorld,
     position: i32,
     damage: f32,
+) -> Option<(bool, f32)> {
+    damage_structure(world, position, damage, 0.0)
+}
+
+/// Projectile collisions call this after applying the building damage factor.
+/// Unarmored effects such as terrain damage and blasts bypass collision armor.
+pub(super) fn damage_structure(
+    world: &DynamicWorld,
+    position: i32,
+    damage: f32,
+    armor_multiplier: f32,
 ) -> Option<(bool, f32)> {
     // RtsAI.damagedSet: BuildDamageEvent feeds the squad defend window.
     record_damaged_building(world, position);
@@ -731,11 +715,6 @@ pub(crate) fn damage_building(
     world
         .building_last_damage
         .insert(position, *world.game_state.simulation_time.read());
-    if let Some(tile) = world.tiles.get(&position) {
-        if wall_deflects(world, position, tile.block, damage) {
-            return Some((false, tile.health));
-        }
-    }
     if let Some(mut tile) = world.tiles.get_mut(&position) {
         let max_health = crate::game::content::block_health(tile.block);
         if tile.health <= 0.0 || tile.health > max_health {
@@ -748,18 +727,32 @@ pub(crate) fn damage_building(
         let team_rule = rules.team_rule(building_team);
         let health_mult = rules.block_health_multiplier * team_rule.block_health_multiplier;
         drop(rules);
-        let effective = if health_mult.abs() <= 0.0001 {
-            tile.health + 1.0
-        } else {
-            damage / health_mult
-        };
-        tile.health -= apply_unit_armor(effective, crate::game::content::block_armor(tile.block));
+        let armor = crate::game::content::block_armor(tile.block) * armor_multiplier;
+        let mut damage = apply_unit_armor(damage, armor);
+        if tile.block == 244
+            && tile.production_progress <= 0.0
+            && tile.enabled
+            && tile.transport_progress > 0.0
+        {
+            let absorbed = tile.shield.min(damage).max(0.0);
+            tile.shield -= absorbed;
+            damage -= absorbed;
+            if absorbed > 0.0 && tile.shield <= 0.00001 {
+                tile.production_progress =
+                    crate::game::content::block_stats(tile.block).break_cooldown;
+            }
+        }
+        if damage > 0.0 {
+            tile.health -= if health_mult.abs() < 0.000001 {
+                tile.health + 1.0
+            } else {
+                damage / health_mult
+            };
+        }
         let destroyed = tile.health <= 0.0;
         let health = tile.health.max(0.0);
-        let block = tile.block;
         let destroyed_state = destroyed.then(|| tile.clone());
         drop(tile);
-        wall_surge_lightning(world, position, block, building_team);
         if let Some(building) = destroyed_state {
             super::destruction::building_death(world, &building);
             building_placement::teardown_building_in_place(world, position);
@@ -777,24 +770,19 @@ pub(crate) fn damage_building(
         }
         return Some((destroyed, health));
     }
-    if let Some(building) = world.base_buildings.get(&position) {
-        if wall_deflects(world, position, building.block, damage) {
-            return Some((false, building.health));
-        }
-    }
     let mut building = world.base_buildings.get_mut(&position)?;
     let building_team = building.team;
     let rules = world.wave_rules.read();
     let team_rule = rules.team_rule(building_team);
     let health_mult = rules.block_health_multiplier * team_rule.block_health_multiplier;
     drop(rules);
-    let effective = if health_mult.abs() <= 0.0001 {
+    let armor = crate::game::content::block_armor(building.block) * armor_multiplier;
+    let damage = apply_unit_armor(damage, armor);
+    building.health -= if health_mult.abs() < 0.000001 {
         building.health + 1.0
     } else {
         damage / health_mult
     };
-    building.health -=
-        apply_unit_armor(effective, crate::game::content::block_armor(building.block));
     let destroyed = building.health <= 0.0;
     let health = building.health.max(0.0);
     let destroyed_state = destroyed.then(|| building.clone());

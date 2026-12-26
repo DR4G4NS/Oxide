@@ -88,20 +88,37 @@ pub(in crate::network::combat) fn tick_fireball(world: &DynamicWorld, id: i32, d
 pub(super) fn lightning(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    mut x: f32,
-    mut y: f32,
+    x: f32,
+    y: f32,
     damage: f32,
     length: i32,
 ) {
-    let (mut angle, count, mut turn) = {
+    let (angle, length) = {
+        let mut state = world.game_state.extras.destruction.lock();
+        (
+            state.rand.next_float() * 360.0,
+            length + state.rand.below(5) as i32 - 2,
+        )
+    };
+    directed_lightning(world, out, 0, (x, y), angle, damage, length);
+}
+
+pub(in crate::network::combat) fn directed_lightning(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    team: u8,
+    origin: (f32, f32),
+    mut angle: f32,
+    damage: f32,
+    length: i32,
+) {
+    let (mut x, mut y) = origin;
+    let count = length / 2;
+    let mut turn = {
         let mut state = world.game_state.extras.destruction.lock();
         let seed = state.next_lightning;
         state.next_lightning = seed.wrapping_add(1);
-        (
-            state.rand.next_float() * 360.0,
-            (length + state.rand.below(5) as i32 - 2) / 2,
-            ArcRand::new(i64::from(seed)),
-        )
+        ArcRand::new(i64::from(seed))
     };
     let mut hit = Vec::new();
     let mut prev = None;
@@ -121,7 +138,7 @@ pub(super) fn lightning(
             0.0001,
             0.001,
             1.0,
-            0,
+            team,
             Some(angle),
         );
         if let Some(mut bullet) = world.projectiles.get_mut(&id) {
@@ -137,13 +154,14 @@ pub(super) fn lightning(
         if let Some(last) = prev {
             if raycast_tiles(last, pos, |cell| {
                 is_insulated_block(effective_block(world, cell))
-                    && effective_building_team(world, cell) != 0
+                    && effective_building_team(world, cell) != team
             }) {
                 break;
             }
         }
         prev = Some(pos);
-        if let Some((id, ux, uy)) = furthest_chain_enemy(world, 0, x, y, &hit, LightningTarget::All)
+        if let Some((id, ux, uy)) =
+            furthest_chain_enemy(world, team, x, y, &hit, LightningTarget::All)
         {
             hit.push(id);
             (x, y) = (ux, uy);

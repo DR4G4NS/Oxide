@@ -79,6 +79,7 @@ Until subclass-typed state exists:
 | HeatSource 418 | `mass_driver_rotation` | heat output |
 | Door 228/229 / AutoDoor 239 | `door_open` | `Building.checkSolid() == !open`; tap-toggle (228/229) and AutoDoor proximity (239) |
 | AutoDoor 239 | `production_progress` | `checkInterval` (20 tick) scan accumulator |
+| ShieldWall 244 | `shield` / `production_progress` / `transport_progress` | remaining shield, cooldown ticks and current power efficiency. Only shield is part of the subclass sync tail. |
 | Turret (logic control, H18) | `logic_control` | `Some((aim_x, aim_y, shooting, unit_id))`: `control shoot/shootp` aim state; `None` = automatic targeting |
 | BeamDrill 335/336 | `transport_progress` / `production_progress` | elapsed drill time / warmup (0..=1) |
 | BeamDrill 335/336 | `liquid_inventory` | hydrogen and optional nitrogen, with hydrogen mirrored in `stored_liquid` |

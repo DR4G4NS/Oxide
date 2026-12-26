@@ -1094,6 +1094,54 @@ pub(crate) fn set_force_broken(tile: &mut DynamicTile, broken: bool) {
     }
 }
 
+pub(crate) fn simulate_shield_walls(
+    world: &DynamicWorld,
+    delta: f32,
+    power: &std::collections::HashMap<i32, f32>,
+) -> bool {
+    let keys: Vec<_> = world
+        .tiles
+        .iter()
+        .filter(|t| t.block == 244)
+        .map(|t| t.position)
+        .collect();
+    let stats = crate::game::content::block_stats(244);
+    let mut changed = false;
+    for key in keys {
+        let scale = building_time_scale(world, key);
+        let Some(mut wall) = world.tiles.get_mut(&key) else {
+            continue;
+        };
+        if wall.block != 244 {
+            continue;
+        }
+        let previous = (
+            wall.shield,
+            wall.production_progress,
+            wall.transport_progress,
+        );
+        let efficiency = if wall.enabled {
+            power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        wall.transport_progress = efficiency;
+        if wall.production_progress > 0.0 {
+            wall.production_progress -= delta;
+        } else {
+            wall.shield = (wall.shield + stats.regen_speed * delta * scale * efficiency)
+                .clamp(0.0, stats.shield_health);
+        }
+        changed |= previous
+            != (
+                wall.shield,
+                wall.production_progress,
+                wall.transport_progress,
+            );
+    }
+    changed
+}
+
 pub(crate) fn simulate_force_projectors(
     world: &DynamicWorld,
     delta_ticks: f32,

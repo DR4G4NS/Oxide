@@ -1994,59 +1994,6 @@ fn spawn_impact_lightning_for_bullet(
     }
 }
 
-/// Surge-wall `Wall.collision` lightning: 5% chance, length 17, 20 damage
-/// (30 on reinforced 240/241). Fires back along the incoming bullet.
-fn surge_wall_lightning_spec(block: i16) -> Option<(f32, u8)> {
-    match block {
-        226 | 227 => Some((20.0, 17)),
-        240 | 241 => Some((30.0, 17)),
-        _ => None,
-    }
-}
-
-fn maybe_surge_wall_lightning(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    position: i32,
-    projectile_id: i32,
-    source_x: f32,
-    source_y: f32,
-) -> bool {
-    let (block, team) = if let Some(tile) = world.tiles.get(&position) {
-        (tile.block, tile.team)
-    } else if let Some(building) = world.base_buildings.get(&position) {
-        (building.block, building.team)
-    } else {
-        return false;
-    };
-    let Some((damage, length)) = surge_wall_lightning_spec(block) else {
-        return false;
-    };
-    let mut rng = super::DetRand::new((position as u64).rotate_left(7) ^ projectile_id as u64);
-    if rng.unit_f32() >= 0.05 {
-        return false;
-    }
-    let wx = ((position >> 16) as i16 as f32) * 8.0 + 4.0;
-    let wy = (position as i16 as f32) * 8.0 + 4.0;
-    super::spawn_impact_lightning(
-        world,
-        out,
-        team,
-        super::LightningSpec {
-            roots: 1,
-            length,
-            length_rand: 0,
-            damage,
-            target: super::LightningTarget::All,
-        },
-        projectile_id,
-        wx,
-        wy,
-        source_x,
-        source_y,
-    )
-}
-
 pub(crate) fn projectile_armor_multiplier(bullet_id: i16) -> f32 {
     crate::game::bullet_catalog::bullet_stats(bullet_id).map_or(1.0, |b| {
         if b.pierce_armor {
@@ -2289,11 +2236,12 @@ fn simulate_ballistic_projectile(
     };
     let stats = crate::game::bullet_catalog::bullet_stats(projectile.bullet_id);
     let shield_damage = projectile.damage * stats.map_or(1.0, |b| b.shield_damage_multiplier);
+    let team = projectile.team;
     let intercepted = |x, y| {
         stats.is_none_or(|b| b.absorbable)
-            && (oct_force_field_absorb(world, projectile.team, x, y, shield_damage)
-                || quasar_force_field_absorb(world, projectile.team, x, y, shield_damage)
-                || tecta_shield_arc_absorb(world, projectile.team, x, y, shield_damage))
+            && (oct_force_field_absorb(world, team, x, y, shield_damage)
+                || quasar_force_field_absorb(world, team, x, y, shield_damage)
+                || tecta_shield_arc_absorb(world, team, x, y, shield_damage))
     };
     if intercepted(to.0, to.1) {
         world.projectiles.remove(&id);
@@ -2339,6 +2287,13 @@ fn simulate_ballistic_projectile(
             break;
         }
         changed |= super::damage::damage_projectile_target(world, out, target, &projectile);
+        if let Some(c) = contact {
+            if c.react(world, out, &mut projectile) && !collision.team {
+                changed = true;
+                removed = projectile.remaining_ticks <= 0.0;
+                break;
+            }
+        }
         changed |= projectile_impact_effects(world, out, id, &projectile, x, y);
         projectile.collided.push(target);
         let pierce = match target {
@@ -2350,7 +2305,7 @@ fn simulate_ballistic_projectile(
             break;
         }
     }
-    if !removed && remaining <= 0.0 {
+    if !removed && projectile.remaining_ticks <= 0.0 {
         if collision.despawn_hit {
             changed |= projectile_impact_effects(world, out, id, &projectile, to.0, to.1);
         }
@@ -2373,6 +2328,8 @@ fn projectile_impact_effects(
     y: f32,
 ) -> bool {
     let p = projectile;
+    // The hit sound samples its pitch even in a headless world.
+    world.game_state.extras.destruction.lock().rand.next_float();
     let mut changed = false;
     if p.splash_damage > 0.0 && p.splash_radius > 0.0 {
         let collision = crate::game::bullet_catalog::bullet_collision(p.bullet_id);
@@ -3020,8 +2977,6 @@ pub(crate) fn simulate_projectiles(
                 }
             } else if reached {
                 if let Some((destroyed, health)) = damage_building(world, position, damage) {
-                    let _ =
-                        maybe_surge_wall_lightning(world, out, position, id, source_x, source_y);
                     if destroyed {
                         if let Ok(frame) = encode_build_destroyed_frame(position) {
                             out.broadcast(frame);

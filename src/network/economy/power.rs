@@ -142,7 +142,7 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         // (factories without power). Values: 158.1-era consumePower.
         193 => (0.0, 1.1, 0.0, 0.0),  // separator
         198 => (0.0, 0.5, 0.0, 0.0),  // incinerator
-        244 => (0.0, 0.2, 0.0, 0.0),  // shielded-wall
+        244 => (0.0, 0.05, 0.0, 0.0), // shielded-wall
         255 => (0.0, 0.15, 0.0, 0.0), // shield-projector
         256 => (0.0, 0.15, 0.0, 0.0), // large-shield-projector
         376 => (0.0, 3.0, 0.0, 0.0),  // malign

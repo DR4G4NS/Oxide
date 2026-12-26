@@ -2156,3 +2156,6 @@ mod parity_regressions;
 
 #[cfg(test)]
 mod motion_tests;
+
+#[cfg(test)]
+mod wall_tests;

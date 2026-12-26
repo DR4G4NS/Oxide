@@ -139,7 +139,7 @@ fn network_building_state(
         payload_accum: Vec::new(),
         health: building.health,
         door_open: false,
-        shield: 0.0,
+        shield: crate::game::content::block_stats(building.block).shield_health,
         light_color: -1_900_545,
         memory: Vec::new(),
         duct_rec_dir: 0,

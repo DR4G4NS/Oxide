@@ -111,30 +111,6 @@ pub(crate) fn simulate_remaining(
     changed |= simulate_payload_source_void(world, delta);
     changed |= simulate_parallax_and_segment(world, delta, power);
     changed |= simulate_campaign_pads(world, delta, power);
-    for (x, y, team) in world.game_state.extras.take_wall_lightning() {
-        let mut best: Option<(i32, f32)> = None;
-        for enemy in world.enemies.iter() {
-            if enemy.team == team {
-                continue;
-            }
-            let dist = (enemy.x - x).hypot(enemy.y - y);
-            if dist <= 136.0 && best.is_none_or(|(_, d)| dist < d) {
-                best = Some((enemy.id, dist));
-            }
-        }
-        let Some((id, _)) = best else {
-            continue;
-        };
-        let mut died = false;
-        if let Some(mut enemy) = world.enemies.get_mut(&id) {
-            enemy.health -= 20.0;
-            died = enemy.health <= 0.0;
-        }
-        if died {
-            crate::network::combat::kill_enemy(world, out, id);
-            changed = true;
-        }
-    }
     for id in world.game_state.extras.take_unit_kills() {
         crate::network::combat::kill_enemy(world, out, id);
         changed = true;

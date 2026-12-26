@@ -194,10 +194,14 @@ pub(crate) fn damage_projectile_target(
                 }
                 return false;
             }
-            if let Some((destroyed, health)) = damage_building(
+            let armor_multiplier = projectile.armor_multiplier
+                * crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
+                    .map_or(1.0, |b| b.block_armor_multiplier);
+            if let Some((destroyed, health)) = super::enemy::damage_structure(
                 world,
                 position,
                 damage * projectile_building_damage_multiplier(projectile.bullet_id),
+                armor_multiplier,
             ) {
                 let frame = if destroyed {
                     encode_build_destroyed_frame(position)

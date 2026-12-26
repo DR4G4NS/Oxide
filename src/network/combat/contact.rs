@@ -99,3 +99,62 @@ impl BuildingContact {
         })
     }
 }
+
+impl BuildingContact {
+    /// Wall reactions run after normal collision damage. They are never
+    /// triggered by fire, blast damage, or a scripted health adjustment.
+    pub(super) fn react(
+        self,
+        world: &DynamicWorld,
+        out: &dyn crate::network::outbound::FrameEmit,
+        shot: &mut Projectile,
+    ) -> bool {
+        if self.team == shot.team {
+            return false;
+        }
+        let wall = crate::game::content::block_stats(self.block);
+        let Some(motion) = shot.motion.as_mut() else {
+            return false;
+        };
+        let center =
+            crate::network::buildings::construction::building_world_center(self.pos, self.block);
+        let chance = |odds: f32| {
+            odds >= 1.0 || world.game_state.extras.destruction.lock().rand.next_float() < odds
+        };
+        if wall.lightning_chance > 0.0 && chance(wall.lightning_chance) {
+            super::destruction::directed_lightning(
+                world,
+                out,
+                self.team,
+                center,
+                motion.heading().0 + 180.0,
+                wall.lightning_damage,
+                wall.lightning_length,
+            );
+            world.game_state.extras.destruction.lock().rand.next_float(); // sound pitch
+        }
+        if wall.deflect_chance <= 0.0
+            || motion.heading().1 <= 0.1
+            || !bullet_stats(shot.bullet_id).is_some_and(|b| b.reflectable)
+            || !chance(wall.deflect_chance / shot.damage)
+        {
+            return false;
+        }
+        world.game_state.extras.destruction.lock().rand.next_float();
+        motion.x -= motion.vx;
+        motion.y -= motion.vy;
+        if (center.0 - motion.x).abs() > (center.1 - motion.y).abs() {
+            motion.vx = -motion.vx;
+        } else {
+            motion.vy = -motion.vy;
+        }
+        shot.team = self.team;
+        shot.shooter_id = -1;
+        shot.source_position = Some(self.pos);
+        motion.age += 1.0;
+        shot.remaining_ticks = shot.total_ticks - motion.age;
+        shot.target_x = motion.x + motion.vx * shot.remaining_ticks;
+        shot.target_y = motion.y + motion.vy * shot.remaining_ticks;
+        true
+    }
+}

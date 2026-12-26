@@ -36,8 +36,6 @@ pub struct WorldExtras {
     pub rand_seed1: AtomicI64,
     /// Units queued for `kill_enemy` from domains that lack a `FrameEmit`.
     pub pending_unit_kills: Mutex<Vec<i32>>,
-    /// Surge-wall lightning strikes queued so `damage_building` never re-enters `enemies`.
-    pub pending_wall_lightning: Mutex<Vec<(f32, f32, u8)>>,
     /// Ground item stacks from unit death (audit M9). 159.7 `entities.json`
     /// has no serialized ItemEntity class, so these are server-side pickups.
     pub ground_items: Mutex<Vec<GroundItem>>,
@@ -202,7 +200,6 @@ impl Default for WorldExtras {
             rand_seed0: AtomicI64::new(0x9E37_79B9_7F4A_7C15u64 as i64),
             rand_seed1: AtomicI64::new(0xA076_1D64_78BD_642Fu64 as i64),
             pending_unit_kills: Mutex::new(Vec::new()),
-            pending_wall_lightning: Mutex::new(Vec::new()),
             ground_items: Mutex::new(Vec::new()),
             assembler_drones: Mutex::new(HashMap::new()),
             spawner_until: AtomicU32::new(0),
@@ -232,14 +229,6 @@ impl WorldExtras {
 
     pub fn take_unit_kills(&self) -> Vec<i32> {
         std::mem::take(&mut *self.pending_unit_kills.lock())
-    }
-
-    pub fn queue_wall_lightning(&self, x: f32, y: f32, team: u8) {
-        self.pending_wall_lightning.lock().push((x, y, team));
-    }
-
-    pub fn take_wall_lightning(&self) -> Vec<(f32, f32, u8)> {
-        std::mem::take(&mut *self.pending_wall_lightning.lock())
     }
 }
 

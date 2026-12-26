@@ -112,8 +112,9 @@ pub(crate) use support::{
     projectile_in_tecta_arc, projectile_position, quasar_force_field_absorb,
     segment_intersects_circle, set_force_broken, simulate_auto_doors, simulate_force_projectors,
     simulate_menders, simulate_navanax_suppression, simulate_oct_force_fields, simulate_overdrives,
-    simulate_radars, simulate_regen_projectors, simulate_shock_mines, simulate_shockwave_towers,
-    simulate_tecta_shield_arcs, tecta_arc_origin, tecta_shield_arc_absorb,
+    simulate_radars, simulate_regen_projectors, simulate_shield_walls, simulate_shock_mines,
+    simulate_shockwave_towers, simulate_tecta_shield_arcs, tecta_arc_origin,
+    tecta_shield_arc_absorb,
 };
 pub(crate) use support::{
     CYANOGEN_LIQUID, FORCE_PROJECTOR_BLOCK, HYDROGEN_LIQUID, REGEN_PROJECTOR_BLOCK,

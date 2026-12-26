@@ -51,6 +51,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectileMotion.java"),
+         str(REPO_ROOT / "tools/inspect/CheckWallContact.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckFires.java"),
          str(REPO_ROOT / "tools/inspect/CheckSpills.java"),
@@ -314,6 +315,10 @@ def main() -> int:
             "arc_gameplay_random_streams_match_signed_seeds_and_resume",
             "walkers_cross_two_channels_with_seeded_stride_phases",
         ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
+        fixture_probe(jar_path, tmp_path, "OXIDE_WALL_FIXTURES", [
+            "wall_damage_deflection_and_return_lightning_match_the_contact_tick",
+            "shield_charge_break_pause_and_regeneration_across_sync_boundaries",
+        ], "CheckWallContact", f"OK Wall contacts and shield sync build={target.build}")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "moving_projectile_launch_drag_weave_and_lifetime_follow_the_owner",
             "flak_arms_on_interval_and_detonates_after_the_delay",

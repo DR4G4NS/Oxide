@@ -695,6 +695,7 @@ pub fn spawn_world_simulation(
             }
             dirty |= simulate_overdrives(&world, delta, &power);
             dirty |= simulate_force_projectors(&world, delta, &power);
+            dirty |= crate::network::economy::simulate_shield_walls(&world, delta, &power);
             dirty |= simulate_liquids(&world, &connections, delta, &power);
             // P1: authoritative puddles (evaporation/spread/reactions) —
             // classId 13 writeSync is emitted separately; this tick is the
