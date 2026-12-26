@@ -394,6 +394,9 @@ pub struct PersistedWorld {
     /// puddles the client is drawing. Absent in earlier revisions.
     #[serde(default)]
     pub(crate) puddles: Vec<PersistedPuddle>,
+    /// Optional for older checkpoints. Keep the live fire timers.
+    #[serde(default)]
+    pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     /// Live Rules JSON (ASTRA R02, revision 15). Map + Gamemode + setrule /
     /// operator overrides as the client would see them. Empty in older saves:
     /// those keep the map-derived `WaveRules`.
@@ -604,6 +607,7 @@ pub struct LoadedWorld {
     pub(crate) game_stats: crate::state::game_state::GameStats,
     /// Persisted puddles (revision 14; empty for v<=13).
     pub(crate) puddles: Vec<PersistedPuddle>,
+    pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     /// Live Rules JSON (revision 15; empty for v<=14).
     pub(crate) rules_json: String,
 }

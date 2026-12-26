@@ -700,11 +700,10 @@ pub fn spawn_world_simulation(
             // classId 13 writeSync is emitted separately; this tick is the
             // amount/spread pass. P1-14 then applies status/fire.
             dirty |= world.puddles.tick(delta);
-            let (puddle_fx, puddle_health, puddle_destroyed) =
-                crate::network::economy::simulate_puddle_tile_effects(&world, delta);
-            dirty |= puddle_fx;
-            // Audit H10: fire spread / fireballs / lifetime extension.
-            dirty |= crate::network::economy::simulate_fires(&world, &connections, delta);
+            dirty |= crate::network::economy::simulate_puddle_tile_effects(&world, delta);
+            let (fire_changed, puddle_health, puddle_destroyed) =
+                crate::network::economy::simulate_fires(&world, &connections, delta);
+            dirty |= fire_changed;
             for (position, health) in puddle_health {
                 coalesce_build_health(&mut pending_health, position, health);
             }

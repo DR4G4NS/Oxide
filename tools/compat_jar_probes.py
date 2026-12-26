@@ -49,6 +49,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
+         str(REPO_ROOT / "tools/inspect/CheckFires.java"),
          str(REPO_ROOT / "tools/inspect/CheckPuddles.java"),
          str(REPO_ROOT / "tools/inspect/CheckSensors.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
@@ -275,6 +276,7 @@ def main() -> int:
         ], "CheckReconstructorSnapshots", "OK reconstructor complete snapshots")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
             "factory_ban_survives_snapshot_checkpoint_and_msav",
+            "puddles_survive_the_json_checkpoint_round_trip",
             "factory_two_rallies_cross_door_cap_checkpoint_snapshot_and_full_save",
             "msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally",
         ], "CheckWorldSave", "OK full MSAV assembler tiers=6")
@@ -313,6 +315,9 @@ def main() -> int:
             "aircraft_fall_before_impact_and_only_carried_buildings_detonate",
             "fireball_uses_drag_and_expires_without_direct_damage",
         ], "CheckDeath", "OK fireball trajectory and ignition ticks=40")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FIRE_FIXTURES", [
+            "fire_lifecycle_and_complete_sync_bodies_on_ground_and_buildings",
+        ], "CheckFires", "OK Fire.writeSync cases=8 ticks=550 bodies=7612")
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
         ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")

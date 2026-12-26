@@ -1,3 +1,5 @@
+#[path = "fire_tests.rs"]
+mod fire_tests;
 use super::*;
 
 /// Independent Rust mirror of v159.7 `ApplicationTests.blockInventories`.
@@ -1750,7 +1752,8 @@ fn ground_unit_on_tile(
 fn step_puddle_effects(world: &DynamicWorld, ticks: u32) {
     for _ in 0..ticks {
         world.puddles.tick(1.0);
-        let _ = simulate_puddle_tile_effects(world, 1.0);
+        simulate_puddle_tile_effects(world, 1.0);
+        simulate_fires(world, &crate::network::outbound::NOOP, 1.0);
         for mut unit in world.enemies.iter_mut() {
             crate::network::units::StatusContainer::tick_statuses(&mut *unit, 1.0);
         }
@@ -5212,6 +5215,8 @@ fn slag_puddle_applies_melting_damage_at_java_cadence() {
 #[test]
 fn slag_puddle_on_building_creates_fire_and_damages_it() {
     let world = erekir_test_world();
+    // Fix the first 50% ignition roll without changing production chance.
+    world.game_state.extras.destruction.lock().rand.set_seed(2);
     let tile = (16 << 16) | 16;
     let mut wall = erekir_tile(tile, 216, 0);
     wall.occupied = vec![tile];
@@ -5226,7 +5231,7 @@ fn slag_puddle_on_building_creates_fire_and_damages_it() {
     let health = world.tiles.get(&tile).unwrap().health;
     let max = crate::game::content::block_health(216);
     // FireComp damages 1.8 every 40 ticks after the fire exists. Three
-    // pulses land in 120 ticks (t=39, 79, 119).
+    // pulses land in 120 ticks, including the initial sampled timer.
     assert!(
         (health - (max - 1.8 * 3.0)).abs() < 0.05,
         "building fire damage, health {health} max {max}"
@@ -8648,44 +8653,35 @@ fn fire_spreads_to_neighbors_when_flammable_and_respects_rules_fire() {
             .store(1000 + tick, Ordering::Relaxed);
         simulate_fires(&world, &connections, 1.0);
     }
-    assert_eq!(
-        world.puddles.fires.iter().count(),
-        before,
-        "Rules.fire=false must freeze spread"
+    assert!(
+        world.puddles.fires.len() <= before,
+        "Rules.fire=false must prevent new fires"
     );
 }
 
-/// Audit H10: water floors burn fires down faster (official speedMultiplier
-/// = 1 + Attribute.water * 10; approximated as 2.0 on pumpable floors).
+/// FireComp samples atmospheric water. A water floor alone does not
+/// accelerate the empty-tile burnout clock.
 #[test]
-fn water_floor_extinguishes_fires_faster() {
+fn dry_and_water_floors_both_burn_out_at_tick_100_without_fuel() {
     let mut world = erekir_test_world();
-    let dry_tile = (20 << 16) | 20;
-    let wet_tile = (25 << 16) | 20;
-    // Floor 22 = shallow water (floor_liquid_drop -> water).
-    let wet_index = 20 * world.width as usize + 25;
-    world.floors[wet_index] = 22;
-    world.puddles.create_fire(dry_tile);
-    world.puddles.create_fire(wet_tile);
-
-    let connections = crate::network::outbound::NOOP;
-    for tick in 0..500 {
-        world.game_state.world_ticks.store(tick, Ordering::Relaxed);
-        simulate_fires(&world, &connections, 1.0);
-        // Official lifetime clock (FireComp time += delta).
-        world.puddles.tick_fires(1.0);
-        if world.puddles.fires.get(&wet_tile).is_none() {
-            break;
+    let dry = (18 << 16) | 20;
+    let wet = (25 << 16) | 20;
+    world.floors[20 * world.width as usize + 25] = 22;
+    world.puddles.create_fire(dry);
+    world.puddles.create_fire(wet);
+    for tick in 1..=100 {
+        simulate_fires(&world, &crate::network::outbound::NOOP, 1.0);
+        for pos in [dry, wet] {
+            if tick < 100 {
+                assert_eq!(
+                    world.puddles.fires.get(&pos).unwrap().time,
+                    (tick * 10) as f32
+                );
+            } else {
+                assert!(!world.puddles.has_fire(pos));
+            }
         }
     }
-    assert!(
-        world.puddles.fires.get(&wet_tile).is_none(),
-        "water-floor fire must burn out early"
-    );
-    assert!(
-        world.puddles.fires.contains_key(&dry_tile),
-        "dry-floor fire must outlive the water-floor one"
-    );
 }
 
 /// Fire entity sync rides the enemy snapshot stream with classId 10 and the
@@ -8708,8 +8704,8 @@ fn fire_sync_frame_matches_official_write_layout() {
     body.write_f(fire.lifetime).unwrap();
     body.write_i(tile).unwrap();
     body.write_f(fire.time).unwrap();
-    body.write_f(28.0f32).unwrap(); // x = 3*8 + 4
-    body.write_f(36.0f32).unwrap(); // y = 4*8 + 4
+    body.write_f(24.0f32).unwrap(); // x = 3*8
+    body.write_f(32.0f32).unwrap(); // y = 4*8
                                     // The batched stream carries the entity body verbatim; batch headers
                                     // differ between flush paths, so assert as a contiguous subsequence.
     let concatenated: Vec<u8> = snapshots.concat();

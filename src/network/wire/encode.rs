@@ -650,16 +650,7 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
     // Authoritative fires (audit H10): same stream, classId 10,
     // `Fire.writeSync` = f lifetime, TypeIO.writeTile (i packed pos), f time,
     // f x, f y (JAR-verified via javap on the official desktop.jar).
-    let fires: Vec<_> = {
-        let mut list: Vec<_> = world
-            .puddles
-            .fires
-            .iter()
-            .map(|entry| (*entry.key(), entry.value().clone()))
-            .collect();
-        list.sort_unstable_by_key(|(position, _)| *position);
-        list
-    };
+    let fires = world.puddles.fire_snapshot();
     if enemies.is_empty() && puddles.is_empty() && fires.is_empty() {
         return Ok(Vec::new());
     }
@@ -775,15 +766,9 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
         }
     }
     for (position, fire) in &fires {
-        let x = ((position >> 16) as f32 * 8.0) + 4.0;
-        let y = ((position & 0xFFFF) as f32 * 8.0) + 4.0;
         entities.write_i(fire.entity_id)?;
         entities.write_b(FIRE_ENTITY_CLASS_ID)?;
-        entities.write_f(fire.lifetime)?;
-        entities.write_i(*position)?;
-        entities.write_f(fire.time)?;
-        entities.write_f(x)?;
-        entities.write_f(y)?;
+        write_fire_sync(&mut entities, *position, fire)?;
         batch_count += 1;
         if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
             let data_len = i16::try_from(entities.len())
@@ -818,6 +803,20 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
 pub(crate) const PUDDLE_ENTITY_CLASS_ID: u8 = 13;
 /// `mindustry.gen.Fire` entity class id (compat/159.7/entities.json).
 pub(crate) const FIRE_ENTITY_CLASS_ID: u8 = 10;
+
+/// Fire.writeSync is also the payload of Fire.write after the revision.
+pub(crate) fn write_fire_sync(
+    output: &mut Vec<u8>,
+    position: i32,
+    fire: &crate::network::buildings::puddles::FireState,
+) -> std::io::Result<()> {
+    use crate::network::codec::Writes;
+    output.write_f(fire.lifetime)?;
+    output.write_i(position)?;
+    output.write_f(fire.time)?;
+    output.write_f(fire.center.0)?;
+    output.write_f(fire.center.1)
+}
 
 /// Official `Puddle.writeSync(Writes)` (158.1): `f amount, s liquid.id
 /// (null = -1), TypeIO.writeTile (i packed pos), f x, f y`.

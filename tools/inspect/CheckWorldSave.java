@@ -26,6 +26,19 @@ public final class CheckWorldSave {
         }
     }
 
+    static void checkFire(Path dir) throws IOException {
+        load(dir.resolve("fire-and-puddle.msav"));
+        var f=mindustry.entities.Fires.get(26,8);
+        if (f==null || !f.isAdded() || f.lifetime!=1053.25f || f.time!=217.5f || f.x!=208f || f.y!=64f)
+            throw new AssertionError("Fire lost in MSAV");
+        var puddle=mindustry.entities.Puddles.get(Vars.world.tile(23,7));
+        if (puddle==null || puddle.liquid!=Liquids.slag || puddle.x!=180f || puddle.y!=56f)
+            throw new AssertionError("Spread position lost in MSAV");
+        f.update();
+        if (f.time<=217.5f) throw new AssertionError("Fire clock stopped after load");
+        System.out.println("OK full MSAV burning tile and off-center puddle");
+    }
+
     static void checkBannedFactory(Path dir) throws IOException {
         load(dir.resolve("factory-banned.msav"));
         var build = (UnitFactoryBuild)Vars.world.build(44, 104);
@@ -193,5 +206,6 @@ public final class CheckWorldSave {
         checkFactoryCycle(Path.of(args[0]));
         checkBannedFactory(Path.of(args[0]));
         checkAssemblers(Path.of(args[0]));
+        checkFire(Path.of(args[0]));
     }
 }

@@ -1219,6 +1219,7 @@ mod command_queue_tests {
             logic_flags: Vec::new(),
             game_stats: Default::default(),
             puddles: Vec::new(),
+            fires: Vec::new(),
             rules_json: String::new(),
         };
         let json = serde_json::to_string(&saved).expect("checkpoint serializes");

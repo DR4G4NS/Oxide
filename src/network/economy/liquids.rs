@@ -1,8 +1,6 @@
 //! Liquids and puddle simulation. The economy facade re-exports these through
 //! crate::network::economy::*.
 
-use std::sync::atomic::Ordering;
-
 use crate::network::buildings::construction::encode_begin_place_for_unit;
 use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::*;
@@ -797,17 +795,11 @@ pub(crate) fn puddle_spread_passable(world: &DynamicWorld, position: i32, liquid
     tile_block_at(world, position).is_some_and(|block| block == 0 || moves_through_blocks)
 }
 
-/// P1-14: official `PuddleComp.update` effects + `FireComp` tile/unit
-/// damage. Evaporation/spread already ran in `PuddleSystem::tick`.
-pub(crate) fn simulate_puddle_tile_effects(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-) -> (bool, Vec<(i32, f32)>, Vec<i32>) {
-    use crate::game::status::STATUS_BURNING;
+/// Applies the effect pulse after the evaporation and spread pass.
+pub(crate) fn simulate_puddle_tile_effects(world: &DynamicWorld, delta_ticks: f32) -> bool {
     use crate::network::buildings::puddles::{
-        axis_aligned_overlap, liquid_ignites_from_puddle, liquid_status_effect,
-        puddle_effect_rect_size, puddle_world_center, FIRE_BURNING_DURATION, FIRE_TILE_DAMAGE,
-        FIRE_UNIT_DAMAGE, PUDDLE_STATUS_DURATION,
+        axis_aligned_overlap, ignite, liquid_ignites_from_puddle, liquid_status_effect,
+        puddle_effect_rect_size, PUDDLE_STATUS_DURATION,
     };
 
     let delta = delta_ticks.max(0.0);
@@ -832,212 +824,26 @@ pub(crate) fn simulate_puddle_tile_effects(
                 }
             }
         }
-        // Java `Mathf.chance(0.5)` is omitted so a hot puddle on a building
-        // always ignites: the 50% roll made 120-tick tests flake, and the
-        // liquid gate (`temperature > 0.7`) is the observable contract.
-        if liquid_ignites_from_puddle(pulse.liquid) && tile_has_building(world, pulse.tile) {
-            world.puddles.create_fire(pulse.tile);
-            changed = true;
-        }
-    }
-
-    let mut health_updates = Vec::new();
-    let mut destroyed = Vec::new();
-    let (_expired_fires, damage_tiles) = world.puddles.tick_fires(delta);
-    for tile in damage_tiles {
-        if let Some((was_destroyed, health)) = damage_building(world, tile, FIRE_TILE_DAMAGE) {
-            changed = true;
-            if was_destroyed {
-                destroyed.push(tile);
-            } else {
-                health_updates.push((tile, health));
-            }
-        }
-        let (fx, fy) = puddle_world_center(tile);
-        for mut unit in world.enemies.iter_mut() {
-            if crate::game::content::unit_movement(unit.unit_type).flying || unit.elevation >= 0.09
-            {
-                continue;
-            }
-            let distance = (unit.x - fx).hypot(unit.y - fy);
-            if distance > 8.0 {
-                continue;
-            }
-            unit.health = (unit.health - FIRE_UNIT_DAMAGE).max(0.0);
-            crate::network::units::StatusContainer::apply_status(
-                &mut *unit,
-                STATUS_BURNING,
-                FIRE_BURNING_DURATION,
-            );
-            changed = true;
-        }
-    }
-    (changed, health_updates, destroyed)
-}
-
-/// Official `FireComp.update` world-aware pass (audit H10): water-floor
-/// speed multiplier, building lifetime extension, neighbor spread gated on
-/// `Rules.fire`, and `Bullets.fireball` emission. The puddle-only parts
-/// (time clock, damage cadence) live in `PuddleSystem::tick_fires`.
-///
-/// Floor/block flammability is unmodeled (`tile.getFlammability()`
-/// contributes 0); only puddle flammability feeds the spread/fireball gates.
-pub(crate) fn simulate_fires(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-) -> bool {
-    use crate::network::buildings::puddles::{
-        liquid_flammability, FIRE_FIREBALL_DELAY, FIRE_SPREAD_DELAY,
-    };
-
-    if world.puddles.fires.is_empty() {
-        return false;
-    }
-    let rules_fire = world.wave_rules.read().fires_enabled;
-    let delta = delta_ticks.max(0.0);
-    let ticks = world.game_state.world_ticks.load(Ordering::Relaxed);
-    // Snapshot keys first (dashmap guard): create_fire below inserts into
-    // the same map we are iterating.
-    let fires: Vec<(i32, f32)> = world
-        .puddles
-        .fires
-        .iter()
-        .map(|entry| (*entry.key(), entry.value().lifetime))
-        .collect();
-    let mut changed = false;
-    for (tile, _) in fires {
-        let Some(fire) = world.puddles.fires.get(&tile).map(|f| f.clone()) else {
-            continue;
-        };
-        if fire.time >= fire.lifetime {
-            continue;
-        }
-        // speedMultiplier = 1 + max(Attribute.water * 10, 0) approximated by
-        // "any pumpable liquid floor" => 2.0.
-        let water_speed = floor_water_multiplier(world, tile);
-        if water_speed > 1.0 {
-            if let Some(mut entry) = world.puddles.fires.get_mut(&tile) {
-                entry.time += delta * (water_speed - 1.0);
-            }
-            if fire.time + delta * (water_speed - 1.0) >= fire.lifetime {
-                world.puddles.fires.remove(&tile);
-                changed = true;
-                continue;
-            }
-        }
-        // PuddleComp.getFlammability = liquid.flammability * amount;
-        // FireComp divides by 3. Floor flammability unmodeled.
-        let flammability = world
-            .puddles
-            .puddles
-            .get(&tile)
-            .map(|puddle| (liquid_flammability(puddle.liquid) * puddle.amount) / 3.0)
-            .unwrap_or(0.0)
-            .max(0.0);
-        let building_here = tile_has_building(world, tile);
-        // Burning a building extends the fire's life.
-        if building_here && flammability > 0.0 {
-            let extension = (flammability / 8.0).clamp(0.0, 0.6) * delta;
-            if extension > 0.0 {
-                if let Some(mut entry) = world.puddles.fires.get_mut(&tile) {
-                    entry.lifetime += extension;
-                }
-                changed = true;
-            }
-        }
-        // Spread to a deterministic pseudo-random in-bounds neighbor.
-        if rules_fire && flammability > 1.0 && building_or_spreadable(world, tile) {
-            let rate = (flammability / 5.0).clamp(0.3, 2.0);
-            if let Some(mut entry) = world.puddles.fires.get_mut(&tile) {
-                entry.spread_timer += delta * rate;
-                if entry.spread_timer >= FIRE_SPREAD_DELAY {
-                    entry.spread_timer = 0.0;
-                    drop(entry);
-                    let dir = ((tile ^ (ticks as i32).wrapping_mul(0x517C_C1B7)) >> 13) as u32 % 4;
-                    let x = (tile >> 16) as i16 as i32;
-                    let y = tile as i16 as i32;
-                    let (dx, dy) = match dir {
-                        0 => (1, 0),
-                        1 => (0, 1),
-                        2 => (-1, 0),
-                        _ => (0, -1),
-                    };
-                    let nx = x + dx;
-                    let ny = y + dy;
-                    if nx >= 0 && ny >= 0 && nx < world.width && ny < world.height {
-                        let packed = (nx << 16) | ny;
-                        world.puddles.create_fire(packed);
-                        changed = true;
-                    }
-                }
-            }
-        } else if flammability > 1.0 {
-            // Spread timer still advances when rules disable fire? Official
-            // Fires.create re-checks rules; keep timers frozen when off.
-        }
-        // Fireballs can ignite their path, but do not collide.
-        if flammability > 0.0 {
-            let rate = (flammability / 10.0).clamp(0.0, 0.5);
-            let fire_x = (tile >> 16) as i16 as f32 * 8.0;
-            let fire_y = tile as i16 as f32 * 8.0;
-            if let Some(mut entry) = world.puddles.fires.get_mut(&tile) {
-                entry.fireball_timer += delta * rate;
-                if entry.fireball_timer >= FIRE_FIREBALL_DELAY {
-                    entry.fireball_timer = 0.0;
-                    drop(entry);
-                    crate::network::combat::fireball(world, out, fire_x, fire_y);
-                    changed = true;
-                }
-            }
+        if liquid_ignites_from_puddle(pulse.liquid)
+            && tile_has_building(world, pulse.tile)
+            && world.game_state.extras.destruction.lock().rand.next_float() < 0.5
+        {
+            changed |= ignite(world, pulse.tile);
         }
     }
     changed
 }
 
-fn floor_water_multiplier(world: &DynamicWorld, tile: i32) -> f32 {
-    let x = (tile >> 16) as i16 as i32;
-    let y = tile as i16 as i32;
-    if x < 0 || y < 0 || x >= world.width || y >= world.height {
-        return 1.0;
-    }
-    let floor = crate::network::combat::floor_at_tile(world, x, y);
-    // Water floors carry Attribute.water > 0; the official multiplier is
-    // `1 + max(water * 10, 0)` with water = 0.5..1 on liquid floors.
-    match floor_liquid_drop(floor) {
-        Some((0, _)) => 2.0,
-        _ => 1.0,
-    }
-}
-
-fn building_or_spreadable(_world: &DynamicWorld, _tile: i32) -> bool {
-    true
-}
-
 pub(crate) fn tile_has_building(world: &DynamicWorld, position: i32) -> bool {
-    if world
-        .tiles
-        .get(&position)
-        .is_some_and(|tile| tile.block != 0 && tile.health > 0.0)
-    {
-        return true;
+    if let Some(tile) = crate::network::buildings::dynamic_at(world, position) {
+        return tile.block != 0 && tile.health > 0.0;
     }
-    world
-        .base_buildings
-        .get(&position)
-        .is_some_and(|building| building.block != 0 && building.health > 0.0)
+    crate::network::combat::base_building_at(world, position)
+        .is_some_and(|b| b.block != 0 && b.health > 0.0)
 }
 
 /// Official `unit.isGrounded() && !unit.type.hovering`.
 pub(crate) fn unit_receives_puddle_effect(unit: &EnemyUnit) -> bool {
-    if unit.elevation >= 0.001 {
-        return false;
-    }
-    let movement = crate::game::content::unit_movement(unit.unit_type);
-    if movement.flying {
-        return false;
-    }
-    // Vanilla hovering ground units (spiders, elude). Merui-line also
-    // hovers; entity_class 24 covers those crawl/leg units in this port.
-    !matches!(unit.unit_type, 11..=14 | 49..=51)
+    unit.elevation < 0.001
+        && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| !s.hovering)
 }

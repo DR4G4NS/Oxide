@@ -24,6 +24,15 @@ use tracing::{debug, info, warn};
 use crate::network::buildings::construction::block_footprint_in;
 use crate::network::decoders::{read_typeio_object_raw, BuildPlan};
 
+pub(crate) fn apply_loaded_fires(
+    world: &DynamicWorld,
+    fires: &[(i32, crate::network::buildings::puddles::FireState)],
+) {
+    for (position, fire) in fires {
+        world.puddles.restore_fire(*position, fire.clone());
+    }
+}
+
 pub(crate) fn apply_loaded_puddles(world: &DynamicWorld, puddles: &[PersistedPuddle]) {
     use crate::network::buildings::puddles::{puddle_world_center, PuddleState};
     for p in puddles {
@@ -139,6 +148,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 logic_flags: Vec::new(),
                 game_stats: crate::state::game_state::GameStats::default(),
                 puddles: Vec::new(),
+                fires: Vec::new(),
                 rules_json: String::new(),
             })
         }
@@ -166,6 +176,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_logic_flags,
         saved_game_stats,
         saved_puddles,
+        saved_fires,
         saved_rules_json,
     ) = match saved {
         PersistedWorldCompat::Current(mut saved) => {
@@ -189,6 +200,12 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     .logic_flags
                     .iter()
                     .any(|(name, value)| name.len() > 64 || !value.is_finite())
+                || saved.fires.len() > 65536
+                || saved.fires.iter().any(|(position, fire)| {
+                    !fire.valid()
+                        || !(0..map_width).contains(&(position >> 16))
+                        || !(0..map_height).contains(&i32::from(*position as i16))
+                })
                 || saved.puddles.len() > 65536
                 || saved.puddles.iter().any(|puddle| {
                     !puddle.amount.is_finite()
@@ -263,6 +280,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.logic_flags,
                 saved.game_stats,
                 saved.puddles,
+                saved.fires,
                 saved.rules_json,
             )
         }
@@ -285,6 +303,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             None,
             Vec::new(),
             crate::state::game_state::GameStats::default(),
+            Vec::new(),
             Vec::new(),
             String::new(),
         ),
@@ -675,6 +694,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         logic_flags: saved_logic_flags,
         game_stats: saved_game_stats,
         puddles: saved_puddles,
+        fires: saved_fires,
         rules_json: saved_rules_json,
     })
 }
@@ -920,6 +940,7 @@ pub fn snapshot_persisted_world(
         logic_flags,
         game_stats: state.game_stats.read().clone(),
         puddles: puddle_snapshot,
+        fires: puddles.fire_snapshot(),
         rules_json,
     };
     saved

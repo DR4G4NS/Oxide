@@ -76,14 +76,15 @@ pub(crate) use transport::{
     simulate_base_factories, simulate_logistics, tile_relative_to,
 };
 
+mod fires;
+pub(crate) use fires::simulate_fires;
 mod liquids;
 pub(crate) use liquids::{
     accept_liquid, accept_liquid_from, aligned_direction, base_block_at, dump_liquid_offer,
     floor_liquid_drop, is_conduit, is_liquid_bridge, is_liquid_junction, is_liquid_router, is_pump,
     liquid_can_output, liquid_capacity, liquid_production, memory_capacity, puddle_spread_passable,
-    pump_floor_liquid, resolve_liquid_destination, same_liquid_amount, simulate_fires,
-    simulate_liquids, simulate_puddle_tile_effects, tile_block_at, tile_has_building,
-    unit_receives_puddle_effect,
+    pump_floor_liquid, resolve_liquid_destination, same_liquid_amount, simulate_liquids,
+    simulate_puddle_tile_effects, tile_block_at, tile_has_building, unit_receives_puddle_effect,
 };
 
 mod factories;

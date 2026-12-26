@@ -124,7 +124,7 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
     )
 }
 
-/// Reconstruct units and puddles from `SaveVersion.readWorldEntities`.
+/// Reconstruct units, fires and puddles from `SaveVersion.readWorldEntities`.
 ///
 /// Framing follows desktop.jar 158.1:
 /// - v4–v5 (`LegacySaveVersion2`): count i32, chunk length u16, classId + body (no id)
@@ -214,6 +214,7 @@ fn apply_msav_world_entity_section(
         };
         let body = if serialized_ids { &rest[4..] } else { rest };
         match slot {
+            WorldEntitySlot::Fire => restore_fire(world, assigned_id, body)?,
             WorldEntitySlot::Puddle => restore_puddle(world, assigned_id, body)?,
             WorldEntitySlot::Unit => {
                 restore_unit(world, assigned_id, class_id, body)?;
@@ -259,6 +260,7 @@ fn next_entity_id(world: &DynamicWorld) -> i32 {
 enum WorldEntitySlot {
     Unknown,
     Skip,
+    Fire,
     Puddle,
     Unit,
 }
@@ -277,16 +279,18 @@ fn resolve_entity_mapping(overlay: &[(u16, String)]) -> [WorldEntitySlot; 256] {
 fn vanilla_entity_slot(class_id: u8) -> WorldEntitySlot {
     // EntityMapping.idMap of desktop.jar 158.1 (length 256). Null slots skip.
     match class_id {
+        10 => WorldEntitySlot::Fire,
         13 => WorldEntitySlot::Puddle,
         0 | 2 | 3 | 4 | 5 | 16 | 17 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 29 | 30 | 31 | 32 | 33
         | 36 | 39 | 43 | 45 | 46 | 49 => WorldEntitySlot::Unit,
-        6 | 7 | 8 | 9 | 10 | 11 | 12 | 14 | 15 | 28 | 35 | 42 => WorldEntitySlot::Skip,
+        6 | 7 | 8 | 9 | 11 | 12 | 14 | 15 | 28 | 35 | 42 => WorldEntitySlot::Skip,
         _ => WorldEntitySlot::Unknown,
     }
 }
 
 fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
     match name {
+        "Fire" | "fire" => WorldEntitySlot::Fire,
         "Puddle" | "puddle" => WorldEntitySlot::Puddle,
         "Building"
         | "building"
@@ -296,8 +300,6 @@ fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
         | "decal"
         | "EffectState"
         | "effect-state"
-        | "Fire"
-        | "fire"
         | "LaunchCore"
         | "launch-core"
         | "Player"
@@ -432,6 +434,53 @@ const ENTITY_MAPPING_UNIT_NAMES: &[&str] = &[
     "vela",
     "zenith",
 ];
+
+fn restore_fire(world: &DynamicWorld, entity_id: i32, body: &[u8]) -> std::io::Result<()> {
+    use crate::network::buildings::puddles::FireState;
+    use crate::network::codec::Reads;
+    let mut cursor = Cursor::new(body);
+    let revision = cursor.read_s()?;
+    if revision == 0 {
+        cursor.read_f()?;
+        cursor.read_s()?;
+    } else if revision != 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "unknown fire revision",
+        ));
+    }
+    let lifetime = cursor.read_f()?;
+    if revision == 0 {
+        cursor.read_f()?;
+    }
+    let position = cursor.read_i()?;
+    let time = cursor.read_f()?;
+    let center = (cursor.read_f()?, cursor.read_f()?);
+    // Timer offsets are transient in MSAV, just as in generated Fire.read.
+    // Sample them once before installing the saved clock and stable id.
+    let mut fire = FireState {
+        center,
+        entity_id,
+        time,
+        lifetime,
+        damage_timer: 0.0,
+        fireball_timer: 0.0,
+        spread_timer: 0.0,
+        puddle_flammability: 0.0,
+    };
+    if !fire.valid()
+        || !(0..world.width).contains(&(position >> 16))
+        || !(0..world.height).contains(&i32::from(position as i16))
+    {
+        return Ok(());
+    }
+    {
+        let mut state = world.game_state.extras.destruction.lock();
+        fire.randomize_timers(&mut state.rand);
+    }
+    world.puddles.restore_fire(position, fire);
+    Ok(())
+}
 
 fn restore_puddle(world: &DynamicWorld, entity_id: i32, body: &[u8]) -> std::io::Result<()> {
     use crate::network::buildings::puddles::PuddleState;

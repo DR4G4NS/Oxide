@@ -403,6 +403,7 @@ impl NetworkListener {
             world.logic_flags.insert(name.clone(), *value);
         }
         crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
+        crate::network::wire::persistence::apply_loaded_fires(&world, &loaded.fires);
         *world.game_state.game_stats.write() = loaded.game_stats;
         if let Some(items) = loaded.core_items {
             *world.game_state.core_items.write() = items.clone();

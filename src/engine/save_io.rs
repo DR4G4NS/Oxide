@@ -1043,7 +1043,12 @@ fn write_msav_entities_region_with_units(
     // SaveVersion.writeWorldEntities: only entities with serialize()==true.
     // BuildingComp is @EntityDef(serialize=false), so map buildings live
     // exclusively in the map region — never as class-6 world entities.
-    out.extend_from_slice(&((enemy_units.len() + puddles.len()) as i32).to_be_bytes());
+    let fires = runtime
+        .map(|world| world.puddles.fire_snapshot())
+        .unwrap_or_default();
+    out.extend_from_slice(
+        &((enemy_units.len() + puddles.len() + fires.len()) as i32).to_be_bytes(),
+    );
     for unit in enemy_units {
         // Preserve each generated subclass. Substituting UnitEntity loses
         // tether references, payloads and timed-kill fields on rejoin.
@@ -1082,6 +1087,16 @@ fn write_msav_entities_region_with_units(
             .unwrap_or_else(|| crate::network::buildings::puddles::puddle_world_center(*position));
         chunk.extend_from_slice(&x.to_be_bytes());
         chunk.extend_from_slice(&y.to_be_bytes());
+        out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());
+        out.extend_from_slice(&chunk);
+    }
+    for (position, fire) in fires {
+        use crate::network::wire::encode::{write_fire_sync, FIRE_ENTITY_CLASS_ID};
+        let mut chunk = Vec::with_capacity(27);
+        chunk.push(FIRE_ENTITY_CLASS_ID);
+        chunk.extend_from_slice(&fire.entity_id.to_be_bytes());
+        chunk.extend_from_slice(&1i16.to_be_bytes());
+        write_fire_sync(&mut chunk, position, &fire)?;
         out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());
         out.extend_from_slice(&chunk);
     }

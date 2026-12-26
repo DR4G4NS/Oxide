@@ -10728,6 +10728,48 @@ fn puddles_survive_the_json_checkpoint_round_trip() {
     let position = (22 << 16) | 7;
     world.puddles.deposit(position, 1, 60.0); // slag
     world.puddles.tick(1.0); // first evaporation step
+    let firepos = (26 << 16) | 8;
+    let mut fire = {
+        world.puddles.create_fire(firepos);
+        world.puddles.fires.get(&firepos).unwrap().clone()
+    };
+    fire.lifetime = 1053.25;
+    fire.time = 217.5;
+    fire.spread_timer = 6.0;
+    fire.damage_timer = 11.5;
+    fire.puddle_flammability = 4.5;
+    world.puddles.restore_fire(firepos, fire.clone());
+
+    let bytes = crate::engine::msav_roundtrip::save_msav_world(&world).unwrap();
+    if let Some(dir) = std::env::var_os("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("fire-and-puddle.msav"),
+            &bytes,
+        )
+        .unwrap();
+    }
+    let imported =
+        crate::engine::msav_roundtrip::load_msav_world(&bytes, "fire-and-puddle").unwrap();
+    assert_eq!(
+        imported
+            .puddles
+            .puddles
+            .get(&(position + (1 << 16)))
+            .unwrap()
+            .center,
+        (180.0, 56.0)
+    );
+    let imported_fire = imported.puddles.fires.get(&firepos).unwrap();
+    assert_eq!(imported_fire.entity_id, fire.entity_id);
+    assert_eq!(imported_fire.center, fire.center);
+    assert_eq!(
+        (imported_fire.time, imported_fire.lifetime),
+        (217.5, 1053.25)
+    );
+    assert_eq!(imported_fire.puddle_flammability, 0.0);
+    drop(imported_fire);
+    assert!(imported.puddles.allocate_entity_id() > fire.entity_id);
+
     let path = std::env::temp_dir().join(format!(
         "mindustry-puddle-persist-test-{}.json",
         std::process::id()
@@ -10752,6 +10794,15 @@ fn puddles_survive_the_json_checkpoint_round_trip() {
     let loaded = load_tiles(&path, Some((world.width, world.height))).unwrap();
     // The spread pass deposits into d4 neighbors (official behavior), so
     // the checkpoint holds the origin plus small neighbor puddles.
+    assert_eq!(loaded.fires, vec![(firepos, fire.clone())]);
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("fires");
+    std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(load_tiles(&path, Some((world.width, world.height)))
+        .unwrap()
+        .fires
+        .is_empty());
     let origin = loaded
         .puddles
         .iter()
@@ -10775,6 +10826,8 @@ fn puddles_survive_the_json_checkpoint_round_trip() {
     let current = world.puddles.puddles.get(&position).unwrap().clone();
     assert_eq!((current.center, current.entity_id), ((176.0, 56.0), 1234));
     world.puddles.clear();
+    crate::network::wire::persistence::apply_loaded_fires(&world, &loaded.fires);
+    assert_eq!(world.puddles.fires.get(&firepos).unwrap().value(), &fire);
     crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
     assert_eq!(
         world.puddles.puddles.get(&east.position).unwrap().center,

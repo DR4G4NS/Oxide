@@ -356,6 +356,10 @@ pub fn spawn_runtime_commands(
                             &world,
                             &loaded.puddles,
                         );
+                        crate::network::wire::persistence::apply_loaded_fires(
+                            &world,
+                            &loaded.fires,
+                        );
                         world.restore_payload_ids();
                         world.restore_assembler_drones(loaded.assembler_drones);
                         *world.team_build_plans.write() = loaded.team_build_plans;

@@ -21,7 +21,7 @@
 //! P1-14: `PuddleComp.update` also pulses every 40 ticks while
 //! `amount >= maxLiquid/2` (35): grounded non-hovering units overlapping
 //! the puddle rect receive `liquid.effect` for 120 ticks, and a fire is
-//! created on the tile when `liquid.temperature > 0.7` and a building is
+//! attempted with 50% probability when `liquid.temperature > 0.7` and a building is
 //! present. Mix reactions stay in `react_liquids` and are not duplicated.
 
 use dashmap::DashMap;
@@ -72,17 +72,50 @@ pub struct PuddleState {
 /// Authoritative tile fire spawned by a hot puddle (`Fires.create`).
 /// Damage/lifetime/spread follow `FireComp.update`; `entity_id` backs the
 /// `Fire.writeSync` entity stream (classId 10, audit H10).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FireState {
+    pub center: (f32, f32),
     pub time: f32,
     pub lifetime: f32,
     pub damage_timer: f32,
+    /// Only resampled when the damage timer expires.
+    pub puddle_flammability: f32,
     /// Official spreadTimer (FireComp): random neighbor ignition cadence.
     pub spread_timer: f32,
     /// Official fireballTimer (FireComp): `Bullets.fireball` emission.
     pub fireball_timer: f32,
     /// Stable sync entity id (shared puddle allocator).
     pub entity_id: i32,
+}
+
+impl FireState {
+    pub(crate) fn randomize_timers(&mut self, rand: &mut crate::engine::arc_rand::ArcRand) {
+        // Generated Fire initializes fields alphabetically, starting with
+        // the animation frame even when rendering is disabled.
+        rand.below(40);
+        self.damage_timer = rand.next_float() * FIRE_DAMAGE_DELAY;
+        self.fireball_timer = rand.next_float() * FIRE_FIREBALL_DELAY;
+        self.spread_timer = rand.next_float() * FIRE_SPREAD_DELAY;
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        self.entity_id >= 0
+            && self.entity_id < i32::MAX
+            && self.center.0.is_finite()
+            && self.center.1.is_finite()
+            && self.lifetime > 0.0
+            && self.time < self.lifetime
+            && [
+                self.time,
+                self.lifetime,
+                self.damage_timer,
+                self.fireball_timer,
+                self.spread_timer,
+                self.puddle_flammability,
+            ]
+            .into_iter()
+            .all(|n| n.is_finite() && n >= 0.0)
+    }
 }
 
 /// Constants of the official fire model (FireComp.java / Fires.java).
@@ -151,6 +184,22 @@ impl PuddleSystem {
         self.next_entity_id
             .fetch_max(state.entity_id.saturating_add(1), Ordering::Relaxed);
         self.puddles.insert(tile, state);
+    }
+
+    pub fn restore_fire(&self, tile: i32, state: FireState) {
+        self.next_entity_id
+            .fetch_max(state.entity_id.saturating_add(1), Ordering::Relaxed);
+        self.fires.insert(tile, state);
+    }
+
+    pub(crate) fn fire_snapshot(&self) -> Vec<(i32, FireState)> {
+        let mut states: Vec<_> = self
+            .fires
+            .iter()
+            .map(|f| (*f.key(), f.value().clone()))
+            .collect();
+        states.sort_unstable_by_key(|(pos, _)| *pos);
+        states
     }
 
     pub fn deposit(&self, tile: i32, liquid: i16, amount: f32) -> bool {
@@ -293,28 +342,20 @@ impl PuddleSystem {
             existing.time = 0.0;
             return;
         }
-        let (damage_timer, spread_timer, fireball_timer) = if let Some(rand) = rng {
-            let times = (
-                rand.next_float() * 40.0,
-                rand.next_float() * FIRE_SPREAD_DELAY,
-                rand.next_float() * FIRE_FIREBALL_DELAY,
-            );
-            rand.below(40); // initial animation frame
-            times
-        } else {
-            (0.0, 0.0, 0.0)
+        let mut fire = FireState {
+            center: puddle_world_center(tile),
+            time: 0.0,
+            lifetime: FIRE_BASE_LIFETIME,
+            damage_timer: 0.0,
+            fireball_timer: 0.0,
+            spread_timer: 0.0,
+            puddle_flammability: 0.0,
+            entity_id: self.allocate_entity_id(),
         };
-        self.fires.insert(
-            tile,
-            FireState {
-                time: 0.0,
-                lifetime: FIRE_BASE_LIFETIME,
-                damage_timer,
-                spread_timer,
-                fireball_timer,
-                entity_id: self.allocate_entity_id(),
-            },
-        );
+        if let Some(rand) = rng {
+            fire.randomize_timers(rand);
+        }
+        self.fires.insert(tile, fire);
     }
 
     /// Shared stable-id allocator for puddles and fires (never collides).
@@ -357,36 +398,8 @@ impl PuddleSystem {
             }
             entry.update_time -= delta;
         }
+        pulses.sort_unstable_by_key(|p| self.puddles.get(&p.tile).map(|e| e.entity_id));
         pulses
-    }
-
-    /// Official `FireComp.update` lifetime + damage cadence. Returns
-    /// `(expired_tiles, damage_tiles)`; spread/fireball/lifetime-extension
-    /// need world lookups and run in the economy fire pass instead.
-    pub fn tick_fires(&self, delta_ticks: f32) -> (Vec<i32>, Vec<i32>) {
-        let delta = delta_ticks.max(0.0);
-        let mut expired = Vec::new();
-        let mut damage = Vec::new();
-        for mut entry in self.fires.iter_mut() {
-            if entry.time >= entry.lifetime {
-                expired.push(*entry.key());
-                continue;
-            }
-            entry.time += delta;
-            if entry.time >= entry.lifetime {
-                expired.push(*entry.key());
-                continue;
-            }
-            entry.damage_timer += delta;
-            if entry.damage_timer >= FIRE_DAMAGE_DELAY {
-                entry.damage_timer = 0.0;
-                damage.push(*entry.key());
-            }
-        }
-        for tile in &expired {
-            self.fires.remove(tile);
-        }
-        (expired, damage)
     }
 
     /// Official `Fires.extinguish(tile, intensity)`: shortens life by
