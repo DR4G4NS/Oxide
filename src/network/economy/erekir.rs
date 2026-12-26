@@ -22,11 +22,9 @@ pub(crate) fn is_erekir_conveyor_block(block: i16) -> bool {
 }
 
 pub(crate) fn duct_speed(block: i16) -> f32 {
-    if block == 280 {
-        6.0
-    } else {
-        4.0
-    }
+    crate::game::building::transport(block)
+        .filter(|s| s.speed > 0.)
+        .map_or(4., |s| s.speed)
 }
 
 pub(crate) fn erekir_offset_by(position: i32, rotation: u8, amount: i32) -> i32 {

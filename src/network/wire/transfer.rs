@@ -223,26 +223,32 @@ pub(crate) fn deposit_player_inventory(
         }
         ItemStorageTarget::Conveyor { position, .. } => {
             let mut conveyor = world.tiles.get_mut(&position)?;
-            let max_capacity: usize = if matches!(conveyor.block, 259 | 279) {
-                10
+            if is_plain_conveyor(conveyor.block) {
+                crate::network::buildings::conveyor::deposit(&mut conveyor, item, requested_amount)
             } else {
-                4
-            };
-            let space = max_capacity.saturating_sub(conveyor.conveyor_items.len());
-            let accepted = (requested_amount as usize).min(space) as i32;
-            for _ in 0..accepted {
-                conveyor.conveyor_items.push((item, 0.0));
-            }
-            if accepted > 0 {
-                let front = conveyor.conveyor_items.first().copied();
-                conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
-                conveyor.stored_amount = i32::try_from(conveyor.conveyor_items.len()).unwrap_or(0);
-                conveyor.transport_progress = front.map(|(_, progress)| progress).unwrap_or(0.0);
-                if matches!(conveyor.block, 259 | 279) && conveyor.stack_link == -1 {
-                    conveyor.stack_link = position;
+                let max_capacity: usize = if matches!(conveyor.block, 259 | 279) {
+                    10
+                } else {
+                    4
+                };
+                let space = max_capacity.saturating_sub(conveyor.conveyor_items.len());
+                let accepted = (requested_amount as usize).min(space) as i32;
+                for _ in 0..accepted {
+                    conveyor.conveyor_items.push((item, 0.0));
                 }
+                if accepted > 0 {
+                    let front = conveyor.conveyor_items.first().copied();
+                    conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
+                    conveyor.stored_amount =
+                        i32::try_from(conveyor.conveyor_items.len()).unwrap_or(0);
+                    conveyor.transport_progress =
+                        front.map(|(_, progress)| progress).unwrap_or(0.0);
+                    if matches!(conveyor.block, 259 | 279) && conveyor.stack_link == -1 {
+                        conveyor.stack_link = position;
+                    }
+                }
+                accepted
             }
-            accepted
         }
         ItemStorageTarget::Dynamic {
             position, capacity, ..
@@ -328,64 +334,70 @@ pub(crate) fn withdraw_storage_items(
         }
         ItemStorageTarget::Conveyor { position, .. } => {
             let mut conveyor = world.tiles.get_mut(&position)?;
-            // Materialize the legacy stack before removing items. Otherwise
-            // rebuilding the counters from an empty queue erases the remainder.
-            if conveyor.conveyor_items.is_empty() && matches!(conveyor.block, 259 | 279) {
-                let items = if conveyor.inventory.is_empty() {
-                    vec![(conveyor.stored_item, conveyor.stored_amount)]
-                } else {
-                    std::mem::take(&mut conveyor.inventory)
-                };
-                for (stored, count) in items {
-                    if stored >= 0 {
-                        let progress = conveyor.transport_progress;
-                        conveyor.conveyor_items.extend(std::iter::repeat_n(
-                            (stored, progress),
-                            count.clamp(0, 10) as usize,
-                        ));
+            if is_plain_conveyor(conveyor.block) {
+                crate::network::buildings::conveyor::withdraw(&mut conveyor, item, wanted)
+            } else {
+                // Materialize the legacy stack before removing items. Otherwise
+                // rebuilding the counters from an empty queue erases the remainder.
+                if conveyor.conveyor_items.is_empty() && matches!(conveyor.block, 259 | 279) {
+                    let items = if conveyor.inventory.is_empty() {
+                        vec![(conveyor.stored_item, conveyor.stored_amount)]
+                    } else {
+                        std::mem::take(&mut conveyor.inventory)
+                    };
+                    for (stored, count) in items {
+                        if stored >= 0 {
+                            let progress = conveyor.transport_progress;
+                            conveyor.conveyor_items.extend(std::iter::repeat_n(
+                                (stored, progress),
+                                count.clamp(0, 10) as usize,
+                            ));
+                        }
                     }
                 }
-            }
-            let mut taken = 0;
-            conveyor.conveyor_items.retain(|&(conveyor_item, _)| {
-                if conveyor_item == item && taken < wanted {
-                    taken += 1;
-                    false
-                } else {
-                    true
-                }
-            });
-            if taken == 0 && !conveyor.inventory.is_empty() {
-                let available = inventory_count(&conveyor.inventory, item);
-                let count = wanted.min(available);
-                if count > 0 {
-                    inventory_remove(&mut conveyor.inventory, item, count);
+                let mut taken = 0;
+                conveyor.conveyor_items.retain(|&(conveyor_item, _)| {
+                    if conveyor_item == item && taken < wanted {
+                        taken += 1;
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if taken == 0 && !conveyor.inventory.is_empty() {
+                    let available = inventory_count(&conveyor.inventory, item);
+                    let count = wanted.min(available);
+                    if count > 0 {
+                        inventory_remove(&mut conveyor.inventory, item, count);
+                        taken = count;
+                    }
+                } else if taken == 0 && conveyor.stored_item == item && conveyor.stored_amount > 0 {
+                    let count = wanted.min(conveyor.stored_amount);
+                    conveyor.stored_amount -= count;
+                    if conveyor.stored_amount == 0 {
+                        conveyor.stored_item = -1;
+                    }
                     taken = count;
                 }
-            } else if taken == 0 && conveyor.stored_item == item && conveyor.stored_amount > 0 {
-                let count = wanted.min(conveyor.stored_amount);
-                conveyor.stored_amount -= count;
-                if conveyor.stored_amount == 0 {
-                    conveyor.stored_item = -1;
-                }
-                taken = count;
-            }
-            if taken > 0
-                && (is_plain_conveyor(conveyor.block) || matches!(conveyor.block, 259 | 279))
-            {
-                let front = conveyor.conveyor_items.first().copied();
-                conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
-                conveyor.stored_amount = i32::try_from(conveyor.conveyor_items.len()).unwrap_or(0);
-                conveyor.transport_progress = front.map(|(_, progress)| progress).unwrap_or(0.0);
-                if conveyor.conveyor_items.is_empty()
-                    && conveyor.inventory.is_empty()
-                    && conveyor.stored_amount <= 0
+                if taken > 0
+                    && (is_plain_conveyor(conveyor.block) || matches!(conveyor.block, 259 | 279))
                 {
-                    conveyor.stack_link = -1;
-                    conveyor.stack_cooldown = 0.0;
+                    let front = conveyor.conveyor_items.first().copied();
+                    conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
+                    conveyor.stored_amount =
+                        i32::try_from(conveyor.conveyor_items.len()).unwrap_or(0);
+                    conveyor.transport_progress =
+                        front.map(|(_, progress)| progress).unwrap_or(0.0);
+                    if conveyor.conveyor_items.is_empty()
+                        && conveyor.inventory.is_empty()
+                        && conveyor.stored_amount <= 0
+                    {
+                        conveyor.stack_link = -1;
+                        conveyor.stack_cooldown = 0.0;
+                    }
                 }
+                taken
             }
-            taken
         }
         ItemStorageTarget::Dynamic { position, .. } => {
             let mut storage = world.tiles.get_mut(&position)?;

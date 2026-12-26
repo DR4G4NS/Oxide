@@ -32,7 +32,7 @@ use tracing::{debug, info, warn};
 
 /// Official `Conveyor.itemSpace` and `Conveyor.capacity` (158.1).
 pub(crate) const CONVEYOR_ITEM_SPACE: f32 = 0.4;
-const CONVEYOR_CAPACITY: usize = 3;
+use crate::network::buildings::conveyor::CAPACITY as CONVEYOR_CAPACITY;
 
 /// Memory cell (435) / memory bank (436) capacity, from Blocks.java
 /// (memory-cell memoryCapacity=64, memory-bank memoryCapacity=512, size 2).

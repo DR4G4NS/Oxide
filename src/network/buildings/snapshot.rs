@@ -519,8 +519,6 @@ pub fn encode_simple_power_sync(
 }
 
 pub fn encode_conveyor_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
     // Conveyor ItemModule in Java reflects all items travelling on the belt.
     // Count distinct items and amounts from normalized_conveyor_items so
     // inspecting or clicking a conveyor never zeroes the client's ItemModule.
@@ -543,29 +541,7 @@ pub fn encode_conveyor_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io
         false,
         Some(&items_summary),
     )?;
-    // ConveyorBuild.write: i32 len, then per item: s16 item id, byte x*127,
-    // byte y*255-128. Each item carries its own position along the belt; the
-    // client animates these offsets locally between snapshots. Old saves (or
-    // routers that fell through) use the shared fields.
-    // Sanitize before encoding as well as during simulation: a world streamed
-    // immediately after loading an old checkpoint must never expose the
-    // client's ConveyorBuild to non-finite/overlapping offsets.
-    let items: Vec<(i16, f32)> = normalized
-        .into_iter()
-        // Rust keeps the logical front at index 0 for FIFO/backpressure.
-        // ConveyorBuild keeps the front at ids[len - 1], so translate the
-        // order at the wire boundary or the client animates the rear item as
-        // the head until every correction snapshot.
-        .rev()
-        .collect();
-    output.write_i(i32::try_from(items.len()).unwrap_or(i32::MAX))?;
-    for (item, progress) in items {
-        output.write_s(item)?;
-        output.write_b((0.0_f32 * 127.0) as i8 as u8)?;
-        // Java's `(byte)(ys[i] * 255 - 128)` truncates toward zero.
-        output.write_b((progress * 255.0 - 128.0) as i8 as u8)?;
-    }
-    Ok(())
+    super::conveyor::write_tail(output, tile, &normalized)
 }
 
 pub fn encode_stack_conveyor_sync(
@@ -1361,7 +1337,12 @@ pub fn encode_basic_modules_sync_with_items(
     if has_liquids {
         write_liquid_module(output, tile)?;
     }
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
+    let active = if tile.enabled {
+        (efficiency * 255.0) as u8
+    } else {
+        0
+    };
+    super::base::finish(output, tile, active, active)?;
     Ok(())
 }
 

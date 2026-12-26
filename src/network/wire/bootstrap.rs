@@ -163,46 +163,15 @@ fn network_building_state(
                 tile.position, err
             ),
         }
-    } else if matches!(tile.block, 430 | 431 | 437..=442 | 445 | 446) {
-        if let Err(err) = crate::network::buildings::logic_io::read_tail(
-            &mut tile,
-            &building.extra_data,
-            building.revision,
-        ) {
-            warn!(
-                "Ignored invalid logic I/O data at {}: {}",
-                tile.position, err
-            );
-        }
-    } else if matches!(tile.block, 432..=434 | 443) {
-        if let Err(err) = crate::network::buildings::processor::read_tail(
-            &mut tile,
-            &building.extra_data,
-            building.revision,
-        ) {
-            warn!("Ignored invalid processor at {}: {}", tile.position, err);
-        }
-    } else if matches!(tile.block, 435 | 436 | 444) {
-        if let Err(err) = crate::network::buildings::data::read_memory(
-            &mut tile,
-            &building.extra_data,
-            building.revision,
-        ) {
-            warn!("Ignored invalid memory at {}: {}", tile.position, err);
-        }
-    } else if let Some(stats) = crate::game::turrets::turret(tile.block) {
-        if !building.extra_data.is_empty() {
-            if let Err(err) = crate::network::buildings::turret::read_tail(
-                &mut tile,
-                &building.extra_data,
-                building.revision,
-                stats,
-            ) {
-                warn!("Ignored invalid turret data at {}: {}", tile.position, err);
-            }
-        }
-    } else {
-        let _ = crate::engine::save_io::apply_msav_building_tail(&mut tile, &building.extra_data);
+    } else if let Err(err) = crate::engine::save_io::apply_msav_building_tail_revision(
+        &mut tile,
+        &building.extra_data,
+        building.revision,
+    ) {
+        warn!(
+            "Ignored invalid building data at {}: {}",
+            tile.position, err
+        );
     }
     if matches!(tile.block, 259 | 279) && tile.conveyor_items.is_empty() {
         for &(item, count) in &tile.inventory {

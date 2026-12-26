@@ -52,6 +52,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportStatusStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportSupportStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportProjectorStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportTransportStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
@@ -77,6 +78,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTurretHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckSupportTurrets.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectors.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBelts.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
@@ -223,7 +225,7 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
-    for family in ("Unit", "Block", "Logic", "Status", "Support", "Projector", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Logic", "Status", "Support", "Projector", "Transport", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
         if family in ("Barrel", "Ordnance"):
             exporter = ["ExportTurretStats", family.lower()]
@@ -232,6 +234,8 @@ def main() -> int:
             capture_output=True, text=True,
         )
         source = REPO_ROOT / f"src/game/{family.lower()}_stats.tsv"
+        if family == "Transport" and args.previous:
+            source = REPO_ROOT / "src/game/transport1605_stats.tsv"
         if stats.returncode or stats.stdout != source.read_text():
             fail(f"{family} statistics differ from initialized target JAR: {stats.stderr}")
         print(f"OK initialized {family} statistics")
@@ -384,6 +388,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "mend_and_overdrive_heat_charge_and_targets_follow_960_power_and_booster_updates",
         ], "CheckProjectors", f"OK projectors build={target.build} ticks=3840 snapshots=52")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "live_belt_queues_keep_lateral_positions_and_order_over_960_ticks",
+        ], "CheckBelts", f"OK belts build={target.build} ticks=3600 snapshots=162")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "turret_stacks_preserve_order_across_sync_reload_and_repeated_deliveries",
         ], "CheckTurretStacks", f"OK turret stacks build={target.build} blocks=26 ticks=8160 frames=69")

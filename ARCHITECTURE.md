@@ -88,7 +88,7 @@ Until subclass-typed state exists:
 | Turret (logic control, H18) | `logic_control` | `Some((aim_x, aim_y, shooting, unit_id))`: `control shoot/shootp` aim state; `None` = automatic targeting |
 | BeamDrill 335/336 | `transport_progress` / `production_progress` | elapsed drill time / warmup (0..=1) |
 | BeamDrill 335/336 | `liquid_inventory` | hydrogen and optional nitrogen, with hydrogen mirrored in `stored_liquid` |
-| Conveyor | `conveyor_items` | FIFO `(item, progress)`, front at index 0 |
+| Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0, `BuildingData::Belt` carries the matching lateral offsets and admission state |
 | UnitFactory 377-379 / 386-388, Reconstructor 380-383 / 389-392 | `payload` | held `UnitPayload` (incoming or completed); released only after `moveOutPayload` |
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_accum` | official `payVector.x`, `payVector.y` (length 2); empty means the origin |
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_rotation` | official `payRotation` (degrees) |

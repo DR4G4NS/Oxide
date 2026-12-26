@@ -1633,27 +1633,34 @@ pub fn apply_msav_building_tail(
     tile: &mut crate::network::world::DynamicTile,
     extra: &[u8],
 ) -> std::io::Result<()> {
+    apply_msav_building_tail_revision(
+        tile,
+        extra,
+        crate::game::content::block_stats(tile.block).revision,
+    )
+}
+
+pub(crate) fn apply_msav_building_tail_revision(
+    tile: &mut crate::network::world::DynamicTile,
+    extra: &[u8],
+    revision: u8,
+) -> std::io::Result<()> {
     if extra.is_empty() {
         return Ok(());
     }
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
         use crate::network::buildings::turret;
-        return turret::read_tail(tile, extra, turret::revision(stats), stats);
+        return turret::read_tail(tile, extra, revision, stats);
     }
     if crate::game::turrets::support(tile.block).is_some() {
         return crate::network::buildings::turret::read_rotation(tile, extra);
     }
     match tile.block {
-        430 | 431 | 437..=442 | 445 | 446 => crate::network::buildings::logic_io::read_tail(
-            tile,
-            extra,
-            crate::game::content::block_stats(tile.block).revision,
-        ),
-        435 | 436 | 444 => crate::network::buildings::data::read_memory(
-            tile,
-            extra,
-            crate::game::content::block_stats(tile.block).revision,
-        ),
+        257 | 258 | 260 => crate::network::buildings::conveyor::read_tail(tile, extra, revision),
+        430 | 431 | 437..=442 | 445 | 446 => {
+            crate::network::buildings::logic_io::read_tail(tile, extra, revision)
+        }
+        435 | 436 | 444 => crate::network::buildings::data::read_memory(tile, extra, revision),
         200 | 201 => {
             if extra.len() < 8 {
                 return Err(Error::new(
@@ -1671,11 +1678,7 @@ pub fn apply_msav_building_tail(
             };
             Ok(())
         }
-        432..=434 | 443 => crate::network::buildings::processor::read_tail(
-            tile,
-            extra,
-            crate::game::content::block_stats(tile.block).revision,
-        ),
+        432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
         315 | 316 => {
             // GeneratorBuild writes productionEfficiency + generateTime, then
             // NuclearReactor/ImpactReactor append heat/warmup.

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use crate::network::buildings::conveyor::Belt;
 use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::*;
 use crate::network::world::*;
@@ -27,11 +28,7 @@ pub(crate) fn is_plain_conveyor(block: i16) -> bool {
 }
 
 pub(crate) fn conveyor_rotates(block: i16) -> bool {
-    // Block.rotate on vanilla item transport that can feed a conveyor.
-    matches!(
-        block,
-        257 | 258 | 260 | 261 | 264 | 265 | 266 | 267 | 268 | 269
-    )
+    crate::game::building::transport(block).is_some_and(|s| s.rotate)
 }
 
 pub(crate) fn tile_relative_to(from: i32, to: i32) -> Option<u8> {
@@ -105,17 +102,13 @@ pub(crate) fn accept_plain_conveyor_item(
     if !is_plain_conveyor(snapshot.block) {
         return false;
     }
-    let mut items = if snapshot.conveyor_items.is_empty() {
-        normalized_conveyor_items(&snapshot)
-    } else {
-        snapshot.conveyor_items.clone()
-    };
+    let mut items = normalized_conveyor_items(&snapshot);
     if items.len() >= CONVEYOR_CAPACITY {
         return false;
     }
-    let minitem = conveyor_accept_minitem(&items);
-
-    let mut side = false;
+    let mut belt = Belt::of(&snapshot, &items);
+    let minitem = belt.minimum;
+    let mut offset = 0.0;
     if let Some(source_key) = source {
         let Some(source_tile) = dynamic_at(world, source_key)
             .or_else(|| world.tiles.get(&source_key).map(|tile| tile.clone()))
@@ -147,23 +140,20 @@ pub(crate) fn accept_plain_conveyor_item(
         {
             return false;
         }
-        side = side_ok && !rear_ok;
+        if side_ok {
+            offset = if rel.wrapping_sub(snapshot.rotation) % 4 == 3 {
+                1.0
+            } else {
+                -1.0
+            };
+        }
     } else if minitem < CONVEYOR_ITEM_SPACE {
         return false;
     }
 
-    if side {
-        let index = conveyor_side_insert_index(&items).min(items.len());
-        items.insert(index, (item, 0.5));
-    } else {
-        items.push((item, 0.0));
-    }
+    belt.insert(&mut items, item, offset);
     if let Some(mut conveyor) = world.tiles.get_mut(&target_key) {
-        let front = items.first().copied();
-        conveyor.conveyor_items = items;
-        conveyor.stored_item = front.map(|(stored, _)| stored).unwrap_or(-1);
-        conveyor.stored_amount = i32::try_from(conveyor.conveyor_items.len()).unwrap_or(i32::MAX);
-        conveyor.transport_progress = front.map(|(_, progress)| progress).unwrap_or(0.0);
+        belt.store(&mut conveyor, items);
         true
     } else {
         false
@@ -213,6 +203,10 @@ pub(crate) fn sanitize_conveyor_queue(items: &[(i16, f32)]) -> Vec<(i16, f32)> {
 /// is also used by the snapshot codec so a freshly loaded legacy save cannot
 /// send invalid offsets before its first simulation tick.
 pub(crate) fn normalized_conveyor_items(tile: &DynamicTile) -> Vec<(i16, f32)> {
+    if Belt::live(tile).is_some() {
+        // Multiple entries can overlap temporarily on the tick of admission.
+        return tile.conveyor_items.clone();
+    }
     if !tile.conveyor_items.is_empty() {
         return sanitize_conveyor_queue(&tile.conveyor_items);
     }
@@ -260,10 +254,12 @@ pub(crate) fn aligned_conveyor_next_max(world: &DynamicWorld, tile: &DynamicTile
 
     // Official ConveyorBuild.updateTile:
     // nextMax = 1 - max(itemSpace - nextc.minitem, 0).
-    let next_min = normalized_conveyor_items(&next)
-        .last()
-        .map(|(_, progress)| *progress)
-        .unwrap_or(1.0);
+    let next_min = Belt::live(&next).map(|b| b.minimum).unwrap_or_else(|| {
+        normalized_conveyor_items(&next)
+            .last()
+            .map(|(_, progress)| *progress)
+            .unwrap_or(1.0)
+    });
     (1.0 - (CONVEYOR_ITEM_SPACE - next_min).max(0.0)).clamp(0.0, 1.0)
 }
 
@@ -501,7 +497,8 @@ pub(crate) fn simulate_logistics(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world.tiles.iter().map(|tile| *tile.key()).collect();
+    let mut keys: Vec<_> = world.tiles.iter().map(|tile| *tile.key()).collect();
+    keys.sort_unstable();
     let mut changed = false;
     // Official Block.dumpTime = 5 (DrillBuild.updateTile:
     // `timer(timerDump, dumpTime / timeScale)`): a drill attempts to dump ONE
@@ -604,53 +601,45 @@ pub(crate) fn simulate_logistics(
         }
         if is_plain_conveyor(tile.block) {
             let mut moved_items = normalized_conveyor_items(&tile);
-            if moved_items.is_empty() {
+            let mut belt = Belt::of(&tile, &moved_items);
+            if moved_items.is_empty() && belt.minimum == 1.0 {
                 continue;
             }
-            let raw_step = delta_ticks
-                * tile.modifiers.time_scale
-                * speed
-                * power.get(&key).copied().unwrap_or(1.0);
-            let step = if raw_step.is_finite() {
+            let raw_step = speed * (delta_ticks * tile.modifiers.time_scale);
+            let step = if tile.enabled && raw_step.is_finite() {
                 raw_step.max(0.0)
             } else {
                 0.0
             };
             let next_max = aligned_conveyor_next_max(world, &tile);
-
-            // Rust stores the FIFO head at index 0.  Move head-to-tail exactly
-            // like official ConveyorBuild iterates len-1 down to zero: each
-            // item is bounded by the updated item ahead and the head is bounded
-            // by an aligned downstream conveyor's `minitem`.
-            for index in 0..moved_items.len() {
-                let max_progress = if index == 0 {
-                    next_max
-                } else {
-                    (moved_items[index - 1].1 - CONVEYOR_ITEM_SPACE).max(0.0)
-                };
-                moved_items[index].1 = (moved_items[index].1 + step)
-                    .min(max_progress)
-                    .clamp(0.0, 1.0);
-            }
-
-            if moved_items
-                .first()
-                .is_some_and(|(_, progress)| *progress >= 1.0)
-            {
-                let item = moved_items[0].0;
-                let output = offset_position(tile.position, tile.rotation);
-                if accept_logistics_item_from(world, output, item, Some(tile.position), 0) {
-                    moved_items.remove(0);
+            if Belt::live(&tile).is_none() && next_max < 1.0 {
+                // A legacy save may have positions thousands of tiles beyond
+                // the exit. Include the downstream bound in this one-time
+                // repair. Live Java queues never pull trailing items back.
+                let mut limit = next_max;
+                for (_, y) in &mut moved_items {
+                    *y = y.min(limit);
+                    limit = (*y - CONVEYOR_ITEM_SPACE).max(0.0);
                 }
             }
-
-            let front = moved_items.first().copied();
+            let output = offset_position(tile.position, tile.rotation);
+            belt.advance(&mut moved_items, step, next_max, |item, x| {
+                if !accept_logistics_item_from(world, output, item, Some(tile.position), 0) {
+                    return false;
+                }
+                if x != 0.0 {
+                    if let Some(mut next) = world
+                        .tiles
+                        .get_mut(&output)
+                        .filter(|t| is_plain_conveyor(t.block) && t.rotation == tile.rotation)
+                    {
+                        Belt::set_rear_offset(&mut next, x);
+                    }
+                }
+                true
+            });
             if let Some(mut conveyor) = world.tiles.get_mut(&key) {
-                conveyor.conveyor_items = moved_items;
-                conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
-                conveyor.stored_amount =
-                    i32::try_from(conveyor.conveyor_items.len()).unwrap_or(i32::MAX);
-                conveyor.transport_progress = front.map(|(_, progress)| progress).unwrap_or(0.0);
+                belt.store(&mut conveyor, moved_items);
             }
             changed = true;
             continue;

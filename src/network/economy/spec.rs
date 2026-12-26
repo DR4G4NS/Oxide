@@ -35,31 +35,20 @@ pub(crate) fn item_transport_speed(
     block: i16,
     version: crate::compat_target::SimulationVersion,
 ) -> Option<f32> {
+    let s = crate::game::building::transport_version(block, version)?;
     match block {
-        // Build 160.9 brings the armored conveyor up to titanium speed.
-        // The server simulates one shared world even with 160.5 peers.
-        257 => Some(0.046),
-        260 if version == crate::compat_target::SimulationVersion::Previous => Some(0.08),
-        258 | 260 => Some(0.0801),
-        262 => Some(1.0 / 74.0),
-        263 => Some(0.5),
-        // Router.java:14 speed = 8f with time += 1/speed * delta(): one
-        // item forwarded every 8 ticks (distributor shares the constant).
-        266 | 267 => Some(0.125),
-        // 259 (plastanium-conveyor) is a StackConveyor in 158.1 and is
-        // driven by the stack machine in simulate_erekir_ducts, not by the
-        // generic per-item conveyor mover.
+        257 | 258 | 260 => Some(s.speed),
+        262 | 266 | 267 => Some(1.0 / s.speed),
+        263 => Some(1.0 / s.transport_time),
         _ => None,
     }
 }
 
 pub(crate) fn item_transport_capacity(block: i16) -> Option<i32> {
+    let s = crate::game::building::transport(block)?;
     match block {
-        259 => Some(10),
-        262 => Some(14),
-        263 => Some(10),
-        257 | 258 | 260 => Some(3),
-        266 | 267 => Some(1),
+        257..=260 | 263 | 266 | 267 => Some(s.capacity),
+        262 => Some(s.buffer as i32),
         _ => None,
     }
 }

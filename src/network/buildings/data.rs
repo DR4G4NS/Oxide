@@ -15,6 +15,7 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
+    Belt(super::conveyor::Belt),
     Display([f32; 9]),
     Projector(super::projector::Projector),
     Processor(super::processor::Processor),
@@ -158,6 +159,7 @@ impl DynamicTile {
         self.memory.len() <= capacity
             && self.memory.iter().all(|n| n.is_finite())
             && match self.building_data.as_deref() {
+                Some(BuildingData::Belt(b)) => b.valid(self),
                 Some(BuildingData::Projector(p)) => p.valid(self.block),
                 Some(BuildingData::Processor(p)) => p.valid(self.block),
                 Some(BuildingData::Display(m)) => {
@@ -204,7 +206,8 @@ impl DynamicTile {
                 .building_data
                 .get_or_insert_with(|| Box::new(BuildingData::Memory(BTreeMap::new())));
             match data.as_mut() {
-                BuildingData::Processor(_)
+                BuildingData::Belt(_)
+                | BuildingData::Processor(_)
                 | BuildingData::Display(_)
                 | BuildingData::Projector(_) => return false,
                 BuildingData::Memory(objects) => {

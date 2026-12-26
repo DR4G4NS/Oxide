@@ -85,3 +85,41 @@ pub static PROJECTORS: &[ProjectorStats] =
 pub fn projector(block: i16) -> Option<&'static ProjectorStats> {
     PROJECTORS.iter().find(|s| s.block == block)
 }
+
+/// Initialized distribution registry. Speed is the raw value of each
+/// subclass (belt distance per tick or ticks per item for ducts and routers).
+#[derive(Clone, Copy, Debug)]
+pub struct TransportStats {
+    pub block: i16,
+    pub rotate: bool,
+    pub speed: f32,
+    pub capacity: i32,
+    pub buffer: usize,
+    pub range: i32,
+    pub transport_time: f32,
+    pub base_efficiency: f32,
+    pub recharge: f32,
+    pub output_router: bool,
+    pub push_units: bool,
+}
+
+static TRANSPORT: &[TransportStats] = &include!(concat!(env!("OUT_DIR"), "/transport_stats.rs"));
+static PREVIOUS_TRANSPORT: &[TransportStats] =
+    &include!(concat!(env!("OUT_DIR"), "/transport1605_stats.rs"));
+
+pub fn transport_version(
+    block: i16,
+    version: crate::compat_target::SimulationVersion,
+) -> Option<&'static TransportStats> {
+    let rows = if version == crate::compat_target::SimulationVersion::Previous {
+        PREVIOUS_TRANSPORT
+    } else {
+        TRANSPORT
+    };
+    let index = rows.binary_search_by_key(&block, |s| s.block).ok()?;
+    rows.get(index)
+}
+
+pub fn transport(block: i16) -> Option<&'static TransportStats> {
+    transport_version(block, crate::compat_target::SimulationVersion::Current)
+}

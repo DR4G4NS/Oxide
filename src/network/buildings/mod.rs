@@ -28,6 +28,7 @@ pub(crate) use plans::{
     assist_visual_plan, pause_player_build_queue, rebuild_plan, sync_unit_build_plans, AssistTarget,
 };
 pub(crate) mod config;
+pub mod conveyor;
 pub mod data;
 pub(crate) mod logic_io;
 pub mod placement;

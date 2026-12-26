@@ -133,7 +133,7 @@ fn conveyor_handoff_removes_only_fifo_head() {
 fn conveyor_speed_matches_current_client() {
     assert_eq!(
         item_transport_speed(257, crate::compat_target::SimulationVersion::Current),
-        Some(0.046)
+        Some(0.035)
     );
     assert_eq!(
         item_transport_speed(258, crate::compat_target::SimulationVersion::Current),
@@ -11581,4 +11581,5 @@ fn miner_transfer_ticks_and_command_queue_match_client() {
     }
 }
 
+mod belts;
 mod projectors;
