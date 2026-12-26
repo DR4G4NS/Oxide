@@ -530,6 +530,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path,
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),

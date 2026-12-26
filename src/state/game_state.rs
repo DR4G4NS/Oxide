@@ -239,6 +239,7 @@ impl GameStats {
 
 #[derive(Clone)]
 pub struct GameState {
+    pub simulation_version: crate::compat_target::SimulationVersion,
     pub is_hosting: Arc<AtomicBool>,
     pub is_paused: Arc<AtomicBool>,
     /// Rules.pvpAutoPause (158.1 default true): in PvP the game pauses while
@@ -320,6 +321,7 @@ impl GameState {
 
     pub fn new() -> Self {
         Self {
+            simulation_version: crate::compat_target::SimulationVersion::default(),
             is_hosting: Arc::new(AtomicBool::new(false)),
             is_paused: Arc::new(AtomicBool::new(false)),
             pvp_auto_pause: Arc::new(AtomicBool::new(true)),

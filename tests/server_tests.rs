@@ -589,7 +589,7 @@ fn test_cli_accepts_an_official_msav_map_path() {
         config.save_file,
         std::path::PathBuf::from("archipelago.json")
     );
-    assert_eq!(config.build, 159);
+    assert_eq!(config.build, oxide::compat_target::CURRENT_PROTOCOL_BUILD);
     assert_eq!(config.version_type, "official");
 }
 

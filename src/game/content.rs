@@ -8,7 +8,7 @@ static BLOCK_SIZES: OnceLock<HashMap<i16, u8>> = OnceLock::new();
 static BLOCK_BUILD_TIMES: OnceLock<HashMap<i16, f32>> = OnceLock::new();
 static BLOCK_BEAM_RANGES: OnceLock<HashMap<i16, i32>> = OnceLock::new();
 static BLOCK_COMBAT: OnceLock<HashMap<i16, (f32, f32)>> = OnceLock::new();
-static BLOCK_NAVIGATION: OnceLock<HashMap<i16, BlockNavigation>> = OnceLock::new();
+static BLOCK_NAVIGATION: OnceLock<Vec<BlockNavigation>> = OnceLock::new();
 static BLOCK_PATHING: OnceLock<HashMap<i16, BlockPathing>> = OnceLock::new();
 static BLOCK_PLACEMENT: OnceLock<HashMap<i16, BlockPlacement>> = OnceLock::new();
 static UNIT_MOVEMENT: OnceLock<HashMap<i16, UnitMovement>> = OnceLock::new();
@@ -99,6 +99,7 @@ pub struct BlockNavigation {
     pub floor: bool,
     pub deep: bool,
     pub damages: bool,
+    pub liquid: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -703,7 +704,7 @@ pub enum FloorAttribute {
 /// Liquid floors per official 159.7 desktop.jar (`Floor.isLiquid`). Shallow
 /// water is a high-cost ground tile, not a wall (`Pathfinder.costGround`).
 pub fn floor_is_liquid(floor: i16) -> bool {
-    matches!(floor, 21..=30 | 59)
+    block_navigation(floor).liquid
 }
 
 pub fn block_navigation(block: i16) -> BlockNavigation {
@@ -712,24 +713,23 @@ pub fn block_navigation(block: i16) -> BlockNavigation {
             include_str!("block_navigation.tsv")
                 .lines()
                 .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
+                .enumerate()
+                .map(|(id, line)| {
                     let mut fields = line.split('\t');
-                    let block = fields.next().unwrap().parse().unwrap();
-                    let parse_bool = |field: Option<&str>| field == Some("true");
-                    (
-                        block,
-                        BlockNavigation {
-                            solid: parse_bool(fields.next()),
-                            team_passable: parse_bool(fields.next()),
-                            floor: parse_bool(fields.next()),
-                            deep: parse_bool(fields.next()),
-                            damages: parse_bool(fields.next()),
-                        },
-                    )
+                    assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), id);
+                    let mut flag = || fields.next().unwrap().parse::<bool>().unwrap();
+                    BlockNavigation {
+                        solid: flag(),
+                        team_passable: flag(),
+                        floor: flag(),
+                        deep: flag(),
+                        damages: flag(),
+                        liquid: flag(),
+                    }
                 })
                 .collect()
         })
-        .get(&block)
+        .get(block as usize)
         .unwrap_or(&BlockNavigation::default())
 }
 

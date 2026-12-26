@@ -53,7 +53,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.port, config.max_players, config.tps
     );
 
-    let state = GameState::new();
+    let mut state = GameState::new();
+    state.simulation_version = config.simulation_version;
+    info!(
+        "Simulating Mindustry {} on protocol {}",
+        state.simulation_version.name(),
+        config.build
+    );
     state.develop_mode.store(config.develop, Ordering::Relaxed);
     state
         .develop_interval_ms

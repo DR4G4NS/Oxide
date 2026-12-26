@@ -749,6 +749,7 @@ pub struct DynamicWorld {
     pub(crate) leg_navigation: parking_lot::Mutex<Option<NavigationField>>,
     /// Naval flowfield (audit H13): water-only passability for naval units.
     pub(crate) naval_navigation: parking_lot::Mutex<Option<NavigationField>>,
+    pub(crate) hover_navigation: parking_lot::Mutex<Option<NavigationField>>,
     pub(crate) save_path: PathBuf,
     pub(crate) team_build_plans: parking_lot::RwLock<crate::engine::typeio::TeamBlocks>,
     /// Global logic flags (setflag/getflag), keyed by name.
@@ -1116,7 +1117,7 @@ pub struct BaseBuildingState {
 #[derive(Clone)]
 pub(crate) struct NavigationField {
     pub(crate) revision: u64,
-    pub(crate) costs: Arc<Vec<u32>>,
+    pub(crate) costs: Arc<crate::network::combat::enemy::NavigationGrid>,
 }
 
 pub(crate) struct EnemyNavigationTarget {

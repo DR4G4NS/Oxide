@@ -146,23 +146,40 @@ pub(crate) enum NavigationClass {
     Ground,
     Legs,
     Naval,
+    Hover,
+}
+
+impl NavigationClass {
+    pub(crate) fn for_unit(id: i16) -> Self {
+        match crate::game::unit_types::unit_stats(id).map(|v| v.flowfield_path_type) {
+            Some(1) => Self::Legs,
+            Some(2) => Self::Naval,
+            Some(5) => Self::Hover,
+            _ => Self::Ground,
+        }
+    }
 }
 
 pub(crate) fn navigation_field_class(
     world: &DynamicWorld,
     class: NavigationClass,
-) -> Arc<Vec<u32>> {
+) -> Arc<NavigationGrid> {
     let revision = world.navigation_revision.load(Ordering::Relaxed);
     let cache = match class {
         NavigationClass::Ground => &world.ground_navigation,
         NavigationClass::Legs => &world.leg_navigation,
         NavigationClass::Naval => &world.naval_navigation,
+        NavigationClass::Hover => &world.hover_navigation,
     };
     let mut cached = cache.lock();
     if let Some(field) = cached.as_ref().filter(|field| field.revision == revision) {
         return field.costs.clone();
     }
-    let costs = Arc::new(build_navigation_field_class(world, class));
+    let mut grid = build_navigation_field_class(world, class);
+    if cached.is_some() {
+        grid.refresh_targets();
+    }
+    let costs = Arc::new(grid);
     *cached = Some(NavigationField {
         revision,
         costs: costs.clone(),
@@ -182,7 +199,8 @@ struct TowardNavigationEntry {
     class: NavigationClass,
     team: u8,
     goal: (i32, i32),
-    costs: Arc<Vec<u32>>,
+    refresh: Option<std::time::Instant>,
+    costs: Arc<NavigationGrid>,
 }
 
 /// Pathfinder `PositionTarget` field toward an arbitrary tile.
@@ -192,7 +210,7 @@ pub(crate) fn navigation_field_toward(
     goal_x: i32,
     goal_y: i32,
     agent_team: u8,
-) -> Arc<Vec<u32>> {
+) -> Arc<NavigationGrid> {
     let revision = world.navigation_revision.load(Ordering::Relaxed);
     let mut cache = world.toward_navigation.lock();
     if cache.revision != revision || cache.dimensions != (world.width, world.height) {
@@ -200,9 +218,16 @@ pub(crate) fn navigation_field_toward(
         cache.revision = revision;
         cache.dimensions = (world.width, world.height);
     }
-    if let Some(entry) = cache.fields.iter().find(|entry| {
+    if let Some(entry) = cache.fields.iter_mut().find(|entry| {
         entry.class == class && entry.team == agent_team && entry.goal == (goal_x, goal_y)
     }) {
+        if entry
+            .refresh
+            .is_some_and(|start| start.elapsed() >= std::time::Duration::from_millis(900))
+        {
+            Arc::make_mut(&mut entry.costs).refresh_targets();
+            entry.refresh = None;
+        }
         return entry.costs.clone();
     }
     let costs = Arc::new(build_navigation_field_toward(
@@ -215,45 +240,217 @@ pub(crate) fn navigation_field_toward(
         class,
         team: agent_team,
         goal: (goal_x, goal_y),
+        refresh: Some(std::time::Instant::now()),
         costs: costs.clone(),
     });
     costs
-}
-
-/// Legacy two-variant wrapper (ground/legs).
-pub(crate) fn navigation_field(world: &DynamicWorld, legs: bool) -> Arc<Vec<u32>> {
-    navigation_field_class(
-        world,
-        if legs {
-            NavigationClass::Legs
-        } else {
-            NavigationClass::Ground
-        },
-    )
 }
 
 pub(crate) fn tile_is_leg_solid(block: i16, floor: i16, data: u8) -> bool {
     let block_navigation = crate::game::content::block_navigation(block);
     let pathing = crate::game::content::block_pathing(block);
     let natural_filled_wall =
-        block_navigation.solid && !pathing.synthetic && pathing.fills_tile && data >= 2;
+        block_navigation.solid && !pathing.synthetic && pathing.fills_tile && (data as i8) >= 2;
     let solid_floor_without_wall =
         crate::game::content::block_navigation(floor).solid && block == 0;
     natural_filled_wall || solid_floor_without_wall
 }
 
+/// A Pathfinder field has separate entry tests and propagation costs. In
+/// particular a naval path may propagate across land without steering onto it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NavigationGrid {
+    weights: Vec<u32>,
+    pub(crate) passable: Vec<bool>,
+    pub(crate) dangerous: Vec<bool>,
+    goals: Vec<usize>,
+}
+
+impl std::ops::Deref for NavigationGrid {
+    type Target = [u32];
+
+    fn deref(&self) -> &Self::Target {
+        &self.weights
+    }
+}
+
+impl NavigationGrid {
+    pub(crate) fn refresh_targets(&mut self) {
+        for target in &self.goals {
+            self.weights[*target] = 0;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct PathCell {
+    solid: bool,
+    wall: bool,
+    deep: bool,
+    dangerous: bool,
+    damaging: bool,
+    liquid: bool,
+    ground: bool,
+    legs_blocked: bool,
+    team_passable: bool,
+    team: u8,
+    health: u8,
+}
+
+const NO_PATH: u32 = u32::MAX / 4;
+
+/// Snapshot positions before looking up neighbours. No map guards are kept
+/// during field expansion, and every terrain property is evaluated once.
+fn navigation_cells(world: &DynamicWorld) -> Vec<PathCell> {
+    use crate::game::content::{block_navigation, building_check_solid};
+    let total = (world.width * world.height).max(0) as usize;
+    let mut buildings = vec![None; total];
+    let mut apply = |position: i32, block: i16, team: u8, health: f32, door_open: bool| {
+        if let Some(i) = navigation_index(world, position >> 16, i32::from(position as i16)) {
+            buildings[i] = Some((block, team, health, door_open));
+        }
+    };
+    for building in world.base_buildings.iter() {
+        for &pos in std::iter::once(&building.position).chain(&building.occupied) {
+            apply(pos, building.block, building.team, building.health, false);
+        }
+    }
+    for tile in world.tiles.iter() {
+        let health = dynamic_tile_health(&tile);
+        for &pos in std::iter::once(&tile.position).chain(&tile.occupied) {
+            apply(pos, tile.block, tile.team, health, tile.door_open);
+        }
+    }
+    let core_capture = world.wave_rules.read().core_capture;
+    let floors_changed = !world.game_state.extras.floor_overrides.is_empty();
+    buildings
+        .into_iter()
+        .enumerate()
+        .map(|(i, building)| {
+            let floor_id = if floors_changed {
+                floor_at_tile(world, i as i32 % world.width, i as i32 / world.width)
+            } else {
+                world.floors.get(i).copied().unwrap_or(0)
+            };
+            let (block, owner, hp, open) = building.unwrap_or_else(|| {
+                (
+                    world.base_blocks.get(i).copied().unwrap_or(0),
+                    0,
+                    0.0,
+                    false,
+                )
+            });
+            let floor = block_navigation(floor_id);
+            let nav = block_navigation(block);
+            let solid = floor.solid || nav.solid || building_check_solid(block, open);
+            PathCell {
+                solid,
+                wall: solid && !nav.team_passable,
+                team_passable: nav.team_passable,
+                team: if core_capture && owner == 0 && building.is_some() && block != 0 {
+                    255
+                } else {
+                    owner
+                },
+                health: if solid && !matches!(block, 339..=344) && block != 0 {
+                    ((hp / 40.0) as u8).min(80)
+                } else {
+                    0
+                },
+                deep: block == 0 && floor.deep,
+                dangerous: !nav.solid && (floor.deep || floor.damages),
+                damaging: floor.damages,
+                liquid: floor.liquid
+                    && match world.game_state.simulation_version {
+                        crate::compat_target::SimulationVersion::Current => !nav.solid,
+                        crate::compat_target::SimulationVersion::Previous => block == 0,
+                    },
+                ground: !floor.liquid,
+                legs_blocked: tile_is_leg_solid(
+                    block,
+                    floor_id,
+                    world.tile_data.get(i).copied().unwrap_or(0),
+                ),
+            }
+        })
+        .collect()
+}
+
+fn path_cell_cost(
+    world: &DynamicWorld,
+    cells: &[PathCell],
+    index: usize,
+    class: NavigationClass,
+    team: u8,
+) -> u32 {
+    let cell = cells[index];
+    if class == NavigationClass::Legs {
+        return if cell.legs_blocked {
+            NO_PATH
+        } else {
+            1 + u32::from(cell.deep) * 6000 + u32::from(cell.solid) * 5
+        };
+    }
+    let x = index as i32 % world.width;
+    let y = index as i32 / world.width;
+    let mut near_solid = false;
+    let mut near_water = false;
+    let mut near_ground = false;
+    let mut surrounded = cell.deep;
+    for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+        if let Some(i) = navigation_index(world, x + dx, y + dy) {
+            let other = cells[i];
+            near_solid |= other.wall;
+            near_water |= other.liquid && other.deep;
+            near_ground |= other.ground;
+            surrounded &= other.deep;
+        }
+    }
+    let health_cost = u32::from(cell.health) * 5;
+    if class == NavigationClass::Naval {
+        let land = !cell.liquid || cell.solid && (cell.team == team || cell.team == 0);
+        let base = if land { 7000 } else { 1 + health_cost };
+        return base
+            + u32::from(near_solid || near_ground) * 14
+            + u32::from(!cell.deep)
+            + u32::from(cell.damaging) * 35;
+    }
+    if cell.solid && (cell.team == 0 || (cell.team == team && !cell.team_passable)) {
+        return NO_PATH;
+    }
+    let base = 1 + health_cost + u32::from(near_solid) * 2;
+    if class == NavigationClass::Hover {
+        return base;
+    }
+    if surrounded
+        && [(1, 1), (-1, 1), (-1, -1), (1, -1)]
+            .into_iter()
+            .all(|(dx, dy)| navigation_index(world, x + dx, y + dy).is_none_or(|i| cells[i].deep))
+    {
+        return NO_PATH;
+    }
+    base + u32::from(near_water) * 6 + u32::from(cell.deep) * 6000 + u32::from(cell.damaging) * 30
+}
+
 pub(crate) fn build_navigation_field_class(
     world: &DynamicWorld,
     class: NavigationClass,
-) -> Vec<u32> {
-    let (gx, gy) = core_tile(world);
-    build_navigation_field_toward(
-        world,
-        class,
-        i32::from(gx),
-        i32::from(gy),
-        world.wave_rules.read().wave_team,
-    )
+) -> NavigationGrid {
+    let wave_team = world.wave_rules.read().wave_team;
+    let mut goals = registered_core_teams(world)
+        .into_iter()
+        .filter(|id| *id != wave_team && *id != 0)
+        .flat_map(|team| team_core_snapshot(world, team))
+        .filter(|core| core.health > 0.0)
+        .filter_map(|core| {
+            navigation_index(world, core.position >> 16, i32::from(core.position as i16))
+        })
+        .collect::<Vec<_>>();
+    if goals.is_empty() {
+        let (x, y) = core_tile(world);
+        goals.extend(navigation_index(world, i32::from(x), i32::from(y)));
+    }
+    build_navigation_grid(world, class, goals, wave_team)
 }
 
 pub(crate) fn build_navigation_field_toward(
@@ -262,191 +459,78 @@ pub(crate) fn build_navigation_field_toward(
     goal_x: i32,
     goal_y: i32,
     agent_team: u8,
-) -> Vec<u32> {
-    let legs = class == NavigationClass::Legs;
-    let naval = class == NavigationClass::Naval;
-    const IMPASSABLE: u32 = u32::MAX / 4;
+) -> NavigationGrid {
+    let goals = navigation_index(world, goal_x, goal_y)
+        .into_iter()
+        .collect();
+    build_navigation_grid(world, class, goals, agent_team)
+}
 
-    let total = (world.width * world.height).max(0) as usize;
-    let mut dynamic_cells = HashMap::new();
-    for tile in world.tiles.iter().filter(|tile| tile.block != 0) {
-        let health = dynamic_tile_health(&tile);
-        let solid = crate::game::content::building_check_solid(tile.block, tile.door_open);
-        for position in &tile.occupied {
-            dynamic_cells.insert(*position, (tile.block, tile.team, health, solid));
-        }
-        dynamic_cells
-            .entry(tile.position)
-            .or_insert((tile.block, tile.team, health, solid));
-    }
-    let mut base_cells = HashMap::new();
-    for building in world.base_buildings.iter() {
-        for position in &building.occupied {
-            base_cells.insert(*position, (building.block, building.team, building.health));
-        }
-    }
-    let Some(target) = navigation_index(world, goal_x, goal_y) else {
-        return vec![IMPASSABLE; total];
-    };
-    let neighbor_flags = |x: i32, y: i32| {
-        let mut near_solid = false;
-        let mut near_liquid = false;
-        let mut near_ground = false;
-        let mut all_deep = crate::game::content::block_navigation(floor_at_tile(world, x, y)).deep;
-        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let nx = x + dx;
-            let ny = y + dy;
-            if nx < 0 || ny < 0 || nx >= world.width || ny >= world.height {
-                continue;
-            }
-            let nfloor_id = floor_at_tile(world, nx, ny);
-            let nfloor = crate::game::content::block_navigation(nfloor_id);
-            if crate::game::content::floor_is_liquid(nfloor_id) && nfloor.deep {
-                near_liquid = true;
-            }
-            if !crate::game::content::floor_is_liquid(nfloor_id) {
-                near_ground = true;
-            }
-            if !nfloor.deep {
-                all_deep = false;
-            }
-            let nindex = (ny * world.width + nx) as usize;
-            let npos = (nx << 16) | (ny as u16 as i32);
-            let nblock = dynamic_cells
-                .get(&npos)
-                .map(|(block, _, _, _)| *block)
-                .or_else(|| base_cells.get(&npos).map(|(block, _, _)| *block))
-                .unwrap_or(world.base_blocks[nindex]);
-            let nsolid = dynamic_cells.get(&npos).map_or_else(
-                || crate::game::content::building_check_solid(nblock, false),
-                |(_, _, _, solid)| *solid,
-            );
-            let npassable = crate::game::content::block_navigation(nblock).team_passable;
-            if nsolid && !npassable {
-                near_solid = true;
-            }
-        }
-        (near_solid, near_liquid, near_ground, all_deep)
-    };
-    let tile_cost = |x: i32, y: i32| {
-        if x == goal_x && y == goal_y {
-            return 1;
-        }
-        let index = (y * world.width + x) as usize;
-        let floor_id = floor_at_tile(world, x, y);
-        let floor = crate::game::content::block_navigation(floor_id);
-        let (near_solid, near_liquid, near_ground, all_deep) = neighbor_flags(x, y);
-        // costGround: allDeep is a wall; a deep shore tile is +6000 (ASTRA E04).
-        if !legs && !naval && all_deep {
-            return IMPASSABLE;
-        }
-        let terrain = 1 + u32::from(floor.deep) * 6000 + u32::from(floor.damages) * 30;
-        let position = (x << 16) | (y as u16 as i32);
-        let effective_block = dynamic_cells
-            .get(&position)
-            .map(|(block, _, _, _)| *block)
-            .or_else(|| base_cells.get(&position).map(|(block, _, _)| *block))
-            .unwrap_or(world.base_blocks[index]);
-        if legs
-            && tile_is_leg_solid(
-                effective_block,
-                floor_id,
-                world.tile_data.get(index).copied().unwrap_or(0),
-            )
-        {
-            return IMPASSABLE;
-        }
-        let own_or_derelict_wall = |team: u8, team_passable: bool, check_solid: bool| {
-            check_solid && !team_passable && (team == agent_team || team == 0)
-        };
-        if let Some((block, team, health, check_solid)) = dynamic_cells.get(&position).copied() {
-            let navigation = crate::game::content::block_navigation(block);
-            if check_solid {
-                if legs {
-                    return terrain + 5;
-                }
-                if own_or_derelict_wall(team, navigation.team_passable, true) {
-                    return IMPASSABLE;
-                }
-                let scaled_health = ((health / 40.0) as u32).min(80);
-                return terrain
-                    + scaled_health * 5
-                    + u32::from(near_solid) * 2
-                    + u32::from(near_liquid) * 6;
-            }
-        }
-        if let Some((block, team, health)) = base_cells.get(&position).copied() {
-            let navigation = crate::game::content::block_navigation(block);
-            if navigation.solid {
-                if legs {
-                    return terrain + 5;
-                }
-                if own_or_derelict_wall(team, navigation.team_passable, true) {
-                    return IMPASSABLE;
-                }
-                let scaled_health = ((health / 40.0) as u32).min(80);
-                return terrain
-                    + scaled_health * 5
-                    + u32::from(near_solid) * 2
-                    + u32::from(near_liquid) * 6;
-            }
-        }
-        let base = crate::game::content::block_navigation(world.base_blocks[index]);
-        if naval {
-            let team = dynamic_cells
-                .get(&position)
-                .map(|(_, team, _, _)| *team)
-                .or_else(|| base_cells.get(&position).map(|(_, team, _)| *team))
-                .unwrap_or(0);
-            let solid = crate::game::content::building_check_solid(effective_block, false);
-            if !crate::game::content::floor_is_liquid(floor_id)
-                || (solid && (team == agent_team || team == 0))
-            {
-                7000 + u32::from(near_ground || near_solid) * 14
-            } else {
-                1 + u32::from(near_ground || near_solid) * 14
-                    + u32::from(!floor.deep)
-                    + u32::from(floor.damages) * 35
-            }
-        } else if base.solid {
-            if legs {
-                terrain + 5
-            } else {
-                IMPASSABLE
-            }
-        } else {
-            terrain + u32::from(near_solid) * 2 + u32::from(near_liquid) * 6
-        }
-    };
-
-    let mut costs = vec![IMPASSABLE; total];
+fn build_navigation_grid(
+    world: &DynamicWorld,
+    class: NavigationClass,
+    goals: Vec<usize>,
+    agent_team: u8,
+) -> NavigationGrid {
+    let cells = navigation_cells(world);
+    let travel: Vec<_> = (0..cells.len())
+        .map(|i| path_cell_cost(world, &cells, i, class, agent_team))
+        .collect();
+    let passable = travel
+        .iter()
+        .map(|step| *step < NO_PATH && (class != NavigationClass::Naval || *step < 6000))
+        .collect();
+    let dangerous = cells
+        .iter()
+        .map(|cell| class == NavigationClass::Ground && cell.dangerous)
+        .collect();
+    let mut weights = vec![NO_PATH; cells.len()];
     let mut pending = BinaryHeap::new();
-    costs[target] = 0;
-    pending.push((Reverse(0u32), target));
+    for &target in &goals {
+        weights[target] = 0;
+        pending.push((Reverse(0u32), target));
+    }
     while let Some((Reverse(cost), index)) = pending.pop() {
-        if cost != costs[index] {
+        if cost != weights[index] {
             continue;
         }
         let x = index as i32 % world.width;
         let y = index as i32 / world.width;
-        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let nx = x + dx;
-            let ny = y + dy;
-            let Some(next) = navigation_index(world, nx, ny) else {
-                continue;
-            };
-            let step = tile_cost(nx, ny);
-            if step >= IMPASSABLE {
-                continue;
-            }
-            let candidate = cost.saturating_add(step).min(IMPASSABLE);
-            if candidate < costs[next] {
-                costs[next] = candidate;
-                pending.push((Reverse(candidate), next));
+        for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+            if let Some(next) = navigation_index(world, x + dx, y + dy) {
+                let candidate = cost.saturating_add(travel[next]);
+                if candidate < weights[next] {
+                    weights[next] = candidate;
+                    pending.push((Reverse(candidate), next));
+                }
             }
         }
     }
-    costs
+    // Initial Java registerPath seeds each goal at zero but does not stamp
+    // its search ID. The first reachable neighbour can visit it once.
+    // updateTargets marks goals as visited on subsequent searches.
+    for &target in &goals {
+        if travel[target] == NO_PATH {
+            continue;
+        }
+        let x = target as i32 % world.width;
+        let y = target as i32 / world.width;
+        if let Some(best) = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+            .into_iter()
+            .filter_map(|(dx, dy)| navigation_index(world, x + dx, y + dy))
+            .map(|n| weights[n])
+            .filter(|cost| *cost < NO_PATH)
+            .min()
+        {
+            weights[target] = best.saturating_add(travel[target]).min(NO_PATH);
+        }
+    }
+    NavigationGrid {
+        weights,
+        passable,
+        dangerous,
+        goals,
+    }
 }
 
 pub(crate) fn base_building_at(world: &DynamicWorld, position: i32) -> Option<BaseBuildingState> {

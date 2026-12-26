@@ -7,6 +7,26 @@ pub const CURRENT_PROTOCOL_BUILD: i32 = 160;
 /// Human-readable Mindustry release targeted by this tree.
 pub const CURRENT_BUILD_NAME: &str = "160.9";
 
+/// A world shares one set of simulation rules. The patch level cannot
+/// be negotiated per session because both clients transmit build 160.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
+pub enum SimulationVersion {
+    #[default]
+    #[value(name = "160.9")]
+    Current,
+    #[value(name = "160.5")]
+    Previous,
+}
+
+impl SimulationVersion {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Current => CURRENT_BUILD_NAME,
+            Self::Previous => "160.5",
+        }
+    }
+}
+
 /// Official git tag for the current target.
 pub const CURRENT_SOURCE_TAG: &str = "v160.9";
 

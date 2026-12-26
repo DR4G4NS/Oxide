@@ -31,11 +31,15 @@ pub(crate) fn drill_parameters(block: i16) -> Option<(u8, f32, i32)> {
     }
 }
 
-pub(crate) fn item_transport_speed(block: i16) -> Option<f32> {
+pub(crate) fn item_transport_speed(
+    block: i16,
+    version: crate::compat_target::SimulationVersion,
+) -> Option<f32> {
     match block {
         // Build 160.9 brings the armored conveyor up to titanium speed.
         // The server simulates one shared world even with 160.5 peers.
         257 => Some(0.046),
+        260 if version == crate::compat_target::SimulationVersion::Previous => Some(0.08),
         258 | 260 => Some(0.0801),
         262 => Some(1.0 / 74.0),
         263 => Some(0.5),

@@ -14,9 +14,7 @@ use crate::network::world::{
 };
 
 use crate::network::buildings::construction::dynamic_at;
-use crate::network::combat::enemy::{
-    base_building_at, navigation_field, navigation_index, nearest_player_building,
-};
+use crate::network::combat::enemy::{base_building_at, navigation_index, nearest_player_building};
 use crate::network::combat::unit_combat::effective_unit_speed;
 use crate::network::combat::unit_combat::unit_collision_layer;
 use crate::network::wire::{encode_build_health_update_frame, mine_result};
@@ -752,15 +750,9 @@ pub(crate) fn enemy_navigation_target(
     if flying {
         return flying_ai_navigation_target(world, enemy, core_x, core_y);
     }
-    let legs = matches!(enemy.unit_type, 11..=14);
-    let costs = if crate::game::content::unit_movement(enemy.unit_type).naval {
-        crate::network::combat::navigation_field_class(
-            world,
-            crate::network::combat::enemy::NavigationClass::Naval,
-        )
-    } else {
-        navigation_field(world, legs)
-    };
+    let class = crate::network::combat::enemy::NavigationClass::for_unit(enemy.unit_type);
+    let legs = class == crate::network::combat::enemy::NavigationClass::Legs;
+    let costs = crate::network::combat::navigation_field_class(world, class);
     let x = crate::network::combat::enemy::world_to_tile_in_map(enemy.x, world.width);
     let y = crate::network::combat::enemy::world_to_tile_in_map(enemy.y, world.height);
     let Some(mut index) = navigation_index(world, x, y) else {
@@ -777,26 +769,19 @@ pub(crate) fn enemy_navigation_target(
             break;
         }
         let next = if first_step.is_none() {
-            choose_navigation_step_with(&costs, world.width, world.height, index, |candidate| {
+            choose_flow_step(&costs, world.width, world.height, index, |candidate| {
                 let candidate_x = candidate as i32 % world.width;
                 let candidate_y = candidate as i32 / world.width;
                 !navigation_tile_avoided(avoidance, enemy.id, candidate_x, candidate_y)
             })
         } else {
-            choose_navigation_step(&costs, world.width, world.height, index)
+            choose_flow_step(&costs, world.width, world.height, index, |_| true)
         };
         let Some(next) = next else {
             break;
         };
         let next_x = next as i32 % world.width;
         let next_y = next as i32 / world.width;
-        if crate::game::content::unit_movement(enemy.unit_type).naval
-            && !crate::game::content::floor_is_liquid(crate::network::combat::floor_at_tile(
-                world, next_x, next_y,
-            ))
-        {
-            break;
-        }
         first_step.get_or_insert((next_x as f32 * 8.0, next_y as f32 * 8.0));
         let position = (next_x << 16) | (next_y as u16 as i32);
         if !legs {
@@ -843,13 +828,7 @@ pub(crate) fn first_flow_step_toward(
     if crate::game::content::unit_movement(enemy.unit_type).flying || enemy.elevation >= 0.09 {
         return (goal_x, goal_y);
     }
-    let class = if crate::game::content::unit_movement(enemy.unit_type).naval {
-        crate::network::combat::enemy::NavigationClass::Naval
-    } else if matches!(enemy.unit_type, 11..=14) {
-        crate::network::combat::enemy::NavigationClass::Legs
-    } else {
-        crate::network::combat::enemy::NavigationClass::Ground
-    };
+    let class = crate::network::combat::enemy::NavigationClass::for_unit(enemy.unit_type);
     let costs = crate::network::combat::navigation_field_toward(
         world,
         class,
@@ -862,7 +841,7 @@ pub(crate) fn first_flow_step_toward(
     let Some(index) = navigation_index(world, x, y) else {
         return (goal_x, goal_y);
     };
-    let next = choose_navigation_step_with(&costs, world.width, world.height, index, |candidate| {
+    let next = choose_flow_step(&costs, world.width, world.height, index, |candidate| {
         let candidate_x = candidate as i32 % world.width;
         let candidate_y = candidate as i32 / world.width;
         !navigation_tile_avoided(avoidance, enemy.id, candidate_x, candidate_y)
@@ -873,21 +852,44 @@ pub(crate) fn first_flow_step_toward(
             let next_y = next as i32 / world.width;
             (next_x as f32 * 8.0, next_y as f32 * 8.0)
         }
-        None => (goal_x, goal_y),
+        None => (enemy.x, enemy.y),
     }
 }
 
-pub(crate) fn choose_navigation_step_with<F>(
+pub(crate) fn choose_flow_step(
+    field: &crate::network::combat::enemy::NavigationGrid,
+    width: i32,
+    height: i32,
+    index: usize,
+    allowed: impl FnMut(usize) -> bool,
+) -> Option<usize> {
+    if *field.get(index)? >= u32::MAX / 4 {
+        return None;
+    }
+    let next = sample_navigation_step(field, width, height, index, allowed, |i| field.passable[i])?;
+    (!field.dangerous[next] || field.dangerous[index]).then_some(next)
+}
+
+pub(crate) fn choose_navigation_step_with(
     costs: &[u32],
     width: i32,
     height: i32,
     index: usize,
-    mut allowed: F,
-) -> Option<usize>
-where
-    F: FnMut(usize) -> bool,
-{
-    const IMPASSABLE: u32 = u32::MAX / 4;
+    allowed: impl FnMut(usize) -> bool,
+) -> Option<usize> {
+    sample_navigation_step(costs, width, height, index, allowed, |i| {
+        costs[i] < u32::MAX / 4
+    })
+}
+
+fn sample_navigation_step(
+    costs: &[u32],
+    width: i32,
+    height: i32,
+    index: usize,
+    mut allowed: impl FnMut(usize) -> bool,
+    passable: impl Fn(usize) -> bool,
+) -> Option<usize> {
     let current_cost = *costs.get(index)?;
     let current_x = index as i32 % width;
     let current_y = index as i32 / width;
@@ -908,13 +910,13 @@ where
     .into_iter()
     .filter_map(|(dx, dy)| {
         let next = at(current_x + dx, current_y + dy)?;
-        if costs[next] >= current_cost || !allowed(next) {
+        if costs[next] >= current_cost || !allowed(next) || !passable(next) {
             return None;
         }
         if dx != 0 && dy != 0 {
             let horizontal = at(current_x + dx, current_y)?;
             let vertical = at(current_x, current_y + dy)?;
-            if costs[horizontal] >= IMPASSABLE || costs[vertical] >= IMPASSABLE {
+            if !passable(horizontal) || !passable(vertical) {
                 return None;
             }
         }

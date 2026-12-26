@@ -64,7 +64,7 @@ pub(crate) fn ordered_unit_path(
             unreachable: false,
         };
     }
-    let legs = matches!(unit.unit_type, 11..=14);
+    let legs = crate::game::content::unit_movement(unit.unit_type).allow_leg_step;
     let start_x = crate::network::combat::enemy::world_to_tile_in_map(unit.x, world.width);
     let start_y = crate::network::combat::enemy::world_to_tile_in_map(unit.y, world.height);
     let goal_x = crate::network::combat::enemy::world_to_tile_in_map(target_x, world.width);

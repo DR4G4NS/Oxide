@@ -109,6 +109,7 @@ pub struct UnitStats {
     pub mine_walls: bool,
     pub mine_floor: bool,
     pub mine_hardness_scaling: bool,
+    pub flowfield_path_type: u8,
 }
 
 pub const UNIT_STATS: [UnitStats; UNIT_COUNT] =

@@ -39,6 +39,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportUnitStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
+         str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
          str(REPO_ROOT / "tools/inspect/InspectBulletCollision.java"),
          str(REPO_ROOT / "tools/inspect/InspectUnitProduction.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitReload.java"),
@@ -181,6 +183,13 @@ def main() -> int:
     if stats.returncode or stats.stdout != (REPO_ROOT / "src/game/unit_stats.tsv").read_text():
         fail(f"Unit statistics differ from initialized target JAR: {stats.stderr}")
     print("OK initialized unit statistics")
+    navigation = subprocess.run(
+        ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportNavigation"],
+        capture_output=True, text=True,
+    )
+    if navigation.returncode or navigation.stdout != (REPO_ROOT / "src/game/block_navigation.tsv").read_text():
+        fail(f"Navigation terrain differs from initialized target JAR: {navigation.stderr}")
+    print("OK initialized terrain navigation table")
     drops = subprocess.run(
         ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportOreDrops"],
         capture_output=True, text=True,
@@ -249,6 +258,9 @@ def main() -> int:
             "all_unit_classes_preserve_complete_save_and_sync_bodies",
         ], "CheckUnitBodies", "OK unit bodies types=70 complete save and sync",
             readback_key="OXIDE_OFFICIAL_UNIT_BODIES")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PATH_FIXTURES", [
+            "pathfinder_costs_and_first_steps_cover_every_tile_before_and_after_refresh",
+        ], "CheckPathfinder", "OK Pathfinder live fields=48 cells=76800")
         fixture_probe(jar_path, tmp_path, "OXIDE_MINING_FIXTURES", [
             "unit_mining_terrain_and_beam_drills_match_initialized_client_for_480_ticks",
         ], "CheckMining", "OK BeamDrill ticks=480 blocks=2 snapshot and save")

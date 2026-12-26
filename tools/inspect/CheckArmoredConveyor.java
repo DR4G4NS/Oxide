@@ -56,14 +56,14 @@ public final class CheckArmoredConveyor {
             belt.updateTile();
             if (tick == 360) {
                 near(belt.ys[0], 8f * type.speed, "local prediction");
-                readSnapshot(Path.of(args[0], "armored-360.bin"), belt);
+                readSnapshot(Path.of(args[0], "armored-" + Version.buildString() + "-360.bin"), belt);
                 // ConveyorBuild.read performs one local update after reading
                 // the authoritative offset, which is quantized to one byte.
                 near(belt.ys[0], 163f / 255f + type.speed, "corrected offset");
             }
         }
         near(belt.ys[0], 1f, "backpressure before read");
-        readSnapshot(Path.of(args[0], "armored-480.bin"), belt);
+        readSnapshot(Path.of(args[0], "armored-" + Version.buildString() + "-480.bin"), belt);
         near(belt.ys[0], 1f, "backpressure after read");
         System.out.println("OK armored conveyor client=" + Version.buildString() + " ticks=480 speed=" + type.speed);
     }

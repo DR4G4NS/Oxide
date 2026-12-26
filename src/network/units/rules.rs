@@ -393,6 +393,7 @@ pub(crate) struct WaveRules {
     pub(crate) only_deposit_core: bool,
     /// Rules.coreDestroyClear (Rules.java:137, default false).
     pub(crate) core_destroy_clear: bool,
+    pub(crate) core_capture: bool,
     /// Rules.damageExplosions (Rules.java:65, default true).
     pub(crate) damage_explosions: bool,
     /// Rules.derelictRepair (Rules.java:53, default true).
@@ -484,6 +485,7 @@ impl Default for WaveRules {
             waves_spawn_at_cores: true,
             only_deposit_core: false,
             core_destroy_clear: false,
+            core_capture: false,
             damage_explosions: true,
             derelict_repair: true,
             objective_timer_multiplier: 1.0,
@@ -909,6 +911,7 @@ impl WaveRules {
             "wavesSpawnAtCores" => self.waves_spawn_at_cores = flag()?,
             "onlyDepositCore" => self.only_deposit_core = flag()?,
             "coreDestroyClear" => self.core_destroy_clear = flag()?,
+            "coreCapture" => self.core_capture = flag()?,
             "damageExplosions" => self.damage_explosions = flag()?,
             "derelictRepair" => self.derelict_repair = flag()?,
             "objectiveTimerMultiplier" => {
@@ -1285,6 +1288,7 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     insert_bool(&mut root, "wavesSpawnAtCores", rules.waves_spawn_at_cores);
     insert_bool(&mut root, "onlyDepositCore", rules.only_deposit_core);
     insert_bool(&mut root, "coreDestroyClear", rules.core_destroy_clear);
+    insert_bool(&mut root, "coreCapture", rules.core_capture);
     insert_bool(&mut root, "damageExplosions", rules.damage_explosions);
     insert_bool(&mut root, "derelictRepair", rules.derelict_repair);
     insert_f32(
@@ -1936,6 +1940,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             waves_spawn_at_cores: flag("wavesSpawnAtCores", true),
             only_deposit_core: flag("onlyDepositCore", false),
             core_destroy_clear: flag("coreDestroyClear", false),
+            core_capture: flag("coreCapture", false),
             damage_explosions: flag("damageExplosions", true),
             derelict_repair: flag("derelictRepair", true),
             objective_timer_multiplier: mult("objectiveTimerMultiplier", 1.0),

@@ -77,6 +77,7 @@ fn logic_test_world(save_name: &str) -> crate::network::world::DynamicWorld {
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir()
             .join(format!("logic-{save_name}-{}.json", std::process::id())),
         network_template: Arc::new(Vec::new()),

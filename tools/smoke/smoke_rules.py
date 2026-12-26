@@ -27,7 +27,8 @@ def check_clients(server, clients, run_dir, start, actions):
             if process.wait(timeout=15) != 0:
                 raise RuntimeError(f"client {build} failed")
             text = log.read_text()
-            if (f"SMOKE_OK rules client={build} states={len(stages)}" not in text
+            if (f"SMOKE_OK discovery client={build} " not in text
+                    or f"SMOKE_OK rules client={build} states={len(stages)}" not in text
                     or f"SMOKE_OK load-world client={build} " not in text):
                 raise RuntimeError(f"incomplete rules trace for {build}")
             print(text.strip(), flush=True)

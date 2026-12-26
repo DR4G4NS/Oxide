@@ -45,6 +45,29 @@ import mindustry.world.Tile;
  * Exercises the official JAR on real ArcNet TCP/UDP sockets.
  */
 public final class SmokeJoin1597 {
+    private static void discover(int port, RuleTrace trace) throws Exception {
+        var request = ByteBuffer.allocate(64);
+        new ArcNetProvider.PacketSerializer().write(request, arc.net.FrameworkMessage.discoverHost);
+        try (var socket = new java.net.DatagramSocket()) {
+            socket.connect(java.net.InetAddress.getByName("127.0.0.1"), port);
+            socket.setSoTimeout(5000);
+            socket.send(new java.net.DatagramPacket(request.array(), request.position()));
+            var reply = new java.net.DatagramPacket(new byte[500], 500);
+            socket.receive(reply);
+            var bytes = ByteBuffer.wrap(reply.getData(), 0, reply.getLength());
+            Host host = mindustry.net.NetworkIO.readServerData(0, "127.0.0.1", bytes);
+            if (bytes.hasRemaining() || host.version != Version.build || host.port != port
+                    || !host.versionType.equals(Version.type) || host.name.isEmpty()
+                    || host.mapname.isEmpty() || host.playerLimit <= 0
+                    || trace != null && !host.mode.name().equals(trace.states[0].split(":", 2)[0])) {
+                throw new AssertionError("discovery version=" + host.version + " " + host.versionType
+                    + " port=" + host.port + " mode=" + host.mode.name());
+            }
+            System.out.println("SMOKE_OK discovery client=" + Version.buildString()
+                + " build=" + host.version + " mode=" + host.mode.name() + " trailing=0");
+        }
+    }
+
     private static void loadWorld(byte[] compressed, String expectedName) {
         // NetworkIO closes its input. Keep the inflated bytes available to
         // ensure the client's reader consumed the entire world stream.
@@ -301,6 +324,7 @@ public final class SmokeJoin1597 {
         Vars.controlPath = new mindustry.ai.ControlPathfinder();
         Vars.pathfinder = new mindustry.ai.Pathfinder();
 
+        discover(port, trace);
         Client client = new Client(16384, 16384, new ArcNetProvider.PacketSerializer());
         CountDownLatch joinedTraffic = new CountDownLatch(3);
         CountDownLatch interactionResponses = new CountDownLatch(2);

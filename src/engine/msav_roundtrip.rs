@@ -882,6 +882,7 @@ mod tests {
             ground_navigation: parking_lot::Mutex::new(None),
             leg_navigation: parking_lot::Mutex::new(None),
             naval_navigation: parking_lot::Mutex::new(None),
+            hover_navigation: parking_lot::Mutex::new(None),
             save_path: PathBuf::from(format!("/tmp/{save_name}.json")),
             network_template: Arc::new(Vec::new()),
             persistence_dirty: AtomicBool::new(false),

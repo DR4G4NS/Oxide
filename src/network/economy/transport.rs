@@ -587,7 +587,8 @@ pub(crate) fn simulate_logistics(
         let Some(tile) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
         };
-        let Some(mut speed) = item_transport_speed(tile.block) else {
+        let Some(mut speed) = item_transport_speed(tile.block, world.game_state.simulation_version)
+        else {
             continue;
         };
         if matches!(tile.block, 262 | 263) {

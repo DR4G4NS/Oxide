@@ -127,17 +127,38 @@ fn conveyor_handoff_removes_only_fifo_head() {
 
 #[test]
 fn conveyor_speed_matches_current_client() {
-    assert_eq!(item_transport_speed(257), Some(0.046));
-    assert_eq!(item_transport_speed(258), Some(0.0801));
-    assert_eq!(item_transport_speed(260), Some(0.0801));
+    assert_eq!(
+        item_transport_speed(257, crate::compat_target::SimulationVersion::Current),
+        Some(0.046)
+    );
+    assert_eq!(
+        item_transport_speed(258, crate::compat_target::SimulationVersion::Current),
+        Some(0.0801)
+    );
+    assert_eq!(
+        item_transport_speed(260, crate::compat_target::SimulationVersion::Current),
+        Some(0.0801)
+    );
 }
 
 #[test]
 fn armored_conveyor_progress_across_requested_snapshot() {
+    use crate::compat_target::SimulationVersion;
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        armored_conveyor_trace(version);
+    }
+}
+
+fn armored_conveyor_trace(version: crate::compat_target::SimulationVersion) {
     use crate::network::codec::read_tcp_packet;
     use crate::network::protocol::BLOCK_SNAPSHOT_PACKET_ID;
     use crate::network::wire::encode_block_snapshot;
-    let world = erekir_test_world();
+    let mut world = erekir_test_world();
+    world.game_state.simulation_version = version;
+    let speed = match version {
+        crate::compat_target::SimulationVersion::Current => 0.0801,
+        crate::compat_target::SimulationVersion::Previous => 0.08,
+    };
     let pos = (10 << 16) | 10;
     world.tiles.insert(pos, erekir_tile(pos, 260, 0));
     let power = HashMap::new();
@@ -151,7 +172,7 @@ fn armored_conveyor_progress_across_requested_snapshot() {
         simulate_logistics(&world, 1.0, &power);
         if matches!(tick, 360 | 480) {
             let tile = world.tiles.get(&pos).unwrap().clone();
-            let expected = if tick == 360 { 8.0 * 0.0801 } else { 1.0 };
+            let expected = if tick == 360 { 8.0 * speed } else { 1.0 };
             assert_eq!(tile.conveyor_items.len(), 1);
             assert!((tile.conveyor_items[0].1 - expected).abs() < 0.00001);
             // Belts are client-predicted. A request uses the single-tile
@@ -166,7 +187,8 @@ fn armored_conveyor_progress_across_requested_snapshot() {
             assert_eq!(&packet[9..11], &260_i16.to_be_bytes());
             if let Some(dir) = std::env::var_os("OXIDE_CLIENT_FIXTURES") {
                 std::fs::write(
-                    std::path::PathBuf::from(dir).join(format!("armored-{tick}.bin")),
+                    std::path::PathBuf::from(dir)
+                        .join(format!("armored-{}-{tick}.bin", version.name())),
                     &packet[1..],
                 )
                 .unwrap();
@@ -1485,6 +1507,7 @@ fn erekir_test_world() -> DynamicWorld {
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("erekir-functional-test.json"),
         network_template: std::sync::Arc::new(Vec::new()),
         persistence_dirty: std::sync::atomic::AtomicBool::new(false),
@@ -10685,5 +10708,143 @@ fn beam_lanes_start_at_each_edge_and_stop_at_the_first_solid() {
             }
             assert!(beam_drill_facing(&world, &tile, &spec).is_empty());
         }
+    }
+}
+
+#[test]
+fn pathfinder_costs_and_first_steps_cover_every_tile_before_and_after_refresh() {
+    use crate::compat_target::SimulationVersion;
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        pathfinder_trace(version);
+    }
+}
+
+fn pathfinder_trace(version: crate::compat_target::SimulationVersion) {
+    use crate::network::codec::Writes;
+    use crate::network::combat::enemy::{build_navigation_field_toward, NavigationClass};
+    use crate::network::units::mining::choose_flow_step;
+
+    let mut world = erekir_test_world();
+    world.game_state.simulation_version = version;
+    world.floors.fill(33);
+    world.tile_data.resize(40 * 40, 0);
+    for y in 0..40 {
+        for x in 0..40 {
+            let i = y * 40 + x;
+            // A deep pond with a diagonal shore, a shipping channel and
+            // hazardous terrain. The cliff has one gap and a dark interior.
+            if (4..=12).contains(&x) && (6..=14).contains(&y) && (x, y) != (6, 8) {
+                world.floors[i] = 21;
+            }
+            if (18..=22).contains(&y) {
+                world.floors[i] = if y == 18 || y == 22 { 22 } else { 21 };
+            }
+            if (21..=23).contains(&x) && (4..=21).contains(&y) {
+                world.floors[i] = 30;
+            }
+            if x == 15 && (3..=32).contains(&y) && y != 19 {
+                world.base_blocks[i] = 80;
+                world.tile_data[i] = if y % 3 == 0 { 3 } else { 0 };
+            }
+            if (29..=31).contains(&x) && (24..=29).contains(&y) {
+                world.floors[i] = 31;
+            }
+        }
+    }
+    let mut data = Vec::new();
+    data.write_i(world.width).unwrap();
+    data.write_i(world.height).unwrap();
+    for i in 0..world.floors.len() {
+        data.write_s(world.floors[i]).unwrap();
+        data.write_s(world.base_blocks[i]).unwrap();
+        data.write_b(world.tile_data[i]).unwrap();
+    }
+
+    let structures = [
+        (10, 20, 216, 1, 180.0, false),
+        (14, 19, 228, 1, 100.0, true),
+        (16, 19, 228, 2, 100.0, false),
+        (19, 12, 218, 2, 320.0, false),
+        (18, 12, 216, 1, 130.0, false),
+        (11, 32, 216, 0, 200.0, false),
+        (34, 34, 339, 1, 3990.0, false),
+    ];
+    data.write_i(structures.len() as i32).unwrap();
+    for (x, y, block, team, hp, open) in structures {
+        let position = (x << 16) | y;
+        let mut tile = erekir_tile(position, block, 0);
+        tile.team = team;
+        tile.health = hp;
+        tile.door_open = open;
+        let radius = if block == 339 { 1 } else { 0 };
+        for dx in -radius..=radius {
+            for dy in -radius..=radius {
+                tile.occupied.push(((x + dx) << 16) | (y + dy));
+            }
+        }
+        world.tiles.insert(position, tile);
+        data.write_i(position).unwrap();
+        data.write_s(block).unwrap();
+        data.write_b(team).unwrap();
+        data.write_f(hp).unwrap();
+        data.write_bool(open).unwrap();
+    }
+    let types = [(0, 0), (43, 1), (25, 2), (49, 5)];
+    let goals = [(31, 20), (30, 9), (34, 34)];
+    data.write_i((types.len() * goals.len() * 2 * 2) as i32)
+        .unwrap();
+    for (unit_type, code) in types {
+        let class = NavigationClass::for_unit(unit_type);
+        for (x, y) in goals {
+            for (team, capture) in [(1, false), (2, true)] {
+                world.wave_rules.write().core_capture = capture;
+                let mut field = build_navigation_field_toward(&world, class, x, y, team);
+                assert_eq!(field.len(), 1600);
+                assert_eq!(
+                    field.passable[19 * 40 + 14],
+                    class != NavigationClass::Naval
+                        || version == crate::compat_target::SimulationVersion::Current
+                );
+                if class == NavigationClass::Ground {
+                    assert!(!field.passable[10 * 40 + 10]);
+                    assert!(field.passable[9 * 40 + 7], "diagonal shore");
+                    assert_eq!(field.passable[32 * 40 + 11], capture);
+                }
+                if class == NavigationClass::Naval {
+                    assert!(!field.passable[1]);
+                    assert!(field.passable[20 * 40 + 3]);
+                }
+                for refresh in [false, true] {
+                    if refresh {
+                        field.refresh_targets();
+                        assert_eq!(field[(y * 40 + x) as usize], 0);
+                    }
+                    data.write_b(code).unwrap();
+                    data.write_b(team).unwrap();
+                    data.write_i((x << 16) | y).unwrap();
+                    data.write_bool(capture).unwrap();
+                    data.write_bool(refresh).unwrap();
+                    for (i, weight) in field.iter().copied().enumerate() {
+                        let step = choose_flow_step(&field, 40, 40, i, |_| true).unwrap_or(i);
+                        assert!(step == i || (field.passable[step] && field[step] < weight));
+                        data.write_i(if weight == u32::MAX / 4 {
+                            -1
+                        } else {
+                            weight as i32
+                        })
+                        .unwrap();
+                        data.write_bool(field.passable[i]).unwrap();
+                        data.write_i(step as i32).unwrap();
+                    }
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_PATH_FIXTURES") {
+        std::fs::write(
+            std::path::PathBuf::from(dir).join(format!("pathfinder-{}.bin", version.name())),
+            data,
+        )
+        .unwrap();
     }
 }

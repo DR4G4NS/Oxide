@@ -62,6 +62,7 @@ fn block_limit_world() -> DynamicWorld {
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("block-limit-test.json"),
         network_template: Arc::new(Vec::new()),
         persistence_dirty: AtomicBool::new(false),
