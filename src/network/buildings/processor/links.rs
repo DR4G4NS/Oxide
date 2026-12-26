@@ -74,11 +74,11 @@ fn next_name(code: &LogicContainer, block: i16) -> Option<String> {
 pub(crate) fn reset_targets(world: &DynamicWorld, origin: i32, links: &[i32], removing: bool) {
     for pos in links {
         if let Some(mut target) = world.tiles.get_mut(pos) {
-            if target.disabled_by == Some(origin) {
+            if target.modifiers.disabled_by == Some(origin) {
                 if removing || target.block != 431 {
                     target.enabled = true;
                 }
-                target.disabled_by = None;
+                target.modifiers.disabled_by = None;
             }
         }
     }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::game::unit_types::{unit_missile_lifetime, unit_stats, unit_target_priority};
+use crate::game::unit_types::unit_missile_lifetime;
 use std::collections::HashMap;
 
 fn fire_target(pos: i32) -> Target {
@@ -67,58 +67,31 @@ impl Gun<'_> {
                 }
             }
         }
-        let mut best: Option<(f32, f32, i32, ProjectileHit)> = None;
-        let mut consider = |u: &EnemyUnit, hit: ProjectileHit| {
-            if u.team == self.tile.team || u.team == 0 || u.health <= 0.0 {
-                return;
-            }
-            let Some(body) = unit_stats(u.unit_type) else {
-                return;
-            };
-            if !(body.targetable || body.vulnerable_with_payloads && !u.payloads.is_empty()) {
-                return;
-            }
-            let target = Target::unit(u);
-            if !(if target.flying { s.air } else { s.ground }) || !target.within(self.origin, range)
-            {
-                return;
-            }
-            if s.ground && !a.missiles && unit_missile_lifetime(u.unit_type).is_some() {
-                return;
-            }
-            let dx = u.x - self.origin.0;
-            let dy = u.y - self.origin.1;
-            let d2 = dx * dx + dy * dy;
-            let cost = match rank {
-                1 => -body.health + d2 / 6400.0,
-                2 => -(counts.get(&cluster(u)).copied().unwrap_or(0) as f32) + d2.sqrt() * 0.003,
-                _ => d2,
-            };
-            let priority = unit_target_priority(u.unit_type);
-            if best.is_none_or(|(prev, old, id, _)| {
-                priority > prev || (priority == prev && (cost, u.id) < (old, id))
-            }) {
-                best = Some((priority, cost, u.id, hit));
-            }
-        };
-        for u in self.world.enemies.iter() {
-            consider(&u, ProjectileHit::Unit(u.id));
-        }
-        if s.air {
-            let players: Vec<_> = self
-                .world
-                .players
-                .iter()
-                .filter(|p| !p.dead && p.team != self.tile.team)
-                .map(|p| p.unit_id)
-                .collect();
-            for id in players {
-                if let Some(u) = crate::network::combat::avatar::body(self.world, id) {
-                    consider(&u, ProjectileHit::Player(id));
+        targeting::enemy_unit(
+            self.world,
+            self.tile.team,
+            s.air,
+            s.ground,
+            |u, body, target| {
+                if !target.within(self.origin, range) {
+                    return None;
                 }
-            }
-        }
-        best.map(|v| v.3).or_else(|| {
+                if s.ground && !a.missiles && unit_missile_lifetime(u.unit_type).is_some() {
+                    return None;
+                }
+                let dx = u.x - self.origin.0;
+                let dy = u.y - self.origin.1;
+                let d2 = dx * dx + dy * dy;
+                Some(match rank {
+                    1 => -body.health + d2 / 6400.0,
+                    2 => {
+                        -(counts.get(&cluster(u)).copied().unwrap_or(0) as f32) + d2.sqrt() * 0.003
+                    }
+                    _ => d2,
+                })
+            },
+        )
+        .or_else(|| {
             if !(s.ground && s.blocks && a.blocks) {
                 return None;
             }

@@ -7,7 +7,7 @@ use crate::network::{
     outbound::NOOP,
 };
 
-fn save(dir: &str, data: Vec<u8>) {
+pub(super) fn save(dir: &str, data: Vec<u8>) {
     if let Some(folder) = std::env::var_os("OXIDE_TURRET_FIXTURES") {
         std::fs::write(std::path::Path::new(&folder).join(dir), data).unwrap();
     }

@@ -50,6 +50,7 @@ pub struct NetworkMap {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NetworkBuilding {
+    pub modifiers: crate::game::building::BuildingModifiers,
     /// Subclass revision at the start of the map chunk.
     pub revision: u8,
     pub position: i32,
@@ -1912,6 +1913,7 @@ fn read_network_map_remapped(
                 let mut power_status = 0.0;
                 let mut liquids = Vec::new();
                 let mut enabled = true;
+                let mut modifiers = crate::game::building::BuildingModifiers::default();
                 if raw_rotation & 0x80 != 0 {
                     let version = cursor.read_u8()?;
                     if version >= 1 {
@@ -1957,10 +1959,17 @@ fn read_network_map_remapped(
                         }
                     }
                     if module_bits & 16 != 0 {
-                        advance(cursor, 8, chunk_end)?;
+                        modifiers.time_scale = cursor.read_f32::<BigEndian>()?;
+                        modifiers.remaining_ticks = cursor.read_f32::<BigEndian>()?;
+                        if !modifiers.valid() {
+                            return Err(Error::new(
+                                ErrorKind::InvalidData,
+                                "invalid building time scale",
+                            ));
+                        }
                     }
                     if module_bits & 32 != 0 {
-                        advance(cursor, 4, chunk_end)?;
+                        modifiers.disabled_by = Some(cursor.read_i32::<BigEndian>()?);
                     }
                     if version <= 2 {
                         advance(cursor, 1, chunk_end)?;
@@ -1969,13 +1978,20 @@ fn read_network_map_remapped(
                         advance(cursor, 2, chunk_end)?;
                     }
                     if version == 4 {
-                        advance(cursor, 8, chunk_end)?;
+                        modifiers.visible_flags = cursor.read_u64::<BigEndian>()?;
                     }
                 }
                 let extra_start = cursor.position() as usize;
+                if extra_start > chunk_end {
+                    return Err(Error::new(
+                        ErrorKind::UnexpectedEof,
+                        "building modules exceed chunk",
+                    ));
+                }
                 let x = (index % usize::from(width)) as i32;
                 let y = (index / usize::from(width)) as i32;
                 buildings.push(NetworkBuilding {
+                    modifiers,
                     revision,
                     position: (x << 16) | y,
                     block,
@@ -2390,6 +2406,59 @@ mod tests {
         out.push(0);
         out.push(14);
         out
+    }
+
+    #[test]
+    fn optional_building_modules_survive_both_map_and_checkpoint_round_trips() {
+        use crate::game::building::BuildingModifiers;
+        use crate::network::world::DynamicTile;
+        let mut tile = DynamicTile {
+            block: 359,
+            team: 1,
+            health: 320.,
+            power_links: vec![0x10002, 0x20003],
+            power_stored: 0.375,
+            modifiers: BuildingModifiers {
+                disabled_by: Some(0x40004),
+                visible_flags: 1 << 63 | 1 << 5,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        tile.modifiers.apply_boost(1.75, 60.);
+        tile.modifiers.update(1.25);
+        tile.modifiers.apply_boost(1.5, 600.);
+        assert_eq!(tile.modifiers.remaining_ticks, 58.75);
+        super::super::save_io::apply_msav_building_tail(&mut tile, &77.25f32.to_be_bytes())
+            .unwrap();
+        let chunk =
+            super::super::save_io::write_msav_building_chunk_for_version(&tile, 13).unwrap();
+        let mut map = vec![0, 1, 0, 1, 0, 31, 0, 0, 0];
+        map.extend_from_slice(&tile.block.to_be_bytes());
+        map.extend_from_slice(&[1, 1]);
+        let start = map.len();
+        map.extend_from_slice(&chunk);
+        let decoded = read_network_map(&mut Cursor::new(&map)).unwrap();
+        let restored =
+            crate::network::wire::bootstrap::network_building_tile(&decoded.buildings[0], vec![0]);
+        assert_eq!(tile.modifiers, restored.modifiers);
+        assert_eq!(tile.power_links, restored.power_links);
+        assert_eq!(tile.power_stored, restored.power_stored);
+        assert_eq!(restored.turret.as_ref().unwrap().rotation, 77.25);
+        let json = serde_json::to_vec(&restored).unwrap();
+        let mut copy: DynamicTile = serde_json::from_slice(&json).unwrap();
+        assert_eq!(copy.modifiers, tile.modifiers);
+        copy.modifiers.update(58.75);
+        assert_eq!(copy.modifiers.time_scale, 1.);
+        assert_eq!(copy.modifiers.remaining_ticks, 0.);
+
+        for len in 7..chunk.len() - 8 {
+            map[start..start + 4].copy_from_slice(&(len as i32).to_be_bytes());
+            assert!(
+                read_network_map(&mut Cursor::new(&map)).is_err(),
+                "short base {len}"
+            );
+        }
     }
 
     #[test]

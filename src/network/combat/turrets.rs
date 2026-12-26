@@ -4,6 +4,7 @@
 use super::*;
 use crate::network::buildings::snapshot::dynamic_tile_health;
 use crate::network::world::*;
+mod defense;
 mod driver;
 pub(crate) fn projectile_direct_heal_percent(bullet_id: i16) -> Option<f32> {
     let b = crate::game::bullet_catalog::bullet_stats(bullet_id)?;
@@ -225,7 +226,7 @@ fn load_base_turrets(world: &DynamicWorld) {
     let entries: Vec<_> = world
         .base_buildings
         .iter()
-        .filter(|b| crate::game::turrets::turret(b.block).is_some() && b.health > 0.0)
+        .filter(|b| crate::game::turrets::combat_turret(b.block) && b.health > 0.0)
         .map(|b| b.key().to_owned())
         .collect();
     for key in entries {
@@ -301,7 +302,7 @@ pub(crate) fn simulate_turrets(
     let mut keys: Vec<_> = world
         .tiles
         .iter()
-        .filter(|t| crate::game::turrets::turret(t.block).is_some())
+        .filter(|t| crate::game::turrets::combat_turret(t.block))
         .map(|t| *t.key())
         .collect();
     keys.sort_unstable();
@@ -310,16 +311,18 @@ pub(crate) fn simulate_turrets(
         let Some(tile) = world.tiles.get(&key).map(|t| t.clone()) else {
             continue;
         };
-        changed |= driver::step(
-            world,
-            out,
-            tile,
-            delta,
-            driver::Phase::Building(power.get(&key).copied().unwrap_or(0.0)),
-        );
+        let energy = power.get(&key).copied().unwrap_or(0.0);
+        changed |= if let Some(spec) = crate::game::turrets::support(tile.block) {
+            defense::step(world, out, tile, spec, delta, energy)
+        } else {
+            driver::step(world, out, tile, delta, driver::Phase::Building(energy))
+        };
     }
     changed
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod support_tests;

@@ -42,7 +42,7 @@ pub fn simulate_mass_drivers(
     for key in &keys {
         if let Some(mut driver) = world.tiles.get_mut(key) {
             let efficiency = power.get(key).copied().unwrap_or(0.0);
-            let scaled_delta = delta_ticks * building_time_scale(world, *key);
+            let scaled_delta = delta_ticks * driver.modifiers.time_scale;
             driver.production_progress =
                 (driver.production_progress - scaled_delta * efficiency).max(0.0);
             for (_, _, _, remaining) in &mut driver.mass_driver_incoming {
@@ -289,8 +289,8 @@ pub fn simulate_generators(world: &DynamicWorld, delta_ticks: f32) -> bool {
         }
         if generator.production_progress > 0.0 {
             generator.production_progress = (generator.production_progress
-                - delta_ticks * building_time_scale(world, key))
-            .max(0.0);
+                - delta_ticks * generator.modifiers.time_scale)
+                .max(0.0);
             if generator.production_progress == 0.0 {
                 generator.stored_item = -1;
             }
@@ -367,16 +367,14 @@ pub fn simulate_impact_reactors(world: &DynamicWorld, delta_ticks: f32) -> bool 
     let mut changed = false;
     let power = crate::network::economy::compute_power_efficiency(world);
     for key in keys {
-        // Snapshot power.status and overdrive scale before mutating the
-        // reactor tile (DM004).
+        // Power is sampled before mutating the reactor.
         let status = power.get(&key).copied().unwrap_or(0.0);
-        let time_scale = building_time_scale(world, key);
         let Some(mut reactor) = world.tiles.get_mut(&key) else {
             continue;
         };
         let fuel_item = 14;
         let duration = 140.0;
-        let scaled_delta = delta_ticks * time_scale;
+        let scaled_delta = delta_ticks * reactor.modifiers.time_scale;
 
         let cryo_amount = crate::network::economy::stored_liquid_amount(&reactor, 3);
         let cryo_rate = (0.25 * scaled_delta).min(cryo_amount);

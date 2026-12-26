@@ -18,7 +18,7 @@ public final class CheckBuildingBodies {
         build.set(128,128);
         return build;
     }
-    static void check(Block block,byte revision,byte[] raw,boolean save) {
+    static void check(Block block,byte revision,byte[] raw,boolean save,boolean extra) {
         String label=block.id+" "+block.name+(save?" save":" sync");
         try {
             var t=create(block);
@@ -31,6 +31,18 @@ public final class CheckBuildingBodies {
             var live=new ByteArrayOutputStream();
             create(block).writeBase(Writes.get(new DataOutputStream(live)));
             byte expected=live.toByteArray()[8];
+            if(extra){
+                expected |= 48;
+                if(t.timeScale()!=1.75f || t.lastDisabler!=Vars.world.build(2,2)
+                    || t.visibleFlags!=(Long.MIN_VALUE|0x402L) || raw[6]!=4)
+                    throw new AssertionError("lost time scale, disabler or visibility");
+                var modified=new ByteArrayOutputStream();
+                t.writeBase(Writes.get(new DataOutputStream(modified)));
+                byte[] header=modified.toByteArray();
+                var read=new DataInputStream(new ByteArrayInputStream(header,header.length-22,22));
+                if(read.readFloat()!=1.75f||read.readFloat()!=17.25f||read.readInt()!=((2<<16)|2))
+                    throw new AssertionError("lost modifiers on round trip");
+            }
             if(raw[8]!=expected)throw new AssertionError("modules "+raw[8]+" JAR "+expected);
             ++count;
         }catch(Throwable error){
@@ -41,18 +53,22 @@ public final class CheckBuildingBodies {
     public static void main(String[] args) throws Exception{
         Version.init();
         CheckTerrain.init();
+        Vars.world.tile(2,2).setBlock(mindustry.content.Blocks.microProcessor,Team.sharded,0);
+        Vars.state.rules.fog=true;
         var path=Path.of(args[0],"block-bodies.bin");
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
             for(var block:Vars.content.blocks()){
                 if(!block.hasBuilding())continue;
-                if(in.readShort()!=block.id)throw new AssertionError("ID "+block.id);
-                if(in.readBoolean()!=block.flags.contains(mindustry.world.meta.BlockFlag.synced))
-                    throw new AssertionError("periodic sync "+block.name);
-                byte version=in.readByte();
-                byte[] sync=in.readNBytes(in.readInt());
-                byte[] save=in.readNBytes(in.readInt());
-                check(block, version, sync, false);
-                check(block, save[0], Arrays.copyOfRange(save,1,save.length), true);
+                for(boolean extra:new boolean[]{false,true}){
+                    if(in.readShort()!=block.id)throw new AssertionError("ID "+block.id);
+                    if(in.readBoolean()!=block.flags.contains(mindustry.world.meta.BlockFlag.synced))
+                        throw new AssertionError("periodic sync "+block.name);
+                    byte version=in.readByte();
+                    byte[] sync=in.readNBytes(in.readInt());
+                    byte[] save=in.readNBytes(in.readInt());
+                    check(block, version, sync, false,extra);
+                    check(block, save[0], Arrays.copyOfRange(save,1,save.length), true,extra);
+                }
             }
             if(in.read()!=-1)throw new AssertionError("extra building records");
         }

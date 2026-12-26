@@ -7,6 +7,7 @@ fn main() {
     generate_stats("item", "ItemStats");
     generate_stats("liquid", "LiquidStats");
     generate_stats("bullet", "BulletStats");
+    generate_stats("support", "SupportStats");
     generate_stats("turret", "TurretStats");
     generate_stats("ordnance", "OrdnanceStats");
     generate_stats("barrel", "BarrelStats");

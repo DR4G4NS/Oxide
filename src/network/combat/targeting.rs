@@ -7,7 +7,7 @@ use crate::network::{
         construction::{building_world_center, effective_block},
         snapshot::{dynamic_tile_health, is_core_block},
     },
-    world::{registered_core_teams, team_core_snapshot, DynamicWorld, ProjectileHit},
+    world::{registered_core_teams, team_core_snapshot, DynamicWorld, EnemyUnit, ProjectileHit},
 };
 
 type Point = (f32, f32);
@@ -114,6 +114,93 @@ pub(super) fn locked(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Opti
             .filter(|s| s.team != team)
             .map(|s| s.target()),
     }
+}
+
+/// Both standard and tractor turrets prioritize the unit type before the
+/// individual weapon's distance or cost. Avatars are stored separately.
+pub(super) fn enemy_unit(
+    world: &DynamicWorld,
+    team: u8,
+    air: bool,
+    ground: bool,
+    mut cost: impl FnMut(&EnemyUnit, &crate::game::unit_types::UnitStats, Target) -> Option<f32>,
+) -> Option<ProjectileHit> {
+    use crate::game::unit_types::{unit_stats, unit_target_priority};
+    if team == 0 {
+        return None;
+    }
+    let fog = {
+        let mode = *world.game_state.mode.read();
+        let rules = world.wave_rules.read();
+        rules.fog && !rules.team_is_ai(team, mode, rules.pvp)
+    };
+    let mut best: Option<(f32, f32, i32, ProjectileHit)> = None;
+    let mut consider = |u: &EnemyUnit, hit: ProjectileHit| {
+        if u.team == team || u.team == 0 || u.health <= 0.0 {
+            return;
+        }
+        let Some(body) = unit_stats(u.unit_type) else {
+            return;
+        };
+        if !(body.targetable || body.vulnerable_with_payloads && !u.payloads.is_empty()) {
+            return;
+        }
+        let target = Target::unit(u);
+        if !(if target.flying { air } else { ground }) {
+            return;
+        }
+        let Some(score) = cost(u, body, target) else {
+            return;
+        };
+        if fog && !visible(world, team, target) {
+            return;
+        }
+        let priority = unit_target_priority(u.unit_type);
+        if best.is_none_or(|(prev, old, id, _)| {
+            priority > prev || (priority == prev && (score, u.id) < (old, id))
+        }) {
+            best = Some((priority, score, u.id, hit));
+        }
+    };
+    for u in world.enemies.iter() {
+        consider(&u, ProjectileHit::Unit(u.id));
+    }
+    if air {
+        let players: Vec<_> = world
+            .players
+            .iter()
+            .filter(|p| !p.dead && p.team != team)
+            .map(|p| p.unit_id)
+            .collect();
+        for id in players {
+            if let Some(u) = super::avatar::body(world, id) {
+                consider(&u, ProjectileHit::Player(id));
+            }
+        }
+    }
+    best.map(|v| v.3)
+}
+
+fn visible(world: &DynamicWorld, team: u8, target: Target) -> bool {
+    use super::enemy::world_to_tile_in_map;
+    let at = |dx, dy| {
+        let x = world_to_tile_in_map(target.point.0 + dx, world.width.max(1));
+        let y = world_to_tile_in_map(target.point.1 + dy, world.height.max(1));
+        world
+            .game_state
+            .extras
+            .fog_visible
+            .contains_key(&(team, (x << 16) | y))
+    };
+    let r = target.radius;
+    if r <= 8.0 {
+        return at(0.0, 0.0);
+    }
+    [-r, 0., r].into_iter().any(|x| {
+        [-r, 0., r]
+            .into_iter()
+            .any(|y| (x != 0. || y != 0.) && at(x, y))
+    })
 }
 
 pub(super) fn find_building(

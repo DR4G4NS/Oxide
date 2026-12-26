@@ -311,7 +311,10 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
     let tiles = DashMap::new();
     for mut tile in saved {
         crate::network::buildings::logic_io::restore_canvas(&mut tile);
-        if !tile.valid_building_data() || !crate::network::buildings::turret::restore(&mut tile) {
+        if !tile.modifiers.valid()
+            || !tile.valid_building_data()
+            || !crate::network::buildings::turret::restore(&mut tile)
+        {
             continue;
         }
         let x = (tile.position >> 16) as i16 as i32;

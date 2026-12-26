@@ -1320,11 +1320,6 @@ fn write_building_base(
             tile.power_stored,
         );
     }
-    out.extend_from_slice(&tile.health.to_be_bytes());
-    out.push((tile.rotation & 0x7f) | 0x80);
-    out.push(tile.team);
-    out.push(3); // no fog: base format version
-    out.push(u8::from(tile.enabled));
     // Preserve injected modules and storage aliases in legacy saves.
     let block = crate::game::content::block_stats(tile.block);
     let has_items =
@@ -1334,7 +1329,7 @@ fn write_building_base(
         block.has_liquids || tile.stored_liquid >= 0 || !tile.liquid_inventory.is_empty();
     let bitmask =
         u8::from(has_items) | (u8::from(has_power) << 1) | (u8::from(has_liquids) << 2) | (1 << 3); // consume module is always present in v11
-    out.push(bitmask);
+    crate::network::buildings::base::header(out, tile, bitmask)?;
     if has_items {
         let entries: Vec<(i16, i32)> = tile
             .inventory
@@ -1387,9 +1382,7 @@ fn write_building_base(
         382 | 383 | 389..=392 => (tile.payload_progress.clamp(0.0, 1.0) * 255.0) as u8,
         _ => 255,
     };
-    out.push(efficiency);
-    out.push(efficiency);
-    Ok(())
+    crate::network::buildings::base::finish(out, tile, efficiency, efficiency)
 }
 
 fn write_building_tail(
@@ -1650,6 +1643,9 @@ pub fn apply_msav_building_tail(
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
         use crate::network::buildings::turret;
         return turret::read_tail(tile, extra, turret::revision(stats), stats);
+    }
+    if crate::game::turrets::support(tile.block).is_some() {
+        return crate::network::buildings::turret::read_rotation(tile, extra);
     }
     match tile.block {
         430 | 431 | 437..=442 | 445 | 446 => crate::network::buildings::logic_io::read_tail(
@@ -2392,7 +2388,7 @@ mod tests {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
-            disabled_by: None,
+            modifiers: Default::default(),
             building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
@@ -2852,7 +2848,7 @@ mod tests {
                     door_open: false,
                     shield: 0.0,
                     light_color: -1,
-                    disabled_by: None,
+                    modifiers: Default::default(),
                     building_data: None,
                     memory: vec![],
                     duct_rec_dir: 0,
@@ -3334,7 +3330,7 @@ mod tests {
                 door_open: false,
                 shield: 0.0,
                 light_color: -1,
-                disabled_by: None,
+                modifiers: Default::default(),
                 building_data: None,
                 memory: vec![],
                 duct_rec_dir: 0,

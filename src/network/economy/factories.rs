@@ -398,7 +398,7 @@ pub(crate) fn simulate_factories(
             let efficiency = power.get(&key).copied().unwrap_or(1.0);
             if efficiency > 0.0 {
                 let boost = attribute_crafter_boost(world, snapshot.block, snapshot.position);
-                let time_scale = building_time_scale(world, key);
+                let time_scale = snapshot.modifiers.time_scale;
                 let crafted = if let Some(mut factory) = world.tiles.get_mut(&key) {
                     factory.production_progress += delta_ticks * time_scale * efficiency * boost;
                     if factory.production_progress >= recipe.craft_time {
@@ -496,7 +496,7 @@ pub(crate) fn simulate_separators(
             continue;
         }
         let crafted = if let Some(mut sep) = world.tiles.get_mut(&key) {
-            sep.production_progress += delta_ticks * building_time_scale(world, key) * efficiency;
+            sep.production_progress += delta_ticks * snapshot.modifiers.time_scale * efficiency;
             if sep.production_progress >= spec.craft_time {
                 sep.production_progress %= spec.craft_time;
                 // consume slag (and scrap for the disassembler)
@@ -747,7 +747,7 @@ pub(crate) fn simulate_unit_factories(
         let build_speed_multiplier = rules.unit_build_speed_multiplier.max(0.0)
             * rules.team_rule(snapshot.team).unit_build_speed_multiplier;
         // DashMap: snapshot overdrive before the factory get_mut.
-        let time_scale = building_time_scale(world, key);
+        let time_scale = snapshot.modifiers.time_scale;
         changed = true;
         if let Some(mut factory) = world.tiles.get_mut(&key) {
             factory.production_progress +=
@@ -1259,7 +1259,7 @@ pub(crate) fn simulate_reconstructors(
         };
         let rules = world.wave_rules.read();
         let input_type = held.unit_type;
-        let time_scale = building_time_scale(world, key);
+        let time_scale = snapshot.modifiers.time_scale;
         let delta = delta_ticks.max(0.0) * time_scale;
         // acceptPayload checks the output ban at insertion. A payload
         // already in the machine uses hasUpgrade, which checks the input.
@@ -1516,7 +1516,7 @@ pub(crate) fn simulate_liquid_factories(
             continue;
         }
         let boost = attribute_crafter_boost(world, snapshot.block, snapshot.position);
-        let time_scale = building_time_scale(world, key);
+        let time_scale = snapshot.modifiers.time_scale;
         let crafted = if let Some(mut factory) = world.tiles.get_mut(&key) {
             factory.production_progress += delta_ticks * time_scale * efficiency * boost;
             if factory.production_progress >= recipe.craft_time {

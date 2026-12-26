@@ -47,7 +47,6 @@ fn block_limit_world() -> DynamicWorld {
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
         force_fields: DashMap::new(),
         tiles: DashMap::new(),

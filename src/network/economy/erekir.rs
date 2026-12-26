@@ -445,8 +445,7 @@ pub(crate) fn simulate_erekir_ducts(
                     continue;
                 }
                 let speed = duct_speed(snapshot.block);
-                let step =
-                    delta_ticks * building_time_scale(world, *key) * efficiency * (2.0 / speed);
+                let step = delta_ticks * snapshot.modifiers.time_scale * efficiency * (2.0 / speed);
                 let threshold = 1.0 - 1.0 / speed;
                 if snapshot.transport_progress + step < threshold {
                     if let Some(mut tile) = world.tiles.get_mut(key) {
@@ -555,7 +554,7 @@ pub(crate) fn simulate_erekir_ducts(
                 // (Blocks.java v158.1) -> 60/4 = 15 items/s. Regression: the
                 // port used a 1.0 threshold (one item per tick, 4x too fast).
                 let mut timer =
-                    snapshot.transport_progress + delta_ticks * building_time_scale(world, *key);
+                    snapshot.transport_progress + delta_ticks * snapshot.modifiers.time_scale;
                 let unload_item = configured_item_local(&snapshot.config);
                 let mut offset = snapshot.unloader_offset;
                 while timer >= duct_speed(278) {
@@ -620,7 +619,7 @@ pub(crate) fn simulate_erekir_ducts(
                 // efficiency 0 the official still reels at eff = 1 for 279,
                 // which `efficiency + 1.0` reproduces (259: base 0).
                 let step = delta_ticks
-                    * building_time_scale(world, *key)
+                    * snapshot.modifiers.time_scale
                     * (efficiency + if snapshot.block == 279 { 1.0 } else { 0.0 });
                 let front = offset_position(*key, snapshot.rotation);
                 let back = offset_position(*key, (snapshot.rotation + 2) % 4);
@@ -750,7 +749,7 @@ pub(crate) fn simulate_erekir_ducts(
                     continue;
                 }
                 let mut progress = snapshot.production_progress
-                    + delta_ticks * building_time_scale(world, *key) * efficiency;
+                    + delta_ticks * snapshot.modifiers.time_scale * efficiency;
                 if progress >= duct_speed(280) {
                     progress %= duct_speed(280);
                     let items: Vec<i16> = snapshot
@@ -1500,7 +1499,7 @@ pub(crate) fn simulate_erekir_drills(
             continue;
         };
         let facing = beam_drill_facing(world, &snapshot, &spec);
-        let scale = building_time_scale(world, key);
+        let scale = snapshot.modifiers.time_scale;
         let delta = delta_ticks.max(0.0) * scale;
         let active = snapshot.enabled
             && !facing.is_empty()
@@ -2113,7 +2112,7 @@ pub(crate) fn simulate_erekir_crafters(
                 }
                 let crafted = if let Some(mut factory) = world.tiles.get_mut(&key) {
                     factory.production_progress +=
-                        delta_ticks * building_time_scale(world, key) * efficiency;
+                        delta_ticks * snapshot.modifiers.time_scale * efficiency;
                     if factory.production_progress >= 50.0 {
                         factory.production_progress %= 50.0;
                         inventory_remove(&mut factory.inventory, 3, 1);
@@ -2154,7 +2153,7 @@ pub(crate) fn simulate_erekir_crafters(
                 }
                 let crafted = if let Some(mut factory) = world.tiles.get_mut(&key) {
                     factory.production_progress +=
-                        delta_ticks * building_time_scale(world, key) * efficiency;
+                        delta_ticks * snapshot.modifiers.time_scale * efficiency;
                     if factory.production_progress >= 120.0 {
                         factory.production_progress %= 120.0;
                         // Continuous ozone consumption 2/60 * 120s craft.
@@ -2206,7 +2205,7 @@ fn simulate_liquid_crafter(
         1.0
     };
     let mut inc = if snapshot.enabled {
-        delta.max(0.0) * building_time_scale(world, key) * power.max(0.0) * heat_efficiency
+        delta.max(0.0) * snapshot.modifiers.time_scale * power.max(0.0) * heat_efficiency
     } else {
         0.0
     };

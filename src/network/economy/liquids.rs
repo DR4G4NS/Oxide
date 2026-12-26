@@ -536,7 +536,7 @@ pub(crate) fn simulate_liquids(
             continue;
         };
         let efficiency = power.get(key).copied().unwrap_or(1.0);
-        let time_scale = building_time_scale(world, *key);
+        let time_scale = snapshot.modifiers.time_scale;
         let Some(capacity) = liquid_capacity(snapshot.block) else {
             continue;
         };
@@ -616,8 +616,7 @@ pub(crate) fn simulate_liquids(
             if conduit || is_liquid_source || dump_scaling.is_some() || bridge_link.is_some() {
                 source_amount
             } else {
-                (delta_ticks * building_time_scale(world, key) * 1.2 * efficiency)
-                    .min(source_amount)
+                (delta_ticks * snapshot.modifiers.time_scale * 1.2 * efficiency).min(source_amount)
             };
         for target in targets {
             if remaining_transfer <= 0.0001 {

@@ -50,6 +50,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportLogicIds.java"),
          str(REPO_ROOT / "tools/inspect/ExportLogicStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportStatusStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportSupportStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
@@ -73,6 +74,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTurretStacks.java"),
          str(REPO_ROOT / "tools/inspect/CheckTurretFire.java"),
          str(REPO_ROOT / "tools/inspect/CheckTurretHits.java"),
+         str(REPO_ROOT / "tools/inspect/CheckSupportTurrets.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeathWeapons.java"),
          str(REPO_ROOT / "tools/inspect/CheckBurst.java"),
@@ -219,7 +221,7 @@ def main() -> int:
     if movement.returncode or movement.stdout != (REPO_ROOT / "src/game/unit_movement.tsv").read_text():
         fail(f"Unit movement table differs from initialized target JAR:\n{movement.stderr}")
     print("OK initialized unit movement table")
-    for family in ("Unit", "Block", "Logic", "Status", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Logic", "Status", "Support", "Item", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
         if family in ("Barrel", "Ordnance"):
             exporter = ["ExportTurretStats", family.lower()]
@@ -314,7 +316,7 @@ def main() -> int:
         ], "CheckWorldSave", "OK full MSAV assembler tiers=6")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "initialized_buildings_consume_the_complete_sync_and_msav_body",
-        ], "CheckBuildingBodies", f"OK building bodies build={target.build} frames=564")
+        ], "CheckBuildingBodies", f"OK building bodies build={target.build} frames=1128")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "typed_memory_preserves_objects_numbers_and_permissions_across_480_ticks",
         ], "CheckMemory", f"OK typed memory build={target.build} ticks=1440 reads=4320 saves=24")
@@ -374,6 +376,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "autonomous_turrets_match_damage_coolant_and_power_across_live_hits",
         ], "CheckTurretHits", f"OK turret hits build={target.build} ticks=34560 shots=5203 hits=61 bodies=186455")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
+            "tractor_and_point_defense_track_turns_hits_and_power_over_two_sync_periods",
+        ], "CheckSupportTurrets", f"OK support turrets build={target.build} ticks=1440 snapshots=18")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "turret_stacks_preserve_order_across_sync_reload_and_repeated_deliveries",
         ], "CheckTurretStacks", f"OK turret stacks build={target.build} blocks=26 ticks=8160 frames=69")

@@ -200,7 +200,10 @@ fn link_toggle_preserves_variables_validates_team_range_and_resets_only_owned_di
     assert!(toggle(&world, pos, second));
     simulate_logic(&world, &out, 4.);
     assert!(!world.tiles.get(&CELL).unwrap().enabled);
-    assert_eq!(world.tiles.get(&CELL).unwrap().disabled_by, Some(pos));
+    assert_eq!(
+        world.tiles.get(&CELL).unwrap().modifiers.disabled_by,
+        Some(pos)
+    );
     assert_eq!(
         world.logic_executors.get(&pos).unwrap().links,
         [CELL, second]
@@ -220,7 +223,7 @@ fn link_toggle_preserves_variables_validates_team_range_and_resets_only_owned_di
     {
         let mut target = world.tiles.get_mut(&CELL).unwrap();
         target.enabled = false;
-        target.disabled_by = Some(second);
+        target.modifiers.disabled_by = Some(second);
     }
     assert!(toggle(&world, pos, CELL));
     assert!(!world.tiles.get(&CELL).unwrap().enabled);

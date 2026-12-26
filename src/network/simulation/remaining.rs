@@ -1,6 +1,6 @@
 //! Remaining audit-register simulation: fog, weather, map objectives,
 //! map-area clamp, air-use-spawns placement, payload source/void,
-//! tractor/point-defense turrets 356/359, ForceProjector explosion absorb.
+//! ForceProjector explosion absorb.
 
 use crate::game::content::{block_build_time, block_size, unit_movement};
 use crate::network::outbound::FrameEmit;
@@ -13,8 +13,6 @@ use crate::state::game_state::{MapObjectiveKind, WorldExtras};
 pub(crate) const FORCE_PROJECTOR_BLOCK: i16 = 249;
 pub(crate) const PAYLOAD_SOURCE: i16 = 416;
 pub(crate) const PAYLOAD_VOID: i16 = 417;
-pub(crate) const PARALLAX: i16 = 356;
-pub(crate) const SEGMENT: i16 = 359;
 
 /// Regular hexagon occupancy (ForceProjector.sides = 6).
 pub(crate) fn in_regular_hexagon(
@@ -109,7 +107,6 @@ pub(crate) fn simulate_remaining(
     changed |= tick_objectives(world, out, delta);
     changed |= clamp_map_area(world);
     changed |= simulate_payload_source_void(world, delta);
-    changed |= simulate_parallax_and_segment(world, delta, power);
     changed |= simulate_campaign_pads(world, delta, power);
     for id in world.game_state.extras.take_unit_kills() {
         crate::network::combat::kill_enemy(world, out, id);
@@ -558,83 +555,6 @@ fn ghost_tile(position: i32, block: i16, team: u8) -> DynamicTile {
         "config": []
     }))
     .expect("DynamicTile serde defaults")
-}
-
-fn simulate_parallax_and_segment(
-    world: &DynamicWorld,
-    delta: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<(i32, i16, u8)> = world
-        .tiles
-        .iter()
-        .filter(|tile| matches!(tile.block, PARALLAX | SEGMENT) && tile.enabled)
-        .map(|tile| (*tile.key(), tile.block, tile.team))
-        .collect();
-    let mut changed = false;
-    for (key, block, team) in keys {
-        let efficiency = power.get(&key).copied().unwrap_or(0.0);
-        if efficiency < 0.01 {
-            continue;
-        }
-        let tx = (key >> 16) as i16 as f32 * 8.0;
-        let ty = key as i16 as f32 * 8.0;
-        if block == PARALLAX {
-            let range = 300.0;
-            let target = world
-                .enemies
-                .iter()
-                .filter(|unit| unit.team != team && unit_movement(unit.unit_type).flying)
-                .filter_map(|unit| {
-                    let dist = (unit.x - tx).hypot(unit.y - ty);
-                    (dist <= range && dist > 1.0).then_some((unit.id, dist, unit.x, unit.y))
-                })
-                .min_by(|left, right| left.1.total_cmp(&right.1));
-            if let Some((id, dist, ux, uy)) = target {
-                let pull = (16.0 + 9.0 * (1.0 - dist / range)) * delta * efficiency;
-                if let Some(mut unit) = world.enemies.get_mut(&id) {
-                    unit.x += (tx - ux) / dist * pull;
-                    unit.y += (ty - uy) / dist * pull;
-                    unit.health = (unit.health - 0.5 * delta * efficiency).max(0.0);
-                    changed = true;
-                }
-            }
-            continue;
-        }
-        let range = 180.0;
-        let mut best: Option<(i32, f32)> = None;
-        for projectile in world.projectiles.iter() {
-            if projectile.team == team
-                || !crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
-                    .is_some_and(|b| b.hittable)
-            {
-                continue;
-            }
-            let (px, py) = crate::network::economy::projectile_position(&projectile);
-            let dist = (px - tx).hypot(py - ty);
-            if dist <= range && best.is_none_or(|(_, best_d)| dist < best_d) {
-                best = Some((*projectile.key(), dist));
-            }
-        }
-        let Some((id, _)) = best else {
-            continue;
-        };
-        if let Some(mut turret) = world.tiles.get_mut(&key) {
-            turret.production_progress += delta * efficiency;
-            if turret.production_progress >= 8.0 {
-                turret.production_progress = 0.0;
-                drop(turret);
-                if let Some(mut shot) = world.projectiles.get_mut(&id) {
-                    shot.damage = (shot.damage - 30.0).max(0.0);
-                    if shot.damage <= 0.0 {
-                        shot.remaining_ticks = 0.0;
-                    }
-                    changed = true;
-                }
-            }
-        }
-    }
-    changed
 }
 
 const LAUNCH_PAD: i16 = 426;

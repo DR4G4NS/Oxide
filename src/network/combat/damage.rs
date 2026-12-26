@@ -546,7 +546,7 @@ fn damage_allied_unit_combat(
     )
 }
 
-fn damage_armored_unit(
+pub(super) fn damage_armored_unit(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     unit_id: i32,
@@ -567,9 +567,11 @@ fn damage_armored_unit(
         let Some(mut unit) = world.enemies.get_mut(&unit_id) else {
             return 0.0;
         };
-        let absorbed = unit.shield.min(dealt);
+        let absorbed = unit.shield.max(0.0).min(dealt);
         unit.shield -= absorbed;
-        unit.health = (unit.health - (dealt - absorbed)).max(0.0);
+        if crate::game::unit_types::unit_stats(unit.unit_type).is_none_or(|s| s.killable) {
+            unit.health = (unit.health - (dealt - absorbed)).max(0.0);
+        }
         if status_effect >= 0
             && status_duration > 0.0
             && !unit_immune_to_status(unit.unit_type, status_effect)
@@ -1898,17 +1900,10 @@ pub(crate) fn apply_emp_bullet_effects(
             }
             if block_can_emp_boost(block) && building_time_scale(world, position) < stats.emp_boost
             {
-                world
-                    .overdrive_boosts
-                    .entry(position)
-                    .and_modify(|boost| {
-                        boost.multiplier = boost.multiplier.max(stats.emp_boost);
-                        boost.remaining_ticks = boost.remaining_ticks.max(stats.emp_duration);
-                    })
-                    .or_insert(TimedBoost {
-                        multiplier: stats.emp_boost,
-                        remaining_ticks: stats.emp_duration,
-                    });
+                if let Some(mut tile) = world.tiles.get_mut(&position) {
+                    tile.modifiers
+                        .apply_boost(stats.emp_boost, stats.emp_duration);
+                }
                 changed = true;
             }
         } else if active.contains(&position) {
@@ -1917,13 +1912,10 @@ pub(crate) fn apply_emp_bullet_effects(
             if emp_blocked(world, team, x, y, tx, ty) {
                 continue;
             }
-            world.overdrive_boosts.insert(
-                position,
-                TimedBoost {
-                    multiplier: stats.emp_slowdown,
-                    remaining_ticks: stats.emp_duration,
-                },
-            );
+            if let Some(mut tile) = world.tiles.get_mut(&position) {
+                tile.modifiers
+                    .apply_slowdown(stats.emp_slowdown, stats.emp_duration);
+            }
             let Some((destroyed, health)) =
                 damage_building(world, position, damage * stats.emp_power_damage)
             else {

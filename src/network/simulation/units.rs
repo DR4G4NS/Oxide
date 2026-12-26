@@ -1002,7 +1002,7 @@ pub(crate) fn finish_ai_reconstruction(
                 door_open: false,
                 shield: crate::game::content::block_stats(block).shield_health,
                 light_color: -1_900_545,
-                disabled_by: None,
+                modifiers: Default::default(),
                 building_data: None,
                 memory: crate::network::economy::memory_capacity(block)
                     .map(|capacity| vec![0.0; capacity])

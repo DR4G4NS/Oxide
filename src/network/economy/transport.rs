@@ -443,7 +443,7 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
-            disabled_by: None,
+            modifiers: Default::default(),
             building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
@@ -563,7 +563,7 @@ pub(crate) fn simulate_logistics(
                 }
                 let (item, hardness, ore_count) = ore.expect("operating drill has ore");
                 drill.production_progress += delta_ticks.max(0.0)
-                    * building_time_scale(world, *key)
+                    * drill.modifiers.time_scale
                     * ore_count as f32
                     * speed
                     * drill.transport_progress;
@@ -608,7 +608,7 @@ pub(crate) fn simulate_logistics(
                 continue;
             }
             let raw_step = delta_ticks
-                * building_time_scale(world, key)
+                * tile.modifiers.time_scale
                 * speed
                 * power.get(&key).copied().unwrap_or(1.0);
             let step = if raw_step.is_finite() {
@@ -686,7 +686,7 @@ pub(crate) fn simulate_logistics(
             continue;
         }
         let efficiency = power.get(&key).copied().unwrap_or(1.0);
-        let step = delta_ticks * building_time_scale(world, key) * speed * efficiency;
+        let step = delta_ticks * tile.modifiers.time_scale * speed * efficiency;
         // Advance every queued item; the first one that reaches the end is
         // delivered while the items queued behind it stay on the belt.
         let ready_index = items_now

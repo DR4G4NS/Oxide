@@ -33,6 +33,7 @@ impl Default for TurretState {
 pub(crate) struct FireControl {
     pub aim: (f32, f32),
     pub target: Option<TurretTarget>,
+    pub threat: Option<i32>,
     pub last_search: f32,
     pub phase: usize,
     pub shots: i32,
@@ -252,7 +253,9 @@ pub(crate) fn restore(tile: &mut DynamicTile) -> bool {
         return true;
     };
     let Some(stats) = turret(tile.block) else {
-        return false;
+        return crate::game::turrets::support(tile.block).is_some()
+            && state.rotation.is_finite()
+            && state.magazine.is_empty();
     };
     if !valid(state, stats) {
         return false;
@@ -261,6 +264,25 @@ pub(crate) fn restore(tile: &mut DynamicTile) -> bool {
         mirror(tile);
     }
     true
+}
+
+pub(crate) fn read_rotation(tile: &mut DynamicTile, extra: &[u8]) -> Result<()> {
+    let bytes: [u8; 4] = extra
+        .try_into()
+        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid turret rotation length"))?;
+    let rotation = f32::from_be_bytes(bytes);
+    if !rotation.is_finite() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "non-finite turret rotation",
+        ));
+    }
+    tile.turret = Some(Box::new(TurretState {
+        rotation,
+        ..Default::default()
+    }));
+    tile.production_progress = 0.0;
+    Ok(())
 }
 
 pub(crate) fn write_tail(

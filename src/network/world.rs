@@ -145,9 +145,12 @@ pub struct DynamicTile {
     /// `enabled = true` field on BuildingComp).
     #[serde(default = "default_enabled")]
     pub enabled: bool,
-    /// Runtime-only identity for auto-reset on unlink or processor removal.
-    #[serde(skip)]
-    pub disabled_by: Option<i32>,
+    /// Optional base modules shared by snapshots, MSAV and checkpoints.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::game::building::BuildingModifiers::is_default"
+    )]
+    pub modifiers: crate::game::building::BuildingModifiers,
     /// MessageBlock / WorldMessageBlock text (TypeIO String config).
     #[serde(default)]
     pub message: Option<String>,
@@ -308,7 +311,7 @@ impl Default for DynamicTile {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
-            disabled_by: None,
+            modifiers: Default::default(),
             building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
@@ -714,7 +717,6 @@ pub struct DynamicWorld {
     /// Current weapon aim by (building owner, entity/packed tile id).
     pub(crate) weapon_aims: DashMap<(bool, i32), (f32, f32)>,
     pub(crate) next_projectile_id: AtomicI32,
-    pub(crate) overdrive_boosts: DashMap<i32, TimedBoost>,
     pub(crate) heal_suppression: DashMap<i32, f32>,
     /// Official `BuildingComp.lastDamageTime` stand-in for standing dynamic
     /// and base buildings (position -> simulation tick of last damage). Feeds
@@ -1117,12 +1119,6 @@ impl WorldStore {
     pub fn swap(&self, world: DynamicWorld) -> Arc<DynamicWorld> {
         std::mem::replace(&mut *self.current.write(), Arc::new(world))
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TimedBoost {
-    pub(crate) multiplier: f32,
-    pub(crate) remaining_ticks: f32,
 }
 
 /// Oct ForceFieldAbility(140, 4, 7000, 480, 8) state: `hp` is the area shield

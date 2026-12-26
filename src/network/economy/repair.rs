@@ -2,7 +2,6 @@
 //! Erekir cargo loader/unload-point logistics (audit H3 / M1).
 
 use super::spec::{inventory_add, inventory_count, inventory_remove, inventory_total};
-use super::support::building_time_scale;
 use crate::game::content::{block_size, unit_movement};
 use crate::network::combat::enemy::enemy_max_health;
 use crate::network::units::spawn_unit_world;
@@ -80,7 +79,7 @@ pub(crate) fn simulate_repair_points(
             (REPAIR_POINT_RADIUS, REPAIR_POINT_SPEED)
         };
         let (cx, cy) = tile_center(snapshot.position, snapshot.block);
-        let scale = building_time_scale(world, key);
+        let scale = snapshot.modifiers.time_scale;
         let mut best: Option<(i32, f32)> = None;
         for unit in world.enemies.iter() {
             if unit.team != snapshot.team {
@@ -144,7 +143,7 @@ pub(crate) fn simulate_unit_repair_towers(
             continue;
         }
         let (cx, cy) = tile_center(snapshot.position, snapshot.block);
-        let scale = building_time_scale(world, key);
+        let scale = snapshot.modifiers.time_scale;
         let heal = UNIT_REPAIR_TOWER_HEAL * efficiency * delta_ticks.max(0.0) * scale;
         let targets: Vec<i32> = world
             .enemies
@@ -193,7 +192,7 @@ pub(crate) fn simulate_build_towers(
             continue;
         }
         let (cx, cy) = tile_center(snapshot.position, snapshot.block);
-        let scale = building_time_scale(world, key);
+        let scale = snapshot.modifiers.time_scale;
         // PendingBuild.remaining_ticks is initialized so a 0.5-speed builder
         // contributes `delta` per tick (unit_construction_work).
         let work = BUILD_TOWER_SPEED / 0.5 * efficiency * delta_ticks.max(0.0) * scale;
@@ -273,7 +272,7 @@ pub(crate) fn simulate_cargo_loaders(
         if efficiency <= 0.0 {
             continue;
         }
-        let scale = building_time_scale(world, key);
+        let scale = snapshot.modifiers.time_scale;
         let next = snapshot.production_progress
             + efficiency * delta_ticks.max(0.0) * scale / CARGO_BUILD_TIME;
         if next < 1.0 {

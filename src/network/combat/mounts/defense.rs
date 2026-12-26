@@ -74,7 +74,12 @@ fn track(
     }
 }
 
-fn intercept(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, damage: f32) {
+pub(in crate::network::combat) fn intercept(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    id: i32,
+    damage: f32,
+) {
     let destroyed = world.projectiles.get_mut(&id).is_some_and(|mut p| {
         if p.damage > damage {
             p.damage -= damage;

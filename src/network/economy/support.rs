@@ -99,7 +99,7 @@ pub(crate) fn simulate_menders(
         let Some(spec) = mender_spec(snapshot.block) else {
             continue;
         };
-        let delta_ticks = delta_ticks * building_time_scale(world, key);
+        let delta_ticks = delta_ticks * snapshot.modifiers.time_scale;
         let efficiency = power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0);
         let has_booster = inventory_count(&snapshot.inventory, spec.booster_item) > 0;
         let mut should_heal = false;
@@ -267,7 +267,7 @@ pub(crate) fn simulate_regen_projectors(
             snapshot.stored_liquid == HYDROGEN_LIQUID && snapshot.liquid_amount > 0.0001;
         let efficiency = power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0)
             * f32::from(has_hydrogen && any_target);
-        let scaled_delta = delta_ticks * building_time_scale(world, key);
+        let scaled_delta = delta_ticks * snapshot.modifiers.time_scale;
         let optional = inventory_count(&snapshot.inventory, 11) > 0;
         if let Some(mut projector) = world.tiles.get_mut(&key) {
             let target_warmup = f32::from(efficiency > 0.0);
@@ -420,7 +420,7 @@ pub(crate) fn simulate_shockwave_towers(
             snapshot.stored_liquid == CYANOGEN_LIQUID && snapshot.liquid_amount > 0.0001;
         let efficiency =
             power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0) * f32::from(has_cyanogen);
-        let scaled_delta = delta_ticks * building_time_scale(world, key);
+        let scaled_delta = delta_ticks * snapshot.modifiers.time_scale;
         let mut ready = false;
         if let Some(mut tower) = world.tiles.get_mut(&key) {
             tower.transport_progress =
@@ -600,9 +600,9 @@ pub(crate) fn overdrive_spec(block: i16) -> Option<OverdriveSpec> {
 
 pub(crate) fn building_time_scale(world: &DynamicWorld, position: i32) -> f32 {
     world
-        .overdrive_boosts
+        .tiles
         .get(&position)
-        .map_or(1.0, |boost| boost.multiplier.max(0.0))
+        .map_or(1.0, |tile| tile.modifiers.time_scale)
 }
 
 pub(crate) fn block_can_emp_boost(block: i16) -> bool {
@@ -918,17 +918,7 @@ pub(crate) fn simulate_navanax_suppression(world: &DynamicWorld, delta_ticks: f3
 }
 
 pub(crate) fn can_receive_overdrive(block: i16) -> bool {
-    !matches!(
-        block,
-        216..=244 // walls, doors and passive defenses
-            | 247..=248 // overdrive projectors cannot overdrive each other
-            | 264..=265 // item routers
-            | 268..=269 // overflow/underflow gates
-            | 286..=294 // passive liquid transport/storage
-            | 302..=304 // power nodes
-            | 306..=307 // batteries
-            | 339..=344 // cores
-    )
+    crate::game::content::block_stats(block).can_overdrive
 }
 
 pub(crate) fn simulate_overdrives(
@@ -936,28 +926,18 @@ pub(crate) fn simulate_overdrives(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let boost_keys: Vec<_> = world
-        .overdrive_boosts
-        .iter()
-        .map(|boost| *boost.key())
-        .collect();
-    for key in boost_keys {
-        if let Some(mut boost) = world.overdrive_boosts.get_mut(&key) {
-            boost.remaining_ticks -= delta_ticks.max(0.0);
-            if boost.remaining_ticks <= 0.0 {
-                drop(boost);
-                world.overdrive_boosts.remove(&key);
-            }
+    let mut changed = false;
+    let mut projector_keys = Vec::new();
+    for mut tile in world.tiles.iter_mut() {
+        if tile.modifiers.time_scale != 1. || tile.modifiers.remaining_ticks > 0. {
+            tile.modifiers.update(delta_ticks);
+            changed = true;
+        }
+        if overdrive_spec(tile.block).is_some() {
+            projector_keys.push(tile.position);
         }
     }
-
-    let projector_keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| overdrive_spec(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
+    projector_keys.sort_unstable();
     for key in projector_keys {
         let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
             continue;
@@ -1034,17 +1014,9 @@ pub(crate) fn simulate_overdrives(
             .map(|tile| tile.position)
             .collect();
         for target in targets {
-            world
-                .overdrive_boosts
-                .entry(target)
-                .and_modify(|boost| {
-                    boost.multiplier = boost.multiplier.max(multiplier);
-                    boost.remaining_ticks = boost.remaining_ticks.max(spec.reload + 1.0);
-                })
-                .or_insert(TimedBoost {
-                    multiplier,
-                    remaining_ticks: spec.reload + 1.0,
-                });
+            if let Some(mut tile) = world.tiles.get_mut(&target) {
+                tile.modifiers.apply_boost(multiplier, spec.reload + 1.);
+            }
         }
     }
     changed
@@ -1083,10 +1055,10 @@ pub(crate) fn simulate_shield_walls(
     let stats = crate::game::content::block_stats(244);
     let mut changed = false;
     for key in keys {
-        let scale = building_time_scale(world, key);
         let Some(mut wall) = world.tiles.get_mut(&key) else {
             continue;
         };
+        let scale = wall.modifiers.time_scale;
         if wall.block != 244 {
             continue;
         }
@@ -1135,7 +1107,7 @@ pub(crate) fn simulate_force_projectors(
         };
         let efficiency = power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0);
         let phase_valid = inventory_count(&snapshot.inventory, 11) > 0;
-        let scaled_delta = delta_ticks * building_time_scale(world, key);
+        let scaled_delta = delta_ticks * snapshot.modifiers.time_scale;
         if let Some(mut projector) = world.tiles.get_mut(&key) {
             let mut broken = force_broken(&projector);
             projector.output_liquid_amount = lerp_delta(

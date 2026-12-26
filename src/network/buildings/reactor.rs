@@ -5,7 +5,6 @@
 //! `NuclearReactorState`, preventing unrelated codecs from reusing them as a
 //! liquid or crafting progress by accident.
 
-use crate::network::economy::building_time_scale;
 use crate::network::world::DynamicWorld;
 
 pub const THORIUM_REACTOR_BLOCK: i16 = 315;
@@ -145,7 +144,7 @@ pub fn tick(world: &DynamicWorld, delta_ticks: f32) -> (bool, Vec<ReactorOverhea
                 enabled: snapshot.enabled,
             },
             delta_ticks,
-            building_time_scale(world, position),
+            snapshot.modifiers.time_scale,
         );
 
         if let Some(mut reactor) = world.tiles.get_mut(&position) {

@@ -1,4 +1,5 @@
 pub mod block_names;
+pub mod building;
 pub mod bullet_catalog;
 pub mod content;
 pub(crate) mod logic_blocks;

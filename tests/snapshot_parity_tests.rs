@@ -59,7 +59,7 @@ fn tile(block: i16) -> DynamicTile {
         door_open: false,
         shield: 0.0,
         light_color: -1_900_545,
-        disabled_by: None,
+        modifiers: Default::default(),
         building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
@@ -909,17 +909,17 @@ fn tractor_beam_and_point_defense_append_rotation() {
         assert_eq!(input.read_b().unwrap(), 2 | 8, "power module");
         read_power_module(&mut input, &[], 0.0);
         read_base_tail_powered(&mut input);
-        // Building rotation: tile helper uses rotation 2 -> 180°.
-        assert_eq!(input.read_f().unwrap(), 180.0, "rotation");
+        // The JAR starts the beam at 90° even for placement orientation 2.
+        assert_eq!(input.read_f().unwrap(), 90.0, "rotation");
         assert_consumed(&mut input);
     }
     // repair turret adds liquids.
-    let mut input = decode(encode(385, |_| {}));
+    let mut input = decode(encode(385, |t| t.mass_driver_rotation = 257.5));
     assert_eq!(input.read_b().unwrap(), 2 | 4 | 8);
     read_power_module(&mut input, &[], 0.0);
     read_liquid_module(&mut input, &[]);
     read_base_tail_powered(&mut input);
-    assert_eq!(input.read_f().unwrap(), 180.0);
+    assert_eq!(input.read_f().unwrap(), 257.5);
     assert_consumed(&mut input);
 }
 

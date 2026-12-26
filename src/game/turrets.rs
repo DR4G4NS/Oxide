@@ -96,6 +96,32 @@ pub struct BarrelStats {
 
 pub static BARRELS: &[BarrelStats] = &include!(concat!(env!("OUT_DIR"), "/barrel_stats.rs"));
 
+#[derive(Clone, Copy, Debug)]
+pub struct SupportStats {
+    pub block: i16,
+    pub point_defense: bool,
+    pub range: f32,
+    pub turn: f32,
+    pub cone: f32,
+    pub retarget: f32,
+    pub reload: f32,
+    pub damage: f32,
+    pub force: f32,
+    pub scaled_force: f32,
+    pub air: bool,
+    pub ground: bool,
+}
+
+pub static SUPPORT: &[SupportStats] = &include!(concat!(env!("OUT_DIR"), "/support_stats.rs"));
+
+pub fn support(block: i16) -> Option<&'static SupportStats> {
+    SUPPORT.iter().find(|s| s.block == block)
+}
+
+pub fn combat_turret(block: i16) -> bool {
+    turret(block).is_some() || support(block).is_some()
+}
+
 pub fn turret(block: i16) -> Option<&'static TurretStats> {
     TURRETS
         .binary_search_by_key(&block, |t| t.block)

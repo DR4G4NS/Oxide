@@ -450,7 +450,7 @@ pub(crate) fn place_logic_building(
             door_open: false,
             shield: crate::game::content::block_stats(block).shield_health,
             light_color: -1_900_545,
-            disabled_by: None,
+            modifiers: Default::default(),
             building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,

@@ -1,0 +1,3 @@
+# id block point_defense range turn cone retarget reload damage force scaled_force air ground
+0	356	false	300.0	12.0	6.0	5.0	0.0	0.5	16.0	9.0	true	false
+1	359	true	180.0	20.0	5.0	5.0	8.0	30.0	0.0	0.0	false	false

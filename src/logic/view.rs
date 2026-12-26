@@ -291,7 +291,7 @@ impl<'a> WorldView<'a> {
         if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
             tile.enabled = value;
             if !value {
-                tile.disabled_by = Some(self.processor_pos);
+                tile.modifiers.disabled_by = Some(self.processor_pos);
             }
         }
     }

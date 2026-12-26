@@ -7,6 +7,7 @@
 //! Java's `Object config`, a compressed logic payload and a serialized save
 //! tail are all byte arrays, but they are not interchangeable protocols.
 
+pub(crate) mod base;
 pub(crate) mod construction;
 #[cfg(test)]
 mod construction_tests;

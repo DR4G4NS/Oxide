@@ -122,8 +122,12 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         280 => (0.0, 3.0 / 60.0, 0.0, 0.0),
         333 => (0.0, 11.0 / 60.0, 0.0, 0.0),
         335 => (0.0, 0.15, 0.0, 0.0),
-        356 => (0.0, 3.3, 0.0, 0.0),
-        359 => (0.0, 8.0, 0.0, 0.0),
+        id if crate::game::turrets::support(id).is_some() => (
+            0.0,
+            crate::game::content::block_stats(id).power_usage,
+            0.0,
+            0.0,
+        ),
         384 => (0.0, 1.0, 0.0, 0.0),
         385 => (0.0, 5.0, 0.0, 0.0),
         392 => (0.0, 4.5, 0.0, 0.0),
@@ -335,6 +339,12 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
     if !tile.enabled {
         return false;
     }
+    if crate::game::turrets::support(tile.block).is_some() {
+        return tile
+            .turret
+            .as_ref()
+            .is_some_and(|s| s.control.target.is_some() || s.control.threat.is_some());
+    }
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
         let control = tile.turret.as_ref().map(|state| &state.control);
         let shooting = control.is_some_and(|c| c.shooting);
@@ -456,11 +466,11 @@ pub(crate) fn effective_power_role(
     if tile.block == 409 {
         role.production = tile.output_liquid_amount.max(0.0);
     } else if role.production > 0.0 {
-        let scaled_delta = delta_ticks.max(0.000_001) * building_time_scale(world, tile.position);
+        let scaled_delta = delta_ticks.max(0.000_001) * tile.modifiers.time_scale;
         role.production *= generator_efficiency(world, tile, scaled_delta);
     }
     if role.production > 0.0 {
-        role.production *= building_time_scale(world, tile.position);
+        role.production *= tile.modifiers.time_scale;
     }
     Some(role)
 }

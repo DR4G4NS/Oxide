@@ -22,7 +22,7 @@ use crate::network::{
         secondary::{Owner, Shot},
         targeting,
     },
-    economy::{building_time_scale, erekir_heat_at, stored_liquid_amount},
+    economy::{erekir_heat_at, stored_liquid_amount},
     outbound::FrameEmit,
     units::controller::controlling_session_for_building,
     wire::auth::player_team,
@@ -68,7 +68,7 @@ pub(super) fn step(
     }
     let cheat = world.wave_rules.read().team_rule(tile.team).cheat;
     let origin = building_world_center(tile.position, tile.block);
-    let scaled = delta * building_time_scale(world, tile.position);
+    let scaled = delta * tile.modifiers.time_scale;
     let state = store::ensure(&mut tile, stats);
     let rotation = state.rotation;
     let last_length = state.last_length;

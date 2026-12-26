@@ -73,6 +73,9 @@ Until subclass-typed state exists:
 |---|---|---|
 | Electrolyzer 200 / AtmosphericConcentrator 201 | `liquid_inventory` | authoritative per-liquid storage; primary fields mirror water (200) or nitrogen (201) |
 | Turrets 349–376 with a firing pattern | `production_progress` / `ammo_units` / `stored_item` / `stored_amount` | Reload counter, total ammunition and a view of the active stack. `turret.magazine` holds ordered ammunition by item. Rotation and continuous beam length live in `turret`. |
+| All buildings | `modifiers` | Time scale, remaining duration, disabling processor and visibility flags belong to the building instance. Both base codecs write them between the module data and the subclass body. |
+| Parallax 356 and Segment 359 | `turret.rotation` / `production_progress` | Beam heading and the Segment reload counter. Only the angle persists in MSAV. Target locks are transient. |
+| Mend and overdrive projectors 245–248 | `transport_progress` / `output_liquid_amount` | Heat and phase heat in the subclass body. The independent pulse and item-use counters use `production_progress` and `ammo_units`. |
 | MemoryCell 435 / MemoryBank 436 / WorldCell 444 | `memory` / `building_data` | The numeric vector accepts older checkpoints. Each sparse `Memory` entry overrides its address with a typed object, including explicit null. |
 | NuclearReactor 315 | `production_progress` | fuel timer |
 | NuclearReactor 315 | `output_liquid_amount` | heat; never cryofluid |

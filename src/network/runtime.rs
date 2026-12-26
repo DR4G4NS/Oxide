@@ -892,7 +892,6 @@ mod tests {
             pending_projectiles: Default::default(),
             weapon_aims: Default::default(),
             next_projectile_id: AtomicI32::new(4_000_000),
-            overdrive_boosts: DashMap::new(),
             heal_suppression: DashMap::new(),
             force_fields: DashMap::new(),
             tiles: DashMap::new(),
@@ -1108,6 +1107,7 @@ mod tests {
         // --- Hop 3: Sandbox -> Attack ---
         // Attack gains the wave team's core as an extra spawn point.
         let enemy_core = vec![crate::engine::world_stream::NetworkBuilding {
+            modifiers: Default::default(),
             revision: 0,
             position: (9 << 16) | 9,
             block: 344,
@@ -1166,6 +1166,7 @@ mod tests {
         );
         // Attack adds the wave team's core positions, deduplicated.
         let cores = vec![crate::engine::world_stream::NetworkBuilding {
+            modifiers: Default::default(),
             revision: 0,
             position: (9 << 16) | 9,
             block: 344,
