@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Default)]
 pub(crate) struct Strategy {
     pub core_order: CoreOrder,
+    pub fog: parking_lot::RwLock<crate::game::fog::Fog>,
     pub commanders: DashMap<u8, Commander>,
     pub bases: parking_lot::Mutex<HashMap<u8, Base>>,
     pub units: DashMap<i32, Orders>,

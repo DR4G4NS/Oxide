@@ -20,12 +20,8 @@ pub(crate) fn lerp_delta(current: f32, target: f32, rate: f32, delta_ticks: f32)
     current + (target - current) * alpha
 }
 
-/// Official discoveryTime = 60f * 10f ticks (Radar.java:20).
-const RADAR_DISCOVERY_TIME: f32 = 600.0;
-
-/// RadarBuild.updateTile (Radar.java:60-74): progress += edelta() /
-/// discoveryTime, clamped to 1; the client derives the fog radius from the
-/// synced progress written by encode_radar_sync.
+/// Radar discovery persists at full progress. Losing power shrinks the
+/// live field of view independently through the smoothed efficiency.
 pub(crate) fn simulate_radars(
     world: &DynamicWorld,
     delta_ticks: f32,
@@ -40,16 +36,35 @@ pub(crate) fn simulate_radars(
     let mut changed = false;
     for key in keys {
         if let Some(mut tile) = world.tiles.get_mut(&key) {
-            // edelta(): game ticks scaled by power efficiency.
-            let efficiency = power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-            if efficiency <= 0.0 || delta_ticks <= 0.0 {
-                continue;
+            use crate::network::buildings::data::BuildingData;
+            let spec = crate::game::fog::block(tile.block);
+            let efficiency = if tile.enabled {
+                power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0)
+            } else {
+                0.
+            };
+            let (previous, mut announced) = match tile.building_data.as_deref() {
+                Some(BuildingData::Radar { power, announced }) => (*power, *announced),
+                _ => (1., 0.),
+            };
+            let smooth = lerp_delta(previous, efficiency, 0.05, delta_ticks);
+            let radius = spec.radius * tile.production_progress * smooth;
+            if (radius - announced).abs() >= 0.5 {
+                announced = radius;
             }
             let before = tile.production_progress;
-            tile.production_progress = (tile.production_progress
-                + efficiency * delta_ticks / RADAR_DISCOVERY_TIME)
-                .clamp(0.0, 1.0);
-            changed |= tile.production_progress != before;
+            let elapsed = delta_ticks * tile.modifiers.time_scale * efficiency;
+            tile.production_progress = (before + elapsed / spec.discovery_time).clamp(0., 1.);
+            if previous != smooth
+                || before != tile.production_progress
+                || !matches!(tile.building_data.as_deref(), Some(BuildingData::Radar{announced:old,..}) if *old==announced)
+            {
+                tile.building_data = Some(Box::new(BuildingData::Radar {
+                    power: smooth,
+                    announced,
+                }));
+                changed = true;
+            }
         }
     }
     changed

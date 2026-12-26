@@ -16,6 +16,7 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
     Deconstruction,
+    Radar { power: f32, announced: f32 },
     Battery(f32),
     Generation { efficiency: f32, time: f32 },
     LaunchEfficiency(f32),
@@ -177,6 +178,11 @@ impl DynamicTile {
             && match self.building_data.as_deref() {
                 Some(BuildingData::Deconstruction) => {
                     super::construction::is_construct_block(self.block)
+                }
+                Some(BuildingData::Radar { power, announced }) => {
+                    self.block == 251
+                        && (0. ..=1.).contains(power)
+                        && (0. ..=crate::game::fog::block(self.block).radius).contains(announced)
                 }
                 Some(BuildingData::Generation { efficiency, time }) => {
                     matches!(self.block,308..=314|320..=322)

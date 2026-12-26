@@ -676,24 +676,11 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
     let mut payloads = Vec::new();
     let mut entities = Vec::with_capacity(96);
     let mut batch_count = 0usize;
-    let fog_on = world.wave_rules.read().fog;
+    let viewer = viewer_team
+        .filter(|&team| crate::network::fog::applies(world, &world.wave_rules.read(), team));
     for enemy in enemies {
-        if fog_on {
-            if let Some(team) = viewer_team {
-                if enemy.team != team {
-                    let tx = (enemy.x / 8.0).floor() as i32;
-                    let ty = (enemy.y / 8.0).floor() as i32;
-                    let packed = (tx << 16) | ty;
-                    if !world
-                        .game_state
-                        .extras
-                        .fog_visible
-                        .contains_key(&(team, packed))
-                    {
-                        continue;
-                    }
-                }
-            }
+        if viewer.is_some_and(|team| !crate::network::fog::visible(world, team, &enemy)) {
+            continue;
         }
         let controlling_player = controlling_session_for_unit(world, enemy.id);
         let mining_position = crate::network::units::mining::active_mine_tile(

@@ -221,6 +221,15 @@ pub(crate) fn terrain(
         return false;
     }
     let rules = world.wave_rules.read();
+    if rules.static_fog && crate::network::fog::applies(world, &rules, team) {
+        let view = world.strategy.fog.read();
+        if !cells.iter().all(|&p| {
+            let (x, y) = coords(p);
+            view.discovered(team, x, y)
+        }) {
+            return false;
+        }
+    }
     if (!spec.ignore_darkness && dark(world, &rules, pos))
         || (size == 2 && cells.iter().any(|&key| dark(world, &rules, key)))
     {

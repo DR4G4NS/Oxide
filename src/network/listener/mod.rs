@@ -479,6 +479,10 @@ impl NetworkListener {
         }
         // Only materialized ConstructBlocks carry resumable work. Never
         // restore a builder session or continue construction on its own.
+        if let Some(fog) = loaded.static_fog {
+            *world.strategy.fog.write() = fog;
+        }
+        crate::network::fog::update(&world, 3.);
         crate::network::simulation::remaining::restore_pending_from_construct(&world);
         let control_receiver = self.control_receiver.lock().take().ok_or_else(|| {
             Error::new(ErrorKind::AlreadyExists, "network listener already started")

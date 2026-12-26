@@ -7,7 +7,7 @@ use crate::network::outbound::FrameEmit;
 use crate::network::world::{
     ControlledUnit, DynamicTile, DynamicWorld, PendingBuild, SessionPlayer,
 };
-use crate::state::game_state::{MapObjectiveKind, WorldExtras};
+use crate::state::game_state::MapObjectiveKind;
 
 pub(crate) const FORCE_PROJECTOR_BLOCK: i16 = 249;
 
@@ -73,7 +73,7 @@ pub(crate) fn simulate_remaining(
 ) -> bool {
     let mut changed = false;
     changed |= tick_weather(world, delta);
-    changed |= tick_fog(world);
+    changed |= crate::network::fog::update(world, delta);
     changed |= tick_objectives(world, out, delta);
     changed |= clamp_map_area(world);
     changed |= crate::network::buildings::landing::advance(world, out, delta, power);
@@ -188,45 +188,6 @@ fn tick_weather(world: &DynamicWorld, delta: f32) -> bool {
     let before = weather.len();
     weather.retain(|entry| entry.remaining > 0.0);
     before != weather.len()
-}
-
-fn tick_fog(world: &DynamicWorld) -> bool {
-    if !world.wave_rules.read().fog {
-        return false;
-    }
-    let extras = &world.game_state.extras;
-    extras.fog_visible.clear();
-    for unit in world.enemies.iter() {
-        reveal_around(world, extras, unit.team, unit.x, unit.y, 80.0);
-    }
-    for player in world.player_sessions.iter() {
-        let team = world
-            .player_profiles
-            .get(&player.uuid)
-            .map(|profile| profile.team)
-            .unwrap_or(1);
-        reveal_around(world, extras, team, player.x, player.y, 120.0);
-    }
-    true
-}
-
-fn reveal_around(world: &DynamicWorld, extras: &WorldExtras, team: u8, x: f32, y: f32, range: f32) {
-    let tile_r = (range / 8.0).ceil() as i32;
-    let tx = (x / 8.0).floor() as i32;
-    let ty = (y / 8.0).floor() as i32;
-    for dy in -tile_r..=tile_r {
-        for dx in -tile_r..=tile_r {
-            let nx = tx + dx;
-            let ny = ty + dy;
-            if nx < 0 || ny < 0 || nx >= world.width || ny >= world.height {
-                continue;
-            }
-            if dx * dx + dy * dy > tile_r * tile_r {
-                continue;
-            }
-            extras.fog_visible.insert((team, (nx << 16) | ny), ());
-        }
-    }
 }
 
 fn tick_objectives(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {

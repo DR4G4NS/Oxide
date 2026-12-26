@@ -348,6 +348,11 @@ pub(crate) fn fresh_world_from_template_for_mode(
         "Prepared fresh world for map '{}' ({}x{})",
         map_name, width, height
     );
+    let exploration = crate::engine::world_stream::exploration::load(
+        &crate::engine::world_stream::inspect_custom_chunks(&network_template)?,
+        width,
+        height,
+    )?;
     let sharded_unit_cap = sharded_unit_cap(&metadata.rules, &base_map.buildings);
     // Parse Rules before selecting fallback cores/spawns: defaultTeam and
     // waveTeam are map configuration, not fixed sharded/crux IDs.
@@ -550,6 +555,8 @@ pub(crate) fn fresh_world_from_template_for_mode(
     }
     crate::network::core_inventory::initialize_loadout(&world);
     crate::network::simulation::units::builder::prebuild::sort_plans(&world);
+    *world.strategy.fog.write() = exploration;
+    crate::network::fog::update(&world, 3.);
     Ok(world)
 }
 
@@ -708,6 +715,7 @@ pub fn host_map(
         crate::network::buildings::power::normalize_power_links(&world);
     }
 
+    crate::network::fog::update(&world, 3.);
     // Reset the shared game state: new map identity, mode, waves and loadout.
     let state = &world.game_state;
     *state.map_name.write() = map_name.clone();

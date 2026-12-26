@@ -1261,7 +1261,17 @@ pub fn write_msav_complete(
             .map(|runtime| runtime.game_state.extras.markers_json.read().clone())
             .unwrap_or_else(|| "{}".into()),
     )?;
-    let custom_region = write_msav_custom_region()?;
+    let custom_region = if let Some(runtime) = world.runtime {
+        let current = crate::network::fog::capture(runtime, &runtime.wave_rules.read())?;
+        let original = if runtime.network_template.is_empty() {
+            write_msav_custom_region()?
+        } else {
+            crate::engine::world_stream::inspect_custom_chunks(&runtime.network_template)?
+        };
+        crate::engine::world_stream::exploration::replace(&original, current.as_deref())?
+    } else {
+        write_msav_custom_region()?
+    };
     // Official region order per version (SaveVersion.read + versions/Save*.java,
     // mirrored by world_stream::extract_msav_regions):
     //   v1-6   meta, content, map, entities

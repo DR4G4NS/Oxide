@@ -1,3 +1,4 @@
+pub(crate) mod exploration;
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
@@ -628,9 +629,22 @@ pub fn replace_team_blocks(
     compressed_template: &[u8],
     plans: &crate::engine::typeio::TeamBlocks,
 ) -> std::io::Result<Vec<u8>> {
+    replace_team_state(compressed_template, plans, |s| Ok(s.to_vec()))
+}
+
+/// Late joiners receive the current explored terrain together with the
+/// current blueprints. Both sections follow the map in the world stream.
+pub(crate) fn replace_team_state(
+    compressed_template: &[u8],
+    plans: &crate::engine::typeio::TeamBlocks,
+    custom: impl FnOnce(&[u8]) -> std::io::Result<Vec<u8>>,
+) -> std::io::Result<Vec<u8>> {
     let mut template = decompress_limited(compressed_template, "world stream")?;
     let (_, map_end) = locate_network_map_range(&template)?;
     let tail = locate_trailing_sections(&template, map_end)?;
+    let chunks = custom(&template[tail.custom_start..])?;
+    template.truncate(tail.custom_start);
+    template.extend(chunks);
     let encoded = plans.encode()?;
     // Splice backwards so earlier offsets stay valid.
     template.splice(tail.plans, encoded);

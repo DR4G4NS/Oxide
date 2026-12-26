@@ -1261,6 +1261,7 @@ mod command_queue_tests {
             puddles: Vec::new(),
             fires: Vec::new(),
             rules_json: String::new(),
+            static_fog: None,
         };
         let json = serde_json::to_string(&saved).expect("checkpoint serializes");
         let loaded: PersistedWorld = serde_json::from_str(&json).expect("checkpoint parses");
@@ -2785,6 +2786,8 @@ mod site_tests;
 #[cfg(test)]
 mod replacement_tests;
 
+#[cfg(test)]
+mod fog_tests;
 #[cfg(test)]
 mod player_build_tests;
 #[cfg(test)]

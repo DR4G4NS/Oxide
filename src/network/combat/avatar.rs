@@ -14,7 +14,7 @@ pub(crate) fn spawn_health(world: &DynamicWorld, team: u8, x: f32, y: f32) -> f3
 
 /// Return a detached view. The player and the controlled unit are never
 /// registered a second time in Groups.unit.
-pub(super) fn body(world: &DynamicWorld, id: i32) -> Option<EnemyUnit> {
+pub(crate) fn body(world: &DynamicWorld, id: i32) -> Option<EnemyUnit> {
     let session = world
         .player_sessions
         .get(&id)

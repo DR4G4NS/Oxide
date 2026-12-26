@@ -43,13 +43,7 @@ impl Gun<'_> {
                 None
             }
         } else if s.liquid_turret() {
-            let a = store::liquid_ammo(s.block, self.tile.stored_liquid)?;
-            let ready = if s.continuous {
-                self.control.active && self.tile.liquid_amount > 0.0
-            } else {
-                self.tile.liquid_amount >= 1.0 / a.multiplier
-            };
-            ready.then_some(a)
+            store::ready_liquid(&self.tile, s, self.control.active)
         } else if !s.continuous || self.potential > 0.0 {
             ammunition(s.block).first()
         } else {

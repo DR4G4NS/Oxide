@@ -6,6 +6,7 @@ pub mod combat;
 pub mod core_inventory;
 pub mod decoders;
 pub mod economy;
+pub(crate) mod fog;
 pub mod listener;
 pub mod outbound;
 pub mod packets;

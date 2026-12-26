@@ -204,6 +204,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 puddles: Vec::new(),
                 fires: Vec::new(),
                 rules_json: String::new(),
+                static_fog: None,
             })
         }
         Err(err) => return Err(err),
@@ -233,6 +234,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_puddles,
         saved_fires,
         saved_rules_json,
+        static_fog,
     ) = match saved {
         PersistedWorldCompat::Current(mut saved) => {
             let health_limit = (339..=344)
@@ -348,6 +350,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.puddles,
                 saved.fires,
                 saved.rules_json,
+                saved
+                    .static_fog
+                    .as_deref()
+                    .map(|bytes| crate::game::fog::Fog::decode(bytes, map_width, map_height))
+                    .transpose()?,
             )
         }
         PersistedWorldCompat::Legacy(tiles) => (
@@ -373,6 +380,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             Vec::new(),
             String::new(),
+            None,
         ),
     };
     let tiles = DashMap::new();
@@ -795,6 +803,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         puddles: saved_puddles,
         fires: saved_fires,
         rules_json: saved_rules_json,
+        static_fog,
     })
 }
 
@@ -888,6 +897,9 @@ pub(crate) fn sanitize_unit_payloads(
 }
 
 pub trait CorePersistenceSource {
+    fn exploration(&self) -> Option<Vec<u8>> {
+        None
+    }
     fn snapshot(&self) -> Vec<PersistedTeamCore>;
     fn team_order(&self) -> Option<Vec<u8>> {
         None
@@ -895,6 +907,12 @@ pub trait CorePersistenceSource {
 }
 
 impl CorePersistenceSource for &DynamicWorld {
+    fn exploration(&self) -> Option<Vec<u8>> {
+        crate::network::fog::capture(self, &self.wave_rules.read()).unwrap_or_else(|e| {
+            tracing::warn!("Could not serialize static fog: {e}");
+            None
+        })
+    }
     fn snapshot(&self) -> Vec<PersistedTeamCore> {
         (&self.cores, &self.team_core_lists).snapshot()
     }
@@ -1058,6 +1076,7 @@ pub fn snapshot_persisted_world(
         game_stats: state.game_stats.read().clone(),
         puddles: puddle_snapshot,
         fires: puddles.fire_snapshot(),
+        static_fog: cores.exploration(),
         rules_json,
     };
     saved

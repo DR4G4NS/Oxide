@@ -83,6 +83,20 @@ pub(crate) fn item_ammo(block: i16, item: i16) -> Option<&'static OrdnanceStats>
         .find(|a| a.item >= 0 && a.item == item)
 }
 
+pub(crate) fn ready_liquid(
+    tile: &DynamicTile,
+    stats: &TurretStats,
+    active: bool,
+) -> Option<&'static OrdnanceStats> {
+    let a = liquid_ammo(stats.block, tile.stored_liquid)?;
+    let ready = if stats.continuous {
+        active && tile.liquid_amount > 0.
+    } else {
+        tile.liquid_amount >= 1. / a.multiplier
+    };
+    ready.then_some(a)
+}
+
 pub(crate) fn liquid_ammo(block: i16, liquid: i16) -> Option<&'static OrdnanceStats> {
     ammunition(block)
         .iter()

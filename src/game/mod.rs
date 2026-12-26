@@ -4,6 +4,7 @@ pub mod building;
 pub mod bullet_catalog;
 pub mod content;
 pub mod environment;
+pub(crate) mod fog;
 pub(crate) mod logic_blocks;
 pub mod mounts;
 pub mod status;

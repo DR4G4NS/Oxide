@@ -364,6 +364,8 @@ pub fn spawn_runtime_commands(
                             &world,
                             &loaded.fires,
                         );
+                        *world.strategy.fog.write() = loaded.static_fog.unwrap_or_default();
+                        crate::network::fog::update(&world, 3.);
                         world.restore_payload_ids();
                         world.restore_assembler_drones(loaded.assembler_drones);
                         *world.team_build_plans.write() = loaded.team_build_plans;

@@ -179,7 +179,7 @@ public final class CheckWorldSave {
         System.out.println("OK UnitFactory ticks=840 door, cap, two rallies, two snapshots and Save13");
     }
 
-    public static void main(String[] args) throws Exception {
+    static void setup(Path dir) throws Exception {
         Vars.headless = true;
         Core.app = new MockApplication();
         Core.audio = new arc.mock.MockAudio();
@@ -192,7 +192,7 @@ public final class CheckWorldSave {
         Vars.content.init();
         Vars.world = new World();
         Vars.net = new Net(null);
-        Vars.customMapDirectory = new arc.files.Fi(args[0]);
+        Vars.customMapDirectory = new arc.files.Fi(dir.toFile());
         Vars.maps = new mindustry.maps.Maps();
         Vars.waves = new Waves();
         Vars.player = Player.create();
@@ -203,6 +203,10 @@ public final class CheckWorldSave {
         Vars.pathfinder = new Pathfinder();
         Vars.logic = new Logic();
         Time.delta = 1f;
+    }
+
+    public static void main(String[] args) throws Exception {
+        setup(Path.of(args[0]));
         checkFactoryCycle(Path.of(args[0]));
         checkBannedFactory(Path.of(args[0]));
         checkAssemblers(Path.of(args[0]));

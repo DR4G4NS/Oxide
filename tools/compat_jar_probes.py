@@ -36,6 +36,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckPartialBuild.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuilderReplay.java"),
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
+         str(REPO_ROOT / "tools/inspect/CheckFog.java"),
+         str(REPO_ROOT / "tools/inspect/CheckFogSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
@@ -45,6 +47,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportBlockStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportItemStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportEnvironmentStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportFog.java"),
          str(REPO_ROOT / "tools/inspect/ExportColorStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLiquidStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBulletStats.java"),
@@ -303,6 +306,14 @@ def main() -> int:
     if placement.returncode or placement.stdout != (REPO_ROOT / "src/game/block_placement.tsv").read_text():
         fail(f"Placement rules differ from initialized target JAR. {placement.stderr}")
     print("OK initialized placement groups")
+    for exporter, table in (("ExportFog", "fog"), ("ExportEnvironmentStats", "environment_stats")):
+        generated = subprocess.run(
+            ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", exporter],
+            capture_output=True, text=True,
+        )
+        if generated.returncode or generated.stdout != (REPO_ROOT / f"src/game/{table}.tsv").read_text():
+            fail(f"{table} differs from initialized target JAR. {generated.stderr}")
+        print(f"OK initialized {table} table")
     for family in ("block_requirements", "block_build_times", "unit_requirements"):
         costs = subprocess.run(
             ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportCosts", family],
@@ -409,6 +420,12 @@ def main() -> int:
             "factory_two_rallies_cross_door_cap_checkpoint_snapshot_and_full_save",
             "msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally",
         ], "CheckWorldSave", "OK full MSAV assembler tiers=6")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
+            "fog_sources_reveal_exact_disks_at_edges_and_keep_moved_unit_history",
+        ], "CheckFog", f"OK fog build={target.build} cases=185 maps=395 cells=8190720 radar=1200")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
+            "fog_exploration_survives_a_checkpoint_msav_and_late_join_without_the_scout",
+        ], "CheckFogSave", f"OK fog persistence build={target.build} teams=2 MSAV and NetworkIO")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "initialized_buildings_consume_the_complete_sync_and_msav_body",
             "nested_buildings_preserve_unframed_cargo_and_reject_truncation",

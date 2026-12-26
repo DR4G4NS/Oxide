@@ -184,25 +184,11 @@ pub(super) fn enemy_unit(
 }
 
 fn visible(world: &DynamicWorld, team: u8, target: Target) -> bool {
-    use super::enemy::world_to_tile_in_map;
-    let at = |dx, dy| {
-        let x = world_to_tile_in_map(target.point.0 + dx, world.width.max(1));
-        let y = world_to_tile_in_map(target.point.1 + dy, world.height.max(1));
-        world
-            .game_state
-            .extras
-            .fog_visible
-            .contains_key(&(team, (x << 16) | y))
-    };
-    let r = target.radius;
-    if r <= 8.0 {
-        return at(0.0, 0.0);
-    }
-    [-r, 0., r].into_iter().any(|x| {
-        [-r, 0., r]
-            .into_iter()
-            .any(|y| (x != 0. || y != 0.) && at(x, y))
-    })
+    world
+        .strategy
+        .fog
+        .read()
+        .sees_unit(team, target.point.0, target.point.1, target.radius * 2.)
 }
 
 pub(super) fn find_building(

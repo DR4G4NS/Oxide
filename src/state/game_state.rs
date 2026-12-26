@@ -117,7 +117,6 @@ pub struct WorldExtras {
     /// between successive controllers of a unit.
     pub(crate) logic_controls: DashMap<i32, LogicControlState>,
     pub(crate) pending_mined_items: Mutex<Vec<MinedItem>>,
-    pub fog_visible: DashMap<(u8, i32), ()>,
     /// Logic `setblock floor` live layer (Vec floors is otherwise read-only).
     pub floor_overrides: DashMap<i32, i16>,
     /// Logic `setblock ore` live layer.
@@ -305,7 +304,6 @@ impl Default for WorldExtras {
             weapons: DashMap::new(),
             rounds: Mutex::default(),
             laser_arcs: Mutex::default(),
-            fog_visible: DashMap::new(),
             floor_overrides: DashMap::new(),
             overlay_overrides: DashMap::new(),
             ground_contacts: DashMap::new(),
