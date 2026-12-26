@@ -36,13 +36,18 @@ public final class CheckAttackOrders {
         ai.command(UnitCommand.moveCommand);
         ai.setStance(UnitStance.holdFire);
         Unit foe=null;
-        if(mode<2){
-            foe=Vars.content.unit(mode==0?0:15).create(Team.crux);
+        boolean automatic=mode>=4;
+        if(mode<2||automatic){
+            foe=Vars.content.unit((mode==1||mode==5)?15:0).create(Team.crux);
             foe.set(566f,464f);
             foe.health=1_000_000f;
             foe.id=target;
             foe.add();
-            ai.commandTarget(foe);
+            if(automatic){
+                if(mode==6||mode==7)ai.setStance(UnitStance.patrol);
+                if(mode==5||mode==7||mode==8)ai.setStance(UnitStance.pursueTarget);
+                if(mode>=6)ai.commandPosition(new arc.math.geom.Vec2(710f,425f));
+            }else ai.commandTarget(foe);
         }else{
             var tile=Vars.world.tile(target);
             tile.setBlock(Vars.content.block(mode==2?216:217),Team.crux,0);
@@ -70,6 +75,7 @@ public final class CheckAttackOrders {
             if(foe!=null){
                 foe.set(in.readFloat(),in.readFloat());
                 if(t==1)foe.updateLastPosition();
+                if(automatic&&t==301)foe.remove();
             }
             Groups.unit.updatePhysics();
             Vars.state.teams.updateTeamStats();
@@ -86,9 +92,15 @@ public final class CheckAttackOrders {
             u.update();
             CheckPathfinder.work();
             ticks++;
-            float[] expected={u.x,u.y,u.vel.x,u.vel.y,u.rotation,u.elevation,
-                ai.targetPos==null?Float.NaN:ai.targetPos.x,ai.targetPos==null?Float.NaN:ai.targetPos.y};
             String mismatch=null;
+            if(automatic){
+                int count=in.readUnsignedByte(),idTarget=in.readInt();
+                int locked=ai.attackTarget==null?-1:ai.attackTarget.id();
+                if(count!=ai.commandQueue.size||idTarget!=locked)
+                    mismatch="queue Oxide=("+count+","+idTarget+") JAR=("+ai.commandQueue.size+","+locked+")";
+            }
+            float[] expected={u.x,u.y,u.vel.x,u.vel.y,u.rotation,u.elevation,
+                ai.targetPos==null?-1f:ai.targetPos.x,ai.targetPos==null?-1f:ai.targetPos.y};
             for(int i=0;i<expected.length;i++){
                 float actual=in.readFloat();
                 if(actual!=expected[i] && mismatch==null)
@@ -105,12 +117,12 @@ public final class CheckAttackOrders {
             if(mismatch!=null){
                 System.err.println(u.type+" #"+mode+" t="+t+" "+mismatch);
                 errors++;
-                in.skipNBytes((duration-t)*(32L+mounts.length*9L+(mode<2?8:0)));
+                in.skipNBytes((duration-t)*(32L+mounts.length*9L+(automatic?13:mode<2?8:0)));
                 break;
             }
         }
         u.remove();
-        if(foe!=null)foe.remove();
+        if(foe!=null){if(foe.isAdded())foe.remove();}
         else Vars.world.build(target).remove();
     }
     public static void main(String[] args)throws Exception{
@@ -122,11 +134,14 @@ public final class CheckAttackOrders {
         Core.camera=new arc.graphics.Camera();
         Core.graphics=new arc.mock.MockGraphics();
         Groups.resize(-250,-250,1400,1400);
-        var file=Path.of(args[0],"pursuit-"+Version.buildString()+".bin");
-        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
-            while(in.available()>0)trace(in);
+        for(String name:args.length>1?new String[]{args[1]}:new String[]{"pursuit","watch"}){
+            routes=ticks=rotations=errors=0;
+            var file=Path.of(args[0],name+"-"+Version.buildString()+".bin");
+            try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
+                while(in.available()>0)trace(in);
+            }
+            if(errors>0)throw new AssertionError(errors+" routes differ out of "+routes);
+            System.out.println("OK "+name+" build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" rotations="+rotations);
         }
-        if(errors>0)throw new AssertionError(errors+" routes differ out of "+routes);
-        System.out.println("OK pursuit build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" rotations="+rotations);
     }
 }

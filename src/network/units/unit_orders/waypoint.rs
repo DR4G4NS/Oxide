@@ -25,6 +25,7 @@ pub(crate) fn commit(world: &DynamicWorld, u: &EnemyUnit) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn idle(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32) -> bool {
     if u.elevation < 0.09 && u.velocity_x == 0. && u.velocity_y == 0. {
         return false;
@@ -34,7 +35,7 @@ pub(crate) fn idle(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32) -> bool {
     true
 }
 
-fn at_goal(u: &EnemyUnit, goal: (f32, f32), exact: bool) -> bool {
+pub(crate) fn at_goal(u: &EnemyUnit, goal: (f32, f32), exact: bool) -> bool {
     let (dx, dy) = (goal.0 - u.x, goal.1 - u.y);
     let distance2 = dx * dx + dy * dy;
     if exact {
@@ -52,20 +53,6 @@ fn at_goal(u: &EnemyUnit, goal: (f32, f32), exact: bool) -> bool {
     }
     let radius = (360. / stats.rotate_speed * stats.speed / std::f32::consts::TAU).min(50.);
     distance2 < radius * radius && angle_distance(arc_angle(dx, dy), u.rotation) > 60.
-}
-
-pub(super) fn follow(
-    world: &DynamicWorld,
-    snapshot: &EnemyUnit,
-    order: &UnitOrder,
-    goal: (f32, f32),
-    dt: f32,
-) {
-    let mut u = snapshot.clone();
-    begin(world, &mut u, dt);
-    if steer(world, u, order, goal, true, dt) {
-        advance_unit_order(world, snapshot.id);
-    }
 }
 
 /// Cargo pickup takes place between velocity integration and the visual

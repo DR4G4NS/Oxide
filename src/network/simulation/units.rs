@@ -35,8 +35,8 @@ use crate::network::units::mining::{
 };
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
-    builder_unit_hit_size, ordered_opposing_building, route_unit_movement, unit_build_range,
-    unit_has_stance, unit_logic_building, unit_logic_firing, unit_mining,
+    builder_unit_hit_size, ordered_opposing_building, unit_build_range, unit_has_stance,
+    unit_logic_building, unit_logic_firing, unit_mining,
 };
 use crate::network::units::*;
 use crate::network::wire::auth::player_team;
@@ -146,37 +146,24 @@ pub fn simulate_allied_units(
             }
             continue;
         }
-        // ASTRA C03: pursueTarget re-acquires a hostile when the unit has
-        // no live attack target.
-        if unit_has_stance(world, allied_id, 2) {
-            let has_unit_target = world
-                .unit_orders
-                .get(&allied_id)
-                .is_some_and(|order| order.target_kind == 2 && order.target_id >= 0);
-            if !has_unit_target {
-                if let Some((id, x, y)) = crate::network::wire::transfer::nearest_opposing_unit(
-                    world,
-                    snapshot.team,
-                    snapshot.x,
-                    snapshot.y,
-                ) {
-                    if let Some(mut order) = world.unit_orders.get_mut(&allied_id) {
-                        order.target_kind = 2;
-                        order.target_id = id;
-                        order.target_x = Some(x);
-                        order.target_y = Some(y);
-                        if order.command != 0 {
-                            order.command = 0;
-                        }
-                    }
-                }
-            }
-        }
-        if world
+        // Steering, target selection and mounting share a single view
+        // of the unit before aiming. Integrate each chassis only once.
+        let default_controller = world
             .unit_orders
             .get(&allied_id)
-            .is_some_and(|o| o.command == 0 && matches!(o.target_kind, 1 | 2))
+            .map(|o| o.command == 0 && o.target_kind <= 2)
+            .unwrap_or_else(|| default_unit_command(snapshot.unit_type) == 0);
+        // Preserve Oxide's idle Oxynoe repair behaviour. An explicit
+        // destination or attack always owns the movement and weapon tick.
+        if default_controller
+            && snapshot.unit_type == 31
+            && !crate::network::units::unit_has_active_rts_command(world, allied_id)
+            && simulate_allied_oxynoe_repair(world, out, &snapshot, delta_ticks)
         {
+            changed = true;
+            continue;
+        }
+        if default_controller {
             changed |=
                 crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
             continue;
@@ -247,47 +234,6 @@ pub fn simulate_allied_units(
                             .map(|u| aim::Target::unit(&u))
                     })
                     .or_else(|| aim::acquire(world, &snapshot));
-            }
-            if let Some(t) = target {
-                let range = if ramming { 1.0 } else { snapshot.attack_range };
-                let origin = (snapshot.x, snapshot.y);
-                if !ordered_movement {
-                    let mut motion = None;
-                    if !t.within(origin, range) {
-                        motion = route_unit_movement(
-                            world,
-                            &snapshot,
-                            t.point.0,
-                            t.point.1,
-                            delta_ticks,
-                            range,
-                        );
-                    }
-                    if let Some(mut u) = world.enemies.get_mut(&allied_id) {
-                        if let Some((x, y, vx, vy, rotation)) = motion {
-                            steering::walked(world, &u);
-                            (u.x, u.y) = (x, y);
-                            (u.velocity_x, u.velocity_y) = (vx, vy);
-                            u.rotation = rotation;
-                        } else if !ramming {
-                            u.velocity_x = 0.0;
-                            u.velocity_y = 0.0;
-                        }
-                        snapshot = u.clone();
-                    }
-                }
-                changed = true;
-            } else if !ordered_movement && command == 0 {
-                changed |= crate::network::units::unit_orders::waypoint::idle(
-                    world,
-                    &mut snapshot,
-                    delta_ticks,
-                );
-            } else if !ordered_movement && !matches!(command, 1..=4) {
-                if let Some(mut u) = world.enemies.get_mut(&allied_id) {
-                    u.velocity_x = 0.0;
-                    u.velocity_y = 0.0;
-                }
             }
         }
         let orders = aim::Orders {

@@ -115,8 +115,8 @@ use crate::network::units::mining::{
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
     builder_unit_hit_size, clear_logic_build_order, ordered_opposing_building,
-    place_logic_building, route_unit_movement, unit_build_range, unit_has_stance,
-    unit_logic_building, unit_logic_firing, unit_mining,
+    place_logic_building, unit_build_range, unit_has_stance, unit_logic_building,
+    unit_logic_firing, unit_mining,
 };
 use crate::network::units::{unit_bound_to_logic, ANTUMBRA, CRAWLER, HORIZON, MONO, RETUSA};
 use crate::network::wire::auth::player_team;

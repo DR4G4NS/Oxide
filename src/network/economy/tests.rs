@@ -8092,7 +8092,9 @@ fn survival_conveyor_delivery_reconstructor_consumes_power_from_actual_payload()
     // payload. Let its command AI engage a stationary survival enemy.
     let enemy = ground_unit_on_tile(702, 0, (17 << 16) | 10, 150.0, 0.0);
     world.enemies.insert(702, enemy);
-    for _ in 0..180 {
+    for tick in 1..=180 {
+        *world.game_state.simulation_time.write() = tick as f32;
+        crate::network::units::collision::sample_motion(&world, 1.);
         crate::network::simulation::simulate_allied_units(&world, &out, 1.0);
         crate::network::combat::simulate_projectiles(&world, &out, 1.0);
     }
@@ -10204,6 +10206,11 @@ fn c03_pursue_target_reacquires_when_idle() {
         },
     );
     let out = DashMap::new();
+    // Pursuit consumes the lock produced by the previous scan.
+    *world.game_state.simulation_time.write() = 1001.;
+    crate::network::simulation::simulate_allied_units(&world, &out, 1.);
+    assert_eq!(world.unit_orders.get(&13).unwrap().target_kind, 0);
+    *world.game_state.simulation_time.write() = 1002.;
     crate::network::simulation::simulate_allied_units(&world, &out, 1.0);
     let order = world.unit_orders.get(&13).unwrap();
     assert_eq!(order.target_kind, 2);

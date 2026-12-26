@@ -22110,9 +22110,11 @@ fn astra_review_ordered_unit_keeps_course_while_firing() {
         route
             .unit_orders
             .insert(ally.id, world.unit_orders.get(&ally.id).unwrap().clone());
-        for tick in 1..=10 {
+        for tick in 1001..=1010 {
             *world.game_state.simulation_time.write() = tick as f32;
             *route.game_state.simulation_time.write() = tick as f32;
+            crate::network::units::collision::sample_motion(&world, 1.);
+            crate::network::units::collision::sample_motion(&route, 1.);
             let before = route.enemies.get(&ally.id).unwrap().clone();
             assert!(crate::network::units::apply_ordered_unit_movement(
                 &route, &before, 1.

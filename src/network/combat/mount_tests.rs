@@ -572,7 +572,10 @@ fn flying_attack_runs_turn_past_the_target_and_obey_release_windows() {
             .rand
             .set_seed(1111);
         let mut u = tests::enemy_unit(1450);
+        let stats = crate::game::unit_types::unit_stats(kind).unwrap();
         u.unit_type = kind;
+        u.entity_class = stats.entity_class;
+        u.move_speed = stats.speed;
         u.elevation = 1.0;
         u.x = 612.0;
         u.y = 512.0;

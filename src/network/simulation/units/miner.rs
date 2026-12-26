@@ -1,5 +1,5 @@
 use super::*;
-use crate::network::units::steering;
+use crate::network::units::{steering, unit_orders::waypoint};
 
 /// MinerAI searches from the nearest core. Its two timers have independent
 /// phases. Movement and mine progress do not consume weapon reload counters.
@@ -87,9 +87,14 @@ pub fn simulate_mono_mining(
             world.mono_mining_targets.insert(unit_id, target);
             return false;
         }
-        if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-            steering::circle(world, &mut unit, (core_x, core_y), stats.range / 1.8, dt);
-        }
+        steering::circle(
+            world,
+            &mut snapshot,
+            (core_x, core_y),
+            stats.range / 1.8,
+            dt,
+        );
+        waypoint::commit(world, &snapshot);
         if !crate::game::within(snapshot.x, snapshot.y, core_x, core_y, stats.range) {
             world.mono_mining_targets.insert(unit_id, target);
             return true;
@@ -171,17 +176,17 @@ pub fn simulate_mono_mining(
         .filter(|_| crate::game::within(tx, ty, snapshot.x, snapshot.y, stats.mine_range));
     target.mine_tile = drop.map(|_| pos);
     world.mono_mining_targets.insert(unit_id, target);
-    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-        steering::approach(
-            world,
-            &mut unit,
-            (tx, ty),
-            stats.mine_range / 2.,
-            20.,
-            snapshot.elevation >= 0.09,
-            dt,
-        );
-    }
+    let flying = snapshot.elevation >= 0.09;
+    steering::approach(
+        world,
+        &mut snapshot,
+        (tx, ty),
+        stats.mine_range / 2.,
+        20.,
+        flying,
+        dt,
+    );
+    waypoint::commit(world, &snapshot);
     true
 }
 

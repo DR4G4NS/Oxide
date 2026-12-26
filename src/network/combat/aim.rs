@@ -362,10 +362,7 @@ pub(crate) fn attack_run(
     target: Target,
     delta: f32,
 ) {
-    use crate::game::{arc_cos, arc_sin};
-    use crate::network::units::{
-        integrate_unit_velocity, logic_move_at, update_flight_wobble, StatusContainer,
-    };
+    use crate::network::units::{integrate_unit_velocity, update_flight_wobble, StatusContainer};
     let Some(stats) = unit_stats(unit.unit_type) else {
         return;
     };
@@ -394,48 +391,7 @@ pub(crate) fn attack_run(
         view.velocity_x = (here.0 - last.0) / delta;
         view.velocity_y = (here.1 - last.1) / delta;
     }
-    let dx = target.point.0 - unit.x;
-    let dy = target.point.1 - unit.y;
-    let len = (dx * dx + dy * dy).sqrt();
-    let direct = arc_angle(dx, dy);
-    let mut travel = direct;
-    if target.flying && away {
-        travel = arc_angle(-dx, -dy);
-        if len >= stats.circle_target_radius * 0.5 + target.radius * 2.0 {
-            away = false;
-        }
-    } else {
-        if target.flying && len < target.radius * 2.0 + 30.0 {
-            away = true;
-        }
-        if mounts::angle_distance(direct, unit.rotation) > 70.0 && len < stats.circle_target_radius
-        {
-            travel = vel_angle;
-        } else if stats.omni_movement {
-            travel = mounts::turn(vel_angle, direct, 6.0);
-        }
-    }
-    let speed = stats.speed * unit.status_aggregate().speed;
-    let angle = travel.to_radians();
-    let (mut vx, mut vy) = if travel == direct && !stats.omni_movement {
-        (dx, dy)
-    } else {
-        (arc_cos(angle) * len, arc_sin(angle) * len)
-    };
-    let len2 = vx * vx + vy * vy;
-    if len2 > 0.0 {
-        let scale = (speed * speed / len2).sqrt();
-        vx *= scale;
-        vy *= scale;
-        if stats.omni_movement {
-            logic_move_at(&mut unit, vx, vy, delta);
-        } else {
-            let a = unit.rotation.to_radians();
-            let desired = (vx * vx + vy * vy).sqrt();
-            logic_move_at(&mut unit, arc_cos(a) * desired, arc_sin(a) * desired, delta);
-            unit.rotation = mounts::turn(unit.rotation, arc_angle(vx, vy), turn_speed);
-        }
-    }
+    command::attack_circle(world, &mut unit, target, &mut away, delta);
     world.enemies.insert(id, unit.clone());
     control(world, out, &view, &unit, Orders::attack(target), delta);
     if let Some(mut state) = weapons.get_mut(&id) {

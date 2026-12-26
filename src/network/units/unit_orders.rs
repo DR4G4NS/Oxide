@@ -37,16 +37,6 @@ pub(crate) struct PathfindResult {
     pub unreachable: bool,
 }
 
-pub(crate) fn ordered_unit_step(
-    world: &DynamicWorld,
-    unit: &EnemyUnit,
-    target_x: f32,
-    target_y: f32,
-) -> Option<(f32, f32)> {
-    let result = ordered_unit_path(world, unit, target_x, target_y);
-    result.should_move.then_some((result.dest_x, result.dest_y))
-}
-
 /// Short moves check the unit's tile collision box. Long moves only skip
 /// the path search when the whole line has the minimum travel cost.
 pub(crate) fn control_clear_line(
@@ -307,75 +297,6 @@ pub(crate) fn ordered_unit_path(
     }
 }
 
-pub(crate) fn route_unit_movement(
-    world: &DynamicWorld,
-    snapshot: &EnemyUnit,
-    target_x: f32,
-    target_y: f32,
-    delta_ticks: f32,
-    stop_distance: f32,
-) -> Option<(f32, f32, f32, f32, f32)> {
-    let speed = terrain_speed(world, snapshot);
-    let mut remaining = speed * delta_ticks.max(0.0);
-    let mut routed = snapshot.clone();
-    // Reuse momentum across route updates. Resetting on every waypoint kept
-    // aircraft below their minimum firing speed even on a straight path.
-    let mut velocity_x = snapshot.velocity_x;
-    let mut velocity_y = snapshot.velocity_y;
-    let mut rotation = routed.rotation;
-    let entering = world
-        .unit_orders
-        .get(&snapshot.id)
-        .is_some_and(|o| o.command == 5);
-    let maximum_steps = ((world.width + world.height).max(1) * 2) as usize;
-    for _ in 0..maximum_steps {
-        let target_distance = (target_x - routed.x).hypot(target_y - routed.y);
-        if remaining <= 0.001 || target_distance <= stop_distance {
-            break;
-        }
-        let (waypoint_x, waypoint_y) = ordered_unit_step(world, &routed, target_x, target_y)?;
-        let dx = waypoint_x - routed.x;
-        let dy = waypoint_y - routed.y;
-        let distance = dx.hypot(dy);
-        if distance <= 0.001 {
-            break;
-        }
-        let step = remaining.min(distance).min(target_distance - stop_distance);
-        // Official UnitComp integrates accel/drag onto velocity; the path step
-        // still consumes `speed * delta` so concave-wall A* (H12/H13) stays
-        // on the PositionTarget route.
-        let (_, accel, drag_coeff, _, _) = unit_move_physics(snapshot.unit_type);
-        let desired_x = dx / distance * speed;
-        let desired_y = dy / distance * speed;
-        velocity_x += (desired_x - velocity_x) * (accel * delta_ticks.max(0.0)).min(1.0);
-        velocity_y += (desired_y - velocity_y) * (accel * delta_ticks.max(0.0)).min(1.0);
-        let drag =
-            (1.0 - drag_coeff * terrain_drag(world, &routed) * delta_ticks.max(0.0)).max(0.0);
-        velocity_x *= drag;
-        velocity_y *= drag;
-        let (sx, sy) = (dx / distance * step, dy / distance * step);
-        let (nx, ny) = if entering {
-            (routed.x + sx, routed.y + sy)
-        } else {
-            super::collision::slide(world, &routed, sx, sy)
-        };
-        if (nx - routed.x).abs() <= 0.000001 {
-            velocity_x = 0.
-        }
-        if (ny - routed.y).abs() <= 0.000001 {
-            velocity_y = 0.
-        }
-        routed.x = nx;
-        routed.y = ny;
-        rotation = dy.atan2(dx).to_degrees();
-        remaining -= step;
-        if step + 0.001 < distance {
-            break;
-        }
-    }
-    Some((routed.x, routed.y, velocity_x, velocity_y, rotation))
-}
-
 pub(crate) fn unit_mining(world: &DynamicWorld, id: i32) -> bool {
     world
         .game_state
@@ -538,33 +459,20 @@ pub(crate) fn drive_order(
     // runs every update, before anything consumes a target: queued Healthc
     // entries (buildings, units) that are no longer valid leave the queue.
     prune_invalid_queued_targets(world, snapshot.id);
-    let Some(order) = world
+    let order = world
         .unit_orders
         .get(&snapshot.id)
-        .map(|order| order.clone())
-    else {
-        return false;
-    };
-    // Move (0) and enterPayload (5) both path to a destination. Other
-    // commands do not consume this mover (ASTRA C01).
-    if order.command != 0 && order.command != 5 {
-        return false;
-    }
+        .map(|o| o.clone())
+        .unwrap_or_else(|| {
+            fresh_command_order(snapshot.id, default_unit_command(snapshot.unit_type))
+        });
     if order.command == 5 && order.target_kind <= 1 {
         waypoint::enter(world, out, snapshot, &order, delta_ticks);
         return true;
     }
-    if order.command == 0 && matches!(order.target_kind, 1 | 2) {
-        crate::network::combat::aim::command::attack(world, out, snapshot, &order, delta_ticks);
-        return true;
-    }
-    if order.command == 0 && order.target_kind == 0 {
-        if let Some(goal) = order.target_x.zip(order.target_y) {
-            waypoint::follow(world, snapshot, &order, goal, delta_ticks);
-            return true;
-        }
-    }
-    false
+    order.command == 0
+        && order.target_kind <= 2
+        && crate::network::combat::aim::command::drive(world, out, snapshot, order, delta_ticks)
 }
 
 pub(crate) fn order_target_building_exists(world: &DynamicWorld, position: i32) -> bool {

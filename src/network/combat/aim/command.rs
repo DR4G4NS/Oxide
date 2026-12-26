@@ -268,7 +268,7 @@ impl Search<'_> {
 
 /// Make a pass over a target, then turn back once a same-layer unit
 /// clears the turn radius. The turn is independent of weapon range.
-pub(super) fn circle(
+pub(super) fn attack_circle(
     world: &DynamicWorld,
     u: &mut EnemyUnit,
     target: Target,
@@ -331,131 +331,213 @@ fn face(world: &DynamicWorld, view: &EnemyUnit, u: &mut EnemyUnit, main: Option<
     }
 }
 
-pub(crate) fn attack(
+/// Only the target retained at the end of the previous update may take
+/// over a move command. A patrolling unit remembers its interrupted leg.
+fn pursue(world: &DynamicWorld, u: &EnemyUnit, order: &mut UnitOrder, lock: Option<Lock>, dt: f32) {
+    use crate::network::{
+        units::{acquire_command_control, MAX_COMMAND_QUEUE_SIZE},
+        world::UnitOrderTarget,
+    };
+    let patrol = order.stances & (1 << 3) != 0;
+    if order.stances & (1 << 2) == 0
+        || order.target_kind != 0
+        || (!patrol && order.target_x.is_some())
+    {
+        return;
+    }
+    let Some(t) = lock.and_then(|lock| Sight::get(world, u.team, lock, dt)) else {
+        return;
+    };
+    let (kind, id) = match t.lock.hit {
+        ProjectileHit::Player(id) | ProjectileHit::Unit(id) => (2, id),
+        ProjectileHit::Building(p) | ProjectileHit::Core(_, p) => (1, p),
+    };
+    let Some(mut o) = world.unit_orders.get_mut(&u.id).filter(|o| {
+        o.command == 0
+            && o.target_kind == 0
+            && o.target_x == order.target_x
+            && o.target_y == order.target_y
+    }) else {
+        return;
+    };
+    if patrol && o.queue.len() < MAX_COMMAND_QUEUE_SIZE {
+        if let Some((x, y)) = o.target_x.zip(o.target_y) {
+            o.queue.push(UnitOrderTarget {
+                kind: 0,
+                id: -1,
+                x,
+                y,
+            });
+        }
+    }
+    o.target_kind = kind;
+    o.target_id = id;
+    o.target_x = Some(t.target.point.0);
+    o.target_y = Some(t.target.point.1);
+    *order = o.clone();
+    drop(o);
+    acquire_command_control(world, u.id);
+}
+
+pub(crate) fn drive(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
     snapshot: &EnemyUnit,
-    order: &UnitOrder,
+    mut order: UnitOrder,
     dt: f32,
-) {
+) -> bool {
     let Some(s) = unit_stats(snapshot.unit_type) else {
-        return;
+        return false;
     };
-    let mut u = snapshot.clone();
-    waypoint::begin(world, &mut u, dt);
-    let Some(attack) = Sight::ordered(world, &u, order, dt) else {
-        waypoint::commit(world, &u);
-        advance_unit_order(world, u.id);
-        return;
-    };
-    let mut view = u.clone();
-    (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
     let weapons = &world.game_state.extras.weapons;
     let (mut tracking, mut away) = weapons
-        .get(&u.id)
-        .filter(|w| w.kind == u.unit_type)
+        .get(&snapshot.id)
+        .filter(|w| w.kind == snapshot.unit_type)
         .map(|w| (w.tracking, w.turning_away))
         .unwrap_or_default();
+    pursue(world, snapshot, &mut order, tracking.main, dt);
+    let mut u = snapshot.clone();
+    waypoint::begin(world, &mut u, dt);
+    let mut view = u.clone();
+    (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
+    let mut attack = Sight::ordered(world, &u, &order, dt);
     let search = Search {
         world,
         unit: &view,
-        attack: Some(attack),
+        attack,
         dt,
     };
-    let (scan, main) = search.scan(&mut tracking, order);
-    let ram = order.stances & (1 << 4) != 0;
-    let shared = attack.destination(world, &u, ram);
-    if let Some(mut live) = world
-        .unit_orders
-        .get_mut(&u.id)
-        .filter(|o| o.target_id == order.target_id && o.target_kind == order.target_kind)
-    {
-        live.target_x = Some(shared.0);
-        live.target_y = Some(shared.1);
+    let (scan, main) = search.scan(&mut tracking, &order);
+    let invalid = order.target_kind != 0 && attack.is_none();
+    if invalid || (order.target_x.is_none() && attack.is_none() && !order.queue.is_empty()) {
+        if invalid {
+            // Never enqueue the former location of a destroyed attack
+            // target as a new patrol waypoint.
+            if let Some(mut live) = world
+                .unit_orders
+                .get_mut(&u.id)
+                .filter(|o| o.target_id == order.target_id && o.target_kind == order.target_kind)
+            {
+                live.target_x = None;
+                live.target_y = None;
+            }
+        }
+        advance_unit_order(world, u.id);
+        if let Some(live) = world.unit_orders.get(&u.id) {
+            order = live.clone();
+        }
+        attack = Sight::ordered(world, &u, &order, dt);
     }
-    let goal = formation::destination(world, u.id, shared);
-    let engage = s.range - 10.;
-    let within_target = |r| {
-        within(
-            view.x,
-            view.y,
-            attack.target.point.0,
-            attack.target.point.1,
-            r,
-        )
-    };
-    let engaged = !ram && within_target(engage);
-    let grounded = unit_is_grounded(u.elevation);
-    let patrol_stop = order.stances & (1 << 3) != 0
-        && order.stances & (1 << 2) == 0
-        && !s.circle_target
-        && main.is_some_and(|t| {
-            within(
-                view.x,
-                view.y,
-                t.target.point.0,
-                t.target.point.1,
-                s.range - 2.,
-            )
-        });
-    let centered = matches!(
-        attack.lock.hit,
-        ProjectileHit::Building(_) | ProjectileHit::Core(..)
-    ) && !s.circle_target
-        && within_target(attack.target.radius * 0.9);
-    let (point, moving, arrive) = if grounded && engaged {
-        (goal, true, order.queue.is_empty())
+    let ram = order.stances & (1 << 4) != 0;
+    let hold = order.stances & (1 << 1) != 0;
+    let destination = if let Some(t) = attack {
+        let shared = t.destination(world, &u, ram);
+        if let Some(mut live) = world
+            .unit_orders
+            .get_mut(&u.id)
+            .filter(|o| o.target_id == order.target_id && o.target_kind == order.target_kind)
+        {
+            live.target_x = Some(shared.0);
+            live.target_y = Some(shared.1);
+        }
+        Some(shared)
     } else {
-        waypoint::route(world, &u, order, goal, shared, !patrol_stop && !centered)
+        order.target_x.zip(order.target_y)
     };
-    let mut facing = main;
-    if moving {
-        if s.circle_target {
-            tracking.main = Some(attack.lock);
-            facing = Some(attack);
-            circle(world, &mut u, attack.target, &mut away, dt);
+    if let Some(shared) = destination {
+        let goal = formation::destination(world, u.id, shared);
+        let engage = s.range - 10.;
+        let within_target = |r| {
+            attack.is_some_and(|t| within(view.x, view.y, t.target.point.0, t.target.point.1, r))
+        };
+        let engaged = !ram && within_target(engage);
+        let grounded = unit_is_grounded(u.elevation);
+        let patrol_stop = order.stances & (1 << 3) != 0
+            && order.stances & (1 << 2) == 0
+            && !s.circle_target
+            && main.is_some_and(|t| {
+                within(
+                    view.x,
+                    view.y,
+                    t.target.point.0,
+                    t.target.point.1,
+                    s.range - 2.,
+                )
+            });
+        let centered = attack.is_some_and(|t| {
+            matches!(
+                t.lock.hit,
+                ProjectileHit::Building(_) | ProjectileHit::Core(..)
+            ) && !s.circle_target
+                && within_target(t.target.radius * 0.9)
+        });
+        let (point, moving, arrive) = if grounded && engaged {
+            (goal, true, order.queue.is_empty())
         } else {
-            let radius = if engaged || (!grounded && !ram) {
-                engage
+            waypoint::route(world, &u, &order, goal, shared, !patrol_stop && !centered)
+        };
+        let mut facing = main;
+        if moving {
+            if let Some(t) = attack.filter(|_| s.circle_target) {
+                tracking.main = Some(t.lock);
+                facing = Some(t);
+                attack_circle(world, &mut u, t.target, &mut away, dt);
             } else {
-                0.
-            };
-            let smooth = if u.elevation >= 0.09 { 40. } else { 100. };
-            steering::toward(
-                world,
-                &mut u,
-                point,
-                steering::Approach {
-                    radius,
-                    smooth,
-                    keep: false,
-                    arrive,
-                },
-                dt,
-            );
+                let radius = if engaged || (!grounded && !ram && attack.is_some()) {
+                    engage
+                } else {
+                    0.
+                };
+                let smooth = if u.elevation >= 0.09 { 40. } else { 100. };
+                steering::toward(
+                    world,
+                    &mut u,
+                    point,
+                    steering::Approach {
+                        radius,
+                        smooth,
+                        keep: false,
+                        arrive,
+                    },
+                    dt,
+                );
+            }
+        }
+        if u.elevation >= 0.09
+            && moving
+            && (!s.circle_target || s.omni_movement)
+            && !within_target(s.range)
+        {
+            let angle = arc_angle(goal.0 - u.x, goal.1 - u.y);
+            steering::look(&mut u, angle, dt);
+        } else {
+            face(world, &view, &mut u, facing, dt);
+        }
+        if attack.is_none() && waypoint::at_goal(&u, goal, false) {
+            advance_unit_order(world, u.id);
+        }
+    } else if let Some(t) = main {
+        if s.circle_target && !hold {
+            attack_circle(world, &mut u, t.target, &mut away, dt);
+        } else {
+            face(world, &view, &mut u, main, dt);
         }
     }
-    if u.elevation >= 0.09
-        && moving
-        && (!s.circle_target || s.omni_movement)
-        && !within_target(s.range)
-    {
-        let angle = arc_angle(goal.0 - u.x, goal.1 - u.y);
-        steering::look(&mut u, angle, dt);
-    } else {
-        face(world, &view, &mut u, facing, dt);
-    }
     waypoint::commit(world, &u);
-    search.fire(
-        out,
-        &u,
-        scan,
-        main,
-        order.stances & (1 << 1) != 0,
-        tracking.idle,
-    );
+    let fired = search.fire(out, &u, scan, main, hold, tracking.idle);
     if let Some(mut w) = weapons.get_mut(&u.id) {
         w.tracking = tracking;
         w.turning_away = away;
     }
+    invalid
+        || destination.is_some()
+        || main.is_some()
+        || fired
+        || (
+            snapshot.x,
+            snapshot.y,
+            snapshot.velocity_x,
+            snapshot.velocity_y,
+            snapshot.rotation,
+        ) != (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation)
 }

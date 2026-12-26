@@ -583,6 +583,7 @@ def main() -> int:
         ], "CheckAutoPath", f"OK auto path build={target.build} routes=96 ticks=51840")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "commanded_pursuit_matches_aim_and_motion_against_units_and_buildings",
+            "automatic_targeting_and_patrol_resume_on_the_same_frame",
         ], "CheckAttackOrders", f"OK pursuit build={target.build} routes=196 ticks=117600 rotations={167736 if args.previous else 167826}")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "command_flow_around_barriers_matches_steering_and_order_completion",
