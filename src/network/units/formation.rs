@@ -94,32 +94,16 @@ pub(crate) fn resume(world: &DynamicWorld, key: (i32, u8), target: Point) -> Com
 /// Resolve intersections with the unit positions seen at the beginning
 /// of the query, then distribute each correction by relative hit size.
 fn separate(world: &DynamicWorld, slots: &mut [Member]) {
-    let buckets = nearby::buckets(world, slots);
+    let index = nearby::Index::formation(world, slots);
     let mut touching = Vec::new();
     for i in 0..slots.len() {
         let a = slots[i];
-        let left = a.x - a.size * 0.5;
-        let bottom = a.y - a.size * 0.5;
         touching.clear();
-        for (area, indices) in &buckets {
-            if !area.matches(&a) && !area.is_root(world) {
+        index.intersect(slots, &a, &mut touching);
+        for &j in &touching {
+            if i == j {
                 continue;
             }
-            for &j in indices {
-                let b = slots[j];
-                let x = b.x - b.size * 0.5;
-                let y = b.y - b.size * 0.5;
-                if i != j
-                    && x < left + a.size
-                    && x + b.size > left
-                    && y < bottom + a.size
-                    && y + b.size > bottom
-                {
-                    touching.push(j);
-                }
-            }
-        }
-        for &j in &touching {
             let b = slots[j];
             let (dx, dy) = (a.x - b.x, a.y - b.y);
             let d = (dx * dx + dy * dy).sqrt();

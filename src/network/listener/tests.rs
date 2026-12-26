@@ -9171,6 +9171,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     let mut stacked = world.enemies.get(&1).unwrap().clone();
     stacked.id = 2;
     world.enemies.insert(2, stacked);
+    assert!(!simulate_unit_collisions(&world));
     assert!(simulate_unit_collisions(&world));
     let first = world.enemies.get(&1).unwrap();
     let second = world.enemies.get(&2).unwrap();
@@ -9194,6 +9195,9 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     drop(first);
     drop(second);
     world.enemies.remove(&2);
+    // Resolve the residual impulse from the last sampled pair before
+    // comparing the avatar against the ground and flying layers.
+    simulate_unit_collisions(&world);
     let unit_position = world.enemies.get(&1).unwrap().clone();
     world.players.insert(
         99,
@@ -9213,6 +9217,15 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             team: 1,
         },
     );
+    // Core avatars fly, so a Dagger directly underneath is untouched.
+    assert!(!simulate_unit_collisions(&world));
+    assert!(!simulate_unit_collisions(&world));
+    {
+        let mut plane = world.enemies.get_mut(&1).unwrap();
+        plane.unit_type = FLARE.unit_type;
+        plane.elevation = 1.;
+    }
+    assert!(!simulate_unit_collisions(&world));
     assert!(simulate_unit_collisions(&world));
     let player = world.players.get(&99).unwrap();
     let unit = world.enemies.get(&1).unwrap();

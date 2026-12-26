@@ -26,6 +26,9 @@ pub(crate) mod formation;
 mod formation_tests;
 pub(crate) mod mining;
 pub(crate) mod nearby;
+pub(crate) mod physics;
+#[cfg(test)]
+mod physics_tests;
 pub(crate) mod steering;
 pub(crate) use mining::{
     choose_navigation_step, choose_navigation_step_with, enemy_navigation_target,

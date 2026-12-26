@@ -33,6 +33,7 @@ pub(crate) struct MotionSample {
 pub struct WorldExtras {
     pub(crate) destruction: Mutex<super::destruction::Destruction>,
     pub(crate) unit_motion: Mutex<HashMap<i32, MotionSample>>,
+    pub(crate) physics: Mutex<super::physics::Physics>,
     pub(crate) command_batches: Mutex<HashMap<(i32, u8), CommandBatch>>,
     pub(crate) formation_slots: DashMap<i32, FormationSlot>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
@@ -219,6 +220,7 @@ impl Default for WorldExtras {
             destruction: Mutex::default(),
             projectile_order: Mutex::default(),
             unit_motion: Mutex::default(),
+            physics: Mutex::default(),
             command_batches: Mutex::default(),
             formation_slots: DashMap::new(),
             weapons: DashMap::new(),

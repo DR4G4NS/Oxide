@@ -70,6 +70,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckMechs.java"),
          str(REPO_ROOT / "tools/inspect/CheckWaypoints.java"),
          str(REPO_ROOT / "tools/inspect/CheckFormation.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPhysics.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicControl.java"),
          str(REPO_ROOT / "tools/inspect/CheckSettings.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
@@ -558,6 +559,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
         ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "physics_frames_match_sorted_contacts_layer_changes_and_removal",
+        ], "CheckPhysics", f"OK physics build={target.build} ticks=500 bodies=53714")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "formations_match_collision_layers_compression_and_obstacle_rays",
         ], "CheckFormation", f"OK command formations build={target.build} members=4938 clipped={1440 if args.previous else 1451}")

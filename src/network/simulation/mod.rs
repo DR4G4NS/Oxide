@@ -611,6 +611,7 @@ pub fn spawn_world_simulation(
             }
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             *world.game_state.simulation_time.write() += delta;
+            dirty |= simulate_unit_collisions(&world);
             crate::network::units::collision::sample_motion(&world, delta);
             dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);
             dirty |= crate::network::combat::advance_turret_rounds(&world, &connections, delta);
@@ -774,7 +775,6 @@ pub fn spawn_world_simulation(
             dirty |= simulate_support_units(&world, &connections, delta);
             dirty |= simulate_unit_elevation(&world, delta);
             dirty |= simulate_erekir_builder_repair(&world, &connections, delta);
-            dirty |= simulate_unit_collisions(&world);
             if !health_updates.is_empty() {
                 for (position, health) in health_updates {
                     coalesce_build_health(&mut pending_health, position, health);

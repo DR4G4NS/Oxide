@@ -47,71 +47,17 @@ impl Region {
     }
 }
 
-/// Recover the output of an incrementally populated tree in a single
-/// partition pass per level. The first five occupants of a split node
-/// are redistributed by swap removal. Later arrivals retain input order.
-fn visit<T: Copy>(
-    region: Region,
-    mut occupants: Vec<Entry<T>>,
-    min_size: f32,
-    emit: &mut impl FnMut(Region, Vec<Entry<T>>),
-) {
-    const CAPACITY: usize = 5;
-    if occupants.len() > CAPACITY && region.width > min_size && region.height > min_size {
-        let mut branches: [Vec<Entry<T>>; 4] = Default::default();
-        let tail = occupants.split_off(CAPACITY);
-        let mut i = 0;
-        while i < occupants.len() {
-            if let Some(j) = region.quadrant(&occupants[i]) {
-                branches[j].push(occupants.swap_remove(i));
-            } else {
-                i += 1;
-            }
-        }
-        for entry in tail {
-            if let Some(j) = region.quadrant(&entry) {
-                branches[j].push(entry);
-            } else {
-                occupants.push(entry);
-            }
-        }
-        for (i, branch) in branches.into_iter().enumerate() {
-            if !branch.is_empty() {
-                visit(region.child(i), branch, min_size, emit);
-            }
-        }
-    }
-    if !occupants.is_empty() {
-        emit(region, occupants);
-    }
-}
-
-pub(crate) fn order<T: Copy>(world: &DynamicWorld, mut units: Vec<Entry<T>>) -> Vec<Entry<T>> {
-    const MARGIN: f32 = 250.;
-    let bounds = Region {
-        left: -MARGIN,
-        bottom: -MARGIN,
-        width: world.width as f32 * 8. + MARGIN * 2.,
-        height: world.height as f32 * 8. + MARGIN * 2.,
-    };
-    units.retain(|u| {
-        let x = u.x - u.size * 0.5;
-        let y = u.y - u.size * 0.5;
-        x < bounds.left + bounds.width
-            && x + u.size > bounds.left
-            && y < bounds.bottom + bounds.height
-            && y + u.size > bounds.bottom
-    });
-    let mut result = Vec::with_capacity(units.len());
-    visit(bounds, units, 10., &mut |_, batch| result.extend(batch));
-    result
-}
-
 impl Region {
-    pub(super) fn is_root(&self, world: &DynamicWorld) -> bool {
-        self.width == world.width as f32 * 8. && self.height == world.height as f32 * 8.
+    fn bounds(world: &DynamicWorld, margin: f32) -> Self {
+        Self {
+            left: -margin,
+            bottom: -margin,
+            width: world.width as f32 * 8. + 2. * margin,
+            height: world.height as f32 * 8. + 2. * margin,
+        }
     }
-    pub(super) fn matches<T>(&self, entry: &Entry<T>) -> bool {
+
+    fn overlaps<T>(&self, entry: &Entry<T>) -> bool {
         let left = entry.x - entry.size * 0.5;
         let bottom = entry.y - entry.size * 0.5;
         self.left < left + entry.size
@@ -121,30 +67,114 @@ impl Region {
     }
 }
 
-/// Unlike the team index, the integer index used to spread out formations
-/// starts at the origin with no world margin. Its buckets stay fixed during a
-/// pass, while the coordinates consulted inside each bucket can change.
-pub(super) fn buckets(world: &DynamicWorld, entries: &[Entry<i32>]) -> Vec<(Region, Vec<usize>)> {
-    let bounds = Region {
-        left: 0.,
-        bottom: 0.,
-        width: world.width as f32 * 8.,
-        height: world.height as f32 * 8.,
-    };
-    let points = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| bounds.matches(entry))
-        .map(|(value, e)| Entry {
-            x: e.x,
-            y: e.y,
-            size: e.size,
-            value,
-        })
-        .collect();
-    let mut groups = Vec::new();
-    visit(bounds, points, 0., &mut |area, group| {
-        groups.push((area, group.into_iter().map(|p| p.value).collect()))
-    });
-    groups
+/// A physics fill distributes the entire input in one stable pass.
+/// Incremental spatial indexes re-bucket the first five entries using
+/// swap removal, keeping later arrivals in their original sequence.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Team,
+    Formation,
+    Physics,
+}
+
+pub(super) struct Index {
+    region: Region,
+    children: Vec<Self>,
+    residents: Vec<usize>,
+}
+
+impl Index {
+    fn build<T>(world: &DynamicWorld, units: &[Entry<T>], mode: Mode) -> Self {
+        let region = Region::bounds(world, if mode == Mode::Formation { 0. } else { 250. });
+        let entries = (0..units.len())
+            .filter(|&i| mode == Mode::Physics || region.overlaps(&units[i]))
+            .collect();
+        Self::partition(units, region, entries, mode)
+    }
+
+    fn partition<T>(
+        units: &[Entry<T>],
+        region: Region,
+        mut residents: Vec<usize>,
+        mode: Mode,
+    ) -> Self {
+        const CAPACITY: usize = 5;
+        let min_size = if mode == Mode::Formation { 0. } else { 10. };
+        let mut children = Vec::new();
+        if residents.len() > CAPACITY && region.width > min_size && region.height > min_size {
+            let mut branches: [Vec<usize>; 4] = Default::default();
+            let tail = if mode == Mode::Physics {
+                std::mem::take(&mut residents)
+            } else {
+                residents.split_off(CAPACITY)
+            };
+            let mut i = 0;
+            while i < residents.len() {
+                if let Some(j) = region.quadrant(&units[residents[i]]) {
+                    branches[j].push(residents.swap_remove(i));
+                } else {
+                    i += 1;
+                }
+            }
+            for index in tail {
+                if let Some(j) = region.quadrant(&units[index]) {
+                    branches[j].push(index);
+                } else {
+                    residents.push(index);
+                }
+            }
+            for (i, branch) in branches.into_iter().enumerate() {
+                if !branch.is_empty() {
+                    children.push(Self::partition(units, region.child(i), branch, mode));
+                }
+            }
+        }
+        Self {
+            region,
+            children,
+            residents,
+        }
+    }
+
+    pub(super) fn physics<T>(world: &DynamicWorld, units: &[Entry<T>]) -> Self {
+        Self::build(world, units, Mode::Physics)
+    }
+    pub(super) fn formation<T>(world: &DynamicWorld, units: &[Entry<T>]) -> Self {
+        Self::build(world, units, Mode::Formation)
+    }
+
+    fn collect<T: Copy>(&self, units: &[Entry<T>], out: &mut Vec<Entry<T>>) {
+        for branch in &self.children {
+            branch.collect(units, out);
+        }
+        out.extend(self.residents.iter().map(|&i| units[i]));
+    }
+
+    /// The partition stays fixed for the pass. Members can move between
+    /// successive queries, so test the current hitbox at each leaf.
+    pub(super) fn intersect<T>(&self, units: &[Entry<T>], a: &Entry<T>, out: &mut Vec<usize>) {
+        for branch in &self.children {
+            if branch.region.overlaps(a) {
+                branch.intersect(units, a, out);
+            }
+        }
+        let query = Region {
+            left: a.x - a.size * 0.5,
+            bottom: a.y - a.size * 0.5,
+            width: a.size,
+            height: a.size,
+        };
+        out.extend(
+            self.residents
+                .iter()
+                .copied()
+                .filter(|&i| query.overlaps(&units[i])),
+        );
+    }
+}
+
+pub(crate) fn order<T: Copy>(world: &DynamicWorld, units: Vec<Entry<T>>) -> Vec<Entry<T>> {
+    let mut result = Vec::with_capacity(units.len());
+    Index::build(world, &units, Mode::Team).collect(&units, &mut result);
+    result
 }

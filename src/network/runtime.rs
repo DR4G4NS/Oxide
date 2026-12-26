@@ -349,6 +349,8 @@ pub fn spawn_runtime_commands(
                         cancel_transient_world_actions(&world);
                         world.game_state.extras.ground_contacts.clear();
                         world.game_state.extras.logic_controls.clear();
+                        *world.game_state.extras.physics.lock() = Default::default();
+                        world.game_state.extras.unit_motion.lock().clear();
                         world.game_state.extras.command_batches.lock().clear();
                         world.game_state.extras.formation_slots.clear();
                         world.game_state.extras.logic_transfer_times.clear();
