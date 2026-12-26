@@ -339,12 +339,22 @@ pub(crate) fn request(
         );
         return result(None, None, false);
     };
-    let Some(target) = navigation_index(world, state.goal.0, state.goal.1) else {
+    state.last_used = tick;
+    state.direct = false;
+    // 160.5 queries the field keyed by the moving destination, even
+    // while the request still points to its old field. 160.9 keeps the
+    // request key for the duration of the recompute cooldown.
+    let legacy = goal != state.goal
+        && world.game_state.simulation_version == crate::compat_target::SimulationVersion::Previous;
+    let key = if legacy { goal } else { state.goal };
+    let Some(target) = navigation_index(world, key.0, key.1) else {
         return result(None, None, true);
     };
-    state.last_used = tick;
-
-    state.direct = false;
+    if legacy && !grid.flows.lock().cache.iter().any(|f| f.target == target) {
+        state.ray_cell = Some(start);
+        requests.insert(u.id, state);
+        return result(None, None, false);
+    }
     let mut blocked = None;
     if state.origin != Some(start)
         || state.waypoint.is_none()

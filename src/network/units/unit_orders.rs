@@ -550,104 +550,21 @@ pub(crate) fn drive_order(
     if order.command != 0 && order.command != 5 {
         return false;
     }
-    // ASTRA C03: holdPosition is a movement gate, not a weapon gate.
-    if unit_has_stance(world, snapshot.id, 6) {
-        return false;
-    }
     if order.command == 5 && order.target_kind <= 1 {
         waypoint::enter(world, out, snapshot, &order, delta_ticks);
         return true;
     }
-    let (mut target_x, mut target_y) = match (order.target_x, order.target_y) {
-        (Some(x), Some(y)) => (x, y),
-        _ => return false,
-    };
+    if order.command == 0 && matches!(order.target_kind, 1 | 2) {
+        crate::network::combat::aim::command::attack(world, out, snapshot, &order, delta_ticks);
+        return true;
+    }
     if order.command == 0 && order.target_kind == 0 {
-        waypoint::follow(world, snapshot, &order, (target_x, target_y), delta_ticks);
-        return true;
-    }
-    if order.target_kind == 2 {
-        // Read the target's team through a short-lived guard: advancing the
-        // order may reset the unit's authority, which takes an `enemies`
-        // write lock below.
-        let target_team = world
-            .enemies
-            .get(&order.target_id)
-            .map(|target| target.team);
-        if target_team == Some(snapshot.team) {
-            advance_unit_order(world, snapshot.id);
+        if let Some(goal) = order.target_x.zip(order.target_y) {
+            waypoint::follow(world, snapshot, &order, goal, delta_ticks);
             return true;
         }
-        let Some(target) = world.enemies.get(&order.target_id) else {
-            advance_unit_order(world, snapshot.id);
-            return true;
-        };
-        target_x = target.x;
-        target_y = target.y;
-        let within_range = !unit_has_stance(world, snapshot.id, 4)
-            && (target_x - snapshot.x).hypot(target_y - snapshot.y) <= snapshot.attack_range
-            && snapshot.attack_damage > 0.0;
-        drop(target);
-        if within_range {
-            if let Some(mut live_order) = world.unit_orders.get_mut(&snapshot.id) {
-                live_order.target_x = Some(target_x);
-                live_order.target_y = Some(target_y);
-            }
-            return false;
-        }
     }
-    if order.target_kind == 1 && !order_target_building_exists(world, order.target_id) {
-        advance_unit_order(world, snapshot.id);
-        return true;
-    }
-    let dx = target_x - snapshot.x;
-    let dy = target_y - snapshot.y;
-    let distance = dx.hypot(dy);
-    if !unit_has_stance(world, snapshot.id, 4)
-        && order.target_kind == 1
-        && ordered_opposing_building(world, snapshot).is_some()
-        && distance <= snapshot.attack_range
-        && snapshot.attack_damage > 0.0
-    {
-        return false;
-    }
-    let stop_distance = if unit_has_stance(world, snapshot.id, 4) {
-        1.
-    } else {
-        10.
-    };
-    if distance <= stop_distance {
-        // Reached the destination — official `finishPath()`
-        // (CommandAI.java:391-396): the active target is dropped and the
-        // next queue entry promoted; with an exhausted queue the unit ends
-        // up with NO command (hasCommand() false, logic-controllable
-        // again). This deliberately fires for an empty queue too.
-        advance_unit_order(world, snapshot.id);
-        return true;
-    }
-    let routed = route_unit_movement(
-        world,
-        snapshot,
-        target_x,
-        target_y,
-        delta_ticks,
-        stop_distance,
-    );
-    let Some(mut unit) = world.enemies.get_mut(&snapshot.id) else {
-        return false;
-    };
-    if let Some((x, y, velocity_x, velocity_y, rotation)) = routed {
-        super::steering::walked(world, &unit);
-        unit.x = x;
-        unit.y = y;
-        unit.velocity_x = velocity_x;
-        unit.velocity_y = velocity_y;
-        unit.rotation = rotation;
-    } else {
-        unit.velocity_x = 0.;
-        unit.velocity_y = 0.;
-    }
-    true
+    false
 }
 
 pub(crate) fn order_target_building_exists(world: &DynamicWorld, position: i32) -> bool {

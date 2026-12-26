@@ -1,6 +1,7 @@
 //! Aim at the mount pivot before turning the chassis. Each weapon predicts
 //! with its own bullet speed, inheritance and target mask.
 use super::mounts;
+pub(crate) mod command;
 use crate::compat_target::SimulationVersion;
 use crate::game::{
     arc_angle,

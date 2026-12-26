@@ -5509,10 +5509,12 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         }
     ));
     assert!(apply_set_unit_stance(&world, &[ally.id], 1, true));
+    *world.game_state.simulation_time.write() = 1013.;
     assert!(simulate_allied_units(&world, &DashMap::new(), 13.0));
     assert_eq!(world.enemies.get(&3_000_001).unwrap().health, 150.0);
     assert!(apply_set_unit_stance(&world, &[ally.id], 1, false));
     let combat_connections = DashMap::new();
+    *world.game_state.simulation_time.write() = 1039.;
     assert!(simulate_allied_units(&world, &combat_connections, 26.0));
     assert_eq!(world.enemies.get(&3_000_001).unwrap().health, 150.0);
     assert_eq!(world.projectiles.iter().next().unwrap().bullet_id, 6);
@@ -5531,9 +5533,14 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         target.y = ally.y;
     }
     assert!(apply_set_unit_stance(&world, &[ally.id], 4, true));
+    *world.game_state.simulation_time.write() = 1065.;
     let ram_x = world.enemies.get(&ally.id).unwrap().x;
     let ram_target_health = world.enemies.get(&3_000_001).unwrap().health;
     assert!(simulate_allied_units(&world, &combat_connections, 26.0));
+    // The controller accelerates after the frame's displacement.
+    assert!(world.enemies.get(&ally.id).unwrap().velocity_x > 0.);
+    *world.game_state.simulation_time.write() = 1066.;
+    assert!(simulate_allied_units(&world, &combat_connections, 1.0));
     assert!(world.enemies.get(&ally.id).unwrap().x > ram_x);
     assert!(fly_projectiles(&world, &combat_connections, 100));
     assert!(world.enemies.get(&3_000_001).unwrap().health < ram_target_health);
@@ -5569,6 +5576,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             final_batch: true,
         }
     ));
+    *world.game_state.simulation_time.write() = 1092.;
     assert!(simulate_allied_units(&world, &combat_connections, 26.0));
     assert_eq!(world.tiles.get(&enemy_wall_position).unwrap().health, 320.0);
     assert_eq!(world.projectiles.iter().next().unwrap().bullet_id, 6);

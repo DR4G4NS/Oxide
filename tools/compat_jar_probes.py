@@ -75,6 +75,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckUnitEntry.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrderFlow.java"),
          str(REPO_ROOT / "tools/inspect/CheckAutoPath.java"),
+         str(REPO_ROOT / "tools/inspect/CheckAttackOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicControl.java"),
          str(REPO_ROOT / "tools/inspect/CheckSettings.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicLocations.java"),
@@ -580,6 +581,9 @@ def main() -> int:
             "logic_auto_path_uses_core_fields_and_wave_exclusion_radius",
             "boost_landing_respects_occupied_hitboxes_and_solid_ground",
         ], "CheckAutoPath", f"OK auto path build={target.build} routes=96 ticks=51840")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "commanded_pursuit_matches_aim_and_motion_against_units_and_buildings",
+        ], "CheckAttackOrders", f"OK pursuit build={target.build} routes=196 ticks=117600 rotations={167736 if args.previous else 167826}")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "command_flow_around_barriers_matches_steering_and_order_completion",
             "logic_flow_follows_barriers_and_retains_its_destination",

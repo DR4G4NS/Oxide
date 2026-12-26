@@ -22,6 +22,8 @@ pub(crate) use unit_orders::{
     unit_logic_firing, unit_mining, unit_plan_world, unit_within_build_range, BUILDER_RANGE,
 };
 #[cfg(test)]
+mod attack_tests;
+#[cfg(test)]
 mod cargo_tests;
 pub(crate) mod formation;
 #[cfg(test)]

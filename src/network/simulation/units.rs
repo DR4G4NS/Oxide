@@ -172,6 +172,15 @@ pub fn simulate_allied_units(
                 }
             }
         }
+        if world
+            .unit_orders
+            .get(&allied_id)
+            .is_some_and(|o| o.command == 0 && matches!(o.target_kind, 1 | 2))
+        {
+            changed |=
+                crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
+            continue;
+        }
         // Cargo commands already integrated velocity before the load/drop pass.
         let carrier_motion = world
             .unit_orders

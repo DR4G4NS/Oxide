@@ -2,6 +2,29 @@
 //! aiming and rotation requests. Cooldown and burst timing stay local.
 use crate::game::mounts::weapon_mounts;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProjectileHit {
+    Player(i32),
+    Unit(i32),
+    Building(i32),
+    Core(u8, i32),
+}
+
+/// Keep locks on the same building instance even if a different structure
+/// is placed on the old origin between targeting intervals.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lock {
+    pub hit: ProjectileHit,
+    pub generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Tracking {
+    pub main: Option<Lock>,
+    pub scan_time: f32,
+    pub idle: f32,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Command {
     pub aim: (f32, f32),
@@ -12,6 +35,7 @@ pub(crate) struct Command {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Mount {
     pub command: Command,
+    pub lock: Option<Lock>,
     pub rotation: f32,
     pub target_rotation: f32,
     pub reload: f32,
@@ -35,6 +59,7 @@ pub(crate) struct Armament {
     pub mounts: Vec<Mount>,
     pub last_position: Option<(f32, f32)>,
     pub turning_away: bool,
+    pub tracking: Tracking,
 }
 
 impl Armament {
@@ -51,6 +76,7 @@ impl Armament {
             mounts,
             last_position: None,
             turning_away: false,
+            tracking: Tracking::default(),
         }
     }
 }

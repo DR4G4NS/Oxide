@@ -20,7 +20,7 @@ fn rotate((x, y): Point, angle: f32) -> Point {
     (x * cos - y * sin, x * sin + y * cos)
 }
 
-pub(super) fn scale((x, y): Point, magnitude: f32) -> Point {
+pub(crate) fn scale((x, y): Point, magnitude: f32) -> Point {
     let length2 = x * x + y * y;
     if length2 == 0. {
         return (0., 0.);
@@ -67,7 +67,7 @@ pub(super) fn face_preferred(u: &mut EnemyUnit, mine: Option<i32>, dt: f32) {
     look(u, preferred, dt);
 }
 
-pub(super) fn apply(world: &DynamicWorld, u: &mut EnemyUnit, vec: Point, dt: f32) {
+pub(crate) fn apply(world: &DynamicWorld, u: &mut EnemyUnit, vec: Point, dt: f32) {
     if !vec.0.is_finite() || !vec.1.is_finite() || vec == (0., 0.) {
         return;
     }

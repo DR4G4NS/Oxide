@@ -1470,13 +1470,7 @@ pub(crate) fn enemy_team() -> u8 {
     2
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProjectileHit {
-    Player(i32),
-    Unit(i32),
-    Building(i32),
-    Core(u8, i32),
-}
+pub(crate) use crate::state::weapons::ProjectileHit;
 
 /// A scheduled weapon shot, invisible to collision, interception and replay.
 #[derive(Clone, Debug)]

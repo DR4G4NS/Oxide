@@ -10,13 +10,13 @@ use crate::{
     },
 };
 
-fn begin(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32) {
+pub(crate) fn begin(world: &DynamicWorld, u: &mut EnemyUnit, dt: f32) {
     let drag = terrain_drag(world, u);
     integrate_world_velocity(world, u, dt, drag);
     steering::visuals(world, u, None, dt);
 }
 
-fn commit(world: &DynamicWorld, u: &EnemyUnit) {
+pub(crate) fn commit(world: &DynamicWorld, u: &EnemyUnit) {
     if let Some(mut live) = world.enemies.get_mut(&u.id) {
         (live.x, live.y) = (u.x, u.y);
         (live.velocity_x, live.velocity_y) = (u.velocity_x, u.velocity_y);
@@ -79,6 +79,44 @@ pub(crate) fn cargo(world: &DynamicWorld, mut u: EnemyUnit, order: &UnitOrder, d
     true
 }
 
+pub(crate) fn route(
+    world: &DynamicWorld,
+    u: &EnemyUnit,
+    order: &UnitOrder,
+    goal: (f32, f32),
+    shared: (f32, f32),
+    mut moving: bool,
+) -> ((f32, f32), bool, bool) {
+    let mut dest = goal;
+    let mut arrive = order.queue.is_empty();
+    if unit_is_grounded(u.elevation) && order.stances & (1 << 4) == 0 {
+        let path = super::flow::request(world, u, goal, shared);
+        moving &= path.should_move;
+        if path.should_move {
+            dest = (path.dest_x, path.dest_y);
+            if let Some((x, y)) = path.next.filter(|_| {
+                unit_movement(u.unit_type).naval
+                    && world_to_tile(dest.0) == world_to_tile(u.x)
+                    && world_to_tile(dest.1) == world_to_tile(u.y)
+            }) {
+                moving &= crate::network::combat::collision_position_passable(
+                    world,
+                    u,
+                    x as f32 * 8.,
+                    y as f32 * 8.,
+                );
+            }
+        }
+        let center = (
+            world_to_tile(u.x) as f32 * 8.,
+            world_to_tile(u.y) as f32 * 8.,
+        );
+        arrive &= (goal.0 - dest.0).abs() <= 4.1 && (goal.1 - dest.1).abs() <= 4.1;
+        arrive |= (center.0 - dest.0).abs() <= 1e-6 && (center.1 - dest.1).abs() <= 1e-6;
+    }
+    (dest, moving, arrive)
+}
+
 fn steer(
     world: &DynamicWorld,
     mut u: EnemyUnit,
@@ -93,7 +131,6 @@ fn steer(
     } else {
         crate::network::units::formation::destination(world, u.id, goal)
     };
-    let mut dest = goal;
     let mut moving = can_move
         && (order.command != 9
             || (goal.0 - u.x) * (goal.0 - u.x) + (goal.1 - u.y) * (goal.1 - u.y) >= 100.);
@@ -101,32 +138,7 @@ fn steer(
     {
         moving = false;
     }
-    let mut arrive = order.queue.is_empty();
-    if unit_is_grounded(u.elevation) && order.stances & (1 << 4) == 0 {
-        let path = super::flow::request(world, &u, goal, shared);
-        moving &= path.should_move;
-        if path.should_move {
-            dest = (path.dest_x, path.dest_y);
-            if let Some((x, y)) = path.next.filter(|_| {
-                unit_movement(u.unit_type).naval
-                    && world_to_tile(dest.0) == world_to_tile(u.x)
-                    && world_to_tile(dest.1) == world_to_tile(u.y)
-            }) {
-                moving &= crate::network::combat::collision_position_passable(
-                    world,
-                    &u,
-                    x as f32 * 8.,
-                    y as f32 * 8.,
-                );
-            }
-        }
-        let center = (
-            world_to_tile(u.x) as f32 * 8.,
-            world_to_tile(u.y) as f32 * 8.,
-        );
-        arrive &= (goal.0 - dest.0).abs() <= 4.1 && (goal.1 - dest.1).abs() <= 4.1;
-        arrive |= (center.0 - dest.0).abs() <= 1e-6 && (center.1 - dest.1).abs() <= 1e-6;
-    }
+    let (dest, moving, mut arrive) = route(world, &u, order, goal, shared, moving);
     if order.command == 9 {
         arrive = true;
     }
@@ -190,7 +202,7 @@ pub(crate) fn snap(world: &DynamicWorld, id: i32, team: u8) {
 
 /// Closest open tile on the perimeter. Equal distances use the
 /// counterclockwise angular ordering of the block's edge cells.
-pub(super) fn edge(
+pub(crate) fn edge(
     world: &DynamicWorld,
     u: &EnemyUnit,
     position: i32,
