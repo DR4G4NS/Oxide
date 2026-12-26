@@ -1,18 +1,15 @@
 //! Remaining audit-register simulation: fog, weather, map objectives,
-//! map-area clamp, air-use-spawns placement, payload source/void,
+//! map-area clamp, air-use-spawns placement,
 //! ForceProjector explosion absorb.
 
 use crate::game::content::{block_build_time, block_size, unit_movement};
 use crate::network::outbound::FrameEmit;
 use crate::network::world::{
-    CarriedBuildPayload, CarriedPayload, ControlledUnit, DynamicTile, DynamicWorld, PendingBuild,
-    SessionPlayer,
+    ControlledUnit, DynamicTile, DynamicWorld, PendingBuild, SessionPlayer,
 };
 use crate::state::game_state::{MapObjectiveKind, WorldExtras};
 
 pub(crate) const FORCE_PROJECTOR_BLOCK: i16 = 249;
-pub(crate) const PAYLOAD_SOURCE: i16 = 416;
-pub(crate) const PAYLOAD_VOID: i16 = 417;
 
 /// Regular hexagon occupancy (ForceProjector.sides = 6).
 pub(crate) fn in_regular_hexagon(
@@ -106,7 +103,6 @@ pub(crate) fn simulate_remaining(
     changed |= tick_fog(world);
     changed |= tick_objectives(world, out, delta);
     changed |= clamp_map_area(world);
-    changed |= simulate_payload_source_void(world, delta);
     changed |= simulate_campaign_pads(world, delta, power);
     for id in world.game_state.extras.take_unit_kills() {
         crate::network::combat::kill_enemy(world, out, id);
@@ -491,59 +487,6 @@ fn clamp_map_area(world: &DynamicWorld) -> bool {
         }
     }
     changed
-}
-
-fn simulate_payload_source_void(world: &DynamicWorld, delta: f32) -> bool {
-    let keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| matches!(tile.block, PAYLOAD_SOURCE | PAYLOAD_VOID))
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(mut tile) = world.tiles.get_mut(&key) else {
-            continue;
-        };
-        if tile.block == PAYLOAD_VOID {
-            if tile.payload.take().is_some() || !tile.payload_inventory.is_empty() {
-                tile.payload_inventory.clear();
-                changed = true;
-            }
-            continue;
-        }
-        if !tile.enabled {
-            continue;
-        }
-        tile.production_progress += delta;
-        if tile.production_progress < 60.0 || tile.payload.is_some() {
-            continue;
-        }
-        tile.production_progress = 0.0;
-        let configured = configured_payload_block(&tile.config);
-        if configured <= 0 {
-            continue;
-        }
-        let mut ghost = ghost_tile(key, configured, tile.team);
-        ghost.rotation = tile.rotation;
-        tile.payload = Some(Box::new(CarriedPayload::Build(CarriedBuildPayload {
-            tile: ghost,
-            version: 0,
-            sync: Vec::new(),
-        })));
-        changed = true;
-    }
-    changed
-}
-
-fn configured_payload_block(config: &[u8]) -> i16 {
-    if config.len() >= 3 && config[0] == 6 {
-        i16::from_be_bytes([config[1], config[2]])
-    } else if config.len() >= 2 {
-        i16::from_be_bytes([config[0], config[1]])
-    } else {
-        0
-    }
 }
 
 fn ghost_tile(position: i32, block: i16, team: u8) -> DynamicTile {
