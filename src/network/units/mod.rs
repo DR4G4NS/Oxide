@@ -15,10 +15,9 @@ use std::sync::atomic::Ordering;
 pub(crate) mod unit_orders;
 pub(crate) use unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
-    builder_unit_hit_size, clear_logic_build_order, order_target_building_exists,
-    ordered_opposing_building, ordered_unit_path, place_logic_building,
-    prune_invalid_queued_targets, unit_build_range, unit_build_speed, unit_construction_work,
-    unit_has_place_plan, unit_has_stance, unit_logic_building, unit_logic_firing, unit_mining,
+    builder_unit_hit_size, order_target_building_exists, ordered_opposing_building,
+    ordered_unit_path, prune_invalid_queued_targets, unit_build_range, unit_build_speed,
+    unit_construction_work, unit_has_place_plan, unit_has_stance, unit_logic_firing, unit_mining,
     unit_plan_world, unit_within_build_range, BUILDER_RANGE,
 };
 #[cfg(test)]
@@ -34,6 +33,8 @@ pub(crate) mod formation;
 mod formation_tests;
 #[cfg(test)]
 mod growth_tests;
+#[cfg(test)]
+mod logic_build_tests;
 pub(crate) mod mining;
 pub(crate) mod nearby;
 pub(crate) mod physics;

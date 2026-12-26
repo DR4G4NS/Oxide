@@ -680,8 +680,8 @@ pub async fn handle_tcp(
                         .write_all(&encode_build_health_update_frame(&damaged_buildings)?)
                         .await?;
                 }
-                replay_pending_builds(&mut writer, player, &world.pending_builds).await?;
-                replay_pending_breaks(&mut writer, player, &world.pending_breaks).await?;
+                replay_pending_builds(&mut writer, &world.pending_builds).await?;
+                replay_pending_breaks(&mut writer, &world.pending_breaks).await?;
                 send_state_snapshot(&mut writer, &world.game_state, &world).await?;
                 let power = compute_power_efficiency(&world);
                 for frame in encode_block_snapshots(&world, &power)? {

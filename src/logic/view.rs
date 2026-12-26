@@ -776,56 +776,6 @@ impl<'a> WorldView<'a> {
         }
     }
 
-    /// ucontrol build: sets the construction order (target_kind 9, block in
-    /// target_id). The 5th config is stored in `payload_cooldown` as a numeric
-    /// TypeIO stand-in so `simulate_logic_build` can stamp Building.config.
-    pub fn ucontrol_build(
-        &self,
-        state: &ExecutorState,
-        x: f64,
-        y: f64,
-        block: i16,
-        rotation: f64,
-        config: f64,
-    ) {
-        let Some(unit_id) = state.bound_unit else {
-            return;
-        };
-        let rules = self.world.wave_rules.read();
-        if !rules.logic_unit_control || !rules.logic_unit_build {
-            return;
-        }
-        drop(rules);
-        if let Some(mut order) = self.world.unit_orders.get_mut(&unit_id) {
-            order.command = 0;
-            order.target_kind = 9;
-            order.target_x = Some(x as f32);
-            order.target_y = Some(y as f32);
-            order.target_id = i32::from(block) | (i32::from(rotation as i8 & 3) << 16);
-            order.payload_cooldown = config as f32;
-            order.stances &= !1;
-        }
-    }
-
-    /// ucontrol deconstruct: target_kind 10, tile at (x, y).
-    pub fn ucontrol_deconstruct(&self, state: &ExecutorState, x: f64, y: f64) {
-        let Some(unit_id) = state.bound_unit else {
-            return;
-        };
-        let rules = self.world.wave_rules.read();
-        if !rules.logic_unit_control || !rules.logic_unit_deconstruct {
-            return;
-        }
-        drop(rules);
-        if let Some(mut order) = self.world.unit_orders.get_mut(&unit_id) {
-            order.command = 0;
-            order.target_kind = 10;
-            order.target_x = Some(x as f32);
-            order.target_y = Some(y as f32);
-            order.stances &= !1;
-        }
-    }
-
     fn transfer_target(
         &self,
         state: &ExecutorState,

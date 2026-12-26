@@ -113,8 +113,7 @@ use crate::network::units::mining::{
 };
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
-    builder_unit_hit_size, clear_logic_build_order, ordered_opposing_building,
-    place_logic_building, unit_build_range, unit_has_stance, unit_logic_building,
+    builder_unit_hit_size, ordered_opposing_building, unit_build_range, unit_has_stance,
     unit_logic_firing, unit_mining,
 };
 use crate::network::units::{unit_bound_to_logic, ANTUMBRA, CRAWLER, HORIZON, MONO, RETUSA};
@@ -492,8 +491,7 @@ pub(crate) mod logic;
 pub(crate) mod remaining;
 pub(crate) use logic::{empty_logic_program, logic_config_hash};
 pub use logic::{
-    simulate_logic, simulate_logic_build, simulate_logic_control_leases, simulate_logic_fire,
-    simulate_logic_mining,
+    simulate_logic, simulate_logic_control_leases, simulate_logic_fire, simulate_logic_mining,
 };
 pub(crate) mod teams;
 pub(crate) mod waves;

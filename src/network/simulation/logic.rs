@@ -13,7 +13,6 @@ use crate::network::combat::enemy::base_building_at;
 use crate::network::combat::*;
 use crate::network::economy::*;
 use crate::network::protocol::*;
-use crate::network::units::unit_orders::{clear_logic_build_order, place_logic_building};
 use crate::network::units::*;
 use crate::network::wire::encode::encode_block_snapshot;
 use crate::network::world::*;
@@ -210,92 +209,4 @@ pub fn simulate_logic_fire(
     };
     let result = drive(world, out, snapshot, order, delta_ticks);
     controls.entry(snapshot.id).or_default().shooting = result.shooting;
-}
-
-pub fn simulate_logic_build(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    snapshot: &EnemyUnit,
-    delta_ticks: f32,
-) {
-    let Some(order) = world
-        .unit_orders
-        .get(&snapshot.id)
-        .map(|order| order.clone())
-    else {
-        return;
-    };
-    let block = (order.target_id & 0xffff) as i16;
-    let rotation = ((order.target_id >> 16) & 3) as u8;
-    let config = order.payload_cooldown;
-    let deconstruct = order.target_kind == 10;
-    let target_x = order.target_x.unwrap_or(snapshot.x);
-    let target_y = order.target_y.unwrap_or(snapshot.y);
-    let dx = target_x - snapshot.x;
-    let dy = target_y - snapshot.y;
-    let distance = dx.hypot(dy);
-    if distance > 8.0 {
-        if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-            unit.x += dx / distance * unit.move_speed * delta_ticks;
-            unit.y += dy / distance * unit.move_speed * delta_ticks;
-        }
-        return;
-    }
-    let tile_x = (f64::from(target_x) / 8.0).floor() as i16;
-    let tile_y = (f64::from(target_y) / 8.0).floor() as i16;
-    let position = ((tile_x as i32) << 16) | tile_y as i32;
-    if deconstruct {
-        let should_break = if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-            unit.mine_progress += delta_ticks;
-            if unit.mine_progress >= 60.0 {
-                unit.mine_progress = 0.0;
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        if should_break {
-            if let Some(tile) = world.tiles.get(&position) {
-                let block = tile.block;
-                let team = tile.team;
-                drop(tile);
-                crate::network::buildings::construction::refund_requirements_for(
-                    world, team, block,
-                );
-                world.tiles.remove(&position);
-            }
-            clear_logic_build_order(world, snapshot.id);
-        }
-        return;
-    }
-    // Site must be empty; otherwise cancel the order.
-    let Some(occupied) = block_footprint(world, position, block) else {
-        clear_logic_build_order(world, snapshot.id);
-        return;
-    };
-    if occupied.iter().any(|position| {
-        dynamic_at(world, *position).is_some() || base_building_at(world, *position).is_some()
-    }) {
-        clear_logic_build_order(world, snapshot.id);
-        return;
-    }
-    let should_place = if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-        unit.mine_progress += delta_ticks;
-        if unit.mine_progress >= 60.0 {
-            unit.mine_progress = 0.0;
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    // Release the enemies write guard before helpers that transitively read
-    // `world.enemies` (place_logic_building → encode_block_snapshot).
-    if should_place {
-        place_logic_building(world, out, position, block, rotation, occupied, config);
-        clear_logic_build_order(world, snapshot.id);
-    }
 }

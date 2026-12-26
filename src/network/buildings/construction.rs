@@ -2,6 +2,7 @@
 //! footprint helpers and the build/break scheduler + finish envelopes.
 //! The listener adapter re-exports these through crate::network::listener::*.
 
+mod dismantle;
 mod resources;
 pub(crate) mod work;
 
@@ -529,7 +530,8 @@ pub(crate) fn apply_build_plans(
                 // Official Build.beginBreak always creates a ConstructBlock on
                 // the client before deconstructFinish. Skipping it leaves the
                 // local plan/beam stuck with no ConstructBuild to complete.
-                let payload = encode_begin_break(player, origin)?;
+                let payload =
+                    encode_begin_break(session_builder_unit_id(player), pending.team, origin)?;
                 out.broadcast_critical(frame_generated_packet(
                     BEGIN_BREAK_PACKET_ID,
                     &payload,
@@ -1779,6 +1781,37 @@ pub(crate) fn finish_pending_break(
     {
         return Ok(());
     }
+    let unit = session_builder_unit_id(&pending.builder);
+    finish_removal(
+        world,
+        out,
+        Removal {
+            unit,
+            team: pending.team,
+            block: pending.block,
+            position: pending.position,
+            occupied: pending.occupied,
+            dynamic: pending.dynamic,
+            refund: true,
+        },
+    )
+}
+
+struct Removal {
+    unit: i32,
+    team: u8,
+    block: i16,
+    position: i32,
+    occupied: Vec<i32>,
+    dynamic: bool,
+    refund: bool,
+}
+
+fn finish_removal(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    pending: Removal,
+) -> std::io::Result<()> {
     let removed_core = matches!(pending.block, 339..=344)
         .then(|| crate::network::world::core_team_at_position(world, pending.position));
     if pending.dynamic {
@@ -1898,7 +1931,9 @@ pub(crate) fn finish_pending_break(
         reregister_team_core(world, team);
     }
     crate::network::core_inventory::clamp_core_inventories(world);
-    refund_requirements_for(world, pending.team, pending.block);
+    if pending.refund {
+        refund_requirements_for(world, pending.team, pending.block);
+    }
     // The broken block's ghost plan disappears (official InputHandler break
     // iterates team plans and removes the matching position).
     remove_team_plan(
@@ -1913,7 +1948,7 @@ pub(crate) fn finish_pending_break(
     // persistence_lock and stalled the world (tick_max up to
     // ~99 ms on the user's machine during builds).
     world.persistence_dirty.store(true, Ordering::Relaxed);
-    let payload = encode_deconstruct_finish(&pending.builder, &pending)?;
+    let payload = deconstruct_payload(pending.position, pending.block, pending.unit)?;
     world.game_state.game_stats.write().buildings_deconstructed += 1;
     out.broadcast_critical(frame_generated_packet(
         DECONSTRUCT_FINISH_PACKET_ID,
@@ -1968,17 +2003,14 @@ pub(crate) fn encode_begin_place_for_unit(
     Ok(payload)
 }
 
-pub(crate) fn encode_begin_break(
-    player: &SessionPlayer,
-    position: i32,
-) -> std::io::Result<Vec<u8>> {
+pub(crate) fn encode_begin_break(unit: i32, team: u8, position: i32) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
     let x = (position >> 16) as i16 as i32;
     let y = position as i16 as i32;
     let mut payload = Vec::new();
     payload.write_b(2)?;
-    payload.write_i(session_builder_unit_id(player))?;
-    payload.write_b(1)?;
+    payload.write_i(unit)?;
+    payload.write_b(team)?;
     payload.write_i(x)?;
     payload.write_i(y)?;
     Ok(payload)

@@ -288,15 +288,22 @@ pub(crate) fn update_logic_controller(
     let drag = crate::network::combat::terrain_drag(world, snapshot);
     let mut unit = snapshot.clone();
     integrate_world_velocity(world, out, &mut unit, delta_ticks, drag);
-    let (mining, shoot) = world
+    use crate::network::{buildings::construction::work, simulation::units::builder};
+    let (mining, shoot, mut credit) = world
         .game_state
         .extras
         .logic_controls
         .get(&unit.id)
-        .map(|c| (c.mine_tile, c.aim.is_some_and(|a| a.shoot)))
+        .map(|c| (c.mine_tile, c.aim.is_some_and(|a| a.shoot), c.build_credit))
         .unwrap_or_default();
-    if let Some(now) = time {
-        steering::flight_visuals(&mut unit, mining, now, delta_ticks);
+    let unlimited = work::unrestricted(world);
+    builder::contribute(world, out, &mut unit, &mut credit, delta_ticks, unlimited);
+    if let Some(mut controller) = world.game_state.extras.logic_controls.get_mut(&unit.id) {
+        controller.build_credit = credit;
+    }
+    if let Some(now) = time.filter(|_| unit.elevation >= 0.09) {
+        update_flight_wobble(&mut unit, now, delta_ticks);
+        builder::preferred(&mut unit, unlimited, mining, delta_ticks);
     }
     let goal = order.target_x.zip(order.target_y);
     match order.logic_control {
@@ -329,12 +336,13 @@ pub(crate) fn update_logic_controller(
             }
         }
         logic_control::AUTO_PATHFIND => auto_path(world, &mut unit, delta_ticks),
+        logic_control::STOP => unit.build_plans.clear(),
         _ => {}
     }
     if !shoot
         || crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| !s.omni_movement)
     {
-        steering::face_preferred(&mut unit, mining, delta_ticks);
+        builder::preferred(&mut unit, unlimited, mining, delta_ticks);
     }
     let Some(mut live) = world
         .enemies
@@ -347,6 +355,9 @@ pub(crate) fn update_logic_controller(
     (live.velocity_x, live.velocity_y) = (unit.velocity_x, unit.velocity_y);
     live.rotation = unit.rotation;
     live.elevation = unit.elevation;
+    if live.build_plans == snapshot.build_plans {
+        live.build_plans = unit.build_plans;
+    }
     true
 }
 

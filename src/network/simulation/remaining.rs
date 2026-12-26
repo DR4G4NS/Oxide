@@ -481,6 +481,12 @@ pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
         .map(|tile| tile.clone())
         .collect();
     for tile in constructs {
+        if matches!(
+            tile.building_data.as_deref(),
+            Some(crate::network::buildings::data::BuildingData::Deconstruction)
+        ) {
+            continue;
+        }
         // ConstructBuild.write: progress, previous.id, current.id.
         // DynamicTile: stored_item = previous, stored_amount = current.
         let current = i16::try_from(tile.stored_amount).unwrap_or(0);

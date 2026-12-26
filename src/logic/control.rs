@@ -53,7 +53,7 @@ fn content_config(tile: &DynamicTile) -> LObject {
     }
 }
 
-fn selection(mask: u8, v: &LObject) -> Option<Vec<u8>> {
+pub(super) fn selection(mask: u8, v: &LObject) -> Option<Vec<u8>> {
     let (kind, id, bit) = match *v {
         LObject::Item(id) => (config::CONTENT_ITEM, id, 1),
         LObject::Block(id) => (config::CONTENT_BLOCK, id, 2),

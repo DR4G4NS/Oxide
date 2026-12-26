@@ -137,7 +137,7 @@ fn begin(
     };
     install_construct(world, &site, 0, 0.);
     if let Ok(frame) =
-        encode_begin_place_for_unit(u.id, p.position, p.block, p.rotation, u.team, &p.config)
+        encode_begin_place_for_unit(u.id, p.position, p.block, p.rotation, u.team, &[0])
             .and_then(|data| frame_generated_packet(BEGIN_PLACE_PACKET_ID, &data, false))
     {
         out.broadcast_critical(frame);
@@ -220,6 +220,9 @@ pub(crate) fn advance(
     p: &UnitBuildPlan,
     speed: f32,
 ) -> Progress {
+    if p.breaking {
+        return super::dismantle::advance(world, out, u, p, speed);
+    }
     let rules = world.wave_rules.read().clone();
     let rate = rules.build_speed_for(u.team).max(0.);
     if let Some(mut pending) = world.pending_builds.get_mut(&p.position) {
@@ -269,6 +272,18 @@ pub(crate) fn advance(
     else {
         return Progress::Invalid;
     };
+    if let Some(mut t) = world.tiles.get_mut(&p.position).filter(|t| {
+        matches!(
+            t.building_data.as_deref(),
+            Some(crate::network::buildings::data::BuildingData::Deconstruction)
+        )
+    }) {
+        for r in rows.as_chunks_mut::<3>().0 {
+            r[0] = 0.;
+            r[1] = 0.;
+        }
+        t.building_data = None;
+    }
     let cost = block_build_time(p.block) * rules.build_cost_multiplier;
     let step = if cost > 0. {
         1. / cost * speed * rate

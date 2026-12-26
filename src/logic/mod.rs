@@ -22,6 +22,7 @@
 //! against the v158.1 source): double math, `equal` with 0.000001 epsilon,
 //! strictEqual on object identity, unary ops, degrees for trig.
 
+mod builder;
 mod compiler;
 mod container;
 mod control;

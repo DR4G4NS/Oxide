@@ -761,16 +761,23 @@ impl Assembler {
                     "build" if rest.len() >= 4 => {
                         let x = self.expr(&rest[0..1]);
                         let y = self.expr(&rest[1..2]);
-                        let block = rest[2].trim_start_matches('@').trim_matches('"');
-                        if let Some(block_id) = crate::game::block_names::block_id_from_name(block)
-                        {
+                        let name = rest[2].trim_start_matches('@').trim_matches('"');
+                        let block =
+                            if let Some(id) = crate::game::block_names::block_id_from_name(name) {
+                                Some(Expr::Content(LObject::Block(id)))
+                            } else if !rest[2].starts_with(['@', '"']) {
+                                Some(self.expr(&rest[2..3]))
+                            } else {
+                                None
+                            };
+                        if let Some(block) = block {
                             let rotation = self.expr(&rest[3..4]);
                             let config = if rest.len() >= 5 {
                                 self.expr(&rest[4..5])
                             } else {
-                                Expr::Num(0.0)
+                                Expr::Num(0.)
                             };
-                            Instr::Ucontrol(UcOp::Build(x, y, block_id, rotation, config))
+                            Instr::Ucontrol(UcOp::Build(x, y, block, rotation, config))
                         } else {
                             self.warn_unsupported("ucontrol build (unknown block)");
                             Instr::NoOp

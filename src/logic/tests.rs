@@ -1041,12 +1041,24 @@ fn ucontrol_shoot_and_unbind_compile() {
 fn ucontrol_build_and_lookup_compile() {
     let program = compile("ucontrol build 100 200 @conveyor 0").unwrap();
     match &program.instructions[0] {
-        Instr::Ucontrol(UcOp::Build(_, _, block, _, _)) => assert_eq!(*block, 257),
+        Instr::Ucontrol(UcOp::Build(
+            _,
+            _,
+            super::compiler::Expr::Content(LObject::Block(block)),
+            _,
+            _,
+        )) => assert_eq!(*block, 257),
         _ => panic!("expected Build"),
     }
     let program = compile("ucontrol build 100 200 \"duo\" 1").unwrap();
     match &program.instructions[0] {
-        Instr::Ucontrol(UcOp::Build(_, _, block, _, _)) => assert_eq!(*block, 349),
+        Instr::Ucontrol(UcOp::Build(
+            _,
+            _,
+            super::compiler::Expr::Content(LObject::Block(block)),
+            _,
+            _,
+        )) => assert_eq!(*block, 349),
         _ => panic!("expected Build"),
     }
     let program = compile("lookup block 257 result").unwrap();

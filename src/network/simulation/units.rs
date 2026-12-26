@@ -28,14 +28,14 @@ use crate::network::economy::has_requirements;
 use crate::network::economy::*;
 use crate::network::protocol::*;
 use crate::network::simulation::{
-    simulate_enemy_statuses, simulate_logic_build, simulate_logic_fire, simulate_logic_mining,
+    simulate_enemy_statuses, simulate_logic_fire, simulate_logic_mining,
 };
 use crate::network::units::controller::{controlling_player_for_unit, unit_is_player_controlled};
 use crate::network::units::mining::{heal_building_for_team, nearest_mineable_ore};
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
     builder_unit_hit_size, ordered_opposing_building, unit_build_range, unit_has_stance,
-    unit_logic_building, unit_logic_firing, unit_mining,
+    unit_logic_firing, unit_mining,
 };
 use crate::network::units::*;
 use crate::network::wire::auth::player_team;
@@ -141,18 +141,13 @@ pub fn simulate_allied_units(
                     stats,
                 );
             }
-            if unit_mining(world, allied_id) {
+            if unit_mining(world, allied_id) && !builder::actively_building(world, &snapshot) {
                 simulate_logic_mining(world, &snapshot, delta_ticks);
                 changed = true;
             }
             // Even an idle trigger must cool down and release the previous order.
             simulate_logic_fire(world, out, &snapshot, delta_ticks);
             changed |= unit_logic_firing(world, allied_id);
-            if unit_logic_building(world, allied_id) {
-                simulate_logic_build(world, out, &snapshot, delta_ticks);
-                changed = true;
-                continue;
-            }
             continue;
         }
         let controller = world
@@ -210,10 +205,6 @@ pub fn simulate_allied_units(
         let hold_fire = unit_has_stance(world, allied_id, 1);
         if unit_mining(world, allied_id) && !matches!(command, 0 | 5) {
             simulate_logic_mining(world, &snapshot, delta_ticks);
-            changed = true;
-        }
-        if unit_logic_building(world, allied_id) {
-            simulate_logic_build(world, out, &snapshot, delta_ticks);
             changed = true;
         }
         if unit_logic_firing(world, allied_id) {

@@ -27,7 +27,14 @@ fn live_center(world: &DynamicWorld, pos: i32) -> (f32, f32) {
 }
 
 /// Visual rotation and the hold-position check follow the planned block.
-fn preferred(u: &mut EnemyUnit, unlimited: bool, beam: Option<i32>, dt: f32) {
+pub(crate) fn actively_building(world: &DynamicWorld, u: &EnemyUnit) -> bool {
+    u.update_building
+        && u.build_plans.first().is_some_and(|p| {
+            work::unrestricted(world) || at_goal(u, p, unit_build_range(u.unit_type))
+        })
+}
+
+pub(crate) fn preferred(u: &mut EnemyUnit, unlimited: bool, beam: Option<i32>, dt: f32) {
     let Some(s) = unit_stats(u.unit_type) else {
         return;
     };
@@ -48,11 +55,11 @@ fn preferred(u: &mut EnemyUnit, unlimited: bool, beam: Option<i32>, dt: f32) {
     steering::look(u, angle, dt);
 }
 
-fn contribute(
+pub(crate) fn contribute(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
     u: &mut EnemyUnit,
-    state: &mut BuilderState,
+    credit: &mut f32,
     dt: f32,
     unlimited: bool,
 ) -> bool {
@@ -63,7 +70,7 @@ fn contribute(
         // effective_block exposes the intended result while the player
         // owns the construction. The builder can still work on that ghost.
         if let Some(site) = world.pending_builds.get(&p.position) {
-            return site.team == u.team && site.block == p.block;
+            return site.team == u.team && (p.breaking || site.block == p.block);
         }
         let block = effective_block(world, p.position);
         if p.breaking {
@@ -75,13 +82,13 @@ fn contribute(
     if !u.update_building {
         return false;
     }
-    state.credit = (state.credit + dt).clamp(0., 10.);
+    *credit = (*credit + dt).clamp(0., 10.);
     let mut changed = false;
-    while state.credit >= 1. && !u.build_plans.is_empty() {
-        state.credit -= 1.;
+    while *credit >= 1. && !u.build_plans.is_empty() {
+        *credit -= 1.;
         let p = &u.build_plans[0];
         let (x, y) = live_center(world, p.position);
-        if p.breaking || !(unlimited || within(u.x, u.y, x, y, unit_build_range(u.unit_type))) {
+        if !(unlimited || within(u.x, u.y, x, y, unit_build_range(u.unit_type))) {
             continue;
         }
         match work::advance(world, out, u, p, speed) {
@@ -401,7 +408,7 @@ fn drive(
     let mut u = snapshot.clone();
     let drag = terrain_drag(world, &u);
     integrate_world_velocity(world, out, &mut u, dt, drag);
-    let built = contribute(world, out, &mut u, &mut state, dt, unlimited);
+    let built = contribute(world, out, &mut u, &mut state.credit, dt, unlimited);
     if prebuild {
         prebuild::advance(world, &u, &mut state.prebuild, dt);
     }

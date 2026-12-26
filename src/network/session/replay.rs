@@ -290,7 +290,6 @@ pub async fn replay_dynamic_tiles(
 
 pub async fn replay_pending_builds(
     writer: &mut OwnedWriteHalf,
-    player: &SessionPlayer,
     pending_builds: &DashMap<i32, PendingBuild>,
 ) -> std::io::Result<()> {
     let mut snapshot: Vec<_> = pending_builds
@@ -299,7 +298,7 @@ pub async fn replay_pending_builds(
         .collect();
     snapshot.sort_unstable_by_key(|build| build.position);
     for pending in snapshot {
-        let payload = encode_begin_place(player, &pending)?;
+        let payload = encode_begin_place(&pending.builder, &pending)?;
         send_generated_packet(writer, BEGIN_PLACE_PACKET_ID, &payload, false).await?;
     }
     Ok(())
@@ -307,16 +306,21 @@ pub async fn replay_pending_builds(
 
 pub async fn replay_pending_breaks(
     writer: &mut OwnedWriteHalf,
-    player: &SessionPlayer,
     pending_breaks: &DashMap<i32, PendingBreak>,
 ) -> std::io::Result<()> {
     let mut positions: Vec<_> = pending_breaks
         .iter()
-        .map(|pending| pending.position)
+        .map(|p| {
+            (
+                p.position,
+                p.team,
+                crate::network::buildings::construction::session_builder_unit_id(&p.builder),
+            )
+        })
         .collect();
     positions.sort_unstable();
-    for position in positions {
-        let payload = encode_begin_break(player, position)?;
+    for (position, team, unit) in positions {
+        let payload = encode_begin_break(unit, team, position)?;
         send_generated_packet(writer, BEGIN_BREAK_PACKET_ID, &payload, false).await?;
     }
     Ok(())

@@ -15,6 +15,7 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
+    Deconstruction,
     Battery(f32),
     Generation { efficiency: f32, time: f32 },
     LaunchEfficiency(f32),
@@ -174,6 +175,9 @@ impl DynamicTile {
         self.memory.len() <= capacity
             && self.memory.iter().all(|n| n.is_finite())
             && match self.building_data.as_deref() {
+                Some(BuildingData::Deconstruction) => {
+                    super::construction::is_construct_block(self.block)
+                }
                 Some(BuildingData::Generation { efficiency, time }) => {
                     matches!(self.block,308..=314|320..=322)
                         && efficiency.is_finite()

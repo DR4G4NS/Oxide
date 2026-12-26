@@ -153,6 +153,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckCoreBuilders.java"),
          str(REPO_ROOT / "tools/inspect/CheckPrebuild.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlanOverlap.java"),
+         str(REPO_ROOT / "tools/inspect/CheckLogicBuilders.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssistOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLiquidCrafterSnapshots.java"),
          str(REPO_ROOT / "tools/inspect/CheckOxynoeRepair.java"),
@@ -681,6 +682,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "building_and_payload_footprints_clear_only_intersecting_team_plans",
         ], "CheckPlanOverlap", f"OK plan overlap build={target.build} cases=128 removed=10308")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
+            "logic_builders_keep_movement_typed_configs_team_payments_and_break_refunds",
+        ], "CheckLogicBuilders", f"OK logic builds build={target.build} cases=120 ticks=57600 packets=183")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")

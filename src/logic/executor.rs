@@ -453,7 +453,7 @@ pub enum UcOp {
     /// target x y shoot — aim at a point (fires when shoot is non-zero).
     Target(Expr, Expr, Expr),
     /// build x y block rotation [config] — construct a block (progress-based).
-    Build(Expr, Expr, i16, Expr, Expr),
+    Build(Expr, Expr, Expr, Expr, Expr),
     /// deconstruct x y — break the building at (x, y).
     Deconstruct(Expr, Expr),
     /// pathfind x y — ControlPathfinder PathfindResult (v159.7 LogicAI).
@@ -1363,14 +1363,17 @@ pub fn run_instruction(
                             );
                         }
                         UcOp::Build(x, y, block, rotation, config) => {
-                            w.ucontrol_build(
-                                state,
-                                state.eval(x).num(),
-                                state.eval(y).num(),
-                                *block,
-                                state.eval(rotation).num(),
-                                state.eval(config).num(),
-                            );
+                            let value = state.eval(block);
+                            if let (true, LObject::Block(id)) = (value.isobj, value.objval) {
+                                w.ucontrol_build(
+                                    state,
+                                    state.eval(x).num(),
+                                    state.eval(y).num(),
+                                    id,
+                                    state.eval(rotation).num(),
+                                    &state.eval(config),
+                                );
+                            }
                         }
                         UcOp::Deconstruct(x, y) => {
                             w.ucontrol_deconstruct(state, state.eval(x).num(), state.eval(y).num());

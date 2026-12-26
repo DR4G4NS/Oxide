@@ -183,6 +183,10 @@ pub(crate) struct LogicControlState {
     /// LogicAI movement, mining, boost, and weapon targets are independent.
     /// The existing UnitOrder stores only the movement part of new commands.
     pub mine_tile: Option<i32>,
+    /// LExecutor reuses its plan. A break command only changes its position
+    /// and flag, so a previous placement can still affect visual rotation.
+    pub last_plan_block: i16,
+    pub build_credit: f32,
     pub boost: bool,
     pub aim: Option<LogicAim>,
     pub shooting: bool,
