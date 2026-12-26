@@ -99,6 +99,9 @@ Until subclass-typed state exists:
 | Cargo loader 281 | `stored_amount` | Tethered manifold ID, or −1 while waiting |
 | Cargo unload point 282 | `config` / `stored_item` / `ammo_units` | Item selection, legacy item ID and stale flag |
 | Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0, `BuildingData::Belt` carries the matching lateral offsets and admission state |
+| Payload conveyors / routers 398-401 | `payload_progress` / `payload_rotation` / `stored_amount` | Conveyor clock, cargo angle and legacy incoming direction plus one. |
+| Payload facilities 402-409, 416-417 | `building_data` / `payload` / `payload_rotation` | Motion vector, held cargo and angle. The launcher keeps its own queue and turret. Deconstructors distinguish inbound and active payloads and use `payload_accum` for the fractional refund per material. |
+| Payload loaders 408-409 / constructors 406-407 | `production_progress` | Export flag for loaders or elapsed construction time. |
 | UnitFactory 377-379 / 386-388, Reconstructor 380-383 / 389-392 | `payload` | held `UnitPayload` (incoming or completed); released only after `moveOutPayload` |
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_accum` | official `payVector.x`, `payVector.y` (length 2); empty means the origin |
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_rotation` | official `payRotation` (degrees) |

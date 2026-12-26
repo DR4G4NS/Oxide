@@ -12,7 +12,6 @@ use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::reactor;
 use crate::network::decoders::BuildPlan;
 use crate::network::economy::items_for_team;
-use crate::network::economy::payload::{decode_constructor_recipe, valid_payload_mass_driver_link};
 use crate::network::economy::spec::{
     configured_item, configured_link, factory_recipe, generator_fuel, inventory_count,
     storage_capacity, storage_linked_to_core,
@@ -277,41 +276,8 @@ pub fn encode_payload_mass_driver_sync(
     power: &std::collections::HashMap<i32, f32>,
     world: Option<&DynamicWorld>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    let efficiency = power
-        .get(&tile.position)
-        .copied()
-        .unwrap_or(0.0)
-        .clamp(0.0, 1.0);
-    super::base::header(output, tile, 10)?;
-    output.write_s(0)?;
-    output.write_f(efficiency)?;
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
-    output.write_f(0.0)?; // payVector x
-    output.write_f(0.0)?; // payVector y
-    output.write_f(tile.payload_rotation)?;
-    if let Some(payload) = tile.payload.as_deref() {
-        write_carried_payload(output, payload)?;
-    } else {
-        output.write_bool(false)?;
-    }
-    let link = world
-        .and_then(|world| valid_payload_mass_driver_link(world, tile))
-        .unwrap_or(-1);
-    output.write_i(link)?;
-    output.write_f(if tile.payload_rotation == 0.0 {
-        90.0
-    } else {
-        tile.payload_rotation
-    })?;
-    let state = u8::from(tile.payload.is_some() && link != -1) * 2;
-    output.write_b(state)?;
-    output.write_f(0.0)?; // reloadCounter
-    output.write_f(tile.transport_progress)?; // charge
-    output.write_bool(tile.payload.is_some())?;
-    output.write_bool(tile.transport_progress > 0.0)?;
-    Ok(())
+    encode_basic_modules_sync(output, tile, power, false, true, false)?;
+    super::payload::write(output, tile, world)
 }
 
 pub fn encode_payload_loader_sync(
@@ -319,39 +285,8 @@ pub fn encode_payload_loader_sync(
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    let efficiency = power
-        .get(&tile.position)
-        .copied()
-        .unwrap_or(0.0)
-        .clamp(0.0, 1.0);
-    super::base::header(output, tile, 15)?; // items(1)|power(2)|liquids(4)|1<<3(8)
-    let items: Vec<_> = tile
-        .inventory
-        .iter()
-        .copied()
-        .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
-        .collect();
-    output.write_s(i16::try_from(items.len()).unwrap_or(i16::MAX))?;
-    for (item, amount) in items {
-        output.write_s(item)?;
-        output.write_i(amount)?;
-    }
-    output.write_s(0)?; // power links
-    output.write_f(efficiency)?;
-    write_liquid_module(output, tile)?;
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
-    output.write_f(0.0)?; // payVector x
-    output.write_f(0.0)?; // payVector y
-    output.write_f(tile.payload_rotation)?;
-    if let Some(payload) = tile.payload.as_deref() {
-        write_carried_payload(output, payload)?;
-    } else {
-        output.write_bool(false)?;
-    }
-    output.write_bool(tile.production_progress >= 1.0)?; // exporting
-    Ok(())
+    encode_basic_modules_sync(output, tile, power, true, true, true)?;
+    super::payload::write(output, tile, None)
 }
 
 pub fn encode_payload_deconstructor_sync(
@@ -359,43 +294,8 @@ pub fn encode_payload_deconstructor_sync(
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    let efficiency = power
-        .get(&tile.position)
-        .copied()
-        .unwrap_or(0.0)
-        .clamp(0.0, 1.0);
-    super::base::header(output, tile, 11)?; // items(1)|power(2)|1<<3(8)
-    let items: Vec<_> = tile
-        .inventory
-        .iter()
-        .copied()
-        .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
-        .collect();
-    output.write_s(i16::try_from(items.len()).unwrap_or(i16::MAX))?;
-    for (item, amount) in items {
-        output.write_s(item)?;
-        output.write_i(amount)?;
-    }
-    output.write_s(0)?;
-    output.write_f(efficiency)?;
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
-    output.write_f(0.0)?;
-    output.write_f(0.0)?;
-    output.write_f(tile.payload_rotation)?;
-    output.write_bool(false)?; // PayloadBlock payload has moved into deconstructing.
-    output.write_f(tile.payload_progress.clamp(0.0, 1.0))?;
-    output.write_s(i16::try_from(tile.payload_accum.len()).unwrap_or(0))?;
-    for value in &tile.payload_accum {
-        output.write_f(*value)?;
-    }
-    if let Some(payload) = tile.payload.as_deref() {
-        write_carried_payload(output, payload)?;
-    } else {
-        output.write_bool(false)?;
-    }
-    Ok(())
+    encode_basic_modules_sync(output, tile, power, true, true, false)?;
+    super::payload::write(output, tile, None)
 }
 
 pub fn encode_payload_constructor_sync(
@@ -403,39 +303,8 @@ pub fn encode_payload_constructor_sync(
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    let efficiency = power
-        .get(&tile.position)
-        .copied()
-        .unwrap_or(0.0)
-        .clamp(0.0, 1.0);
-    super::base::header(output, tile, 11)?; // items(1)|power(2)|1<<3(8)
-    let items: Vec<_> = tile
-        .inventory
-        .iter()
-        .copied()
-        .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
-        .collect();
-    output.write_s(i16::try_from(items.len()).unwrap_or(i16::MAX))?;
-    for (item, amount) in items {
-        output.write_s(item)?;
-        output.write_i(amount)?;
-    }
-    output.write_s(0)?; // power links
-    output.write_f(efficiency)?;
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
-    output.write_f(0.0)?; // payVector x
-    output.write_f(0.0)?; // payVector y
-    output.write_f(tile.payload_rotation)?;
-    if let Some(payload) = tile.payload.as_deref() {
-        write_carried_payload(output, payload)?;
-    } else {
-        output.write_bool(false)?;
-    }
-    output.write_f(tile.production_progress)?;
-    output.write_s(decode_constructor_recipe(tile.block, &tile.config).unwrap_or(-1))?;
-    Ok(())
+    encode_basic_modules_sync(output, tile, power, true, true, false)?;
+    super::payload::write(output, tile, None)
 }
 
 fn encode_misc_sync(
@@ -455,32 +324,7 @@ fn encode_misc_sync(
         stats.has_liquids,
     )?;
     match tile.block {
-        416 | 417 => {
-            output.write_f(0.0)?;
-            output.write_f(0.0)?;
-            output.write_f(tile.payload_rotation)?;
-            if let Some(payload) = tile.payload.as_deref() {
-                write_carried_payload(output, payload)?;
-            } else {
-                output.write_bool(false)?;
-            }
-            if tile.block == 416 {
-                let content = |kind| match tile.config.as_slice() {
-                    [5, t, hi, lo] if *t == kind => i16::from_be_bytes([*hi, *lo]),
-                    _ => -1,
-                };
-                output.write_s(content(6))?;
-                output.write_s(content(1))?;
-                let point = world.and_then(|w| {
-                    w.building_commands
-                        .get(&tile.position)
-                        .map(|c| (c.target_x, c.target_y))
-                });
-                let (x, y) = point.unwrap_or((f32::NAN, f32::NAN));
-                output.write_f(x)?;
-                output.write_f(y)?;
-            }
-        }
+        416 | 417 => super::payload::write(output, tile, world)?,
         419 => {
             output.write_i(-1)?;
             output.write_bool(false)?;
@@ -1203,7 +1047,7 @@ pub fn encode_payload_conveyor_sync(
                 )
             })
             .filter(|(kind, id)| {
-                (*kind == 1 && (0..418).contains(id)) || (*kind == 6 && (0..35).contains(id))
+                matches!(*kind, 1 | 6) && game_content::valid_content_id(*kind, *id)
             });
         output.write_b(sorted.map_or(255, |(kind, _)| kind))?;
         output.write_s(sorted.map_or(-1, |(_, id)| id))?;
@@ -1361,6 +1205,13 @@ pub fn encode_basic_modules_sync_with_items(
         // Unpowered liquid consumers cannot run without their input.
         209 | 428 | 434 if !super::base::has_liquid_input(tile) => 0.,
         323 | 324 => f32::from(super::base::generator_running(tile)),
+        408 => {
+            if tile.payload.is_some() {
+                efficiency
+            } else {
+                0.
+            }
+        }
         _ if has_power && stats.power_usage == 0. => 1.,
         _ => efficiency,
     };

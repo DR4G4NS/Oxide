@@ -78,6 +78,8 @@ pub struct BlockStats {
     pub liquid_pressure: f32,
     pub instant_transfer: bool,
     pub output_items: bool,
+    /// Size of the initialized subclass data without any variable-length contents.
+    pub empty_tail: usize,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

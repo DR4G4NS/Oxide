@@ -93,6 +93,7 @@ fn distribution_settings_and_cargo_survive_map_join_and_save() {
         let mut sync = vec![];
         encode_dynamic_tile_sync(&mut sync, &t, &Default::default(), None).unwrap();
         let chunk = write_msav_building_chunk_for_version(&t, 13).unwrap();
+        super::body_tests::assert_nested(block, &chunk);
         for body in [&sync[..], &chunk[5..]] {
             assert!(body.ends_with(&raw), "{block} tail changed");
         }

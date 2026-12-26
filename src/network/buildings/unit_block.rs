@@ -101,11 +101,36 @@ pub(crate) fn write_tail(
 /// Decode into a temporary record. Install links only after all tiles exist,
 /// when module adjacency can determine the actual assembler production time.
 pub(crate) fn read_tail(tile: &mut DynamicTile, bytes: &[u8]) -> Result<UnitBlockLinks> {
-    let mut links = UnitBlockLinks::default();
     if bytes.is_empty() {
-        return Ok(links);
+        return Ok(UnitBlockLinks::default());
     }
     let mut input = Cursor::new(bytes);
+    let links = read(tile, &mut input, None, 0)?;
+    if input.position() != bytes.len() as u64 {
+        return Err(invalid("trailing unit building bytes"));
+    }
+    Ok(links)
+}
+
+/// Nested records have no length prefix. The version determines the
+/// presence of each optional field, even when another payload follows.
+pub(crate) fn read_embedded(
+    tile: &mut DynamicTile,
+    input: &mut Cursor<&[u8]>,
+    revision: u8,
+    depth: usize,
+) -> Result<()> {
+    read(tile, input, Some(revision), depth).map(|_| ())
+}
+
+fn read(
+    tile: &mut DynamicTile,
+    input: &mut Cursor<&[u8]>,
+    revision: Option<u8>,
+    depth: usize,
+) -> Result<UnitBlockLinks> {
+    let mut links = UnitBlockLinks::default();
+    let end = input.get_ref().len() as u64;
     let x = input.read_f()?;
     let y = input.read_f()?;
     let angle = input.read_f()?;
@@ -118,13 +143,12 @@ pub(crate) fn read_tail(tile: &mut DynamicTile, bytes: &[u8]) -> Result<UnitBloc
     } else {
         vec![x, y]
     };
-    tile.payload = crate::engine::save_io::read_carried_payload(&mut input)?.map(Box::new);
-    if input.position() == bytes.len() as u64 {
-        // UnitAssemblerModule and legacy payload-only checkpoints.
+    tile.payload = crate::engine::save_io::read_payload_at_depth(input, depth)?.map(Box::new);
+    if tile.block == 396
+        || revision.is_none() && input.position() == end
+        || revision == Some(0) && matches!(tile.block,380..=383|389..=392)
+    {
         return Ok(links);
-    }
-    if tile.block == 396 {
-        return Err(invalid("trailing assembler module bytes"));
     }
     let progress = input.read_f()?;
     if !progress.is_finite() || progress < 0.0 {
@@ -167,7 +191,9 @@ pub(crate) fn read_tail(tile: &mut DynamicTile, bytes: &[u8]) -> Result<UnitBloc
         tile.config = factory_plan_config(input.read_s()?.max(-1));
     }
     // Older subclasses ended before commandPos and/or command.
-    if input.position() < bytes.len() as u64 {
+    if revision.map_or(input.position() < end, |v| {
+        v >= if assembler { 1 } else { 2 }
+    }) {
         let target_x = input.read_f()?;
         let target_y = input.read_f()?;
         if target_x.is_finite() && target_y.is_finite() {
@@ -178,12 +204,9 @@ pub(crate) fn read_tail(tile: &mut DynamicTile, bytes: &[u8]) -> Result<UnitBloc
             });
         }
     }
-    if !assembler && input.position() < bytes.len() as u64 {
+    if !assembler && revision.map_or(input.position() < end, |v| v >= 3) {
         let id = input.read_b()?;
         tile.factory_command = (id != 255).then_some(id);
-    }
-    if input.position() != bytes.len() as u64 {
-        return Err(invalid("trailing unit building bytes"));
     }
     Ok(links)
 }

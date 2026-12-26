@@ -8,10 +8,29 @@ import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.world.Block;
+import mindustry.world.blocks.payloads.BuildPayload;
+import mindustry.world.blocks.payloads.Payload;
+import mindustry.world.blocks.payloads.PayloadDeconstructor.PayloadDeconstructorBuild;
 
 /** Client and save readers for each initialized building type. */
 public final class CheckBuildingBodies {
-    static int count, failed;
+    static int count, failed, nested;
+    static void carried(Block block,byte revision,byte[] raw)throws IOException{
+        var stream=new ByteArrayOutputStream();
+        var out=new DataOutputStream(stream);
+        out.writeBoolean(true);
+        out.writeByte(Payload.payloadBlock);
+        out.writeShort(block.id);
+        out.writeByte(revision);
+        out.write(raw);
+        out.writeInt(0x34567801);
+        var in=new DataInputStream(new ByteArrayInputStream(stream.toByteArray()));
+        Payload payload=Payload.read(Reads.get(in));
+        if(!(payload instanceof BuildPayload p) || p.build.block!=block || p.build.team!=Team.sharded
+            || p.build.health!=block.health || in.readInt()!=0x34567801 || in.available()!=0)
+            throw new AssertionError("nested building boundary");
+        ++nested;
+    }
     static Building create(Block block){
         var build=block.newBuilding().create(block,Team.sharded);
         build.tile=Vars.world.tile(16,16);
@@ -57,6 +76,7 @@ public final class CheckBuildingBodies {
                 t.updateConsumption();
                 if(t.efficiency!=0||t.optionalEfficiency!=0)throw new AssertionError("disabled consumption");
             }
+            if(save)carried(block,revision,raw);
             ++count;
         }catch(Throwable error){
             ++failed;
@@ -94,7 +114,22 @@ public final class CheckBuildingBodies {
             }
             if(in.read()!=-1)throw new AssertionError("extra building records");
         }
+        int[] chain={271,399,402,404,393,396,408,416};
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"nested.bin"))))){
+            for(int i=0;i<chain.length;i++){
+                Payload payload=Payload.read(Reads.get(in));
+                for(int j=i;j>=0;j--){
+                    if(!(payload instanceof BuildPayload p) || p.build.block.id!=chain[j])
+                        throw new AssertionError("missing nested payload "+chain[j]);
+                    if(j==0 && (p.build.items.total()!=43 || p.build.items.get(3)!=19))
+                        throw new AssertionError("lost nested inventory");
+                    payload=p.build instanceof PayloadDeconstructorBuild d ? d.deconstructing : p.build.getPayload();
+                }
+                if(payload!=null || in.readInt()!=0x34567801)throw new AssertionError("nested payload boundary");
+            }
+            if(in.read()!=-1)throw new AssertionError("extra nested records");
+        }
         if(failed!=0)throw new AssertionError(failed+" building bodies differed");
-        System.out.println("OK building bodies build="+Version.buildString()+" frames="+count);
+        System.out.println("OK building bodies build="+Version.buildString()+" frames="+count+" nested="+nested+" chains="+chain.length);
     }
 }

@@ -38,6 +38,7 @@ pub(crate) mod distribution;
 pub mod driver;
 pub mod duct;
 pub(crate) mod logic_io;
+pub mod payload;
 pub mod placement;
 pub mod power;
 pub(crate) mod processor;

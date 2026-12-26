@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+mod nested;
+
 use byteorder::{BigEndian, ReadBytesExt};
 use flate2::read::ZlibDecoder;
 use std::collections::HashMap;
@@ -1720,7 +1722,17 @@ pub(crate) fn apply_msav_building_tail_revision(
         377..=383 | 386..=396 => {
             crate::network::buildings::unit_block::read_tail(tile, extra).map(|_| ())
         }
-        398..=401 => apply_payload_conveyor_tail(tile, extra),
+        398..=409 | 416 | 417 => {
+            let mut input = std::io::Cursor::new(extra);
+            crate::network::buildings::payload::read(tile, &mut input, revision, 0)?;
+            if input.position() != extra.len() as u64 {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "trailing payload block data",
+                ));
+            }
+            Ok(())
+        }
         228 | 229 | 239 => {
             tile.door_open = extra[0] != 0;
             Ok(())
@@ -1748,41 +1760,11 @@ pub(crate) fn apply_msav_building_tail_revision(
             }
             Ok(())
         }
-        402..=409 | 416 | 417 if extra.len() >= 13 => apply_payload_block_tail(tile, extra),
         _ => Ok(()),
     }
 }
 
-fn apply_payload_conveyor_tail(
-    tile: &mut crate::network::world::DynamicTile,
-    extra: &[u8],
-) -> std::io::Result<()> {
-    use crate::network::codec::Reads;
-    let mut cursor = std::io::Cursor::new(extra);
-    tile.payload_progress = cursor.read_f().unwrap_or(0.0);
-    tile.payload_rotation = cursor.read_f().unwrap_or(0.0);
-    if let Ok(Some(payload)) = read_carried_payload(&mut cursor) {
-        tile.payload = Some(Box::new(payload));
-    }
-    Ok(())
-}
-
-fn apply_payload_block_tail(
-    tile: &mut crate::network::world::DynamicTile,
-    extra: &[u8],
-) -> std::io::Result<()> {
-    use crate::network::codec::Reads;
-    let mut cursor = std::io::Cursor::new(extra);
-    let _ = cursor.read_f()?;
-    let _ = cursor.read_f()?;
-    tile.payload_rotation = cursor.read_f().unwrap_or(0.0);
-    if let Ok(Some(payload)) = read_carried_payload(&mut cursor) {
-        tile.payload = Some(Box::new(payload));
-    }
-    Ok(())
-}
-
-/// `Payload.read` / `TypeIO.readPayload` (desktop.jar 158.1).
+/// Payload.read / TypeIO.readPayload. All nested readers share the depth budget.
 pub(crate) fn read_carried_payload<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
 ) -> std::io::Result<Option<crate::network::world::CarriedPayload>> {
@@ -1793,11 +1775,11 @@ pub(crate) fn read_carried_payload<R: crate::network::codec::Reads + std::io::Se
 // must fail the enclosing record, never shift its remaining fields.
 const MAX_PAYLOAD_DEPTH: usize = 8;
 
-fn read_payload_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
+pub(crate) fn read_payload_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
     depth: usize,
 ) -> std::io::Result<Option<crate::network::world::CarriedPayload>> {
-    use crate::network::world::{CarriedBuildPayload, CarriedPayload, DynamicTile};
+    use crate::network::world::CarriedPayload;
     if !input.read_bool()? {
         return Ok(None);
     }
@@ -1813,24 +1795,7 @@ fn read_payload_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
             let unit = read_unit_at_depth(input, class_id, depth + 1)?;
             Ok(Some(CarriedPayload::Unit(unit)))
         }
-        1 => {
-            let block = input.read_s()?;
-            if !crate::game::content::valid_content_id(1, block) {
-                return Err(Error::new(ErrorKind::InvalidData, "invalid payload block"));
-            }
-            let version = input.read_b()?;
-            let mut tile = DynamicTile {
-                block,
-                health: crate::game::content::block_health(block).max(1.0),
-                ..DynamicTile::default()
-            };
-            read_write_base(input, &mut tile)?;
-            Ok(Some(CarriedPayload::Build(CarriedBuildPayload {
-                tile,
-                version,
-                sync: Vec::new(),
-            })))
-        }
+        1 => Ok(Some(CarriedPayload::Build(nested::read(input, depth + 1)?))),
         _ => Err(Error::new(ErrorKind::InvalidData, "invalid payload type")),
     }
 }
@@ -1841,6 +1806,12 @@ fn read_write_base<R: crate::network::codec::Reads>(
 ) -> std::io::Result<()> {
     use crate::network::codec::Reads;
     tile.health = input.read_f()?;
+    if !tile.health.is_finite() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid embedded building health",
+        ));
+    }
     let raw_rot = input.read_b()?;
     tile.rotation = raw_rot & 0x7f;
     tile.team = input.read_b()?;
@@ -1848,6 +1819,12 @@ fn read_write_base<R: crate::network::codec::Reads>(
         return Ok(());
     }
     let version = input.read_b()?;
+    if version > 4 {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid embedded base revision",
+        ));
+    }
     if version >= 1 {
         tile.enabled = input.read_b()? == 1;
     }
@@ -1889,11 +1866,17 @@ fn read_write_base<R: crate::network::codec::Reads>(
         }
     }
     if bits & 16 != 0 {
-        let _ = input.read_f()?;
-        let _ = input.read_f()?;
+        tile.modifiers.time_scale = input.read_f()?;
+        tile.modifiers.remaining_ticks = input.read_f()?;
+        if !tile.modifiers.time_scale.is_finite() || !tile.modifiers.remaining_ticks.is_finite() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "invalid payload modifiers",
+            ));
+        }
     }
     if bits & 32 != 0 {
-        let _ = input.read_f()?;
+        tile.modifiers.disabled_by = Some(input.read_i()?);
     }
     if version <= 2 {
         let _ = input.read_b()?;
@@ -1903,7 +1886,7 @@ fn read_write_base<R: crate::network::codec::Reads>(
         let _ = input.read_b()?;
     }
     if version == 4 {
-        let _ = input.read_d()?;
+        tile.modifiers.visible_flags = input.read_l()? as u64;
     }
     Ok(())
 }

@@ -332,7 +332,8 @@ def main() -> int:
         ], "CheckWorldSave", "OK full MSAV assembler tiers=6")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "initialized_buildings_consume_the_complete_sync_and_msav_body",
-        ], "CheckBuildingBodies", f"OK building bodies build={target.build} frames=1704")
+            "nested_buildings_preserve_unframed_cargo_and_reject_truncation",
+        ], "CheckBuildingBodies", f"OK building bodies build={target.build} frames=1704 nested=852 chains=8")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "typed_memory_preserves_objects_numbers_and_permissions_across_480_ticks",
         ], "CheckMemory", f"OK typed memory build={target.build} ticks=1440 reads=4320 saves=24")
