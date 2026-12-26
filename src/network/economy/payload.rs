@@ -708,7 +708,12 @@ pub(crate) fn drop_passenger(
     unit.y = y;
     unit.rotation = carrier.rotation;
     unit.authority = default_unit_authority(world, &unit);
-    let order = fresh_command_order(unit.id, default_unit_command(unit.unit_type));
+    let mut order = unit
+        .stored_order
+        .take()
+        .map(|order| *order)
+        .unwrap_or_else(|| fresh_command_order(unit.id, default_unit_command(unit.unit_type)));
+    order.unit_id = unit.id;
     world.register_unit_group(unit.id);
     world.unit_orders.insert(unit.id, order);
     world.enemies.insert(unit.id, unit);

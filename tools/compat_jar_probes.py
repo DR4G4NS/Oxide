@@ -253,6 +253,7 @@ def main() -> int:
         ], "CheckReconstructorSnapshots", "OK reconstructor complete snapshots")
         fixture_probe(jar_path, tmp_path, "OXIDE_RECONSTRUCTOR_FIXTURE_DIR", [
             "factory_ban_survives_snapshot_checkpoint_and_msav",
+            "factory_two_rallies_cross_door_cap_checkpoint_snapshot_and_full_save",
             "msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally",
         ], "CheckWorldSave", "OK full MSAV assembler tiers=6")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [

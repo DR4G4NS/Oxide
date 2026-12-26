@@ -1500,6 +1500,7 @@ pub(crate) fn insert_wave_unit(
         status_agg: Default::default(),
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     if group.status_effect >= 0 {
         crate::network::units::StatusContainer::apply_status(
@@ -1604,6 +1605,7 @@ fn payload_unit_for_wave(unit_type: i16, team: u8) -> Option<EnemyUnit> {
         status_agg: Default::default(),
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     })
 }
 

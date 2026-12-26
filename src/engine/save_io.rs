@@ -2177,6 +2177,22 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         status_agg: None,
         ability_data,
         drown_progress: 0.0,
+        stored_order: if depth > 0 {
+            // An unconfigured AI carries the null command byte. Do not
+            // turn it into an explicit move when round-tripping a payload.
+            controller
+                .order
+                .filter(|order| {
+                    controller.explicit_command
+                        || order.target_x.is_some()
+                        || order.target_kind != 0
+                        || order.stances != 0
+                        || !order.queue.is_empty()
+                })
+                .map(Box::new)
+        } else {
+            None
+        },
     })
 }
 
@@ -2504,6 +2520,7 @@ mod tests {
                 status_agg: None,
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
+                stored_order: None,
             },
             crate::network::world::EnemyUnit {
                 id: 7002,
@@ -2548,6 +2565,7 @@ mod tests {
                 status_agg: None,
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
+                stored_order: None,
             },
         ];
         eprintln!(
@@ -2937,6 +2955,7 @@ mod tests {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         };
         let units = vec![make_unit(7001, 3), make_unit(7002, 4)];
         let region =
@@ -3592,6 +3611,7 @@ mod tests {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 

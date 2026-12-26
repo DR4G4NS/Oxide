@@ -79,9 +79,99 @@ public final class CheckWorldSave {
         System.out.println("OK full MSAV assembler tiers=6 payloads, progress, rally and drones");
     }
 
+    static void equal(float rust, float java, int tick, String field) {
+        if (!(Math.abs(java - rust) < 0.001f)) {
+            throw new AssertionError("tick=" + tick + " " + field + " Oxide=" + rust + " JAR=" + java);
+        }
+    }
+
+    static void compareUnit(Unit unit, int tick, DataInputStream trace) throws IOException {
+        equal(trace.readFloat(), unit.x, tick, "unit.x");
+        equal(trace.readFloat(), unit.y, tick, "unit.y");
+        equal(trace.readFloat(), unit.rotation, tick, "unit.rotation");
+        var target = unit.command().targetPos;
+        if (target == null || target.y != 900f || unit.type != UnitTypes.dagger) {
+            throw new AssertionError("lost rally at tick=" + tick + " unit=" + unit + " target=" + target);
+        }
+        equal(trace.readFloat(), target.x, tick, "unit.rally");
+    }
+
+    static void checkFactoryReload(UnitFactoryBuild build, int tick) {
+        if (build.commandPos == null || build.commandPos.x != 620f || build.commandPos.y != 900f)
+            throw new AssertionError("factory rally at " + tick);
+        if (tick == 360) {
+            if (build.payload == null || build.payload.unit.command().targetPos == null
+                || build.payload.unit.command().targetPos.x != 500f || build.payVector.x != 12f)
+                throw new AssertionError("held unit lost original rally at " + tick);
+        } else if (build.payload != null || build.items.get(Items.silicon) != 0 || build.items.get(Items.lead) != 0) {
+            throw new AssertionError("unexpected held payload at " + tick);
+        }
+    }
+
+    static void checkFactoryCycle(Path dir) throws IOException {
+        load(dir.resolve("factory-cycle-start.msav"));
+        UnitFactoryBuild build = (UnitFactoryBuild)Vars.world.build(44, 104);
+        var gate = (mindustry.world.blocks.defense.Door.DoorBuild)Vars.world.build(46, 104);
+        int releases = 0;
+        try (var trace = new DataInputStream(Files.newInputStream(dir.resolve("factory-cycle.bin")))) {
+            for (int tick = 1; tick <= 840; tick++) {
+                if (tick == 265) build.commandPos = new arc.math.geom.Vec2(620f, 900f);
+                if (tick == 285) {
+                    Vars.state.rules.unitCap = 0;
+                    gate.open = true;
+                }
+                if (tick == 400) Vars.state.rules.unitCap = 2;
+                Time.delta = 1f;
+                Time.time += 1f;
+                Vars.state.tick += 1f;
+                build.power.status = 1f;
+                int before = Groups.unit.size();
+                build.updateConsumption();
+                build.updateTile();
+                equal(trace.readFloat(), build.progress, tick, "progress");
+                equal(trace.readInt(), build.items.get(Items.silicon), tick, "silicon");
+                equal(trace.readInt(), build.items.get(Items.lead), tick, "lead");
+                equal(trace.readFloat(), build.payVector.x, tick, "payVector.x");
+                equal(trace.readFloat(), build.payVector.y, tick, "payVector.y");
+                equal(trace.readFloat(), build.payRotation, tick, "payRotation");
+                if (trace.readBoolean() != (build.payload != null)) throw new AssertionError("held tick=" + tick);
+                if (build.payload != null) compareUnit(build.payload.unit, tick, trace);
+                if (trace.readBoolean() != (Groups.unit.size() > before)) throw new AssertionError("release tick=" + tick);
+                if (Groups.unit.size() > before) {
+                    if (Groups.unit.size() != before + 1) throw new AssertionError("duplicate release");
+                    var unit = Groups.unit.index(before);
+                    compareUnit(unit, tick, trace);
+                    unit.x = 480f;
+                    releases++;
+                }
+                if (tick == 360 || tick == 720) {
+                    try (var sync = new DataInputStream(Files.newInputStream(dir.resolve("factory-cycle-" + tick + ".bin")))) {
+                        build.readSync(Reads.get(sync), build.version());
+                        if (sync.read() != -1) throw new AssertionError("unread factory sync");
+                    }
+                    checkFactoryReload(build, tick);
+                    load(dir.resolve("factory-cycle-" + tick + ".msav"));
+                    build = (UnitFactoryBuild)Vars.world.build(44, 104);
+                    checkFactoryReload(build, tick);
+                    if (Groups.unit.size() != releases) throw new AssertionError("lost units after MSAV");
+                    if (tick == 720) {
+                        var targets = new java.util.HashSet<Float>();
+                        for (var unit : Groups.unit) targets.add(unit.command().targetPos.x);
+                        if (!targets.equals(java.util.Set.of(500f, 620f))) throw new AssertionError("released rallies " + targets);
+                    }
+                }
+            }
+            if (trace.read() != -1 || releases != 2) throw new AssertionError("factory trajectory");
+        }
+        System.out.println("OK UnitFactory ticks=840 door, cap, two rallies, two snapshots and Save13");
+    }
+
     public static void main(String[] args) throws Exception {
         Vars.headless = true;
         Core.app = new MockApplication();
+        Core.audio = new arc.mock.MockAudio();
+        Core.camera = new arc.graphics.Camera();
+        Core.graphics = new arc.mock.MockGraphics();
         Core.settings = new arc.Settings();
         Vars.content = new ContentLoader();
         Vars.content.createBaseContent();
@@ -100,6 +190,7 @@ public final class CheckWorldSave {
         Vars.pathfinder = new Pathfinder();
         Vars.logic = new Logic();
         Time.delta = 1f;
+        checkFactoryCycle(Path.of(args[0]));
         checkBannedFactory(Path.of(args[0]));
         checkAssemblers(Path.of(args[0]));
     }

@@ -157,6 +157,7 @@ fn allied_multi_mount_timers_match_official_volleys() {
         status_agg: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     let mut antumbra = make(1, ANTUMBRA, ANTUMBRA.health);
     antumbra.team = 1;
@@ -1544,6 +1545,7 @@ fn export_desktop_158_post_join_fixtures() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         };
         if unit_type == 22 {
             unit.payloads.push(CarriedPayload::Unit(EnemyUnit {
@@ -1589,6 +1591,7 @@ fn export_desktop_158_post_join_fixtures() {
                 status_agg: None,
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
+                stored_order: None,
             }));
             let wall_position = (42 << 16) | 100;
             let mut wall = base_building_tombstone(&BaseBuildingState {
@@ -3052,6 +3055,7 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let base_buildings = DashMap::new();
@@ -5329,6 +5333,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     assert!(apply_command_units(
@@ -6595,6 +6600,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         status_agg: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     let core_x = SPAWN_X as f32 * 8.0;
     let core_y = SPAWN_Y as f32 * 8.0;
@@ -8250,6 +8256,7 @@ fn navanax_suppression_blocks_allied_healing() {
         status_agg: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     let suppressible = |position: i32, block: i16, team: u8, health: f32| {
         let mut tile = base_building_tombstone(&BaseBuildingState {
@@ -8636,6 +8643,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
 
@@ -9060,6 +9068,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let connections = DashMap::new();
@@ -9476,6 +9485,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     simulate_waves_and_enemies(&world, &DashMap::new(), 26.0);
@@ -9868,6 +9878,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let connections = DashMap::new();
@@ -9951,6 +9962,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let mut shooter = player();
@@ -10316,6 +10328,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let power = compute_power_efficiency(&world);
@@ -11114,6 +11127,7 @@ fn legacy_weapons_make_enemy(id: i32, spec: EnemySpec, x: f32, y: f32, health: f
         status_agg: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     }
 }
 
@@ -12302,6 +12316,7 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         status_agg: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     world.enemies.insert(ally.id, ally);
     // Team-5 player can control their own AI unit.
@@ -14439,6 +14454,7 @@ fn legacy_units_allied_volleys_match_official_tables() {
         status_agg: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     let count = |fire: &[AlliedWeaponFire], bullet_id: i16| {
         fire.iter()
@@ -14662,6 +14678,7 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     // The mega bolt already filled the wall; damage it again so the quad
@@ -21731,4 +21748,152 @@ fn core_miner_rejects_hard_ore_and_keeps_accepted_ore_when_the_core_is_full() {
     update_mining(&mut session, &snapshot, &world, &out).unwrap();
     assert_eq!(session.mining_progress, 0.0);
     assert_eq!(session.carried_amount, 1);
+}
+
+#[test]
+fn factory_two_rallies_cross_door_cap_checkpoint_snapshot_and_full_save() {
+    use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
+    use crate::network::codec::{read_tcp_packet, Writes};
+    use crate::network::wire::tile_config::factory_plan_config;
+
+    let (world, out, _, _) = legacy_weapons_test_world();
+    let mut world = Arc::new(world);
+    let pos = (44 << 16) | 104;
+    let gate = (46 << 16) | 104;
+    let power = HashMap::from([(pos, 1.0)]);
+    {
+        let mut rules = world.wave_rules.write();
+        rules.unit_cap_variable = false;
+        rules.unit_cap = 2;
+        rules.unit_build_speed_multiplier = 4.0;
+    }
+    for (position, block) in [(pos, 377), (gate, 228)] {
+        let mut tile = DynamicTile {
+            position,
+            block,
+            team: 1,
+            enabled: true,
+            health: crate::game::content::block_health(block),
+            occupied: block_footprint(&world, position, block).unwrap(),
+            ..Default::default()
+        };
+        if block == 377 {
+            tile.inventory = vec![(1, 20), (9, 20)];
+            tile.config = factory_plan_config(0);
+        }
+        world.tiles.insert(position, tile);
+    }
+    let rally = |target_x| BuildingCommand {
+        position: pos,
+        target_x,
+        target_y: 900.0,
+    };
+    world.building_commands.insert(pos, rally(500.0));
+    let export = |name: &str, bytes: &[u8]| {
+        if let Some(dir) = std::env::var_os("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+            std::fs::write(std::path::PathBuf::from(dir).join(name), bytes).unwrap();
+        }
+    };
+    export(
+        "factory-cycle-start.msav",
+        &save_msav_world(&world).unwrap(),
+    );
+    let mut trace = Vec::new();
+    let mut releases = Vec::new();
+    for tick in 1..=840 {
+        match tick {
+            265 => {
+                world.building_commands.insert(pos, rally(620.0));
+            }
+            285 => {
+                world.wave_rules.write().unit_cap = 0;
+                world.tiles.get_mut(&gate).unwrap().door_open = true;
+            }
+            300 => {
+                let checkpoint = checkpoint_roundtrip(&world, "two-rallies");
+                let tile = checkpoint.tiles.get(&pos).unwrap().clone();
+                world.tiles.insert(pos, tile);
+                world.restore_payload_ids();
+            }
+            400 => {
+                world.wave_rules.write().unit_cap = 2;
+            }
+            _ => {}
+        }
+        simulate_unit_factories(&world, &out, 1.0, &power);
+        let factory = world.tiles.get(&pos).unwrap().clone();
+        let (px, py) = crate::network::economy::unit_block_pay_vector(&factory);
+        trace.write_f(factory.production_progress).unwrap();
+        trace
+            .write_i(inventory_count(&factory.inventory, 9))
+            .unwrap();
+        trace
+            .write_i(inventory_count(&factory.inventory, 1))
+            .unwrap();
+        trace.write_f(px).unwrap();
+        trace.write_f(py).unwrap();
+        trace.write_f(factory.payload_rotation).unwrap();
+        trace.write_bool(factory.payload.is_some()).unwrap();
+        if let Some(CarriedPayload::Unit(held)) = factory.payload.as_deref() {
+            let order = held.stored_order.as_ref().expect("detached controller");
+            let target = order.target_x.expect("held rally");
+            assert_eq!(
+                target,
+                if tick < 400 { 500.0 } else { 620.0 },
+                "tick {tick}"
+            );
+            assert!(held.id > 0);
+            assert!(world.next_enemy_id.load(Ordering::Relaxed) > held.id);
+            trace.write_f(held.x).unwrap();
+            trace.write_f(held.y).unwrap();
+            trace.write_f(held.rotation).unwrap();
+            trace.write_f(target).unwrap();
+        }
+        let added = world.enemies.len() > releases.len();
+        trace.write_bool(added).unwrap();
+        if added {
+            let id = world.enemies.iter().map(|u| u.id).max().unwrap();
+            let spawned = world.enemies.get(&id).unwrap().clone();
+            let order = world.unit_orders.get(&id).unwrap().clone();
+            assert_eq!(
+                order.target_x,
+                Some(if releases.is_empty() { 500.0 } else { 620.0 })
+            );
+            assert_eq!(order.target_y, Some(900.0));
+            assert!((spawned.velocity_x.abs() <= 0.5) && (spawned.velocity_y.abs() <= 0.5));
+            for value in [
+                spawned.x,
+                spawned.y,
+                spawned.rotation,
+                order.target_x.unwrap(),
+            ] {
+                trace.write_f(value).unwrap();
+            }
+            world.enemies.get_mut(&id).unwrap().x = 480.0;
+            releases.push(tick);
+        }
+        if tick == 360 || tick == 720 {
+            let reply = crate::network::wire::encode_block_snapshot(&world, &factory, &power)
+                .unwrap()
+                .unwrap();
+            let packet = read_tcp_packet(reply.as_slice()).unwrap();
+            assert_eq!(packet[0], BLOCK_SNAPSHOT_PACKET_ID);
+            assert_eq!(&packet[5..9], &pos.to_be_bytes());
+            assert_eq!(&packet[9..11], &377_i16.to_be_bytes());
+            export(&format!("factory-cycle-{tick}.bin"), &packet[11..]);
+            let save = save_msav_world(&world).unwrap();
+            export(&format!("factory-cycle-{tick}.msav"), &save);
+            world = load_msav_world(&save, "oxide-two-rallies").unwrap();
+            assert_eq!(world.building_commands.get(&pos).unwrap().target_x, 620.0);
+            assert!(world.tiles.get(&gate).unwrap().door_open);
+            if tick == 360 {
+                assert_eq!(world.wave_rules.read().unit_cap, 0);
+                assert!(world.enemies.is_empty());
+            }
+        }
+    }
+    assert_eq!(releases, vec![400, 643]);
+    assert_eq!(world.enemies.len(), 2);
+    assert_eq!(world.unit_orders.len(), 2);
+    export("factory-cycle.bin", &trace);
 }

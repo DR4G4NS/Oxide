@@ -413,6 +413,7 @@ mod tests {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 

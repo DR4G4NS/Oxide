@@ -308,7 +308,6 @@ fn move_out_unit_payload(
                 }
                 if let Some(mut sender) = world.tiles.get_mut(&key) {
                     sender.payload = None;
-                    sender.payload_accum.clear();
                     sender.stored_amount = 0;
                     sender.production_progress = 0.0;
                 }
@@ -341,7 +340,6 @@ fn move_out_unit_payload(
     }
     if let Some(mut live) = world.tiles.get_mut(&key) {
         live.payload = None;
-        live.payload_accum.clear();
         live.stored_amount = 0;
         live.production_progress = 0.0;
     }
@@ -771,7 +769,6 @@ pub(crate) fn simulate_unit_factories(
                     factory.production_progress.clamp(0.0, plan.build_time);
                 drop(factory);
                 if let Some(unit) = create_unit_for_block(world, &snapshot, plan.unit_type) {
-                    bind_factory_spawn_order(world, &snapshot, &unit);
                     if let Some(mut factory) = world.tiles.get_mut(&key) {
                         factory.payload = Some(Box::new(CarriedPayload::Unit(unit)));
                     }
@@ -790,17 +787,17 @@ fn create_unit_for_block(
     let spec = enemy_spec(unit_type)?;
     world.game_state.game_stats.write().units_created += 1;
     let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
-    let (center_x, center_y) = building_center(factory.position, factory.block);
-    let angle = f32::from(factory.rotation) * 90.0;
+    // UnitType.create leaves a new payload at the origin until its first
+    // updatePayload. Direct spawns get their release coordinates below.
     let mut unit = EnemyUnit {
         id,
         unit_type,
         entity_class: spec.entity_class,
         team: factory.team,
-        x: center_x,
-        y: center_y,
+        x: 0.0,
+        y: 0.0,
         health: spec.health,
-        rotation: angle,
+        rotation: 0.0,
         shield: 0.0,
         status_effect: -1,
         status_duration: f32::MAX,
@@ -835,6 +832,7 @@ fn create_unit_for_block(
         status_agg: Default::default(),
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     // P0-01: factory allies are born with their team's default controller
     // (CommandAI for player-commandable teams).
@@ -842,13 +840,13 @@ fn create_unit_for_block(
     if crate::game::content::unit_movement(unit_type).flying {
         unit.elevation = 1.0;
     }
+    if unit_uses_command_ai(Some(world), &unit) {
+        unit.stored_order = Some(Box::new(factory_spawn_order(world, factory, &unit)));
+    }
     Some(unit)
 }
 
-fn bind_factory_spawn_order(world: &DynamicWorld, factory: &DynamicTile, unit: &EnemyUnit) {
-    if world.unit_orders.contains_key(&unit.id) {
-        return;
-    }
+fn factory_spawn_order(world: &DynamicWorld, factory: &DynamicTile, unit: &EnemyUnit) -> UnitOrder {
     let requested =
         configured_unit_command(factory).unwrap_or_else(|| default_unit_command(unit.unit_type));
     let command = if crate::game::unit_types::unit_type_allows_command(unit.unit_type, requested) {
@@ -856,31 +854,30 @@ fn bind_factory_spawn_order(world: &DynamicWorld, factory: &DynamicTile, unit: &
     } else {
         default_unit_command(unit.unit_type)
     };
-    let target = world.building_commands.get(&factory.position);
-    world.unit_orders.insert(
-        unit.id,
-        UnitOrder {
-            unit_id: unit.id,
-            command,
-            stances: 0,
-            payload_cooldown: 0.0,
-            target_kind: 0,
-            target_id: -1,
-            target_x: target.as_ref().map(|target| target.target_x),
-            target_y: target.as_ref().map(|target| target.target_y),
-            logic_control: 0,
-            queue: Vec::new(),
-        },
-    );
+    let mut order = fresh_command_order(unit.id, command);
+    if let Some(target) = world.building_commands.get(&factory.position) {
+        order.target_x = Some(target.target_x);
+        order.target_y = Some(target.target_y);
+    }
+    order
 }
 
 fn insert_released_unit(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     factory: &DynamicTile,
-    unit: EnemyUnit,
+    mut unit: EnemyUnit,
 ) {
-    bind_factory_spawn_order(world, factory, &unit);
+    // Old checkpoints kept the order separately. New payloads carry the
+    // controller they received on creation, even after a rally edit.
+    if let Some(mut order) = unit.stored_order.take() {
+        order.unit_id = unit.id;
+        world.unit_orders.insert(unit.id, *order);
+    } else if !world.unit_orders.contains_key(&unit.id) {
+        world
+            .unit_orders
+            .insert(unit.id, factory_spawn_order(world, factory, &unit));
+    }
     world.register_unit_group(unit.id);
     world.enemies.insert(unit.id, unit.clone());
     // dashmap-guard: allow DM900 reason="encode_unit_spawn_payload reads rules and payload fields only; it does not access building_commands"
@@ -939,6 +936,7 @@ pub(crate) fn spawn_factory_unit(
         return;
     };
     (unit.x, unit.y) = factory_unit_spawn_position(factory);
+    unit.rotation = f32::from(factory.rotation) * 90.0;
     insert_released_unit(world, out, factory, unit);
 }
 
@@ -1348,7 +1346,6 @@ pub(crate) fn simulate_reconstructors(
                 }
                 drop(reconstructor);
                 if let Some(unit) = create_unit_for_block(world, &snapshot, output_type) {
-                    bind_factory_spawn_order(world, &snapshot, &unit);
                     if let Some(mut reconstructor) = world.tiles.get_mut(&key) {
                         reconstructor.payload = Some(Box::new(CarriedPayload::Unit(unit)));
                         reconstructor.stored_amount = i32::from(output_type) + 1;

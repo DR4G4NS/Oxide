@@ -138,24 +138,17 @@ pub fn simulate_payload_conveyors(
             crate::network::economy::payload::launch_unit_payload(&mut unit);
             // P0-01: a payload-dropped unit starts with a fresh controller.
             unit.authority = crate::network::units::default_unit_authority(world, &unit);
+            let mut order = unit
+                .stored_order
+                .take()
+                .map(|order| *order)
+                .unwrap_or_else(|| {
+                    fresh_command_order(unit.id, default_unit_command(unit.unit_type))
+                });
+            order.unit_id = unit.id;
+            world.unit_orders.insert(unit.id, order);
             world.register_unit_group(unit.id);
             world.enemies.insert(unit.id, unit.clone());
-            world.unit_orders.insert(
-                unit.id,
-                UnitOrder {
-                    unit_id: unit.id,
-                    command: default_unit_command(unit.unit_type),
-                    stances: 0,
-                    payload_cooldown: 0.0,
-                    target_kind: 0,
-                    target_id: -1,
-                    target_x: None,
-                    target_y: None,
-                    logic_control: 0,
-                    queue: Vec::new(),
-                },
-            );
-            world.game_state.game_stats.write().units_created += 1;
             if let Ok(payload) = encode_unit_spawn_payload(world, &unit) {
                 if let Ok(frame) = frame_generated_packet(UNIT_SPAWN_PACKET_ID, &payload, false) {
                     out.broadcast(frame);

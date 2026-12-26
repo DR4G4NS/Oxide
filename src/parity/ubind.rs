@@ -62,6 +62,7 @@ pub(super) fn ubind_probe_unit(id: i32, team: u8, flag: f64) -> crate::network::
         status_agg: Default::default(),
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     }
 }
 

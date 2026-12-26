@@ -1396,6 +1396,7 @@ impl<'a> WorldView<'a> {
             status_agg: Default::default(),
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         };
         // P0-01: logic-spawned allies get their team's default controller.
         unit.authority = crate::network::units::default_unit_authority(self.world, &unit);

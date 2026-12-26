@@ -123,6 +123,7 @@ pub(crate) fn spawn_enemy_units(
                 status_agg: Default::default(),
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
+                stored_order: None,
             },
         );
         world.register_unit_group(id);
@@ -200,6 +201,7 @@ pub(crate) fn spawn_unit_world(
             status_agg: Default::default(),
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     world.register_unit_group(id);

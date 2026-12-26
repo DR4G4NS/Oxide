@@ -676,6 +676,7 @@ fn fetch_resolves_units_buildings_and_count_in_world() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     world.enemies.insert(
@@ -723,6 +724,7 @@ fn fetch_resolves_units_buildings_and_count_in_world() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     world.players.insert(
@@ -1177,6 +1179,7 @@ fn ubind_insert_unit(
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     world.register_unit_group(id);

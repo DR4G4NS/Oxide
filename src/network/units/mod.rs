@@ -141,6 +141,7 @@ mod status_tests {
             status_agg: Default::default(),
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 
@@ -443,6 +444,7 @@ mod authority_tests {
             status_agg: Default::default(),
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 
@@ -2408,6 +2410,7 @@ mod p2b1_unit_ai_breadth_tests {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 

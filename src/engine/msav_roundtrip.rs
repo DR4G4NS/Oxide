@@ -132,7 +132,9 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
 /// - v10–v11 (`SaveVersion.readWorldEntities`): count i32, chunk length i32, classId + i32 id + body
 pub fn apply_msav_entities(world: &DynamicWorld, msav: &[u8]) -> std::io::Result<()> {
     let section = world_stream::msav_world_entity_section(msav)?;
-    apply_msav_world_entity_section(world, &section)
+    apply_msav_world_entity_section(world, &section)?;
+    world.restore_payload_ids();
+    Ok(())
 }
 
 fn apply_msav_world_entity_section(
@@ -1116,6 +1118,7 @@ mod tests {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 

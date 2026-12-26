@@ -709,6 +709,7 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let connections = DashMap::new();
@@ -1268,6 +1269,7 @@ fn diffuse_fires_fifteen_projectiles_for_one_three_ammo_volley() {
             status_agg: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
 
@@ -1740,6 +1742,7 @@ fn ground_unit_on_tile(
         status_agg: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     }
 }
 
