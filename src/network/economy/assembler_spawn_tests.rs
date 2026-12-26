@@ -814,7 +814,9 @@ fn assembler_received_unit_and_block_payloads_have_complete_in_transit_snapshots
             Some(Box::new(assembler_input_payload(content, is_unit)));
         assert!(cycle_reinforced_conveyor(&world, source));
         let snapshot = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
-        assert_eq!(snapshot.payload_accum, [-20.0, 0.0]);
+        // The unit is already moving at handoff. A building uses the source center.
+        let distance = if is_unit { 20.720001 } else { 20. };
+        assert_eq!(snapshot.payload_accum, [-distance, 0.0]);
         assert!(snapshot.payload.is_some());
         let mut bytes = Vec::new();
         encode_dynamic_tile_sync(&mut bytes, &snapshot, &HashMap::new(), Some(&world)).unwrap();
@@ -981,7 +983,8 @@ fn assembler_module_in_transit_snapshots_and_actual_json_checkpoint_keep_payload
         world.tiles.insert(source, conveyor);
         assert!(cycle_reinforced_conveyor(&world, source));
         let mut snapshot = world.tiles.get(&module).unwrap().clone();
-        assert_eq!(snapshot.payload_accum, [0.0, 20.0]);
+        let distance = if is_unit { 20.720001 } else { 20. };
+        assert_eq!(snapshot.payload_accum, [0.0, distance]);
         let mut bytes = Vec::new();
         encode_dynamic_tile_sync(&mut bytes, &snapshot, &HashMap::new(), Some(&world)).unwrap();
         if let Ok(directory) = std::env::var("OXIDE_ASSEMBLER_FIXTURE_DIR") {
@@ -1022,7 +1025,7 @@ fn assembler_module_in_transit_snapshots_and_actual_json_checkpoint_keep_payload
             .tiles
             .get(&module)
             .expect("module input survives load validation");
-        assert_eq!(loaded.payload_accum, [0.0, 20.0]);
+        assert_eq!(loaded.payload_accum, [0.0, distance]);
         assert!(loaded.payload.is_some());
     }
 }

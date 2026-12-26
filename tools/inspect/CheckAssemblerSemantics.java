@@ -1,4 +1,9 @@
 import arc.Core;
+import arc.util.Time;
+import mindustry.game.Team;
+import mindustry.world.blocks.payloads.*;
+import mindustry.world.blocks.payloads.PayloadBlock.PayloadBlockBuild;
+import mindustry.world.blocks.payloads.PayloadConveyor.PayloadConveyorBuild;
 import arc.Settings;
 import mindustry.Vars;
 import mindustry.content.Blocks;
@@ -81,6 +86,36 @@ public final class CheckAssemblerSemantics {
         require(build.getPayloads().get(Blocks.tungstenWallLarge) == 20, "wall decoded as a block");
     }
 
+    // Measure the last conveyor frame before reading the Rust snapshot.
+    private static arc.math.geom.Vec2 measure(boolean module,boolean unit){
+        Vars.world.resize(60,60).fill();
+        var team=Team.sharded;
+        var tank=Vars.world.tile(20,20);
+        tank.setBlock(Vars.content.block(393),team,0);
+        var target=tank;
+        if(module){
+            target=Vars.world.tile(38,20);
+            target.setBlock(Vars.content.block(396),team,2);
+            var build=(mindustry.world.blocks.units.UnitAssemblerModule.UnitAssemblerModuleBuild)target.build;
+            build.link=(mindustry.world.blocks.units.UnitAssembler.UnitAssemblerBuild)tank.build;
+            build.lastChange=Vars.world.tileChanges;
+            build.link.updateModules(build);
+        }
+        var t=module?Vars.world.tile(38,24):Vars.world.tile(16,20);
+        t.setBlock(Vars.content.block(400),team,module?3:0);
+        var sender=(PayloadConveyorBuild)t.build;
+        sender.updateProximity();
+        Time.clear();Time.time=0;Time.setInternalTime(0);Time.delta=1;
+        sender.item=unit?new UnitPayload(Vars.content.unit(module?39:38).create(team)):new BuildPayload(Vars.content.block(module?243:238),team);
+        for(int tick=1;tick<=35;tick++){
+            Time.time=tick;Time.setInternalTime(tick);
+            sender.update();
+        }
+        var receiver=(PayloadBlockBuild<?>)target.build;
+        if(sender.item!=null||receiver.payload==null)throw new AssertionError("no transfer "+module+" "+unit);
+        return receiver.payVector.cpy();
+    }
+
     private static void checkSnapshots(java.nio.file.Path directory) throws Exception {
         Vars.state = new mindustry.core.GameState();
         Vars.state.rules.unitCap = 1000;
@@ -90,6 +125,11 @@ public final class CheckAssemblerSemantics {
         Vars.world.resize(60, 60).fill();
         Vars.indexer = new mindustry.ai.BlockIndexer();
         Vars.collisions = new mindustry.entities.EntityCollisions();
+        var stell = measure(false, true);
+        var tungsten = measure(false, false);
+        var locus = measure(true, true);
+        var carbide = measure(true, false);
+        Vars.world.resize(60,60).fill();
         Vars.world.tile(20, 20).setBlock(Blocks.tankAssembler, mindustry.game.Team.sharded, 0);
         var client = (UnitAssembler.UnitAssemblerBuild)Vars.world.build(20, 20);
         client.getPayloads().add(mindustry.content.UnitTypes.stell, 8);
@@ -134,7 +174,7 @@ public final class CheckAssemblerSemantics {
             var input = new java.io.DataInputStream(new java.io.ByteArrayInputStream(java.nio.file.Files.readAllBytes(path)));
             expected.readSync(arc.util.io.Reads.get(input), expected.version());
             require(input.available() == 0, "in-transit snapshot unread bytes");
-            require(expected.payVector.x == -20f && expected.payVector.y == 0f, "incoming payload vector");
+            require(expected.payVector.equals(kind.equals("unit") ? stell : tungsten), "incoming payload vector");
             require(expected.payload != null, "incoming payload disappeared");
             if (kind.equals("unit")) require(expected.payload.content() == mindustry.content.UnitTypes.stell, "incoming unit type");
             else require(expected.payload.content() == Blocks.tungstenWallLarge, "incoming block type");
@@ -150,7 +190,7 @@ public final class CheckAssemblerSemantics {
             var input = new java.io.DataInputStream(new java.io.ByteArrayInputStream(java.nio.file.Files.readAllBytes(path)));
             module.readSync(arc.util.io.Reads.get(input), module.version());
             require(input.available() == 0, "module snapshot unread bytes");
-            require(module.payVector.x == 0f && module.payVector.y == 20f, "module incoming vector");
+            require(module.payVector.equals(kind.equals("unit") ? locus : carbide), "module incoming vector");
             var content = kind.equals("unit") ? mindustry.content.UnitTypes.locus : Blocks.carbideWallLarge;
             require(module.payload != null && module.payload.content() == content, "module input content");
             arc.util.Time.delta = 30f;

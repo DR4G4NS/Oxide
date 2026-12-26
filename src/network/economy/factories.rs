@@ -48,14 +48,9 @@ pub(crate) fn initialize_received_unit_payload(
     rotation: f32,
 ) {
     let (cx, cy) = building_center(tile.position, tile.block);
-    let mut half = unit_block_half(tile.block);
+    let half = super::payload::entry_limit(tile);
     let (sx, sy, angle) = match tile.payload.as_deref() {
-        Some(CarriedPayload::Unit(u))
-            if !is_unit_payload_block(tile.block) && !matches!(tile.block, 393..=396) =>
-        {
-            half = half * 1.4 + unit_hit_size(u.unit_type) / 2.;
-            (u.x, u.y, u.rotation)
-        }
+        Some(CarriedPayload::Unit(u)) => (u.x, u.y, u.rotation),
         Some(CarriedPayload::Build(_)) if matches!(tile.block, 402..=409 | 416 | 417) => {
             (source_x, source_y, 0.)
         }
@@ -68,6 +63,7 @@ pub(crate) fn initialize_received_unit_payload(
         (sy - cy).clamp(-half, half),
     );
     tile.payload_rotation = angle;
+    place_held_unit(tile);
     if is_unit_payload_block(tile.block) {
         if let Some(CarriedPayload::Unit(u)) = tile.payload.as_deref() {
             tile.production_progress = 0.;
@@ -299,11 +295,12 @@ pub(crate) fn move_out_payload(
     key: i32,
     delta_ticks: f32,
 ) -> bool {
-    let dest = if let Some(mut tile) = world.tiles.get_mut(&key) {
+    let (dest, before) = if let Some(mut tile) = world.tiles.get_mut(&key) {
         if tile.payload.is_none() {
             return false;
         }
-        apply_move_out_slide(&mut tile, delta_ticks.max(0.0))
+        let point = unit_block_pay_vector(&tile);
+        (apply_move_out_slide(&mut tile, delta_ticks.max(0.0)), point)
     } else {
         return false;
     };
@@ -311,10 +308,36 @@ pub(crate) fn move_out_payload(
         return false;
     };
     let (px, py) = unit_block_pay_vector(&snapshot);
-    if (px - dest.0).hypot(py - dest.1) > PAYLOAD_AT_DEST {
+    let (dx, dy) = (px - dest.0, py - dest.1);
+    let distance = (dx * dx + dy * dy).sqrt();
+    let progress = 1. - distance / unit_block_half(snapshot.block);
+    if progress <= 0.55 {
         return true;
     }
     let front = dynamic_at(world, front_position(&snapshot));
+    let can_move = front.as_ref().is_some_and(|t| {
+        payload_stats(t.block).is_some_and(|s| s.outputs_payload || s.accepts_payload)
+    });
+    let can_dump = front.as_ref().is_none_or(|front| {
+        !crate::game::content::building_check_solid(front.block, front.door_open)
+            || front.position == snapshot.position
+    });
+    if can_dump && !can_move {
+        if let Some(cargo) = snapshot.payload.as_deref() {
+            let point = match cargo {
+                CarriedPayload::Unit(u) => (u.x, u.y),
+                CarriedPayload::Build(_) => {
+                    let (x, y) = building_center(snapshot.position, snapshot.block);
+                    (x + before.0, y + before.1)
+                }
+            };
+            super::payload::push_output(world, cargo, point, progress);
+        }
+    }
+    if distance > PAYLOAD_AT_DEST {
+        return true;
+    }
+
     let now = *world.game_state.simulation_time.read();
     if let Some(to) = front.as_ref().filter(|to| {
         crate::network::buildings::payload_conveyor::transfer(world, &snapshot, to, now)
@@ -332,18 +355,8 @@ pub(crate) fn move_out_payload(
         }
         return true;
     }
-    if front.as_ref().is_some_and(|tile| {
-        payload_stats(tile.block).is_some_and(|s| s.outputs_payload || s.accepts_payload)
-    }) {
-        // A busy or incompatible front acceptor keeps the payload queued.
-        return true;
-    }
-    let can_dump = front.as_ref().is_none_or(|front| {
-        !crate::game::content::building_check_solid(front.block, front.door_open)
-            || front.position == snapshot.position
-    });
-    // Empty or non-solid front (conveyor, open door) → dump. Solid wall → hold.
-    if front.is_some() && !can_dump {
+    if can_move || !can_dump {
+        // A busy receiver or a solid wall leaves the output occupied.
         return true;
     }
     let Some(CarriedPayload::Unit(mut unit)) = snapshot.payload.as_deref().cloned() else {

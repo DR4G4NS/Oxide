@@ -91,6 +91,45 @@ fn intersects_unit_box(x: f32, y: f32, query_size: f32, unit: &EnemyUnit, other_
     (unit.x - x).abs() < half && (unit.y - y).abs() < half
 }
 
+/// An emerging payload adds velocity to grounded neighbours. A radius
+/// overlap implies the square overlap used by the original spatial query.
+pub(crate) fn push_output(
+    world: &DynamicWorld,
+    cargo: &CarriedPayload,
+    position: (f32, f32),
+    progress: f32,
+) {
+    const START: f32 = 0.55;
+    if progress <= START {
+        return;
+    }
+    use crate::game::content::{block_size, unit_movement};
+    let (radius, layer) = match cargo {
+        CarriedPayload::Unit(u) => (
+            unit_hit_size(u.unit_type) * 0.5,
+            unit_movement(u.unit_type).allow_leg_step,
+        ),
+        CarriedPayload::Build(b) => (f32::from(block_size(b.tile.block)) * 4., false),
+    };
+    let force = (((progress - START) / (1. - START)) * 1.1).min(1.);
+    for mut u in world.enemies.iter_mut() {
+        if !unit_is_grounded(u.elevation) || unit_movement(u.unit_type).allow_leg_step != layer {
+            continue;
+        }
+        let dx = u.x - position.0;
+        let dy = u.y - position.1;
+        let r = radius + unit_hit_size(u.unit_type) * 0.5;
+        let distance2 = dx * dx + dy * dy;
+        let overlap = r - distance2.sqrt();
+        if overlap > 0. && distance2 > 0. {
+            let step = overlap.min(1.);
+            let scale = (step * step / distance2).sqrt();
+            u.velocity_x += dx * scale * force;
+            u.velocity_y += dy * scale * force;
+        }
+    }
+}
+
 pub(crate) fn launch_unit_payload(unit: &mut EnemyUnit) {
     unit.velocity_x += rand::random::<f32>() - 0.5;
     unit.velocity_y += rand::random::<f32>() - 0.5;
@@ -116,7 +155,15 @@ pub(crate) fn is_unit_payload_block(block: i16) -> bool {
     matches!(block, 377..=383 | 386..=392)
 }
 
-/// Official `PayloadBlockBuild.payVector` stored as `payload_accum = [x, y]`.
+/// The sender center determines building cargo. Units carry their own position.
+pub(crate) fn entry_limit(tile: &DynamicTile) -> f32 {
+    let size = f32::from(crate::game::content::block_size(tile.block)) * 8.;
+    match tile.payload.as_deref() {
+        Some(CarriedPayload::Unit(unit)) => size * 0.7 + unit_hit_size(unit.unit_type) * 0.5,
+        _ => size * 0.5,
+    }
+}
+
 pub(crate) fn unit_block_pay_vector(tile: &DynamicTile) -> (f32, f32) {
     if let Some(crate::network::buildings::data::BuildingData::Payload(p)) =
         tile.building_data.as_deref()

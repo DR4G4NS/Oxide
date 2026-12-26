@@ -454,11 +454,10 @@ pub fn simulate_waves_and_enemies(
                         enemy.velocity_x += dvx * scale;
                         enemy.velocity_y += dvy * scale;
                     }
-                    let unit_type = enemy.unit_type;
                     let drag_mul = terrain_drag(world, &enemy);
-                    crate::network::units::integrate_unit_velocity_drag(
+                    crate::network::units::integrate_world_velocity(
+                        world,
                         &mut enemy,
-                        unit_type,
                         delta_ticks,
                         drag_mul,
                     );
@@ -467,8 +466,12 @@ pub fn simulate_waves_and_enemies(
                     let step = (speed * delta_ticks).min(move_distance);
                     enemy.velocity_x = move_dx / move_distance * speed;
                     enemy.velocity_y = move_dy / move_distance * speed;
-                    enemy.x += move_dx / move_distance * step;
-                    enemy.y += move_dy / move_distance * step;
+                    (enemy.x, enemy.y) = crate::network::units::collision::slide(
+                        world,
+                        &enemy,
+                        move_dx / move_distance * step,
+                        move_dy / move_distance * step,
+                    );
                     enemy.rotation = move_dy.atan2(move_dx).to_degrees();
                 }
             }

@@ -3,6 +3,7 @@ use super::*;
 use crate::game::unit_types::{unit_stats, UNIT_COUNT};
 use crate::network::codec::Writes;
 use crate::network::combat::{terrain_drag, terrain_speed};
+use crate::network::world::DynamicTile;
 
 fn unit(kind: i16) -> EnemyUnit {
     let stats = unit_stats(kind).unwrap();
@@ -231,4 +232,107 @@ fn walkers_cross_two_channels_with_seeded_stride_phases() {
         world.unregister_unit_group(id);
     }
     save("stride.bin", data);
+}
+
+#[test]
+fn unit_contact_sweeps_corners_open_doors_shores_cliffs_and_world_edges() {
+    let mut world = authority_world();
+    world.floors.fill(33);
+    world.tile_data.resize(1600, 0);
+    let mut data = Vec::new();
+    let sites = [
+        (9, 10, 33, 216, 0, false),
+        (9, 11, 33, 216, 0, false),
+        (10, 10, 33, 216, 0, false),
+        (12, 10, 33, 228, 0, false),
+        (12, 12, 33, 228, 0, true),
+        (15, 10, 33, 80, 1, false),
+        (16, 10, 33, 80, 0, false),
+        (19, 10, 21, 0, 0, false),
+        (20, 10, 21, 0, 0, false),
+        (21, 10, 22, 0, 0, false),
+        (22, 10, 22, 257, 0, false),
+        (23, 10, 21, 216, 0, false),
+        (25, 10, 31, 0, 0, false),
+    ];
+    data.write_i(sites.len() as i32).unwrap();
+    for (x, y, floor, block, dark, door_open) in sites {
+        let index = (x + y * 40) as usize;
+        let position = (x << 16) | y;
+        world.floors[index] = floor;
+        world.tile_data[index] = dark;
+        if matches!(block, 0 | 80) {
+            world.base_blocks[index] = block
+        } else {
+            world.tiles.insert(
+                position,
+                DynamicTile {
+                    position,
+                    block,
+                    door_open,
+                    ..Default::default()
+                },
+            );
+        }
+        data.write_i(position).unwrap();
+        data.write_s(floor).unwrap();
+        data.write_s(block).unwrap();
+        data.write_b(dark).unwrap();
+        data.write_bool(door_open).unwrap();
+    }
+    let starts = [
+        (64., 80.),
+        (65.3, 73.),
+        (69., 86.),
+        (73.4, 75.5),
+        (72., 80.),
+        (81., 88.),
+        (88., 80.),
+        (88., 96.),
+        (112., 80.),
+        (136., 80.),
+        (160., 80.),
+        (174., 80.),
+        (198., 79.7),
+        (0., 0.),
+        (312., 312.),
+        (63.95, 64.35),
+    ];
+    let deltas = [
+        (0.00005, 0.),
+        (0.018, 0.5),
+        (1., 0.),
+        (1.005, -2.396),
+        (11.725, 13.25),
+        (-5.75, 0.),
+        (-12., -11.375),
+        (22., 0.),
+    ];
+    let heights = [0., 0.089, 0.09, 1.];
+    let count = UNIT_COUNT * starts.len() * deltas.len() * heights.len();
+    data.write_i(count as i32).unwrap();
+    let mut blocked = 0;
+    for kind in 0..UNIT_COUNT as i16 {
+        let mut u = unit(kind);
+        for elevation in heights {
+            u.elevation = elevation;
+            for (x, y) in starts {
+                u.x = x;
+                u.y = y;
+                for (dx, dy) in deltas {
+                    let (nx, ny) = collision::slide(&world, &u, dx, dy);
+                    assert!(nx.is_finite() && ny.is_finite());
+                    if (nx - x - dx).abs() > 0.5 || (ny - y - dy).abs() > 0.5 {
+                        blocked += 1;
+                    }
+                    data.write_s(kind).unwrap();
+                    for v in [x, y, elevation, dx, dy, nx, ny] {
+                        data.write_f(v).unwrap();
+                    }
+                }
+            }
+        }
+    }
+    assert!(blocked > 500);
+    save("unit-contact.bin", data);
 }

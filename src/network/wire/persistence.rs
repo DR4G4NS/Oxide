@@ -382,8 +382,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     && tile.payload_accum.iter().all(|value| {
                         value.is_finite()
                             && value.abs()
-                                <= f32::from(crate::game::content::block_size(tile.block)) * 4.0
-                                    + 0.5
+                                <= crate::network::economy::payload::entry_limit(&tile) + 0.5
                     }))
         } else {
             tile.payload_accum.is_empty()

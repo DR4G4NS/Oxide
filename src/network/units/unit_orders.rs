@@ -304,6 +304,10 @@ pub(crate) fn route_unit_movement(
     let mut velocity_x = snapshot.velocity_x;
     let mut velocity_y = snapshot.velocity_y;
     let mut rotation = routed.rotation;
+    let entering = world
+        .unit_orders
+        .get(&snapshot.id)
+        .is_some_and(|o| o.command == 5);
     let maximum_steps = ((world.width + world.height).max(1) * 2) as usize;
     for _ in 0..maximum_steps {
         let target_distance = (target_x - routed.x).hypot(target_y - routed.y);
@@ -330,8 +334,20 @@ pub(crate) fn route_unit_movement(
             (1.0 - drag_coeff * terrain_drag(world, &routed) * delta_ticks.max(0.0)).max(0.0);
         velocity_x *= drag;
         velocity_y *= drag;
-        routed.x += dx / distance * step;
-        routed.y += dy / distance * step;
+        let (sx, sy) = (dx / distance * step, dy / distance * step);
+        let (nx, ny) = if entering {
+            (routed.x + sx, routed.y + sy)
+        } else {
+            super::collision::slide(world, &routed, sx, sy)
+        };
+        if (nx - routed.x).abs() <= 0.000001 {
+            velocity_x = 0.
+        }
+        if (ny - routed.y).abs() <= 0.000001 {
+            velocity_y = 0.
+        }
+        routed.x = nx;
+        routed.y = ny;
         rotation = dy.atan2(dx).to_degrees();
         remaining -= step;
         if step + 0.001 < distance {
@@ -590,26 +606,15 @@ pub(crate) fn apply_ordered_unit_movement(
     let Some(mut unit) = world.enemies.get_mut(&snapshot.id) else {
         return false;
     };
-    if distance <= stop_distance {
-        unit.velocity_x = 0.0;
-        unit.velocity_y = 0.0;
-        drop(unit);
-    } else if let Some((x, y, velocity_x, velocity_y, rotation)) = routed {
+    if let Some((x, y, velocity_x, velocity_y, rotation)) = routed {
         unit.x = x;
         unit.y = y;
         unit.velocity_x = velocity_x;
         unit.velocity_y = velocity_y;
         unit.rotation = rotation;
-        drop(unit);
-        if order.command != 5 {
-            crate::network::units::clamp_ground_unit_to_solids(
-                world, snapshot, snapshot.x, snapshot.y, x, y,
-            );
-        }
     } else {
-        unit.velocity_x = 0.0;
-        unit.velocity_y = 0.0;
-        drop(unit);
+        unit.velocity_x = 0.;
+        unit.velocity_y = 0.;
     }
     true
 }

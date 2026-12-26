@@ -82,20 +82,7 @@ pub(crate) fn logic_rotate_move(
 /// VelComp.update() (VelComp.java:21-33): integrate existing velocity,
 /// zero blocked axes, apply drag. Runs before LogicAI.updateMovement.
 pub(crate) fn integrate_unit_velocity(unit: &mut EnemyUnit, unit_type: i16, delta_ticks: f32) {
-    let (_, _, drag, _, _) = unit_move_physics(unit_type);
-    let px = unit.x;
-    let py = unit.y;
-    unit.x += unit.velocity_x * delta_ticks;
-    unit.y += unit.velocity_y * delta_ticks;
-    if (unit.x - px).abs() <= 0.000001 {
-        unit.velocity_x = 0.0;
-    }
-    if (unit.y - py).abs() <= 0.000001 {
-        unit.velocity_y = 0.0;
-    }
-    let scale = (1.0 - drag * delta_ticks).max(0.0);
-    unit.velocity_x *= scale;
-    unit.velocity_y *= scale;
+    integrate_unit_velocity_drag(unit, unit_type, delta_ticks, 1.);
 }
 
 pub(crate) fn integrate_unit_velocity_drag(
@@ -104,11 +91,39 @@ pub(crate) fn integrate_unit_velocity_drag(
     delta_ticks: f32,
     drag_multiplier: f32,
 ) {
+    // Unobstructed flight, used by missiles and attack runs.
+    let pos = (
+        unit.x + unit.velocity_x * delta_ticks,
+        unit.y + unit.velocity_y * delta_ticks,
+    );
+    finish_velocity(unit, unit_type, pos, delta_ticks, drag_multiplier);
+}
+
+pub(crate) fn integrate_world_velocity(
+    world: &DynamicWorld,
+    unit: &mut EnemyUnit,
+    delta_ticks: f32,
+    drag_multiplier: f32,
+) {
+    let pos = super::collision::slide(
+        world,
+        unit,
+        unit.velocity_x * delta_ticks,
+        unit.velocity_y * delta_ticks,
+    );
+    finish_velocity(unit, unit.unit_type, pos, delta_ticks, drag_multiplier);
+}
+
+fn finish_velocity(
+    unit: &mut EnemyUnit,
+    unit_type: i16,
+    pos: (f32, f32),
+    delta_ticks: f32,
+    drag_multiplier: f32,
+) {
     let (_, _, drag, _, _) = unit_move_physics(unit_type);
-    let px = unit.x;
-    let py = unit.y;
-    unit.x += unit.velocity_x * delta_ticks;
-    unit.y += unit.velocity_y * delta_ticks;
+    let (px, py) = (unit.x, unit.y);
+    (unit.x, unit.y) = pos;
     if (unit.x - px).abs() <= 0.000001 {
         unit.velocity_x = 0.0;
     }
@@ -213,43 +228,6 @@ fn closest_enemy_core_position(
     })
 }
 
-pub(crate) fn clamp_ground_unit_to_solids(
-    world: &DynamicWorld,
-    snapshot: &EnemyUnit,
-    prev_x: f32,
-    prev_y: f32,
-    nx: f32,
-    ny: f32,
-) {
-    if crate::game::content::unit_movement(snapshot.unit_type).flying || snapshot.elevation >= 0.09
-    {
-        return;
-    }
-    use crate::network::combat::unit_combat::collision_position_passable;
-    let x_ok = collision_position_passable(world, snapshot, nx, prev_y);
-    let y_ok = collision_position_passable(world, snapshot, prev_x, ny);
-    let both = collision_position_passable(world, snapshot, nx, ny);
-    if both {
-        return;
-    }
-    if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-        if !x_ok {
-            unit.x = prev_x;
-            unit.velocity_x = 0.0;
-        }
-        if !y_ok {
-            unit.y = prev_y;
-            unit.velocity_y = 0.0;
-        }
-        if x_ok && y_ok && !both {
-            unit.x = prev_x;
-            unit.y = prev_y;
-            unit.velocity_x = 0.0;
-            unit.velocity_y = 0.0;
-        }
-    }
-}
-
 /// Timing fixtures for the isolated VelComp + LogicAI.updateMovement pass.
 #[cfg(test)]
 pub(crate) fn apply_logic_unit_movement(
@@ -289,19 +267,26 @@ pub(crate) fn update_logic_controller(
         return false;
     };
     let drag_multiplier = crate::network::combat::terrain_drag(world, snapshot);
-    let Some(mut unit) = world.enemies.get_mut(&snapshot.id) else {
+    let pos = super::collision::slide(
+        world,
+        snapshot,
+        snapshot.velocity_x * delta_ticks,
+        snapshot.velocity_y * delta_ticks,
+    );
+    let Some(mut unit) = world
+        .enemies
+        .get_mut(&snapshot.id)
+        .filter(|u| u.x == snapshot.x && u.y == snapshot.y)
+    else {
         return false;
     };
-    let prev_x = unit.x;
-    let prev_y = unit.y;
-    integrate_unit_velocity_drag(&mut unit, snapshot.unit_type, delta_ticks, drag_multiplier);
-    let nx = unit.x;
-    let ny = unit.y;
-    drop(unit);
-    clamp_ground_unit_to_solids(world, snapshot, prev_x, prev_y, nx, ny);
-    let Some(mut unit) = world.enemies.get_mut(&snapshot.id) else {
-        return false;
-    };
+    finish_velocity(
+        &mut unit,
+        snapshot.unit_type,
+        pos,
+        delta_ticks,
+        drag_multiplier,
+    );
     if let Some(time) = time {
         update_flight_wobble(&mut unit, time, delta_ticks);
     }

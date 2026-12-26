@@ -15,7 +15,7 @@ use crate::{
             initialize_received_unit_payload,
             payload::{
                 launch_unit_payload, offset_position_by, payload_dump_world_clear,
-                payload_fits_limit,
+                payload_fits_limit, push_output,
             },
         },
         outbound::FrameEmit,
@@ -81,24 +81,31 @@ impl Lane {
     fn store(self, t: &mut DynamicTile) {
         t.building_data = Some(Box::new(BuildingData::Lane(self)));
     }
+    fn position(&self, t: &DynamicTile) -> (f32, f32) {
+        let f = self.animation;
+        let (x, y) = building_center(t.position, t.block);
+        let size = f32::from(block_size(t.block)) * 8.;
+        let (dx, dy) = if f < 0.5 {
+            offset_degrees(t.payload_rotation + 180., (0.5 - f) * size)
+        } else {
+            offset_degrees(f32::from(t.rotation) * 90., (f - 0.5) * size)
+        };
+        (x + dx, y + dy)
+    }
     fn animate(&mut self, t: &mut DynamicTile, fract: f32, pending: bool) {
         if pending || t.payload.is_some() {
             if self.animation > fract {
                 self.animation += (0.8 - self.animation) * 0.15;
             }
             self.animation = self.animation.max(fract);
+            let pos = self.position(t);
             if let Some(CarriedPayload::Unit(u)) = t.payload.as_deref_mut() {
                 let f = self.animation;
                 let angle = f32::from(t.rotation) * 90.;
-                let (x, y) = building_center(t.position, t.block);
-                let size = f32::from(block_size(t.block)) * 8.;
-                let (dx, dy) = if f < 0.5 {
-                    offset_degrees(t.payload_rotation + 180., (0.5 - f) * size)
-                } else {
-                    offset_degrees(angle, (f - 0.5) * size)
-                };
-                u.x = x + dx;
-                u.y = y + dy;
+                (u.x, u.y) = pos;
+                if matches!(u.entity_class, 4 | 17 | 19 | 32) {
+                    u.mech_base_rotation.get_or_insert(u.rotation);
+                }
                 u.rotation = (t.payload_rotation
                     + ((angle - t.payload_rotation + 540.) % 360. - 180.) * f
                     + 360.)
@@ -371,13 +378,25 @@ impl Sweep<'_> {
         let active = t.enabled && t.payload.is_some();
         self.changed |= active || old != lane.step;
         lane.store(&mut t);
-        if !active || step <= old {
+        if !active {
+            return;
+        }
+        let ratio = t.payload_progress / duration;
+        if step <= old && ratio <= 0.55 {
             return;
         }
         let tile = t.clone();
         drop(t);
+        let front = next(self.world, &tile);
+        if front.is_none() && ratio > 0.55 {
+            if let Some(cargo) = tile.payload.as_deref() {
+                push_output(self.world, cargo, Lane::get(&tile).position(&tile), ratio);
+            }
+        }
+        if step <= old {
+            return;
+        }
         if can_send {
-            let front = next(self.world, &tile);
             if let Some(q) = front {
                 self.jobs.push(Job::Send(id, q.identity()));
                 if conveyor(q.block) {
@@ -509,6 +528,56 @@ pub(crate) fn pick(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile, d
     }
 }
 
+/// UnitComp samples only the building underneath a grounded, non-hovering
+/// unit. Applying this once after all line updates also covers empty belts.
+fn move_passengers(world: &DynamicWorld) -> bool {
+    use crate::network::{
+        combat::{enemy::world_to_tile, unit_combat::unit_hit_size},
+        units::{collision::slide, unit_receives_floor_status},
+    };
+    let ids: Vec<_> = world
+        .enemies
+        .iter()
+        .filter(|u| unit_receives_floor_status(u.unit_type, u.elevation))
+        .map(|u| (*u.key(), u.x, u.y))
+        .collect();
+    let mut changed = false;
+    for (id, x, y) in ids {
+        let pos = (world_to_tile(x) << 16) | (world_to_tile(y) & 0xffff);
+        let Some(t) = dynamic_at(world, pos).filter(|t| t.enabled && conveyor(t.block)) else {
+            continue;
+        };
+        let Some(stats) = payload(t.block).filter(|p| p.push_units) else {
+            continue;
+        };
+        let lane = Lane::get(&t);
+        if lane.previous == 0. || lane.current == lane.previous {
+            continue;
+        }
+        let Some(snapshot) = world
+            .enemies
+            .get(&id)
+            .filter(|u| u.x == x && u.y == y)
+            .map(|u| u.clone())
+        else {
+            continue;
+        };
+        let step = (lane.current - lane.previous) * f32::from(block_size(t.block)) * 8.;
+        let (dx, dy) = offset_degrees(f32::from(t.rotation) * 90., step * stats.move_force);
+        let hit = unit_hit_size(snapshot.unit_type);
+        let inv = 1. / (hit * hit * std::f32::consts::PI).max(201.);
+        let (nx, ny) = slide(world, &snapshot, dx * inv, dy * inv);
+        if let Some(mut live) = world.enemies.get_mut(&id).filter(|u| u.x == x && u.y == y) {
+            live.x = nx;
+            live.y = ny;
+        } else {
+            continue;
+        }
+        changed = true;
+    }
+    changed
+}
+
 pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let now = *world.game_state.simulation_time.read();
     let mut ids: Vec<_> = world
@@ -518,8 +587,11 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> 
         .map(|b| b.identity())
         .collect();
     ids.sort_unstable_by_key(|id| (id.generation, id.position));
+    if ids.is_empty() {
+        return false;
+    }
     let jobs = ids.into_iter().rev().map(Job::Tick).collect();
-    Sweep {
+    let changed = Sweep {
         world,
         out,
         now,
@@ -528,7 +600,8 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> 
         changed: false,
         handoffs: Default::default(),
     }
-    .run()
+    .run();
+    move_passengers(world) || changed
 }
 
 #[cfg(test)]

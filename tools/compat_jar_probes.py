@@ -95,6 +95,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckDrivers.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadDrivers.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadLines.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPayloadMotion.java"),
+         str(REPO_ROOT / "tools/inspect/CheckCollision.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadLoaders.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadProduction.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadSources.java"),
@@ -452,6 +454,12 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "payload_lines_follow_global_clock_through_turns_loops_and_sorted_splits",
         ], "CheckPayloadLines", f"OK payload lines build={target.build} ticks=11520 bodies=57600 delivered=127")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "payload_contact_matches_the_chassis_layer_mass_and_entry_angle",
+        ], "CheckPayloadMotion", f"OK payload contact build={target.build} impulses=14400 entries=11840 rides=28800")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
+            "unit_contact_sweeps_corners_open_doors_shores_cliffs_and_world_edges",
+        ], "CheckCollision", f"OK Unit.move build={target.build} cases=35840")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "payload_loaders_handle_materials_and_preserve_the_power_fraction_on_roundtrip",
         ], "CheckPayloadLoaders", f"OK payload loaders build={target.build} ticks=14400 admissions=564")
