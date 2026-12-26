@@ -3701,6 +3701,7 @@ fn snapshot_with_break(snapshot_id: i32, unit_id: i32, position: i32) -> ClientS
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -3802,6 +3803,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -4025,6 +4027,7 @@ fn dead_combat_state_still_applies_survival_build_plans() {
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -19832,6 +19835,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
         mouse_x: 12.0,
         mouse_y: 13.0,
         rotation: 330.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: true, // alpha cannot boost
@@ -19886,6 +19890,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -19915,6 +19920,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -22624,3 +22630,4 @@ fn core_only_deposits_do_not_restrict_withdrawals_or_consume_the_deposit_window(
     assert!(crate::network::wire::transfer::withdraw_storage_items(&world, target, 0, 1).is_none());
     assert_eq!(world.tiles.get(&pos).unwrap().inventory, vec![(0, 4)]);
 }
+mod player_motion;

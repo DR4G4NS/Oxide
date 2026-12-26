@@ -717,6 +717,22 @@ pub(crate) fn effective_unit_speed(unit: &EnemyUnit) -> f32 {
 /// unit gets its speed bonus except on explicitly shallow floors. Crawlers
 /// use their own deep-water multiplier and hovering units ignore the floor.
 pub(crate) fn effective_unit_speed_on_floor(unit: &EnemyUnit, floor: Option<i16>) -> f32 {
+    speed_on_floor(unit, floor, false)
+}
+
+pub(crate) fn player_strafe(unit_type: i16, rotation: f32, velocity: (f32, f32)) -> f32 {
+    let maximum = crate::game::unit_types::unit_stats(unit_type).map_or(1., |s| s.strafe_penalty);
+    let direction = crate::game::arc_angle(velocity.0, velocity.1);
+    1. + (maximum - 1.) * (crate::game::angle_distance(direction, rotation) / 180.)
+}
+
+pub(crate) fn player_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
+    let floor = floor_id_under_unit(world, unit.x, unit.y);
+    let speed = speed_on_floor(unit, Some(floor), true);
+    speed * ground_slowdown(world, unit)
+}
+
+fn speed_on_floor(unit: &EnemyUnit, floor: Option<i16>, player: bool) -> f32 {
     use crate::game::content::{block_stats, floor_speed_multiplier};
     let Some(stats) = crate::game::unit_types::unit_stats(unit.unit_type) else {
         return unit.move_speed * unit.status_aggregate().speed;
@@ -750,7 +766,16 @@ pub(crate) fn effective_unit_speed_on_floor(unit: &EnemyUnit, floor: Option<i16>
     } else {
         1.0
     };
-    unit.move_speed * boost * (terrain * unit.status_aggregate().speed)
+    let strafe = if player && !unit_is_grounded(unit.elevation) {
+        player_strafe(
+            unit.unit_type,
+            unit.rotation,
+            (unit.velocity_x, unit.velocity_y),
+        )
+    } else {
+        1.
+    };
+    unit.move_speed * strafe * boost * (terrain * unit.status_aggregate().speed)
 }
 
 pub(crate) fn terrain_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
@@ -759,19 +784,21 @@ pub(crate) fn terrain_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
     } else {
         floor_id_under_unit(world, unit.x, unit.y)
     };
-    let speed = effective_unit_speed_on_floor(unit, Some(floor));
+    effective_unit_speed_on_floor(unit, Some(floor)) * ground_slowdown(world, unit)
+}
+
+fn ground_slowdown(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
     if crate::game::unit_types::unit_stats(unit.unit_type)
         .is_some_and(|stats| stats.tank || stats.crawl)
     {
-        speed
-            * world
-                .game_state
-                .extras
-                .ground_contacts
-                .get(&unit.id)
-                .map_or(1.0, |state| state.slowdown)
+        world
+            .game_state
+            .extras
+            .ground_contacts
+            .get(&unit.id)
+            .map_or(1.0, |state| state.slowdown)
     } else {
-        speed
+        1.
     }
 }
 

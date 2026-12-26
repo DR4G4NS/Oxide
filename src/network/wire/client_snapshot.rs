@@ -15,15 +15,6 @@ use crate::network::wire::transfer::encode_transfer_item_to_frame;
 use crate::network::wire::unit_control::player_core_unit_content_id;
 use crate::network::world::core_position_for_team;
 
-/// M3: official NetServer.clientSnapshot (desktop 158.1 bytecode offsets
-/// 645-895) — in non-strict mode the server accepts the (float-sanitized)
-/// client position; in strict mode the movement is limited to
-/// `min(elapsedMs, 1500)/1000 * 60 * unit.speed() * 1.1` world units
-/// (alpha `UnitType.speed` = 3.0, not tiles), and when the client is
-/// further than `correctDist` (112 units, `Mathf.within(...,112)` at
-/// offsets 868-893) a SetPositionCallPacket (110) correction is returned.
-/// Boosting is forced off for units that cannot boost (alpha: flying=false,
-/// canBoost=false; bytecode offsets 214-249).
 /// Official `NetServer.clientSnapshot` drops a packet only when
 /// `snapshotID < lastReceivedClientSnapshot`. Plans are copied onto
 /// `player.unit()` before the unit-id check; a mismatch only sets
@@ -87,45 +78,74 @@ pub(crate) fn apply_client_snapshot_with_speed(
     unit_speed: f32,
     can_boost: bool,
 ) -> Option<(f32, f32)> {
-    const CORRECT_DIST: f32 = 112.0;
+    apply_movement(
+        player,
+        snapshot,
+        strict,
+        elapsed_ms,
+        Limits {
+            speed: unit_speed,
+            boost: can_boost,
+            ground: None,
+        },
+    )
+}
+
+struct Limits<'a> {
+    speed: f32,
+    boost: bool,
+    ground: Option<(&'a DynamicWorld, &'a crate::network::world::EnemyUnit)>,
+}
+
+fn limited(x: f32, y: f32, maximum: f32) -> (f32, f32) {
+    let length = x * x + y * y;
+    let cap = maximum * maximum;
+    if length > cap {
+        let ratio = (cap / length).sqrt();
+        (x * ratio, y * ratio)
+    } else {
+        (x, y)
+    }
+}
+
+/// Limit velocity for all game modes. In strict mode, cap displacement first,
+/// resolve ground contacts, then measure the remaining position discrepancy.
+fn apply_movement(
+    player: &mut SessionPlayer,
+    snapshot: &ClientSnapshot,
+    strict: bool,
+    elapsed_ms: u64,
+    limits: Limits<'_>,
+) -> Option<(f32, f32)> {
     player.last_snapshot = snapshot.snapshot_id;
     if snapshot.dead {
         return None;
     }
-    let dx = snapshot.x - player.x;
-    let dy = snapshot.y - player.y;
-    let distance = dx.hypot(dy);
-    let mut corrected = None;
-    if strict {
-        // Official cap: `elapsed = Math.min(timeSinceMillis, 1500)`.
-        let elapsed = (elapsed_ms as f32 / 1000.0).min(1.5);
-        let max_move = elapsed * 60.0 * unit_speed.max(0.0) * 1.1;
-        if distance <= max_move {
-            player.x = snapshot.x;
-            player.y = snapshot.y;
-        } else if distance > 0.0 {
-            let scale = max_move / distance;
-            player.x += dx * scale;
-            player.y += dy * scale;
-        }
-        // `!Mathf.within(x, y, unit.x, unit.y, correctDist)` ->
-        // `Call.setPosition(con, unit.x, unit.y)`.
-        if distance * distance >= CORRECT_DIST * CORRECT_DIST {
-            corrected = Some((player.x, player.y));
-        }
+    let corrected = if strict {
+        let dt = elapsed_ms.min(1500) as f32 / 1000. * 60.;
+        let (dx, dy) = limited(
+            snapshot.x - player.x,
+            snapshot.y - player.y,
+            dt * limits.speed * 1.1,
+        );
+        (player.x, player.y) = if let Some((world, unit)) = limits.ground {
+            crate::network::units::collision::slide(world, unit, dx, dy)
+        } else {
+            (player.x + dx, player.y + dy)
+        };
+        (!crate::game::within(snapshot.x, snapshot.y, player.x, player.y, 112.))
+            .then_some((player.x, player.y))
     } else {
         player.x = snapshot.x;
         player.y = snapshot.y;
-    }
+        None
+    };
     player.mouse_x = snapshot.mouse_x;
     player.mouse_y = snapshot.mouse_y;
     player.rotation = snapshot.rotation.rem_euclid(360.0);
-    player.velocity_x = snapshot.velocity_x;
-    player.velocity_y = snapshot.velocity_y;
-    // Official: `if (!dead && (!type.flying || !type.canBoost)) boosting = 0`
-    // — unconditional in clientSnapshot; alpha cannot boost (bytecode
-    // offsets 214-249).
-    player.boosting = !snapshot.dead && can_boost && snapshot.boosting;
+    (player.velocity_x, player.velocity_y) =
+        limited(snapshot.velocity_x, snapshot.velocity_y, limits.speed);
+    player.boosting = limits.boost && snapshot.boosting;
     player.shooting = snapshot.shooting;
     player.building = !snapshot.dead && snapshot.building;
     corrected
@@ -162,6 +182,11 @@ pub(crate) fn apply_controlled_client_snapshot(
                 let stats = crate::game::unit_types::unit_stats(content)?;
                 let speed = if crate::game::content::unit_movement(content).flying {
                     stats.speed
+                        * crate::network::combat::unit_combat::player_strafe(
+                            content,
+                            player.rotation,
+                            (player.velocity_x, player.velocity_y),
+                        )
                 } else {
                     stats.speed * crate::game::content::floor_speed_multiplier(floor)
                 };
@@ -173,19 +198,29 @@ pub(crate) fn apply_controlled_client_snapshot(
             // unlike Alpha, their reload is tick-driven in simulation.rs.
             player.last_shot = std::time::Instant::now();
             let unit = world.enemies.get(&unit_id)?.clone();
-            let can_boost = matches!(unit.unit_type, 5..=8);
-            let floor = crate::network::combat::floor_at(world, unit.x, unit.y);
-            let speed = crate::network::combat::effective_unit_speed_on_floor(&unit, Some(floor));
-            let correction = apply_client_snapshot_with_speed(
-                player, snapshot, strict, elapsed_ms, speed, can_boost,
-            );
+            let stats = crate::game::unit_types::unit_stats(unit.unit_type)?;
+            let limits = Limits {
+                speed: crate::network::combat::unit_combat::player_speed(world, &unit),
+                boost: stats.can_boost
+                    && !crate::game::content::unit_movement(unit.unit_type).flying,
+                ground: (unit.elevation < 0.09).then_some((world, &unit)),
+            };
+            // The avatar can be on the other side of the map after possession.
+            (player.x, player.y) = (unit.x, unit.y);
+            let correction = apply_movement(player, snapshot, strict, elapsed_ms, limits);
             if !snapshot.dead {
+                if stats.mech && unit.elevation >= 0.09 {
+                    player.shooting = false;
+                }
                 if let Some(mut controlled) = world.enemies.get_mut(&unit_id) {
                     controlled.x = player.x;
                     controlled.y = player.y;
                     controlled.rotation = player.rotation;
-                    controlled.velocity_x = 0.0;
-                    controlled.velocity_y = 0.0;
+                    if stats.mech {
+                        controlled.mech_base_rotation = Some(snapshot.base_rotation);
+                    }
+                    controlled.velocity_x = player.velocity_x;
+                    controlled.velocity_y = player.velocity_y;
                     controlled.update_building = player.building;
                 }
             }
