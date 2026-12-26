@@ -54,6 +54,7 @@ public final class CheckPlayerSites {
         Groups.clear();
         Time.clear();
         Vars.state=new GameState();
+        Vars.state.set(GameState.State.playing);
         var r=Vars.state.rules;
         r.waves=false;
         r.enemyCoreBuildRadius=0;

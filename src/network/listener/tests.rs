@@ -4562,6 +4562,8 @@ fn cancelled_snapshot_plan_does_not_finish_the_previous_block() {
         true,
     )
     .unwrap();
+    assert!(!world.tiles.contains_key(&position));
+    simulate_constructions(&world, &connections, 1.);
     assert_eq!(world.tiles.get(&position).unwrap().block, 216);
 
     world.wave_rules.write().instant_build = false;
@@ -4587,8 +4589,14 @@ fn cancelled_snapshot_plan_does_not_finish_the_previous_block() {
     )
     .unwrap();
     assert!(
-        world.pending_breaks.contains_key(&position),
-        "timed break must still be pending"
+        world
+            .strategy
+            .player_plans
+            .get(&builder.unit_id)
+            .is_some_and(|q| q.plans.len() == 1
+                && q.plans[0].breaking
+                && q.plans[0].position == position),
+        "the live player has one queued break before the next work tick"
     );
     apply_build_plans(&mut builder, &[], &world, &connections, &test_admin(), true).unwrap();
     assert!(
@@ -4598,6 +4606,7 @@ fn cancelled_snapshot_plan_does_not_finish_the_previous_block() {
     world
         .player_sessions
         .insert(builder.unit_id, builder.clone());
+    simulate_constructions(&world, &connections, 400.0);
     simulate_breaks(&world, &connections, 400.0);
     assert_eq!(
         world.tiles.get(&position).map(|tile| tile.block),

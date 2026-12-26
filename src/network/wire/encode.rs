@@ -429,15 +429,22 @@ pub(crate) fn state_snapshot_teams(state: &GameState, world: Option<&DynamicWorl
 }
 
 /// Server copy of the Alpha's `BuilderComp.plans` for `writePlansQueueNet`.
-/// Official NetServer copies ClientSnapshot plans onto `player.unit()`;
-/// Oxide keeps them as `pending_builds` / `pending_breaks`.
-fn player_builder_plans(
+/// Live plans keep the order selected by the controlled unit. A server
+/// without a client queue may also expose pending scripted construction.
+pub(crate) fn player_builder_plans(
     player: &SessionPlayer,
     world: Option<&DynamicWorld>,
 ) -> Vec<UnitBuildPlan> {
     let Some(world) = world else {
         return Vec::new();
     };
+    if let Some(queue) = world.strategy.player_plans.get(&player.unit_id) {
+        return if queue.player == player.id && queue.body == player.unit_id {
+            queue.plans.clone()
+        } else {
+            Vec::new()
+        };
+    }
     let mut plans: Vec<UnitBuildPlan> = world
         .pending_builds
         .iter()

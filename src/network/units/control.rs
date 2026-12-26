@@ -543,6 +543,10 @@ pub(crate) fn switch_player_unit_with_snapshot(
         return;
     }
 
+    if world.strategy.player_plans.contains_key(&player.unit_id) {
+        crate::network::buildings::plans::pause_player_build_queue(world, player);
+        player.active_plans.clear();
+    }
     let incoming_was_command_ai = incoming
         .as_ref()
         .is_some_and(|unit| unit.authority == UnitAuthority::Command);

@@ -62,6 +62,16 @@ impl Builder {
         crate::game::within(self.x, self.y, x, y, self.reach)
     }
 
+    pub fn distance(self, plan: &BuildPlan) -> (f32, bool) {
+        let (x, y) = if plan.breaking {
+            unit_plan_world(plan.position)
+        } else {
+            building_world_center(plan.position, plan.block)
+        };
+        let d = (self.x - x) * (self.x - x) + (self.y - y) * (self.y - y);
+        (d, d <= self.reach * self.reach)
+    }
+
     pub fn rate(self) -> f32 {
         self.speed * self.boost / 0.5
     }

@@ -38,14 +38,7 @@ pub struct ClientSnapshot {
     pub mining_position: Option<i32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BuildPlan {
-    pub breaking: bool,
-    pub position: i32,
-    pub block: i16,
-    pub rotation: u8,
-    pub config: Vec<u8>,
-}
+pub use crate::state::strategy::UnitBuildPlan as BuildPlan;
 
 pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot> {
     use crate::network::codec::Reads;

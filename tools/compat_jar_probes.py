@@ -161,6 +161,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckCoreRegions.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlacementUnits.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerSites.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPlayerQueue.java"),
          str(REPO_ROOT / "tools/inspect/InspectBlockPlacement.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssistOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLiquidCrafterSnapshots.java"),
@@ -721,6 +722,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "player_build_speeds_material_stalls_and_ranges_use_the_live_builder",
         ], "CheckPlayerSites", f"OK player sites build={target.build} cases=364 ticks=174720 started=294 finished=345 snapshots=236")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
+            "ordered_player_plans_share_one_beam_and_revisit_starved_out_of_range_and_obstructed_sites",
+        ], "CheckPlayerQueue", f"OK player queues build={target.build} cases=80 ticks=24000 completed=76")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")

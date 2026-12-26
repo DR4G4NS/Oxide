@@ -1409,16 +1409,7 @@ pub(crate) const fn default_update_building() -> bool {
     true
 }
 
-/// One entry of a unit's `BuilderComp.plans` queue (place or break).
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-pub struct UnitBuildPlan {
-    pub breaking: bool,
-    pub position: i32,
-    pub block: i16,
-    pub rotation: u8,
-    #[serde(default)]
-    pub config: Vec<u8>,
-}
+pub use crate::state::strategy::UnitBuildPlan;
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]

@@ -2,22 +2,38 @@
 
 use crate::network::decoders::BuildPlan;
 use crate::network::economy::default_unit_command;
-use crate::network::world::{
-    ControlledUnit, DynamicTile, DynamicWorld, EnemyUnit, SessionPlayer, UnitBuildPlan,
-};
+use crate::network::world::{ControlledUnit, DynamicTile, DynamicWorld, EnemyUnit, SessionPlayer};
 
 use crate::network::units::unit_orders::unit_build_speed;
 
-pub(crate) fn pause_player_build_queue(world: &DynamicWorld, session: &SessionPlayer) {
-    if let ControlledUnit::Standard(unit_id) = session.controlled_unit {
-        if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-            unit.update_building = false;
+/// The site is still part of the world after its builder leaves. Keep
+/// the partial tile and its ledger, but release the old work assignment.
+pub(crate) fn detach_player_plans(world: &DynamicWorld, unit: i32, actor: i32) {
+    world
+        .strategy
+        .player_plans
+        .remove_if(&unit, |_, q| q.player == actor);
+    world
+        .pending_breaks
+        .retain(|_, op| op.builder.id != actor || op.builder.unit_id != unit);
+    for mut build in world.pending_builds.iter_mut() {
+        if build.builder.id == actor && build.builder.unit_id == unit {
+            build.activity = crate::network::world::BuildActivity::Idle;
         }
     }
-    let stale = std::time::Instant::now() - std::time::Duration::from_secs(6);
-    for mut build in world.pending_builds.iter_mut() {
-        if build.builder.id == session.id {
-            build.last_seen = stale;
+}
+
+pub(crate) fn pause_player_build_queue(world: &DynamicWorld, session: &SessionPlayer) {
+    detach_player_plans(world, session.unit_id, session.id);
+    if let ControlledUnit::Standard(unit_id) = session.controlled_unit {
+        if let Some(mut unit) = world.enemies.get_mut(&unit_id).filter(|u| {
+            u.authority
+                == (crate::network::world::UnitAuthority::Player {
+                    player_id: session.id,
+                })
+        }) {
+            unit.update_building = false;
+            unit.build_plans.clear();
         }
     }
 }
@@ -28,26 +44,23 @@ pub(crate) fn sync_unit_build_plans(
     plans: &[BuildPlan],
     update_building: bool,
 ) {
-    let unit_id = player
-        .controlled_unit
-        .standard_id()
-        .unwrap_or(player.unit_id);
+    let ControlledUnit::Standard(unit_id) = player.controlled_unit else {
+        return;
+    };
     let Some(mut unit) = world.enemies.get_mut(&unit_id) else {
         return;
     };
-    if unit_build_speed(unit.unit_type).is_none() {
+    if unit_build_speed(unit.unit_type).is_none()
+        || unit.authority
+            != (crate::network::world::UnitAuthority::Player {
+                player_id: player.id,
+            })
+    {
         return;
     }
-    unit.build_plans = plans
-        .iter()
-        .map(|plan| crate::network::world::UnitBuildPlan {
-            breaking: plan.breaking,
-            position: plan.position,
-            block: plan.block,
-            rotation: plan.rotation,
-            config: plan.config.clone(),
-        })
-        .collect();
+    if unit.build_plans != plans {
+        unit.build_plans = plans.to_vec();
+    }
     unit.update_building = update_building;
 }
 
@@ -62,14 +75,7 @@ pub(crate) fn assist_visual_plan(world: &DynamicWorld, unit: &EnemyUnit) -> Opti
     if command != 3 {
         return None;
     }
-    let p = unit.build_plans.first()?;
-    Some(BuildPlan {
-        breaking: p.breaking,
-        position: p.position,
-        block: p.block,
-        rotation: p.rotation,
-        config: p.config.clone(),
-    })
+    unit.build_plans.first().cloned()
 }
 
 /// A destroyed build creates a visible rebuilding plan. When construction

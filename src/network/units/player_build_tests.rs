@@ -137,10 +137,12 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                     if !breaking && t == 193 && matches!(mode, 5 | 6 | 11 | 12) {
                         *world.game_state.core_items.write() = vec![500; 22];
                     }
-                    if t == 1
-                        || t == 61 && matches!(mode, 8 | 9)
-                        || !breaking && t == 193 && mode == 5
-                    {
+                    if t == 61 && mode == 8 {
+                        world
+                            .player_sessions
+                            .insert(builder.unit_id, builder.clone());
+                    }
+                    if t == 1 || t == 61 && mode == 9 {
                         world
                             .player_sessions
                             .insert(builder.unit_id, builder.clone());

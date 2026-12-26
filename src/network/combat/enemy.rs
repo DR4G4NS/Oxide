@@ -918,6 +918,7 @@ pub(crate) fn cancel_transient_world_actions(world: &DynamicWorld) {
     world.pending_projectiles.clear();
     *world.game_state.extras.destruction.lock() = Default::default();
     world.weapon_aims.clear();
+    world.strategy.player_plans.clear();
     world.pending_builds.clear();
     world.pending_breaks.clear();
     // Team plans are the visual half of PendingBuild, not durable work by

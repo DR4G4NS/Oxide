@@ -2787,3 +2787,5 @@ mod replacement_tests;
 
 #[cfg(test)]
 mod player_build_tests;
+#[cfg(test)]
+mod queue_tests;

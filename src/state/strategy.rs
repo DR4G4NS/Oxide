@@ -9,6 +9,33 @@ pub(crate) struct Strategy {
     pub commanders: DashMap<u8, Commander>,
     pub bases: parking_lot::Mutex<HashMap<u8, Base>>,
     pub units: DashMap<i32, Orders>,
+    pub player_plans: DashMap<i32, PlayerQueue>,
+}
+
+/// One entry of a unit's `BuilderComp.plans` queue (place or break).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct UnitBuildPlan {
+    pub breaking: bool,
+    pub position: i32,
+    pub block: i16,
+    pub rotation: u8,
+    #[serde(default)]
+    pub config: Vec<u8>,
+}
+
+/// The client replaces the visible plans on every snapshot. Only the
+/// controlled body owns work time. Neither the identity nor this transient
+/// queue is transferred by world saves or possession changes.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PlayerQueue {
+    pub player: i32,
+    pub body: i32,
+    pub team: u8,
+    pub updating: bool,
+    pub credit: f32,
+    pub plans: Vec<UnitBuildPlan>,
+    pub initialized: HashSet<(bool, i32)>,
+    pub stalled: HashSet<(bool, i32)>,
 }
 
 /// Teams.active breaks exact ties in polygon core protection. Crux is

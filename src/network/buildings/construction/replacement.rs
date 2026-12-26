@@ -186,17 +186,22 @@ pub(crate) fn pending(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool
     if p.breaking {
         return effective_block(world, p.position) != 0;
     }
-    if effective_block(world, p.position) != p.block {
+    // The placement footprint reserves the destination block immediately.
+    // A ConstructBuild at that position still needs its builder.
+    let live = dynamic_at(world, p.position);
+    if live
+        .as_ref()
+        .map_or_else(|| base_block(world, p.position), |t| t.block)
+        != p.block
+    {
         return true;
     }
-    let (owner, rotation) = dynamic_at(world, p.position)
-        .map(|t| (t.team, t.rotation))
-        .unwrap_or_else(|| {
-            (
-                effective_building_team(world, p.position),
-                base_rotation(world, p.position),
-            )
-        });
+    let (owner, rotation) = live.map(|t| (t.team, t.rotation)).unwrap_or_else(|| {
+        (
+            effective_building_team(world, p.position),
+            base_rotation(world, p.position),
+        )
+    });
     (owner == 0 && team != 0) || (block_placement(p.block).rotate && rotation != p.rotation)
 }
 

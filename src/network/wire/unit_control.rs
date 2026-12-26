@@ -110,6 +110,10 @@ pub(crate) fn apply_unit_control(
                 return None;
             }
             switch_player_unit(world, player, None);
+            if world.strategy.player_plans.contains_key(&player.unit_id) {
+                crate::network::buildings::plans::pause_player_build_queue(world, player);
+                player.active_plans.clear();
+            }
             player.controlled_unit = ControlledUnit::Building(position);
             player.carried_item = -1;
             player.carried_amount = 0;
