@@ -49,6 +49,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBuildingDeath.java"),
          str(REPO_ROOT / "tools/inspect/CheckFires.java"),
          str(REPO_ROOT / "tools/inspect/CheckSpills.java"),
          str(REPO_ROOT / "tools/inspect/CheckPuddles.java"),
@@ -316,6 +317,9 @@ def main() -> int:
             "aircraft_fall_before_impact_and_only_carried_buildings_detonate",
             "fireball_uses_drag_and_expires_without_direct_damage",
         ], "CheckDeath", "OK fireball trajectory and ignition ticks=40")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DEATH_FIXTURES", [
+            "building_death_spills_liquids_and_schedules_inventory_and_power_discharge",
+        ], "CheckBuildingDeath", "OK building destruction cases=24 ticks=24 projectiles=100")
         fixture_probe(jar_path, tmp_path, "OXIDE_FIRE_FIXTURES", [
             "fire_lifecycle_and_complete_sync_bodies_on_ground_and_buildings",
         ], "CheckFires", "OK Fire.writeSync cases=8 ticks=550 bodies=7612")

@@ -747,6 +747,7 @@ pub(crate) fn damage_building(
         let rules = world.wave_rules.read();
         let team_rule = rules.team_rule(building_team);
         let health_mult = rules.block_health_multiplier * team_rule.block_health_multiplier;
+        drop(rules);
         let effective = if health_mult.abs() <= 0.0001 {
             tile.health + 1.0
         } else {
@@ -760,6 +761,7 @@ pub(crate) fn damage_building(
         drop(tile);
         wall_surge_lightning(world, position, block, building_team);
         if let Some(building) = destroyed_state {
+            super::destruction::building_death(world, &building);
             building_placement::teardown_building_in_place(world, position);
             world
                 .tiles
@@ -785,6 +787,7 @@ pub(crate) fn damage_building(
     let rules = world.wave_rules.read();
     let team_rule = rules.team_rule(building_team);
     let health_mult = rules.block_health_multiplier * team_rule.block_health_multiplier;
+    drop(rules);
     let effective = if health_mult.abs() <= 0.0001 {
         building.health + 1.0
     } else {
@@ -798,6 +801,16 @@ pub(crate) fn damage_building(
     drop(building);
     if let Some(building) = destroyed_state {
         world.base_buildings.remove(&position);
+        super::destruction::building_death(
+            world,
+            &DynamicTile {
+                position,
+                team: building.team,
+                block: building.block,
+                inventory: building.inventory.clone(),
+                ..Default::default()
+            },
+        );
         world.weapon_aims.remove(&(true, position));
         world
             .tiles

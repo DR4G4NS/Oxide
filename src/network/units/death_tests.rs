@@ -223,3 +223,82 @@ fn fireball_uses_drag_and_expires_without_direct_damage() {
     }
     save("fireball.bin", data);
 }
+
+#[test]
+fn building_death_spills_liquids_and_schedules_inventory_and_power_discharge() {
+    use crate::network::buildings::block_footprint;
+    use crate::network::combat::damage_building;
+    let pos = (16 << 16) | 16;
+    let mut world = authority_world();
+    world.floors.fill(33);
+    let mut data = vec![];
+    for enabled in [true, false] {
+        world.wave_rules.write().damage_explosions = enabled;
+        for mode in 0..12 {
+            world.puddles.clear();
+            setup(&world, unit(0, 1, 1));
+            let block = match mode {
+                0..=5 => 345,
+                6..=9 => 290,
+                _ => 306,
+            };
+            let mut t = DynamicTile {
+                position: pos,
+                block,
+                team: 1,
+                health: crate::game::content::block_health(block),
+                occupied: block_footprint(&world, pos, block).unwrap(),
+                ..Default::default()
+            };
+            match mode {
+                1 => t.inventory = vec![(14, 10)],
+                2 => t.inventory = vec![(13, 25)],
+                3 => t.inventory = vec![(15, 20)],
+                4 => t.inventory = vec![(12, 20)],
+                5 => t.inventory = vec![(5, 5), (12, 4), (14, 10), (15, 8)],
+                6..=9 => {
+                    t.stored_liquid = [0, 2, 3, 8][mode - 6];
+                    t.liquid_amount = 30.0;
+                }
+                10 => t.power_stored = 1600.0,
+                11 => t.power_stored = 4000.0,
+                _ => {}
+            }
+            world.tiles.insert(pos, t);
+            assert!(damage_building(&world, pos, 4000.0).unwrap().0);
+            assert_eq!(world.tiles.get(&pos).unwrap().block, 0);
+            let mut seen = 0;
+            for _ in 1..=24 {
+                advance_destruction(&world, &NOOP, 1.0);
+                sample(&world, &mut data, &mut seen);
+                let mut pools: Vec<_> = world
+                    .puddles
+                    .puddles
+                    .iter()
+                    .map(|p| (*p.key(), p.value().clone()))
+                    .collect();
+                pools.sort_unstable_by_key(|(pos, _)| *pos);
+                data.write_i(pools.len() as i32).unwrap();
+                for (pos, p) in pools {
+                    data.write_i(pos).unwrap();
+                    data.write_s(p.liquid).unwrap();
+                    data.write_f(p.amount).unwrap();
+                    data.write_f(p.accepting).unwrap();
+                }
+            }
+            if !enabled {
+                assert_eq!(world.enemies.get(&2).unwrap().health, 2500.0);
+                assert_eq!(seen, 0);
+                assert!(world.puddles.puddles.is_empty());
+            } else {
+                match mode {
+                    1 | 5 | 7 => assert!(world.enemies.get(&2).unwrap().health < 2500.0),
+                    6 | 8 => assert!(!world.puddles.puddles.is_empty()),
+                    10 | 11 => assert!(seen > 0),
+                    _ => {}
+                }
+            }
+        }
+    }
+    save("build-death.bin", data);
+}

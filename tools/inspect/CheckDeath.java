@@ -172,7 +172,7 @@ public final class CheckDeath {
         System.out.println("OK fireball trajectory and ignition ticks=40");
     }
 
-    public static void main(String[] args) throws IOException {
+    static void init() {
         CheckTerrain.init();
         Core.app=new arc.mock.MockApplication();
         for(int y=0;y<32;++y) for(int x=0;x<32;++x) Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
@@ -181,6 +181,10 @@ public final class CheckDeath {
         victim=UnitTypes.dagger.create(Team.crux);
         victim.set(140f,128f);
         victim.add();
+    }
+
+    public static void main(String[] args) throws IOException {
+        init();
         Path dir=Path.of(args[0]);
         inventory(dir);
         flight(dir);

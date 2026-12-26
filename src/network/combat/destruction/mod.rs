@@ -53,11 +53,18 @@ fn building_explosion(tile: &DynamicTile) -> CargoExplosion {
     let mut fuel = 0.0;
     let mut charge = if content.buffered_power {
         tile.power_stored
+            .clamp(0.0, content.power_capacity.max(0.0))
     } else {
         0.0
     };
     if content.has_items {
-        for &(kind, count) in &tile.inventory {
+        let fallback = [(tile.stored_item, tile.stored_amount)];
+        let items = if tile.inventory.is_empty() {
+            fallback.as_slice()
+        } else {
+            tile.inventory.as_slice()
+        };
+        for &(kind, count) in items {
             let Some(material) = item_stats(kind) else {
                 continue;
             };
@@ -80,6 +87,7 @@ fn building_explosion(tile: &DynamicTile) -> CargoExplosion {
         liquids.retain(|(kind, amount)| {
             *amount > 0.0 && amount.is_finite() && liquid_stats(*kind).is_some()
         });
+        liquids.sort_unstable_by_key(|&(kind, _)| kind);
         for &(kind, amount) in &liquids {
             let Some(liquid) = liquid_stats(kind) else {
                 continue;
@@ -147,6 +155,35 @@ pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &Enemy
     }
 }
 
+/// Carried and placed buildings go through the same onDestroyed effects.
+/// Deconstruction and schematic replacement do not trigger these events.
+pub(super) fn building_death(world: &DynamicWorld, tile: &DynamicTile) {
+    if tile.block == 0 || !world.wave_rules.read().damage_explosions {
+        return;
+    }
+    let (x, y) = crate::network::economy::building_center(tile.position, tile.block);
+    let cargo = building_explosion(tile);
+    schedule_building(&mut world.game_state.extras.destruction.lock(), x, y, cargo);
+}
+
+fn schedule_building(queue: &mut Destruction, x: f32, y: f32, cargo: CargoExplosion) {
+    for (liquid, amount) in cargo.liquids {
+        for i in 0..(amount / 5.0).ceil().min(30.0) as i32 {
+            queue.effects.push(TimedEffect {
+                x,
+                y,
+                delay: i as f32 * 0.5,
+                action: DeathEffect::Spill {
+                    liquid,
+                    amount: (amount / 4.0).min(10.0),
+                    radius: cargo.blast.radius as i32,
+                },
+            });
+        }
+    }
+    schedule(queue, x, y, cargo.blast);
+}
+
 fn destroy(world: &DynamicWorld, out: &dyn FrameEmit, unit: Remains, crashed: bool) {
     let (x, y) = (unit.x, unit.y);
     let multiplier = crash_multiplier(world, unit.team);
@@ -165,21 +202,7 @@ fn destroy(world: &DynamicWorld, out: &dyn FrameEmit, unit: Remains, crashed: bo
         let mut queue = world.game_state.extras.destruction.lock();
         if payloads {
             for cargo in unit.cargo {
-                for (liquid, amount) in cargo.liquids {
-                    for i in 0..(amount / 5.0).ceil().min(30.0) as i32 {
-                        queue.effects.push(TimedEffect {
-                            x,
-                            y,
-                            delay: i as f32 * 0.5,
-                            action: DeathEffect::Spill {
-                                liquid,
-                                amount: (amount / 4.0).min(10.0),
-                                radius: cargo.blast.radius as i32,
-                            },
-                        });
-                    }
-                }
-                schedule(&mut queue, x, y, cargo.blast);
+                schedule_building(&mut queue, x, y, cargo);
             }
         }
         if multiplier > 0.0 {
