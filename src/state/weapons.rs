@@ -53,6 +53,18 @@ pub(crate) struct Mount {
     pub repair_end: (f32, f32),
 }
 
+/// Time in the current support controller. The order can be replaced
+/// without resetting weapon reloads or pending projectiles.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Support {
+    pub goal: Option<(f32, f32)>,
+    pub scan_time: f32,
+    pub danger_time: f32,
+    pub threatened: bool,
+    pub retreat: f32,
+    pub idle: f32,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Armament {
     pub kind: i16,
@@ -60,6 +72,7 @@ pub(crate) struct Armament {
     pub last_position: Option<(f32, f32)>,
     pub turning_away: bool,
     pub tracking: Tracking,
+    pub support: Support,
 }
 
 impl Armament {
@@ -77,6 +90,7 @@ impl Armament {
             last_position: None,
             turning_away: false,
             tracking: Tracking::default(),
+            support: Support::default(),
         }
     }
 }

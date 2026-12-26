@@ -561,63 +561,6 @@ pub(crate) fn spawn_weapon_fire_for_team(
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SupportWeaponTarget {
-    pub unit_id: i32,
-    pub building_position: Option<i32>,
-    pub x: f32,
-    pub y: f32,
-}
-
-/// Shared by support-unit simulation and weapon snapshots. RepairAI prefers
-/// a damaged allied building; without one, its weapons can target enemies.
-pub(crate) fn support_weapon_target(
-    world: &DynamicWorld,
-    unit: &EnemyUnit,
-) -> Option<SupportWeaponTarget> {
-    let command = world
-        .unit_orders
-        .get(&unit.id)
-        .map(|order| order.command)
-        .unwrap_or_else(|| default_unit_command(unit.unit_type));
-    if command == 1 {
-        if let Some((position, x, y)) =
-            damaged_allied_building_target(world, unit.team, unit.x, unit.y, f32::INFINITY)
-        {
-            // A distant repair target must not make the unit shoot at a
-            // different object while it is approaching that building.
-            return ((x - unit.x).hypot(y - unit.y) <= unit.attack_range).then_some(
-                SupportWeaponTarget {
-                    unit_id: -1,
-                    building_position: Some(position),
-                    x,
-                    y,
-                },
-            );
-        }
-    }
-    if let Some((position, x, y)) =
-        crate::network::units::unit_orders::ordered_opposing_building(world, unit)
-    {
-        return ((x - unit.x).hypot(y - unit.y) <= unit.attack_range).then_some(
-            SupportWeaponTarget {
-                unit_id: -1,
-                building_position: Some(position),
-                x,
-                y,
-            },
-        );
-    }
-    crate::network::wire::nearest_opposing_unit(world, unit.team, unit.x, unit.y)
-        .filter(|(_, x, y)| (*x - unit.x).hypot(*y - unit.y) <= unit.attack_range)
-        .map(|(unit_id, x, y)| SupportWeaponTarget {
-            unit_id,
-            building_position: None,
-            x,
-            y,
-        })
-}
-
 pub(crate) fn damaged_allied_building_target(
     world: &DynamicWorld,
     team: u8,

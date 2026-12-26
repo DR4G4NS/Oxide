@@ -2016,9 +2016,10 @@ fn erekir_stack_conveyor_routes_only_from_its_back() {
 
 #[test]
 fn support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact() {
-    use crate::network::combat::unit_combat::support_weapon_target;
-    use crate::network::decoders::apply_set_unit_stance_for_team;
-    use crate::network::simulation::{simulate_allied_units, simulate_support_units};
+    use crate::network::decoders::{
+        apply_set_unit_command_for_team, apply_set_unit_stance_for_team,
+    };
+    use crate::network::simulation::simulate_allied_units;
     for unit_type in [21, 22] {
         for team in [1, 5] {
             let world = erekir_test_world();
@@ -2056,11 +2057,26 @@ fn support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact() {
                     }
                 }
             };
+            let step = || {
+                *world.game_state.simulation_time.write() += 1.;
+                simulate_allied_units(&world, &out, 1.);
+            };
+            let firing = || {
+                world
+                    .game_state
+                    .extras
+                    .weapons
+                    .get(&unit.id)
+                    .unwrap()
+                    .mounts
+                    .iter()
+                    .any(|m| m.command.shoot)
+            };
             for _ in 0..100 {
-                simulate_allied_units(&world, &out, 1.0);
+                step();
             }
             assert!(world.projectiles.is_empty(), "idle units must not fire");
-            assert!(support_weapon_target(&world, &unit).is_none());
+            assert!(!firing());
             save_sync("idle");
             let position = (20 << 16) | 8;
             let mut wall = erekir_tile(position, 216, 0);
@@ -2068,72 +2084,135 @@ fn support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact() {
             wall.occupied = vec![position];
             wall.health = 40.0;
             world.tiles.insert(position, wall);
-            let target = support_weapon_target(&world, &unit).unwrap();
-            assert_eq!(target.building_position, Some(position));
-            assert_eq!((target.x, target.y), (160.0, 64.0));
+            for _ in 0..4 {
+                step();
+                assert!(!firing());
+            }
+            step();
+            assert!(firing());
+            assert_eq!(
+                world
+                    .game_state
+                    .extras
+                    .weapons
+                    .get(&unit.id)
+                    .unwrap()
+                    .support
+                    .goal,
+                Some((160., 64.))
+            );
             save_sync("repair");
-            simulate_allied_units(&world, &out, 1.0);
+            for _ in 0..16 {
+                if !world.projectiles.is_empty() {
+                    break;
+                }
+                step();
+            }
             assert!(!world.projectiles.is_empty());
             if unit_type == 21 {
-                let rotation = world.enemies.get(&unit.id).unwrap().rotation;
-                let expected = crate::game::arc_angle(target.x - unit.x, target.y - unit.y);
+                let u = world.enemies.get(&unit.id).unwrap();
+                let expected = crate::game::arc_angle(160. - u.x, 64. - u.y);
                 assert!(
-                    (rotation - expected).abs() < 0.001,
+                    crate::game::angle_distance(u.rotation, expected) < 0.001,
                     "Poly must face its fixed weapons toward the target"
                 );
             }
             assert!(world
                 .projectiles
                 .iter()
-                .all(|p| p.team == team && (p.aim_x, p.aim_y) == (target.x, target.y)));
+                .all(|p| p.team == team && (p.aim_x, p.aim_y) == (160., 64.)));
             assert_eq!(
                 world.tiles.get(&position).unwrap().health,
                 40.0,
                 "repair bolts must travel before healing"
             );
             for _ in 0..300 {
-                crate::network::combat::simulate_projectiles(&world, &out, 1.0);
-                simulate_allied_units(&world, &out, 1.0);
+                crate::network::combat::simulate_projectiles(&world, &out, 1.);
+                step();
             }
-            assert!(world.tiles.get(&position).unwrap().health > 40.0);
+            assert!(world.tiles.get(&position).unwrap().health > 40.);
             world.tiles.get_mut(&position).unwrap().health =
                 crate::game::content::block_health(216);
+            for _ in 0..15 {
+                step();
+            }
             world.projectiles.clear();
-            simulate_allied_units(&world, &out, 1.0);
+            step();
+            assert!(!firing());
             assert!(
                 world.projectiles.is_empty(),
                 "full-health buildings are not targets"
             );
             save_sync("full");
-            world.tiles.get_mut(&position).unwrap().health = 40.0;
-            apply_set_unit_stance_for_team(&world, team, &[unit.id], 1, true);
-            save_sync("hold");
-            for _ in 0..60 {
-                simulate_allied_units(&world, &out, 1.0);
-                simulate_support_units(&world, &out, 1.0);
+            world.tiles.get_mut(&position).unwrap().health = 40.;
+            assert!(apply_set_unit_stance_for_team(
+                &world,
+                team,
+                &[unit.id],
+                1,
+                true
+            ));
+            for _ in 0..90 {
+                step();
             }
             assert!(
-                world.projectiles.is_empty(),
-                "hold fire must suppress repair bolts"
+                firing(),
+                "RepairAI controls repair bolts independently of the combat stance"
             );
-            assert_eq!(world.tiles.get(&position).unwrap().health, 40.0);
-            apply_set_unit_stance_for_team(&world, team, &[unit.id], 1, false);
+            assert!(!world.projectiles.is_empty());
+            save_sync("hold");
             world.tiles.get_mut(&position).unwrap().health =
                 crate::game::content::block_health(216);
+            for _ in 0..15 {
+                step();
+            }
+            world.projectiles.clear();
+            assert!(apply_set_unit_stance_for_team(
+                &world,
+                team,
+                &[unit.id],
+                1,
+                false
+            ));
             let mut enemy = ground_unit_on_tile(801, 0, (19 << 16) | 8, 150.0, 0.0);
             enemy.team = 2;
             world.enemies.insert(enemy.id, enemy.clone());
-            let current = world.enemies.get(&unit.id).unwrap().clone();
-            assert_eq!(
-                support_weapon_target(&world, &current).unwrap().unit_id,
-                801
-            );
-            simulate_allied_units(&world, &out, 1.0);
+            let mut stationary = crate::network::units::fresh_command_order(enemy.id, 0);
+            stationary.stances = 1 << 1;
+            world.unit_orders.insert(enemy.id, stationary);
+            for _ in 0..100 {
+                step();
+            }
+            assert!(!firing());
+            assert!(world.projectiles.is_empty());
+            save_sync("enemy");
+            assert!(apply_set_unit_command_for_team(&world, team, &[unit.id], 0));
+            for _ in 0..70 {
+                step();
+            }
+            assert!(firing());
             assert!(world
                 .projectiles
                 .iter()
                 .any(|p| (p.aim_x, p.aim_y) == (enemy.x, enemy.y)));
-            save_sync("enemy");
+            save_sync("attack");
+            world.projectiles.clear();
+            assert!(apply_set_unit_stance_for_team(
+                &world,
+                team,
+                &[unit.id],
+                1,
+                true
+            ));
+            for _ in 0..60 {
+                step();
+            }
+            assert!(!firing());
+            assert!(
+                world.projectiles.is_empty(),
+                "hold fire must suppress combat shots"
+            );
+            save_sync("cease");
         }
     }
 }
@@ -9595,13 +9674,20 @@ fn repair_ai_retreats_to_core_when_idle_and_threatened() {
     threat.team = 2;
     world.enemies.insert(4, threat);
     let out = DashMap::new();
-    assert!(crate::network::simulation::simulate_support_units(
-        &world, &out, 8.0
-    ));
+    for t in 1..=220 {
+        *world.game_state.simulation_time.write() = t as f32;
+        crate::network::simulation::simulate_allied_units(&world, &out, 1.);
+        let mega = world.enemies.get(&3).unwrap();
+        if t < 180 {
+            assert_eq!((mega.velocity_x, mega.velocity_y), (0., 0.));
+        } else if t == 180 {
+            assert!(mega.velocity_x > 0. && mega.velocity_y > 0.);
+        }
+    }
     let mega = world.enemies.get(&3).unwrap();
-    let toward_core = (mega.x - start.0).hypot(mega.y - start.1);
+    let dist = |(x, y): (f32, f32)| (x - 160.).hypot(y - 160.);
     assert!(
-        toward_core > 1.0,
+        dist((mega.x, mega.y)) < dist(start) - 10.,
         "idle RepairAI must retreat toward the core when an enemy is in fleeRange"
     );
 }
@@ -10150,6 +10236,7 @@ fn c03_hold_fire_still_moves_and_hold_position_stops_repair() {
 
     let mut mega = ground_unit_on_tile(8, 22, (3 << 16) | 3, 170.0, 1.0);
     mega.team = 1;
+    mega.authority = UnitAuthority::Command;
     let mega_start = (mega.x, mega.y);
     world.enemies.insert(8, mega);
     world.unit_orders.insert(
@@ -10167,17 +10254,24 @@ fn c03_hold_fire_still_moves_and_hold_position_stops_repair() {
             queue: Vec::new(),
         },
     );
-    let damaged = (6 << 16) | 6;
+    let damaged = (30 << 16) | 30;
     let mut wall = erekir_tile(damaged, 216, 0);
-    wall.health = 10.0;
+    wall.team = 1;
+    wall.health = 10.;
     wall.occupied = vec![damaged];
     world.tiles.insert(damaged, wall);
-    crate::network::simulation::simulate_support_units(&world, &out, 8.0);
+    for tick in 100..160 {
+        *world.game_state.simulation_time.write() = tick as f32;
+        crate::network::simulation::simulate_allied_units(&world, &out, 1.);
+        let mega = world.enemies.get(&8).unwrap();
+        // Wobble continues with holdPosition. The controller applies no thrust.
+        assert_eq!((mega.velocity_x, mega.velocity_y), (0., 0.));
+        assert!((mega.x - mega_start.0).hypot(mega.y - mega_start.1) < 4.);
+    }
+    world.unit_orders.get_mut(&8).unwrap().stances = 0;
+    crate::network::simulation::simulate_allied_units(&world, &out, 1.);
     let mega = world.enemies.get(&8).unwrap();
-    assert!(
-        (mega.x - mega_start.0).abs() < 0.01 && (mega.y - mega_start.1).abs() < 0.01,
-        "holdPosition gates RepairAI movement"
-    );
+    assert!(mega.velocity_x > 0. && mega.velocity_y > 0.);
 }
 
 #[test]

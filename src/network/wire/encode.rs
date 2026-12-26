@@ -1119,21 +1119,29 @@ pub(crate) fn write_unit_sync(
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
 
-    let support_ai = world.is_some_and(|world| {
-        matches!(unit.unit_type, 21 | 22)
-            && controlling_session_for_unit(world, unit.id).is_none()
-            && !crate::network::units::unit_bound_to_logic(world, unit.id)
-    });
-    let support_target = world
-        .filter(|_| support_ai)
-        .and_then(|world| crate::network::combat::unit_combat::support_weapon_target(world, unit));
-    let (aim_x, aim_y) = if support_ai {
-        support_target
-            .map(|target| (target.x, target.y))
-            .unwrap_or((unit.x, unit.y))
-    } else {
-        (aim_x, aim_y)
-    };
+    // Replication must not pick a new target independently of the
+    // controller. A repair bolt can remain aimed at a just-healed wall.
+    let command_state = world
+        .filter(|world| {
+            controlling_session_for_unit(world, unit.id).is_none()
+                && !crate::network::units::unit_bound_to_logic(world, unit.id)
+                && crate::network::units::unit_uses_command_ai(Some(world), unit)
+        })
+        .and_then(|world| {
+            let firing = world
+                .game_state
+                .extras
+                .weapons
+                .get(&unit.id)
+                .filter(|w| w.kind == unit.unit_type)
+                .map(|w| w.mounts.iter().any(|m| m.command.shoot))?;
+            let point = world
+                .weapon_aims
+                .get(&(false, unit.id))
+                .map_or((0., 0.), |p| *p);
+            Some((point, firing))
+        });
+    let (aim_x, aim_y) = command_state.map_or((aim_x, aim_y), |s| s.0);
     let timed_kill_lifetime = if unit.entity_class == 39 {
         // Network and save codecs carry lifetime and elapsed time.
         crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0)
@@ -1170,12 +1178,8 @@ pub(crate) fn write_unit_sync(
                         .map(|c| c.shooting)
                 }) {
                     shooting
-                } else if support_ai {
-                    support_target.is_some()
-                        && crate::network::combat::unit_combat::unit_can_shoot(unit)
-                        && world.is_some_and(|world| {
-                            !crate::network::units::unit_orders::unit_has_stance(world, unit.id, 1)
-                        })
+                } else if let Some((_, firing)) = command_state {
+                    firing
                 } else {
                     unit.attack_damage > 0.0
                         && (unit.x - aim_x).hypot(unit.y - aim_y) > 0.001

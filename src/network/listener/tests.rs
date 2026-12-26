@@ -5801,7 +5801,9 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     poly.move_speed = enemy_spec(21).unwrap().speed;
     world.enemies.insert(poly.id, poly.clone());
     assert!(apply_set_unit_command(&world, &[poly.id], 1));
-    assert!(simulate_support_units(&world, &DashMap::new(), 1.0));
+    assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
+    *world.game_state.simulation_time.write() += 1.;
+    assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
     let moved_poly = world.enemies.get(&poly.id).unwrap();
     assert_ne!((moved_poly.x, moved_poly.y), (poly.x, poly.y));
     drop(moved_poly);

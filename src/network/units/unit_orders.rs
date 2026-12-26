@@ -466,6 +466,15 @@ pub(crate) fn drive_order(
         .unwrap_or_else(|| {
             fresh_command_order(snapshot.id, default_unit_command(snapshot.unit_type))
         });
+    if order.command == 1 {
+        return crate::network::combat::aim::command::support::repair(
+            world,
+            out,
+            snapshot,
+            &order,
+            delta_ticks,
+        );
+    }
     if order.command == 5 && order.target_kind <= 1 {
         waypoint::enter(world, out, snapshot, &order, delta_ticks);
         return true;

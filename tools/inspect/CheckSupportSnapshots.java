@@ -15,7 +15,7 @@ import mindustry.net.Net;
 import mindustry.world.blocks.distribution.StackConveyor;
 import mindustry.world.blocks.distribution.StackConveyor.StackConveyorBuild;
 
-/** External 159.7 oracle: complete snapshots and actual belt draw calls. */
+/** External server oracle: complete snapshots and actual belt draw calls. */
 public final class CheckSupportSnapshots {
     static final class RecordingBatch extends Batch {
         TextureRegion item;
@@ -47,17 +47,19 @@ public final class CheckSupportSnapshots {
         for (int id : new int[]{21, 22}) {
             var type = Vars.content.unit(id);
             Unit unit = type.create(Team.sharded);
-            for (String state : new String[]{"idle", "repair", "full", "hold", "enemy"}) {
+            for (String state : new String[]{"idle", "repair", "full", "hold", "enemy", "attack", "cease"}) {
                 var input = input(dir.resolve("support-" + id + "-" + state + ".bin"));
                 unit.readSync(Reads.get(input));
                 if (input.available() != 0) throw new AssertionError("trailing unit bytes");
-                boolean shooting = state.equals("repair") || state.equals("enemy");
+                boolean repair = state.equals("repair") || state.equals("hold");
+                boolean shooting = repair || state.equals("attack");
+                boolean rotating = shooting || state.equals("cease");
                 if (unit.isShooting != shooting) throw new AssertionError(type + " " + state + " trigger");
                 for (var mount : unit.mounts) {
-                    if (mount.shoot != shooting || mount.rotate != shooting) {
+                    if (mount.shoot != shooting || mount.rotate != rotating) {
                         throw new AssertionError(type + " " + state + " mount shoot/rotate");
                     }
-                    if (state.equals("repair") && (mount.aimX != 160f || mount.aimY != 64f)) {
+                    if (repair && (mount.aimX != 160f || mount.aimY != 64f)) {
                         throw new AssertionError("repair mount aims away from damaged building");
                     }
                 }
@@ -104,7 +106,7 @@ public final class CheckSupportSnapshots {
                 }
             }
         }
-        System.out.println("OK support snapshots idle/repair/full/hold/enemy, rotating mounts, Mega weapon values");
+        System.out.println("OK support snapshots idle/repair/full/hold/enemy/attack/cease, rotating mounts, Mega weapon values");
         System.out.println("OK plastanium drill input and actual draw survive inspection across 800 client ticks");
     }
 

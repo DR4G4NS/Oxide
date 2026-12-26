@@ -33,12 +33,13 @@ pub(crate) mod nearby;
 pub(crate) mod physics;
 #[cfg(test)]
 mod physics_tests;
+#[cfg(test)]
+mod repair_tests;
 pub(crate) mod steering;
 pub(crate) use mining::{
     choose_navigation_step, choose_navigation_step_with, enemy_navigation_target,
-    heal_building_for_team, move_repair_unit, move_unit_toward, navigation_tile_avoided,
-    nearest_mineable_ore, team_has_damaged_building, unit_avoidance_requests, unit_idle_retreat,
-    UnitAvoidanceRequest,
+    heal_building_for_team, move_unit_toward, navigation_tile_avoided, nearest_mineable_ore,
+    unit_avoidance_requests, unit_idle_retreat, UnitAvoidanceRequest,
 };
 pub(crate) mod controller;
 pub(crate) mod unit_fields;

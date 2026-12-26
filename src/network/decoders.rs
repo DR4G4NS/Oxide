@@ -807,6 +807,9 @@ pub fn unit_allows_command(unit_type: i16, command: u8) -> bool {
 fn reset_command_work(world: &DynamicWorld, unit_id: i32, change_controller: bool) {
     if change_controller {
         world.game_state.extras.payload_transfers.remove(&unit_id);
+        if let Some(mut w) = world.game_state.extras.weapons.get_mut(&unit_id) {
+            w.support = Default::default();
+        }
         world.mono_mining_targets.remove(&unit_id);
     } else if let Some(mut target) = world.mono_mining_targets.get_mut(&unit_id) {
         target.mine_tile = None;

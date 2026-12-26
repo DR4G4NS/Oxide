@@ -1,6 +1,7 @@
 //! A command can pursue one body while the individual weapons are
 //! tracking different targets. The last completed displacement drives
 //! lead calculations. Chassis movement only changes the following step.
+pub(crate) mod support;
 use super::{mounts, predict, Point, Target};
 use crate::{
     game::{

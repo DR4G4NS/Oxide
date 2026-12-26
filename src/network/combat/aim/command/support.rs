@@ -1,0 +1,139 @@
+//! Command controllers for units that work on allied buildings.
+use super::*;
+use crate::state::weapons::Support;
+
+/// Damaged tiles are ordered by center distance, independent of footprint
+/// and attack priority. Ignore construction only after selecting a tile.
+fn repair_site(world: &DynamicWorld, u: &EnemyUnit) -> Option<Point> {
+    let mut nearest: Option<(f32, i32, i16, Point)> = None;
+    targeting::visit_structures(world, |s| {
+        if s.team != u.team || s.block <= 0 || s.health <= 0. || s.health >= s.max_health - 0.0001 {
+            return;
+        }
+        let at = s.target().point;
+        let d = (at.0 - u.x).powi(2) + (at.1 - u.y).powi(2);
+        if nearest.is_none_or(|(best, key, ..)| (d, s.pos) < (best, key)) {
+            nearest = Some((d, s.pos, s.block, at));
+        }
+    });
+    let (_, _, block, at) = nearest?;
+    (!crate::network::buildings::construction::is_construct_block(block)).then_some(at)
+}
+
+fn due(last: &mut f32, now: f32, interval: f32) -> bool {
+    if now < *last || now - *last >= interval {
+        *last = now;
+        true
+    } else {
+        false
+    }
+}
+
+fn retreat(world: &DynamicWorld, u: &mut EnemyUnit, state: &mut Support, now: f32, dt: f32) {
+    if due(&mut state.danger_time, now, 40.) {
+        state.threatened = Search {
+            world,
+            unit: u,
+            attack: None,
+            dt,
+        }
+        .choose((u.x, u.y), 310., true, true)
+        .is_some();
+    }
+    state.retreat += dt;
+    if state.threatened && state.retreat >= 180. {
+        if let Some((_, x, y)) = crate::network::units::mining::nearest_mining_core(world, u) {
+            if !within(u.x, u.y, x, y, 160.) {
+                steering::approach(world, u, (x, y), 160., 100., true, dt);
+            }
+        }
+    }
+}
+
+/// A repair order uses a single acquisition timer. The damaged-tile
+/// search resets it before the ordinary combat scan could become due.
+/// The target point survives healing and removal up to the next scan.
+pub(crate) fn repair(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    snapshot: &EnemyUnit,
+    order: &UnitOrder,
+    dt: f32,
+) -> bool {
+    let Some(stats) = unit_stats(snapshot.unit_type) else {
+        return false;
+    };
+    let weapons = &world.game_state.extras.weapons;
+    let mut state = weapons
+        .get(&snapshot.id)
+        .filter(|w| w.kind == snapshot.unit_type)
+        .map(|w| w.support)
+        .unwrap_or_default();
+    let mut u = snapshot.clone();
+    waypoint::begin(world, &mut u, dt);
+    let now = *world.game_state.simulation_time.read();
+    if due(&mut state.scan_time, now, 15.) {
+        state.goal = repair_site(world, &u);
+    }
+    let hold = order.stances & (1 << 6) != 0;
+    let mut aim = None;
+    if let Some((x, y)) = state.goal {
+        state.retreat = 0.;
+        if within(u.x, u.y, x, y, stats.range) {
+            let point = super::super::pointer(&u, (x, y));
+            world.weapon_aims.insert((false, u.id), point);
+            aim = Some(point);
+        }
+        if !hold {
+            let radius = stats.range * 0.65;
+            if stats.circle_target {
+                attack_circle(world, &mut u, Target::position(x, y), &mut false, dt);
+            } else if !within(u.x, u.y, x, y, radius) {
+                steering::approach(world, &mut u, (x, y), radius, 100., true, dt);
+            }
+        }
+        if !stats.circle_target {
+            let rotation = arc_angle(x - u.x, y - u.y);
+            steering::look(&mut u, rotation, dt);
+        }
+    } else {
+        state.idle += dt;
+        if hold {
+            state.retreat = 0.;
+        } else {
+            retreat(world, &mut u, &mut state, now, dt);
+        }
+    }
+    waypoint::commit(world, &u);
+    let fired = mounts::update_with(world, out, &u, dt, velocity(world, u.id, dt), |w, m| {
+        let point = if let Some(p) = aim {
+            p
+        } else if state.goal.is_none()
+            && state.idle >= 300.
+            && angle_distance(m.rotation, w.base_rotation) > 0.01
+        {
+            let axis = mounts::axis(&u, w);
+            let offset = crate::game::offset_degrees(u.rotation + w.base_rotation, 5.);
+            (axis.0 + offset.0, axis.1 + offset.1)
+        } else {
+            m.command.aim
+        };
+        Command {
+            aim: point,
+            shoot: aim.is_some(),
+            rotate: aim.is_some(),
+        }
+    });
+    if let Some(mut w) = weapons.get_mut(&u.id) {
+        w.support = state;
+    }
+    fired
+        || state.goal.is_some()
+        || (u.x, u.y, u.velocity_x, u.velocity_y)
+            != (
+                snapshot.x,
+                snapshot.y,
+                snapshot.velocity_x,
+                snapshot.velocity_y,
+            )
+}

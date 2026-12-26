@@ -274,12 +274,12 @@ pub(crate) fn pointer(unit: &EnemyUnit, point: Point) -> Point {
     let (dx, dy) = (point.0 - unit.x, point.1 - unit.y);
     let distance = (dx * dx + dy * dy).sqrt();
     let min = unit_stats(unit.unit_type).map_or(0.0, |s| s.aim_dst);
-    if distance > 0.0 && distance < min {
-        let scale = min / distance;
-        (unit.x + dx * scale, unit.y + dy * scale)
+    let (x, y) = if distance < min {
+        crate::network::units::steering::scale((dx, dy), min)
     } else {
-        point
-    }
+        (dx, dy)
+    };
+    (unit.x + x, unit.y + y)
 }
 
 /// Select an enemy body by content priority and hitbox-adjusted distance.

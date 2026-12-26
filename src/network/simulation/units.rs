@@ -18,8 +18,8 @@ use crate::network::combat::unit_combat::{
     boost_properties, collect_allied_weapon_fire_tick, collect_manual_weapon_fire,
     collision_position_passable, damaged_allied_building_target, effective_unit_build_speed,
     effective_unit_damage_multiplier, effective_unit_reload_delta, invalidate_navigation_for_block,
-    scaled_projectile_volley, spawn_weapon_fire_for_team, support_weapon_target, unit_can_shoot,
-    unit_collision_layer, AlliedWeaponFire,
+    scaled_projectile_volley, spawn_weapon_fire_for_team, unit_can_shoot, unit_collision_layer,
+    AlliedWeaponFire,
 };
 use crate::network::combat::*;
 use crate::network::economy::has_requirements;
@@ -30,8 +30,7 @@ use crate::network::simulation::{
 };
 use crate::network::units::controller::{controlling_player_for_unit, unit_is_player_controlled};
 use crate::network::units::mining::{
-    heal_building_for_team, move_repair_unit, move_unit_toward, nearest_mineable_ore,
-    team_has_damaged_building, unit_idle_retreat,
+    heal_building_for_team, move_unit_toward, nearest_mineable_ore, unit_idle_retreat,
 };
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
@@ -157,14 +156,14 @@ pub fn simulate_allied_units(
         }
         // Steering, target selection and mounting share a single view
         // of the unit before aiming. Integrate each chassis only once.
-        let default_controller = world
+        let combined_controller = world
             .unit_orders
             .get(&allied_id)
-            .map(|o| o.command == 0 && o.target_kind <= 2)
-            .unwrap_or_else(|| default_unit_command(snapshot.unit_type) == 0);
+            .map(|o| o.command == 1 || (o.command == 0 && o.target_kind <= 2))
+            .unwrap_or_else(|| default_unit_command(snapshot.unit_type) <= 1);
         // Preserve Oxide's idle Oxynoe repair behaviour. An explicit
         // destination or attack always owns the movement and weapon tick.
-        if default_controller
+        if combined_controller
             && snapshot.unit_type == 31
             && !crate::network::units::unit_has_active_rts_command(world, allied_id)
             && simulate_allied_oxynoe_repair(world, out, &snapshot, delta_ticks)
@@ -172,7 +171,7 @@ pub fn simulate_allied_units(
             changed = true;
             continue;
         }
-        if default_controller {
+        if combined_controller {
             changed |=
                 crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
             continue;
@@ -217,15 +216,7 @@ pub fn simulate_allied_units(
             continue;
         }
         let mut target = None;
-        if matches!(snapshot.unit_type, 21 | 22) {
-            target = support_weapon_target(world, &snapshot).and_then(|t| {
-                if let Some(pos) = t.building_position {
-                    Some(aim::Target::building(world, pos, t.x, t.y))
-                } else {
-                    aim::Target::lookup(world, t.unit_id)
-                }
-            });
-        } else if !matches!(command, 1..=4) {
+        if !matches!(command, 1..=4) {
             if let Some((pos, x, y)) = ordered_opposing_building(world, &snapshot) {
                 target = Some(aim::Target::building(world, pos, x, y));
             } else {
@@ -1316,8 +1307,7 @@ pub fn simulate_support_units(
         .enemies
         .iter()
         .filter(|unit| {
-            (matches!(unit.unit_type, 21 | 22)
-                || crate::game::unit_types::unit_type_allows_command(unit.unit_type, 4))
+            crate::game::unit_types::unit_type_allows_command(unit.unit_type, 4)
                 && !unit_is_player_controlled(world, unit.id)
                 && !matches!(
                     unit.authority,
@@ -1336,28 +1326,6 @@ pub fn simulate_support_units(
             .get(&id)
             .map(|order| order.command)
             .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
-        if command == 1 {
-            let repair_range = if matches!(snapshot.unit_type, 21 | 22) {
-                snapshot.attack_range * 0.65
-            } else {
-                0.0
-            };
-            if repair_range > 0.0 && !unit_has_stance(world, id, 6) {
-                if team_has_damaged_building(world, snapshot.team) {
-                    changed |= move_repair_unit(
-                        world,
-                        id,
-                        snapshot.x,
-                        snapshot.y,
-                        repair_range,
-                        delta_ticks,
-                    );
-                } else {
-                    // RepairAI idle retreat (retreatDst 160, fleeRange 310).
-                    changed |= unit_idle_retreat(world, &snapshot, 310.0, 160.0, delta_ticks);
-                }
-            }
-        }
         if command == 4 {
             changed |= simulate_mono_mining(world, out, id, delta_ticks);
         }

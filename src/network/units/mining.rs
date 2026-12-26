@@ -106,40 +106,6 @@ pub(crate) fn mine_cost(stats: &crate::game::unit_types::UnitStats, hardness: u8
         }
 }
 
-pub(crate) fn move_repair_unit(
-    world: &DynamicWorld,
-    unit_id: i32,
-    x: f32,
-    y: f32,
-    desired_range: f32,
-    delta_ticks: f32,
-) -> bool {
-    let Some(unit) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
-        return false;
-    };
-    let Some((_, target_x, target_y)) =
-        crate::network::combat::unit_combat::damaged_allied_building_target(
-            world,
-            unit.team,
-            x,
-            y,
-            f32::INFINITY,
-        )
-    else {
-        return false;
-    };
-    if (target_x - x).hypot(target_y - y) > desired_range {
-        move_unit_toward(world, unit_id, target_x, target_y, delta_ticks)
-    } else if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-        unit.velocity_x = 0.0;
-        unit.velocity_y = 0.0;
-        unit.rotation = (target_y - y).atan2(target_x - x).to_degrees();
-        false
-    } else {
-        false
-    }
-}
-
 use crate::game::unit_types::UnitStats;
 use crate::network::core_inventory::ITEM_COUNT;
 use std::collections::BTreeMap;
@@ -528,19 +494,7 @@ pub(crate) fn move_unit_toward(
     true
 }
 
-/// Whether `team` has at least one standing damaged building (RepairAI target).
-pub(crate) fn team_has_damaged_building(world: &DynamicWorld, team: u8) -> bool {
-    world.tiles.iter().any(|tile| {
-        tile.block != 0
-            && tile.team == team
-            && dynamic_tile_health(&tile) < crate::game::content::block_health(tile.block) - 0.0001
-    }) || world.base_buildings.iter().any(|building| {
-        building.team == team
-            && building.health < crate::game::content::block_health(building.block) - 0.0001
-    })
-}
-
-/// RepairAI / BuilderAI idle retreat: if an enemy is inside `flee_range` and
+/// BuilderAI idle retreat: if an enemy is inside `flee_range` and
 /// the unit is farther than `retreat_dst` from its core, fly home.
 pub(crate) fn unit_idle_retreat(
     world: &DynamicWorld,

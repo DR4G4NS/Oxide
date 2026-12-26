@@ -137,6 +137,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckUnitReload.java"),
          str(REPO_ROOT / "tools/inspect/CheckReconstructorSnapshots.java"),
          str(REPO_ROOT / "tools/inspect/CheckSupportSnapshots.java"),
+         str(REPO_ROOT / "tools/inspect/CheckRepairOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLiquidCrafterSnapshots.java"),
          str(REPO_ROOT / "tools/inspect/CheckOxynoeRepair.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssemblerSemantics.java"),
@@ -616,6 +617,9 @@ def main() -> int:
             "plastanium_line_fed_by_multitile_drill_survives_inspection",
             "support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact",
         ], "CheckSupportSnapshots", "OK plastanium drill input and actual draw")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SUPPORT_FIXTURES", [
+            "repair_orders_keep_the_same_building_until_the_next_scan_and_retreat_after_idle",
+        ], "CheckRepairOrders", f"OK repairs build={target.build} ticks=9000 triggers=3024 launches=177")
         save12_patch = tmp_path / "save12-empty.patch"
         save13_patch = tmp_path / "save13-empty.patch"
         save12_patch.write_bytes(PATCH_SAVE12_EMPTY)
