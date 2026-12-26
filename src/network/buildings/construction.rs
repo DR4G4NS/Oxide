@@ -623,6 +623,9 @@ pub(crate) fn apply_build_plans(
             ) {
                 continue;
             }
+            if work::occupied_by_ground_unit(world, plan.position, plan.block) {
+                continue;
+            }
             if replacement::reuse(
                 world,
                 out,

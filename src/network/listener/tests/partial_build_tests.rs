@@ -482,3 +482,38 @@ fn rotating_and_reclaiming_retain_instance_damage_and_items_without_charging_a_b
         assert_eq!(world.game_state.core_items.read()[0], 0);
     }
 }
+
+#[test]
+fn player_wall_waits_for_ground_unit_before_begin_place_then_accepts_repeated_plan() {
+    let (world, mut owner, plan, _) = setup();
+    let admin = test_admin();
+    let events = Events::default();
+    let mut walker = EnemyUnit {
+        id: 3100,
+        unit_type: 0,
+        team: 2,
+        health: 100.,
+        x: owner.x,
+        y: owner.y,
+        ..Default::default()
+    };
+    world.enemies.insert(walker.id, walker.clone());
+    apply_build_plans(
+        &mut owner,
+        std::slice::from_ref(&plan),
+        &world,
+        &events,
+        &admin,
+        true,
+    )
+    .unwrap();
+    assert!(!world.tiles.contains_key(&ORIGIN));
+    assert!(world.pending_builds.is_empty());
+    assert!(events.0.borrow().is_empty());
+    assert_eq!(world.game_state.core_items.read()[0], 100);
+    walker.x += 100.;
+    world.enemies.insert(walker.id, walker);
+    apply_build_plans(&mut owner, &[plan], &world, &events, &admin, true).unwrap();
+    assert!(world.pending_builds.contains_key(&ORIGIN));
+    assert_eq!(*events.0.borrow(), [BEGIN_PLACE_PACKET_ID]);
+}

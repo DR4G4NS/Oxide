@@ -159,6 +159,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckReplacement.java"),
          str(REPO_ROOT / "tools/inspect/CheckCoreUpgrades.java"),
          str(REPO_ROOT / "tools/inspect/CheckCoreRegions.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPlacementUnits.java"),
          str(REPO_ROOT / "tools/inspect/InspectBlockPlacement.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssistOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckLiquidCrafterSnapshots.java"),
@@ -713,6 +714,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "no_build_regions_use_actual_turret_range_team_flags_and_nearest_protected_core",
         ], "CheckCoreRegions", f"OK core regions build={target.build} cases=33264 allowed=20216")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
+            "tile_overlap_distinguishes_leg_walkers_lift_off_and_exact_edge_contact",
+        ], "CheckPlacementUnits", f"OK placement units build={target.build} cases=30687 blocked=3380")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")

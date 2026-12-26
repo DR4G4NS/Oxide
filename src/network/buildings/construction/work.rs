@@ -72,12 +72,14 @@ pub(crate) fn valid(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
     })
 }
 
-pub(crate) fn occupied_by_ground_unit(world: &DynamicWorld, p: &UnitBuildPlan) -> bool {
-    if !crate::game::content::building_check_solid(p.block, false) {
+/// Build.checkNoUnitOverlap is a separate gate from footprint validation.
+/// Ground units of either team delay a new site, never an existing one.
+pub(crate) fn occupied_by_ground_unit(world: &DynamicWorld, position: i32, block: i16) -> bool {
+    if !is_construct_block(block) && !crate::game::content::building_check_solid(block, false) {
         return false;
     }
-    let (x, y) = building_world_center(p.position, p.block);
-    let radius = f32::from(block_size(p.block)) * 4.;
+    let (x, y) = building_world_center(position, block);
+    let radius = f32::from(block_size(block)) * 4.;
     world.enemies.iter().any(|u| {
         let body = crate::game::content::unit_movement(u.unit_type);
         if u.health <= 0. || !unit_is_grounded(u.elevation) || body.allow_leg_step {
@@ -227,7 +229,7 @@ pub(crate) fn advance(
         if !valid(world, u.team, p) {
             return Progress::Invalid;
         }
-        if occupied_by_ground_unit(world, p) {
+        if occupied_by_ground_unit(world, p.position, p.block) {
             return Progress::Blocked;
         }
         if replacement::reuse(world, out, u.id, u.team, p.position, p.block, p.rotation)

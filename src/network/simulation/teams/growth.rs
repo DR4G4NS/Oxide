@@ -175,7 +175,9 @@ fn fit(
             breaking: false,
             config: vec![],
         };
-        if !work::valid(world, team, &plan) || work::occupied_by_ground_unit(world, &plan) {
+        if !work::valid(world, team, &plan)
+            || work::occupied_by_ground_unit(world, plan.position, plan.block)
+        {
             return None;
         }
         tile.x = x as i16;

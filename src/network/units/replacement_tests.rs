@@ -297,3 +297,77 @@ fn no_build_regions_use_actual_turret_range_team_flags_and_nearest_protected_cor
     fixture("core-regions", &data);
     assert_eq!((count, accepted), (33264, 20216));
 }
+
+#[test]
+fn tile_overlap_distinguishes_leg_walkers_lift_off_and_exact_edge_contact() {
+    use crate::{
+        game::{
+            content::{block_size, unit_movement},
+            unit_types::UNIT_COUNT,
+        },
+        network::{buildings::construction::building_world_center, world::EnemyUnit},
+    };
+    let world = builder_world();
+    let mut data = Vec::new();
+    let mut count = 0;
+    let mut collisions = 0;
+    let mut check = |kind: i16, team: u8, block: i16, elevation: f32, x: f32, y: f32| {
+        world.enemies.insert(
+            140,
+            EnemyUnit {
+                id: 140,
+                unit_type: kind,
+                team,
+                elevation,
+                x,
+                y,
+                health: 100.,
+                ..Default::default()
+            },
+        );
+        let blocked = work::occupied_by_ground_unit(&world, CENTER, block);
+        count += 1;
+        collisions += usize::from(blocked);
+        data.write_s(kind).unwrap();
+        data.write_b(team).unwrap();
+        data.write_s(block).unwrap();
+        for f in [elevation, x, y] {
+            data.write_f(f).unwrap();
+        }
+        data.write_b(u8::from(blocked)).unwrap();
+    };
+    for block in 0..447 {
+        let (x, y) = building_world_center(CENTER, block);
+        check(0, 1, block, 0., x, y);
+    }
+    for kind in 0..UNIT_COUNT as i16 {
+        for block in [216, 217, 228, 229, 239, 252, 257, 339, 374] {
+            let (x, y) = building_world_center(CENTER, block);
+            let edge = f32::from(block_size(block)) * 4.
+                + (unit_movement(kind).hit_size * 0.66).min(7.8) * 0.5;
+            for (dx, dy) in [
+                (0., 0.),
+                (0., edge),
+                (-edge, 0.),
+                (edge - 0.02, edge - 0.02),
+                (-edge - 0.02, 0.),
+                (edge + 0.02, 0.),
+                (-edge + 0.02, -edge + 0.02),
+                (0., -edge),
+            ] {
+                for elevation in [0., 0.00099, 0.001, 0.089, 0.09, 1.] {
+                    check(
+                        kind,
+                        if dx < 0. { 2 } else { 1 },
+                        block,
+                        elevation,
+                        x + dx,
+                        y + dy,
+                    );
+                }
+            }
+        }
+    }
+    fixture("ground-contact", &data);
+    assert_eq!((count, collisions), (30687, 3380));
+}
