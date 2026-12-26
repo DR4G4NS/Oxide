@@ -1,6 +1,7 @@
 //! Unit weapon origins, aim and per-round launch parameters.
 pub(crate) mod defense;
 pub(super) mod plasma;
+pub(crate) mod repair;
 use super::secondary::{Owner, Shot};
 use crate::game::{
     arc_angle, arc_cos, arc_sin,
@@ -425,7 +426,8 @@ pub(crate) fn update(
     command: Command,
     delta: f32,
 ) -> bool {
-    update_with(
+    let heal = repair::update(world, out, unit, Some(command), delta);
+    heal | update_with(
         world,
         out,
         unit,

@@ -98,7 +98,6 @@ fn logic_test_world(save_name: &str) -> crate::network::world::DynamicWorld {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     }
 }
 

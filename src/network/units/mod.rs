@@ -402,7 +402,6 @@ mod authority_tests {
             votekick_cooldowns: dashmap::DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: dashmap::DashMap::new(),
-            repair_beam_strengths: dashmap::DashMap::new(),
         }
     }
 
@@ -2368,7 +2367,6 @@ mod p2b1_unit_ai_breadth_tests {
             votekick_cooldowns: DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: dashmap::DashMap::new(),
-            repair_beam_strengths: dashmap::DashMap::new(),
         }
     }
 

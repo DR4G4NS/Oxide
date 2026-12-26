@@ -1230,7 +1230,7 @@ pub(crate) fn heal_team_core(world: &DynamicWorld, team: u8, amount: f32) -> boo
     heal_core_at(world, team, position, amount).is_some()
 }
 
-fn heal_core_at(world: &DynamicWorld, team: u8, pos: i32, amount: f32) -> Option<f32> {
+pub(super) fn heal_core_at(world: &DynamicWorld, team: u8, pos: i32, amount: f32) -> Option<f32> {
     if amount <= 0.0 {
         return None;
     }

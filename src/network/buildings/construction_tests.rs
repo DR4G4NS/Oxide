@@ -82,7 +82,6 @@ fn block_limit_world() -> DynamicWorld {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     }
 }
 

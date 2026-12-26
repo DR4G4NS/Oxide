@@ -511,7 +511,6 @@ pub use waves::{
 pub(crate) mod units;
 #[cfg(test)]
 pub(crate) use units::mono_target_item;
-pub(crate) use units::simulate_controlled_repair_beam;
 pub use units::{
     simulate_all_unit_statuses, simulate_allied_oxynoe_repair, simulate_allied_units,
     simulate_assist_units, simulate_builder_units, simulate_controlled_unit_weapons,

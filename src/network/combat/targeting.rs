@@ -150,3 +150,32 @@ pub(super) fn find_building(
     visit_cores(world, consider);
     best.map(|(_, _, s)| s)
 }
+
+/// A ray through any occupied tile resolves to the owning building.
+pub(super) fn at_tile(world: &DynamicWorld, pos: i32) -> Option<Structure> {
+    use crate::network::buildings::construction::{base_origin, dynamic_at};
+    super::navigation_index(world, pos >> 16, i32::from(pos as i16))?;
+    if let Some(t) = dynamic_at(world, pos) {
+        if !is_core_block(t.block) {
+            return (t.block > 0).then(|| {
+                Structure::from_tile(t.position, t.team, t.block, dynamic_tile_health(&t))
+            });
+        }
+    }
+    let origin = base_origin(world, pos);
+    if let Some(t) = world.base_buildings.get(&origin) {
+        if !is_core_block(t.block) {
+            return Some(Structure::from_tile(t.position, t.team, t.block, t.health));
+        }
+    }
+    let mut found = None;
+    visit_cores(world, |core| {
+        let t = core.target();
+        if (t.point.0 - f32::from((pos >> 16) as i16) * 8.0).abs() < t.radius
+            && (t.point.1 - f32::from(pos as i16) * 8.0).abs() < t.radius
+        {
+            found = Some(core);
+        }
+    });
+    found
+}

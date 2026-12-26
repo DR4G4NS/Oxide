@@ -545,7 +545,6 @@ pub(crate) fn fresh_world_from_template_for_mode(
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     world.game_state.extras.assembler_drones.lock().clear();
     for (position, links) in unit_links {

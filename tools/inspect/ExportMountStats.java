@@ -13,7 +13,7 @@ public final class ExportMountStats {
         Vars.content=new ContentLoader();
         Vars.content.createBaseContent();
         Vars.content.init();
-        System.out.println("# id\tunit\tindex\tbullet\tother_side\tmirror\tflip_sprite\talternate\trotate\tcontinuous\talways_continuous\tcontrollable\tai_controllable\talways_shooting\tauto_target\tpredict_target\tuse_attack_range\tlinear_warmup\tignore_rotation\tno_attack\tshoot_on_death\tx\ty\tshoot_x\tshoot_y\tx_rand\ty_rand\treload\tinaccuracy\tvelocity_rnd\textra_velocity\tlife_rnd\textra_life\tbase_rotation\trotation_limit\trotate_speed\tshoot_cone\tmin_warmup\tshoot_warmup_speed\tmin_shoot_velocity\tmax_shoot_velocity\ttarget_interval\ttarget_switch_interval\tshoot_status_duration\trange\tshoot_status\tkills_owner\trepair_beam\tpoint_defense\tshots\tdelay\tshot_delay\tspread\tbarrels\tbarrel_offset\tbarrel_spacing\thelix_scale\thelix_magnitude\thelix_offset");
+        System.out.println("# id\tunit\tindex\tbullet\tother_side\tmirror\tflip_sprite\talternate\trotate\tcontinuous\talways_continuous\tcontrollable\tai_controllable\talways_shooting\tauto_target\tpredict_target\tuse_attack_range\tlinear_warmup\tignore_rotation\tno_attack\tshoot_on_death\tx\ty\tshoot_x\tshoot_y\tx_rand\ty_rand\treload\tinaccuracy\tvelocity_rnd\textra_velocity\tlife_rnd\textra_life\tbase_rotation\trotation_limit\trotate_speed\tshoot_cone\tmin_warmup\tshoot_warmup_speed\tmin_shoot_velocity\tmax_shoot_velocity\ttarget_interval\ttarget_switch_interval\tshoot_status_duration\trange\tshoot_status\tkills_owner\trepair_beam\tpoint_defense\tshots\tdelay\tshot_delay\tspread\tbarrels\tbarrel_offset\tbarrel_spacing\thelix_scale\thelix_magnitude\thelix_offset\ttarget_buildings\ttarget_units\trepair_speed\tfraction_repair_speed\trecent_damage_multiplier");
         int id=0;
         for(var u:Vars.content.units()){
             for(int index=0;index<u.weapons.size;index++){
@@ -22,6 +22,7 @@ public final class ExportMountStats {
                 var h=w.shoot instanceof ShootHelix t ? t : null;
                 if(w.shoot.getClass()!=ShootPattern.class && w.shoot.getClass().getSuperclass()!=ShootPattern.class && h==null && a==null && !(w.shoot instanceof ShootSpread))
                     throw new AssertionError("Unhandled pattern "+w.shoot.getClass());
+                var heal=w instanceof RepairBeamWeapon t ? t : null;
                 Object[] values={
                     id++,
                     u.id,
@@ -81,7 +82,12 @@ public final class ExportMountStats {
                     a == null ? 0f : a.mirror ? -a.spread : a.spread,
                     h == null ? 0f : h.scl,
                     h == null ? 0f : h.mag,
-                    h == null ? 0f : h.offset
+                    h == null ? 0f : h.offset,
+                    heal != null && heal.targetBuildings,
+                    heal != null && heal.targetUnits,
+                    heal == null ? 0f : heal.repairSpeed,
+                    heal == null ? 0f : heal.fractionRepairSpeed,
+                    heal == null ? 1f : heal.recentDamageMultiplier
                 };
                 var row=new java.util.StringJoiner("\t");
                 for(Object v:values) row.add(String.valueOf(v));

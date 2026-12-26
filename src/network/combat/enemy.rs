@@ -977,12 +977,6 @@ pub(crate) fn tether_follow_targets(world: &DynamicWorld) -> HashMap<i32, (f32, 
     targets
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum SupportRepairTarget {
-    Unit(i32),
-    Building(i32),
-}
-
 pub(crate) fn apply_enemy_support_abilities(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -1018,30 +1012,10 @@ pub(crate) fn apply_enemy_support_abilities(
             }
             continue;
         }
-        if unit_type == 8 {
-            // Vela RepairBeamWeapon("repair-beam-weapon-center-large", 158.1):
-            // repairSpeed 1.4, bullet maxRange 120, reload 1. Official weapon
-            // defaults keep targetUnits=true / targetBuildings=false, so the
-            // beam continuously heals the nearest damaged allied unit by
-            // 1.4 HP/tick; buildings are NOT repaired (documented deviation
-            // from the earlier task description).
-            let unit_targets: Vec<_> = world
-                .enemies
-                .iter()
-                .filter(|ally| ally.id != id && ally.team == team)
-                .filter_map(|ally| {
-                    let maximum = enemy_max_health(&ally);
-                    let distance = (ally.x - x).hypot(ally.y - y);
-                    (distance <= 120.0 && ally.health < maximum)
-                        .then_some((distance, ally.id, maximum))
-                })
-                .collect();
-            if let Some((_, target_id, maximum)) =
-                unit_targets.into_iter().min_by(|l, r| l.0.total_cmp(&r.0))
-            {
-                if let Some(mut ally) = world.enemies.get_mut(&target_id) {
-                    ally.health = (ally.health + 1.4 * delta_ticks.max(0.0)).min(maximum);
-                }
+        if matches!(unit_type, 8 | 30 | 32) {
+            let unit = world.enemies.get(&id).map(|u| u.clone());
+            if let Some(u) = unit {
+                super::mounts::repair::update(world, out, &u, None, delta_ticks);
             }
             continue;
         }
@@ -1122,87 +1096,6 @@ pub(crate) fn apply_enemy_support_abilities(
                                 14,
                                 overdrive_duration,
                             );
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-        if matches!(unit_type, 30 | 32) {
-            let (repair_range, repair_speed) = if unit_type == RETUSA.unit_type {
-                (120.0, 0.75)
-            } else {
-                (130.0, 0.7)
-            };
-            let unit_targets = world
-                .enemies
-                .iter()
-                .filter(|ally| ally.id != id && ally.team == team)
-                .filter_map(|ally| {
-                    let maximum = enemy_max_health(&ally);
-                    let distance = (ally.x - x).hypot(ally.y - y);
-                    (distance <= repair_range && ally.health < maximum).then_some((
-                        distance,
-                        SupportRepairTarget::Unit(ally.id),
-                        maximum,
-                    ))
-                });
-            let dynamic_targets = world.tiles.iter().filter_map(|tile| {
-                if tile.block == 0 || tile.team != team {
-                    return None;
-                }
-                let maximum = crate::game::content::block_health(tile.block);
-                let health = dynamic_tile_health(&tile);
-                let target_x = (tile.position >> 16) as i16 as f32 * 8.0;
-                let target_y = tile.position as i16 as f32 * 8.0;
-                let distance = (target_x - x).hypot(target_y - y);
-                (distance <= repair_range
-                    && health < maximum
-                    && !building_heal_suppressed(world, tile.position, tile.block))
-                .then_some((
-                    distance,
-                    SupportRepairTarget::Building(tile.position),
-                    maximum,
-                ))
-            });
-            let base_targets = world.base_buildings.iter().filter_map(|building| {
-                if building.team != team {
-                    return None;
-                }
-                let maximum = crate::game::content::block_health(building.block);
-                let target_x = (building.position >> 16) as i16 as f32 * 8.0;
-                let target_y = building.position as i16 as f32 * 8.0;
-                let distance = (target_x - x).hypot(target_y - y);
-                (distance <= repair_range
-                    && building.health < maximum
-                    && !building_heal_suppressed(world, building.position, building.block))
-                .then_some((
-                    distance,
-                    SupportRepairTarget::Building(building.position),
-                    maximum,
-                ))
-            });
-            let target = unit_targets
-                .chain(dynamic_targets)
-                .chain(base_targets)
-                .min_by(|left, right| left.0.total_cmp(&right.0));
-            if let Some((_, target, maximum)) = target {
-                let amount = repair_speed * delta_ticks.max(0.0);
-                match target {
-                    SupportRepairTarget::Unit(target_id) => {
-                        if let Some(mut ally) = world.enemies.get_mut(&target_id) {
-                            ally.health = (ally.health + amount).min(maximum);
-                        }
-                    }
-                    SupportRepairTarget::Building(position) => {
-                        if let Some(health) =
-                            heal_building_for_team(world, position, team, 0.0, amount)
-                        {
-                            if let Ok(frame) =
-                                encode_build_health_update_frame(&[(position, health)])
-                            {
-                                out.broadcast(frame);
-                            }
                         }
                     }
                 }

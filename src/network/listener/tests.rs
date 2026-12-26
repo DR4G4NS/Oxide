@@ -5201,7 +5201,6 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let position = (i32::from(SPAWN_X) << 16) | (i32::from(SPAWN_Y) + 10);
     world.tiles.insert(
@@ -6409,7 +6408,6 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
 
     // Simulate a construction the server mirrored into the live plans.
@@ -6608,7 +6606,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let connections = DashMap::new();
     let make_enemy = |id: i32, spec: EnemySpec, x: f32, y: f32, health: f32| EnemyUnit {
@@ -7546,7 +7543,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     repair_wall.health = 300.0;
     world.tiles.insert(repair_position, repair_wall);
     apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.tiles.get(&repair_position).unwrap().health, 307.5);
+    assert_eq!(world.tiles.get(&repair_position).unwrap().health, 300.0);
     world.tiles.remove(&repair_position);
     world.enemies.remove(&63);
     world.enemies.get_mut(&62).unwrap().rotation = 180.0;
@@ -7588,7 +7585,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         .enemies
         .insert(65, make_enemy(65, DAGGER, core_x + 105.0, core_y, 100.0));
     apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.enemies.get(&65).unwrap().health, 107.0);
+    assert_eq!(world.enemies.get(&65).unwrap().health, 114.0);
     world.enemies.get_mut(&64).unwrap().rotation = 180.0;
     wave_launches(&world, &connections, 120);
     let missile = world
@@ -8369,7 +8366,6 @@ fn navanax_suppression_blocks_allied_healing() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let core_x = (i32::from(SPAWN_X) as f32) * 8.0;
     let core_y = (i32::from(SPAWN_Y) as f32) * 8.0;
@@ -8556,7 +8552,6 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let core_x = (i32::from(SPAWN_X) as f32) * 8.0;
     let core_y = (i32::from(SPAWN_Y) as f32) * 8.0;
@@ -8709,7 +8704,6 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let core_x = SPAWN_X as f32 * 8.0;
     let core_y = SPAWN_Y as f32 * 8.0;
@@ -9137,7 +9131,6 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let arc_position = (10 << 16) | 10;
     world.tiles.insert(
@@ -9498,7 +9491,6 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let drill_position = (35 << 16) | 100;
     world.tiles.insert(
@@ -11144,7 +11136,7 @@ fn erekir_builder_repair_scales_down_recently_damaged_buildings() {
         legacy_weapons_make_enemy(
             unit_id,
             enemy_spec(58).unwrap(),
-            (sx + 4) as f32 * 8.0,
+            (sx + 2) as f32 * 8.0,
             (sy + 10) as f32 * 8.0,
             300.0,
         ),
@@ -11270,7 +11262,7 @@ fn erekir_builder_repair_caps_at_max_health() {
         legacy_weapons_make_enemy(
             unit_id,
             enemy_spec(58).unwrap(),
-            (sx + 4) as f32 * 8.0,
+            (sx + 2) as f32 * 8.0,
             (sy + 10) as f32 * 8.0,
             300.0,
         ),
@@ -11364,7 +11356,6 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     (world, DashMap::new(), core_x, core_y)
 }
@@ -15075,9 +15066,8 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
     world.players.clear();
     world.projectiles.clear();
 
-    // Allied repair beam: vela team 1 heals the nearest damaged allied
-    // unit by repairSpeed 1.4 per tick within maxRange 120. Buildings are
-    // NOT repaired (official weapon defaults targetBuildings=false).
+    // Vela's two beams each heal 1.4 HP per tick at full strength.
+    // Both can lock onto the same damaged ally within range 120.
     let mut allied_vela = legacy_weapons_make_enemy(3_080_001, vela, core_x, core_y, vela.health);
     allied_vela.team = 1;
     world.enemies.insert(3_080_001, allied_vela);
@@ -15085,7 +15075,7 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
     ally.team = 1;
     world.enemies.insert(3_080_002, ally);
     apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.enemies.get(&3_080_002).unwrap().health, 114.0);
+    assert_eq!(world.enemies.get(&3_080_002).unwrap().health, 128.0);
     // Out of the 120 range the beam does not reach the ally.
     world.enemies.get_mut(&3_080_002).unwrap().x = core_x + 200.0;
     world.enemies.get_mut(&3_080_002).unwrap().health = 100.0;
@@ -15103,8 +15093,8 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
         legacy_weapons_make_enemy(3_080_004, DAGGER, core_x + 50.0, core_y, 100.0),
     );
     apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.enemies.get(&3_080_004).unwrap().health, 114.0);
-    // The repair beam ignores buildings (documented deviation).
+    assert_eq!(world.enemies.get(&3_080_004).unwrap().health, 128.0);
+    // Vela has targetBuildings disabled on both mounts.
     let wall_position = (45 << 16) | 100;
     let wall_max = crate::game::content::block_health(216);
     world.tiles.insert(
@@ -16066,7 +16056,6 @@ fn item_bridge_transfers_across_linked_endpoints() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let tile = |position: i32, block: i16, rotation: u8, config: Vec<u8>| DynamicTile {
         logic_control: None,
@@ -16276,7 +16265,6 @@ fn client_command_dispatch_votekick_requires_players() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let connections = DashMap::new();
     let mut player = player();
@@ -20561,7 +20549,6 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let connections = DashMap::new();
     let view = crate::logic::WorldView {
@@ -20771,7 +20758,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
         votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let core_x = i32::from(SPAWN_X) as f32 * 8.0;
     let core_y = i32::from(SPAWN_Y) as f32 * 8.0;

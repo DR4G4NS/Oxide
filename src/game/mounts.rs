@@ -59,6 +59,11 @@ pub struct MountStats {
     pub helix_scale: f32,
     pub helix_magnitude: f32,
     pub helix_offset: f32,
+    pub target_buildings: bool,
+    pub target_units: bool,
+    pub repair_speed: f32,
+    pub fraction_repair_speed: f32,
+    pub recent_damage_multiplier: f32,
 }
 
 pub fn weapon_mounts(unit: i16) -> &'static [MountStats] {

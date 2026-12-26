@@ -709,9 +709,6 @@ pub struct DynamicWorld {
     /// and base buildings (position -> simulation tick of last damage). Feeds
     /// the RepairBeamWeapon `wasRecentlyDamaged` window.
     pub(crate) building_last_damage: DashMap<i32, f32>,
-    /// Per-unit Erekir RepairBeamWeapon strength ramp (unit id -> 0..1),
-    /// official `HealBeamMount.strength` lerpDelta ramp.
-    pub(crate) repair_beam_strengths: DashMap<i32, f32>,
     /// Oct ForceFieldAbility area shields, keyed by oct unit id.
     pub(crate) force_fields: DashMap<i32, ForceFieldState>,
     pub(crate) tiles: DashMap<i32, DynamicTile>,

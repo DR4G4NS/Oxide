@@ -452,30 +452,6 @@ pub fn simulate_controlled_unit_weapons(
         };
         let aim = crate::network::combat::aim::pointer(&snapshot, pointer);
         world.weapon_aims.insert((false, unit_id), aim);
-        if shoot && unit_can_shoot(&snapshot) {
-            if let Some(range) = erekir_repair_range(snapshot.unit_type) {
-                if let Some(ray) = resolve_manual_aim(
-                    world,
-                    snapshot.team,
-                    snapshot.x,
-                    snapshot.y,
-                    aim.0,
-                    aim.1,
-                    range,
-                    |_| true,
-                ) {
-                    changed |= simulate_controlled_repair_beam(
-                        world,
-                        out,
-                        &snapshot,
-                        ray.x,
-                        ray.y,
-                        delta_ticks,
-                    )
-                    .unwrap_or(false);
-                }
-            }
-        }
         changed |= mounts::update(
             world,
             out,
@@ -491,251 +467,59 @@ pub fn simulate_controlled_unit_weapons(
     changed
 }
 
-/// Official per-tick repair output of the Erekir core-unit RepairBeamWeapons:
-/// flat health plus a percent of the target's max health, summed over mounts.
-/// Shared by the player-controlled aim-ray path and the autonomous
-/// builder-repair loop below.
-pub(crate) fn erekir_repair_rates(unit_type: i16) -> Option<(f32, f32)> {
-    match unit_type {
-        58 => Some((3.1, 0.06)), // evoke
-        59 => Some((3.3, 0.06)), // incite
-        // Emanate has two mirrored 1.8 + 0.03% mounts.
-        60 => Some((3.6, 0.06)),
-        _ => None,
-    }
-}
-
-/// The three Erekir core units deliberately override RepairBeamWeapon's
-/// autonomous defaults (`autoTarget=false`, `controllable=true`). These are
-/// manual tools, not BulletTypes: snap the aim ray to the first damaged allied
-/// building and apply their per-tick flat + percentage repair exactly once.
-pub(crate) fn simulate_controlled_repair_beam(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    unit: &EnemyUnit,
-    aim_x: f32,
-    aim_y: f32,
-    delta_ticks: f32,
-) -> Option<bool> {
-    let (flat_per_tick, percent_per_tick) = erekir_repair_rates(unit.unit_type)?;
-
-    let mut seen = std::collections::HashSet::new();
-    let mut candidates: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block != 0 && tile.team == unit.team && seen.insert(tile.position))
-        .filter_map(|tile| {
-            let maximum = crate::game::content::block_health(tile.block);
-            if dynamic_tile_health(&tile) >= maximum - 0.0001 {
-                return None;
-            }
-            let x = (tile.position >> 16) as i16 as f32 * 8.0;
-            let y = tile.position as i16 as f32 * 8.0;
-            point_hits_segment(x, y, unit.x, unit.y, aim_x, aim_y, 7.0)
-                .map(|progress| (progress, tile.position, maximum))
-        })
-        .collect();
-    candidates.extend(world.base_buildings.iter().filter_map(|building| {
-        if building.team != unit.team
-            || !seen.insert(building.position)
-            || building.health >= crate::game::content::block_health(building.block) - 0.0001
-        {
-            return None;
-        }
-        let maximum = crate::game::content::block_health(building.block);
-        let x = (building.position >> 16) as i16 as f32 * 8.0;
-        let y = building.position as i16 as f32 * 8.0;
-        point_hits_segment(x, y, unit.x, unit.y, aim_x, aim_y, 7.0)
-            .map(|progress| (progress, building.position, maximum))
-    }));
-    let Some((_, position, maximum)) = candidates
-        .into_iter()
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-    else {
-        return Some(false);
-    };
-    let amount = (flat_per_tick + maximum * percent_per_tick / 100.0) * delta_ticks.max(0.0);
-    let Some(health) = heal_building_for_team(world, position, unit.team, 0.0, amount) else {
-        return Some(false);
-    };
-    if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-        out.broadcast(frame);
-    }
-    Some(true)
-}
-
-/// Official autonomous RepairBeamWeapon range per unit id
-/// (`UnitTypes.java` weapon `range` overrides: evoke/incite 60, emanate 65).
-fn erekir_repair_range(unit_type: i16) -> Option<f32> {
-    match unit_type {
-        60 => Some(65.0),
-        58..=59 => Some(60.0),
-        _ => None,
-    }
-}
-
-/// Official `BuildingComp.recentDamageTime` window (60f * 5f ticks) for the
-/// RepairBeamWeapon `wasRecentlyDamaged` heal modifier.
-const RECENT_DAMAGE_WINDOW_TICKS: f32 = 300.0;
-
-/// Official `RepairBeamWeapon.recentDamageMultiplier`.
-const RECENT_DAMAGE_MULTIPLIER: f32 = 0.1;
-
-/// Autonomous Erekir evoke/incite/emanate builder-repair (vanilla
-/// RepairBeamWeapon work channel): each idle unit picks the nearest damaged
-/// own-team standing building, approaches it when beyond the weapon range,
-/// and restores health per tick at the official beam rates scaled by the
-/// per-unit `HealBeamMount.strength` lerpDelta ramp (and the
-/// `wasRecentlyDamaged` 0.1x modifier). This is direct point-repair of
-/// standing structures; destroyed blocks stay owned by the team BuildAI
-/// rebuild path.
+/// Idle core builders approach the work site. The same initialized
+/// mounts and raycast handle the actual work for controlled and AI units.
 pub fn simulate_erekir_builder_repair(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
-    #[derive(Clone, Copy)]
-    struct Repairer {
-        id: i32,
-        unit_type: i16,
-        team: u8,
-        x: f32,
-        y: f32,
-    }
-    let mut repairers: Vec<Repairer> = world
-        .enemies
-        .iter()
-        .filter(|unit| matches!(unit.unit_type, 58..=60) && unit.health > 0.0)
-        .filter(|unit| {
-            !unit_is_player_controlled(world, unit.id)
-                && !unit_bound_to_logic(world, unit.id)
-                && !unit_has_active_rts_command(world, unit.id)
-        })
-        .map(|unit| Repairer {
-            id: unit.id,
-            unit_type: unit.unit_type,
-            team: unit.team,
-            x: unit.x,
-            y: unit.y,
-        })
-        .collect();
-    if repairers.is_empty() {
-        return false;
-    }
-    // Deterministic assignment order regardless of DashMap iteration order.
-    repairers.sort_by_key(|repairer| repairer.id);
-    let delta = delta_ticks.max(0.0);
-    let simulation_time = *world.game_state.simulation_time.read();
+    use crate::game::mounts::weapon_mounts;
+    use crate::state::weapons::Command;
     let mut changed = false;
-    for repairer in repairers {
-        let (Some((flat_per_tick, percent_per_tick)), Some(range)) = (
-            erekir_repair_rates(repairer.unit_type),
-            erekir_repair_range(repairer.unit_type),
-        ) else {
+    let delta = delta_ticks.max(0.0);
+    for id in world.active_unit_ids() {
+        let Some(mut u) = world
+            .enemies
+            .get(&id)
+            .filter(|u| matches!(u.unit_type, 58..=60) && u.health > 0.0)
+            .map(|u| u.clone())
+        else {
             continue;
         };
-        // Official HealBeamMount.strength ramp: lerpDelta toward 1 while a
-        // target is in reach and back toward 0 otherwise. Vanilla updates the
-        // strength before healing, so the fresh value feeds this tick.
-        let previous_strength = world
-            .repair_beam_strengths
-            .get(&repairer.id)
-            .map(|strength| *strength)
-            .unwrap_or(0.0);
-        let ramp = 1.0 - (1.0 - 0.2f32).powf(delta);
-        // Snapshot damaged own-team buildings once (dashmap guard: no nested
-        // world.tiles / world.base_buildings lookups while iterating).
-        let mut seen = HashSet::new();
-        let mut candidates: Vec<(f32, i32, i16, f32, f32)> = world
-            .tiles
+        if unit_is_player_controlled(world, id)
+            || unit_bound_to_logic(world, id)
+            || unit_has_active_rts_command(world, id)
+        {
+            continue;
+        }
+        let Some(w) = weapon_mounts(u.unit_type)
             .iter()
-            .filter(|tile| {
-                tile.block != 0 && tile.team == repairer.team && seen.insert(tile.position)
-            })
-            .filter_map(|tile| {
-                let maximum = crate::game::content::block_health(tile.block);
-                (dynamic_tile_health(&tile) < maximum - 0.0001).then(|| {
-                    let target_x = (tile.position >> 16) as i16 as f32 * 8.0;
-                    let target_y = tile.position as i16 as f32 * 8.0;
-                    (
-                        (target_x - repairer.x).hypot(target_y - repairer.y),
-                        tile.position,
-                        tile.block,
-                        target_x,
-                        target_y,
-                    )
-                })
-            })
-            .collect();
-        candidates.extend(world.base_buildings.iter().filter_map(|building| {
-            let maximum = crate::game::content::block_health(building.block);
-            if building.team != repairer.team
-                || !seen.insert(building.position)
-                || building.health >= maximum - 0.0001
-            {
-                return None;
-            }
-            let target_x = (building.position >> 16) as i16 as f32 * 8.0;
-            let target_y = building.position as i16 as f32 * 8.0;
-            Some((
-                (target_x - repairer.x).hypot(target_y - repairer.y),
-                building.position,
-                building.block,
-                target_x,
-                target_y,
-            ))
-        }));
-        // Nearest by distance; equal distances resolve to the lowest tile
-        // position for determinism.
-        candidates.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
-        let Some((distance, position, block, target_x, target_y)) = candidates.into_iter().next()
-        else {
-            world.repair_beam_strengths.insert(
-                repairer.id,
-                previous_strength + (0.0 - previous_strength) * ramp,
-            );
-            continue;
-        };
-        if distance > range {
-            world.repair_beam_strengths.insert(
-                repairer.id,
-                previous_strength + (0.0 - previous_strength) * ramp,
-            );
-            if !unit_has_stance(world, repairer.id, 6) {
-                changed |= move_unit_toward(world, repairer.id, target_x, target_y, delta);
-            }
-            continue;
-        }
-        let strength = previous_strength + (1.0 - previous_strength) * ramp;
-        world.repair_beam_strengths.insert(repairer.id, strength);
-        if let Some(mut unit) = world.enemies.get_mut(&repairer.id) {
-            unit.velocity_x = 0.0;
-            unit.velocity_y = 0.0;
-            unit.rotation = (target_y - unit.y).atan2(target_x - unit.x).to_degrees();
-        }
-        let maximum = crate::game::content::block_health(block);
-        // Official heal: baseAmount * strength, x0.1 while the target was
-        // recently damaged (BuildingComp.wasRecentlyDamaged).
-        let recently_damaged = world
-            .building_last_damage
-            .get(&position)
-            .map(|last| simulation_time - *last <= RECENT_DAMAGE_WINDOW_TICKS)
-            .unwrap_or(false);
-        let damage_scale = if recently_damaged {
-            RECENT_DAMAGE_MULTIPLIER
-        } else {
-            1.0
-        };
-        let amount =
-            (flat_per_tick + maximum * percent_per_tick / 100.0) * strength * delta * damage_scale;
-        let Some(health) = heal_building_for_team(world, position, repairer.team, 0.0, amount)
+            .find(|w| w.repair_beam && w.target_buildings)
         else {
             continue;
         };
-        changed = true;
-        if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-            out.broadcast(frame);
+        let mut cmd = Command::default();
+        if let Some((_, x, y)) =
+            damaged_allied_building_target(world, u.team, u.x, u.y, f32::INFINITY)
+        {
+            cmd.aim = (x, y);
+            if (x - u.x).hypot(y - u.y) > w.range {
+                if !unit_has_stance(world, id, 6) {
+                    changed |= move_unit_toward(world, id, x, y, delta);
+                }
+            } else if unit_can_shoot(&u) && !unit_has_stance(world, id, 1) {
+                cmd.shoot = true;
+                cmd.rotate = true;
+                u.rotation = crate::game::arc_angle(x - u.x, y - u.y);
+                if let Some(mut live) = world.enemies.get_mut(&id) {
+                    live.velocity_x = 0.0;
+                    live.velocity_y = 0.0;
+                    live.rotation = u.rotation;
+                }
+            }
         }
+        changed |= mounts::repair::update(world, out, &u, Some(cmd), delta);
     }
     changed
 }

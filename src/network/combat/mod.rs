@@ -55,7 +55,7 @@ pub(crate) use enemy::{
     dynamic_building_tombstone, enemy_max_health, floor_at, floor_at_tile, hostile_unit_count,
     navigation_field_class, navigation_field_toward, navigation_index, nearest_player_building,
     overlay_at, overlay_at_tile, reregister_team_core, restore_base_buildings, spawn_wave,
-    tile_is_leg_solid, world_to_tile, NavigationClass, SupportRepairTarget,
+    tile_is_leg_solid, world_to_tile, NavigationClass,
 };
 mod targeting;
 mod turrets;
@@ -190,7 +190,6 @@ mod tests {
             votekick_cooldowns: dashmap::DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: DashMap::new(),
-            repair_beam_strengths: DashMap::new(),
         };
         (world, DashMap::new())
     }
@@ -2184,3 +2183,5 @@ mod secondary_tests;
 mod beam_tests;
 #[cfg(test)]
 mod mount_tests;
+#[cfg(test)]
+mod repair_tests;

@@ -25,6 +25,8 @@ pub(crate) struct Mount {
     pub shots: i32,
     pub continuous: Option<i32>,
     pub last_length: f32,
+    pub repair_strength: f32,
+    pub repair_end: (f32, f32),
 }
 
 #[derive(Clone, Debug)]
