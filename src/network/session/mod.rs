@@ -1515,8 +1515,10 @@ pub async fn handle_tcp(
                 let (control_type, id) = decode_unit_control(&payload)?;
                 let valid = unit_control_allowed(&world, &admin, player, control_type, id);
                 if valid {
-                    let previous = apply_unit_control(&world, player, control_type, id)
-                        .expect("validated UnitControl target disappeared");
+                    let Some(previous) = apply_unit_control(&world, player, control_type, id)
+                    else {
+                        continue;
+                    };
                     let controlled_id = match player.controlled_unit {
                         crate::network::world::ControlledUnit::Building(position) => position,
                         crate::network::world::ControlledUnit::Standard(unit_id) => unit_id,

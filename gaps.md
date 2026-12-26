@@ -43,6 +43,5 @@ full vanilla parity. The target oracle remains the pinned 160.9 JAR.
 | Weapons — `src/network/simulation/units.rs`, `waves.rs` | Navanax EMP alternation and independent plasma-mount cadence have initialized-JAR trace regressions. Other units’ per-mount alternation/rotation and firing while mining/building across the order matrix still need matching JAR evidence. |
 | Unit death — `src/network/combat/damage.rs` | Stack flammability, fire, carried charge, passengers and drowning still need the complete vanilla lifecycle. |
 | Payload production — `src/network/economy/factories.rs`, `payload.rs` | Both JARs load all six assembler plans from MSAV with their progress, payloads, drones and rally coordinates. Broader retained-payload and rally cycles, comparisons with `UnitPayload.dump`, and fractional liquid supply and input traces remain unverified. |
-| Possession — `src/network/wire/unit_control.rs` | Verify replacing LogicAI with player possession through a real client RPC. |
 | Support units — `src/network/units/mining.rs`, `simulation/units.rs` | Passive abilities under every controller and ore-selection behaviour still need the full matrix. |
 | Live rules — `src/network/units/rules.rs`, `wire/bootstrap.rs` | The full live-session rules matrix remains unverified. Both JARs consume the complete `NetworkIO.loadWorld` stream on join and rejoin. |

@@ -450,6 +450,21 @@ pub(crate) fn switch_player_unit(
     player: &mut SessionPlayer,
     new_unit: Option<i32>,
 ) {
+    let incoming = new_unit.and_then(|id| world.enemies.get(&id).map(|unit| unit.clone()));
+    if new_unit.is_some() && incoming.is_none() {
+        return;
+    }
+    switch_player_unit_with_snapshot(world, player, incoming);
+}
+
+/// Commit a controller switch using the pre-claim snapshot. It preserves the
+/// previous command and inventory even when the RPC has reserved the target.
+pub(crate) fn switch_player_unit_with_snapshot(
+    world: &DynamicWorld,
+    player: &mut SessionPlayer,
+    incoming: Option<EnemyUnit>,
+) {
+    let new_unit = incoming.as_ref().map(|unit| unit.id);
     let old_unit = player.controlled_unit.standard_id();
     let leaving_building =
         new_unit.is_none() && matches!(player.controlled_unit, ControlledUnit::Building(_));
@@ -457,13 +472,6 @@ pub(crate) fn switch_player_unit(
         return;
     }
 
-    // Step 1: inspect and save the INCOMING controller before touching A.
-    // Authority, not team/type defaults, answers which controller object is
-    // installed now (a LogicAI on a commandable unit is not a CommandAI).
-    let incoming = new_unit.and_then(|id| world.enemies.get(&id).map(|unit| unit.clone()));
-    if new_unit.is_some() && incoming.is_none() {
-        return;
-    }
     let incoming_was_command_ai = incoming
         .as_ref()
         .is_some_and(|unit| unit.authority == UnitAuthority::Command);
@@ -518,26 +526,12 @@ pub(crate) fn switch_player_unit(
         return;
     };
 
-    // Step 5: team adoption precedes controller replacement.
-    let player_team = crate::network::wire::auth::player_team(world, player);
+    // Drop the old controller's command queue and processor lease without
+    // making the unit temporarily available to a second player.
+    super::orders::clear_replaced_controller(world, incoming.id);
+    let team = player_team(world, player);
     if let Some(mut live) = world.enemies.get_mut(&incoming.id) {
-        live.team = player_team;
-    }
-
-    // Step 6: replacing a CommandAI drops the whole old object, not just its
-    // active command.
-    if incoming_was_command_ai {
-        if let Some(mut order) = world.unit_orders.get_mut(&incoming.id) {
-            clear_order_active_target(&mut order);
-            order.queue.clear();
-            order.stances = 0;
-            order.payload_cooldown = 0.0;
-        }
-    }
-    // ASTRA C02: Player replaces LogicAI; drop the processor lease first so
-    // the next tick has a single controller.
-    crate::network::units::release_logic_control(world, incoming.id);
-    if let Some(mut live) = world.enemies.get_mut(&incoming.id) {
+        live.team = team;
         live.authority = UnitAuthority::Player {
             player_id: player.id,
         };

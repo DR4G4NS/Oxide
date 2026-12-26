@@ -440,6 +440,9 @@ impl NetworkListener {
         // a live game. The persisted `game_over` field (if present in old
         // saves) is deliberately ignored on load.
         for enemy in loaded.enemies {
+            // A persisted player controller references a session-local ID.
+            // No sessions exist at startup, so restore the unit's own AI.
+            let stale_player = matches!(enemy.authority, UnitAuthority::Player { .. });
             world.next_enemy_id.store(
                 world
                     .next_enemy_id
@@ -449,6 +452,9 @@ impl NetworkListener {
             );
             let enemy_id = enemy.id;
             world.enemies.insert(enemy_id, enemy);
+            if stale_player {
+                crate::network::units::reset_unit_authority(&world, enemy_id);
+            }
             world.register_unit_group(enemy_id);
         }
         world

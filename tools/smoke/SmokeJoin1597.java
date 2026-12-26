@@ -90,6 +90,50 @@ public final class SmokeJoin1597 {
         }
     }
 
+    /** The seeded processor takes a Dagger through ubind/ucontrol, including
+     * a flag that cannot be produced by the default controller. */
+    private static final class Possession {
+        final CountDownLatch playerFrames = new CountDownLatch(4);
+        volatile boolean requested;
+        volatile Throwable failure;
+        volatile String observed = "no unit frame";
+
+        void accept(Connection connection, EntitySnapshotCallPacket packet) {
+            try {
+                var bytes = (byte[])ENTITY_PACKET_DATA.get(packet);
+                var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+                int count = in.readUnsignedShort();
+                int length = in.readUnsignedShort();
+                if (count != 1 || length != in.available() || in.readInt() != 3_000_000) return;
+                int classId = in.readUnsignedByte();
+                var unit = mindustry.content.UnitTypes.dagger.create(mindustry.game.Team.sharded);
+                if (classId != unit.classId()) throw new AssertionError("unexpected unit class " + classId);
+                unit.id = 3_000_000;
+                unit.readSync(arc.util.io.Reads.get(in));
+                unit.snapSync();
+                observed = unit.controller().getClass().getSimpleName() + " flag=" + unit.flag
+                    + " player=" + Vars.player.id + " team=" + unit.team;
+                if (in.available() != 0 || unit.type != mindustry.content.UnitTypes.dagger)
+                    throw new AssertionError("incomplete Dagger frame");
+                if (!requested) {
+                    if (!(unit.controller() instanceof mindustry.ai.types.LogicAI) || unit.flag != 37d) return;
+                    System.out.println("SMOKE_OK logic-before-possession " + observed);
+                    var rpc = new mindustry.gen.UnitControlCallPacket();
+                    rpc.unit = unit;
+                    requested = true;
+                    connection.sendTCP(rpc);
+                } else if (unit.controller() == Vars.player && unit.flag == 37d) {
+                    if (unit.stack.amount != 3 || unit.stack.item != mindustry.content.Items.lead)
+                        throw new AssertionError("possessed stack changed");
+                    playerFrames.countDown();
+                }
+            } catch (Throwable error) {
+                failure = error;
+                while (playerFrames.getCount() > 0) playerFrames.countDown();
+            }
+        }
+    }
+
     private static ClientSnapshotCallPacket snapshot(
             Connection connection, int snapshotId, int planMode) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
@@ -157,6 +201,7 @@ public final class SmokeJoin1597 {
         boolean builder = args.length > 1 && args[1].equals("mixed-builder");
         boolean breaker = args.length > 1 && args[1].equals("mixed-breaker");
         boolean mixed = builder || breaker;
+        Possession possession = args.length > 1 && args[1].equals("possession") ? new Possession() : null;
         Version.init();
         String name = mixed ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
@@ -227,7 +272,10 @@ public final class SmokeJoin1597 {
                             && confirmed.compareAndSet(false, true)) {
                         loadWorld(world.toByteArray(), name);
                         connection.sendTCP(new ConnectConfirmCallPacket());
-                        if (joinOnly || consoleMode || mixed) {
+                        if (possession != null && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
+                            mindustry.gen.Groups.player.add(Vars.player);
+                        }
+                        if (joinOnly || consoleMode || mixed || possession != null) {
                             return;
                         }
                         connection.sendUDP(snapshot(connection, 1, 1));
@@ -259,6 +307,10 @@ public final class SmokeJoin1597 {
                     }
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
                     joinedTraffic.countDown();
+                    if (possession != null) {
+                        possession.accept(connection, entities);
+                        return;
+                    }
                     Integer id = firstUnitId(entities);
                     if (id != null && id >= 2_500_000 && id < 3_000_000
                             && postRespawnMovementSent.compareAndSet(false, true)) {
@@ -381,6 +433,16 @@ public final class SmokeJoin1597 {
                         + " confirmed=" + confirmed.get()
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
+            }
+            if (possession != null) {
+                if (!possession.playerFrames.await(12, TimeUnit.SECONDS) || !client.isConnected()
+                        || possession.failure != null) {
+                    throw new AssertionError("possession requested=" + possession.requested
+                        + " last=" + possession.observed, possession.failure);
+                }
+                System.out.println("SMOKE_OK possession client=" + Version.buildString()
+                    + " LogicAI->Player snapshots=4 retainedLead=3");
+                return;
             }
             if (mixed) {
                 if (!Vars.state.rules.infiniteResources) throw new AssertionError("not sandbox");

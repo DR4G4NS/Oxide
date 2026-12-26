@@ -13,7 +13,7 @@ use crate::network::wire::auth::player_team;
 use crate::network::wire::encode::frame_generated_packet;
 use crate::network::world::{
     ControlledUnit, DynamicTile, DynamicWorld, EnemyUnit, PendingBreak, PendingBuild,
-    SessionPlayer, TeamCore,
+    SessionPlayer, TeamCore, UnitAuthority,
 };
 
 pub(crate) fn unit_control_allowed(
@@ -102,42 +102,50 @@ pub(crate) fn apply_unit_control(
     id: i32,
 ) -> Option<ControlledUnit> {
     let previous = player.controlled_unit;
-    let next = match control_type {
+    let team = player_team(world, player);
+    match control_type {
         1 => {
-            let team = player_team(world, player);
             let (position, x, y) = resolve_controllable_building(world, id, team)?;
+            if controlling_player_for_building(world, position).is_some() {
+                return None;
+            }
+            switch_player_unit(world, player, None);
+            player.controlled_unit = ControlledUnit::Building(position);
+            player.carried_item = -1;
+            player.carried_amount = 0;
             player.x = x;
             player.y = y;
-            ControlledUnit::Building(position)
         }
         2 => {
-            let unit = world.enemies.get(&id)?;
-            let ux = unit.x;
-            let uy = unit.y;
-            let rotation = unit.rotation;
-            drop(unit);
-            // ASTRA C07: leaving a spawned-by-core ship records dockedType
-            // from the core ship being left (InputHandler.unitControl).
+            // Validation and application can run on different sides of a
+            // simulation tick. Check liveness and claim ownership under one
+            // guard, then drop it before touching another unit or order.
+            let incoming = {
+                let mut unit = world.enemies.get_mut(&id)?;
+                if unit.team != team
+                    || unit.health <= 0.0
+                    || !unit_player_controllable(unit.unit_type)
+                    || matches!(unit.authority, UnitAuthority::Player { .. })
+                    || previous == ControlledUnit::Standard(id)
+                {
+                    return None;
+                }
+                let snapshot = unit.clone();
+                unit.authority = UnitAuthority::Player {
+                    player_id: player.id,
+                };
+                snapshot
+            };
             if previous == ControlledUnit::Core {
-                let team = player_team(world, player);
                 player.docked_type =
                     Some(player_core_unit_content_id(world, team, player.x, player.y));
             }
-            player.x = ux;
-            player.y = uy;
-            player.rotation = rotation;
-            ControlledUnit::Standard(id)
+            player.x = incoming.x;
+            player.y = incoming.y;
+            player.rotation = incoming.rotation;
+            switch_player_unit_with_snapshot(world, player, Some(incoming));
         }
         _ => return None,
-    };
-    match next {
-        ControlledUnit::Standard(unit_id) => switch_player_unit(world, player, Some(unit_id)),
-        ControlledUnit::Core | ControlledUnit::Building(_) => {
-            switch_player_unit(world, player, None);
-            player.controlled_unit = next;
-            player.carried_item = -1;
-            player.carried_amount = 0;
-        }
     }
     player.shooting = false;
     player.boosting = false;

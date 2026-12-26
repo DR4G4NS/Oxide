@@ -86,8 +86,8 @@ pub(crate) use control::{
     acquire_command_control, apply_logic_unit_movement, clamp_ground_unit_to_solids,
     detach_unit_control, integrate_unit_velocity, integrate_unit_velocity_drag,
     logic_accelerate_toward, logic_move_at, logic_movement_snapshot, release_command_control,
-    switch_player_unit, unit_move_physics, unit_move_toward_angle, unit_possessed_by,
-    LogicMovementSnapshot,
+    switch_player_unit, switch_player_unit_with_snapshot, unit_move_physics,
+    unit_move_toward_angle, unit_possessed_by, LogicMovementSnapshot,
 };
 
 /// Official `UnitType` movement constants for LogicAI `moveAt`/`moveTo`.
@@ -1603,6 +1603,39 @@ mod possession_tests {
 
     fn order_of(world: &DynamicWorld, id: i32) -> crate::network::world::UnitOrder {
         world.unit_orders.get(&id).unwrap().clone()
+    }
+
+    #[test]
+    fn unit_control_rechecks_an_admitted_target_before_switching() {
+        let world = authority_world();
+        let admin = crate::state::administration::Administration::new();
+        let mut first = session(7);
+        let mut other = session(8);
+        for actor in [&first, &other] {
+            world.players.insert(actor.unit_id, combat(actor, ACTOR));
+        }
+        let id = 3_002_029;
+        world.enemies.insert(id, mono(id));
+        assert!(unit_control_allowed(&world, &admin, &first, 2, id));
+        assert!(unit_control_allowed(&world, &admin, &other, 2, id));
+        assert_eq!(
+            apply_unit_control(&world, &mut first, 2, id),
+            Some(ControlledUnit::Core)
+        );
+        assert_eq!(apply_unit_control(&world, &mut other, 2, id), None);
+        assert_eq!(other.controlled_unit, ControlledUnit::Core);
+        assert_eq!(
+            authority_of(&world, id),
+            UnitAuthority::Player {
+                player_id: first.id
+            }
+        );
+        switch_player_unit(&world, &mut first, None);
+        world.enemies.get_mut(&id).unwrap().health = 0.0;
+        assert_eq!(apply_unit_control(&world, &mut other, 2, id), None);
+        world.enemies.remove(&id);
+        assert_eq!(apply_unit_control(&world, &mut other, 2, id), None);
+        assert_eq!(other.controlled_unit, ControlledUnit::Core);
     }
 
     /// Test 1 — possessing a valid same-team AI unit passes the official

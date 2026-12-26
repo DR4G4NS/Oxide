@@ -186,6 +186,9 @@ pub(crate) fn acquire_logic_control(
         })
         .unwrap_or(0);
     if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
+        if matches!(unit.authority, UnitAuthority::Player { .. }) || unit.health <= 0.0 {
+            return false;
+        }
         unit.authority = UnitAuthority::Logic {
             processor_pos,
             remaining_ticks,
@@ -350,6 +353,19 @@ pub(crate) fn refresh_logic_control(
 /// would make the freshly defaulted controller report `hasCommand()` and
 /// permanently lock the unit out of `isLogicControllable()`.
 pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
+    clear_replaced_controller(world, unit_id);
+    let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
+        return;
+    };
+    let default = default_unit_authority(world, &snapshot);
+    if let Some(mut live) = world.enemies.get_mut(&unit_id) {
+        if !matches!(live.authority, UnitAuthority::Player { .. }) {
+            live.authority = default;
+        }
+    }
+}
+
+pub(super) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
     clear_transient_logic_orders(world, unit_id);
     let default_command = world
         .enemies
@@ -365,7 +381,6 @@ pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
         order.payload_cooldown = 0.0;
         order.command = default_command;
     }
-    reset_unit_authority(world, unit_id);
 }
 
 /// Whether a command packet may still reach this unit's order state — the
