@@ -1500,6 +1500,11 @@ pub fn encode_drill_sync(
 
     let has_power = !matches!(tile.block, 325 | 326);
     encode_basic_modules_sync(output, tile, power, true, has_power, true)?;
+    if matches!(tile.block, 335 | 336) {
+        output.write_f(tile.transport_progress.max(0.0))?;
+        output.write_f(tile.production_progress.clamp(0.0, 1.0))?;
+        return Ok(());
+    }
     output.write_f(tile.production_progress.max(0.0))?;
     // DrillBuild.write warmup is not unit-interval: water boost drives it
     // toward liquidBoostIntensity (1.6, blast 1.8). Clamping to 1.0 made
@@ -1786,11 +1791,11 @@ pub fn is_snapshot_item_turret(block: i16) -> bool {
 pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    if matches!(tile.block, 200 | 201) && !tile.liquid_inventory.is_empty() {
+    if matches!(tile.block, 200 | 201 | 335 | 336) && !tile.liquid_inventory.is_empty() {
         let liquids: Vec<_> = tile
             .liquid_inventory
             .iter()
-            .filter(|(_, amount)| amount.is_finite() && *amount > 0.000001)
+            .filter(|(_, amount)| amount.is_finite() && *amount > 0.0)
             .collect();
         output.write_s(i16::try_from(liquids.len()).unwrap_or(i16::MAX))?;
         for (liquid, amount) in liquids {

@@ -112,12 +112,49 @@ pub(crate) fn item_storage_target(
     })
 }
 
+/// Session fields mirror the selected unit while it is controlled by a
+/// player. Commit mutations to that unit before publishing the next frame.
+pub(crate) fn store_controlled_stack(world: &DynamicWorld, player: &SessionPlayer) {
+    let Some(id) = player.controlled_unit.standard_id() else {
+        return;
+    };
+    if let Some(mut unit) = world.enemies.get_mut(&id) {
+        if unit.authority
+            != (UnitAuthority::Player {
+                player_id: player.id,
+            })
+        {
+            return;
+        }
+        unit.items.clear();
+        if player.carried_amount > 0 {
+            unit.items
+                .push((player.carried_item, player.carried_amount));
+        }
+    }
+}
+
 pub(crate) fn player_can_transfer(
     player: &SessionPlayer,
     world: &DynamicWorld,
     target: ItemStorageTarget,
 ) -> bool {
     const ITEM_TRANSFER_RANGE: f32 = 220.0;
+    match player.controlled_unit {
+        ControlledUnit::Core => {}
+        ControlledUnit::Building(_) => return false,
+        ControlledUnit::Standard(id) => {
+            if !world.enemies.get(&id).is_some_and(|unit| {
+                unit.health > 0.0
+                    && unit.authority
+                        == (UnitAuthority::Player {
+                            player_id: player.id,
+                        })
+            }) {
+                return false;
+            }
+        }
+    }
     let position = target.position();
     let x = (position >> 16) as i16 as f32 * 8.0;
     let y = position as i16 as f32 * 8.0;
@@ -209,6 +246,7 @@ pub(crate) fn deposit_player_inventory(
     if player.carried_amount == 0 {
         player.carried_item = -1;
     }
+    store_controlled_stack(world, player);
     Some((target.position(), item, accepted))
 }
 
@@ -219,14 +257,25 @@ pub(crate) fn withdraw_items_to_player(
     item: i16,
     amount: i32,
 ) -> Option<(i32, i32)> {
-    const ALPHA_ITEM_CAPACITY: i32 = 30;
     let target = item_storage_target(world, requested)?;
     if !player_can_transfer(player, world, target)
         || (player.carried_amount > 0 && player.carried_item != item)
     {
         return None;
     }
-    let capacity = ALPHA_ITEM_CAPACITY.saturating_sub(player.carried_amount);
+    let content = match player.controlled_unit {
+        ControlledUnit::Core => crate::network::wire::unit_control::player_core_unit_content_id(
+            world,
+            player_team(world, player),
+            player.x,
+            player.y,
+        ),
+        ControlledUnit::Standard(id) => world.enemies.get(&id)?.unit_type,
+        ControlledUnit::Building(_) => return None,
+    };
+    let capacity = crate::game::unit_types::unit_stats(content)?
+        .item_capacity
+        .saturating_sub(player.carried_amount);
     let wanted = amount.min(capacity);
     if wanted <= 0 {
         return None;
@@ -328,6 +377,7 @@ pub(crate) fn withdraw_items_to_player(
     }
     player.carried_item = item;
     player.carried_amount += taken;
+    store_controlled_stack(world, player);
     Some((target.position(), taken))
 }
 

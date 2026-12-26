@@ -998,8 +998,9 @@ fn item_id_registry_matches_official() {
     assert_eq!(item_id_from_name("thorium"), 7);
     assert_eq!(item_id_from_name("surge-alloy"), 12);
     assert_eq!(item_id_from_name("dormant-cyst"), 21);
-    assert_eq!(ore_item_id(73), Some(0)); // oreCopper
-    assert_eq!(ore_item_id(80), Some(17)); // oreTungsten
+    assert_eq!(ore_item_id(167), Some(0)); // oreCopper
+    assert_eq!(ore_item_id(174), Some(17)); // oreTungsten
+    assert_eq!(ore_item_id(80), None); // stone-wall
     assert_eq!(ore_item_id(999), None);
 }
 

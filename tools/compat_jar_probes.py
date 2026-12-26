@@ -37,6 +37,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitBodies.java"),
          str(REPO_ROOT / "tools/inspect/ExportUnitStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportOreDrops.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMining.java"),
          str(REPO_ROOT / "tools/inspect/InspectBulletCollision.java"),
          str(REPO_ROOT / "tools/inspect/InspectUnitProduction.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitReload.java"),
@@ -179,6 +181,13 @@ def main() -> int:
     if stats.returncode or stats.stdout != (REPO_ROOT / "src/game/unit_stats.tsv").read_text():
         fail(f"Unit statistics differ from initialized target JAR: {stats.stderr}")
     print("OK initialized unit statistics")
+    drops = subprocess.run(
+        ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportOreDrops"],
+        capture_output=True, text=True,
+    )
+    if drops.returncode or drops.stdout != (REPO_ROOT / "src/game/ore_drops.tsv").read_text():
+        fail(f"Ore drops differ from initialized JAR: {drops.stderr}")
+    print("OK initialized ore drops and hardness")
     priority = subprocess.run(
         ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportUnitTargetPriority"],
         capture_output=True, text=True,
@@ -240,6 +249,9 @@ def main() -> int:
             "all_unit_classes_preserve_complete_save_and_sync_bodies",
         ], "CheckUnitBodies", "OK unit bodies types=70 complete save and sync",
             readback_key="OXIDE_OFFICIAL_UNIT_BODIES")
+        fixture_probe(jar_path, tmp_path, "OXIDE_MINING_FIXTURES", [
+            "unit_mining_terrain_and_beam_drills_match_initialized_client_for_480_ticks",
+        ], "CheckMining", "OK BeamDrill ticks=480 blocks=2 snapshot and save")
         fixture_probe(jar_path, tmp_path, "OXIDE_SUPPORT_FIXTURES", [
             "plastanium_line_fed_by_multitile_drill_survives_inspection",
             "support_unit_weapons_aim_only_at_real_targets_and_heal_on_impact",

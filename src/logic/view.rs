@@ -1187,31 +1187,15 @@ impl<'a> WorldView<'a> {
                 }
             }
             UlocKind::Ore => {
-                // Serpulo ore overlay ids from the official v158.1 content
-                // registry (matches mine_result in listener.rs and
-                // block_names.tsv): ore-copper 167, ore-lead 168, ore-scrap
-                // 169, ore-coal 170, ore-titanium 171, ore-thorium 172,
-                // ore-beryllium 173, ore-tungsten 174. (The old 73-80 ids
-                // were pre-v8 floor ids and never matched any overlay, so
-                // ulocate ore could not find anything.)
-                let ore_id: i16 = match spec.ore.as_deref() {
-                    Some("copper") => 167,
-                    Some("lead") => 168,
-                    Some("scrap") => 169,
-                    Some("coal") => 170,
-                    Some("titanium") => 171,
-                    Some("thorium") => 172,
-                    Some("beryllium") => 173,
-                    Some("tungsten") => 174,
-                    _ => 0,
-                };
+                let requested = spec
+                    .ore
+                    .as_deref()
+                    .and_then(super::ops::try_item_id_from_name)?;
                 let width = self.world.width.max(1) as usize;
                 for (index, overlay) in self.world.overlays.iter().enumerate() {
-                    if ore_id != 0 {
-                        if *overlay != ore_id {
-                            continue;
-                        }
-                    } else if *overlay == 0 {
+                    let item = super::ops::ore_item_id(*overlay)
+                        .or_else(|| super::ops::ore_item_id(*self.world.floors.get(index)?));
+                    if item != Some(requested) {
                         continue;
                     }
                     // The overlays array is row-major (y*width + x), not a

@@ -1413,6 +1413,8 @@ pub(crate) struct ErekirDrillSpec {
     pub(crate) range: u8,
     pub(crate) item_capacity: i32,
     pub(crate) booster_liquid: i16,
+    pub(crate) booster_rate: f32,
+    pub(crate) hydrogen_rate: f32,
 }
 
 pub(crate) fn erekir_drill_spec(block: i16) -> Option<ErekirDrillSpec> {
@@ -1424,6 +1426,8 @@ pub(crate) fn erekir_drill_spec(block: i16) -> Option<ErekirDrillSpec> {
             range: 5,
             item_capacity: 10,
             booster_liquid: 8, // hydrogen
+            booster_rate: 0.25 / 60.0,
+            hydrogen_rate: 0.0,
         }),
         336 => Some(ErekirDrillSpec {
             tier: 5,
@@ -1432,61 +1436,59 @@ pub(crate) fn erekir_drill_spec(block: i16) -> Option<ErekirDrillSpec> {
             range: 6,
             item_capacity: 20,
             booster_liquid: 9, // nitrogen
+            booster_rate: 3.0 / 60.0,
+            hydrogen_rate: 0.5 / 60.0,
         }),
         _ => None,
     }
 }
 
-/// Wall-ore drop of the floor at `position` (v158.1 floor ids) with the
-/// official item hardness used by the tier check.
+/// Tile.wallDrop reads the solid block and its overlay, never the floor.
 pub(crate) fn wall_ore_drop(world: &DynamicWorld, position: i32) -> Option<(i16, u8)> {
-    let x = (position >> 16) as i16 as i32;
+    let x = position >> 16;
     let y = position as i16 as i32;
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
         return None;
     }
-    match crate::network::combat::floor_at_tile(world, x, y) {
-        175 | 176 => Some((7, 4)), // ore-crystal-thorium / ore-wall-thorium
-        177 => Some((16, 3)),      // ore-wall-beryllium
-        179 => Some((3, 1)),       // ore-wall-graphite
-        180 => Some((17, 5)),      // ore-wall-tungsten
-        _ => None,
-    }
+    let block = crate::network::buildings::construction::effective_block(world, position);
+    crate::game::content::wall_drop(block, crate::network::combat::overlay_at_tile(world, x, y))
 }
 
-/// The mineable facing tiles of a beam drill: one lane per size, scanning
-/// `range` tiles forward until the first solid tile (BeamDrill.updateFacing).
+/// Start one ray per edge tile immediately outside the building. Even
+/// footprints extend one extra tile in the positive X and Y directions.
 pub(crate) fn beam_drill_facing(
     world: &DynamicWorld,
     snapshot: &DynamicTile,
     spec: &ErekirDrillSpec,
 ) -> Vec<(i32, i16)> {
     let mut facing = Vec::new();
-    let perpendicular = (snapshot.rotation + 1) % 4;
-    for lane in 0..spec.size {
-        let lane_offset = lane as i32 - (spec.size as i32 / 2);
-        let origin = erekir_offset_by(snapshot.position, perpendicular, lane_offset);
-        for step in 0..spec.range {
-            let position = erekir_offset_by(origin, snapshot.rotation, i32::from(step));
+    let size = i32::from(spec.size);
+    let corner = (size - 1) / 2;
+    let cx = (snapshot.position >> 16) - corner;
+    let cy = i32::from(snapshot.position as i16) - corner;
+    for lane in 0..size {
+        let (x, y, dx, dy) = match snapshot.rotation % 4 {
+            0 => (cx + size, cy + lane, 1, 0),
+            1 => (cx + lane, cy + size, 0, 1),
+            2 => (cx - 1, cy + lane, -1, 0),
+            _ => (cx + lane, cy - 1, 0, -1),
+        };
+        for step in 0..i32::from(spec.range) {
+            let (x, y) = (x + dx * step, y + dy * step);
+            if x < 0 || y < 0 || x >= world.width || y >= world.height {
+                break;
+            }
+            let position = (x << 16) | y;
+            let block = crate::network::buildings::construction::effective_block(world, position);
+            if !crate::game::content::block_navigation(block).solid {
+                continue;
+            }
             if let Some((item, hardness)) = wall_ore_drop(world, position) {
                 if hardness <= spec.tier {
                     facing.push((position, item));
                 }
-                break;
             }
-            // Stop at the first solid (non-floor) tile without a wall ore.
-            let x = (position >> 16) as i16 as i32;
-            let y = position as i16 as i32;
-            if x < 0 || y < 0 || x >= world.width || y >= world.height {
-                break;
-            }
-            if crate::game::content::block_navigation(crate::network::combat::floor_at_tile(
-                world, x, y,
-            ))
-            .solid
-            {
-                break;
-            }
+            break;
         }
     }
     facing
@@ -1512,48 +1514,67 @@ pub(crate) fn simulate_erekir_drills(
             continue;
         };
         let facing = beam_drill_facing(world, &snapshot, &spec);
-        if facing.is_empty() {
-            continue;
-        }
-        if inventory_total(&snapshot.inventory) >= spec.item_capacity {
-            continue;
-        }
-        let power_eff = power.get(&key).copied().unwrap_or(0.0);
-        if power_eff <= 0.0 {
-            continue;
-        }
-        // optionalEfficiency: booster liquid present (hydrogen/nitrogen).
-        let optional_efficiency = f32::from(
-            snapshot.stored_liquid == spec.booster_liquid && snapshot.liquid_amount > 0.0001,
-        );
-        let multiplier = 1.0 + (2.5 - 1.0) * optional_efficiency; // optionalBoostIntensity 2.5
-        let completed = if let Some(mut drill) = world.tiles.get_mut(&key) {
-            drill.transport_progress +=
-                delta_ticks * building_time_scale(world, key) * multiplier * power_eff;
-            if drill.transport_progress >= spec.drill_time {
-                drill.transport_progress %= spec.drill_time;
-                true
-            } else {
-                false
-            }
+        let scale = building_time_scale(world, key);
+        let delta = delta_ticks.max(0.0) * scale;
+        let active = snapshot.enabled
+            && !facing.is_empty()
+            && inventory_total(&snapshot.inventory) < spec.item_capacity;
+        let efficiency = if active {
+            power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0).min(
+                continuous_liquid_efficiency(&snapshot, 8, spec.hydrogen_rate, delta),
+            )
         } else {
-            false
+            0.0
         };
-        changed = true;
-        if completed {
-            let mut added = false;
-            if let Some(mut drill) = world.tiles.get_mut(&key) {
-                for (_, item) in &facing {
-                    if inventory_total(&drill.inventory) >= spec.item_capacity {
-                        break;
+        let optional = efficiency.min(continuous_liquid_efficiency(
+            &snapshot,
+            spec.booster_liquid,
+            spec.booster_rate,
+            delta,
+        ));
+        let work = delta * efficiency;
+        let mut completed = false;
+        if let Some(mut drill) = world.tiles.get_mut(&key) {
+            let old = drill.production_progress;
+            let step = delta_ticks.max(0.0) / 60.0;
+            drill.production_progress = if work > 0.0 {
+                (old + step).min(1.0)
+            } else {
+                (old - step).max(0.0)
+            };
+            changed |= drill.production_progress != old;
+            if work > 0.0 {
+                // Both consumers remove their own rate times edelta. Only
+                // the optional consumer determines the extra production.
+                for (id, rate) in [
+                    (8, spec.hydrogen_rate),
+                    (spec.booster_liquid, spec.booster_rate),
+                ] {
+                    let stored = stored_liquid_amount(&snapshot, id);
+                    if rate > 0.0 && stored > 0.0 {
+                        super::liquids::set_crafter_liquid(
+                            &mut drill,
+                            id,
+                            (stored - work * rate).max(0.0),
+                        );
                     }
-                    inventory_add(&mut drill.inventory, *item, 1);
-                    added = true;
+                }
+                drill.transport_progress += work * (1.0 + 1.5 * optional);
+                changed = true;
+                if drill.transport_progress >= spec.drill_time {
+                    drill.transport_progress %= spec.drill_time;
+                    for (_, item) in &facing {
+                        if inventory_total(&drill.inventory) >= spec.item_capacity {
+                            break;
+                        }
+                        inventory_add(&mut drill.inventory, *item, 1);
+                        completed = true;
+                    }
                 }
             }
-            if added {
-                changed |= dump_erekir_drill(world, key);
-            }
+        }
+        if completed || !snapshot.inventory.is_empty() {
+            changed |= dump_erekir_drill(world, key);
         }
     }
     changed

@@ -48,7 +48,7 @@ pub(crate) use spec::{
     power_turret_weapon, route_instant_item, simulate_junctions, simulate_reactors,
     simulate_unloaders, storage_capacity, storage_linked_to_core, turret_ammo, turret_can_target,
     turret_max_ammo, turret_shots, turret_target_allowed, unit_type_is_flying, valid_bridge_link,
-    valid_mass_driver_link, FactoryRecipe, TurretAmmo, MONO_MINE_RANGE,
+    valid_mass_driver_link, FactoryRecipe, TurretAmmo,
 };
 
 pub(crate) mod payload;

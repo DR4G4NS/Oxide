@@ -649,19 +649,9 @@ pub fn liquid_name_from_id(id: i16) -> Option<&'static str> {
     })
 }
 
-/// Ore overlay floor id -> item id (Serpulo ores).
+/// The logic ore sensor uses the same loaded IDs as mining and drills.
 pub fn ore_item_id(overlay: i16) -> Option<i16> {
-    Some(match overlay {
-        73 => 0,  // oreCopper
-        74 => 1,  // oreLead
-        75 => 8,  // oreScrap
-        76 => 5,  // oreCoal
-        77 => 6,  // oreTitanium
-        78 => 7,  // oreThorium
-        79 => 16, // oreBeryllium
-        80 => 17, // oreTungsten
-        _ => return None,
-    })
+    crate::game::content::ore_drop(overlay).map(|drop| drop.item)
 }
 
 #[cfg(test)]

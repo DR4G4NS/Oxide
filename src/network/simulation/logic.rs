@@ -303,30 +303,38 @@ pub fn simulate_logic_mining(world: &DynamicWorld, snapshot: &EnemyUnit, delta_t
     };
     let target_x = order.target_x.unwrap_or(snapshot.x);
     let target_y = order.target_y.unwrap_or(snapshot.y);
-    let dx = target_x - snapshot.x;
-    let dy = target_y - snapshot.y;
-    let distance = dx.hypot(dy);
-    if distance > 6.0 {
-        if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-            unit.x += dx / distance * unit.move_speed * delta_ticks;
-            unit.y += dy / distance * unit.move_speed * delta_ticks;
-        }
-        return;
-    }
-    let tile_x = crate::network::combat::enemy::world_to_tile(target_x);
-    let tile_y = crate::network::combat::enemy::world_to_tile(target_y);
-    let Some(item) = crate::logic::ore_item_id(crate::network::combat::overlay_at_tile(
-        world, tile_x, tile_y,
-    )) else {
+    let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
         return;
     };
-    let carried: i32 = snapshot.items.iter().map(|(_, amount)| *amount).sum();
-    if carried >= 2 {
+    // A logic mining order assigns mineTile only. Motion belongs to the
+    // independent LogicAI movement command.
+    let tile_x = crate::network::combat::enemy::world_to_tile(target_x);
+    let tile_y = crate::network::combat::enemy::world_to_tile(target_y);
+    if !(0..world.width).contains(&tile_x)
+        || !(0..world.height).contains(&tile_y)
+        || (tile_x as f32 * 8.0 - snapshot.x).hypot(tile_y as f32 * 8.0 - snapshot.y)
+            > stats.mine_range
+    {
         return;
     }
+    let position = (tile_x << 16) | tile_y;
+    let Some((item, hardness)) =
+        crate::network::units::mining::unit_mine_result(world, stats, position)
+    else {
+        return;
+    };
+    let rate = crate::network::units::mining::mine_rate(world, snapshot.team, stats);
     if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {
-        unit.mine_progress += delta_ticks;
-        if unit.mine_progress >= 60.0 {
+        if unit
+            .items
+            .iter()
+            .any(|&(held, count)| count > 0 && held != item)
+            || unit.items.iter().map(|(_, amount)| *amount).sum::<i32>() >= stats.item_capacity
+        {
+            return;
+        }
+        unit.mine_progress += delta_ticks.max(0.0) * rate;
+        if unit.mine_progress >= crate::network::units::mining::mine_cost(stats, hardness) {
             unit.mine_progress = 0.0;
             if let Some(entry) = unit.items.iter_mut().find(|(i, _)| *i == item) {
                 entry.1 += 1;

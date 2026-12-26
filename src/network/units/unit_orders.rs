@@ -286,8 +286,7 @@ pub(crate) fn unit_mining(world: &DynamicWorld, id: i32) -> bool {
         .unwrap_or(false)
 }
 
-/// Logic miner: moves to the mine target, drills the ore overlay into the
-/// unit's item inventory (1 item/second, cap 2 carried like poly/mega).
+/// Point-targeted logic fire and aim orders.
 pub(crate) fn unit_logic_firing(world: &DynamicWorld, id: i32) -> bool {
     world
         .unit_orders

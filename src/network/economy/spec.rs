@@ -31,10 +31,6 @@ pub(crate) fn drill_parameters(block: i16) -> Option<(u8, f32, i32)> {
     }
 }
 
-/// Official mono mineRange (158.1 MonoUnitType): the mono only mines (and
-/// shows its beam, via mineTile) when within this distance of the ore tile.
-pub(crate) const MONO_MINE_RANGE: f32 = 70.0;
-
 pub(crate) fn item_transport_speed(block: i16) -> Option<f32> {
     match block {
         // Build 160.9 brings the armored conveyor up to titanium speed.

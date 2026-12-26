@@ -135,6 +135,8 @@ pub(crate) fn apply_unit_control(
         ControlledUnit::Core | ControlledUnit::Building(_) => {
             switch_player_unit(world, player, None);
             player.controlled_unit = next;
+            player.carried_item = -1;
+            player.carried_amount = 0;
         }
     }
     player.shooting = false;

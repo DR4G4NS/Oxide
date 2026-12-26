@@ -13,7 +13,7 @@ use crate::network::buildings::snapshot::{
     encode_dynamic_tile_sync, encode_factory_snapshot_tiles, is_batch_snapshot_supported,
     is_block_snapshot_supported, is_core_block, is_snapshot_item_turret,
 };
-use crate::network::economy::spec::{storage_capacity, MONO_MINE_RANGE};
+use crate::network::economy::spec::storage_capacity;
 use crate::network::units::controller::{controlling_session_for_unit, valid_item_stack};
 use crate::network::wire::persistence::outbound_typeio_object;
 use crate::network::wire::transfer::enemy_weapon_mount_count;
@@ -686,29 +686,36 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
                 }
             }
         }
-        let is_mono_miner = enemy.team == 1 && enemy.unit_type == MONO.unit_type;
-        // Round 74: the mining beam target comes from the CACHED mining
-        // target (world.mono_mining_targets) and only while the mono is
-        // within its mineRange (70 u). The official MinerAI sets
-        // unit.mineTile only then — the client draws the mining laser
-        // whenever mineTile != null, so the legacy port (which always aimed
-        // at the nearest ore, however far) showed a beam stretching across
-        // the map. Reusing the cache also removes a per-snapshot ore scan.
-        let mining_position = if is_mono_miner && enemy.secondary_attack_reload < 30.0 {
-            world.mono_mining_targets.get(&enemy.id).and_then(|entry| {
-                let (position, _) = *entry;
-                if position == 0 {
+        let controlling_player = controlling_session_for_unit(world, enemy.id);
+        // Never scan for new ore during replication. Only show a beam for
+        // the live controller's validated target, inside the unit's range.
+        let mining_position = if let Some(player) = &controlling_player {
+            player.mining_position
+        } else if matches!(enemy.authority, UnitAuthority::Logic { .. }) {
+            world.unit_orders.get(&enemy.id).and_then(|order| {
+                if order.target_kind != 6 {
                     return None;
                 }
-                let target_x = (position >> 16) as i16 as f32 * 8.0;
-                let target_y = position as i16 as f32 * 8.0;
-                ((target_x - enemy.x).hypot(target_y - enemy.y) <= MONO_MINE_RANGE)
-                    .then_some(position)
+                let x = crate::network::combat::enemy::world_to_tile(order.target_x?);
+                let y = crate::network::combat::enemy::world_to_tile(order.target_y?);
+                ((0..world.width).contains(&x) && (0..world.height).contains(&y))
+                    .then_some((x << 16) | y)
             })
         } else {
-            None
-        };
-        let controlling_player = controlling_session_for_unit(world, enemy.id);
+            world
+                .mono_mining_targets
+                .get(&enemy.id)
+                .and_then(|target| (target.0 != 0).then_some(target.0))
+        }
+        .filter(|&position| {
+            let Some(stats) = crate::game::unit_types::unit_stats(enemy.unit_type) else {
+                return false;
+            };
+            let x = (position >> 16) as f32 * 8.0;
+            let y = position as i16 as f32 * 8.0;
+            (x - enemy.x).hypot(y - enemy.y) <= stats.mine_range
+                && crate::network::units::mining::unit_mine_result(world, stats, position).is_some()
+        });
         let (aim_x, aim_y) = if let Some(player) = controlling_player.as_ref() {
             (player.mouse_x, player.mouse_y)
         } else if let Some(position) = mining_position {
@@ -716,7 +723,7 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
                 (position >> 16) as i16 as f32 * 8.0,
                 position as i16 as f32 * 8.0,
             )
-        } else if is_mono_miner {
+        } else if enemy.unit_type == MONO.unit_type {
             // Traveling/depositing mono: MineWeapon.update's non-mining
             // branch points the mount forward along the unit's rotation.
             let rotation = (enemy.rotation - 90.0).to_radians();

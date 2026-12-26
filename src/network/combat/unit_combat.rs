@@ -753,16 +753,12 @@ pub(crate) fn effective_unit_build_speed(unit: &EnemyUnit) -> Option<f32> {
 }
 
 pub(crate) fn unit_hit_size(unit_type: i16) -> f32 {
-    const SIZES: [f32; 35] = [
-        8.0, 10.0, 13.0, 22.0, 30.0, 8.0, 11.0, 13.0, 24.0, 29.0, 8.0, 13.0, 15.0, 23.0, 26.0, 9.0,
-        11.0, 20.0, 46.0, 58.0, 6.0, 9.0, 16.05, 36.0, 66.0, 10.0, 13.0, 20.0, 39.0, 58.0, 11.0,
-        14.0, 20.0, 44.0, 58.0,
-    ];
-    usize::try_from(unit_type)
-        .ok()
-        .and_then(|index| SIZES.get(index))
-        .copied()
-        .unwrap_or(8.0)
+    let size = crate::game::content::unit_movement(unit_type).hit_size;
+    if size > 0.0 {
+        size
+    } else {
+        8.0
+    }
 }
 
 /// Initialized 160.5 EMP mounts: two independent 130-tick reloads. Preserve

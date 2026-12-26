@@ -507,6 +507,12 @@ pub(crate) fn switch_player_unit(
 
     // Step 4: Player.unit now points at B (or null).
     player.controlled_unit = new_unit.map_or(ControlledUnit::Core, ControlledUnit::Standard);
+    (player.carried_item, player.carried_amount) = incoming
+        .as_ref()
+        .and_then(crate::network::units::unit_fields::unit_stack)
+        .unwrap_or((-1, 0));
+    player.mining_position = None;
+    player.mining_progress = 0.0;
 
     let Some(incoming) = incoming else {
         return;
@@ -590,6 +596,10 @@ pub(crate) fn detach_unit_control(world: &DynamicWorld, unit_id: i32) {
     for mut session in world.player_sessions.iter_mut() {
         if session.controlled_unit.standard_id() == Some(unit_id) {
             session.controlled_unit = ControlledUnit::Core;
+            session.carried_item = -1;
+            session.carried_amount = 0;
+            session.mining_position = None;
+            session.mining_progress = 0.0;
         }
     }
 }

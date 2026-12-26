@@ -21643,3 +21643,79 @@ fn assembler_checkpoint_resumes_drone_timer_without_duplicating_the_first_drone(
     assert_eq!(world.assembler_drone_ids(position).len(), 2);
     assert_eq!(world.enemies.len(), 2);
 }
+
+#[test]
+fn possession_keeps_stacks_on_their_owners_and_respects_each_units_capacity() {
+    let (world, _, x, y) = legacy_weapons_test_world();
+    let mut session = player();
+    session.carried_item = 0;
+    session.carried_amount = 7;
+    session.x = x;
+    session.y = y;
+    let pos = world.core_position;
+    *world.game_state.core_items.write() = vec![100; 22];
+    for (id, content, count) in [(3100001, 20, 4), (3100002, 22, 8)] {
+        let mut unit = legacy_weapons_make_enemy(id, enemy_spec(content).unwrap(), x, y, 90.0);
+        unit.team = 1;
+        unit.items = vec![(1, count)];
+        world.enemies.insert(id, unit);
+    }
+    apply_unit_control(&world, &mut session, 2, 3100001).unwrap();
+    assert_eq!((session.carried_item, session.carried_amount), (1, 4));
+    assert_eq!(
+        withdraw_items_to_player(&mut session, &world, pos, 1, 100),
+        Some((pos, 16))
+    );
+    assert_eq!(world.enemies.get(&3100001).unwrap().items, vec![(1, 20)]);
+    assert!(withdraw_items_to_player(&mut session, &world, pos, 0, 1).is_none());
+    apply_unit_control(&world, &mut session, 2, 3100002).unwrap();
+    assert_eq!((session.carried_item, session.carried_amount), (1, 8));
+    assert_eq!(
+        withdraw_items_to_player(&mut session, &world, pos, 1, 100),
+        Some((pos, 52))
+    );
+    assert_eq!(world.enemies.get(&3100002).unwrap().items, vec![(1, 60)]);
+    assert_eq!(
+        deposit_player_inventory(&mut session, &world, pos),
+        Some((pos, 1, 60))
+    );
+    assert!(world.enemies.get(&3100002).unwrap().items.is_empty());
+    assert_eq!(world.game_state.core_items.read()[1], 92);
+    apply_unit_control(&world, &mut session, 2, 3100001).unwrap();
+    assert_eq!((session.carried_item, session.carried_amount), (1, 20));
+    crate::network::units::switch_player_unit(&world, &mut session, None);
+    assert_eq!((session.carried_item, session.carried_amount), (-1, 0));
+    assert_eq!(world.enemies.get(&3100001).unwrap().items, vec![(1, 20)]);
+}
+
+#[test]
+fn core_miner_rejects_hard_ore_and_keeps_accepted_ore_when_the_core_is_full() {
+    let (mut world, out, x, y) = legacy_weapons_test_world();
+    let mut session = player();
+    session.x = x;
+    session.y = y;
+    let position = ((SPAWN_X as i32 + 6) << 16) | SPAWN_Y as i32;
+    let index = (i32::from(SPAWN_Y) * world.width + i32::from(SPAWN_X) + 6) as usize;
+    world.base_blocks[index] = 0;
+    world.overlays[index] = 171;
+    let mut snapshot = snapshot_with_break(1, session.unit_id, position);
+    snapshot.plans.clear();
+    snapshot.mining_position = Some(position);
+    session.mining_updated -= std::time::Duration::from_millis(250);
+    update_mining(&mut session, &snapshot, &world, &out).unwrap();
+    assert_eq!(session.mining_position, None);
+    assert_eq!(session.carried_amount, 0);
+    world.overlays[index] = 167;
+    world.wave_rules.write().core_incinerates = false;
+    let max = crate::network::core_inventory::core_item_capacity(&world, 1);
+    *world.game_state.core_items.write() = vec![max; 22];
+    session.mining_updated -= std::time::Duration::from_millis(250);
+    update_mining(&mut session, &snapshot, &world, &out).unwrap();
+    assert_eq!((session.carried_item, session.carried_amount), (0, 1));
+    assert_eq!(world.game_state.core_items.read()[0], max);
+    world.wave_rules.write().unit_mine_speed_multiplier = 0.0;
+    session.mining_updated -= std::time::Duration::from_millis(250);
+    update_mining(&mut session, &snapshot, &world, &out).unwrap();
+    assert_eq!(session.mining_progress, 0.0);
+    assert_eq!(session.carried_amount, 1);
+}

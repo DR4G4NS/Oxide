@@ -1334,7 +1334,7 @@ fn building_version(block: i16) -> u8 {
     match block {
         308..=323 => 1,
         377..=383 | 386..=392 => 3,
-        5..=20 | 384 | 385 | 393..=395 => 1,
+        5..=20 | 335 | 336 | 384 | 385 | 393..=395 => 1,
         432..=434 | 443 => 4,
         _ => 0,
     }
@@ -1480,6 +1480,10 @@ fn write_building_tail(
         282 => {
             out.extend_from_slice(&tile.stored_item.to_be_bytes());
             out.push(u8::from(tile.ammo_units > 0.5));
+        }
+        335 | 336 => {
+            out.extend_from_slice(&tile.transport_progress.to_be_bytes());
+            out.extend_from_slice(&tile.production_progress.to_be_bytes());
         }
         377..=383 | 386..=396 => {
             crate::network::buildings::unit_block::write_tail(out, tile, world)?
@@ -1716,6 +1720,20 @@ pub fn apply_msav_building_tail(
                 tile.output_liquid_amount =
                     f32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
             }
+            Ok(())
+        }
+        335 | 336 if !extra.is_empty() => {
+            let mut cursor = std::io::Cursor::new(extra);
+            let time = cursor.read_f32::<BigEndian>()?;
+            let warmup = cursor.read_f32::<BigEndian>()?;
+            if !time.is_finite() || time < 0.0 || !(0.0..=1.0).contains(&warmup) {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "invalid beam drill state",
+                ));
+            }
+            tile.transport_progress = time;
+            tile.production_progress = warmup;
             Ok(())
         }
         377..=383 | 386..=396 => {

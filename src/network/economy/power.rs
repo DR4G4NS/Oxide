@@ -355,6 +355,11 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
     if !tile.enabled {
         return false;
     }
+    if let Some(spec) = crate::network::economy::erekir_drill_spec(tile.block) {
+        return inventory_total(&tile.inventory) < spec.item_capacity
+            && (spec.hydrogen_rate <= 0.0 || stored_liquid_amount(tile, 8) > 0.0)
+            && !crate::network::economy::beam_drill_facing(world, tile, &spec).is_empty();
+    }
     if tile.block == 200 {
         return stored_liquid_amount(tile, 0) > 0.000_001
             && (stored_liquid_amount(tile, 7) < 50.0 - 0.001

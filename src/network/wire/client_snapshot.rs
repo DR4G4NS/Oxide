@@ -8,10 +8,12 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use crate::network::buildings::construction::{dynamic_at, effective_block};
-use crate::network::units::controller::valid_item_stack;
+use crate::network::units::mining::{mine_cost, mine_rate, unit_mine_result};
+use crate::network::wire::auth::player_team;
 use crate::network::wire::transfer::broadcast_player_snapshot;
 use crate::network::wire::transfer::encode_transfer_item_to_frame;
-use crate::network::world::{core_position_for_team, core_world_for_team};
+use crate::network::wire::unit_control::player_core_unit_content_id;
+use crate::network::world::core_position_for_team;
 
 /// M3: official NetServer.clientSnapshot (desktop 158.1 bytecode offsets
 /// 645-895) — in non-strict mode the server accepts the (float-sanitized)
@@ -151,11 +153,17 @@ pub(crate) fn apply_controlled_client_snapshot(
                 apply_client_snapshot_with_speed(player, snapshot, strict, elapsed_ms, speed, false)
             } else {
                 let floor = crate::network::combat::floor_at(world, player.x, player.y);
-                let flying = crate::game::content::unit_movement(35).flying;
-                let speed = if flying {
-                    3.0
+                let content = player_core_unit_content_id(
+                    world,
+                    player_team(world, player),
+                    player.x,
+                    player.y,
+                );
+                let stats = crate::game::unit_types::unit_stats(content)?;
+                let speed = if crate::game::content::unit_movement(content).flying {
+                    stats.speed
                 } else {
-                    3.0 * crate::game::content::floor_speed_multiplier(floor)
+                    stats.speed * crate::game::content::floor_speed_multiplier(floor)
                 };
                 apply_client_snapshot_with_speed(player, snapshot, strict, elapsed_ms, speed, false)
             }
@@ -207,10 +215,32 @@ pub(crate) fn update_mining(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
 ) -> std::io::Result<()> {
-    const ALPHA_MINE_SPEED: f32 = 6.5;
-    const ALPHA_MINE_RANGE: f32 = 70.0;
-    const ALPHA_ITEM_CAPACITY: i32 = 30;
     const CORE_TRANSFER_RANGE: f32 = 220.0;
+    let team = player_team(world, player);
+    let content = match player.controlled_unit {
+        ControlledUnit::Core => player_core_unit_content_id(world, team, player.x, player.y),
+        ControlledUnit::Standard(id) => {
+            let Some(unit_type) = world
+                .enemies
+                .get(&id)
+                .filter(|unit| {
+                    unit.health > 0.0
+                        && unit.authority
+                            == (crate::network::world::UnitAuthority::Player {
+                                player_id: player.id,
+                            })
+                })
+                .map(|unit| unit.unit_type)
+            else {
+                return Ok(());
+            };
+            unit_type
+        }
+        ControlledUnit::Building(_) => return Ok(()),
+    };
+    let Some(stats) = crate::game::unit_types::unit_stats(content) else {
+        return Ok(());
+    };
 
     let now = std::time::Instant::now();
     let elapsed = now
@@ -232,110 +262,75 @@ pub(crate) fn update_mining(
         || y < 0
         || x >= world.width
         || y >= world.height
-        || (x as f32 * 8.0 - player.x).hypot(y as f32 * 8.0 - player.y) > ALPHA_MINE_RANGE
+        || (x as f32 * 8.0 - player.x).hypot(y as f32 * 8.0 - player.y) > stats.mine_range
     {
         player.mining_position = None;
         player.mining_progress = 0.0;
         return Ok(());
     }
-    let Some((item, hardness)) = mine_result(world, position) else {
+    let Some((item, hardness)) = unit_mine_result(world, stats, position) else {
         player.mining_position = None;
         player.mining_progress = 0.0;
         return Ok(());
     };
-    // The player mines into THEIR OWN team's core (official per-team
-    // `TeamData.items`; survival/attack is team 1).
-    let player_team = world
-        .players
-        .get(&player.unit_id)
-        .map(|combat| combat.team)
-        .unwrap_or(1);
-    let (core_x, core_y) = core_world_for_team(world, player_team);
+    let core = crate::network::world::team_core_snapshot(world, team)
+        .into_iter()
+        .min_by(|a, b| {
+            let distance = |pos: i32| {
+                (player.x - (pos >> 16) as f32 * 8.0).hypot(player.y - pos as i16 as f32 * 8.0)
+            };
+            distance(a.position).total_cmp(&distance(b.position))
+        });
+    let core_position = core.map_or_else(|| core_position_for_team(world, team), |c| c.position);
+    let core_x = (core_position >> 16) as f32 * 8.0;
+    let core_y = core_position as i16 as f32 * 8.0;
     let within_core = (player.x - core_x).hypot(player.y - core_y) <= CORE_TRANSFER_RANGE;
-
-    // The official server offloads a player's current stack to a nearby core.
-    // Without this transition, mining lead once permanently prevented selecting
-    // copper (and vice versa) while standing in the core's transfer radius.
-    if within_core && player.carried_amount > 0 && player.carried_item != item {
-        let (stack_item, stack_amount) =
-            valid_item_stack(player.carried_item, player.carried_amount);
-        if stack_amount > 0 {
-            crate::network::core_inventory::deposit_core_items(
-                world,
-                player_team,
-                stack_item,
-                stack_amount,
-            );
-        }
-        player.carried_item = -1;
-        player.carried_amount = 0;
-    }
-    if player.carried_amount >= ALPHA_ITEM_CAPACITY
-        || (player.carried_amount > 0 && player.carried_item != item)
-    {
-        return Ok(());
-    }
     if player.mining_position != Some(position) {
         player.mining_position = Some(position);
         player.mining_progress = 0.0;
     }
-    // Official MinerComp: mine speed scales with
-    // `state.rules.unitMineSpeedMultiplier` times the player team's
-    // TeamRule.unitMineSpeedMultiplier (Rules.java:378/394).
-    let mine_speed = world
-        .wave_rules
-        .read()
-        .unit_mine_speed_multiplier
-        .max(0.0001)
-        * world
-            .wave_rules
-            .read()
-            .team_rule(player_team)
-            .unit_mine_speed_multiplier
-            .max(0.0001);
-    player.mining_progress += elapsed * 60.0 * ALPHA_MINE_SPEED * mine_speed;
-    let required = 50.0 + hardness as f32 * 15.0;
+    player.mining_progress += elapsed * 60.0 * mine_rate(world, team, stats);
+    let required = mine_cost(stats, hardness);
     if player.mining_progress < required {
         return Ok(());
     }
     player.mining_progress = 0.0;
 
-    if within_core {
-        // The official client shows the mined item flying into the core via
-        // Call.transferItemTo; a silent deposit makes the item animation
-        // disappear. Emit the RPC and refresh the unit snapshot so the item
-        // briefly appears on the unit before the transfer.
+    // Player units offload the mined item immediately. If a full core
+    // rejects it, keep it on the unit if the single stack permits it.
+    let accepted = if within_core {
         let _guard = world.persistence_lock.lock();
-        crate::network::core_inventory::deposit_core_items(world, player_team, item, 1);
-        // Round 74e: the world loop persists dirty state every <=1 s
-        // through the async PersistenceWorker — a synchronous
-        // serde+fsync save here ran INSIDE the tick under
-        // persistence_lock and stalled the world (tick_max up to
-        // ~99 ms on the user's machine during builds).
+        crate::network::core_inventory::deposit_core_items(world, team, item, 1)
+    } else {
+        0
+    };
+    if accepted == 1 {
         world.persistence_dirty.store(true, Ordering::Relaxed);
-        drop(_guard);
-        let (mine_x, mine_y) = (
-            (position >> 16) as i16 as f32 * 8.0,
-            position as i16 as f32 * 8.0,
-        );
+        let source = player
+            .controlled_unit
+            .standard_id()
+            .unwrap_or(player.unit_id);
         if let Ok(frame) = encode_transfer_item_to_frame(
-            player.unit_id,
+            source,
             item,
             1,
-            mine_x,
-            mine_y,
-            core_position_for_team(world, player_team),
+            x as f32 * 8.0,
+            y as f32 * 8.0,
+            core_position,
         ) {
             out.broadcast(frame);
         }
-        broadcast_player_snapshot(player, world, out)?;
-    } else {
+    } else if player.carried_amount < stats.item_capacity
+        && (player.carried_amount == 0 || player.carried_item == item)
+    {
         player.carried_item = item;
         player.carried_amount += 1;
-        // Let the item sprite sit on the unit for a moment (the client draws
-        // unit.item until it is cleared by a later snapshot).
-        broadcast_player_snapshot(player, world, out)?;
+        crate::network::wire::transfer::store_controlled_stack(world, player);
+        world.persistence_dirty.store(true, Ordering::Relaxed);
+    } else {
+        player.mining_position = None;
     }
+    broadcast_player_snapshot(player, world, out)?;
     Ok(())
 }
 
@@ -352,18 +347,8 @@ pub(crate) fn raw_mine_result(world: &DynamicWorld, position: i32) -> Option<(i1
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
         return None;
     }
-    match crate::network::combat::overlay_at_tile(world, x, y) {
-        167 => Some((0, 1)),       // copper
-        168 => Some((1, 1)),       // lead
-        169 => Some((8, 0)),       // scrap
-        170 => Some((5, 2)),       // coal
-        171 => Some((6, 3)),       // titanium
-        172 | 175 => Some((7, 4)), // thorium
-        173 => Some((16, 3)),      // beryllium
-        174 => Some((17, 5)),      // tungsten
-        _ => match crate::network::combat::floor_at_tile(world, x, y) {
-            39 | 40 => Some((4, 0)), // sand / darksand
-            _ => None,
-        },
-    }
+    crate::game::content::floor_drop(
+        crate::network::combat::floor_at_tile(world, x, y),
+        crate::network::combat::overlay_at_tile(world, x, y),
+    )
 }

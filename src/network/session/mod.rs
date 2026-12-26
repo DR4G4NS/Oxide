@@ -834,9 +834,13 @@ pub async fn handle_tcp(
                     }
                     if alive
                         && unit_matches
-                        && player.controlled_unit == crate::network::world::ControlledUnit::Core
+                        && !matches!(
+                            player.controlled_unit,
+                            crate::network::world::ControlledUnit::Building(_)
+                        )
                     {
                         update_mining(player, &snapshot, &world, &connections)?;
+                        world.player_sessions.insert(player.unit_id, player.clone());
                     }
                     // Possessed standard units and BlockUnit turret
                     // proxies fire through their own authoritative mount
@@ -1137,7 +1141,15 @@ pub async fn handle_tcp(
                     world.player_sessions.insert(player.unit_id, player.clone());
                     broadcast(
                         &connections,
-                        encode_take_items_frame(origin, item, taken, player.unit_id)?,
+                        encode_take_items_frame(
+                            origin,
+                            item,
+                            taken,
+                            player
+                                .controlled_unit
+                                .standard_id()
+                                .unwrap_or(player.unit_id),
+                        )?,
                     );
                     broadcast_player_snapshot(player, &world, &connections)?;
                     let tile_snapshot = world.tiles.get(&origin).map(|t| t.clone());
@@ -1231,7 +1243,10 @@ pub async fn handle_tcp(
                     broadcast(
                         &connections,
                         encode_transfer_item_to_frame(
-                            player.unit_id,
+                            player
+                                .controlled_unit
+                                .standard_id()
+                                .unwrap_or(player.unit_id),
                             item,
                             transferred,
                             player.x,
@@ -1408,6 +1423,7 @@ pub async fn handle_tcp(
                 if player.carried_item >= 0 && player.carried_amount > 0 {
                     player.carried_item = -1;
                     player.carried_amount = 0;
+                    crate::network::wire::transfer::store_controlled_stack(&world, player);
                     world.player_sessions.insert(player.unit_id, player.clone());
                     broadcast_player_snapshot(player, &world, &connections)?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);

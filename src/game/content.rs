@@ -20,6 +20,57 @@ static UNIT_REQUIREMENTS: OnceLock<HashMap<i16, UnitRecipe>> = OnceLock::new();
 static UNIT_WEAPONS: OnceLock<HashMap<i16, Vec<UnitWeapon>>> = OnceLock::new();
 static UNIT_INVENTORY: OnceLock<HashMap<i16, UnitInventoryEntry>> = OnceLock::new();
 
+/// Initialized Block.itemDrop and Floor.wallOre. A natural solid block
+/// can expose its own item (graphitic wall) or its wall ore overlay.
+#[derive(Clone, Copy)]
+pub struct OreDrop {
+    pub item: i16,
+    pub hardness: u8,
+    pub wall_ore: bool,
+}
+
+pub fn ore_drop(block: i16) -> Option<OreDrop> {
+    static DROPS: OnceLock<HashMap<i16, OreDrop>> = OnceLock::new();
+    DROPS
+        .get_or_init(|| {
+            include_str!("ore_drops.tsv")
+                .lines()
+                .skip(1)
+                .map(|line| {
+                    let mut fields = line.split('\t');
+                    let id = fields.next().unwrap().parse().unwrap();
+                    let item = fields.next().unwrap().parse().unwrap();
+                    let hardness = fields.next().unwrap().parse().unwrap();
+                    let wall_ore = fields.next().unwrap().parse().unwrap();
+                    (
+                        id,
+                        OreDrop {
+                            item,
+                            hardness,
+                            wall_ore,
+                        },
+                    )
+                })
+                .collect()
+        })
+        .get(&block)
+        .copied()
+}
+
+pub fn floor_drop(floor: i16, overlay: i16) -> Option<(i16, u8)> {
+    let drop = ore_drop(overlay).or_else(|| ore_drop(floor))?;
+    Some((drop.item, drop.hardness))
+}
+
+pub fn wall_drop(block: i16, overlay: i16) -> Option<(i16, u8)> {
+    if !block_navigation(block).solid {
+        return None;
+    }
+    let drop = ore_drop(block)
+        .or_else(|| ore_drop(overlay).filter(|d| d.wall_ore && !block_pathing(block).synthetic))?;
+    Some((drop.item, drop.hardness))
+}
+
 /// ContentType ordinal and ID in the initialized vanilla registry.
 pub(crate) fn valid_content_id(kind: u8, id: i16) -> bool {
     static COUNTS: OnceLock<Vec<i16>> = OnceLock::new();

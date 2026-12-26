@@ -2657,13 +2657,16 @@ fn heat_120_ticks_match_java_approach_on_heater_and_conductor() {
 #[test]
 fn erekir_beam_drill_mines_wall_ore() {
     // large-plasma-bore (336, tier 5, drillTime 100, size 3, range 6) at
-    // (10,10) rot 0 with ore-wall-thorium (floor 176) at (12,10).
+    // (10,10) rot 0 with ore-wall-thorium (overlay 176) at (12,10).
     let mut world = erekir_test_world();
     let drill = (10 << 16) | 10;
     let ore = (12 << 16) | 10;
     let index = (10 * 40 + 12) as usize;
-    world.floors[index] = 176; // ore-wall-thorium
+    world.base_blocks[index] = 92; // beryllic-stone-wall
+    world.overlays[index] = 176; // ore-wall-thorium
     let mut d = erekir_tile(drill, 336, 0);
+    d.stored_liquid = 8;
+    d.liquid_amount = 1.0;
     d.occupied = vec![drill];
     world.tiles.insert(drill, d);
     let mut power = std::collections::HashMap::new();
@@ -10019,7 +10022,7 @@ fn c03_pursue_target_reacquires_when_idle() {
 fn c05_logic_mine_fills_items_move_does_not() {
     let mut world = erekir_test_world();
     let tile = 10;
-    world.overlays[(10 * world.width + tile) as usize] = 73;
+    world.overlays[(10 * world.width + tile) as usize] = 167;
     let mut mono = ground_unit_on_tile(11, 20, (tile << 16) | 10, 100.0, 1.0);
     mono.team = 1;
     mono.x = tile as f32 * 8.0;
@@ -10371,7 +10374,7 @@ fn f02_conveyor_feeds_scaled_capacity_and_enabled_gates_power() {
 fn c05_mine_stance_payload_save_and_mega_gates() {
     let mut world = erekir_test_world();
     let tile = 10;
-    world.overlays[(10 * world.width + tile) as usize] = 73;
+    world.overlays[(10 * world.width + tile) as usize] = 167;
     let mut mono = ground_unit_on_tile(41, 20, (tile << 16) | 10, 100.0, 1.0);
     mono.team = 1;
     mono.authority = UnitAuthority::Command;
@@ -10547,3 +10550,140 @@ mod liquid_crafter_regressions;
 
 #[path = "assembler_spawn_tests.rs"]
 mod assembler_spawn_regressions;
+
+#[test]
+fn unit_mining_terrain_and_beam_drills_match_initialized_client_for_480_ticks() {
+    use crate::game::unit_types::{unit_stats, UNIT_NAMES};
+    use crate::network::units::mining::unit_mine_result;
+    let fixture = |name: &str, bytes: &[u8]| {
+        if let Some(dir) = std::env::var_os("OXIDE_MINING_FIXTURES") {
+            std::fs::write(std::path::PathBuf::from(dir).join(name), bytes).unwrap();
+        }
+    };
+
+    let mut world = erekir_test_world();
+    let position = (6 << 16) | 6;
+    let index = (6 * world.width + 6) as usize;
+    let mut terrain: Vec<(i16, i16, i16)> = (167..=175).map(|ore| (33, ore, 0)).collect();
+    terrain.extend([
+        (39, 0, 0),
+        (40, 168, 0),
+        (33, 0, 0),
+        (33, 0, 178),
+        (33, 177, 178),
+        (33, 176, 92),
+        (33, 177, 92),
+        (33, 179, 92),
+        (33, 180, 92),
+        (33, 167, 92),
+        (33, 177, 216),
+        (33, 167, 216),
+        (33, 177, 0),
+    ]);
+    let mut records = Vec::new();
+    records.extend_from_slice(&((terrain.len() * UNIT_NAMES.len()) as i32).to_be_bytes());
+    for (floor, overlay, block) in terrain {
+        world.floors[index] = floor;
+        world.overlays[index] = overlay;
+        world.base_blocks[index] = block;
+        for &(id, _) in UNIT_NAMES {
+            let result = unit_mine_result(&world, unit_stats(id).unwrap(), position)
+                .map_or(-1, |(item, _)| item);
+            for value in [id, floor, overlay, block, result] {
+                records.extend_from_slice(&value.to_be_bytes());
+            }
+        }
+    }
+    fixture("mine.bin", &records);
+
+    for block in [335, 336] {
+        let mut world = erekir_test_world();
+        let pos = (12 << 16) | 12;
+        let ore = (12 * world.width + 14) as usize;
+        world.base_blocks[ore] = 92;
+        world.overlays[ore] = 177;
+        let mut tile = erekir_tile(pos, block, 0);
+        tile.occupied = block_footprint(&world, pos, block).unwrap();
+        world.tiles.insert(pos, tile);
+        let power = HashMap::from([(pos, 1.0)]);
+        assert_eq!(accept_liquid(&world, pos, 0, 1.0), 0.0);
+        let hydrogen = if block == 335 { 0.5 } else { 6.0 };
+        assert_eq!(accept_liquid(&world, pos, 8, hydrogen), hydrogen);
+        assert_eq!(
+            accept_liquid(&world, pos, 9, 8.0),
+            if block == 335 { 0.0 } else { 8.0 }
+        );
+        for tick in 1..=480 {
+            simulate_erekir_drills(&world, 1.0, &power);
+            if matches!(tick, 1 | 120 | 160 | 360 | 480) {
+                let tile = world.tiles.get(&pos).unwrap().clone();
+                let mut bytes = Vec::new();
+                crate::network::buildings::snapshot::encode_drill_sync(&mut bytes, &tile, &power)
+                    .unwrap();
+                fixture(&format!("beam-{block}-{tick}.bin"), &bytes);
+                if tick == 480 {
+                    assert_eq!(
+                        inventory_count(&tile.inventory, 16),
+                        if block == 335 { 4 } else { 7 }
+                    );
+                    assert!(
+                        (stored_liquid_amount(&tile, 8) - if block == 335 { 0.0 } else { 2.0 })
+                            .abs()
+                            < 0.001
+                    );
+                    assert_eq!(stored_liquid_amount(&tile, 9), 0.0);
+                    let chunk =
+                        crate::engine::save_io::write_msav_building_chunk_for_version(&tile, 13)
+                            .unwrap();
+                    fixture(&format!("beam-{block}.save"), &chunk);
+                    let mut loaded = erekir_tile(pos, block, 0);
+                    crate::engine::save_io::apply_msav_building_tail(
+                        &mut loaded,
+                        &chunk[chunk.len() - 8..],
+                    )
+                    .unwrap();
+                    assert_eq!(tile.transport_progress, loaded.transport_progress);
+                    assert_eq!(tile.production_progress, loaded.production_progress);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn beam_lanes_start_at_each_edge_and_stop_at_the_first_solid() {
+    for block in [335, 336] {
+        let spec = erekir_drill_spec(block).unwrap();
+        for rotation in 0..4u8 {
+            let mut world = erekir_test_world();
+            let position = (20 << 16) | 20;
+            let mut tile = erekir_tile(position, block, rotation);
+            tile.occupied = block_footprint(&world, position, block).unwrap();
+            world.tiles.insert(position, tile.clone());
+            let mut ore_positions = Vec::new();
+            let mut obstacles = Vec::new();
+            for &cell in &tile.occupied {
+                let outside = erekir_offset_by(cell, rotation, 1);
+                if tile.occupied.contains(&outside) {
+                    continue;
+                }
+                let ore = erekir_offset_by(cell, rotation, spec.range as i32);
+                let index = |p: i32| ((p & 0xffff) * world.width + (p >> 16)) as usize;
+                world.base_blocks[index(ore)] = 92;
+                world.overlays[index(ore)] = 177;
+                obstacles.push(index(outside));
+                ore_positions.push((ore, 16));
+            }
+            let mut actual = beam_drill_facing(&world, &tile, &spec);
+            actual.sort_unstable();
+            ore_positions.sort_unstable();
+            assert_eq!(actual, ore_positions, "block {block} rotation {rotation}");
+            assert_eq!(actual.len(), spec.size as usize);
+            for index in obstacles {
+                world.base_blocks[index] = 216;
+                world.overlays[index] = 177;
+            }
+            assert!(beam_drill_facing(&world, &tile, &spec).is_empty());
+        }
+    }
+}

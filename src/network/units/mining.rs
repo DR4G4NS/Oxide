@@ -21,6 +21,44 @@ use crate::network::combat::unit_combat::effective_unit_speed;
 use crate::network::combat::unit_combat::unit_collision_layer;
 use crate::network::wire::{encode_build_health_update_frame, mine_result};
 
+/// MinerComp.getMineResult, independent of the issuing controller.
+pub(crate) fn unit_mine_result(
+    world: &DynamicWorld,
+    stats: &crate::game::unit_types::UnitStats,
+    position: i32,
+) -> Option<(i16, u8)> {
+    let drop = if stats.mine_floor
+        && crate::network::buildings::construction::effective_block(world, position) == 0
+    {
+        crate::network::wire::raw_mine_result(world, position)
+    } else if stats.mine_walls {
+        crate::network::economy::wall_ore_drop(world, position)
+    } else {
+        None
+    };
+    drop.filter(|&(_, hardness)| i16::from(hardness) <= i16::from(stats.mine_tier))
+}
+
+pub(crate) fn mine_rate(
+    world: &DynamicWorld,
+    team: u8,
+    stats: &crate::game::unit_types::UnitStats,
+) -> f32 {
+    let rules = world.wave_rules.read();
+    stats.mine_speed
+        * rules.unit_mine_speed_multiplier.max(0.0)
+        * rules.team_rule(team).unit_mine_speed_multiplier.max(0.0)
+}
+
+pub(crate) fn mine_cost(stats: &crate::game::unit_types::UnitStats, hardness: u8) -> f32 {
+    50.0 + 15.0
+        * if stats.mine_hardness_scaling {
+            f32::from(hardness)
+        } else {
+            1.0
+        }
+}
+
 pub(crate) fn move_repair_unit(
     world: &DynamicWorld,
     unit_id: i32,
@@ -94,20 +132,7 @@ pub(crate) fn build_mineable_ore_index(
     for y in 0..height {
         for x in 0..width {
             let index = (y * width + x) as usize;
-            let item = match overlays[index] {
-                167 => Some((0i16, 1u8)),  // copper
-                168 => Some((1, 1)),       // lead
-                169 => Some((8, 0)),       // scrap
-                170 => Some((5, 2)),       // coal
-                171 => Some((6, 3)),       // titanium
-                172 | 175 => Some((7, 4)), // thorium
-                173 => Some((16, 3)),      // beryllium
-                174 => Some((17, 5)),      // tungsten
-                _ => match floors[index] {
-                    39 | 40 => Some((4, 0)), // sand / darksand
-                    _ => None,
-                },
-            };
+            let item = crate::game::content::floor_drop(floors[index], overlays[index]);
             if let Some((item, hardness)) = item {
                 let cell = ((y / ORE_CELL_TILES) * cells_x + (x / ORE_CELL_TILES)) as usize;
                 grid[cell].push(((x << 16) | y, item, hardness));
@@ -194,7 +219,13 @@ pub(crate) fn nearest_mineable_ore(
                     if *hardness > 1 || (carried_item >= 0 && item != &carried_item) {
                         continue;
                     }
-                    if blocked.contains(position) {
+                    if blocked.contains(position)
+                        || (crate::network::buildings::construction::base_block(world, *position)
+                            != 0
+                            && crate::network::buildings::construction::effective_block(
+                                world, *position,
+                            ) != 0)
+                    {
                         continue;
                     }
                     let target_x = (*position >> 16) as i16 as f32 * 8.0;

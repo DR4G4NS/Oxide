@@ -14,22 +14,10 @@ pub(crate) fn write_abilities(output: &mut Vec<u8>, unit: &EnemyUnit) -> Result<
     Ok(())
 }
 
-/// The Mono AI stores its stack in its mining accumulators until offload.
-/// Logic-controlled units and loaded saves can have a normal ItemStack.
+/// UnitEntity carries one item stack. Its owner stays the same across
+/// controller changes and when the unit becomes a payload.
 pub(crate) fn unit_stack(unit: &EnemyUnit) -> Option<(i16, i32)> {
-    let stack = unit
-        .items
-        .iter()
-        .copied()
-        .find(|&(_, count)| count > 0)
-        .or_else(|| {
-            (unit.unit_type == 20).then(|| {
-                (
-                    (unit.tertiary_attack_reload.round() as i16).saturating_sub(1),
-                    unit.secondary_attack_reload.round() as i32,
-                )
-            })
-        })?;
+    let stack = unit.items.iter().copied().find(|&(_, count)| count > 0)?;
     let (item, amount) = super::controller::valid_item_stack(stack.0, stack.1);
     (amount > 0).then_some((item, amount))
 }

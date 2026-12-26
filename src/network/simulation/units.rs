@@ -2143,12 +2143,19 @@ pub fn simulate_mono_mining(
         .unwrap_or(-1);
     let team = snapshot.team;
     let (core_x, core_y) = core_world_for_team(world, team);
-    if carried_amount >= 30 {
+    let Some(stats) = crate::game::unit_types::unit_stats(snapshot.unit_type) else {
+        return false;
+    };
+    let rate = crate::network::units::mining::mine_rate(world, team, stats);
+    if rate <= 0.0 || stats.mine_tier < 0 {
+        return false;
+    }
+    if carried_amount >= stats.item_capacity {
         // Depositing: drop the cached target so the next mining pass
         // re-acquires ore with the reset item filter.
         world.mono_mining_targets.remove(&unit_id);
         let distance = (core_x - snapshot.x).hypot(core_y - snapshot.y);
-        if distance <= 50.0 {
+        if distance <= stats.range {
             // Official MinerAI deposit (bytecode 158.1): when within
             // `unit.type.range` (50 u) of the core, hand the whole stack
             // over and emit Call.transferItemTo so the client animates the
@@ -2243,14 +2250,14 @@ pub fn simulate_mono_mining(
     let distance = (target_x - snapshot.x).hypot(target_y - snapshot.y);
     // Official mono.mineRange = 70 u: the mono flies to the ore and only
     // mines (beam on, mineTile set in the snapshot) once it is in range.
-    if distance > 70.0 {
+    if distance > stats.mine_range {
         return move_unit_toward(world, unit_id, target_x, target_y, delta_ticks);
     }
     if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
         unit.velocity_x = 0.0;
         unit.velocity_y = 0.0;
-        unit.attack_reload += delta_ticks.max(0.0) * 2.5;
-        if unit.attack_reload >= 50.0 + f32::from(hardness) * 15.0 {
+        unit.attack_reload += delta_ticks.max(0.0) * rate;
+        if unit.attack_reload >= crate::network::units::mining::mine_cost(stats, hardness) {
             unit.attack_reload = 0.0;
             if let Some(entry) = unit.items.iter_mut().find(|(held, _)| *held == item) {
                 entry.1 += 1;

@@ -64,7 +64,7 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         // mechanical 0.05/tick → 30; pneumatic 3.5/s → 35.
         325 => Some(30.0),
         326 => Some(35.0),
-        327 | 328 | 336 | 337 => Some(10.0),
+        327 | 328 | 335 | 337 => Some(10.0),
         331 => Some(40.0),
         332 => Some(60.0),
         334 => Some(30.0),
@@ -90,7 +90,8 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         299 => Some(150.0),
         323 => Some(30.0),
         324 => Some(80.0),
-        335 | 338 => Some(40.0),
+        336 => Some(30.0),
+        338 => Some(40.0),
         385 => Some(40.0),
         427 => Some(40.0),
         428 => Some(3_000.0),
@@ -120,8 +121,17 @@ pub(crate) fn set_crafter_liquid(tile: &mut DynamicTile, liquid: i16, amount: f3
     } else {
         tile.liquid_inventory.push((liquid, amount.max(0.0)));
     }
-    tile.liquid_inventory.retain(|(_, n)| *n > 0.000001);
-    tile.stored_liquid = if tile.block == 200 { 0 } else { 9 };
+    let threshold = if matches!(tile.block, 335 | 336) {
+        0.0
+    } else {
+        0.000001
+    };
+    tile.liquid_inventory.retain(|(_, n)| *n > threshold);
+    tile.stored_liquid = match tile.block {
+        200 => 0,
+        335 | 336 => 8,
+        _ => 9,
+    };
     tile.liquid_amount = tile
         .liquid_inventory
         .iter()
@@ -141,6 +151,8 @@ pub(crate) fn liquid_can_output(block: i16, liquid: i16) -> bool {
             | 322
             | 324
             | 330
+            | 335
+            | 336
             | 353
             | 360
             | 382
@@ -443,9 +455,10 @@ pub(crate) fn accept_liquid_from(
     let Some(capacity) = liquid_capacity(target.block) else {
         return 0.0;
     };
-    if matches!(target.block, 200 | 201) {
-        // GenericCrafter accepts only consumed liquids, never its products.
-        if target.block != 200 || liquid != 0 {
+    if matches!(target.block, 200 | 201 | 335 | 336) {
+        // Only consumed liquids enter these buildings. Each liquid has
+        // independent storage up to block.liquidCapacity.
+        if !matches!((target.block, liquid), (200, 0) | (335, 8) | (336, 8 | 9)) {
             return 0.0;
         }
         let current = stored_liquid_amount(&target, liquid);
