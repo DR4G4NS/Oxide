@@ -28,8 +28,8 @@ if [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync || "${OXIDE_SMOKE_SCENARIO:-}" == mini
     client_args+=("$OXIDE_SMOKE_SCENARIO")
     server_args+=(--mode sandbox)
     cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"
-elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == possession ]]; then
-    client_args+=(possession)
+elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == possession || "${OXIDE_SMOKE_SCENARIO:-}" == handoff ]]; then
+    client_args+=("$OXIDE_SMOKE_SCENARIO")
     python3 - "$project_dir/tools/smoke/smoke-unit-payload-world-1597.json" "$save_file" <<'PYTHON'
 import json, struct, sys, zlib
 from pathlib import Path
@@ -78,7 +78,11 @@ cleanup() {
 trap cleanup EXIT
 
 sleep 0.5
-java -cp "$desktop_jar:$class_dir" SmokeJoin1597 "$smoke_port" "${client_args[@]}"
+link=()
+if [[ "${OXIDE_SMOKE_SCENARIO:-}" == handoff ]]; then
+    link=(python3 tools/smoke/smoke_link.py "$smoke_port")
+fi
+"${link[@]}" java -cp "$desktop_jar:$class_dir" SmokeJoin1597 "$smoke_port" "${client_args[@]}"
 java -cp "$desktop_jar:$class_dir" SmokeJoin1597 "$smoke_port" join-only
 
 if ! grep -q "finished loading the world" "$server_log"; then

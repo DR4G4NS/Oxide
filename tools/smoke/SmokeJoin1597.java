@@ -192,7 +192,48 @@ public final class SmokeJoin1597 {
      * a flag that cannot be produced by the default controller. */
     private static final class Possession {
         final CountDownLatch playerFrames = new CountDownLatch(4);
-        volatile boolean requested;
+        final boolean delayed;
+        final CountDownLatch settled = new CountDownLatch(6), returned = new CountDownLatch(6);
+        volatile boolean requested, releasing, finalPosition;
+        volatile int movingFrames;
+
+        Possession(boolean delayed) {
+            this.delayed = delayed;
+        }
+
+        // Keep sending input across both controller changes. The position of
+        // the wrong body or a stale sequence must never reach the Dagger.
+        void input(Connection client, int id, boolean core, float x) {
+            var order = snapshot(client, id, 0);
+            if (!core) order.unitID = 3_000_000;
+            order.x = x;
+            client.sendUDP(order);
+        }
+
+        void handoff(Connection client) throws Exception {
+            for (int id=13; id<=60; id++) {
+                boolean old = id%7==0;
+                input(client,id,old,old?520f:392f+Math.min(id-12,24));
+                Thread.sleep(40);
+            }
+            // The earlier ID still refers to the current body.
+            for (int n=0; n<10; n++) input(client,22,false,510f);
+            finalPosition=true;
+            if (!settled.await(6, TimeUnit.SECONDS) || failure!=null || movingFrames<3)
+                throw new AssertionError("orders "+movingFrames+" last="+observed,failure);
+            releasing=true;
+            client.sendTCP(new mindustry.gen.UnitClearCallPacket());
+            Thread.sleep(150);
+            for (int id=61; id<=80; id++) {
+                input(client,id,false,470f);
+                Thread.sleep(40);
+            }
+            if (!returned.await(6,TimeUnit.SECONDS) || !client.isConnected() || failure!=null)
+                throw new AssertionError("return to logic "+observed,failure);
+            System.out.println("SMOKE_OK handoff client="+Version.buildString()
+                +" LogicAI->Player->LogicAI x=416 retainedLead=3 moving="+movingFrames);
+        }
+
         volatile Throwable failure;
         volatile String observed = "no unit frame";
 
@@ -210,24 +251,40 @@ public final class SmokeJoin1597 {
                 unit.readSync(arc.util.io.Reads.get(in));
                 unit.snapSync();
                 observed = unit.controller().getClass().getSimpleName() + " flag=" + unit.flag
-                    + " player=" + Vars.player.id + " team=" + unit.team;
+                    + " player=" + Vars.player.id + " team=" + unit.team + " x=" + unit.x;
                 if (in.available() != 0 || unit.type != mindustry.content.UnitTypes.dagger)
                     throw new AssertionError("incomplete Dagger frame");
+                if (delayed && requested) {
+                    if (!(unit.x>=392f && unit.x<=416f && unit.y==800f) || unit.flag!=37d)
+                        throw new AssertionError("stale position "+observed);
+                    if (unit.stack.amount!=3 || unit.stack.item!=mindustry.content.Items.lead)
+                        throw new AssertionError("inventory changed "+observed);
+                }
                 if (!requested) {
                     if (!(unit.controller() instanceof mindustry.ai.types.LogicAI) || unit.flag != 37d) return;
                     System.out.println("SMOKE_OK logic-before-possession " + observed);
                     var rpc = new mindustry.gen.UnitControlCallPacket();
                     rpc.unit = unit;
                     requested = true;
+                    if (delayed) {
+                        for (int id=1; id<=12; id++) input(connection,id,true,520f);
+                    }
                     connection.sendTCP(rpc);
                 } else if (unit.controller() == Vars.player && unit.flag == 37d) {
                     if (unit.stack.amount != 3 || unit.stack.item != mindustry.content.Items.lead)
                         throw new AssertionError("possessed stack changed");
                     playerFrames.countDown();
+                    if (unit.x>392f && unit.x<416f) movingFrames++;
+                    if (finalPosition && unit.x==416f) settled.countDown();
+                } else if (releasing && unit.controller() instanceof mindustry.ai.types.LogicAI
+                           && unit.flag==37d && unit.x==416f) {
+                    returned.countDown();
                 }
             } catch (Throwable error) {
                 failure = error;
-                while (playerFrames.getCount() > 0) playerFrames.countDown();
+                for (var latch : new CountDownLatch[]{playerFrames,settled,returned}) {
+                    while (latch.getCount()>0) latch.countDown();
+                }
             }
         }
     }
@@ -499,7 +556,10 @@ public final class SmokeJoin1597 {
         boolean mixed = builder || breaker;
         boolean sandbox=mixed && args[2].equals("sandbox");
         Mixed peers = mixed ? new Mixed(sandbox) : null;
-        Possession possession = args.length > 1 && args[1].equals("possession") ? new Possession() : null;
+        boolean delayed = args.length>1 && args[1].equals("handoff");
+        int connectPort = delayed ? Integer.parseInt(args[2]) : port;
+        Possession possession = delayed || (args.length>1 && args[1].equals("possession"))
+            ? new Possession(delayed) : null;
         boolean oldClient = args.length > 1 && args[1].equals("rules-previous");
         RuleTrace trace = args.length > 2 && (oldClient || args[1].equals("rules-current"))
             ? new RuleTrace(args) : null;
@@ -760,7 +820,7 @@ public final class SmokeJoin1597 {
 
         client.start();
         try {
-            client.connect(5000, "127.0.0.1", port, port);
+            client.connect(5000, "127.0.0.1", connectPort, connectPort);
             if (!joinedTraffic.await(10, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "timed out: world=" + world.size() + "/" + streamTotal.get()
@@ -793,6 +853,7 @@ public final class SmokeJoin1597 {
                 }
                 System.out.println("SMOKE_OK possession client=" + Version.buildString()
                     + " LogicAI->Player snapshots=4 retainedLead=3");
+                if (delayed) possession.handoff(client);
                 return;
             }
             if (mixed) {
