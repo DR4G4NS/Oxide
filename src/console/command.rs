@@ -114,6 +114,8 @@ pub enum ServerCommand {
     SubnetBan {
         action: Option<BanListAction>,
     },
+    /// `name-ban [add/remove/clear] [pattern]`
+    NameBan(NameBanAction),
     /// `dos-ban [add|remove <ip>]` — manage DOS bans.
     DosBan {
         action: Option<BanListAction>,
@@ -137,6 +139,14 @@ pub enum WhitelistAction {
     Add(String),
     Remove(String),
     Enable(bool),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum NameBanAction {
+    List,
+    Clear,
+    Add(String),
+    Remove(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -187,6 +197,7 @@ const COMMANDS: &[&str] = &[
     "playerlimit",
     "config",
     "subnet-ban",
+    "name-ban",
     "whitelist",
     "shuffle",
     "nextmap",
@@ -409,6 +420,21 @@ impl ServerCommand {
                 }),
                 _ => Some(ServerCommand::Unknown(trimmed.to_string())),
             },
+            "name-ban" => {
+                // Do not normalize whitespace or escapes within a pattern.
+                let pattern = || {
+                    trimmed[parts[0].len()..].trim_start()[args[0].len()..]
+                        .trim_start()
+                        .to_owned()
+                };
+                match args {
+                    [] => Some(Self::NameBan(NameBanAction::List)),
+                    ["clear"] => Some(Self::NameBan(NameBanAction::Clear)),
+                    ["add", _, ..] => Some(Self::NameBan(NameBanAction::Add(pattern()))),
+                    ["remove", _, ..] => Some(Self::NameBan(NameBanAction::Remove(pattern()))),
+                    _ => None,
+                }
+            }
             "subnet-ban" => match args {
                 [] => Some(ServerCommand::SubnetBan { action: None }),
                 [action, address] => match action.to_lowercase().as_str() {

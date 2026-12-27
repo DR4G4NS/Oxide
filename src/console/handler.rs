@@ -1,4 +1,6 @@
-use crate::console::command::{BanKind, BanListAction, ServerCommand, WhitelistAction};
+use crate::console::command::{
+    BanKind, BanListAction, NameBanAction, ServerCommand, WhitelistAction,
+};
 use crate::engine::tick::TickEngine;
 use crate::network::world::{NetworkControl, RuntimeCommand};
 use crate::state::administration::Administration;
@@ -108,6 +110,7 @@ impl ConsoleHandler {
         println!("admin <add|remove> <uuid|name> - Manage admins");
         println!("admins             - List all admins");
         println!("config [k [v]]     - Show/change name, desc, build, versionType, maxPlayers");
+        println!("name-ban [add|remove|clear] [regex] - Filter connecting names");
         println!("subnet-ban [add|remove <prefix>] - Ban an IP prefix");
         println!("dos-ban [add|remove <ip>] - Manage DOS bans");
         println!("say <message>      - Broadcast chat message");
@@ -237,6 +240,38 @@ impl ConsoleHandler {
             ServerCommand::Config { key, value } => {
                 self.manage_config(key.as_deref(), value.as_deref());
             }
+            ServerCommand::NameBan(action) => match action {
+                NameBanAction::List => {
+                    let names = self.admin.banned_names_list();
+                    let patterns = self.admin.name_patterns();
+                    if patterns.is_empty() && names.is_empty() {
+                        println!("No names are banned.");
+                    }
+                    for pattern in patterns {
+                        println!("Regex: {pattern}");
+                    }
+                    for name in names {
+                        println!("Literal: {name}");
+                    }
+                }
+                NameBanAction::Add(pattern) => match self.admin.add_name_pattern(&pattern) {
+                    Ok(true) => println!("Banned names by regex: {pattern}"),
+                    Ok(false) => println!("That name regex is already banned."),
+                    Err(error) => println!("Invalid name regex: {error}"),
+                },
+                NameBanAction::Remove(pattern) => {
+                    if self.admin.remove_name_pattern(&pattern) || self.admin.pardon_name(&pattern)
+                    {
+                        println!("Removed name ban: {pattern}");
+                    } else {
+                        println!("That name is not banned.");
+                    }
+                }
+                NameBanAction::Clear => {
+                    self.admin.clear_name_bans();
+                    println!("Cleared name bans.");
+                }
+            },
             ServerCommand::SubnetBan { action } => match action {
                 None => {
                     let subnets = self.admin.subnet_bans_list();
@@ -1037,6 +1072,56 @@ mod tests {
             );
         }
         assert!(rx.is_empty());
+    }
+
+    #[tokio::test]
+    async fn name_bans_preserve_escaped_characters_and_persist_valid_commands_only() {
+        let (handler, _rx) = harness("names");
+        let path = handler.admin.file_path();
+        handler.admin.ban_name("a.b");
+        for line in [
+            r"name-ban add ^[",
+            r"name-ban add ^Echo  [0-9]+$",
+            r"name-ban add ^Echo  [0-9]+$",
+            r"name-ban add (?i:Bad)\.",
+            "name-ban",
+        ] {
+            handler
+                .handle_command(ServerCommand::parse(line).unwrap())
+                .await;
+        }
+        let stored = Administration::with_file(path.clone());
+        assert_eq!(stored.name_patterns(), [r"^Echo  [0-9]+$", r"(?i:Bad)\."]);
+        assert!(stored.is_name_banned("ECHO  3"));
+        assert!(stored.is_name_banned("a.b"));
+        assert!(stored.is_name_banned("bad."));
+        for name in ["a-b", "echo 3", " echo  3", "echo  33 ", "bada"] {
+            assert!(!stored.is_name_banned(name));
+        }
+        for (line, count) in [
+            (r"name-ban remove ^echo  [0-9]+$", 2),
+            (r"name-ban remove ^Echo  [0-9]+$", 1),
+            ("name-ban clear", 0),
+        ] {
+            handler
+                .handle_command(ServerCommand::parse(line).unwrap())
+                .await;
+            stored.load();
+            assert_eq!(stored.name_patterns().len(), count);
+        }
+        assert!(!stored.is_name_banned("a.b"));
+        for line in [
+            "name-ban add",
+            "name-ban clear abc",
+            "name-ban remove",
+            "name-ban invalid",
+        ] {
+            assert!(matches!(
+                ServerCommand::parse(line),
+                Some(ServerCommand::Unknown(_))
+            ));
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     fn register(admin: &Administration, uuid: &str, name: &str, ip: &str) {

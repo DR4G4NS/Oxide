@@ -8,6 +8,7 @@ license = "Apache-2.0"
 [dependencies]
 tokio = { version = "1.38", features = ["full"] }
 rayon = "1.10"
+regex = "1"
 bytes = "1.6"
 byteorder = "1.5"
 lz4_flex = "0.11"

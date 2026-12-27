@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+mod names;
+
 use dashmap::{DashMap, DashSet};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,7 @@ struct PersistedAdminData {
     banned_uuids: Vec<String>,
     #[serde(default)]
     banned_names: Vec<String>,
+    name_patterns: Vec<String>,
     dos_banned_ips: Vec<String>,
     subnet_bans: Vec<String>,
     whitelist: Vec<String>,
@@ -95,9 +98,9 @@ fn default_round_wait_ticks() -> u32 {
 pub struct Administration {
     pub banned_ips: Arc<DashSet<String>>,
     pub banned_uuids: Arc<DashSet<String>>,
-    /// Official `Administration.bannedNames` (name bans; the connect check
-    /// `admins.isNameBanned(packet.name)` kicks with `KickReason.banned`).
+    /// Preserve literal entries written before the console accepted regexes.
     pub banned_names: Arc<DashSet<String>>,
+    name_patterns: Arc<RwLock<Vec<regex::Regex>>>,
     pub dos_banned_ips: Arc<DashSet<String>>,
     pub subnet_bans: Arc<DashSet<String>>,
     pub whitelist: Arc<DashSet<String>>,
@@ -184,6 +187,7 @@ impl Administration {
             banned_ips: Arc::new(DashSet::new()),
             banned_uuids: Arc::new(DashSet::new()),
             banned_names: Arc::new(DashSet::new()),
+            name_patterns: Default::default(),
             dos_banned_ips: Arc::new(DashSet::new()),
             subnet_bans: Arc::new(DashSet::new()),
             whitelist: Arc::new(DashSet::new()),
@@ -375,9 +379,19 @@ impl Administration {
         values
     }
 
-    /// Official `Administration.isNameBanned` (Administration.java): a name
-    /// ban is a normalized (trimmed, case-insensitive) substring match.
+    /// Run installed patterns against the original, untrimmed packet name.
     pub fn is_name_banned(&self, name: &str) -> bool {
+        if self
+            .name_patterns
+            .read()
+            .iter()
+            .any(|pattern| pattern.is_match(name))
+        {
+            return true;
+        }
+        if self.banned_names.is_empty() {
+            return false;
+        }
         let normalized = name.trim().to_ascii_lowercase();
         self.banned_names
             .iter()
@@ -846,6 +860,7 @@ impl Administration {
         for value in data.banned_names {
             self.banned_names.insert(value);
         }
+        self.load_name_patterns(data.name_patterns);
         self.dos_banned_ips.clear();
         for value in data.dos_banned_ips {
             self.dos_banned_ips.insert(value);
@@ -912,6 +927,7 @@ impl Administration {
             banned_ips: self.banned_ips_list(),
             banned_uuids: self.banned_uuids_list(),
             banned_names: self.banned_names_list(),
+            name_patterns: self.name_patterns(),
             dos_banned_ips: self.dos_banned_ips_list(),
             subnet_bans: self.subnet_bans_list(),
             whitelist: self.whitelist_list(),
@@ -1145,7 +1161,7 @@ const WARNING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120
 mod tests {
     use super::*;
 
-    fn temp_file(name: &str) -> PathBuf {
+    pub(super) fn temp_file(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "mindustry-admin-test-{}-{}.json",
             name,

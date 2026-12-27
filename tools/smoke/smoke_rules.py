@@ -48,6 +48,17 @@ def check_operator_commands(binary, trial, clients, port):
         wait_ready(server, log, "Headless Console Ready")
         send("pause on")
         wait_ready(server, log, "Console paused the game")
+        name_pattern = r"^OXIDE-160\.[59]$"
+        send(f"name-ban add {name_pattern}")
+        wait_ready(server, log, "Banned names by regex")
+        for section, (java, _, build) in clients.items():
+            rejected = folder / f"rejected-{section}.log"
+            with running([*java, "banned-" + section], rejected) as process:
+                if process.wait(timeout=25) or f"SMOKE_OK name-ban client={build}" not in rejected.read_text():
+                    raise RuntimeError(f"missing banned kick for {build}")
+                print(rejected.read_text().strip(), flush=True)
+        send(f"name-ban remove {name_pattern}")
+        wait_ready(server, log, "Removed name ban")
         active = []
         for section, (java, _, build) in clients.items():
             client_log = folder / f"{section}.log"

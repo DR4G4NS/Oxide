@@ -622,11 +622,15 @@ public final class SmokeJoin1597 {
         Possession possession = delayed || (args.length>1 && args[1].equals("possession"))
             ? new Possession(delayed) : null;
         OperatorTrace operator = args.length > 1 && args[1].startsWith("operator-") ? new OperatorTrace() : null;
-        boolean oldClient = args.length > 1 && (args[1].equals("rules-previous") || args[1].equals("operator-previous"));
+        boolean banned = args.length > 1 && args[1].startsWith("banned-");
+        boolean oldClient = args.length > 1 && (args[1].equals("rules-previous")
+            || args[1].equals("operator-previous") || args[1].equals("banned-previous"));
+        CountDownLatch rejected = new CountDownLatch(1);
+        AtomicBoolean nameRejected = new AtomicBoolean();
         RuleTrace trace = args.length > 2 && (oldClient || args[1].equals("rules-current"))
             ? new RuleTrace(args) : null;
         Version.init();
-        String name = mixed || trace != null || operator != null ? "oxide-" + Version.buildString() : "smoke-join";
+        String name = mixed || trace != null || operator != null || banned ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -686,6 +690,12 @@ public final class SmokeJoin1597 {
 
             @Override
             public synchronized void received(Connection connection, Object object) {
+                if (banned && object instanceof mindustry.gen.KickCallPacket2 kick) {
+                    kick.handled();
+                    nameRejected.set(kick.reason == Packets.KickReason.banned);
+                    rejected.countDown();
+                    return;
+                }
                 if(refresh!=null && object instanceof mindustry.gen.WorldDataBeginCallPacket){
                     refresh.begin();
                     confirmed.set(false);
@@ -873,7 +883,7 @@ public final class SmokeJoin1597 {
 
             @Override
             public void disconnected(Connection connection, DcReason reason) {
-                if (joinedTraffic.getCount() != 0) {
+                if (!banned && joinedTraffic.getCount() != 0) {
                     System.err.println(
                         "disconnected before post-join traffic: " + reason
                             + " protocolError=" + connection.getLastProtocolError());
@@ -884,6 +894,13 @@ public final class SmokeJoin1597 {
         client.start();
         try {
             client.connect(5000, "127.0.0.1", connectPort, connectPort);
+            if (banned) {
+                if (!rejected.await(10, TimeUnit.SECONDS) || streamTotal.get() >= 0 || !nameRejected.get()) {
+                    throw new AssertionError("expected banned kick before the world stream");
+                }
+                System.out.println("SMOKE_OK name-ban client=" + Version.buildString() + " reason=banned");
+                return;
+            }
             if (!joinedTraffic.await(10, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "timed out: world=" + world.size() + "/" + streamTotal.get()
