@@ -59,13 +59,19 @@ pub(crate) struct BuildingGroup {
     entries: Vec<(i32, u64)>,
     slots: std::collections::HashMap<i32, usize>,
     initialized: bool,
+    idle: std::collections::HashMap<i32, f32>,
+    sleeping: std::collections::HashMap<i32, u64>,
 }
 
 impl BuildingGroup {
     pub fn retire(&mut self, pos: i32, generation: u64) {
+        if self.sleeping.get(&pos) == Some(&generation) {
+            self.sleeping.remove(&pos);
+        }
         let Some(index) = self.slot(pos, generation) else {
             return;
         };
+        self.idle.remove(&pos);
         self.slots.remove(&pos);
         self.entries.swap_remove(index);
         if let Some(&(moved, _)) = self.entries.get(index) {
@@ -83,6 +89,8 @@ impl BuildingGroup {
         if !self.initialized {
             return;
         }
+        self.sleeping.remove(&pos);
+        self.idle.remove(&pos);
         if let Some(&i) = self.slots.get(&pos) {
             let old = self.entries[i].1;
             if generation == old {
@@ -94,6 +102,64 @@ impl BuildingGroup {
         self.entries.push((pos, generation));
     }
 
+    pub fn has_idle(&self) -> bool {
+        !self.idle.is_empty() || !self.sleeping.is_empty()
+    }
+
+    /// An active transfer or a proximity callback resets the clock. A
+    /// returning building is appended, even if its old slot is available.
+    pub fn wake(&mut self, pos: i32, generation: u64) {
+        if self.sleeping.get(&pos) == Some(&generation) {
+            self.placed(pos, generation);
+        } else if self.slot(pos, generation).is_some() {
+            self.idle.remove(&pos);
+        }
+    }
+
+    /// A removal during EntityGroup.update moves the last active instance
+    /// to the current slot. Visit that instance before advancing the cursor.
+    pub fn advance(
+        &mut self,
+        live: &std::collections::HashMap<i32, (u64, i16)>,
+        idle: &std::collections::HashMap<i32, bool>,
+        delta: f32,
+    ) -> &[(i32, u64)] {
+        self.reconcile(live);
+        if !self.sleeping.is_empty() {
+            let mut ready: Vec<_> = self
+                .sleeping
+                .iter()
+                .filter(|(p, _)| idle.get(p) == Some(&false))
+                .map(|(&p, &g)| (p, g))
+                .collect();
+            ready.sort_unstable_by_key(|&(p, g)| (g, p & 0xffff, p >> 16));
+            for (pos, generation) in ready {
+                self.wake(pos, generation);
+            }
+        }
+        let mut i = 0;
+        while i < self.entries.len() {
+            let (pos, generation) = self.entries[i];
+            match idle.get(&pos) {
+                Some(true) => {
+                    let clock = self.idle.entry(pos).or_default();
+                    *clock += delta;
+                    if *clock >= 60. {
+                        self.retire(pos, generation);
+                        self.sleeping.insert(pos, generation);
+                        continue;
+                    }
+                }
+                Some(false) => {
+                    self.idle.remove(&pos);
+                }
+                None => {}
+            }
+            i += 1;
+        }
+        &self.entries
+    }
+
     /// Cover bulk loads and changes made outside normal placement, such
     /// as a host switching maps. Map chunks use row-major order.
     pub fn reconcile(
@@ -101,6 +167,8 @@ impl BuildingGroup {
         live: &std::collections::HashMap<i32, (u64, i16)>,
     ) -> &[(i32, u64)] {
         self.initialized = true;
+        self.sleeping
+            .retain(|pos, age| live.get(pos).is_some_and(|(live_age, _)| live_age == age));
         let mut i = 0;
         while i < self.entries.len() {
             let (pos, generation) = self.entries[i];
@@ -110,10 +178,12 @@ impl BuildingGroup {
                 self.retire(pos, generation);
             }
         }
-        if self.entries.len() < live.len() {
+        if self.entries.len() + self.sleeping.len() < live.len() {
             let mut new: Vec<_> = live
                 .iter()
-                .filter(|(pos, _)| !self.slots.contains_key(pos))
+                .filter(|(pos, _)| {
+                    !self.slots.contains_key(pos) && !self.sleeping.contains_key(pos)
+                })
                 .map(|(&pos, &(age, _))| (pos, age))
                 .collect();
             new.sort_unstable_by_key(|&(p, age)| (age, p & 0xffff, p >> 16));

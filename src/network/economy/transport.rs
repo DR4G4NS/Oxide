@@ -166,6 +166,14 @@ pub(super) fn offer_plain_conveyor(
     belt.insert(&mut items, item, offset);
     if let Some(mut conveyor) = world.tiles.get_mut(&target_key) {
         belt.store(&mut conveyor, items);
+        let age = conveyor.generation;
+        drop(conveyor);
+        world
+            .game_state
+            .extras
+            .buildings
+            .lock()
+            .wake(target_key, age);
         true
     } else {
         false

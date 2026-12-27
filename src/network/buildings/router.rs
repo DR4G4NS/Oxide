@@ -126,10 +126,8 @@ pub(crate) fn route(
     true
 }
 
-/// Origins at the edge of a building. Preserve placement order where it
-/// exists. A map without generation numbers uses a stable angular order.
-pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)> {
-    let size = i32::from(block_stats(t.block).size);
+pub(super) fn edge_offsets(block: i16) -> Vec<(i32, i32)> {
+    let size = i32::from(block_stats(block).size);
     let bottom = -((size - 1) / 2);
     let top = size / 2;
     let mut offsets = Vec::with_capacity((4 * size) as usize);
@@ -139,6 +137,13 @@ pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)
     offsets.sort_by(|&(x, y), &(u, v)| {
         arc_angle(x as f32, y as f32).total_cmp(&arc_angle(u as f32, v as f32))
     });
+    offsets
+}
+
+/// Origins at the edge of a building. Preserve placement order where it
+/// exists. A map without generation numbers uses a stable angular order.
+pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)> {
+    let offsets = edge_offsets(t.block);
     let mut orders = Vec::with_capacity(offsets.len());
     for (x, y) in offsets {
         let px = (t.position >> 16) + x;

@@ -301,6 +301,21 @@ pub(crate) fn accept_liquid_from(
             }
         }
     }
+    // Conduit.acceptLiquid wakes the building even if a subsequent
+    // direction or contents check refuses the transfer.
+    if let Some(age) = world
+        .tiles
+        .get(&target_key)
+        .filter(|t| is_conduit(t.block))
+        .map(|t| t.generation)
+    {
+        world
+            .game_state
+            .extras
+            .buildings
+            .lock()
+            .wake(target_key, age);
+    }
     // LiquidVoid.handleLiquid records flow statistics but stores no liquid.
     // Return the whole offer so the source removes it synchronously.
     if dynamic_at(world, target_key).is_some_and(|target| target.block == 415) {

@@ -55,10 +55,10 @@ pub(crate) fn create_controller(world: &DynamicWorld, block: i16) {
 // Team changes and payload drops retain the existing controller.
 fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> PlacementChanges {
     super::area::placed(world, position);
-    if let Some((cells, block, generation)) = world
+    if let Some((cells, block, generation, team)) = world
         .tiles
         .get(&position)
-        .map(|t| (occupied_cells(position, &t), t.block, t.generation))
+        .map(|t| (occupied_cells(position, &t), t.block, t.generation, t.team))
     {
         if crate::game::content::block_stats(block).update {
             world
@@ -68,6 +68,7 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
                 .lock()
                 .placed(position, generation);
         }
+        super::activity::neighbors(world, position, block, Some(team));
         // A replacement has a fresh BuildingComp.healSuppressionTime.
         world.heal_suppression.remove(&position);
         crate::network::units::mining::update_ore_index(world, &cells, block);
@@ -255,6 +256,7 @@ fn retire_building(
         .buildings
         .lock()
         .retire(origin, tile.generation);
+    super::activity::neighbors(world, origin, tile.block, None);
     world.weapon_aims.remove(&(true, origin));
     let cells = occupied_cells(origin, tile);
     power::disconnect_building(world, origin);

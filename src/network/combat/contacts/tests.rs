@@ -1,3 +1,4 @@
+mod sleeping;
 use super::super::{
     abilities, advance_destruction,
     flight_order::Group,

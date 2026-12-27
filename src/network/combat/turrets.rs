@@ -318,18 +318,24 @@ fn buildings(
 ) -> bool {
     use crate::game::{building::FORCE, content::block_stats, turrets::combat_turret};
     load_base_turrets(world);
+    let mut idle = HashMap::new();
     let live: HashMap<_, _> = world
         .tiles
         .iter()
         .filter(|t| block_stats(t.block).update)
-        .map(|t| (*t.key(), (t.generation, t.block)))
+        .map(|t| {
+            if let Some(inactive) = crate::network::buildings::activity::idle(&t) {
+                idle.insert(*t.key(), inactive);
+            }
+            (*t.key(), (t.generation, t.block))
+        })
         .collect();
     let keys: Vec<_> = world
         .game_state
         .extras
         .buildings
         .lock()
-        .reconcile(&live)
+        .advance(&live, &idle, delta)
         .iter()
         .filter_map(|&(key, age)| {
             let block = live.get(&key)?.1;
