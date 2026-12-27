@@ -82,7 +82,11 @@ pub(crate) fn read_battery(t: &mut DynamicTile, status: f32) {
     if stats.buffered_power {
         let level = status.clamp(-0.000001, 1.);
         t.power_stored = (stats.power_capacity * level).max(0.);
-        t.building_data = Some(Box::new(super::data::BuildingData::Battery(level)));
+        if let Some(super::data::BuildingData::Battery(fraction)) = t.building_data.as_deref_mut() {
+            *fraction = level;
+        } else {
+            t.building_data = Some(Box::new(super::data::BuildingData::Battery(level)));
+        }
     }
 }
 

@@ -11697,3 +11697,5 @@ mod thermal_routes;
 mod weather;
 
 mod objectives;
+
+mod power_trace;

@@ -15,6 +15,8 @@ use crate::state::game_state::GameState;
 use dashmap::DashMap;
 
 use super::*;
+mod batteries;
+use batteries::Bank;
 
 pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
     let (production, demand, node_range, battery_capacity) = match block {
@@ -413,11 +415,13 @@ pub(crate) struct PowerComponentSnapshot {
 }
 
 pub(crate) fn power_role_vertices(world: &DynamicWorld) -> Vec<(DynamicTile, PowerRole)> {
-    world
+    let mut vertices: Vec<_> = world
         .tiles
         .iter()
         .filter_map(|tile| power_role(tile.block).map(|role| (tile.clone(), role)))
-        .collect()
+        .collect();
+    vertices.sort_unstable_by_key(|(t, _)| (t.generation, t.position));
+    vertices
 }
 
 pub(crate) fn snapshot_for_component(
@@ -475,21 +479,21 @@ pub(crate) fn power_component_at(
 /// graphs touching the back/front ports, then use PowerGraph.transferPower on
 /// every enabled battery in those components. Only flows back -> front.
 pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
-    let diodes: Vec<(i32, i32, i32, u8)> = world
+    let mut diodes: Vec<_> = world
         .tiles
         .iter()
-        .filter(|tile| tile.block == 305)
+        .filter(|tile| tile.block == 305 && tile.enabled)
         .map(|tile| {
             let back = offset_position(tile.position, (tile.rotation + 2) % 4);
             let front = offset_position(tile.position, tile.rotation);
-            (tile.position, back, front, tile.team)
+            (tile.generation, tile.position, back, front, tile.team)
         })
         .collect();
-    let vertices: Vec<(DynamicTile, PowerRole)> = world
-        .tiles
-        .iter()
-        .filter_map(|tile| power_role(tile.block).map(|role| (tile.clone(), role)))
-        .collect();
+    if diodes.is_empty() {
+        return;
+    }
+    diodes.sort_unstable();
+    let vertices = power_role_vertices(world);
     let components = power_graph_components(world, &vertices);
     let index_by_position: HashMap<i32, usize> = vertices
         .iter()
@@ -497,7 +501,7 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
         .map(|(index, (tile, _))| (tile.position, index))
         .collect();
 
-    for (_diode, back, front, team) in diodes {
+    for (_, _, back, front, team) in diodes {
         let Some(back_tile) = dynamic_at(world, back) else {
             continue;
         };
@@ -518,30 +522,19 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
         if back_component == front_component {
             continue;
         }
-        let back_batteries: Vec<(i32, f32)> = vertices
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (tile, role))| {
-                (components[index] == back_component && tile.enabled && role.battery_capacity > 0.0)
-                    .then_some((tile.position, role.battery_capacity))
-            })
-            .collect();
-        let front_batteries: Vec<(i32, f32)> = vertices
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (tile, role))| {
-                (components[index] == front_component
-                    && tile.enabled
-                    && role.battery_capacity > 0.0)
-                    .then_some((tile.position, role.battery_capacity))
-            })
-            .collect();
-        let back_snapshot = snapshot_for_component(world, &vertices, &components, back_component);
-        let front_snapshot = snapshot_for_component(world, &vertices, &components, front_component);
-        let back_capacity = back_snapshot.battery_capacity;
-        let back_stored = back_snapshot.battery_stored;
-        let front_capacity = front_snapshot.battery_capacity;
-        let front_stored = front_snapshot.battery_stored;
+        let bank = |id| {
+            Bank::collect(
+                world,
+                vertices
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, member)| (components[index] == id).then_some(member)),
+            )
+        };
+        let back_bank = bank(back_component);
+        let front_bank = bank(front_component);
+        let (back_capacity, back_stored) = (back_bank.capacity, back_bank.stored);
+        let (front_capacity, front_stored) = (front_bank.capacity, front_bank.stored);
         if back_capacity <= 0.0 || front_capacity <= 0.0 {
             continue;
         }
@@ -551,30 +544,9 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
         }
         let target_percentage = (front_stored + back_stored) / (front_capacity + back_capacity);
         let amount = (target_percentage * front_capacity - front_stored) / 2.0;
-        let amount = amount.clamp(0.0, front_capacity - front_stored);
-        if amount <= 0.0001 {
-            continue;
-        }
-        // PowerGraph.useBatteries multiplies every enabled battery by the
-        // same remaining-charge fraction.
-        let use_fraction = (amount / back_stored).clamp(0.0, 1.0);
-        for (position, capacity) in &back_batteries {
-            if let Some(mut battery) = world.tiles.get_mut(position) {
-                let stored = battery.power_stored.clamp(0.0, *capacity);
-                battery.power_stored = (stored * (1.0 - use_fraction)).clamp(0.0, *capacity);
-            }
-        }
-        // PowerGraph.chargeBatteries fills the same fraction of every
-        // battery's missing capacity.
-        let missing = (front_capacity - front_stored).max(0.0);
-        let charge_fraction = (amount / missing.max(0.000_001)).clamp(0.0, 1.0);
-        for (position, capacity) in &front_batteries {
-            if let Some(mut battery) = world.tiles.get_mut(position) {
-                let stored = battery.power_stored.clamp(0.0, *capacity);
-                battery.power_stored =
-                    (stored + (capacity - stored).max(0.0) * charge_fraction).clamp(0.0, *capacity);
-            }
-        }
+        let amount = amount.clamp(0., (front_capacity - front_stored).max(0.));
+        back_bank.transfer(Some(world), -amount);
+        front_bank.transfer(Some(world), amount);
     }
 }
 
@@ -625,6 +597,9 @@ pub(crate) fn calculate_power_network(
             }
             continue;
         }
+        // Vertices follow placement order. The graph walk may visit a
+        // consumer via several links, which must not reorder float sums.
+        component.sort_unstable();
         let produced_energy: f32 = component
             .iter()
             .map(|&i| vertices[i].1.production * delta)
@@ -635,48 +610,20 @@ pub(crate) fn calculate_power_network(
             .iter()
             .map(|&i| vertices[i].1.demand * (delta * vertices[i].0.modifiers.time_scale))
             .sum();
-        let stored: f32 = component
-            .iter()
-            .filter(|&&i| vertices[i].1.battery_capacity > 0.)
-            .map(|&i| vertices[i].0.power_stored)
-            .sum();
-        let capacity: f32 = component
-            .iter()
-            .map(|&i| vertices[i].1.battery_capacity)
-            .sum();
-        let missing = (capacity - stored).max(0.);
+        let bank = Bank::collect(world, component.iter().map(|&i| &vertices[i]));
         let diff = produced_energy - demanded_energy;
-        let surplus = diff > 0.000001;
-        let charge = if surplus { diff.min(missing) } else { 0. };
-        let discharge = if diff < -0.000001 {
-            (-diff).min(stored)
+        let surplus = diff > 1e-6;
+        let transferred = if diff.abs() > 1e-6 {
+            bank.transfer(delta_ticks.map(|_| world), diff)
         } else {
             0.
         };
-        let available = produced_energy + discharge - charge;
+        let available = produced_energy - transferred;
         let status = if demanded_energy.abs() <= 0.000001 {
-            f32::from(surplus || available.abs() > 0.000001 || stored.abs() > 0.000001)
+            f32::from(surplus || available.abs() > 0.000001 || bank.stored.abs() > 0.000001)
         } else {
             (available / demanded_energy).clamp(0., 1.)
         };
-        if delta_ticks.is_some() {
-            for index in component.iter().copied() {
-                let role = vertices[index].1;
-                if role.battery_capacity <= 0.0 {
-                    continue;
-                }
-                if let Some(mut tile) = world.tiles.get_mut(&vertices[index].0.position) {
-                    if discharge > 0.0 && stored > 0.0 {
-                        tile.power_stored -= discharge * (tile.power_stored / stored);
-                    }
-                    if charge > 0.0 && missing > 0.0 {
-                        let tile_missing = (role.battery_capacity - tile.power_stored).max(0.0);
-                        tile.power_stored += charge * (tile_missing / missing);
-                    }
-                    tile.power_stored = tile.power_stored.clamp(0.0, role.battery_capacity);
-                }
-            }
-        }
         for index in component {
             let tile = &vertices[index].0;
             let mut supplied = status;

@@ -78,6 +78,9 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportStatusStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportSupportStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportProjectorStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportForce.java"),
+         str(REPO_ROOT / "tools/inspect/ExportRegen.java"),
+         str(REPO_ROOT / "tools/inspect/ExportShockwave.java"),
          str(REPO_ROOT / "tools/inspect/ExportTransportStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportFieldStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBarrierStats.java"),
@@ -139,6 +142,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
          str(REPO_ROOT / "tools/inspect/CheckMixedDefense.java"),
+         str(REPO_ROOT / "tools/inspect/CheckGrid.java"),
          str(REPO_ROOT / "tools/inspect/CheckRegen.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwave.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwavePower.java"),
@@ -370,8 +374,10 @@ def main() -> int:
         if costs.returncode or costs.stdout != (REPO_ROOT / f"src/game/{family}.tsv").read_text():
             fail(f"{family} differ from initialized target JAR: {costs.stderr}")
         print(f"OK initialized {family}")
-    for family in ("Unit", "Block", "Environment", "Logic", "Status", "Support", "Projector", "Transport", "Field", "Barrier", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Environment", "Logic", "Status", "Support", "Projector", "Force", "Regen", "Shockwave", "Transport", "Field", "Barrier", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
+        if family in ("Force", "Regen", "Shockwave"):
+            exporter = [f"Export{family}"]
         if family in ("Barrel", "Ordnance"):
             exporter = ["ExportTurretStats", family.lower()]
         stats = subprocess.run(
@@ -733,6 +739,11 @@ def main() -> int:
             "artillery_over_multiple_core_cells_matches_the_shot_and_blast_radius",
             "guiding_and_healing_projectiles_choose_the_versioned_aim_before_weaving",
         ], "CheckProjectileMotion", f"OK Bullet motion and guidance build={target.build} samples=14110")
+        fixture_probe(jar_path, tmp_path, "OXIDE_GRID_FIXTURES", [
+            "solar_and_projector_demand_share_partially_charged_banks_across_ticks",
+            "chained_diodes_follow_placement_order_and_keep_disabled_buffers_isolated",
+        ], "CheckGrid", f"OK grid build={target.build} cases=12 ticks=11520 active=8628 "
+            "partial=2116 unpowered=2852 snapshots=480 diodeTicks=5760 changes=14227")
         fixture_probe(jar_path, tmp_path, "OXIDE_REGEN_FIXTURES", [
             "overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan",
         ], "CheckRegen", f"OK regen build={target.build} cases=12 ticks=17280 "
