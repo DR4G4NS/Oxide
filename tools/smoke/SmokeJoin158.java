@@ -242,6 +242,9 @@ public final class SmokeJoin158 {
                     }
                 } else if (object instanceof GameOverCallPacket) {
                     consolePackets.countDown();
+                } else if (object instanceof mindustry.gen.KickCallPacket2 kick) {
+                    kick.handled();
+                    if (kick.reason == Packets.KickReason.kick) consolePackets.countDown();
                 } else if (object instanceof KickCallPacket) {
                     consolePackets.countDown();
                 } else if (object instanceof BeginPlaceCallPacket) {

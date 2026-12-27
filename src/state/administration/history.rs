@@ -266,6 +266,28 @@ mod tests {
     }
 
     #[test]
+    fn early_ban_holds_address_only_and_cannot_shorten_a_voted_kick() {
+        let path = super::super::tests::temp_file("address-only");
+        let ip = "192.0.2.7";
+        let admin = Administration::with_file(path.clone());
+        admin.kick_address(ip, Duration::from_secs(35));
+        assert!(admin.player_record("candidate").is_none());
+        assert!(admin.kick_time("candidate", ip).is_some());
+        assert!(admin.kick_time("candidate", "192.0.2.8").is_none());
+        admin.handle_kicked("voted", ip, Duration::from_secs(3600));
+        admin.kick_address(ip, Duration::from_secs(30));
+        let admin = Administration::with_file(path.clone());
+        assert!(
+            admin
+                .kick_time("candidate", ip)
+                .unwrap()
+                .saturating_duration_since(std::time::Instant::now())
+                > Duration::from_secs(3500)
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn concurrent_registrations_survive_restart_and_shorter_kicks_keep_both_clocks() {
         let path = super::super::tests::temp_file("shared-joins");
         let admin = Administration::with_file(path.clone());

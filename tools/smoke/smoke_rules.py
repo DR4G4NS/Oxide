@@ -48,17 +48,17 @@ def check_operator_commands(binary, trial, clients, port):
         wait_ready(server, log, "Headless Console Ready")
         send("pause on")
         wait_ready(server, log, "Console paused the game")
-        name_pattern = r"^OXIDE-160\.[59]$"
-        send(f"name-ban add {name_pattern}")
-        wait_ready(server, log, "Banned names by regex")
-        for section, (java, _, build) in clients.items():
-            rejected = folder / f"rejected-{section}.log"
-            with running([*java, "banned-" + section], rejected) as process:
-                if process.wait(timeout=25) or f"SMOKE_OK name-ban client={build}" not in rejected.read_text():
-                    raise RuntimeError(f"missing banned kick for {build}")
-                print(rejected.read_text().strip(), flush=True)
-        send(f"name-ban remove {name_pattern}")
-        wait_ready(server, log, "Removed name ban")
+        def reconnect(role, expected):
+            attempts = []
+            for section, (java, _, build) in clients.items():
+                output = folder / f"{role}-{section}.log"
+                process = stack.enter_context(running([*java, role + "-" + section], output))
+                attempts.append((process, output, build))
+            for process, output, build in attempts:
+                if process.wait(timeout=25) or expected.format(build=build) not in output.read_text():
+                    raise RuntimeError(f"missing {role} result for {build}")
+                print(output.read_text().strip(), flush=True)
+
         active = []
         for section, (java, _, build) in clients.items():
             client_log = folder / f"{section}.log"
@@ -70,9 +70,25 @@ def check_operator_commands(binary, trial, clients, port):
             wait_ready(process, client_log, f"OPERATOR_WAVE {build}")
         send("fillitems")
         for process, client_log, build in active:
-            if process.wait(timeout=15) != 0 or f"SMOKE_OK operator client={build}" not in client_log.read_text():
+            wait_ready(process, client_log, f"SMOKE_OK operator client={build}")
+        send("\n".join(f"kick oxide-{build}" for _, _, build in active))
+        for process, client_log, build in active:
+            if process.wait(timeout=15) != 0 or f"SMOKE_OK expelled client={build}" not in client_log.read_text():
                 raise RuntimeError(f"incomplete command trace for {build}")
             print(client_log.read_text().strip(), flush=True)
+        reconnect("recent", "SMOKE_OK rejected client={build} reason=recentKick")
+        for uuid in ["CAcGBQQDAgE=", "AQIDBAUGBwg="]:
+            send(f"info {uuid}\npardon {uuid}")
+            wait_ready(server, log, f"Pardoned player: {uuid}")
+        if log.read_text().count("Times kicked: 1") != 2:
+            raise RuntimeError("wrong admin kick history")
+        reconnect("return", "ok reconnect=true")
+        name_pattern = r"^OXIDE-160\.[59]$"
+        send(f"name-ban add {name_pattern}")
+        wait_ready(server, log, "Banned names by regex")
+        reconnect("banned", "SMOKE_OK rejected client={build} reason=banned")
+        send(f"name-ban remove {name_pattern}")
+        wait_ready(server, log, "Removed name ban")
 
 
 def operator_changes():

@@ -610,7 +610,9 @@ public final class SmokeJoin1597 {
         int port = args.length == 0 ? 6567 : Integer.parseInt(args[0]);
         Mining mining=args.length>1 && args[1].equals("mining")?new Mining():null;
         Refresh refresh=args.length>1 && args[1].equals("sync")?new Refresh():null;
-        boolean joinOnly = args.length > 1 && args[1].equals("join-only");
+        String role = args.length > 1 ? args[1] : "";
+        boolean returning = role.startsWith("return-");
+        boolean joinOnly = returning || role.equals("join-only");
         boolean consoleMode = args.length > 1 && args[1].equals("console");
         boolean builder = args.length > 1 && args[1].equals("mixed-builder");
         boolean breaker = args.length > 1 && args[1].equals("mixed-breaker");
@@ -622,15 +624,17 @@ public final class SmokeJoin1597 {
         Possession possession = delayed || (args.length>1 && args[1].equals("possession"))
             ? new Possession(delayed) : null;
         OperatorTrace operator = args.length > 1 && args[1].startsWith("operator-") ? new OperatorTrace() : null;
-        boolean banned = args.length > 1 && args[1].startsWith("banned-");
-        boolean oldClient = args.length > 1 && (args[1].equals("rules-previous")
-            || args[1].equals("operator-previous") || args[1].equals("banned-previous"));
+        boolean blocked = role.startsWith("banned-") || role.startsWith("recent-");
+        Packets.KickReason expectedKick = role.startsWith("recent-") ? Packets.KickReason.recentKick
+            : blocked ? Packets.KickReason.banned : Packets.KickReason.kick;
+        boolean oldClient = role.endsWith("-previous");
         CountDownLatch rejected = new CountDownLatch(1);
-        AtomicBoolean nameRejected = new AtomicBoolean();
-        RuleTrace trace = args.length > 2 && (oldClient || args[1].equals("rules-current"))
+        CountDownLatch disconnected = new CountDownLatch(1);
+        AtomicBoolean correctReason = new AtomicBoolean();
+        RuleTrace trace = args.length > 2 && role.startsWith("rules-")
             ? new RuleTrace(args) : null;
         Version.init();
-        String name = mixed || trace != null || operator != null || banned ? "oxide-" + Version.buildString() : "smoke-join";
+        String name = mixed || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -692,9 +696,10 @@ public final class SmokeJoin1597 {
 
             @Override
             public synchronized void received(Connection connection, Object object) {
-                if (banned && object instanceof mindustry.gen.KickCallPacket2 kick) {
+                if (object instanceof mindustry.gen.KickCallPacket2 kick) {
                     kick.handled();
-                    nameRejected.set(kick.reason == Packets.KickReason.banned);
+                    correctReason.set(kick.reason == expectedKick);
+                    if (consoleMode && correctReason.get()) consolePackets.countDown();
                     rejected.countDown();
                     return;
                 }
@@ -885,7 +890,8 @@ public final class SmokeJoin1597 {
 
             @Override
             public void disconnected(Connection connection, DcReason reason) {
-                if (!banned && joinedTraffic.getCount() != 0) {
+                disconnected.countDown();
+                if (!blocked && joinedTraffic.getCount() != 0) {
                     System.err.println(
                         "disconnected before post-join traffic: " + reason
                             + " protocolError=" + connection.getLastProtocolError());
@@ -896,11 +902,12 @@ public final class SmokeJoin1597 {
         client.start();
         try {
             client.connect(5000, "127.0.0.1", connectPort, connectPort);
-            if (banned) {
-                if (!rejected.await(10, TimeUnit.SECONDS) || streamTotal.get() >= 0 || !nameRejected.get()) {
-                    throw new AssertionError("expected banned kick before the world stream");
+            if (blocked) {
+                if (!rejected.await(10, TimeUnit.SECONDS) || !disconnected.await(5, TimeUnit.SECONDS)
+                        || streamTotal.get() >= 0 || !correctReason.get()) {
+                    throw new AssertionError("expected " + expectedKick + " before the world stream and disconnect");
                 }
-                System.out.println("SMOKE_OK name-ban client=" + Version.buildString() + " reason=banned");
+                System.out.println("SMOKE_OK rejected client=" + Version.buildString() + " reason=" + expectedKick.name());
                 return;
             }
             if (!joinedTraffic.await(10, TimeUnit.SECONDS)) {
@@ -916,6 +923,11 @@ public final class SmokeJoin1597 {
                 }
                 System.out.println("SMOKE_OK operator client=" + Version.buildString()
                     + " paused=true wave=2 items=22 capacity=" + operator.capacity);
+                if (!rejected.await(15, TimeUnit.SECONDS) || !disconnected.await(5, TimeUnit.SECONDS)
+                        || !correctReason.get()) {
+                    throw new AssertionError("expected kick and TCP close after fillitems");
+                }
+                System.out.println("SMOKE_OK expelled client=" + Version.buildString() + " reason=kick");
                 return;
             }
             if(mining!=null){

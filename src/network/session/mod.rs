@@ -39,7 +39,7 @@ use crate::network::listener::valid_client_noop_payload;
 use crate::network::listener::withdraw_items_to_player;
 use crate::network::listener::SnapshotTarget;
 use crate::network::listener::*;
-use crate::network::packets::Packet;
+use crate::network::packets::{KickReason, Packet};
 use crate::network::protocol::*;
 use crate::network::world::core_position_for_team;
 use crate::network::world::{
@@ -178,6 +178,12 @@ pub async fn handle_tcp(
             None
         });
 
+    let disconnect = connection_state
+        .as_ref()
+        .map(|connection| connection.disconnect.clone())
+        .unwrap_or_else(|| tokio::sync::watch::Sender::new(None));
+    let mut close = disconnect.subscribe();
+
     let mut last_host_maps = store
         .load()
         .game_state
@@ -223,6 +229,18 @@ pub async fn handle_tcp(
         let tcp_deadline = tokio::time::Instant::now()
             + crate::network::listener::TCP_TIMEOUT.saturating_sub(last_tcp_read.elapsed());
         let frame = tokio::select! {
+            // The writer owns socket closure. Read a pre-existing request as
+            // well as new ones and release the watch guard before any await.
+            reason = async {
+                close.wait_for(Option::is_some).await.ok().and_then(|value|value.clone())
+            } => {
+                if let Some(reason)=reason {
+                    let message=kick_reason_frame(&reason)?;
+                    tokio::time::timeout(crate::network::listener::TCP_TIMEOUT,writer.write_all(&message)).await??;
+                }
+                return Ok(());
+            }
+
             result = read_frame(&mut reader) => {
                 last_tcp_read = std::time::Instant::now();
                 result.map_err(|err| {
@@ -386,47 +404,33 @@ pub async fn handle_tcp(
                     );
                     continue;
                 }
-                // Official NetServer.connect (158.1) validation order:
-                // idInUse null ids, id/name ban, recent kick, player limit
-                // (admin bypass), mods incompatibility, whitelist,
-                // version/type, strict duplicates, empty name, locale, build.
-                let ip = peer.ip().to_string();
-                // 1. uuid/usid null -> idInUse (the port always decodes a
-                //    uuid; the usid is not tracked per connection yet).
-                // 2. id ban (Administration.isIDBanned) and name ban
-                //    (Administration.isNameBanned) -> banned.
-                if admin.is_banned(&ip, &connect.uuid) {
-                    // Official NetServer sends KickCallPacket(58/59) with
-                    // reason banned(3) BEFORE closing. Writing the frame
-                    // directly to the TCP writer (round-73 A1): frames
-                    // enqueued on the outbound channel were dropped when the
-                    // session task exited, so the client only saw EOF.
-                    if let Ok(frame) = kick_reason_frame(3) {
-                        writer.write_all(&frame).await?;
-                    }
-                    return Err(Error::new(ErrorKind::PermissionDenied, "client is banned"));
+                if session_player.is_some() || joined || awaiting_confirm {
+                    writer
+                        .write_all(&kick_reason_frame(&KickReason::IdInUse)?)
+                        .await?;
+                    return Ok(());
                 }
+                let ip = peer.ip().to_string();
                 connect.name = raw_name(
                     &connect.name,
                     world.game_state.simulation_version
                         == crate::compat_target::SimulationVersion::Current,
                 );
-                if admin.is_name_banned(&connect.name) {
-                    if let Ok(frame) = kick_reason_frame(3) {
-                        // banned (direct write, round-73 A1)
-                        writer.write_all(&frame).await?;
-                    }
+                if admin.is_banned(&ip, &connect.uuid) || admin.is_name_banned(&connect.name) {
+                    let reason = KickReason::Banned;
+                    admin.kick_address(&ip, reason.cooldown());
+                    writer.write_all(&kick_reason_frame(&reason)?).await?;
                     return Ok(());
                 }
                 // 3. recent kick: `Time.millis() < getKickTime(uuid, ip)`
-                //    -> KickReason.recentKick (4) (M4: consulted by
+                //    -> KickReason.recentKick (5) (M4: consulted by
                 //    uuid+ip like Administration.getKickTime). Expired
                 //    cooldowns are cleared so the maps stay bounded.
                 if admin
                     .kick_time(&connect.uuid, &ip)
                     .is_some_and(|until| std::time::Instant::now() < until)
                 {
-                    if let Ok(frame) = kick_reason_frame(4) {
+                    if let Ok(frame) = kick_reason_frame(&KickReason::RecentKick) {
                         // recentKick (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
                     }
@@ -436,7 +440,7 @@ pub async fn handle_tcp(
                 // 4. player limit (admin bypass).
                 let current_players = world.player_sessions.len() as u32;
                 if admin.is_at_player_limit(current_players, &connect.uuid) {
-                    if let Ok(frame) = kick_reason_frame(14) {
+                    if let Ok(frame) = kick_reason_frame(&KickReason::PlayerLimit) {
                         // playerLimit (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
                     }
@@ -464,7 +468,7 @@ pub async fn handle_tcp(
                 }
                 // 6. whitelist (uuid; the usid is not tracked per player).
                 if !admin.is_whitelisted(&connect.uuid) {
-                    if let Ok(frame) = kick_reason_frame(13) {
+                    if let Ok(frame) = kick_reason_frame(&KickReason::Whitelist) {
                         // whitelist (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
                     }
@@ -473,11 +477,11 @@ pub async fn handle_tcp(
                 // 7. Version type and custom-client policy precede strict duplicate checks.
                 const SERVER_BUILD: i32 = crate::compat_target::CURRENT_PROTOCOL_BUILD;
                 const SERVER_TYPE: &str = "official";
-                let mut kick_reason: Option<u8> = None;
+                let mut kick_reason: Option<KickReason> = None;
                 if connect.version_type != SERVER_TYPE {
-                    kick_reason = Some(12); // typeMismatch
+                    kick_reason = Some(KickReason::TypeMismatch); // typeMismatch
                 } else if connect.version == -1 {
-                    kick_reason = Some(9); // customClient
+                    kick_reason = Some(KickReason::CustomClient); // customClient
                 }
                 // 8. strict duplicates (official `preventDuplicates =
                 //    headless && admins.isStrict()`): duplicate names ->
@@ -493,7 +497,7 @@ pub async fn handle_tcp(
                             .to_lowercase()
                             == wanted
                     }) {
-                        kick_reason = Some(6);
+                        kick_reason = Some(KickReason::NameInUse);
                     }
                 }
                 if kick_reason.is_none() && strict {
@@ -502,19 +506,23 @@ pub async fn handle_tcp(
                         .iter()
                         .any(|session| session.value().uuid == connect.uuid);
                     if duplicate_id {
-                        kick_reason = Some(7); // idInUse
+                        kick_reason = Some(KickReason::IdInUse); // idInUse
                     }
                 }
                 if kick_reason.is_none() {
                     connect.name = display_name(&connect.name);
                     if connect.name.trim_matches(|ch| ch <= ' ').is_empty() {
-                        kick_reason = Some(8);
+                        kick_reason = Some(KickReason::NameEmpty);
                     } else if connect.version != SERVER_BUILD {
-                        kick_reason = Some(if connect.version > SERVER_BUILD { 2 } else { 1 });
+                        kick_reason = Some(if connect.version > SERVER_BUILD {
+                            KickReason::ServerOutdated
+                        } else {
+                            KickReason::ClientOutdated
+                        });
                     }
                 }
                 if let Some(reason) = kick_reason {
-                    if let Ok(frame) = kick_reason_frame(reason) {
+                    if let Ok(frame) = kick_reason_frame(&reason) {
                         // version/type/nameEmpty/nameInUse/idInUse
                         // (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
@@ -1704,10 +1712,7 @@ pub async fn handle_tcp(
                     continue;
                 }
                 let target_connection_id = connection_for_player(target_id);
-                // Clone the connection and DROP the DashMap Ref immediately:
-                // the kick/ban branch removes the entry from the same map,
-                // and a live Ref would deadlock the shard write lock
-                // (project rule: never hold a Ref while mutating the map).
+                // Release the connection map before sending or persisting.
                 let Some(target_connection) = connections
                     .get(&target_connection_id)
                     .map(|connection| connection.clone())
@@ -1738,22 +1743,19 @@ pub async fn handle_tcp(
                             admin.ban_uuid(&target_session.uuid);
                             admin.ban_ip(&target_connection.ip.to_string());
                         }
-                        let reason = if action == 1 { 3 } else { 0 }; // banned / kick
-                        if let Ok(frame) = kick_reason_frame(reason) {
-                            enqueue_outbound(&target_connection, frame, true);
+                        let reason = if action == 1 {
+                            KickReason::Banned
+                        } else {
+                            KickReason::Kick
+                        };
+                        let duration = reason.cooldown();
+                        if target_connection.disconnect(reason) {
+                            admin.handle_kicked(
+                                &target_session.uuid,
+                                &target_connection.ip.to_string(),
+                                duration,
+                            );
                         }
-                        // M4: every production kick path goes through
-                        // `handleKicked(uuid, ip, duration)`; the official
-                        // AdminRequest kick uses `player.kick(reason)` with
-                        // duration 0, so no cooldown is registered.
-                        admin.handle_kicked(
-                            &target_session.uuid,
-                            &target_connection.ip.to_string(),
-                            std::time::Duration::ZERO,
-                        );
-                        let _ = admin.persist();
-                        // Dropping the sender makes the connection task exit.
-                        connections.remove(&target_connection_id);
                         info!(
                             "Admin {} {} player {}",
                             player.name,

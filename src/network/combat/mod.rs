@@ -1369,6 +1369,7 @@ mod tests {
                 critical_drops: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 last_keepalive_rtt_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 last_packet_epoch_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                disconnect: tokio::sync::watch::Sender::new(None),
                 outbound_queued: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             },
         );

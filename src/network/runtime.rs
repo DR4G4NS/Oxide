@@ -433,50 +433,46 @@ pub fn spawn_runtime_commands(
                         Err(err) => warn!("Could not load slot '{}': {}", slot, err),
                     }
                 }
-                RuntimeCommand::Kick(target) => {
-                    let target = target.to_lowercase();
-                    let payload = encode_typeio_string("Kicked by server console");
-                    if let Ok(payload) = payload {
-                        if let Ok(frame) = frame_generated_packet(KICK_PACKET_ID, &payload, false) {
-                            let mut matched = 0;
-                            for connection in connections.iter() {
-                                let name_matches = connection
-                                    .player_name
-                                    .read()
-                                    .as_ref()
-                                    .is_some_and(|name| name.to_lowercase() == target);
-                                if name_matches || connection.ip.to_string() == target {
-                                    enqueue_outbound(&connection, frame.clone(), true);
-                                    matched += 1;
-                                    // M4: every production kick path goes
-                                    // through handleKicked(uuid, ip,
-                                    // duration); the official console kick
-                                    // uses `kick(reason)` with duration 0
-                                    // (no cooldown registered).
-                                    let uuid = world
-                                        .player_sessions
-                                        .iter()
-                                        .find(|session| {
-                                            session.value().name.to_lowercase() == target
-                                                || session
-                                                    .value()
-                                                    .uuid
-                                                    .eq_ignore_ascii_case(&target)
-                                        })
-                                        .map(|session| session.value().uuid.clone());
-                                    if let Some(uuid) = uuid {
-                                        admin.handle_kicked(
-                                            &uuid,
-                                            &connection.ip.to_string(),
-                                            std::time::Duration::ZERO,
-                                        );
-                                    }
-                                }
-                            }
-                            if matched == 0 {
-                                warn!("No connected player matched '{}'", target);
-                            }
+                RuntimeCommand::Kick { target, reason } => {
+                    use crate::network::packets::KickReason;
+                    let wanted = target.to_lowercase();
+                    let mut matched = 0;
+                    let sessions: Vec<_> = world
+                        .player_sessions
+                        .iter()
+                        .map(|player| (player.id, player.uuid.clone(), player.name.clone()))
+                        .collect();
+                    for (id, uuid, name) in sessions {
+                        let Some(connection) = connections
+                            .get(&connection_for_player(id))
+                            .map(|entry| entry.value().clone())
+                        else {
+                            continue;
+                        };
+                        let ip = connection.ip.to_string();
+                        if name.to_lowercase() != wanted && ip != target && uuid != target {
+                            continue;
                         }
+                        if !connection.disconnect(reason.clone()) {
+                            continue;
+                        }
+                        matched += 1;
+                        admin.handle_kicked(&uuid, &ip, reason.cooldown());
+                        let notice = match reason {
+                            KickReason::Kick => {
+                                format!("[scarlet]{name}[scarlet] has been kicked by the server.")
+                            }
+                            KickReason::Banned => format!("[scarlet]{name} has been banned."),
+                            _ => continue,
+                        };
+                        if let Ok(frame) = encode_typeio_string(&notice).and_then(|payload| {
+                            frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false)
+                        }) {
+                            broadcast(&connections, frame);
+                        }
+                    }
+                    if matched == 0 {
+                        warn!("No matching player for kick '{}'", target);
                     }
                 }
                 RuntimeCommand::Say(message) => {

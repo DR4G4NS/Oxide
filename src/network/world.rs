@@ -1597,6 +1597,9 @@ pub struct PendingBreak {
 
 #[derive(Clone)]
 pub struct PendingConnection {
+    /// A one-shot, first-writer-wins request. A full snapshot queue cannot
+    /// drop a kick or force it behind hundreds of obsolete data frames.
+    pub disconnect: tokio::sync::watch::Sender<Option<crate::network::packets::KickReason>>,
     pub ip: IpAddr,
     /// Bounded server->client frame queue (P0-9): a slow consumer fills the
     /// queue, drops are counted, and the connection is torn down past the
@@ -1625,13 +1628,28 @@ pub struct PendingConnection {
     pub outbound_queued: Arc<std::sync::atomic::AtomicU64>,
 }
 
+impl PendingConnection {
+    pub(crate) fn disconnect(&self, reason: crate::network::packets::KickReason) -> bool {
+        self.disconnect.send_if_modified(|value| {
+            if value.is_some() {
+                return false;
+            }
+            *value = Some(reason);
+            true
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum RuntimeCommand {
     Save(String),
     /// Exports the current world as an official .msav save (v11).
     SaveMsav(String),
     Load(String),
-    Kick(String),
+    Kick {
+        target: String,
+        reason: crate::network::packets::KickReason,
+    },
     Say(String),
     GameOver,
     RunWave,

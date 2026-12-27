@@ -4,7 +4,7 @@ use super::codec::{Reads, Writes};
 use byteorder::{ReadBytesExt, WriteBytesExt};
 use std::io::{Error, ErrorKind, Read, Write};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KickReason {
     Kick,
     ClientOutdated,
@@ -26,6 +26,19 @@ pub enum KickReason {
 }
 
 impl KickReason {
+    /// NetConnection defaults to a 30-second timeout for an expulsion.
+    /// VoteSession may explicitly supply a longer duration.
+    pub(crate) fn cooldown(&self) -> std::time::Duration {
+        if matches!(
+            self,
+            Self::Kick | Self::Banned | Self::Vote | Self::Custom(_)
+        ) {
+            std::time::Duration::from_secs(30)
+        } else {
+            std::time::Duration::ZERO
+        }
+    }
+
     pub fn read<R: Read>(mut r: R) -> std::io::Result<Self> {
         let id = r.read_u8()?;
         match id {

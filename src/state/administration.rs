@@ -473,6 +473,20 @@ impl Administration {
         self.persist_quiet();
     }
 
+    /// A name or ID ban is checked before the connection owns a player.
+    /// Apply the address cooldown without creating a fictitious player.
+    pub(crate) fn kick_address(&self, ip: &str, duration: std::time::Duration) {
+        if duration.is_zero() {
+            return;
+        }
+        let until = std::time::Instant::now() + duration;
+        self.kicked_ips
+            .entry(ip.to_owned())
+            .and_modify(|end| *end = (*end).max(until))
+            .or_insert(until);
+        self.persist_quiet();
+    }
+
     /// Removes an expired kick cooldown (called on connect when the time
     /// has passed; also keeps the maps bounded).
     pub fn clear_kick_time(&self, uuid: &str, ip: &str) {

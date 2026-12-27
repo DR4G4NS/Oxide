@@ -2,6 +2,7 @@ use crate::console::command::{
     BanKind, BanListAction, NameBanAction, ServerCommand, WhitelistAction,
 };
 use crate::engine::tick::TickEngine;
+use crate::network::packets::KickReason;
 use crate::network::world::{NetworkControl, RuntimeCommand};
 use crate::state::administration::Administration;
 use crate::state::game_state::{GameMode, GameState};
@@ -187,7 +188,10 @@ impl ConsoleHandler {
                 self.network.send(RuntimeCommand::Load(slot));
             }
             ServerCommand::Kick { player } => {
-                self.network.send(RuntimeCommand::Kick(player));
+                self.network.send(RuntimeCommand::Kick {
+                    target: player,
+                    reason: KickReason::Kick,
+                });
             }
             ServerCommand::Ban { target, kind } => {
                 self.ban_target(&target, kind);
@@ -647,10 +651,10 @@ impl ConsoleHandler {
             self.admin.ban_ip(ip);
         }
         if let Some(name) = &kick_name {
-            // Immediate expulsion: the existing runtime Kick path emits a
-            // KickCallPacket (ID 58) to the matching connection. Reason-typed
-            // parity (KickReason.banned = 3) is documented in console_impl.md.
-            self.network.send(RuntimeCommand::Kick(name.clone()));
+            self.network.send(RuntimeCommand::Kick {
+                target: name.clone(),
+                reason: KickReason::Banned,
+            });
             info!("Banned and kicked connected player '{}'", name);
         } else {
             info!("Banned '{}' (no connected player to kick)", target);
@@ -969,7 +973,10 @@ impl ConsoleHandler {
             .map(|player| player.name.clone())
             .collect();
         for name in &names {
-            self.network.send(RuntimeCommand::Kick(name.clone()));
+            self.network.send(RuntimeCommand::Kick {
+                target: name.clone(),
+                reason: KickReason::ServerClose,
+            });
         }
         self.admin.clear_connections();
         self.state.stop_hosting();
@@ -1183,7 +1190,9 @@ mod tests {
         }
         assert!(handler.admin.is_admin(id));
         assert!(handler.admin.is_banned(ip, id));
-        assert!(matches!(rx.try_recv(),Ok(RuntimeCommand::Kick(target)) if target==name));
+        assert!(
+            matches!(rx.try_recv(),Ok(RuntimeCommand::Kick{target,reason:KickReason::Banned}) if target==name)
+        );
         handler
             .admin
             .handle_kicked(id, ip, std::time::Duration::from_secs(20));
@@ -1255,7 +1264,10 @@ mod tests {
         assert!(admin.is_banned("203.0.113.9", "uuid-player"));
         // Immediate expulsion: a KickCallPacket command is queued for the name.
         match rx.try_recv() {
-            Ok(RuntimeCommand::Kick(target)) => assert_eq!(target, "Attacker"),
+            Ok(RuntimeCommand::Kick {
+                target,
+                reason: KickReason::Banned,
+            }) => assert_eq!(target, "Attacker"),
             other => panic!("expected Kick command, got {:?}", other),
         }
         drop(handler);
@@ -1394,7 +1406,11 @@ mod tests {
         assert!(!handler.state.is_hosting.load(Ordering::SeqCst));
         assert!(handler.admin.connected_players_list().is_empty());
         let mut kicks = Vec::new();
-        while let Ok(RuntimeCommand::Kick(target)) = rx.try_recv() {
+        while let Ok(RuntimeCommand::Kick {
+            target,
+            reason: KickReason::ServerClose,
+        }) = rx.try_recv()
+        {
             kicks.push(target);
         }
         kicks.sort();

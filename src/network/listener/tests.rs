@@ -1140,6 +1140,7 @@ fn placement_power_configs_are_broadcast_immediately_for_every_changed_node() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -3614,6 +3615,7 @@ fn instant_deconstruct_emits_finish_in_the_same_apply_build_plans_call() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -3793,6 +3795,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -4126,6 +4129,7 @@ fn survival_break_plan_removes_stuck_constructblock() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -4366,6 +4370,7 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -7021,6 +7026,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -9499,6 +9505,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -10415,6 +10422,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -12246,6 +12254,7 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -12423,6 +12432,7 @@ fn enemy_splash_core_destruction_also_emits_game_over_call_packet() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -14741,6 +14751,7 @@ fn attack_victory_when_last_enemy_core_falls() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -14771,6 +14782,7 @@ fn attack_victory_when_last_enemy_core_falls() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -14806,6 +14818,7 @@ fn attack_mode_waves_destroy_player_core_and_game_over() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -14980,6 +14993,7 @@ fn client_plan_snapshot_forward_is_scoped_to_actor_team() {
                 critical_drops: Arc::new(AtomicU64::new(0)),
                 last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
                 last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+                disconnect: tokio::sync::watch::Sender::new(None),
                 outbound_queued: Arc::new(AtomicU64::new(0)),
             },
         );
@@ -16834,6 +16848,7 @@ fn client_command_dispatch_votekick_requires_players() {
                 critical_drops: Arc::new(AtomicU64::new(0)),
                 last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
                 last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+                disconnect: tokio::sync::watch::Sender::new(None),
                 outbound_queued: Arc::new(AtomicU64::new(0)),
             },
         );
@@ -16995,6 +17010,7 @@ fn player_spawn_resolves_to_own_team_core() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -17062,6 +17078,7 @@ fn pvp_game_over_is_per_team_elimination() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -17240,6 +17257,7 @@ fn maps_without_cores_fall_back_to_the_single_core() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -17321,6 +17339,7 @@ fn maps_without_cores_fall_back_to_the_single_core() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -18653,6 +18672,7 @@ fn reconnect_replaces_stale_uuid_session() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -18871,6 +18891,7 @@ fn bounded_outbound_drops_and_marks_slow_consumers() {
         critical_drops: Arc::new(AtomicU64::new(0)),
         last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
         last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+        disconnect: tokio::sync::watch::Sender::new(None),
         outbound_queued: Arc::new(AtomicU64::new(0)),
     };
     // Drain the queue until full: OUTBOUND_QUEUE_CAPACITY frames fit.
@@ -18890,6 +18911,15 @@ fn bounded_outbound_drops_and_marks_slow_consumers() {
     for _ in 0..16 {
         enqueue_outbound(&connection, vec![0xBB; 4], true);
     }
+    assert_eq!(connection.critical_drops.load(Ordering::Relaxed), 16);
+    // A forced disconnect has its own path and survives a late subscription.
+    // The first reason wins even if an operator acts twice before the writer.
+    assert!(connection.disconnect(KickReason::Kick));
+    assert!(!connection.disconnect(KickReason::ServerClose));
+    assert_eq!(
+        *connection.disconnect.subscribe().borrow(),
+        Some(KickReason::Kick)
+    );
     assert_eq!(connection.critical_drops.load(Ordering::Relaxed), 16);
     // The receiver still sees the accepted frames.
     assert_eq!(rx.try_recv().unwrap(), vec![0xAA; 4]);
@@ -18996,6 +19026,7 @@ fn p03_admin_request_decoders_match_desktop_158_layouts() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
         &test_admin(),
@@ -19667,6 +19698,7 @@ fn handshake_pending(
         critical_drops: Arc::new(AtomicU64::new(0)),
         last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
         last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+        disconnect: tokio::sync::watch::Sender::new(None),
         outbound_queued: Arc::new(AtomicU64::new(0)),
     }
 }
@@ -20160,7 +20192,19 @@ fn p1_connect_validation_rejects_name_bans_mods_and_strict_duplicates() {
     assert_eq!(packet[0], KICK_PACKET_ID);
     assert!(packet.len() > 1, "string payload follows");
     // Reason kicks keep the ordinal layout (KickCallPacket2, id 59).
-    let reason_frame = kick_reason_frame(3).unwrap();
+    for reason in [KickReason::Kick, KickReason::Banned, KickReason::Vote] {
+        assert_eq!(reason.cooldown().as_secs(), 30);
+    }
+    for reason in [
+        KickReason::ServerClose,
+        KickReason::RecentKick,
+        KickReason::Gameover,
+        KickReason::NameEmpty,
+        KickReason::PlayerLimit,
+    ] {
+        assert!(reason.cooldown().is_zero());
+    }
+    let reason_frame = kick_reason_frame(&KickReason::Banned).unwrap();
     assert_eq!(reason_frame[2], KICK_2_PACKET_ID);
     assert_eq!(reason_frame[6], 3, "banned ordinal");
 }
@@ -20622,6 +20666,7 @@ fn completed_client_plans_never_rebroadcast_construct_finish() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -21214,12 +21259,22 @@ fn kick_call_packet2_layout_matches_jar() {
         (0u8, 0u8), // kick
         (1, 1),     // clientOutdated
         (2, 2),     // serverOutdated
+        (3, 3),     // banned
+        (4, 4),     // gameover
+        (5, 5),     // recentKick
+        (6, 6),     // nameInUse
+        (7, 7),     // idInUse
         (8, 8),     // nameEmpty
         (9, 9),     // customClient
+        (10, 10),   // serverClose
+        (11, 11),   // vote
         (12, 12),   // typeMismatch
+        (13, 13),   // whitelist
+        (14, 14),   // playerLimit
+        (15, 15),   // serverRestarting
     ] {
-        let frame = kick_reason_frame(reason).unwrap();
-        assert_eq!(frame[2], KICK_2_PACKET_ID, "packet id must be 59");
+        let frame = kick_reason_frame(&KickReason::read(&[reason][..]).unwrap()).unwrap();
+        assert_eq!(frame[2], KICK_2_PACKET_ID, "expected KickCallPacket2");
         // wire format: u16 len + id + u16 payload len + compress byte + payload
         let data = &frame[6..];
         assert_eq!(data, &[expected], "kick reason payload for {reason}");

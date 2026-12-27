@@ -1,5 +1,5 @@
 use crate::network::codec::{read_packet, write_tcp_packet, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE};
-use crate::network::packets::Packet;
+use crate::network::packets::{KickReason, Packet};
 use crate::state::administration::Administration;
 use crate::state::game_state::{GameMode, GameState};
 use dashmap::DashMap;
@@ -701,6 +701,7 @@ impl NetworkListener {
                         critical_drops: Arc::new(AtomicU64::new(0)),
                         last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
                         last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+                        disconnect: tokio::sync::watch::Sender::new(None),
                         outbound_queued: Arc::new(AtomicU64::new(0)),
                     },
                 );
@@ -1189,9 +1190,8 @@ pub(crate) fn handle_client_command(
                                 .as_ref()
                                 .is_some_and(|name| name.to_lowercase() == target_lower);
                             if name_matches {
-                                if let Ok(frame) = kick_reason_frame(11) {
-                                    // vote
-                                    enqueue_outbound(entry.value(), frame, true);
+                                if !entry.disconnect(KickReason::Vote) {
+                                    continue;
                                 }
                                 // M4: official VoteSession kicks with
                                 // `Player.kick(KickReason.vote,
@@ -1263,8 +1263,12 @@ pub(crate) fn handle_client_command(
 /// 5 recentKick, 6 nameInUse, 7 idInUse, 8 nameEmpty, 9 customClient,
 /// 10 serverClose, 11 vote, 12 typeMismatch, 13 whitelist, 14 playerLimit,
 /// 15 serverRestarting, 16 custom.
-pub(crate) fn kick_reason_frame(reason: u8) -> std::io::Result<Vec<u8>> {
-    let payload = vec![reason];
+pub(crate) fn kick_reason_frame(reason: &KickReason) -> std::io::Result<Vec<u8>> {
+    if let KickReason::Custom(message) = reason {
+        return kick_message_frame(message);
+    }
+    let mut payload = Vec::with_capacity(1);
+    reason.write(&mut payload)?;
     frame_generated_packet(KICK_2_PACKET_ID, &payload, false)
 }
 

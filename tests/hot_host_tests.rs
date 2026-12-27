@@ -51,6 +51,7 @@ fn test_connection(
         critical_drops: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         last_keepalive_rtt_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         last_packet_epoch_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        disconnect: tokio::sync::watch::Sender::new(None),
         outbound_queued: Arc::new(std::sync::atomic::AtomicU64::new(0)),
     };
     (connection, outbound_rx)
