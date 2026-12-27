@@ -659,7 +659,6 @@ impl NetworkListener {
         udp_socket: Arc<UdpSocket>,
         std_udp: Arc<std::net::UdpSocket>,
     ) {
-        let state = self.state.clone();
         let admin = self.admin.clone();
         tokio::spawn(async move {
             loop {
@@ -705,9 +704,7 @@ impl NetworkListener {
                         outbound_queued: Arc::new(AtomicU64::new(0)),
                     },
                 );
-                state.players_count.fetch_add(1, Ordering::Relaxed);
                 let task_connections = connections.clone();
-                let task_state = state.clone();
                 let task_admin = admin.clone();
                 let teardown_admin = admin.clone();
                 let task_store = store.clone();
@@ -783,7 +780,6 @@ impl NetworkListener {
                     if task_world.players.remove(&unit_id).is_some() {
                         task_world.persistence_dirty.store(true, Ordering::Relaxed);
                     }
-                    task_state.players_count.fetch_sub(1, Ordering::Relaxed);
                 });
             }
         });

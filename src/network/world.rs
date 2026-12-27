@@ -722,9 +722,7 @@ pub struct DynamicWorld {
     pub(crate) team_build_plans: parking_lot::RwLock<crate::engine::typeio::TeamBlocks>,
     /// Global logic flags (setflag/getflag), keyed by name.
     pub logic_flags: DashMap<String, f64>,
-    /// Drill progress (ticks) for prebuilt map drills (SOL-001: base
-    /// buildings participate in production; their output feeds the team
-    /// core directly because map conveyor networks are not simulated).
+    /// Progress for old base-only records. MSAV buildings use live tiles.
     pub(crate) base_drill_progress: DashMap<i32, f32>,
     /// Craft progress (ticks) for prebuilt map item factories.
     pub(crate) base_factory_progress: DashMap<i32, f32>,

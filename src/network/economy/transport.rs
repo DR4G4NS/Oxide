@@ -282,15 +282,8 @@ pub(crate) fn aligned_conveyor_next_max(world: &DynamicWorld, tile: &DynamicTile
     (1.0 - (CONVEYOR_ITEM_SPACE - next_min).max(0.0)).clamp(0.0, 1.0)
 }
 
-/// SOL-001: prebuilt map drills (base_buildings) produce their ore into the
-/// owning team's core. The official map's conveyor network is not simulated,
-/// so output feeds the core directly (documented approximation). Progress
-/// uses the same official timing as dynamic drills (DrillBlock: delay =
-/// drillTime + hardness*50, one item per delay ticks).
-/// SOL-001: prebuilt map item factories (base_buildings with a
-/// `factory_recipe`) craft from the owning team's core and deliver the
-/// output to the core (documented approximation: the map's conveyor network
-/// is not simulated). Timing matches official `craft_time` ticks.
+/// Compatibility for legacy saves with a base entry but no live tile.
+/// MSAV factories have a DynamicTile and use normal inventory routing.
 pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) -> bool {
     // Only old saves without a live building use this core-backed path.
     // Dynamic factories must consume local stacks once in the crafting pass.
@@ -373,6 +366,7 @@ pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) ->
     changed
 }
 
+/// Only a legacy drill lacking a live tile sends ore directly to the core.
 pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bool {
     let keys: Vec<i32> = world
         .base_buildings

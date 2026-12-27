@@ -54,7 +54,7 @@ def check_operator_commands(binary, trial, clients, port):
                 output = folder / f"{role}-{section}.log"
                 cmd = [*java, role + "-" + section]
                 if role == "return":
-                    cmd.extend([folder / build, folder / "live"])
+                    cmd.extend([folder / build, folder / "live", str(len(attempts))])
                 process = stack.enter_context(running(cmd, output))
                 attempts.append((process, output, build))
             if role == "return":
@@ -72,6 +72,8 @@ def check_operator_commands(binary, trial, clients, port):
                 send("playerlimit 2")
                 wait_ready(server, log, "Player limit is now 2.")
             for process, output, build in attempts:
+                if role == "return":
+                    wait_ready(process, output, f"SMOKE_OK roster client={build} phase=confirmed players=2")
                 if process.wait(timeout=25) or expected.format(build=build) not in output.read_text():
                     raise RuntimeError(f"missing {role} result for {build}")
                 print(output.read_text().strip(), flush=True)

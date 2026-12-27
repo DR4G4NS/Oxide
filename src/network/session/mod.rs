@@ -668,15 +668,6 @@ pub async fn handle_tcp(
                     chat_rate: crate::network::listener::ChatRateLimiter::new(),
                 };
                 session_player = Some(session);
-                // Track the connected player for console `players`/`ban <name>`
-                // (impl-console Administration registry; unregistered in teardown).
-                admin.register_connection(crate::state::administration::ConnectedPlayer {
-                    uuid: session_player.as_ref().unwrap().uuid.clone(),
-                    name: session_player.as_ref().unwrap().name.clone(),
-                    ip: peer.ip().to_string(),
-                    player_id: session_player.as_ref().unwrap().id,
-                    unit_id: session_player.as_ref().unwrap().unit_id,
-                });
                 send_world_stream(&mut writer, &world_stream).await?;
                 awaiting_confirm = true;
             }
@@ -687,6 +678,9 @@ pub async fn handle_tcp(
                 if joined && !awaiting_confirm {
                     continue;
                 }
+                let active = login.as_mut().ok_or_else(|| {
+                    Error::new(ErrorKind::InvalidData, "ConnectConfirm before admission")
+                })?;
                 joined = true;
                 awaiting_confirm = false;
                 let refreshed = std::mem::take(&mut refreshing);
@@ -710,6 +704,12 @@ pub async fn handle_tcp(
                         "ConnectConfirm before ConnectPacket",
                     )
                 })?;
+                active.confirm(
+                    &world.game_state.players_count,
+                    &player.name,
+                    &peer.ip().to_string(),
+                    player.unit_id,
+                );
                 world.player_sessions.insert(player.unit_id, player.clone());
                 if !refreshed {
                     send_player_spawn(&mut writer, player, &world).await?;

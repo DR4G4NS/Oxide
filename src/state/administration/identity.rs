@@ -5,7 +5,13 @@
 use super::Administration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc,
+    },
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ClientKey([u8; 32]);
@@ -60,9 +66,26 @@ pub(crate) struct ClientLogin {
     id: i32,
     uuid: String,
     key: ClientKey,
+    confirmed: Option<Arc<AtomicU32>>,
 }
 
 impl ClientLogin {
+    /// Discovery, the console and the dashboard count players after
+    /// ConnectConfirm. A world refresh may confirm the same player again.
+    pub(crate) fn confirm(&mut self, count: &Arc<AtomicU32>, name: &str, ip: &str, unit_id: i32) {
+        if self.confirmed.is_none() {
+            count.fetch_add(1, Ordering::Relaxed);
+            self.confirmed = Some(count.clone());
+        }
+        self.admin.register_connection(super::ConnectedPlayer {
+            uuid: self.uuid.clone(),
+            name: name.to_owned(),
+            ip: ip.to_owned(),
+            player_id: self.id,
+            unit_id,
+        });
+    }
+
     pub(crate) fn is_admin(&self) -> bool {
         self.admin.admin_for_client(&self.uuid, self.key)
     }
@@ -70,6 +93,9 @@ impl ClientLogin {
 
 impl Drop for ClientLogin {
     fn drop(&mut self) {
+        if let Some(count) = self.confirmed.take() {
+            count.fetch_sub(1, Ordering::Relaxed);
+        }
         self.admin.identities.write().online.remove(&self.id);
         self.admin
             .connected_players
@@ -151,6 +177,7 @@ impl Administration {
             id,
             uuid: uuid.to_string(),
             key,
+            confirmed: None,
         })
     }
 
@@ -175,6 +202,33 @@ impl Administration {
 mod tests {
     use super::super::tests::temp_file;
     use super::*;
+
+    #[test]
+    fn pending_world_loads_and_repeated_confirms_do_not_inflate_the_roster() {
+        let path = temp_file("confirmed");
+        let admin = Administration::with_file(path.clone());
+        let count = Arc::new(AtomicU32::new(0));
+        let key = ClientKey::new("device");
+        let blocked = admin.begin_login(1, "A", key).unwrap();
+        drop(blocked);
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        let mut a = admin.begin_login(2, "A", key).unwrap();
+        let mut b = admin.begin_login(3, "B", ClientKey::new("second")).unwrap();
+        assert!(admin.connected_players_list().is_empty());
+        a.confirm(&count, "Alpha", "127.0.0.1", 1);
+        a.confirm(&count, "Alpha", "127.0.0.1", 3);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        assert_eq!(admin.find_connected_by_uuid("A").unwrap().unit_id, 3);
+        b.confirm(&count, "Beta", "127.0.0.2", 2);
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+        drop(b);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        assert!(admin.find_connected_by_uuid("B").is_none());
+        drop(a);
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        assert!(admin.connected_players_list().is_empty());
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn membership_changes_bind_to_the_admitted_client_after_reload() {

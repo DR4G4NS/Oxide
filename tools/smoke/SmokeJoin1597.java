@@ -45,7 +45,7 @@ import mindustry.world.Tile;
  * Exercises the official JAR on real ArcNet TCP/UDP sockets.
  */
 public final class SmokeJoin1597 {
-    private static void discover(int port, RuleTrace trace) throws Exception {
+    private static Host discover(int port, RuleTrace trace) throws Exception {
         var request = ByteBuffer.allocate(64);
         new ArcNetProvider.PacketSerializer().write(request, arc.net.FrameworkMessage.discoverHost);
         try (var socket = new java.net.DatagramSocket()) {
@@ -65,6 +65,19 @@ public final class SmokeJoin1597 {
             }
             System.out.println("SMOKE_OK discovery client=" + Version.buildString()
                 + " build=" + host.version + " mode=" + host.mode.name() + " trailing=0");
+            return host;
+        }
+    }
+
+    private static void checkPlayers(int port, int expected, String phase) {
+        try {
+            Host host = discover(port, null);
+            if (host.players!=expected)
+                throw new AssertionError(phase+" roster expected="+expected+" actual="+host.players);
+            System.out.println("SMOKE_OK roster client="+Version.buildString()
+                +" phase="+phase+" players="+host.players);
+        } catch (Exception ex) {
+            throw new AssertionError(phase+" discovery", ex);
         }
     }
 
@@ -760,7 +773,10 @@ public final class SmokeJoin1597 {
                     if (world.size() == streamTotal.get()
                             && confirmed.compareAndSet(false, true)) {
                         loadWorld(world.toByteArray(), name);
-                        if (returning && !Vars.player.admin) throw new AssertionError("missing admin after reconnect");
+                        if (returning) {
+                            if (!Vars.player.admin) throw new AssertionError("missing admin after reconnect");
+                            checkPlayers(port,Integer.parseInt(args[4]),"loaded");
+                        }
                         if(refresh!=null)refresh.loaded();
                         connection.sendTCP(new ConnectConfirmCallPacket());
                         if ((possession != null || contest != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
@@ -961,6 +977,7 @@ public final class SmokeJoin1597 {
                 if (packet == null) throw new AssertionError("missing ArcNet connection");
                 System.out.println("REGISTERED " + Version.buildString());
                 awaitGate(args[2]);
+                checkPlayers(port,Integer.parseInt(args[4]),"registered");
                 client.sendTCP(packet);
             }
             if (blocked) {
@@ -1070,6 +1087,8 @@ public final class SmokeJoin1597 {
                 if (returning) {
                     System.out.println("REJOINED " + Version.buildString() + " admin=true");
                     awaitGate(args[3]);
+                    client.sendTCP(new ConnectConfirmCallPacket());
+                    checkPlayers(port,2,"confirmed");
                 }
                 Thread.sleep(1200);
                 if (!client.isConnected()) {
