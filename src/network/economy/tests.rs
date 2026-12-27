@@ -8915,19 +8915,13 @@ fn auto_door_opens_for_allied_ground_unit_and_closes_when_gone() {
     ally.team = 1;
     world.enemies.insert(ally.id, ally);
 
-    assert!(simulate_auto_doors(
-        &world,
-        &crate::network::outbound::NOOP,
-        20.0
-    ));
+    *world.game_state.simulation_time.write() += 20.0;
+    assert!(simulate_auto_doors(&world, &crate::network::outbound::NOOP));
     assert!(world.tiles.get(&pos).unwrap().door_open);
 
     world.enemies.clear();
-    assert!(simulate_auto_doors(
-        &world,
-        &crate::network::outbound::NOOP,
-        20.0
-    ));
+    *world.game_state.simulation_time.write() += 20.0;
+    assert!(simulate_auto_doors(&world, &crate::network::outbound::NOOP));
     assert!(!world.tiles.get(&pos).unwrap().door_open);
 }
 
@@ -8941,10 +8935,10 @@ fn auto_door_ignores_enemies_and_flying_allies() {
 
     let enemy = ground_unit_on_tile(1, 0, pos, 100.0, 0.0); // team 2
     world.enemies.insert(enemy.id, enemy);
+    *world.game_state.simulation_time.write() += 20.0;
     assert!(!simulate_auto_doors(
         &world,
-        &crate::network::outbound::NOOP,
-        20.0
+        &crate::network::outbound::NOOP
     ));
     assert!(!world.tiles.get(&pos).unwrap().door_open);
     world.enemies.clear();
@@ -8952,10 +8946,10 @@ fn auto_door_ignores_enemies_and_flying_allies() {
     let mut flare = ground_unit_on_tile(2, 15, pos, 100.0, 1.0);
     flare.team = 1;
     world.enemies.insert(flare.id, flare);
+    *world.game_state.simulation_time.write() += 20.0;
     assert!(!simulate_auto_doors(
         &world,
-        &crate::network::outbound::NOOP,
-        20.0
+        &crate::network::outbound::NOOP
     ));
     assert!(!world.tiles.get(&pos).unwrap().door_open);
 }

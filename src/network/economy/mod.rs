@@ -102,8 +102,10 @@ pub(crate) use factories::{
 
 mod projectors;
 pub(crate) use projectors::{mender_spec, simulate_menders, simulate_overdrives};
+pub(crate) mod doors;
 pub(crate) mod regen;
 mod repair;
+pub(crate) use doors::advance as simulate_auto_doors;
 pub(crate) mod stations;
 pub(crate) use regen::{advance as simulate_regen_projectors, REGEN_PROJECTOR_BLOCK};
 mod support;
@@ -112,8 +114,7 @@ pub(crate) use support::PowerRole;
 pub(crate) use support::{
     block_can_emp_boost, block_is_suppressable, building_heal_suppressed, building_time_scale,
     lerp_delta, projectile_building_hit, projectile_position, segment_intersects_circle,
-    simulate_auto_doors, simulate_navanax_suppression, simulate_radars, simulate_shield_walls,
-    simulate_shock_mines,
+    simulate_navanax_suppression, simulate_radars, simulate_shield_walls, simulate_shock_mines,
 };
 pub(crate) use support::{
     CYANOGEN_LIQUID, FORCE_PROJECTOR_BLOCK, SHOCKWAVE_TOWER_BLOCK, SHOCK_MINE_BLOCK,

@@ -95,7 +95,7 @@ Until subclass-typed state exists:
 | LandingPad 428 | `building_data` / `config` | Selected item and independent incoming item, arrival clock, water use, priority and cooldown. Older JSON with only a priority starts idle. |
 | Door 228/229 | `building_data` | Last successful manual or logic toggle, in world ticks. |
 | Door 228/229 / AutoDoor 239 | `door_open` | `Building.checkSolid() == !open`; tap-toggle (228/229) and AutoDoor proximity (239) |
-| AutoDoor 239 | `production_progress` | `checkInterval` (20 tick) scan accumulator |
+| AutoDoor 239 | `production_progress` | Time of the last scan on the simulation clock. A disabled door keeps this timestamp. The constructor consumes a random draw before the building replaces the timer. |
 | ShieldWall 244 | `shield` / `production_progress` / `transport_progress` | remaining shield, cooldown ticks and current power efficiency. Only shield is part of the subclass sync tail. |
 | Turret (logic control, H18) | `logic_control` | `Some((aim_x, aim_y, shooting, unit_id))`: `control shoot/shootp` aim state; `None` = automatic targeting |
 | Drills 325–328 and 337–338, crushers 333–334 | `production_progress` / `transport_progress` / `building_data` | Progress then warmup. `Drill` stores consumer state, dump cursor and timers. Single floor-ore stacks use `stored_item` and `stored_amount`, mixed stacks use `inventory`. Crushers have no extra native tail. |

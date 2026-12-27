@@ -6,7 +6,7 @@
 use crate::network::buildings::snapshot::dynamic_tile_health;
 use crate::network::buildings::snapshot::*;
 use crate::network::wire::encode::{
-    encode_auto_door_toggle_frame, encode_build_destroyed_frame, encode_build_health_update_frame,
+    encode_build_destroyed_frame, encode_build_health_update_frame,
 };
 use crate::network::world::*;
 use dashmap::DashMap;
@@ -355,104 +355,6 @@ pub(crate) fn projectile_building_hit(
         }
     }
     best.map(|(pos, _, x, y)| (pos, x, y))
-}
-
-const AUTO_DOOR_BLOCK: i16 = 239;
-const AUTO_DOOR_CHECK_INTERVAL: f32 = 20.0;
-const AUTO_DOOR_TRIGGER_MARGIN: f32 = 12.0;
-
-fn auto_door_center(position: i32, block: i16) -> (f32, f32) {
-    let tx = (position >> 16) as i16 as f32;
-    let ty = position as i16 as f32;
-    let size = f32::from(crate::game::content::block_size(block));
-    let extra = ((size as i32 + 1) % 2) as f32 * 4.0;
-    (tx * 8.0 + 4.0 + extra, ty * 8.0 + 4.0 + extra)
-}
-
-fn auto_door_ground_unit(unit: &EnemyUnit, team: u8, cx: f32, cy: f32, half: f32) -> bool {
-    if unit.team != team || unit.entity_class == 3 {
-        return false;
-    }
-    let movement = crate::game::content::unit_movement(unit.unit_type);
-    if movement.flying || movement.allow_leg_step || unit.elevation >= 0.09 {
-        return false;
-    }
-    (unit.x - cx).abs() <= half && (unit.y - cy).abs() <= half
-}
-
-/// AutoDoor (239) scan: every `checkInterval` (20) ticks, open when an allied
-/// grounded non-leg unit is inside `size * tilesize + triggerMargin * 2`.
-pub(crate) fn simulate_auto_doors(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-) -> bool {
-    let keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == AUTO_DOOR_BLOCK)
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let next_timer = snapshot.production_progress + delta_ticks.max(0.0);
-        if next_timer < AUTO_DOOR_CHECK_INTERVAL {
-            if let Some(mut tile) = world.tiles.get_mut(&key) {
-                tile.production_progress = next_timer;
-            }
-            continue;
-        }
-        let (cx, cy) = auto_door_center(snapshot.position, snapshot.block);
-        let half = f32::from(crate::game::content::block_size(snapshot.block)) * 4.0
-            + AUTO_DOOR_TRIGGER_MARGIN;
-        let enemy_open = world
-            .enemies
-            .iter()
-            .any(|unit| auto_door_ground_unit(&unit, snapshot.team, cx, cy, half));
-        let player_open = world.player_sessions.iter().any(|session| {
-            let team = world
-                .players
-                .get(&session.unit_id)
-                .map(|combat| combat.team)
-                .unwrap_or(1);
-            if team != snapshot.team {
-                return false;
-            }
-            match session.controlled_unit {
-                crate::network::world::ControlledUnit::Standard(id) => world
-                    .enemies
-                    .get(&id)
-                    .is_some_and(|unit| auto_door_ground_unit(&unit, snapshot.team, cx, cy, half)),
-                crate::network::world::ControlledUnit::Core => {
-                    let movement = crate::game::content::unit_movement(35);
-                    if movement.flying || movement.allow_leg_step {
-                        return false;
-                    }
-                    (session.x - cx).abs() <= half && (session.y - cy).abs() <= half
-                }
-                crate::network::world::ControlledUnit::Building(_) => false,
-            }
-        });
-        let should_open = enemy_open || player_open;
-        let toggle = should_open != snapshot.door_open;
-        if let Some(mut tile) = world.tiles.get_mut(&key) {
-            tile.production_progress = (next_timer % AUTO_DOOR_CHECK_INTERVAL).max(0.0);
-            if toggle {
-                tile.door_open = should_open;
-            }
-        }
-        if toggle {
-            world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-            if let Ok(frame) = encode_auto_door_toggle_frame(snapshot.position, should_open) {
-                out.broadcast(frame);
-            }
-            changed = true;
-        }
-    }
-    changed
 }
 
 #[derive(Clone, Copy)]

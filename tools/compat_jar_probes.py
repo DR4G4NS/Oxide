@@ -81,6 +81,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportForce.java"),
          str(REPO_ROOT / "tools/inspect/ExportRegen.java"),
          str(REPO_ROOT / "tools/inspect/ExportRepairStats.java"),
+         str(REPO_ROOT / "tools/inspect/ExportDoorStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportShockwave.java"),
          str(REPO_ROOT / "tools/inspect/ExportTransportStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportFieldStats.java"),
@@ -148,6 +149,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckGrid.java"),
          str(REPO_ROOT / "tools/inspect/CheckRegen.java"),
          str(REPO_ROOT / "tools/inspect/CheckRepairStations.java"),
+         str(REPO_ROOT / "tools/inspect/CheckDoors.java"),
          str(REPO_ROOT / "tools/inspect/CheckStationPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwave.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwavePower.java"),
@@ -380,7 +382,7 @@ def main() -> int:
         if costs.returncode or costs.stdout != (REPO_ROOT / f"src/game/{family}.tsv").read_text():
             fail(f"{family} differ from initialized target JAR: {costs.stderr}")
         print(f"OK initialized {family}")
-    for family in ("Unit", "Block", "Environment", "Logic", "Status", "Support", "Projector", "Force", "Regen", "Repair", "Shockwave", "Transport", "Field", "Barrier", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Environment", "Logic", "Status", "Support", "Projector", "Force", "Regen", "Repair", "Door", "Shockwave", "Transport", "Field", "Barrier", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
         if family in ("Force", "Regen", "Shockwave"):
             exporter = [f"Export{family}"]
@@ -757,6 +759,10 @@ def main() -> int:
             "overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan",
         ], "CheckRegen", f"OK regen build={target.build} cases=12 ticks=17280 "
             "repairs=46757 active=19414 healing=13696 boosted=12003 partial=3514 snapshots=288 reloads=24")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DOOR_FIXTURES", [
+            "auto_door_toggles_follow_hitbox_edges_liftoff_and_elapsed_disabled_time",
+        ], "CheckDoors", f"OK automatic doors build={target.build} cases=8 ticks=7680 "
+            "states=46080 disabled=8460 opened=331 closed=323 active=15280 reads=768")
         fixture_probe(jar_path, tmp_path, "OXIDE_STATION_FIXTURES", [
             "repair_stations_track_moving_targets_scan_times_and_optional_coolant",
             "truncated_and_nonfinite_repair_headings_leave_the_live_beam_unchanged",

@@ -767,7 +767,7 @@ pub fn spawn_world_simulation(
             dirty |= simulate_projectiles(&world, &connections, delta);
             dirty |= simulate_drowning(&world, &connections, delta);
             dirty |= simulate_player_combat(&world, &connections, delta);
-            dirty |= simulate_auto_doors(&world, &connections, delta);
+            dirty |= simulate_auto_doors(&world, &connections);
             {
                 let _construction = world.persistence_lock.lock();
                 dirty |= simulate_constructions(&world, &connections, delta);

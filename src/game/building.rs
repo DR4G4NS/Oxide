@@ -301,6 +301,15 @@ pub(crate) struct RegenStats {
 }
 pub(crate) const REGEN: RegenStats = include!(concat!(env!("OUT_DIR"), "/regen_stats.rs"))[0];
 
+#[derive(Clone, Copy)]
+pub(crate) struct DoorStats {
+    pub block: i16,
+    pub period: f32,
+    pub margin: f32,
+}
+
+pub(crate) const AUTO_DOOR: DoorStats = include!(concat!(env!("OUT_DIR"), "/door_stats.rs"))[0];
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RepairStats {
     pub block: i16,

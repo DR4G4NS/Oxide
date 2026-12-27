@@ -16,6 +16,7 @@ fn main() {
     generate_stats("shockwave", "ShockwaveStats");
     generate_stats("regen", "RegenStats");
     generate_stats("repair", "RepairStats");
+    generate_stats("door", "DoorStats");
     generate_stats("pad", "PadStats");
     generate_stats("field", "FieldStats");
     generate_stats("barrier", "BarrierStats");
