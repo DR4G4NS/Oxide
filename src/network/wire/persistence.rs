@@ -1210,6 +1210,27 @@ pub fn snapshot_persisted_world(
 /// and `fsync` the parent directory so the rename itself survives a crash.
 /// Returns the number of bytes written (diagnostics/tests).
 pub fn persist_world_sync(path: &Path, saved: &PersistedWorld) -> std::io::Result<u64> {
+    persist_checked(path, saved, None)
+}
+
+struct SavePermit {
+    epoch: Arc<parking_lot::Mutex<Option<u64>>>,
+    captured: Option<u64>,
+}
+
+impl SavePermit {
+    fn new(state: &GameState) -> Self {
+        let epoch = state.extras.save_epoch.clone();
+        let captured = *epoch.lock();
+        Self { epoch, captured }
+    }
+}
+
+fn persist_checked(
+    path: &Path,
+    saved: &PersistedWorld,
+    permit: Option<&SavePermit>,
+) -> std::io::Result<u64> {
     let bytes = serde_json::to_vec_pretty(saved).map_err(Error::other)?;
     if let Some(parent) = path
         .parent()
@@ -1234,7 +1255,21 @@ pub fn persist_world_sync(path: &Path, saved: &PersistedWorld) -> std::io::Resul
     let mut file = std::fs::File::create_new(&temporary)?;
     let result = std::io::Write::write_all(&mut file, &bytes).and_then(|()| file.sync_all());
     drop(file);
-    if let Err(err) = result.and_then(|()| std::fs::rename(&temporary, path)) {
+    // Only the final rename is serialized with a reload. Serialization,
+    // writing and fsync stay off the tick even on a slow disk.
+    if let Err(err) = result.and_then(|()| {
+        if let Some(permit) = permit {
+            let current = permit.epoch.lock();
+            if current.is_none() || *current != permit.captured {
+                return Err(Error::new(
+                    ErrorKind::Interrupted,
+                    "checkpoint belongs to a previous world",
+                ));
+            }
+            return std::fs::rename(&temporary, path);
+        }
+        std::fs::rename(&temporary, path)
+    }) {
         let _ = std::fs::remove_file(&temporary);
         return Err(err);
     }
@@ -1259,9 +1294,15 @@ pub struct PersistJob {
     pub world: PersistedWorld,
 }
 
+pub(crate) struct ScheduledSave {
+    job: PersistJob,
+    permit: Option<SavePermit>,
+}
+
 impl PersistJob {
-    pub(crate) fn capture(world: &DynamicWorld, path: PathBuf) -> Self {
+    pub(crate) fn capture(world: &DynamicWorld, path: PathBuf) -> ScheduledSave {
         let _guard = world.persistence_lock.lock();
+        let permit = Some(SavePermit::new(&world.game_state));
         let saved = snapshot_persisted_world(
             &world.tiles,
             &world.game_state,
@@ -1276,7 +1317,10 @@ impl PersistJob {
             &world.puddles,
             checkpoint_rules_json(world),
         );
-        Self { path, world: saved }
+        ScheduledSave {
+            job: Self { path, world: saved },
+            permit,
+        }
     }
 }
 
@@ -1287,20 +1331,26 @@ impl PersistJob {
 /// written concurrently. The worker is detached: a failed save logs a
 /// warning and the next periodic save retries.
 pub struct PersistenceWorker {
-    sender: std::sync::mpsc::Sender<(PersistJob, Option<ShutdownReply>)>,
+    sender: std::sync::mpsc::Sender<(ScheduledSave, Option<ShutdownReply>)>,
 }
 
 impl PersistenceWorker {
     pub fn spawn() -> Self {
-        let (sender, receiver) = std::sync::mpsc::channel::<(PersistJob, Option<ShutdownReply>)>();
+        let (sender, receiver) =
+            std::sync::mpsc::channel::<(ScheduledSave, Option<ShutdownReply>)>();
         std::thread::Builder::new()
             .name("persistence-worker".into())
             .spawn(move || {
-                while let Ok((job, completion)) = receiver.recv() {
-                    let result = persist_world_sync(&job.path, &job.world);
+                while let Ok((scheduled, completion)) = receiver.recv() {
+                    let job = scheduled.job;
+                    let result = persist_checked(&job.path, &job.world, scheduled.permit.as_ref());
                     if let Some(reply) = completion {
                         let _ = reply.send(result);
                     } else if let Err(err) = result {
+                        if err.kind() == ErrorKind::Interrupted {
+                            debug!("Superseded checkpoint for {}", job.path.display());
+                            continue;
+                        }
                         warn!(
                             "Persistence worker could not save {}: {}",
                             job.path.display(),
@@ -1316,12 +1366,16 @@ impl PersistenceWorker {
     /// Submits a snapshot for durable persistence. Returns false when the
     /// worker has stopped (channel closed); the caller logs and retries.
     pub fn submit(&self, job: PersistJob) -> bool {
+        self.submit_snapshot(ScheduledSave { job, permit: None })
+    }
+
+    pub(crate) fn submit_snapshot(&self, job: ScheduledSave) -> bool {
         self.sender.send((job, None)).is_ok()
     }
 
     /// The writer owns the acknowledgement. Older queued saves complete
     /// first and consuming the worker prevents any later submission.
-    pub(crate) fn finish(self, job: PersistJob, reply: ShutdownReply) {
+    pub(crate) fn finish(self, job: ScheduledSave, reply: ShutdownReply) {
         let _ = self.sender.send((job, Some(reply)));
     }
 }
@@ -1344,6 +1398,7 @@ pub fn persist_tiles(
     puddles: &crate::network::buildings::puddles::PuddleSystem,
     rules_json: String,
 ) -> std::io::Result<()> {
+    let permit = SavePermit::new(state);
     let saved = snapshot_persisted_world(
         tiles,
         state,
@@ -1358,7 +1413,7 @@ pub fn persist_tiles(
         puddles,
         rules_json,
     );
-    persist_world_sync(path, &saved).map(|_| ())
+    persist_checked(path, &saved, Some(&permit)).map(|_| ())
 }
 
 pub(crate) fn valid_build_position(world: &DynamicWorld, position: i32) -> bool {

@@ -52,7 +52,7 @@ The world loop advances [SimulationClock](src/state/clock.rs) only for active si
 
 The world has one logic random stream for all processors. `op rand` draws a double from that stream. The join stream, `StateSnapshot` and the optional `logic_random` checkpoint field carry the same two words. Weather scheduling and combat use independent streams.
 
-[Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map.
+[Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map. The worker checks the originating world and load generation at the final rename. A map switch commits the candidate checkpoint before publishing the new world or disconnecting clients that were still loading. Failed writes keep the previous round live.
 
 [Rule metadata](src/network/units/rules/metadata.rs) validates client display
 settings, mission text, tags and research hints through the same assignments

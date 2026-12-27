@@ -793,7 +793,7 @@ pub fn spawn_world_simulation(
                     save_build_start.elapsed().as_micros() as u64,
                     Ordering::Relaxed,
                 );
-                let submitted = persistence_worker.submit(job);
+                let submitted = persistence_worker.submit_snapshot(job);
                 if !submitted {
                     if let Err(err) = persist_tiles(
                         &world.save_path,
@@ -822,7 +822,7 @@ pub fn spawn_world_simulation(
             if admin.autosave_due(last_autosave.elapsed().as_secs_f64()) {
                 if let Ok(path) = save_slot_path(&world.save_path, "autosave1") {
                     let job = PersistJob::capture(&world, path.clone());
-                    if persistence_worker.submit(job) {
+                    if persistence_worker.submit_snapshot(job) {
                         debug!("Autosave queued for {}", path.display());
                     }
                 }

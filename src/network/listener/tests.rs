@@ -19265,6 +19265,55 @@ fn p03_admin_request_decoders_match_desktop_158_layouts() {
 }
 
 #[test]
+fn changing_maps_invalidates_the_outgoing_worlds_queued_writes() {
+    let (mut world, connections, _, _) = legacy_weapons_test_world();
+    let path = std::path::PathBuf::from(format!("target/round-saves-{}.json", std::process::id()));
+    world.save_path = path.clone();
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let client = handshake_pending("127.0.0.1", tx, tokio::sync::mpsc::unbounded_channel().0);
+    *client.player_name.write() = Some("loading".into());
+    let reason = client.disconnect.subscribe();
+    connections.insert(9, client);
+    let queued = PersistJob::capture(&world, path.clone());
+    let store = WorldStore::new(world);
+    crate::network::wire::bootstrap::host_map(&store, &connections, "maze", "sandbox", None)
+        .unwrap();
+    assert!(
+        matches!(&*reason.borrow(), Some(KickReason::Custom(message)) if message.contains("switched maps"))
+    );
+    // Finish an old snapshot *after* the new map has already been committed.
+    let (reply, done) = tokio::sync::oneshot::channel();
+    PersistenceWorker::spawn().finish(queued, reply);
+    let result = done.blocking_recv().unwrap();
+    let restored = load_tiles(&path, Some((300, 300))).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(restored.map_name.as_deref(), Some("maze"));
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+}
+
+#[test]
+fn a_failed_first_save_leaves_the_old_round_and_players_intact() {
+    let (mut world, connections, _, _) = legacy_weapons_test_world();
+    // An existing directory can never be atomically replaced by a file.
+    world.save_path = std::path::PathBuf::from("target");
+    let store = WorldStore::new(world);
+    let old = store.load();
+    assert!(crate::network::wire::bootstrap::host_map(
+        &store,
+        &connections,
+        "maze",
+        "sandbox",
+        None
+    )
+    .is_err());
+    let live = store.load();
+    assert!(std::sync::Arc::ptr_eq(&live, &old));
+    assert_eq!(&*live.game_state.map_name.read(), "legacy-weapons");
+    assert_eq!(*live.game_state.mode.read(), GameMode::Survival);
+    assert_eq!(live.game_state.host_map_events.load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn persistence_worker_saves_snapshots_durably_and_orders_writes() {
     // P0-8: snapshot + worker keep I/O off the tick; the worker writes
     // the last submitted snapshot last, and the durable path fsyncs the

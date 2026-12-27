@@ -222,6 +222,13 @@ pub async fn handle_tcp(
         if host_maps != last_host_maps {
             last_host_maps = host_maps;
             refreshing = false;
+            if !joined && session_player.is_some() {
+                let reason = KickReason::Custom(
+                    "[scarlet]Server switched maps; reconnect to load the new world.".into(),
+                );
+                writer.write_all(&kick_reason_frame(&reason)?).await?;
+                return Ok(());
+            }
             awaiting_confirm = joined;
             transferred = world.strategy.host_map.get().cloned();
             if let Some(player) = session_player.as_mut() {
@@ -419,9 +426,9 @@ pub async fn handle_tcp(
                 "packet spam limit exceeded",
             ));
         }
-        if joined
-            && ((awaiting_confirm && packet_data[0] != CONNECT_CONFIRM_PACKET_ID)
-                || host_maps != world.game_state.host_map_events.load(Ordering::Relaxed))
+        if (joined && awaiting_confirm && packet_data[0] != CONNECT_CONFIRM_PACKET_ID)
+            || (session_player.is_some()
+                && host_maps != world.game_state.host_map_events.load(Ordering::Acquire))
         {
             // A delayed input from a discarded world must never configure a
             // building at the same coordinates on the replacement map.

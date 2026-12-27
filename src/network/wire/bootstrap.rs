@@ -29,7 +29,7 @@ use crate::network::decoders::read_typeio_object_raw;
 use crate::network::outbound::enqueue_outbound;
 use crate::network::session::world_stream_frames;
 use crate::network::wire::encode::frame_generated_packet;
-use crate::network::wire::persistence::{encode_typeio_string, persist_tiles};
+use crate::network::wire::persistence::persist_tiles;
 
 use crate::network::buildings::construction::{block_footprint_in, project_world};
 pub(crate) fn extend_attack_spawns(
@@ -839,19 +839,6 @@ fn switch_match(
     let rules = world.wave_rules.read().clone();
     let teams = assignment::reload(&old_world, &world, &rules, &sessions);
     let restreamed = sessions.len();
-    let mut kicked = 0usize;
-    for connection in connections.iter() {
-        let id = player_id_for_connection(*connection.key());
-        if connection.player_name.read().is_some() && !sessions.iter().any(|s| s.id == id) {
-            let payload = encode_typeio_string(
-                "[scarlet]Server switched maps; reconnect to load the new world.",
-            )?;
-            let frame = frame_generated_packet(KICK_PACKET_ID, &payload, false)?;
-            enqueue_outbound(&connection, frame, true);
-            kicked += 1;
-        }
-    }
-
     // The old world's control target, preview queue and hull no longer
     // exist. Publish a single replacement to both the stream and the TCP task.
     world.next_player_unit_id.fetch_max(
@@ -909,19 +896,16 @@ fn switch_match(
         .set(projection.map)
         .expect("fresh map was already streamed");
 
-    // Atomic swap: the simulation and every connection pick up the new world
-    // on their next loop iteration.
-    publish_round(&mut world, previous);
-    store.swap(world);
-    let world = store.load();
-    world
-        .game_state
-        .host_map_events
-        .fetch_add(1, Ordering::Relaxed);
-
-    // Persist the fresh state to the active save; this also records the new
-    // map identity so later `load`/restart validations accept the file.
-    let _guard = world.persistence_lock.lock();
+    // Keep the old round and connections intact on a failed save. A worker
+    // can finish writing its temporary file, but cannot commit it between
+    // the new checkpoint and retirement of the old world.
+    let mut epoch = previous.extras.save_epoch.lock();
+    if epoch.is_none() || !Arc::ptr_eq(&old_world, &store.load()) {
+        return Err(Error::new(
+            ErrorKind::Interrupted,
+            "world changed during map load",
+        ));
+    }
     persist_tiles(
         &world.save_path,
         &world.tiles,
@@ -932,11 +916,38 @@ fn switch_match(
         &world.building_commands,
         &world.unit_orders,
         &world.team_build_plans.read(),
-        world.as_ref(),
+        &world,
         &world.logic_flags,
         &world.puddles,
         crate::network::wire::persistence::checkpoint_rules_json(&world),
     )?;
+
+    *epoch = None;
+    let world = {
+        let mut live = store.current.write();
+        publish_round(&mut world, previous);
+        world
+            .game_state
+            .host_map_events
+            .fetch_add(1, Ordering::Release);
+        *live = Arc::new(world);
+        live.clone()
+    };
+    drop(epoch);
+
+    let mut kicked = 0usize;
+    for connection in connections.iter() {
+        let id = player_id_for_connection(*connection.key());
+        if connection.player_name.read().is_some() && !sessions.iter().any(|s| s.id == id) {
+            // A client still loading the old stream cannot confirm it into
+            // the new map. The socket owner sends the reason and closes.
+            if connection.disconnect(crate::network::packets::KickReason::Custom(
+                "[scarlet]Server switched maps; reconnect to load the new world.".into(),
+            )) {
+                kicked += 1;
+            }
+        }
+    }
 
     // Re-stream: WorldDataBegin resets the client world, then the new stream
     // makes it reload and re-send ConnectConfirm (official /sync flow,

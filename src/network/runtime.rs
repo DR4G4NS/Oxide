@@ -315,6 +315,18 @@ pub fn spawn_runtime_commands(
                             ));
                         }
                         let _guard = world.persistence_lock.lock();
+                        // A delayed checkpoint from before this load cannot
+                        // overwrite the restored map on the worker thread.
+                        {
+                            let mut epoch = world.game_state.extras.save_epoch.lock();
+                            let Some(generation) = epoch.as_mut() else {
+                                return Err(Error::new(
+                                    ErrorKind::Interrupted,
+                                    "world changed during load",
+                                ));
+                            };
+                            *generation = generation.wrapping_add(1);
+                        }
                         world.tiles.clear();
                         crate::network::wire::persistence::apply_loaded_tiles(&world, &loaded);
                         apply_loaded_team_cores(&world, &loaded);
