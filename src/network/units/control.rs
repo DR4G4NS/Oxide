@@ -648,6 +648,25 @@ pub(crate) fn switch_player_unit_with_snapshot(
                     .insert(old_id, fresh_command_order(old_id, command));
             } else {
                 world.unit_orders.remove(&old_id);
+                // CommandAI clears the beam on a new command. A core ship
+                // handing back to BuilderAI retains its physical mineTile.
+                if let Some(beam) = player.mining_position.filter(|_| {
+                    crate::game::unit_types::unit_stats(old.unit_type)
+                        .is_some_and(|s| s.wave_ai == crate::game::unit_types::WaveAI::Builder)
+                }) {
+                    use crate::state::game_state::{BuilderMode, BuilderState, Prebuild};
+                    world.game_state.extras.builders.insert(
+                        old_id,
+                        BuilderState {
+                            mode: BuilderMode::Core,
+                            prebuild: Prebuild {
+                                beam: Some(beam),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        },
+                    );
+                }
             }
         }
     }
@@ -658,8 +677,10 @@ pub(crate) fn switch_player_unit_with_snapshot(
         .as_ref()
         .and_then(crate::network::units::unit_fields::unit_stack)
         .unwrap_or((-1, 0));
-    player.mining_position = None;
-    player.mining_progress = 0.0;
+    player.mining_position = incoming
+        .as_ref()
+        .and_then(|u| super::mining::active_mine_tile(world, u, None));
+    player.mining_progress = incoming.as_ref().map_or(0., |u| u.mine_progress);
 
     let Some(incoming) = incoming else {
         return;
@@ -670,6 +691,8 @@ pub(crate) fn switch_player_unit_with_snapshot(
     super::orders::clear_replaced_controller(world, incoming.id);
     let team = player_team(world, player);
     if let Some(mut live) = world.enemies.get_mut(&incoming.id) {
+        // Clearing a controller lease cannot erase physical mining work.
+        live.mine_progress = incoming.mine_progress;
         live.team = team;
         live.authority = UnitAuthority::Player {
             player_id: player.id,

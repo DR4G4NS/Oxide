@@ -42,7 +42,7 @@ pub(crate) use tile_config::{
 pub(crate) mod client_snapshot;
 pub(crate) use client_snapshot::{
     apply_client_snapshot, apply_client_snapshot_with_speed, apply_controlled_client_snapshot,
-    mine_result, raw_mine_result, update_mining,
+    mine_result, raw_mine_result,
 };
 pub(crate) mod unit_control;
 pub(crate) use unit_control::{

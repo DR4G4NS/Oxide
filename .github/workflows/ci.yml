@@ -261,6 +261,11 @@ jobs:
         run: |
           OXIDE_SMOKE_SCENARIO=sync bash tools/smoke/smoke_join_1597.sh 6606
           OXIDE_SMOKE_SCENARIO=sync MINDUSTRY_CURRENT_JAR="$MINDUSTRY_PREVIOUS_JAR" bash tools/smoke/smoke_join_1597.sh 6607
+      - name: Mine to cargo and a nearby core with two input packets per client
+        timeout-minutes: 3
+        run: |
+          OXIDE_SMOKE_SCENARIO=mining bash tools/smoke/smoke_join_1597.sh 6608
+          OXIDE_SMOKE_SCENARIO=mining MINDUSTRY_CURRENT_JAR="$MINDUSTRY_PREVIOUS_JAR" bash tools/smoke/smoke_join_1597.sh 6609
       - name: Take a logic-controlled unit from a restored checkpoint
         timeout-minutes: 3
         run: |

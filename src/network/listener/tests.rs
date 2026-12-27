@@ -1105,7 +1105,7 @@ fn tile_config_uses_exact_typeio_object_and_server_forward_layout() {
         active_plans: HashSet::new(),
         mining_position: None,
         mining_progress: 0.0,
-        mining_updated: std::time::Instant::now(),
+
         carried_item: -1,
         carried_amount: 0,
         preview_plan_group: -1,
@@ -1203,7 +1203,7 @@ fn rotate_block_uses_exact_client_and_server_layout() {
         active_plans: HashSet::new(),
         mining_position: None,
         mining_progress: 0.0,
-        mining_updated: std::time::Instant::now(),
+
         carried_item: -1,
         carried_amount: 0,
         preview_plan_group: -1,
@@ -2071,7 +2071,7 @@ fn player() -> SessionPlayer {
         active_plans: HashSet::new(),
         mining_position: None,
         mining_progress: 0.0,
-        mining_updated: std::time::Instant::now(),
+
         carried_item: -1,
         carried_amount: 0,
         preview_plan_group: -1,
@@ -22651,21 +22651,38 @@ fn core_miner_rejects_hard_ore_and_keeps_accepted_ore_when_the_core_is_full() {
     let mut snapshot = snapshot_with_break(1, session.unit_id, position);
     snapshot.plans.clear();
     snapshot.mining_position = Some(position);
-    session.mining_updated -= std::time::Duration::from_millis(250);
-    update_mining(&mut session, &snapshot, &world, &out).unwrap();
+    use crate::network::units::mining::{advance_mining_transfers, player::simulate};
+    use crate::network::wire::client_snapshot::{apply_controlled_client_snapshot, publish_input};
+    (snapshot.x, snapshot.y) = (x, y);
+    let id = session.unit_id;
+    world.player_sessions.insert(id, session.clone());
+    apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250);
+    publish_input(&world, &mut session);
+    simulate(&world, &out, 15.);
+    let mut session = world.player_sessions.get(&id).unwrap().clone();
     assert_eq!(session.mining_position, None);
     assert_eq!(session.carried_amount, 0);
     world.overlays[index] = 167;
     world.wave_rules.write().core_incinerates = false;
     let max = crate::network::core_inventory::core_item_capacity(&world, 1);
     *world.game_state.core_items.write() = vec![max; 22];
-    session.mining_updated -= std::time::Duration::from_millis(250);
-    update_mining(&mut session, &snapshot, &world, &out).unwrap();
+    for _ in 0..128 {
+        apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250);
+        publish_input(&world, &mut session);
+    }
+    assert_eq!(session.mining_progress, 0.);
+    assert_eq!(session.carried_amount, 0);
+    simulate(&world, &out, 15.);
+    assert!(!advance_mining_transfers(&world, 11.));
+    assert_eq!(world.player_sessions.get(&id).unwrap().carried_amount, 0);
+    assert!(advance_mining_transfers(&world, 1.));
+    // Publishing an input copy from before the transfer keeps the stack.
+    publish_input(&world, &mut session);
     assert_eq!((session.carried_item, session.carried_amount), (0, 1));
     assert_eq!(world.game_state.core_items.read()[0], max);
     world.wave_rules.write().unit_mine_speed_multiplier = 0.0;
-    session.mining_updated -= std::time::Duration::from_millis(250);
-    update_mining(&mut session, &snapshot, &world, &out).unwrap();
+    simulate(&world, &out, 15.);
+    let session = world.player_sessions.get(&id).unwrap().clone();
     assert_eq!(session.mining_progress, 0.0);
     assert_eq!(session.carried_amount, 1);
 }

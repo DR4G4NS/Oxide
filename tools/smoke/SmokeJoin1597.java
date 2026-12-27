@@ -275,6 +275,80 @@ public final class SmokeJoin1597 {
         }
     }
 
+    /** Hold each mining order without sending more movement snapshots. */
+    private static final class Mining {
+        final CountDownLatch cargo=new CountDownLatch(1), deposits=new CountDownLatch(3);
+        volatile Tile far, near;
+        volatile int unitId, high;
+        volatile Throwable failure;
+        volatile String last="waiting for a unit";
+        volatile mindustry.world.blocks.storage.CoreBlock.CoreBuild core;
+
+        void entity(EntitySnapshotCallPacket packet) {
+            if(far==null || cargo.getCount()==0)return;
+            try{
+                var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(
+                    (byte[])ENTITY_PACKET_DATA.get(packet)));
+                if(in.readUnsignedShort()!=2 || in.readUnsignedShort()!=in.available() || in.readInt()!=unitId)return;
+                var u=(mindustry.gen.Unit)mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get();
+                u.id=unitId;
+                u.readSync(arc.util.io.Reads.get(in));
+                u.snapSync();
+                if(mindustry.gen.Groups.unit.getByID(u.id)==null)mindustry.gen.Groups.unit.add(u);
+                last=u.type+" pos="+u.x+","+u.y+" tile="+u.mineTile+" stack="+u.stack;
+                if(u.mineTile==far && u.stack.item==far.drop()){
+                    high=Math.max(high,u.stack.amount);
+                    if(high>=3)cargo.countDown();
+                }
+            }catch(Throwable error){
+                failure=error;
+                cargo.countDown();
+            }
+        }
+
+        void transfer(mindustry.gen.TransferItemToCallPacket rpc){
+            if(near==null)return;
+            rpc.handled();
+            if(rpc.unit!=null && rpc.unit.id==unitId && rpc.item==near.drop() && rpc.amount==1
+                && Math.abs(rpc.x-near.worldx())<=4f && Math.abs(rpc.y-near.worldy())<=4f && rpc.build==core)
+                deposits.countDown();
+        }
+
+        void check(Client client)throws Exception {
+            unitId=2_000_000+client.getID();
+            for(var tile:Vars.world.tiles){
+                if(tile.build instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild b
+                    && b.team==Vars.player.team()){core=b;break;}
+            }
+            if(core==null)throw new AssertionError("no core in streamed world");
+            Tile closest=null, distant=null;
+            for(var t:Vars.world.tiles){
+                if(t.block()!=mindustry.content.Blocks.air || t.drop()==null || t.drop().hardness>1)continue;
+                float d=core.dst(t.worldx(),t.worldy());
+                if(d<210f && (closest==null || d<core.dst(closest.worldx(),closest.worldy())))closest=t;
+                if(d>265f && d<470f && distant==null)distant=t;
+            }
+            if(closest==null || distant==null)throw new AssertionError("ore pair "+closest+"/"+distant);
+            far=distant;
+            var order=snapshot(client,1,0);
+            order.mining=far;
+            order.x=order.viewX=far.worldx();
+            order.y=order.viewY=far.worldy();
+            client.sendUDP(order);
+            if(!cargo.await(12,TimeUnit.SECONDS) || failure!=null)
+                throw new AssertionError("missing ore in transit: "+last,failure);
+            near=closest;
+            var offload=snapshot(client,2,0);
+            offload.mining=near;
+            offload.x=offload.viewX=near.worldx();
+            offload.y=offload.viewY=near.worldy();
+            client.sendUDP(offload);
+            if(!deposits.await(12,TimeUnit.SECONDS))throw new AssertionError("missing core transfers="+deposits.getCount());
+            System.out.println("SMOKE_OK mining client="+Version.buildString()+" orders=2 cargo="+high
+                +" coreTransfers=3 far="+far.drop()+" near="+near.drop());
+        }
+    }
+
     /** Both peers must decode the same firing builder and chat message
      * before the older client is allowed to break the completed wall. */
     private static final class Mixed {
@@ -416,6 +490,7 @@ public final class SmokeJoin1597 {
 
     public static void main(String[] args) throws Exception {
         int port = args.length == 0 ? 6567 : Integer.parseInt(args[0]);
+        Mining mining=args.length>1 && args[1].equals("mining")?new Mining():null;
         Refresh refresh=args.length>1 && args[1].equals("sync")?new Refresh():null;
         boolean joinOnly = args.length > 1 && args[1].equals("join-only");
         boolean consoleMode = args.length > 1 && args[1].equals("console");
@@ -511,7 +586,7 @@ public final class SmokeJoin1597 {
                             trace.check(Vars.state.rules);
                             return;
                         }
-                        if (joinOnly || consoleMode || mixed || possession != null || refresh != null) {
+                        if (joinOnly || consoleMode || mixed || possession != null || refresh != null || mining != null) {
                             return;
                         }
                         connection.sendUDP(snapshot(connection, 1, 1));
@@ -547,6 +622,10 @@ public final class SmokeJoin1597 {
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
                     joinedTraffic.countDown();
                     if (trace != null) return;
+                    if(mining!=null){
+                        mining.entity(entities);
+                        return;
+                    }
                     if(peers!=null){
                         peers.accept(entities);
                         return;
@@ -572,6 +651,8 @@ public final class SmokeJoin1597 {
                     joinedTraffic.countDown();
                 } else if (object instanceof PingResponseCallPacket) {
                     interactionResponses.countDown();
+                } else if(mining!=null && object instanceof mindustry.gen.TransferItemToCallPacket item){
+                    mining.transfer(item);
                 } else if(peers!=null && object instanceof SendMessageCallPacket2 chat){
                     peers.accept(chat);
                 } else if(refresh!=null && object instanceof SendMessageCallPacket notice){
@@ -686,6 +767,10 @@ public final class SmokeJoin1597 {
                         + " confirmed=" + confirmed.get()
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
+            }
+            if(mining!=null){
+                mining.check(client);
+                return;
             }
             if(refresh!=null){
                 refresh.check(client,playerSpawns);

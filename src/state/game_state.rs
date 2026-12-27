@@ -216,8 +216,11 @@ pub struct AssemblerDroneBind {
     pub progress: f32,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct MinedItem {
+    /// The core avatar lives in the session table. Normal units keep
+    /// their pending transfer when the controller changes.
+    pub(crate) avatar: Option<i32>,
     pub(crate) remaining: f32,
     pub(crate) unit_id: i32,
     pub(crate) item: i16,

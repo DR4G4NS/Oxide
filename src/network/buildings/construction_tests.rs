@@ -394,7 +394,7 @@ fn block_limit_rechecked_at_construct_finish() {
             active_plans: std::collections::HashSet::new(),
             mining_position: None,
             mining_progress: 0.0,
-            mining_updated: std::time::Instant::now(),
+
             carried_item: -1,
             carried_amount: 0,
             preview_plan_group: -1,

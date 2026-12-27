@@ -64,6 +64,30 @@ pub(crate) fn sync_unit_build_plans(
     unit.update_building = update_building;
 }
 
+/// BuilderComp.activelyBuilding gates the mining beam and the Incite's
+/// visual mounts. An order can stay queued while paused or out of range.
+pub(crate) fn active_build_target(world: &DynamicWorld, unit: &EnemyUnit) -> Option<(f32, f32)> {
+    let plan = unit.build_plans.first().filter(|_| unit.update_building)?;
+    let block = if plan.breaking {
+        super::construction::effective_block(world, plan.position)
+    } else {
+        plan.block
+    };
+    let (x, y) = super::construction::building_world_center(plan.position, block);
+    let reach = crate::game::unit_types::unit_stats(unit.unit_type)?.build_range;
+    (crate::game::within(unit.x, unit.y, x, y, reach)
+        || world.wave_rules.read().infinite_resources
+        || world
+            .game_state
+            .infinite_resources
+            .load(std::sync::atomic::Ordering::Relaxed)
+        || matches!(
+            *world.game_state.mode.read(),
+            crate::state::game_state::GameMode::Editor
+        ))
+    .then_some((x, y))
+}
+
 /// Replication reads the controller's resolved plan. Re-scanning here
 /// could disclose another team's work or point at a different building.
 pub(crate) fn assist_visual_plan(world: &DynamicWorld, unit: &EnemyUnit) -> Option<BuildPlan> {

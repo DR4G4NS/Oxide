@@ -90,7 +90,7 @@ pub struct SessionPlayer {
     pub active_plans: HashSet<(bool, i32, i16)>,
     pub mining_position: Option<i32>,
     pub mining_progress: f32,
-    pub mining_updated: std::time::Instant,
+
     pub carried_item: i16,
     pub carried_amount: i32,
     /// Latest ClientPlanSnapshot group id (-1 = none) and its raw plan bytes

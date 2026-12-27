@@ -24,8 +24,8 @@ server_log="$run_dir/server.log"
 save_file="$run_dir/world.json"
 server_args=(--no-tui)
 client_args=()
-if [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync ]]; then
-    client_args+=(sync)
+if [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync || "${OXIDE_SMOKE_SCENARIO:-}" == mining ]]; then
+    client_args+=("$OXIDE_SMOKE_SCENARIO")
     server_args+=(--mode sandbox)
     cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"
 elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == possession ]]; then

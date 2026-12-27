@@ -101,7 +101,13 @@ impl WorldView<'_> {
                     }
                     _ => {
                         let mine =
-                            units::mining::active_mine_tile(self.world, &unit, player.as_ref());
+                            units::mining::active_mine_tile(self.world, &unit, player.as_ref())
+                                .filter(|_| {
+                                    crate::network::buildings::plans::active_build_target(
+                                        self.world, &unit,
+                                    )
+                                    .is_none()
+                                });
                         match item {
                             MineX => num(mine.map_or(-1, |p| p >> 16)),
                             MineY => num(mine.map_or(-1, |p| p as i16)),

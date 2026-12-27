@@ -386,10 +386,8 @@ fn drive(
         return false;
     };
     let controls = &world.game_state.extras.builders;
-    let state = controls
-        .get(&snapshot.id)
-        .filter(|s| s.mode == mode)
-        .map(|s| *s);
+    let previous = controls.get(&snapshot.id).map(|s| *s);
+    let state = previous.filter(|s| s.mode == mode);
     let now = *world.game_state.simulation_time.read();
     if prebuild && state.is_none() {
         prebuild::initialize(world, snapshot, now);
@@ -398,13 +396,18 @@ fn drive(
         mode,
         ..Default::default()
     });
+    if prebuild && state.prebuild.beam.is_none() {
+        if let Some(last) = previous.filter(|s| s.mode == BuilderMode::Core) {
+            state.prebuild.beam = last.prebuild.beam;
+        }
+    }
     let hold = !core && unit_has_stance(world, snapshot.id, 6);
     let unlimited = work::unrestricted(world);
     let mut u = snapshot.clone();
     let drag = terrain_drag(world, &u);
     integrate_world_velocity(world, out, &mut u, dt, drag);
     let built = contribute(world, out, &mut u, &mut state.credit, dt, unlimited);
-    if prebuild {
+    if prebuild || core {
         prebuild::advance(world, &u, &mut state.prebuild, dt);
     }
     if u.elevation >= 0.09 {

@@ -159,32 +159,8 @@ fn align(m: &mut Mount, w: &MountStats, unit: &EnemyUnit, delta: f32, can_fire: 
 }
 
 fn builder_command(world: &DynamicWorld, unit: &EnemyUnit, w: &MountStats) -> Command {
-    let aim = unit
-        .build_plans
-        .first()
-        .filter(|_| unit.update_building)
-        .and_then(|plan| {
-            let block = if plan.breaking {
-                world
-                    .tiles
-                    .get(&plan.position)
-                    .map_or(plan.block, |b| b.block)
-            } else {
-                plan.block
-            };
-            let offset = if crate::game::content::block_size(block) % 2 == 0 {
-                4.
-            } else {
-                0.
-            };
-            let x = f32::from((plan.position >> 16) as i16) * 8.0 + offset;
-            let y = f32::from(plan.position as i16) * 8.0 + offset;
-            let range = crate::game::unit_types::unit_stats(unit.unit_type)?.build_range;
-            (crate::game::within(unit.x, unit.y, x, y, range)
-                || world.wave_rules.read().infinite_resources)
-                .then_some((x, y))
-        })
-        .unwrap_or_else(|| {
+    let aim =
+        crate::network::buildings::plans::active_build_target(world, unit).unwrap_or_else(|| {
             translate(
                 axis(unit, w),
                 unit.rotation - 90.0 + w.base_rotation,

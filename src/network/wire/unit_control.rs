@@ -140,7 +140,6 @@ pub(crate) fn apply_unit_control(
                 };
                 snapshot
             };
-            world.game_state.extras.builders.remove(&id);
             if previous == ControlledUnit::Core {
                 player.docked_type =
                     Some(player_core_unit_content_id(world, team, player.x, player.y));
@@ -155,8 +154,7 @@ pub(crate) fn apply_unit_control(
     player.shooting = false;
     player.weapon_aim = None;
     player.boosting = false;
-    player.mining_position = None;
-    player.mining_progress = 0.0;
+
     world.player_sessions.insert(player.unit_id, player.clone());
     Some(previous)
 }

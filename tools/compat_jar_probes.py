@@ -94,6 +94,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckMining.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckMinerFlight.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPlayerMining.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerMotion.java"),
          str(REPO_ROOT / "tools/inspect/CheckInputs.java"),
          str(REPO_ROOT / "tools/inspect/CheckMechs.java"),
@@ -829,6 +830,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "miner_flight_to_distant_and_nearby_ore_matches_entire_pickup_and_return_cycles",
         ], "CheckMinerFlight", f"OK miner flight build={target.build} ticks=46080 delivered=2390")
+        fixture_probe(jar_path, tmp_path, "OXIDE_PLAYER_ORE_FIXTURES", [
+            "player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs",
+        ], "CheckPlayerMining", f"OK player mining build={target.build} cases=17 ticks=16320 changes=66 toCore=437 pickups=666 beam=13286 quiet=406")
         fixture_probe(jar_path, tmp_path, "OXIDE_ORDERS_FIXTURES", [
             "command_stances_and_miner_targets_follow_live_ore_quadrants",
             "miner_transfer_ticks_and_command_queue_match_client",

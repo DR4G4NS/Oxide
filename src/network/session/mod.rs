@@ -35,7 +35,6 @@ use crate::network::listener::request_block_snapshot_target;
 use crate::network::listener::respawn_session_player;
 use crate::network::listener::send_message_to_player;
 use crate::network::listener::unit_control_allowed;
-use crate::network::listener::update_mining;
 use crate::network::listener::valid_client_noop_payload;
 use crate::network::listener::withdraw_items_to_player;
 use crate::network::listener::SnapshotTarget;
@@ -600,7 +599,7 @@ pub async fn handle_tcp(
                     active_plans: HashSet::new(),
                     mining_position: None,
                     mining_progress: 0.0,
-                    mining_updated: std::time::Instant::now(),
+
                     carried_item: -1,
                     carried_amount: 0,
                     preview_plan_group: -1,
@@ -799,7 +798,7 @@ pub async fn handle_tcp(
                         player.x = snapshot.x;
                         player.y = snapshot.y;
                     }
-                    world.player_sessions.insert(player.unit_id, player.clone());
+                    crate::network::wire::client_snapshot::publish_input(&world, player);
                     if matches!(
                         player.controlled_unit,
                         crate::network::world::ControlledUnit::Core
@@ -817,15 +816,13 @@ pub async fn handle_tcp(
                             snapshot.building,
                         )?;
                     }
-                    if alive
-                        && !matches!(
-                            player.controlled_unit,
-                            crate::network::world::ControlledUnit::Building(_)
-                        )
+                    if let Some(mut live) =
+                        world.player_sessions.get_mut(&player.unit_id).filter(|s| {
+                            s.id == player.id && s.controlled_unit == player.controlled_unit
+                        })
                     {
-                        update_mining(player, &snapshot, &world, &connections)?;
+                        live.active_plans.clone_from(&player.active_plans);
                     }
-                    world.player_sessions.insert(player.unit_id, player.clone());
                 }
             }
             Ok(Packet::Unknown {
@@ -988,7 +985,6 @@ pub async fn handle_tcp(
                 use crate::network::listener::respawn_session_player;
                 use crate::network::listener::send_message_to_player;
                 use crate::network::listener::unit_control_allowed;
-                use crate::network::listener::update_mining;
                 use crate::network::listener::valid_client_noop_payload;
                 use crate::network::listener::withdraw_items_to_player;
                 use crate::network::listener::SnapshotTarget;

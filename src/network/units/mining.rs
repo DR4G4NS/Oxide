@@ -2,6 +2,8 @@
 //! lookup leaves they depend on. The listener adapter re-exports these
 //! through crate::network::listener::*.
 
+pub(crate) mod player;
+
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 
@@ -374,29 +376,13 @@ pub(crate) fn advance_mining_transfers(world: &DynamicWorld, delta: f32) -> bool
             if transfer.remaining > 0.0 {
                 true
             } else {
-                due.push((transfer.unit_id, transfer.item));
+                due.push(*transfer);
                 false
             }
         });
     let mut changed = false;
-    for (id, item) in due {
-        let Some(mut unit) = world.enemies.get_mut(&id) else {
-            continue;
-        };
-        let Some(stats) = crate::game::unit_types::unit_stats(unit.unit_type) else {
-            continue;
-        };
-        let amount = unit
-            .items
-            .iter()
-            .find(|&&(held, _)| held == item)
-            .map_or(0, |entry| entry.1);
-        unit.items.clear();
-        if stats.item_capacity > 0 {
-            unit.items
-                .push((item, amount.saturating_add(1).min(stats.item_capacity)));
-        }
-        changed = true;
+    for transfer in due {
+        changed |= player::receive(world, transfer);
     }
     changed
 }
@@ -472,6 +458,7 @@ pub(crate) fn advance_mine_tile(
         world.game_state.extras.pending_mined_items.lock().push(
             crate::state::game_state::MinedItem {
                 remaining: MINED_ITEM_DELAY,
+                avatar: None,
                 unit_id: snapshot.id,
                 item,
             },

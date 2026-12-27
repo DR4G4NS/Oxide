@@ -1,20 +1,13 @@
-//! ClientSnapshot apply + bounded (non-strict/strict) movement and mining
-//! update. The listener adapter re-exports these through
+//! ClientSnapshot applies control inputs and bounded movement. The listener adapter re-exports these through
 //! crate::network::listener::*.
 
 use crate::network::decoders::ClientSnapshot;
-use crate::network::world::{ControlledUnit, DynamicWorld, PlayerCombatState, SessionPlayer};
-use std::sync::atomic::Ordering;
-use std::time::Instant;
+use crate::network::world::{ControlledUnit, DynamicWorld, SessionPlayer};
 
 use crate::network::buildings::construction::{dynamic_at, effective_block};
-use crate::network::units::mining::{mine_cost, mine_rate, unit_mine_result};
 use crate::network::units::StatusContainer;
 use crate::network::wire::auth::player_team;
-use crate::network::wire::transfer::broadcast_player_snapshot;
-use crate::network::wire::transfer::encode_transfer_item_to_frame;
 use crate::network::wire::unit_control::player_core_unit_content_id;
-use crate::network::world::core_position_for_team;
 
 /// NetServer accepts a retransmission of the current sequence. Only an
 /// older sequence drops the entire packet, including the manual controls.
@@ -165,6 +158,13 @@ pub(crate) fn apply_controlled_client_snapshot(
     elapsed_ms: u64,
 ) -> Option<(f32, f32)> {
     use crate::network::combat::aim;
+    // MinerComp validates the current beam every tick. A null target
+    // pauses the clock, including across packet loss and retargeting.
+    player.mining_position = snapshot.mining_position.filter(|&tile| {
+        player.controlled_unit.building_position().is_none()
+            && (0..world.width).contains(&(tile >> 16))
+            && (0..world.height).contains(&i32::from(tile as i16))
+    });
     let cursor = (snapshot.mouse_x, snapshot.mouse_y);
     match player.controlled_unit {
         ControlledUnit::Core => {
@@ -251,135 +251,18 @@ pub(crate) fn apply_controlled_client_snapshot(
     }
 }
 
-pub(crate) fn update_mining(
-    player: &mut SessionPlayer,
-    snapshot: &ClientSnapshot,
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-) -> std::io::Result<()> {
-    const CORE_TRANSFER_RANGE: f32 = 220.0;
-    let team = player_team(world, player);
-    let content = match player.controlled_unit {
-        ControlledUnit::Core => player_core_unit_content_id(world, team, player.x, player.y),
-        ControlledUnit::Standard(id) => {
-            let Some(unit_type) = world
-                .enemies
-                .get(&id)
-                .filter(|unit| {
-                    unit.health > 0.0
-                        && unit.authority
-                            == (crate::network::world::UnitAuthority::Player {
-                                player_id: player.id,
-                            })
-                })
-                .map(|unit| unit.unit_type)
-            else {
-                return Ok(());
-            };
-            unit_type
+/// Input readers work on a detached copy while the simulation may finish
+/// a mining transfer. Publish the input without rolling back the timer or
+/// the inventory that belongs to the current body.
+pub(crate) fn publish_input(world: &DynamicWorld, player: &mut SessionPlayer) {
+    if let Some(mut live) = world.player_sessions.get_mut(&player.unit_id) {
+        if live.id == player.id && live.controlled_unit == player.controlled_unit {
+            player.mining_progress = live.mining_progress;
+            player.carried_item = live.carried_item;
+            player.carried_amount = live.carried_amount;
+            *live = player.clone();
         }
-        ControlledUnit::Building(_) => return Ok(()),
-    };
-    let Some(stats) = crate::game::unit_types::unit_stats(content) else {
-        return Ok(());
-    };
-
-    let now = std::time::Instant::now();
-    let elapsed = now
-        .duration_since(player.mining_updated)
-        .as_secs_f32()
-        .min(0.25);
-    player.mining_updated = now;
-    let Some(position) = snapshot.mining_position else {
-        player.mining_position = None;
-        player.mining_progress = 0.0;
-        return Ok(());
-    };
-    if !snapshot.plans.is_empty() {
-        return Ok(());
     }
-    let x = (position >> 16) as i16 as i32;
-    let y = position as i16 as i32;
-    if x < 0
-        || y < 0
-        || x >= world.width
-        || y >= world.height
-        || !crate::game::within(
-            x as f32 * 8.0,
-            y as f32 * 8.0,
-            player.x,
-            player.y,
-            stats.mine_range,
-        )
-    {
-        player.mining_position = None;
-        player.mining_progress = 0.0;
-        return Ok(());
-    }
-    let Some((item, hardness)) = unit_mine_result(world, stats, position) else {
-        player.mining_position = None;
-        player.mining_progress = 0.0;
-        return Ok(());
-    };
-    let core = crate::network::world::team_core_snapshot(world, team)
-        .into_iter()
-        .min_by(|a, b| {
-            let distance = |pos: i32| {
-                (player.x - (pos >> 16) as f32 * 8.0).hypot(player.y - pos as i16 as f32 * 8.0)
-            };
-            distance(a.position).total_cmp(&distance(b.position))
-        });
-    let core_position = core.map_or_else(|| core_position_for_team(world, team), |c| c.position);
-    let core_x = (core_position >> 16) as f32 * 8.0;
-    let core_y = core_position as i16 as f32 * 8.0;
-    let within_core = crate::game::within(player.x, player.y, core_x, core_y, CORE_TRANSFER_RANGE);
-    if player.mining_position != Some(position) {
-        player.mining_position = Some(position);
-        player.mining_progress = 0.0;
-    }
-    player.mining_progress += elapsed * 60.0 * mine_rate(world, team, stats);
-    let required = mine_cost(stats, hardness);
-    if player.mining_progress < required {
-        return Ok(());
-    }
-    player.mining_progress = 0.0;
-
-    // Player units offload the mined item immediately. If a full core
-    // rejects it, keep it on the unit if the single stack permits it.
-    let accepted = if within_core {
-        let _guard = world.persistence_lock.lock();
-        crate::network::core_inventory::deposit_core_items(world, team, item, 1)
-    } else {
-        0
-    };
-    if accepted == 1 {
-        world.persistence_dirty.store(true, Ordering::Relaxed);
-        let source = player
-            .controlled_unit
-            .standard_id()
-            .unwrap_or(player.unit_id);
-        if let Ok(frame) = encode_transfer_item_to_frame(
-            source,
-            item,
-            1,
-            x as f32 * 8.0,
-            y as f32 * 8.0,
-            core_position,
-        ) {
-            out.broadcast(frame);
-        }
-    } else if player.carried_amount < stats.item_capacity
-        && (player.carried_amount == 0 || player.carried_item == item)
-    {
-        player.carried_item = item;
-        player.carried_amount += 1;
-        crate::network::wire::transfer::store_controlled_stack(world, player);
-        world.persistence_dirty.store(true, Ordering::Relaxed);
-    } else {
-        player.mining_position = None;
-    }
-    broadcast_player_snapshot(player, world, out)?;
-    Ok(())
 }
 
 pub(crate) fn mine_result(world: &DynamicWorld, position: i32) -> Option<(i16, u8)> {

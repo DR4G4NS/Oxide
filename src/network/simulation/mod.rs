@@ -687,6 +687,7 @@ pub fn spawn_world_simulation(
             dirty |= simulate_allied_units(&world, &connections, delta);
             // Only the bullets present at the start of physics can be
             // intercepted. Unit fields and weapon mounts precede buildings.
+            dirty |= crate::network::units::mining::player::simulate(&world, &connections, delta);
             dirty |= simulate_controlled_unit_weapons(&world, &connections, delta);
             let (enemy_dirty, destroyed_buildings, health_updates) =
                 simulate_waves_and_enemies(&world, &connections, delta);

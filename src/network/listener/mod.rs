@@ -147,7 +147,7 @@ pub(crate) use crate::network::wire::unit_control::{
 pub(crate) use crate::network::wire::client_snapshot::{
     apply_client_snapshot, apply_controlled_client_snapshot, client_snapshot_applies,
     client_snapshot_applies_build_plans, client_snapshot_is_current, client_snapshot_unit_matches,
-    mine_result, raw_mine_result, update_mining,
+    mine_result, raw_mine_result,
 };
 
 pub(crate) use crate::network::wire::auth::{
