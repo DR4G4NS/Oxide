@@ -9026,9 +9026,15 @@ fn repair_point_heals_allied_unit_in_range() {
     ally.health = max_hp * 0.25;
     world.enemies.insert(ally.id, ally);
     let power = std::collections::HashMap::from([(pos, 1.0)]);
-    assert!(crate::network::economy::simulate_repair_and_cargo(
-        &world, 10.0, &power
-    ));
+    for tick in 1..=60 {
+        *world.game_state.simulation_time.write() = tick as f32;
+        assert!(crate::network::economy::simulate_repair_and_cargo(
+            &world, 1., &power
+        ));
+        if tick <= 20 {
+            assert_eq!(world.enemies.get(&1).unwrap().health, max_hp * 0.25);
+        }
+    }
     let health = world.enemies.get(&1).unwrap().health;
     assert!(
         health > max_hp * 0.25 + 1.0,

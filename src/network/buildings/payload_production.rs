@@ -76,6 +76,7 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
         config: vec![0],
         ..Default::default()
     };
+    crate::network::economy::stations::initialize(&mut tile, &world.game_state);
     match block {
         // A constructed payload has not received Building.created on a
         // world tile. Its separator seed stays zero while carried.

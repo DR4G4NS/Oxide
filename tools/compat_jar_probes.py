@@ -80,6 +80,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportProjectorStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportForce.java"),
          str(REPO_ROOT / "tools/inspect/ExportRegen.java"),
+         str(REPO_ROOT / "tools/inspect/ExportRepairStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportShockwave.java"),
          str(REPO_ROOT / "tools/inspect/ExportTransportStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportFieldStats.java"),
@@ -146,6 +147,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckMixedDefense.java"),
          str(REPO_ROOT / "tools/inspect/CheckGrid.java"),
          str(REPO_ROOT / "tools/inspect/CheckRegen.java"),
+         str(REPO_ROOT / "tools/inspect/CheckRepairStations.java"),
+         str(REPO_ROOT / "tools/inspect/CheckStationPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwave.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwavePower.java"),
          str(REPO_ROOT / "tools/inspect/CheckSupportTurrets.java"),
@@ -377,7 +380,7 @@ def main() -> int:
         if costs.returncode or costs.stdout != (REPO_ROOT / f"src/game/{family}.tsv").read_text():
             fail(f"{family} differ from initialized target JAR: {costs.stderr}")
         print(f"OK initialized {family}")
-    for family in ("Unit", "Block", "Environment", "Logic", "Status", "Support", "Projector", "Force", "Regen", "Shockwave", "Transport", "Field", "Barrier", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
+    for family in ("Unit", "Block", "Environment", "Logic", "Status", "Support", "Projector", "Force", "Regen", "Repair", "Shockwave", "Transport", "Field", "Barrier", "Pad", "Driver", "Payload", "Construction", "Source", "Item", "Color", "Liquid", "Bullet", "Mount", "Turret", "Barrel", "Ordnance"):
         exporter = [f"Export{family}Stats"]
         if family in ("Force", "Regen", "Shockwave"):
             exporter = [f"Export{family}"]
@@ -754,6 +757,15 @@ def main() -> int:
             "overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan",
         ], "CheckRegen", f"OK regen build={target.build} cases=12 ticks=17280 "
             "repairs=46757 active=19414 healing=13696 boosted=12003 partial=3514 snapshots=288 reloads=24")
+        fixture_probe(jar_path, tmp_path, "OXIDE_STATION_FIXTURES", [
+            "repair_stations_track_moving_targets_scan_times_and_optional_coolant",
+            "truncated_and_nonfinite_repair_headings_leave_the_live_beam_unchanged",
+        ], "CheckRepairStations",
+            f"OK repair stations build={target.build} cases=8 ticks=7680 bodies=145920 healed=24600 "
+            "builds=23040 active=15794 cooled=3068 partial=1389 targets=42531 reads=192")
+        fixture_probe(jar_path, tmp_path, "OXIDE_STATION_FIXTURES", [
+            "repair_power_changes_with_the_previous_lock_and_ozone_supply",
+        ], "CheckStationPower", f"OK station power build={target.build} graphs=576 active=336")
         fixture_probe(jar_path, tmp_path, "OXIDE_SHOCKWAVE_FIXTURES", [
             "shockwaves_gate_ready_scans_on_power_cyanogen_and_hittable_rounds",
         ], "CheckShockwave",

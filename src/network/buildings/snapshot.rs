@@ -152,15 +152,14 @@ pub fn encode_dynamic_tile_sync(
         encode_power_generator_sync(output, tile, power)
     } else if matches!(tile.block, 339..=344) {
         encode_core_sync(output, tile, world)
-    } else if crate::game::turrets::support(tile.block).is_some() || matches!(tile.block, 384 | 385)
-    {
-        encode_turret_rotation_sync(output, tile, power, true, matches!(tile.block, 385))
+    } else if let Some(s) = crate::game::building::repair_station(tile.block) {
+        crate::network::economy::stations::write(output, tile, power, s)
+    } else if crate::game::turrets::support(tile.block).is_some() {
+        encode_turret_rotation_sync(output, tile, power, true, false)
     } else if matches!(tile.block, 393..=395) {
         encode_unit_assembler_sync(output, tile, world, power)
     } else if tile.block == 396 {
         encode_payload_block_base_sync(output, tile, power)
-    } else if tile.block == 397 {
-        encode_power_liquid_base_sync(output, tile, power)
     } else if tile.block == 420 {
         encode_light_sync(output, tile, power)
     } else if matches!(tile.block, 426 | 427) {
@@ -446,8 +445,7 @@ pub fn encode_power_liquid_base_sync(
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    // Building.writeSync only (no subclass fields): Incinerator (198),
-    // Unit Repair Tower (397).
+    // Incinerator uses the common body without a subclass tail.
     encode_basic_modules_sync(output, tile, power, false, true, true)
 }
 
@@ -1436,7 +1434,8 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
     ) || crate::game::turrets::turret(tile.block).is_some()
         || crate::network::economy::crafting::handles(tile.block)
         || crate::network::economy::generators::handles(tile.block)
-        || crate::network::economy::drilling::handles(tile.block))
+        || crate::network::economy::drilling::handles(tile.block)
+        || crate::game::building::repair_station(tile.block).is_some())
         && !tile.liquid_inventory.is_empty()
     {
         let liquids: Vec<_> = tile

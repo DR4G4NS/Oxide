@@ -10,7 +10,6 @@ use crate::{
     network::{
         outbound::FrameEmit,
         units::{apply_status_in_world, nearby, StatusContainer},
-        wire::unit_control::player_core_unit_content_id,
         world::{ControlledUnit, DynamicWorld, EnemyUnit},
     },
 };
@@ -140,61 +139,7 @@ struct Target {
 
 impl Target {
     fn collect(world: &DynamicWorld, owner: &EnemyUnit, s: &FieldStats) -> Vec<Self> {
-        let mut entries = Vec::new();
-        let mut push = |id: i32, core: bool, kind: i16, x: f32, y: f32, hp: f32| {
-            let Some(st) = unit_stats(kind) else {
-                return;
-            };
-            let dx = x - owner.x;
-            let dy = y - owner.y;
-            let value = Self {
-                id,
-                core,
-                kind,
-                distance2: dx * dx + dy * dy,
-                hp,
-                max: st.health,
-            };
-            entries.push(nearby::Entry {
-                x,
-                y,
-                size: unit_hit_size(kind),
-                value,
-            });
-        };
-        for id in world.active_unit_ids() {
-            if let Some(u) = world
-                .enemies
-                .get(&id)
-                .filter(|u| u.team == owner.team && u.health > 0.)
-            {
-                push(u.id, false, u.unit_type, u.x, u.y, u.health);
-            }
-        }
-        let mut players: Vec<_> = world
-            .players
-            .iter()
-            .filter(|p| p.team == owner.team && !p.dead && p.health > 0.)
-            .map(|p| (p.unit_id, p.x, p.y, p.health))
-            .collect();
-        players.sort_by_key(|p| p.0);
-        for (id, x, y, hp) in players {
-            if world
-                .player_sessions
-                .get(&id)
-                .is_some_and(|p| p.controlled_unit != ControlledUnit::Core)
-            {
-                continue;
-            }
-            push(
-                id,
-                true,
-                player_core_unit_content_id(world, owner.team, x, y),
-                x,
-                y,
-                hp,
-            );
-        }
+        let entries = nearby::allied_health(world, owner.team);
         let maximum = if s.limit >= 0 {
             s.limit as usize + 2
         } else {
@@ -209,7 +154,19 @@ impl Target {
         candidates
             .into_iter()
             .filter(|t| within(owner.x, owner.y, t.x, t.y, s.range + t.size * 0.5))
-            .map(|t| t.value)
+            .map(|t| {
+                let unit = t.value;
+                let dx = t.x - owner.x;
+                let dy = t.y - owner.y;
+                Self {
+                    id: unit.id,
+                    core: unit.core,
+                    kind: unit.kind,
+                    distance2: dx * dx + dy * dy,
+                    hp: unit.hp,
+                    max: unit.max,
+                }
+            })
             .filter(|t| s.kind != REPAIR || t.hp < t.max - 0.001)
             .take(maximum)
             .collect()

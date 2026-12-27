@@ -104,6 +104,7 @@ mod projectors;
 pub(crate) use projectors::{mender_spec, simulate_menders, simulate_overdrives};
 pub(crate) mod regen;
 mod repair;
+pub(crate) mod stations;
 pub(crate) use regen::{advance as simulate_regen_projectors, REGEN_PROJECTOR_BLOCK};
 mod support;
 pub(crate) use repair::simulate_repair_and_cargo;

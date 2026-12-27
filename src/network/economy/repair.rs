@@ -1,28 +1,18 @@
-//! Repair points/turrets/towers, build-tower construction assist, and
+//! Build-tower construction assist and
 //! Erekir cargo loader/unload-point logistics (audit H3 / M1).
 
 use super::spec::{inventory_add, inventory_count, inventory_remove, inventory_total};
-use crate::game::content::{block_size, unit_movement};
-use crate::network::combat::enemy::enemy_max_health;
+use crate::game::content::block_size;
 use crate::network::units::spawn_unit_world;
 use crate::network::wire::encode::encode_assembler_drone_spawned_frame;
 use crate::network::world::*;
 use std::collections::HashMap;
 
-const REPAIR_POINT: i16 = 384;
-const REPAIR_TURRET: i16 = 385;
-const UNIT_REPAIR_TOWER: i16 = 397;
 const BUILD_TOWER: i16 = 252;
 const CARGO_LOADER: i16 = 281;
 const CARGO_UNLOAD: i16 = 282;
 const MANIFOLD: i16 = 62;
 
-const REPAIR_POINT_RADIUS: f32 = 60.0;
-const REPAIR_POINT_SPEED: f32 = 0.45;
-const REPAIR_TURRET_RADIUS: f32 = 145.0;
-const REPAIR_TURRET_SPEED: f32 = 3.0;
-const UNIT_REPAIR_TOWER_RANGE: f32 = 100.0;
-const UNIT_REPAIR_TOWER_HEAL: f32 = 1.5;
 const BUILD_TOWER_RANGE: f32 = 200.0;
 const BUILD_TOWER_SPEED: f32 = 1.5;
 const CARGO_BUILD_TIME: f32 = 60.0 * 8.0;
@@ -50,127 +40,6 @@ fn tile_center(position: i32, block: i16) -> (f32, f32) {
 
 fn efficiency_at(power: &HashMap<i32, f32>, position: i32) -> f32 {
     power.get(&position).copied().unwrap_or(0.0).clamp(0.0, 1.0)
-}
-
-/// RepairTurret (384/385): heal the nearest damaged allied unit in radius.
-pub(crate) fn simulate_repair_points(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-    power: &HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| matches!(tile.block, REPAIR_POINT | REPAIR_TURRET) && tile.enabled)
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let efficiency = efficiency_at(power, key);
-        if efficiency <= 0.0 {
-            continue;
-        }
-        let (radius, speed) = if snapshot.block == REPAIR_TURRET {
-            (REPAIR_TURRET_RADIUS, REPAIR_TURRET_SPEED)
-        } else {
-            (REPAIR_POINT_RADIUS, REPAIR_POINT_SPEED)
-        };
-        let (cx, cy) = tile_center(snapshot.position, snapshot.block);
-        let scale = snapshot.modifiers.time_scale;
-        let mut best: Option<(i32, f32)> = None;
-        for unit in world.enemies.iter() {
-            if unit.team != snapshot.team {
-                continue;
-            }
-            let max_hp = enemy_max_health(&unit);
-            if unit.health + 0.001 >= max_hp {
-                continue;
-            }
-            let dist = (unit.x - cx).hypot(unit.y - cy);
-            if dist - unit_movement(unit.unit_type).hit_size / 2.0 > radius {
-                continue;
-            }
-            if best.is_none_or(|(_, best_dist)| dist < best_dist) {
-                best = Some((unit.id, dist));
-            }
-        }
-        let Some((target_id, _)) = best else {
-            continue;
-        };
-        let heal = speed * efficiency * delta_ticks.max(0.0) * scale;
-        if let Some(mut unit) = world.enemies.get_mut(&target_id) {
-            let max_hp = enemy_max_health(&unit);
-            let next = (unit.health + heal).min(max_hp);
-            if next > unit.health {
-                unit.health = next;
-                changed = true;
-            }
-        }
-        let rotation = world
-            .enemies
-            .get(&target_id)
-            .map(|unit| (unit.y - cy).atan2(unit.x - cx).to_degrees());
-        if let (Some(rotation), Some(mut tile)) = (rotation, world.tiles.get_mut(&key)) {
-            // Rotation is saved as a float degrees tail (RepairTurret rev 1).
-            tile.mass_driver_rotation = rotation;
-        }
-    }
-    changed
-}
-
-/// RepairTower (397): heal every damaged allied unit in range each tick.
-pub(crate) fn simulate_unit_repair_towers(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-    power: &HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| {
-            tile.block == UNIT_REPAIR_TOWER
-                && tile.enabled
-                && !super::building_heal_suppressed(world, tile.position, tile.block)
-        })
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let efficiency = efficiency_at(power, key);
-        if efficiency <= 0.0 {
-            continue;
-        }
-        let (cx, cy) = tile_center(snapshot.position, snapshot.block);
-        let scale = snapshot.modifiers.time_scale;
-        let heal = UNIT_REPAIR_TOWER_HEAL * efficiency * delta_ticks.max(0.0) * scale;
-        let targets: Vec<i32> = world
-            .enemies
-            .iter()
-            .filter(|unit| {
-                unit.team == snapshot.team
-                    && (unit.x - cx).hypot(unit.y - cy) <= UNIT_REPAIR_TOWER_RANGE
-                    && unit.health + 0.001 < enemy_max_health(unit)
-            })
-            .map(|unit| unit.id)
-            .collect();
-        for id in targets {
-            if let Some(mut unit) = world.enemies.get_mut(&id) {
-                let max_hp = enemy_max_health(&unit);
-                let next = (unit.health + heal).min(max_hp);
-                if next > unit.health {
-                    unit.health = next;
-                    changed = true;
-                }
-            }
-        }
-    }
-    changed
 }
 
 /// BuildTurret (252): contribute construction work to in-range pending builds
@@ -697,8 +566,7 @@ pub(crate) fn simulate_repair_and_cargo(
     power: &HashMap<i32, f32>,
 ) -> bool {
     let mut changed = false;
-    changed |= simulate_repair_points(world, delta_ticks, power);
-    changed |= simulate_unit_repair_towers(world, delta_ticks, power);
+    changed |= super::stations::advance(world, delta_ticks, power);
     changed |= simulate_build_towers(world, delta_ticks, power);
     changed |= simulate_cargo_loaders(world, delta_ticks, power);
     changed |= simulate_cargo_unload_points(world, delta_ticks);

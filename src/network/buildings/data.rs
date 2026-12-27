@@ -34,6 +34,7 @@ pub enum BuildingData {
     Force(crate::network::combat::force::Cycle),
     Shockwave(crate::network::combat::shockwave::Cycle),
     Regen(crate::network::economy::regen::Cycle),
+    Repair(crate::network::economy::stations::Cycle),
     Generation {
         efficiency: f32,
         time: f32,
@@ -227,6 +228,7 @@ impl DynamicTile {
                 Some(BuildingData::Force(c)) => c.valid(self.block),
                 Some(BuildingData::Shockwave(c)) => c.valid(self.block),
                 Some(BuildingData::Regen(c)) => c.valid(self.block),
+                Some(BuildingData::Repair(c)) => c.valid(self.block),
                 Some(BuildingData::Generation { efficiency, time }) => {
                     matches!(self.block,308..=314|320..=322)
                         && efficiency.is_finite()

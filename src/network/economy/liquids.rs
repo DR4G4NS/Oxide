@@ -27,6 +27,9 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         let spec = crate::game::content::block_stats(block);
         return spec.has_liquids.then_some(spec.liquid_capacity);
     }
+    if let Some(s) = crate::game::building::repair_station(block) {
+        return (s.capacity > 0.).then_some(s.capacity);
+    }
     match block {
         252 | 281 => Some(10.0),
         249 => Some(60.0),
@@ -56,10 +59,9 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         // explicit liquidCapacity override; verified against the v159.7 JAR:
         // Blocks$243 sets liquidCapacity = 120.0f and range = 4 (javap).
         298 => Some(120.0),
-        198 | 209 | 393..=397 => Some(10.0),
+        198 | 209 | 393..=396 => Some(10.0),
         296 => Some(50.0),
         299 => Some(150.0),
-        385 => Some(40.0),
         427 | 428 => Some(crate::game::content::block_stats(block).liquid_capacity),
         434 => Some(10.0),
         _ => None,
@@ -360,7 +362,8 @@ pub(crate) fn accept_liquid_from(
     if is_liquid_junction(target.block) {
         return 0.0;
     }
-    if super::crafting::handles(target.block)
+    if crate::game::building::repair_station(target.block).is_some()
+        || super::crafting::handles(target.block)
         || super::generators::handles(target.block)
         || super::drilling::handles(target.block)
         || matches!(

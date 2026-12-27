@@ -418,6 +418,9 @@ impl WorldView<'_> {
             X => num(f64::from(tile.position >> 16) + offset),
             Y => num(f64::from(tile.position as i16) + offset),
             Size => num(size),
+            Efficiency if crate::game::building::repair_station(block).is_some() => {
+                num(economy::stations::efficiency(tile))
+            }
             Efficiency if block == REGEN.block => num(economy::regen::sample(tile).0),
             Progress | Heat | Ammo | Shield if block == REGEN.block => NULL,
             Progress if block == SHOCKWAVE.block => {

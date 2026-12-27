@@ -195,3 +195,78 @@ pub(crate) fn physics_order<T: Copy>(world: &DynamicWorld, units: Vec<Entry<T>>)
     Index::physics(world, &units).collect(&units, &mut result);
     result
 }
+
+/// Include uninjured units in the team tree. Their hitboxes affect the
+/// traversal order even if they cannot receive a repair beam.
+#[derive(Clone, Copy)]
+pub(crate) struct Health {
+    pub id: i32,
+    pub core: bool,
+    pub kind: i16,
+    pub hp: f32,
+    pub max: f32,
+}
+
+pub(crate) fn allied_health(world: &DynamicWorld, team: u8) -> Vec<Entry<Health>> {
+    use crate::{
+        game::unit_types::unit_stats,
+        network::{
+            combat::unit_hit_size, wire::unit_control::player_core_unit_content_id,
+            world::ControlledUnit,
+        },
+    };
+    let mut entries = Vec::new();
+    let mut push = |id: i32, core: bool, kind: i16, x: f32, y: f32, hp: f32| {
+        let Some(st) = unit_stats(kind) else {
+            return;
+        };
+        let value = Health {
+            id,
+            core,
+            kind,
+            hp,
+            max: st.health,
+        };
+        entries.push(Entry {
+            x,
+            y,
+            size: unit_hit_size(kind),
+            value,
+        });
+    };
+    for id in world.active_unit_ids() {
+        if let Some(u) = world
+            .enemies
+            .get(&id)
+            .filter(|u| u.team == team && u.health > 0.)
+        {
+            push(u.id, false, u.unit_type, u.x, u.y, u.health);
+        }
+    }
+    let mut players: Vec<_> = world
+        .players
+        .iter()
+        .filter(|p| p.team == team && !p.dead && p.health > 0.)
+        .map(|p| (p.unit_id, p.x, p.y, p.health))
+        .collect();
+    players.sort_by_key(|p| p.0);
+    for (id, x, y, hp) in players {
+        if world
+            .player_sessions
+            .get(&id)
+            .is_some_and(|p| p.controlled_unit != ControlledUnit::Core)
+        {
+            continue;
+        }
+        push(
+            id,
+            true,
+            player_core_unit_content_id(world, team, x, y),
+            x,
+            y,
+            hp,
+        );
+    }
+
+    entries
+}

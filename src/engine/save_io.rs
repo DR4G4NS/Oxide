@@ -1556,7 +1556,7 @@ fn write_building_state(
     if !stats.has_building
         || matches!(tile.block,
         5..=20 | 228 | 229 | 239 | 244 | 251 | 252 | 281 | 282 |
-        377..=396)
+        377..=383 | 386..=396)
         || crate::game::turrets::turret(tile.block).is_some()
         || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
     {
@@ -1635,6 +1635,9 @@ pub(crate) fn apply_msav_building_tail_revision(
 ) -> std::io::Result<()> {
     if matches!(tile.block,325..=328|335..=338) {
         return crate::network::economy::drilling::read_tail(tile, extra, revision);
+    }
+    if let Some(spec) = crate::game::building::repair_station(tile.block) {
+        return crate::network::economy::stations::read_tail(tile, spec, revision, extra);
     }
     if extra.is_empty() && !matches!(tile.block, 249 | 315 | 316 | 323 | 324) {
         return Ok(());
@@ -1749,13 +1752,6 @@ pub(crate) fn apply_msav_building_tail_revision(
             tile.transport_progress = warmup;
             tile.output_liquid_amount = heat;
             tile.mass_driver_rotation = heat;
-            Ok(())
-        }
-        384 | 385 => {
-            if extra.len() >= 4 {
-                tile.mass_driver_rotation =
-                    f32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
-            }
             Ok(())
         }
         252 => apply_build_tower_tail(tile, extra),

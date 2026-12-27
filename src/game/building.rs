@@ -300,3 +300,24 @@ pub(crate) struct RegenStats {
     pub amount: i32,
 }
 pub(crate) const REGEN: RegenStats = include!(concat!(env!("OUT_DIR"), "/regen_stats.rs"))[0];
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RepairStats {
+    pub block: i16,
+    pub radius: f32,
+    pub heal: f32,
+    pub power: f32,
+    pub capacity: f32,
+    pub liquid: i16,
+    pub rate: f32,
+    pub coolant: f32,
+    pub refresh: f32,
+    pub period: f32,
+}
+
+pub(crate) const REPAIR_STATIONS: &[RepairStats] =
+    &include!(concat!(env!("OUT_DIR"), "/repair_stats.rs"));
+
+pub(crate) fn repair_station(block: i16) -> Option<&'static RepairStats> {
+    REPAIR_STATIONS.iter().find(|s| s.block == block)
+}

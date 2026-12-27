@@ -130,13 +130,13 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
             0.0,
             0.0,
         ),
-        384 => (0.0, 1.0, 0.0, 0.0),
-        385 => (0.0, 5.0, 0.0, 0.0),
+        id if crate::game::building::repair_station(id).is_some() => {
+            (0., crate::game::building::repair_station(id)?.power, 0., 0.)
+        }
         392 => (0.0, 4.5, 0.0, 0.0),
         393 | 394 => (0.0, 2.5, 0.0, 0.0),
         395 => (0.0, 3.0, 0.0, 0.0),
         396 => (0.0, 3.5, 0.0, 0.0),
-        397 => (0.0, 1.0, 0.0, 0.0),
         420 => (0.0, 0.05, 0.0, 0.0),
         // Round 74f: every official hasPower block (JAR 158.1 probe) must
         // have a role — the relink sweep and link_valid_for_node reject
@@ -233,6 +233,9 @@ pub(crate) fn output_item_fits(
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     if !tile.enabled {
         return false;
+    }
+    if crate::game::building::repair_station(tile.block).is_some() {
+        return super::stations::requests_power(tile);
     }
     if tile.block == REGEN_PROJECTOR_BLOCK {
         return super::regen::requests_power(tile);
@@ -632,6 +635,8 @@ pub(crate) fn calculate_power_network(
             if (super::drilling::handles(tile.block)
                 && !super::drilling::ready_for_power(tile, delta))
                 || (tile.block == REGEN_PROJECTOR_BLOCK && !super::regen::supplied(tile))
+                || (crate::game::building::repair_station(tile.block).is_some()
+                    && !super::stations::supplied(tile))
                 || (tile.block == SHOCKWAVE_TOWER_BLOCK
                     && !crate::network::combat::shockwave::supplied(tile))
             {
