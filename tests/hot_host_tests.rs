@@ -714,10 +714,9 @@ fn host_map_loads_tracked_world_entity_framing_fixtures() {
 }
 
 #[test]
-fn host_map_rejects_legacy_v1_to_v3_msav_in_strict_mode() {
-    // P1: legacy MSAV v1-v3 are metadata-only (no footprints/modules/
-    // entities); strict mode rejects hosting them, non-strict warns and
-    // hosts the terrain.
+fn host_map_rejects_a_modern_body_mislabeled_as_legacy_msav() {
+    // An invalid Save3 header on a modern layout must leave the current
+    // host alone and include the source version in the diagnostic.
     use oxide::engine::save_io::{write_msav_complete, MsavWorld};
     use std::collections::HashMap;
     let map = HashMap::from([
@@ -747,8 +746,6 @@ fn host_map_rejects_legacy_v1_to_v3_msav_in_strict_mode() {
     let path = temp_save_path("legacy-v3").with_extension("msav");
     std::fs::write(&path, &msav).unwrap();
 
-    // The host must refuse the legacy save with a clear diagnostic (the
-    // network-map extractor cannot reconstruct v1-v3 entity regions).
     let state = GameState::new();
     state.start_hosting("maze".to_string(), GameMode::Survival);
     let world = fresh_world_from_template(

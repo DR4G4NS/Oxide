@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 from functools import partial
 from pathlib import Path
 
@@ -37,6 +38,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckPartialBuild.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuilderReplay.java"),
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
+         str(REPO_ROOT / "tools/inspect/CheckCanyonSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckFog.java"),
          str(REPO_ROOT / "tools/inspect/CheckFogSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckFogWire.java"),
@@ -497,6 +499,11 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="jar-probes-") as tmp:
         tmp_path = Path(tmp)
+        with zipfile.ZipFile(jar_path) as archive:
+            (tmp_path / "canyon.msav").write_bytes(archive.read("maps/default/canyon.msav"))
+        fixture_probe(jar_path, tmp_path, "OXIDE_CANYON_FIXTURES", [
+            "legacy_canyon_reconstructs_an_entire_nucleus_and_survives_a_current_save",
+        ], "CheckCanyonSave", f"OK canyon build={target.build} tiles=62500 footprint=25 items=20000 versions=2,13")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "armored_conveyor_progress_across_requested_snapshot",
         ], "CheckArmoredConveyor", f"OK armored conveyor client={target.build} ticks=480")

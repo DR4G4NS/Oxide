@@ -36,6 +36,30 @@ pub(crate) fn initialize_loadout(world: &DynamicWorld) {
     }
 }
 
+/// Loading a saved match keeps its shared module. Starting a new round
+/// on the same map instead distributes the Rules loadout in Logic.play.
+/// Every core of a team serializes the same module, so restore it once.
+pub(crate) fn restore_saved_modules(world: &DynamicWorld) {
+    let primary = world
+        .cores
+        .iter()
+        .map(|core| (*core.key(), core.position))
+        .collect::<Vec<_>>();
+    for (team, pos) in primary {
+        let Some(inventory) = world.tiles.get(&pos).map(|t| t.inventory.clone()) else {
+            continue;
+        };
+        let limit = core_item_capacity(world, team);
+        let mut amounts = vec![0; ITEM_COUNT];
+        for (item, n) in inventory {
+            if let Some(count) = amounts.get_mut(item as usize) {
+                *count = n.clamp(0, limit);
+            }
+        }
+        *items_for_team_mut(world, team) = amounts;
+    }
+}
+
 pub(crate) fn core_block_capacity(block: i16) -> i32 {
     if crate::game::content::is_core(block) {
         crate::game::content::block_stats(block).item_capacity

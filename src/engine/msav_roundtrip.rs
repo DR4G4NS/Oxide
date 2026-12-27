@@ -36,6 +36,7 @@ pub fn load_msav_world(msav: &[u8], save_name: &str) -> std::io::Result<Arc<Dyna
         std::env::temp_dir().join(format!("{save_name}.json")),
     )?;
     apply_msav_entities(&world, msav)?;
+    crate::network::core_inventory::restore_saved_modules(&world);
     crate::network::fog::update(&world, 3.);
     crate::network::buildings::power::normalize_power_links(&world);
     crate::network::simulation::remaining::restore_pending_from_construct(&world);

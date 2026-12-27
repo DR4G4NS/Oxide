@@ -103,6 +103,13 @@ impl SaveIO {
         Self::validate_patches_region(version, &data)
     }
 
+    fn legacy_block_remap<R: Read>(reader: &mut R) -> std::io::Result<Vec<i16>> {
+        let len = Self::checked_length(reader.read_i32::<BigEndian>()?, "legacy content")?;
+        let mut header = vec![0u8; len];
+        reader.read_exact(&mut header)?;
+        super::world_stream::legacy::block_remap(&header)
+    }
+
     fn skip_region<R: Read>(reader: &mut R) -> std::io::Result<()> {
         let len = Self::checked_length(reader.read_i32::<BigEndian>()?, "region")?;
         let mut limited = reader.take(len as u64);
@@ -197,7 +204,10 @@ impl SaveIO {
         };
 
         // 2. Regions before the map: official SaveVersion.read order differs by version.
-        if version <= 10 {
+        let mut legacy_blocks = Vec::new();
+        if version <= 3 {
+            legacy_blocks = Self::legacy_block_remap(&mut zlib)?;
+        } else if version <= 10 {
             Self::skip_region(&mut zlib)?;
         } else if version == 11 {
             Self::skip_region(&mut zlib)?;
@@ -208,7 +218,7 @@ impl SaveIO {
         }
 
         // 3. Map region (format depends on the save version)
-        let (_width, _height, tiles) = Self::read_map_region(&mut zlib, version)?;
+        let (_width, _height, tiles) = Self::read_map_region(&mut zlib, version, &legacy_blocks)?;
 
         Ok((meta, tiles))
     }
@@ -221,6 +231,7 @@ impl SaveIO {
     fn read_map_region<R: Read>(
         zlib: &mut R,
         version: i32,
+        legacy_blocks: &[i16],
     ) -> Result<(u16, u16, Vec<Tile>), Error> {
         let _map_len = zlib.read_i32::<BigEndian>()?;
         let width = zlib.read_u16::<BigEndian>()?;
@@ -231,7 +242,7 @@ impl SaveIO {
         Self::read_map_floors(zlib, total, &mut tiles)?;
 
         match version {
-            1..=3 => Self::read_map_blocks_legacy(zlib, total, &mut tiles)?,
+            1..=3 => Self::read_map_blocks_legacy(zlib, total, &mut tiles, legacy_blocks)?,
             // Save4..Save9 use ShortChunkSaveVersion (u16 chunks); Save10
             // extends SaveVersion (i32 chunks) — round-73 M1 dispatch fix.
             4..=9 => Self::read_map_blocks_short(zlib, total, &mut tiles)?,
@@ -241,10 +252,8 @@ impl SaveIO {
     }
 
     /// 4.a Floor and overlay with consecutive-run compression (identical in
-    /// every save version).  // SOL-008 REMAINING: the official reader maps
-    /// a floor id resolving to `Blocks.air` to `stone` on v1-v10 saves; the
-    /// port has no content registry at this layer and preserves the raw id
-    /// (byte-exact round trip instead).
+    /// every save version). This inspection API returns file IDs. The
+    /// hosting conversion applies the default floor before placement.
     fn read_map_floors<R: Read>(
         zlib: &mut R,
         total: usize,
@@ -406,13 +415,15 @@ impl SaveIO {
         zlib: &mut R,
         total: usize,
         tiles: &mut [Tile],
+        ids: &[i16],
     ) -> std::io::Result<()> {
         let mut i = 0;
         while i < total {
             let block_id = zlib.read_i16::<BigEndian>()?;
             tiles[i].block_id = block_id;
 
-            if block_has_building(block_id) {
+            let modern = super::world_stream::legacy::resolve(ids, block_id)?;
+            if crate::game::content::block_stats(modern).has_building {
                 let chunk_len = zlib.read_u16::<BigEndian>()? as usize;
                 let mut chunk_data = vec![0u8; chunk_len];
                 zlib.read_exact(&mut chunk_data)?;
@@ -420,7 +431,13 @@ impl SaveIO {
                 tiles[i].entity_data = chunk_data;
             } else {
                 let consecutives = zlib.read_u8()?;
-                let run_end = (i + consecutives as usize + 1).min(total);
+                let run_end = i + usize::from(consecutives) + 1;
+                if run_end > total {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "legacy block run exceeds map",
+                    ));
+                }
                 for tile in tiles.iter_mut().take(run_end).skip(i + 1) {
                     tile.block_id = block_id;
                 }
@@ -430,17 +447,6 @@ impl SaveIO {
         }
         Ok(())
     }
-}
-
-/// Whether a block carries a Building entity (`Block.hasBuilding()` in the
-/// official reader).  The port approximates it with the official `synthetic`
-/// flag of the v158.1 registry — in the official content every synthetic
-/// block has a build type and every non-synthetic vanilla block (walls,
-/// floors, ores, decorations) has none.
-/// // SOL-008 REMAINING: editor-only blocks that set an explicit buildType
-/// without being synthetic are not covered by this approximation.
-fn block_has_building(block_id: i16) -> bool {
-    crate::game::content::block_pathing(block_id).synthetic
 }
 
 // ---------------------------------------------------------------------------
@@ -518,13 +524,10 @@ impl SaveIO {
             waves_count: map.get("wave").and_then(|s| s.parse().ok()).unwrap_or(0),
         };
 
-        // 2. Content region: the temporary content mapper of the official
-        // reader is irrelevant to the port (block ids are kept raw), so the
-        // region is skipped.
-        Self::skip_region(&mut zlib)?;
-
-        // 3. Map region.
-        let (width, height, tiles) = Self::read_map_region(&mut zlib, version)?;
+        // Keep the caller-visible IDs in their original namespace. The
+        // building bit which determines framing belongs to the live block.
+        let ids = Self::legacy_block_remap(&mut zlib)?;
+        let (width, height, tiles) = Self::read_map_region(&mut zlib, version, &ids)?;
 
         // 4. Entities region (bounded by its length prefix, like the
         // official `readRegion` length check).

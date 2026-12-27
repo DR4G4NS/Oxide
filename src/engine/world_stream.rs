@@ -5,6 +5,8 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use std::io::{Cursor, Error, ErrorKind, Read, Write};
+pub(super) mod legacy;
+use legacy::upgrade_legacy_map_chunks;
 
 /// The validated network-world template embedded in the server binary. It is the
 /// 158.1-compatible base whose map/content/metadata sections are replaced by MSAV
@@ -528,7 +530,28 @@ pub fn inspect_map(compressed: &[u8]) -> std::io::Result<NetworkMap> {
     let selected_content = read_content_names(&mut cursor)?;
     let canonical_blocks = canonical_block_names()?;
     let block_remap = content_id_remap(&selected_content[1], &canonical_blocks)?;
-    read_network_map_remapped(&mut cursor, Some(&block_remap))
+    let mut map = read_network_map_remapped(&mut cursor, Some(&block_remap))?;
+    // The same temporary content header applies to module entries. Resolve
+    // their names here, while saving the raw network table for clients.
+    for building in &mut map.buildings {
+        for (id, _) in &mut building.inventory {
+            if !selected_content[0].is_empty() {
+                *id = selected_content[0]
+                    .get(*id as usize)
+                    .and_then(|name| crate::logic::try_item_id_from_name(name))
+                    .ok_or_else(|| Error::new(ErrorKind::Unsupported, "unknown saved item"))?;
+            }
+        }
+        for (id, _) in &mut building.liquids {
+            if !selected_content[4].is_empty() {
+                *id = selected_content[4]
+                    .get(*id as usize)
+                    .and_then(|name| crate::logic::liquid_id_from_name(name))
+                    .ok_or_else(|| Error::new(ErrorKind::Unsupported, "unknown saved liquid"))?;
+            }
+        }
+    }
+    Ok(map)
 }
 
 pub fn inspect_metadata(compressed: &[u8]) -> std::io::Result<NetworkMetadata> {
@@ -1297,16 +1320,7 @@ fn extract_msav_regions(compressed_msav: &[u8]) -> std::io::Result<ExtractedMsav
         // Legacy block section: no packed byte; building chunks are u16
         // prefixed.  The chunk/run split depends on `block.hasBuilding()`,
         // resolved through the save's own content header names.
-        let mut content_cursor = Cursor::new(content.as_slice());
-        let content_names = read_content_names(&mut content_cursor)?;
-        if content_names[1].is_empty() {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "v1-v3 save has no block list in its content header",
-            ));
-        }
-        let canonical_blocks = canonical_block_names()?;
-        let remap = content_id_remap(&content_names[1], &canonical_blocks)?;
+        let remap = legacy::block_remap(&content)?;
         upgrade_legacy_map_chunks(&map, &remap)?
     } else if version <= 9 {
         upgrade_short_map_chunks(&map)?
@@ -1662,123 +1676,13 @@ fn upgrade_short_map_chunks(map: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(output)
 }
 
-/// Converts a v1-v3 (`LegacySaveVersion.readMap`) map region to the modern
-/// packed-byte format used by the network world stream.  The legacy block
-/// section has no per-tile packed byte: a building chunk (u16 length)
-/// follows every block that has a building, otherwise a run byte follows.
-/// `remap` maps the saved block ids (as listed in the save's own content
-/// header) to modern registry ids; the official `synthetic` flag decides the
-/// chunk/run split (`Block.hasBuilding()` in the official reader).
-/// // SOL-008 REMAINING: multiblock footprints written as air in legacy
-/// saves are not re-expanded (the port has no per-id size table here), so
-/// legacy cores render at 1x1 on the network path.
-fn upgrade_legacy_map_chunks(map: &[u8], remap: &[i16]) -> std::io::Result<Vec<u8>> {
-    let mut input = Cursor::new(map);
-    let width = input.read_u16::<BigEndian>()?;
-    let height = input.read_u16::<BigEndian>()?;
-    let total = super::save_io::checked_map_area(width.into(), height.into())?;
-    let mut output = Vec::with_capacity(map.len() + 1024);
-    output.write_u16::<BigEndian>(width)?;
-    output.write_u16::<BigEndian>(height)?;
-
-    let mut index = 0usize;
-    while index < total {
-        let floor = input.read_i16::<BigEndian>()?;
-        let overlay = input.read_i16::<BigEndian>()?;
-        let run = input.read_u8()?;
-        output.write_i16::<BigEndian>(floor)?;
-        output.write_i16::<BigEndian>(overlay)?;
-        output.write_u8(run)?;
-        index = index
-            .checked_add(usize::from(run) + 1)
-            .filter(|index| *index <= total)
-            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "legacy floor run exceeds map"))?;
-    }
-
-    let has_building = |block: i16| -> bool {
-        let id = usize::try_from(block).unwrap_or(usize::MAX);
-        remap.get(id).is_some_and(|&modern| {
-            modern >= 0 && crate::game::content::block_pathing(modern).synthetic
-        })
-    };
-    index = 0;
-    while index < total {
-        let block = input.read_i16::<BigEndian>()?;
-        output.write_i16::<BigEndian>(block)?;
-        if has_building(block) {
-            let length = usize::from(input.read_u16::<BigEndian>()?);
-            let start = input.position() as usize;
-            let end = start
-                .checked_add(length)
-                .filter(|end| *end <= map.len())
-                .ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::UnexpectedEof,
-                        "legacy building chunk is truncated",
-                    )
-                })?;
-            let chunk = &map[start..end];
-            input.set_position(end as u64);
-            let converted = convert_legacy_building_chunk(chunk)?;
-            output.write_u8(1)?; // packed: has entity
-            output.write_u8(1)?; // center
-            output.write_i32::<BigEndian>(
-                i32::try_from(converted.len())
-                    .map_err(|_| Error::new(ErrorKind::InvalidData, "chunk is too large"))?,
-            )?;
-            output.write_all(&converted)?;
-        } else {
-            let run = input.read_u8()?;
-            output.write_u8(0)?; // packed: no entity, no data
-            output.write_u8(run)?;
-            index = index
-                .checked_add(usize::from(run))
-                .filter(|index| *index < total)
-                .ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "legacy block run exceeds map")
-                })?;
-        }
-        index += 1;
-    }
-    if input.position() != map.len() as u64 {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "legacy map region has trailing bytes",
-        ));
-    }
-    Ok(output)
-}
-
-/// Translates a v1-v3 legacy building chunk to the modern base header:
-/// `[u8 revision][u16 health][i8 packedrot][modules+subclass]` →
-/// `[revision][f32 health][(rotation & 0x7f) | 0x80][team][entityVersion 0][tail]`.
-/// The module/subclass remainder is preserved raw; the modern network reader
-/// consumes the legacy consume bool (entity version 0) and keeps the rest as
-/// `extra_data`, so the chunk stays bounded.
-/// // SOL-008 REMAINING: the legacy ItemModule/PowerModule/LiquidModule
-/// layouts and the subclass tails are not decoded — legacy buildings load
-/// with default module state on the network path.
-fn convert_legacy_building_chunk(chunk: &[u8]) -> std::io::Result<Vec<u8>> {
-    let header = crate::engine::save_io::decode_legacy_chunk_header(chunk)
-        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "legacy building chunk is too short"))?;
-    let tail = &chunk[header.tail_start..];
-    let mut out = Vec::with_capacity(chunk.len() + 8);
-    out.push(header.revision);
-    out.extend_from_slice(&header.health.to_be_bytes());
-    out.push((header.rotation & 0x7f) | 0x80);
-    out.push(header.team);
-    out.push(0); // entity base version 0: no persisted modules
-    out.extend_from_slice(tail);
-    Ok(out)
-}
-
 /// Extracts the team-blocks section of a v1-v3 entities region.  Save1/Save2
 /// have no plans table at all (the region is `readLegacyEntities` only), so
 /// the empty official team table is synthesized; Save3 carries a raw-i32
 /// plans table (no TypeIO wrapper) followed by the legacy entity groups.
 /// The opaque entity chunks are validated and skipped.
-/// // SOL-008 REMAINING: legacy world-entity payloads are not decoded; the
-/// MSAV reader preserves them raw, but the network path discards them.
+/// LegacySaveVersion.readLegacyEntities skips every length-delimited
+/// entity. Validate the full table before accepting the surrounding plans.
 fn extract_legacy_entities(entities: &[u8], version: i32) -> std::io::Result<Vec<u8>> {
     let mut cursor = Cursor::new(entities);
     let mut plans_bytes = Vec::new();

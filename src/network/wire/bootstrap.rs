@@ -656,35 +656,25 @@ pub fn host_map(
         connections.len()
     );
     let (source, map_name) = resolve_host_map(map)?;
-    // P1: legacy MSAV v1-v3 are declared metadata-only in this port: the
-    // network-map extractor cannot reconstruct their entity/footprint
-    // regions (verified: replace_map_from_msav fails on v1-v3 entity
-    // chunks), so hosting is rejected with a clear diagnostic instead of a
-    // parse error or silently simulated 1x1 ghosts.
-    if let HostMapSource::Msav(msav) = &source {
-        // Round-73 M2 (documented extension): v12/v13 are accepted by the
-        // hosting extractor as a port extension (the user's fixtures are
-        // v13; the region layout comes from the newer source tree, not the
-        // 158.1 baseline). `read_meta` rejects >11, but hosting does not
-        // claim JAR interop for those versions, so the error is tolerated
-        // here on purpose and only the metadata-only v1-v3 are rejected.
-        if let Ok(meta) = crate::engine::save_io::SaveIO::read_meta(msav.as_slice()) {
-            if meta.version <= 3 {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    format!(
-                        "map '{map_name}' is a legacy MSAV (SaveVersion {}): v1-v3 are metadata-only in this port (footprints, building modules and world entities are not reconstructed); convert the map with the official editor or use a v4+ save",
-                        meta.version
-                    ),
-                ));
-            }
-        }
-    }
     let template = match &source {
         HostMapSource::Msav(msav) => crate::engine::world_stream::replace_map_from_msav(
             crate::engine::world_stream::embedded_template(),
             msav,
-        )?,
+        )
+        .map_err(|error| {
+            if let Ok(meta) = crate::engine::save_io::SaveIO::read_meta(msav.as_slice()) {
+                if meta.version <= 3 {
+                    return Error::new(
+                        error.kind(),
+                        format!(
+                            "map '{map_name}' is a legacy MSAV (SaveVersion {}): {error}",
+                            meta.version
+                        ),
+                    );
+                }
+            }
+            error
+        })?,
         HostMapSource::EmbeddedTemplate => crate::engine::world_stream::embedded_map_template()?,
     };
     let game_mode = GameMode::from_name(mode).unwrap_or(GameMode::Survival);

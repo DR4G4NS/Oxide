@@ -411,7 +411,7 @@ fn building_chunks_use_the_official_prefix_per_save_version() {
         wrapped.extend_from_slice(&(region.len() as i32).to_be_bytes());
         wrapped.extend_from_slice(&region);
         let (width, height, read_tiles) =
-            SaveIO::read_map_region(&mut std::io::Cursor::new(wrapped), version).unwrap();
+            SaveIO::read_map_region(&mut std::io::Cursor::new(wrapped), version, &[]).unwrap();
         assert_eq!((width, height), (2, 2));
         assert_eq!(
             read_tiles[0].block_id, 216,
