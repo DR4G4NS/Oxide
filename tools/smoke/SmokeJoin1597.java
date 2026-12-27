@@ -202,6 +202,63 @@ public final class SmokeJoin1597 {
         }
     }
 
+    private static final class CampaignTrace {
+        final boolean restart;
+        final CountDownLatch done=new CountDownLatch(1);
+        final java.util.Set<String> received=new java.util.HashSet<>();
+        volatile int stage;
+        int resets;
+        boolean pending;
+        boolean capture;
+
+        CampaignTrace(boolean restart){ this.restart=restart; }
+
+        void loaded(){
+            var rules=Vars.state.rules;
+            var sector=rules.sector;
+            String id=sector==null?"none":sector.planet.name+"-"+sector.id;
+            String expected=(restart?new String[]{"erekir-10","serpulo-170"}
+                                    :new String[]{"serpulo-170","serpulo-64","erekir-10"})[stage];
+            if(!id.equals(expected) || sector.planet!=rules.planet || !rules.coreIncinerates
+                || rules.allowEditRules || rules.infiniteResources || rules.worldProcessorPlayerLink)
+                throw new AssertionError("campaign world "+stage+" expected="+expected+" actual="+id);
+            if(id.startsWith("erekir")){
+                if(!rules.fog || !rules.staticFog || rules.waveTeam.id!=3 || !rules.attackMode)
+                    throw new AssertionError("Erekir team or fog");
+            }else if(rules.waveTeam.id!=2 || rules.fog || (restart && rules.waves)){
+                throw new AssertionError("Serpulo phase or team");
+            }
+            boolean progressed=restart||stage>0;
+            for(String key:new String[]{"conveyor","junction","router","frozenForest"}){
+                var node=mindustry.content.TechTree.all.find(n->n.content.name.equals(key));
+                if(rules.researched.contains(node.content)!=progressed)
+                    throw new AssertionError("wrong research on load "+id+" "+key);
+            }
+            pending=true;
+        }
+        void state(){
+            if(!pending)return;
+            pending=false;
+            System.out.println("CAMPAIGN_READY "+stage+" "+Version.buildString());
+            stage++;
+            if(stage==(restart?2:3))done.countDown();
+        }
+        void message(Object packet){
+            if(packet instanceof mindustry.gen.ResearchedCallPacket p){
+                p.handled();
+                p.handleClient();
+                var content=(mindustry.ctype.UnlockableContent)p.content;
+                if(!Vars.state.rules.researched.contains(content)||!received.add(content.name))
+                    throw new AssertionError("duplicate or missing notification "+content);
+            }else if(packet instanceof mindustry.gen.SectorCaptureCallPacket p){
+                p.handled();
+                capture=true;
+            }else return;
+            if(capture && received.containsAll(java.util.List.of("conveyor","junction","router","frozenForest")))
+                System.out.println("CAMPAIGN_CAPTURE "+Version.buildString());
+        }
+    }
+
     private static final class OperatorTrace {
         final CountDownLatch done = new CountDownLatch(1);
         volatile Throwable failure;
@@ -924,6 +981,7 @@ public final class SmokeJoin1597 {
         Refresh refresh=args.length>1 && args[1].equals("sync")?new Refresh():null;
         String role = args.length > 1 ? args[1] : "";
         Cargo cargo=role.equals("cargo")?new Cargo():null;
+        CampaignTrace campaign=role.startsWith("campaign-")?new CampaignTrace(args[2].equals("restart")):null;
         boolean returning = role.startsWith("return-");
         ResumeTrace resume=role.startsWith("resume-")?new ResumeTrace():null;
         if (role.isEmpty()) wallY = 104;
@@ -963,7 +1021,8 @@ public final class SmokeJoin1597 {
         RuleTrace trace = args.length > 2 && role.startsWith("rules-")
             ? new RuleTrace(args) : null;
         Version.init();
-        String name = resume != null || mixed || contest != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
+        if(campaign!=null)arc.Core.files=new arc.mock.MockFiles();
+        String name = campaign!=null || resume != null || mixed || contest != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -980,8 +1039,8 @@ public final class SmokeJoin1597 {
         Vars.customMapDirectory = new arc.files.Fi("target");
         mindustry.gen.Groups.init();
         Vars.indexer = new mindustry.ai.BlockIndexer();
-        if(resume!=null || pilot!=null && pilot.rounds)Vars.logic=new mindustry.core.Logic();
-        if(cargo!=null){
+        if(campaign!=null || resume!=null || pilot!=null && pilot.rounds)Vars.logic=new mindustry.core.Logic();
+        if(cargo!=null||campaign!=null){
             Vars.fogControl=new mindustry.game.FogControl();
             arc.Core.audio=new arc.mock.MockAudio();
             arc.Core.camera=new arc.graphics.Camera();
@@ -1054,7 +1113,11 @@ public final class SmokeJoin1597 {
                     rejected.countDown();
                     return;
                 }
-                if(pilot!=null && pilot.rounds && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                if(campaign!=null && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                    campaign.resets++;
+                    Vars.logic.reset();
+                    confirmed.set(false);
+                }else if(pilot!=null && pilot.rounds && object instanceof mindustry.gen.WorldDataBeginCallPacket){
                     pilot.reset();
                     Vars.logic.reset();
                     confirmed.set(false);
@@ -1093,6 +1156,7 @@ public final class SmokeJoin1597 {
                         if(cargoJoin)Cargo.checkMap(Integer.parseInt(args[2]),Integer.parseInt(args[3]));
                         connection.sendTCP(new ConnectConfirmCallPacket());
                         if(cargo!=null)return;
+                        if(campaign!=null){campaign.loaded();return;}
                         if(resume!=null){
                             resume.loaded();
                             return;
@@ -1132,6 +1196,9 @@ public final class SmokeJoin1597 {
                         connection.sendTCP(ping);
 
                     }
+                } else if (campaign!=null && (object instanceof mindustry.gen.ResearchedCallPacket
+                         || object instanceof mindustry.gen.SectorCaptureCallPacket)) {
+                    campaign.message(object);
                 } else if (trace != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
                     rpc.handled();
                     trace.check(rpc.rules);
@@ -1145,7 +1212,7 @@ public final class SmokeJoin1597 {
                     }
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
                     joinedTraffic.countDown();
-                    if (trace != null) return;
+                    if (trace != null || campaign!=null) return;
                     if (operator != null && confirmed.get()) {
                         operator.roles(entities);
                         return;
@@ -1188,6 +1255,7 @@ public final class SmokeJoin1597 {
                 } else if (router != null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {
                     router.blocks(packet);
                 } else if (object instanceof StateSnapshotCallPacket state) {
+                    if(campaign!=null && confirmed.get())campaign.state();
                     if (router != null && confirmed.get()) router.state(state);
                     if (operator != null && confirmed.get()) operator.check(state);
                     joinedTraffic.countDown();
@@ -1369,6 +1437,15 @@ public final class SmokeJoin1597 {
                         + " confirmed=" + confirmed.get()
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
+            }
+            if(campaign!=null){
+                if(!campaign.done.await(45,TimeUnit.SECONDS) || !client.isConnected() ||
+                   campaign.resets!=campaign.stage-1 || (!campaign.restart&&!campaign.capture)){
+                    throw new AssertionError("missing campaign world or capture at "+campaign.stage);
+                }
+                System.out.println("SMOKE_OK campaign client="+Version.buildString()+" restart="+campaign.restart
+                    +" worlds="+campaign.stage+" notifications="+campaign.received.size());
+                return;
             }
             if (operator != null) {
                 if (!operator.done.await(60, TimeUnit.SECONDS) || operator.failure != null
