@@ -16,6 +16,7 @@ mod layers;
 mod locate;
 mod lookup;
 mod markers;
+mod messages;
 mod ops;
 mod player_properties;
 mod properties;
@@ -23,6 +24,8 @@ mod query;
 mod radar;
 mod sensing;
 mod view;
+
+pub(crate) use compiler::compile_processor;
 
 // Re-export the whole `logic` API under `crate::logic::*` exactly as it was
 // when `logic` was a single file. Several items are only referenced from

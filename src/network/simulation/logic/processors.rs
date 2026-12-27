@@ -30,7 +30,11 @@ fn load(world: &DynamicWorld, tile: &ProgramTile, strict: bool) -> ExecutorState
     let raw = config::byte_array_payload(&config).unwrap_or(&config);
     let code = crate::logic::parse_logic_container(raw);
     let (compiled, diagnostics) = match &code {
-        Some(code) => crate::logic::compile_report(&code.source),
+        Some(code) => crate::logic::compile_processor(
+            &code.source,
+            tile.block == 443,
+            world.wave_rules.read().details.allow_logic_data,
+        ),
         None => (None, vec!["invalid processor config".to_owned()]),
     };
     let rejected = code.is_none() || strict && !diagnostics.is_empty();

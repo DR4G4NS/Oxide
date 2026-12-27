@@ -26,11 +26,9 @@ building generation or origin instead. The first outlet among pre-existing
 neighbours can therefore differ between two processes, including two JVMs.
 Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 
-### Live rules and campaign transitions
+### Campaign transitions
 
-The [operator test](tools/smoke/smoke_rules.py) exercises five game modes,
-rule edits, rejoining and restart. The editable fields are the subset handled by
-[the rules model](src/network/units/rules.rs) and
-[world bootstrap](src/network/wire/bootstrap.rs). For each new field compare
-`Map.applyRules`, the live `SetRules` packet and the reloaded world. A
-multiplayer map load does not exercise campaign progression between sectors.
+[Live rule edits](tools/inspect/CheckLiveRules.java) cover all 118 fields,
+including sector identity and client research hints. Loading a multiplayer map
+and restoring those fields does not exercise capture, research or transfers
+between sectors.

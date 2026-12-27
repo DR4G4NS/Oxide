@@ -257,6 +257,13 @@ each vanilla planet. Run `python3 tools/smoke/smoke_rules.py` for real client
 joins, hot edits, discovery, reconnects, a saved world and a fresh match with
 the same administration data.
 
+`CheckLiveRules` also executes [processor messages](src/logic/tests/messages.rs)
+with and without privileges. In headless play, mission text is authoritative.
+HUD notifications consume the buffer. The hidden `clientdata` instruction has
+no vanilla server channel handler, but `allowLogicData` changes the compiled
+instruction count for world processors. [ExportLogicIcons](tools/inspect/ExportLogicIcons.java)
+prints the headless name-to-code-point table for mission strings.
+
 - [world_stream.rs](src/engine/world_stream.rs): `inspect_metadata` reads the
   compressed stream; `replace_rules` patches its Rules document.
 - [rules.rs](src/network/units/rules.rs): `arc_json_to_strict` allows parsing Arc

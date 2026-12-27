@@ -59,6 +59,36 @@ public final class CheckLiveRules {
         if (names.size() != Vars.content.planets().size) throw new AssertionError("missing planet");
     }
 
+    private static int messages(Path path) throws IOException {
+        Vars.logicVars = new mindustry.logic.GlobalVars();
+        Vars.logicVars.init();
+        int count = 0;
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(path.resolve("messages.bin"))))) {
+            for (; count < 250; count++) {
+                String source = in.readUTF();
+                boolean privileged = in.readBoolean();
+                Vars.state.rules.mission = "previous mission";
+                Vars.state.rules.allowLogicData = in.readBoolean();
+                var asm = mindustry.logic.LAssembler.assemble(source, privileged);
+                Vars.state.rules.allowLogicData = !Vars.state.rules.allowLogicData;
+                var exec = new mindustry.logic.LExecutor();
+                exec.load(asm);
+                int size = in.readInt();
+                if (size != asm.instructions.length) throw new AssertionError("assembly " + source);
+                for (int i = 0; i < size; i++) exec.runOnce();
+                for (String key : new String[]{"before", "after", "result"}) {
+                    var slot = asm.vars.get(key);
+                    double actual = slot == null ? Double.NaN : slot.num();
+                    if (Double.compare(actual, in.readDouble()) != 0) throw new AssertionError(key + " " + source);
+                }
+                if (!in.readUTF().equals(exec.textBuffer.toString()) || !in.readUTF().equals(Vars.state.rules.mission))
+                    throw new AssertionError("mission=" + Vars.state.rules.mission + " " + source);
+            }
+            if (in.read() != -1) throw new AssertionError("extra message data");
+        }
+        return count;
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         mindustry.graphics.CacheLayer.init();
@@ -89,6 +119,7 @@ public final class CheckLiveRules {
             if (in.read() != -1) throw new AssertionError("trailing data");
         }
         System.out.println("OK live rules build=" + Version.buildString() + " maps=" + fields.size()
-            + " frames=" + fields.size() + " reloads=" + fields.size() + " planets=" + Vars.content.planets().size);
+            + " frames=" + fields.size() + " reloads=" + fields.size() + " planets=" + Vars.content.planets().size
+            + " messages=" + messages(Path.of(args[0])));
     }
 }

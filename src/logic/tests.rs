@@ -7,6 +7,7 @@ mod io;
 mod layers;
 mod markers;
 mod memory;
+mod messages;
 mod processor;
 mod queries;
 mod radars;

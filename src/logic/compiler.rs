@@ -118,8 +118,19 @@ pub fn compile(source: &str) -> Option<Arc<Program>> {
 /// source line numbers). Strict callers reject programs with diagnostics
 /// instead of silently running a degraded program.
 pub fn compile_report(source: &str) -> (Option<Arc<Program>>, Vec<String>) {
+    compile_processor(source, true, true)
+}
+
+/// A world-only statement in a regular processor occupies an invalid/no-op
+/// slot. A gated ClientData statement in a world processor can instead
+/// disappear during assembly. Labels have already been resolved at that point.
+pub(crate) fn compile_processor(
+    source: &str,
+    privileged: bool,
+    allow_logic_data: bool,
+) -> (Option<Arc<Program>>, Vec<String>) {
     let mut asm = Assembler::new();
-    if asm.compile(source).is_none() {
+    if asm.compile(source, privileged, allow_logic_data).is_none() {
         return (None, asm.diagnostics);
     }
     let program = match (
@@ -317,7 +328,7 @@ impl Assembler {
         Expr::Var(self.var(token))
     }
 
-    fn compile(&mut self, source: &str) -> Option<()> {
+    fn compile(&mut self, source: &str, privileged: bool, allow_logic_data: bool) -> Option<()> {
         // Pass 1: collect labels.
         for (line_index, raw) in source.lines().enumerate() {
             let line = raw.trim();
@@ -349,6 +360,22 @@ impl Assembler {
                 continue;
             }
             let statement_name = tokens[0].clone();
+            if !privileged && world_statement(&statement_name) {
+                built.push(Instr::NoOp);
+                continue;
+            }
+            if statement_name == "clientdata" {
+                if allow_logic_data {
+                    // This RPC travels from a client to NetServer. An
+                    // unmodified headless host has no channel handlers.
+                    // Consume the same instruction and reserve its variables.
+                    for token in tokens[1..].iter().take(3) {
+                        self.expr(std::slice::from_ref(token));
+                    }
+                    built.push(Instr::NoOp);
+                }
+                continue;
+            }
             let instr = self.build_statement(&tokens);
             // P0-7: a statement that compiled to NoOp without being a
             // structural no-op (label/end) is silent degradation. Record a
@@ -372,18 +399,41 @@ impl Assembler {
     }
 }
 
+fn world_statement(name: &str) -> bool {
+    matches!(
+        name,
+        "query"
+            | "getblock"
+            | "setblock"
+            | "spawn"
+            | "bullet"
+            | "status"
+            | "weathersense"
+            | "weatherset"
+            | "spawnwave"
+            | "setrule"
+            | "message"
+            | "cutscene"
+            | "effect"
+            | "explosion"
+            | "fetch"
+            | "sync"
+            | "clientdata"
+            | "getflag"
+            | "setflag"
+            | "setprop"
+            | "playsound"
+            | "playmusic"
+            | "setmarker"
+            | "makemarker"
+            | "localeprint"
+    )
+}
+
 fn is_structural_or_client_noop(name: &str) -> bool {
     matches!(
         name,
-        "label"
-            | "end"
-            | "noop"
-            | "sync"
-            | "cutscene"
-            | "effect"
-            | "playsound"
-            | "playmusic"
-            | "clientdata"
+        "label" | "end" | "noop" | "sync" | "cutscene" | "effect" | "playsound" | "playmusic"
     )
 }
 
@@ -894,9 +944,8 @@ impl Assembler {
             "message" => {
                 // JAR LogicIO: message <type> <duration> [outSuccess]
                 // (MessageType: notify/announce/toast/mission). Official
-                // FlushMessageI on a HEADLESS host sets outSuccess=1, clears
-                // the text buffer and returns — the dedicated server never
-                // sends announce/toast packets from logic (audit H19).
+                // The headless host consumes all messages. Mission also
+                // updates Rules, visible on the next world projection.
                 if !args.is_empty() {
                     if let Some(message_type) = MessageType::parse(&args[0]) {
                         let duration = if args.len() >= 2 {
@@ -1346,7 +1395,7 @@ impl Assembler {
             "label" | "noop" => Instr::NoOp,
             // Official LStatements that are client-visual or processor-local
             // no-ops on a dedicated server (vanilla headless skips the FX).
-            "cutscene" | "effect" | "playsound" | "playmusic" | "clientdata" => Instr::NoOp,
+            "cutscene" | "effect" | "playsound" | "playmusic" => Instr::NoOp,
             _ => {
                 self.warn_unsupported(name);
                 Instr::NoOp

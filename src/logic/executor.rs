@@ -206,10 +206,8 @@ pub enum Instr {
     PackColor(usize, Expr, Expr, Expr, Expr),
     /// unpackcolor r g b a value — Color.fromDouble (low 32 bits, /255f).
     UnpackColor(usize, usize, usize, usize, Expr),
-    /// message <type> <duration> [outSuccess] — official FlushMessageI on a
-    /// HEADLESS host: outSuccess = 1, clear the text buffer, done. The
-    /// dedicated server never emits announce/toast packets from logic
-    /// (LExecutor.java:1932-1936).
+    /// Headless message: mission edits Rules. Announcements, toasts and
+    /// notifications clear the buffer and report success without a HUD.
     FlushMessage(crate::logic::MessageType, Expr, Option<usize>),
     ControlEnabled(Expr, Expr),
     ControlConfig(Expr, Expr),
@@ -1237,9 +1235,11 @@ pub fn run_instruction(
             }
         }
         Instr::FlushMessage(kind, _duration, out_success) => {
-            // Headless semantics (LExecutor.java:1929-1936): success flag,
-            // drop the buffered text. `mission` differs client-side only.
-            let _ = kind;
+            if matches!(kind, crate::logic::MessageType::Mission) {
+                if let Some(view) = world.filter(|_| state.privileged) {
+                    view.set_mission(&state.text_buffer);
+                }
+            }
             if let Some(idx) = out_success {
                 if let Some(v) = state.vars.get_mut(*idx) {
                     if !v.constant {
@@ -2101,7 +2101,8 @@ impl ExecutorState {
     /// Map objectives use a single privileged run without a backing building.
     /// A jump inside the program may loop, but falling off the end stops it.
     pub(crate) fn run_script(view: &WorldView, source: &str) {
-        let Some(program) = super::compile(source) else {
+        let allow = view.world.wave_rules.read().details.allow_logic_data;
+        let Some(program) = super::compile_processor(source, true, allow).0 else {
             return;
         };
         let mut state = Self::new(program, vec![]);
