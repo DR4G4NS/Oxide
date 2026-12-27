@@ -103,13 +103,26 @@ def main():
         host.stdin.write(b"campaign play groundZero\ncampaign pads modern\ncampaign status\n")
         host.stdin.flush()
         wait_ready(host, log, "serpulo-170 core=true captured=false captures=1 losses=1")
+        host.stdin.write(b"campaign play onset\ngameover\ncampaign status\n")
+        host.stdin.flush()
+        wait_ready(host, log, "erekir-10 core=false captured=false captures=0 losses=1")
+        host.stdin.write(b"campaign play onset\npause on\nwaves 7\ntime 3 s\ntime NaN\ncampaign status\n")
+        host.stdin.flush()
+        wait_ready(host, log, "erekir-10 core=true captured=false captures=0 losses=1 wave=7")
+        wait_ready(host, log, "Wave countdown must be finite")
         host.stdin.write(b"exit\n")
         host.stdin.flush()
         wait_ready(host, log, "Shutdown complete")
         if host.wait(timeout=10):
             raise RuntimeError(log.read_text()[-1600:])
-    progress = json.loads(save.read_text())["campaign"]
-    if progress["legacy_pads"] or not progress["bases"]["serpulo-170"]["has_core"]:
+    saved = json.loads(save.read_text())
+    progress = saved["campaign"]
+    if (saved["wave"] != 7 or saved["wave_time"] != 180
+            or progress["bases"]["serpulo-170"]["losses"] != 1
+            or progress["legacy_pads"] or not progress["bases"]["serpulo-170"]["has_core"]
+            or progress["active"] != "erekir-10"
+            or progress["bases"]["erekir-10"]["losses"] != 1
+            or not progress["bases"]["erekir-10"]["has_core"]):
         raise AssertionError("relaunch did not survive shutdown")
     print(f"SMOKE_OK sector defeat, relaunch and export version={args.simulation_version}")
 

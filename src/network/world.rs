@@ -1825,6 +1825,11 @@ pub enum RuntimeCommand {
     },
     Say(String),
     GameOver,
+    Waves(Option<u32>),
+    WaveTimer {
+        value: f32,
+        seconds: bool,
+    },
     RunWave,
     FillItems(Option<String>),
     SpawnEnemy {

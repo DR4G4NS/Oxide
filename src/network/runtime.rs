@@ -574,6 +574,31 @@ pub fn spawn_runtime_commands(
                     // `gameover` command: ServerControl fires
                     // GameOverEvent(state.rules.waveTeam) -> Call.updateGameOver.
                     emit_game_over_packet(&world, &connections);
+                    info!("Force Game Over triggered.");
+                }
+                RuntimeCommand::Waves(wave) => {
+                    if let Some(wave) = wave {
+                        world.game_state.wave.store(wave, Ordering::Relaxed);
+                        *world.game_state.wave_time.write() = 3600.;
+                        info!("Wave counter set to {wave}.");
+                    } else {
+                        *world.game_state.wave_time.write() = 0.;
+                        info!("Next wave will dispatch on the next simulation tick.");
+                    }
+                    world.persistence_dirty.store(true, Ordering::Release);
+                }
+                RuntimeCommand::WaveTimer { value, seconds } => {
+                    let ticks = if seconds { value * 60. } else { value };
+                    if !ticks.is_finite() {
+                        warn!("Wave countdown must be finite.");
+                        continue;
+                    }
+                    *world.game_state.wave_time.write() = ticks;
+                    world.persistence_dirty.store(true, Ordering::Release);
+                    info!(
+                        "Wave countdown set to {ticks:.0} ticks ({value} {}).",
+                        if seconds { "seconds" } else { "ticks" }
+                    );
                 }
                 RuntimeCommand::SpawnEnemy { unit, count, x, y } => {
                     let Some(unit_type) = parse_unit_type(&unit) else {

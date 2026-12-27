@@ -217,11 +217,7 @@ impl ConsoleHandler {
             ServerCommand::Say { message } => {
                 self.network.send(RuntimeCommand::Say(message));
             }
-            ServerCommand::GameOver => {
-                self.state.game_over.store(true, Ordering::SeqCst);
-                self.network.send(RuntimeCommand::GameOver);
-                info!("Force Game Over triggered.");
-            }
+            ServerCommand::GameOver => self.network.send(RuntimeCommand::GameOver),
             ServerCommand::Players => {
                 self.list_players();
             }
@@ -368,19 +364,7 @@ impl ConsoleHandler {
                 }
             }
             ServerCommand::Yes => unreachable!("suggestions cannot chain"),
-            ServerCommand::Waves { wave } => match wave {
-                Some(wave) => {
-                    self.state.wave.store(wave, Ordering::Relaxed);
-                    *self.state.wave_time.write() = 60.0 * 60.0;
-                    info!("Wave counter set to {}", wave);
-                    println!("Wave counter set to {}.", wave);
-                }
-                None => {
-                    *self.state.wave_time.write() = 0.0;
-                    info!("Dispatch of next wave requested (wave_time = 0)");
-                    println!("Next wave will dispatch on the next simulation tick.");
-                }
-            },
+            ServerCommand::Waves { wave } => self.network.send(RuntimeCommand::Waves(wave)),
             ServerCommand::Spawn { unit, count, x, y } => {
                 self.network
                     .send(RuntimeCommand::SpawnEnemy { unit, count, x, y });
@@ -388,13 +372,7 @@ impl ConsoleHandler {
             ServerCommand::Mode { mode } => {
                 let game_mode = GameMode::from_name(&mode);
                 match game_mode {
-                    Some(game_mode) => {
-                        self.network
-                            .send(RuntimeCommand::SetMode { mode: mode.clone() });
-                        info!("Game mode switched to {:?}", game_mode);
-                        println!("Game mode switched to {:?}.", game_mode);
-                        println!("SetRules applies the game mode without reloading the world.");
-                    }
+                    Some(_) => self.network.send(RuntimeCommand::SetMode { mode }),
                     None => {
                         warn!("Unknown game mode '{}'; leaving mode unchanged", mode);
                         println!(
@@ -405,15 +383,8 @@ impl ConsoleHandler {
                 }
             }
             ServerCommand::Time { value, seconds } => {
-                let ticks = if seconds { value * 60.0 } else { value };
-                *self.state.wave_time.write() = ticks;
-                info!("Wave countdown set to {} ticks ({} s)", ticks, value);
-                println!(
-                    "Wave countdown set to {:.0} ticks ({} {}).",
-                    ticks,
-                    value,
-                    if seconds { "seconds" } else { "ticks" }
-                );
+                self.network
+                    .send(RuntimeCommand::WaveTimer { value, seconds });
             }
             ServerCommand::Version => {
                 println!(
@@ -1379,6 +1350,38 @@ mod tests {
         let reloaded = Administration::with_file(path.clone());
         assert!(reloaded.is_banned("203.0.113.9", "uuid-player"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn ordered_map_changes_do_not_mutate_the_departing_sector() {
+        let (handler, mut rx) = harness("ordered");
+        let wave = handler.state.wave.load(Ordering::Relaxed);
+        let time = *handler.state.wave_time.read();
+        for input in [
+            "campaign play onset",
+            "gameover",
+            "waves 12",
+            "time 3 s",
+            "waves",
+        ] {
+            handler
+                .handle_command(ServerCommand::parse(input).unwrap())
+                .await;
+        }
+        assert!(!handler.state.game_over.load(Ordering::Acquire));
+        assert_eq!(handler.state.wave.load(Ordering::Relaxed), wave);
+        assert_eq!(*handler.state.wave_time.read(), time);
+        assert!(matches!(rx.try_recv(), Ok(RuntimeCommand::Campaign(_))));
+        assert!(matches!(rx.try_recv(), Ok(RuntimeCommand::GameOver)));
+        assert!(matches!(rx.try_recv(), Ok(RuntimeCommand::Waves(Some(12)))));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(RuntimeCommand::WaveTimer {
+                value: 3.,
+                seconds: true
+            })
+        ));
+        assert!(matches!(rx.try_recv(), Ok(RuntimeCommand::Waves(None))));
     }
 
     #[tokio::test]
