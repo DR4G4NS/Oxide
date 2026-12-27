@@ -66,8 +66,8 @@
 53	quell-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
 54	disrupt	YES	CommandAI	flying	follow	FULL	YES	none	direct	PARTIAL
 55	disrupt-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
-56	renale	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	PARTIAL
-57	latum	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	PARTIAL
+56	renale	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	FULL
+57	latum	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	FULL
 58	evoke	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL
 59	incite	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL
 60	emanate	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL

@@ -137,6 +137,15 @@ fn compare(version: SimulationVersion) {
                 .rand
                 .set_seed(9000 + i64::from(kind));
             let id = spawn_unit_world(&world, kind, 2, 96., 207., 137.).unwrap();
+            let crawler = matches!(kind, 56 | 57);
+            let pools = [(11 << 16) | 30, (16 << 16) | 35, (21 << 16) | 37];
+            if crawler {
+                *world.game_state.wave_time.write() = 9999.;
+                world.enemies.get_mut(&id).unwrap().health = 10.;
+                for pos in pools {
+                    assert!(world.puddles.deposit(pos, 4, 19.25));
+                }
+            }
             let mut state = Armament::new(kind);
             // Isolate controller requests from weapon damage and knockback.
             // The independent live-volley fixture checks launches and hits.
@@ -209,9 +218,18 @@ fn compare(version: SimulationVersion) {
                     let mut unit = world.enemies.get_mut(&id).unwrap();
                     tick_unit_statuses_with_floor(&mut unit, &world, 1.);
                 }
-                let u = world.enemies.get(&id).unwrap().clone();
-                let mut lanes = wave::Lanes::new(&world);
-                let detonate = wave::drive(&world, &NOOP, &mut lanes, u, 1.);
+                let detonate = if crawler {
+                    // Include the normal support and motion passes. A pool
+                    // becomes visible on the tick the chassis crosses a tile.
+                    assert!(
+                        crate::network::simulation::simulate_waves_and_enemies(&world, &NOOP, 1.).0
+                    );
+                    false
+                } else {
+                    let u = world.enemies.get(&id).unwrap().clone();
+                    let mut lanes = wave::Lanes::new(&world);
+                    wave::drive(&world, &NOOP, &mut lanes, u, 1.)
+                };
                 if mode == 1 && !live {
                     // The full map probe initializes a fresh Pathfinder
                     // after a wall falls. Match the map-load invalidation.
@@ -250,6 +268,25 @@ fn compare(version: SimulationVersion) {
                     frames.write_f(m.command.aim.0).unwrap();
                     frames.write_f(m.command.aim.1).unwrap();
                     shots += i32::from(m.command.shoot);
+                }
+                if crawler {
+                    let first_contact = if kind == 56 { 22 } else { 9 };
+                    if tick <= first_contact {
+                        let expected = if tick == first_contact { 14.25 } else { 19.25 };
+                        assert_eq!(
+                            world.puddles.puddles.get(&pools[0]).unwrap().amount,
+                            expected
+                        );
+                    }
+                    frames.write_f(u.health).unwrap();
+                    for pos in pools {
+                        frames
+                            .write_f(world.puddles.puddles.get(&pos).unwrap().amount)
+                            .unwrap();
+                    }
+                    frames
+                        .write_f(world.game_state.extras.destruction.lock().rand.next_float())
+                        .unwrap();
                 }
                 duration += 1;
                 if detonate {
@@ -349,10 +386,9 @@ fn live(version: SimulationVersion) {
             advance_destruction(&world, &NOOP, 1.);
             mounts::advance_scheduled(&world, &NOOP, 1.);
             collision::sample_motion(&world, 1.);
-            {
-                let mut unit = world.enemies.get_mut(&id).unwrap();
-                tick_unit_statuses_with_floor(&mut unit, &world, 1.);
-            }
+            // Prepare timed abilities as the live server does. Pulsar's
+            // shield consumes a pitch draw before its simultaneous volley.
+            crate::network::simulation::simulate_enemy_statuses(&world, &NOOP, 1.);
             assert!(simulate_waves_and_enemies(&world, &NOOP, 1.).0);
             // First stage of simulate_projectiles, before any travel.
             mounts::plasma::update(&world, &NOOP, 1.);

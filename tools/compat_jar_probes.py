@@ -534,7 +534,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckVolleys", f"OK wave volleys build={target.build} ticks=3060 shots=325")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "wave_controllers_track_chassis_mounts_flag_priorities_and_escorts",
-        ], "CheckWaveAI", f"OK wave AI build={target.build} routes=162 ticks=77347 shots=103277 triggers=2")
+        ], "CheckWaveAI", f"OK wave AI build={target.build} routes=162 ticks=77347 shots=103277 triggers=2 crawler-steps=1920 consumed-pool-samples=4975")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "mobile_wave_attackers_launch_after_steering_and_apply_instant_damage",
         ], "CheckWaveLive", f"OK mobile volleys build={target.build} routes=45 ticks=16200 launches={1219 if target.build == '160.9' else 1216} missiles=6")

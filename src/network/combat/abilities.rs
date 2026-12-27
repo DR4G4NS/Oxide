@@ -355,6 +355,7 @@ fn restore(world: &DynamicWorld, u: &mut EnemyUnit, s: &FieldStats, dt: f32) {
     }
     let (x, y) = (world_to_tile(u.x), world_to_tile(u.y));
     let radius = ((unit_hit_size(u.unit_type) / 8. * 0.6) as i32).max(1);
+    let mut found = false;
     for dx in -radius..=radius {
         for dy in -radius..=radius {
             if dx * dx + dy * dy > radius * radius {
@@ -371,10 +372,20 @@ fn restore(world: &DynamicWorld, u: &mut EnemyUnit, s: &FieldStats, dt: f32) {
                 .get_mut(&pos)
                 .filter(|p| p.liquid == s.liquid)
             {
+                found = true;
                 let taken = puddle.amount.min(s.drain * dt).max(0.);
                 puddle.amount -= taken;
                 u.health = (u.health + taken * s.amount).min(info.health);
             }
+        }
+    }
+    // The effect itself is local to clients. Its chance and the two
+    // coordinates still advance the shared stream on a headless host.
+    if found {
+        let mut effects = world.game_state.extras.destruction.lock();
+        if f64::from(effects.rand.next_float()) < f64::from(0.4_f32) * f64::from(dt) {
+            effects.rand.next_float();
+            effects.rand.next_float();
         }
     }
 }
@@ -471,49 +482,57 @@ pub(crate) fn status_field(world: &DynamicWorld, id: i32, kind: i16, dt: f32) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn after_statuses(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
-    update(world, out, dt, false);
+    for id in world.active_unit_ids() {
+        finish_turn(world, out, id, dt);
+    }
 }
 
 pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
-    update(world, out, dt, true);
+    for id in world.active_unit_ids() {
+        update(world, out, id, dt, true);
+    }
 }
 
-fn update(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32, include_status: bool) {
-    let mut shots = None;
-    for id in world.active_unit_ids() {
-        let Some(kind) = world
-            .enemies
-            .get(&id)
-            .filter(|u| u.health > 0.)
-            .map(|u| u.unit_type)
-        else {
-            continue;
-        };
-        if matches!(kind, 8 | 30 | 32) {
-            let view = world.enemies.get(&id).map(|u| u.clone());
-            if let Some(u) = view {
-                super::mounts::repair::update(world, out, &u, None, dt);
-            }
-            continue;
+/// Complete the support abilities for this body at its new coordinates.
+/// A mount pass may already have applied its barrier or timed pulse.
+pub(crate) fn finish_turn(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32) {
+    update(world, out, id, dt, false);
+}
+
+fn update(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32, include_status: bool) {
+    let Some(kind) = world
+        .enemies
+        .get(&id)
+        .filter(|u| u.health > 0.)
+        .map(|u| u.unit_type)
+    else {
+        return;
+    };
+    if matches!(kind, 8 | 30 | 32) {
+        let view = world.enemies.get(&id).map(|u| u.clone());
+        if let Some(u) = view {
+            super::mounts::repair::update(world, out, &u, None, dt);
         }
-        if let Some(s) = crate::game::abilities::barrier(kind) {
-            let first = world
-                .game_state
-                .extras
-                .bullet_frame
-                .lock()
-                .as_mut()
-                .is_none_or(|frame| frame.barriers.insert(id));
-            if first {
-                let ids = shots.get_or_insert_with(|| super::contacts::order(world));
-                barriers::update(world, out, id, s, ids, dt);
-            }
+        return;
+    }
+    if let Some(s) = crate::game::abilities::barrier(kind) {
+        let first = world
+            .game_state
+            .extras
+            .bullet_frame
+            .lock()
+            .as_mut()
+            .is_none_or(|frame| frame.barriers.insert(id));
+        if first {
+            let ids = super::contacts::order(world);
+            barriers::update(world, out, id, s, &ids, dt);
         }
-        for s in fields(kind) {
-            if s.kind != STATUS || include_status {
-                advance_field(world, id, s, dt, false);
-            }
+    }
+    for s in fields(kind) {
+        if s.kind != STATUS || include_status {
+            advance_field(world, id, s, dt, false);
         }
     }
 }

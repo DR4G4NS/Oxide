@@ -68,6 +68,7 @@ for arbitrary maps, random seeds, mod content or scheduling.
 | Unit IDs | Official JAR comparisons in the compatibility gate |
 |---|---|
 | 46, 53, 55, 65–68 | [CheckMissileFlight](tools/inspect/CheckMissileFlight.java) compares creation, changing aim, owner loss, acceleration, expiration, 6,048 building searches and 70 encounters with units, belts and walls. It checks detonation tick, health, shields, live children and projectiles. [CheckMissileMetadata](tools/inspect/CheckMissileMetadata.java) checks the effective acquisition range, including Disrupt's 5. |
+| 56, 57 | [CheckWaveAI](tools/inspect/CheckWaveAI.java) checks 1,920 moving Renale and Latum steps, including core approach, obstruction, first contact with three pools, health, amounts and the next RNG draw. [CheckTracks](tools/inspect/CheckTracks.java) covers crushing. [CheckFields](tools/inspect/CheckFields.java) varies elevation and delta. [CheckDeployment](tools/inspect/CheckDeployment.java) checks neoplasm on death and five independently timed Renale per Latum. |
 | 65–68 | [CheckScathe](tools/inspect/CheckScathe.java) also runs the turret through reload, primary and fragment flight, damage and sync for each ammunition type. |
 
 When a fact is not already extracted:

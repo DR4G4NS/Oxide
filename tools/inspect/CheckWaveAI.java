@@ -7,6 +7,7 @@ import mindustry.ai.*;
 import mindustry.ai.types.*;
 import mindustry.core.*;
 import mindustry.entities.EntityCollisions;
+import mindustry.entities.Puddles;
 import mindustry.entities.units.AIController;
 import mindustry.game.Team;
 import mindustry.gen.*;
@@ -16,7 +17,7 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 /** Replay unmodified wave controllers on a complete core field. Hold reload
  * high so the targets stay available for the movement and lock comparisons. */
 public final class CheckWaveAI {
-    static int routes,ticks,shots,triggers,errors;
+    static int routes,ticks,shots,triggers,errors,crawling,drained;
     static java.lang.reflect.Field target,fallback;
     static int key(Teamc body){
         return body==null?-1:body instanceof Building b?b.pos():body.id();
@@ -62,6 +63,11 @@ public final class CheckWaveAI {
         u.add();
         u.updateLastPosition();
         for(var m:u.mounts)m.reload=1_000_000f;
+        Tile[] pools=kind==56||kind==57?new Tile[]{Vars.world.tile(11,30),Vars.world.tile(16,35),Vars.world.tile(21,37)}:null;
+        if(pools!=null){
+            u.health=10f;
+            for(Tile tile:pools)Puddles.deposit(tile,mindustry.content.Liquids.neoplasm,19.25f);
+        }
         Unit mobile=null,adjacent=null;
         if(other!=-1){
             mobile=Vars.content.unit(mode==4?3:mode==2?15:0).create(mode==4?Team.crux:Team.sharded);
@@ -134,13 +140,26 @@ public final class CheckWaveAI {
                 if(diff==null && (found!=lock || shoot!=m.shoot || rotate!=m.rotate || (lock!=-1 || rotate) && (m.aimX!=x||m.aimY!=y)))
                     diff="mount "+index+" Oxide=("+lock+","+rotate+","+shoot+","+x+","+y+") JAR=("+found+","+m.rotate+","+m.shoot+","+m.aimX+","+m.aimY+")";
             }
+            if(pools!=null){
+                crawling++;
+                float health=in.readFloat();
+                if(diff==null && health!=u.health)diff="health Oxide="+health+" JAR="+u.health;
+                for(Tile tile:pools){
+                    float left=in.readFloat(),amount=Puddles.get(tile).amount;
+                    if(diff==null && left!=amount)diff="pool "+tile+" Oxide="+left+" JAR="+amount;
+                    if(amount<19.25f)drained++;
+                }
+                float next=in.readFloat(),sample=arc.math.Mathf.rand.nextFloat();
+                if(diff==null && next!=sample)diff="next draw Oxide="+next+" JAR="+sample;
+            }
             if(diff!=null){
                 System.err.println(u.type+" #"+mode+" t="+t+" "+diff);
-                in.skipNBytes((duration-t)*(33L+mounts.length*14L+(other==-1?0:8)));
+                in.skipNBytes((duration-t)*(33L+mounts.length*14L+(other==-1?0:8)+(pools==null?0:20)));
                 errors++;
                 break;
             }
         }
+        if(pools!=null)for(Tile tile:pools)Puddles.get(tile).remove();
         u.remove();
         if(mobile!=null && mobile.isAdded())mobile.remove();
         if(adjacent!=null)adjacent.remove();
@@ -164,6 +183,6 @@ public final class CheckWaveAI {
             while(in.available()>0)trace(in);
         }
         if(errors>0)throw new AssertionError(errors+" routes differ out of "+routes);
-        System.out.println("OK wave AI build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" shots="+shots+" triggers="+triggers);
+        System.out.println("OK wave AI build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" shots="+shots+" triggers="+triggers+" crawler-steps="+crawling+" consumed-pool-samples="+drained);
     }
 }

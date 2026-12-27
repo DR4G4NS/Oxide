@@ -125,7 +125,6 @@ pub fn simulate_waves_and_enemies(
         }
     }
 
-    abilities::after_statuses(world, out, delta_ticks);
     simulate_aegires_energy_fields(world, out, delta_ticks);
     simulate_navanax_suppression(world, delta_ticks);
     let mut exploded = Vec::new();
@@ -136,31 +135,24 @@ pub fn simulate_waves_and_enemies(
         let Some(enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
             continue;
         };
-        if enemy.entity_class == 39 {
-            continue;
-        }
-        if matches!(
-            enemy.authority,
-            crate::network::world::UnitAuthority::Player { .. }
-                | crate::network::world::UnitAuthority::Logic { .. }
-        ) {
-            continue;
-        }
-        if crate::network::units::controller::unit_is_player_controlled(world, enemy.id) {
-            continue;
-        }
-        // CommandAI units (any non-AI team, or an AI team with rtsAi) belong
-        // on the allied path, not GroundAI (ASTRA E01).
-        if crate::network::units::unit_uses_command_ai(Some(world), &enemy) {
-            continue;
-        }
-        if super::units::builder::autonomous(world, out, &enemy, delta_ticks) {
-            continue;
-        }
-        let id = enemy.id;
-        if aim::command::wave::drive(world, out, &mut lanes, enemy, delta_ticks) {
+        // Allied, player and logic movement already ran. Only the autonomous
+        // wave controller integrates velocity here. Either way, finish local
+        // abilities before the next body can consume the same liquid or fire.
+        let controlled = enemy.entity_class == 39
+            || matches!(
+                enemy.authority,
+                crate::network::world::UnitAuthority::Player { .. }
+                    | crate::network::world::UnitAuthority::Logic { .. }
+            )
+            || crate::network::units::controller::unit_is_player_controlled(world, enemy.id)
+            || crate::network::units::unit_uses_command_ai(Some(world), &enemy);
+        if !controlled
+            && !super::units::builder::autonomous(world, out, &enemy, delta_ticks)
+            && aim::command::wave::drive(world, out, &mut lanes, enemy, delta_ticks)
+        {
             exploded.push(id);
         }
+        abilities::finish_turn(world, out, id, delta_ticks);
     }
     // Autonomous guns normally run in mount order. Controllers that
     // skipped weapon updates still need their point defense turn.
