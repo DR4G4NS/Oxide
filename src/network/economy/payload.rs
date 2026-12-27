@@ -441,11 +441,80 @@ pub(crate) fn drop_carried_build_at(
 }
 
 pub(crate) fn payload_carrier(world: &DynamicWorld, player: &SessionPlayer) -> Option<EnemyUnit> {
-    let id = player
-        .controlled_unit
-        .standard_id()
-        .unwrap_or(player.unit_id);
-    world.enemies.get(&id).map(|unit| unit.clone())
+    match player.controlled_unit {
+        ControlledUnit::Core => crate::network::combat::avatar::body(world, player.unit_id).filter(
+            |u| matches!(u.authority,UnitAuthority::Player {player_id} if player_id==player.id),
+        ),
+        ControlledUnit::Standard(id) => world.enemies.get(&id).map(|unit| unit.clone()),
+        ControlledUnit::Building(_) => None,
+    }
+}
+
+/// Revalidate ownership and remaining capacity at the point the cargo changes.
+/// All map guards are released before changing a tile or publishing a profile.
+fn edit_hold(
+    world: &DynamicWorld,
+    carrier: &EnemyUnit,
+    change: impl FnOnce(&mut Vec<CarriedPayload>) -> bool,
+) -> bool {
+    let id = carrier.id;
+    let updated = if let Some(mut live) = world.enemies.get_mut(&id) {
+        live.team == carrier.team
+            && live.unit_type == carrier.unit_type
+            && live.health > 0.
+            && change(&mut live.payloads)
+    } else {
+        let UnitAuthority::Player { player_id } = carrier.authority else {
+            return false;
+        };
+        if !world
+            .player_sessions
+            .get(&id)
+            .is_some_and(|s| s.id == player_id && s.controlled_unit == ControlledUnit::Core)
+        {
+            return false;
+        }
+        let Some(mut player) = world.players.get_mut(&id).filter(|p| {
+            p.player_id == player_id && p.team == carrier.team && !p.dead && p.health > 0.
+        }) else {
+            return false;
+        };
+        if !change(&mut player.payloads) {
+            return false;
+        }
+        let profile = player.clone();
+        drop(player);
+        world.player_profiles.insert(profile.uuid.clone(), profile);
+        true
+    };
+    if updated {
+        world.persistence_dirty.store(true, Ordering::Relaxed);
+    }
+    updated
+}
+
+fn cargo_fits(kind: i16, hold: &[CarriedPayload], payload: &CarriedPayload) -> bool {
+    hold.len() < crate::engine::save_io::MAX_CARRIED_PAYLOADS
+        && (!matches!(payload, CarriedPayload::Unit(_)) || accepts_passenger(kind))
+        && hold.iter().map(payload_used_of).sum::<f32>() + payload_used_of(payload)
+            <= payload_capacity(kind) + 0.001
+}
+
+/// Return ownership to the caller when a pickup must be rolled back.
+fn try_load(
+    world: &DynamicWorld,
+    carrier: &EnemyUnit,
+    payload: Box<CarriedPayload>,
+) -> Option<Box<CarriedPayload>> {
+    let mut rejected = Some(payload);
+    edit_hold(world, carrier, |hold| {
+        if !cargo_fits(carrier.unit_type, hold, rejected.as_deref().unwrap()) {
+            return false;
+        }
+        hold.push(*rejected.take().unwrap());
+        true
+    });
+    rejected
 }
 
 pub(crate) fn building_center(position: i32, block: i16) -> (f32, f32) {
@@ -513,15 +582,10 @@ pub(crate) fn apply_request_build_payload(
 /// Both first try the current load, then the building itself.
 fn take_building(world: &DynamicWorld, carrier: &EnemyUnit, tile: &DynamicTile) -> Option<Vec<u8>> {
     let position = tile.position;
-    let fits = |unit: &EnemyUnit, inner: &CarriedPayload| {
-        (!matches!(inner, CarriedPayload::Unit(_)) || accepts_passenger(unit.unit_type))
-            && payload_used(unit) + payload_used_of(inner)
-                <= payload_capacity(unit.unit_type) + 0.001
-    };
     if tile
         .payload
         .as_deref()
-        .is_some_and(|inner| fits(carrier, inner))
+        .is_some_and(|inner| cargo_fits(carrier.unit_type, &carrier.payloads, inner))
     {
         let current = |t: &DynamicTile| {
             t.identity() == tile.identity() && t.block == tile.block && t.team == tile.team
@@ -532,13 +596,7 @@ fn take_building(world: &DynamicWorld, carrier: &EnemyUnit, tile: &DynamicTile) 
             .filter(|t| current(t))?
             .payload
             .take()?;
-        if let Some(mut unit) = world
-            .enemies
-            .get_mut(&carrier.id)
-            .filter(|u| u.team == carrier.team && fits(u, &inner))
-        {
-            unit.payloads.push(*inner);
-        } else {
+        if let Some(inner) = try_load(world, carrier, inner) {
             if let Some(mut t) = world
                 .tiles
                 .get_mut(&position)
@@ -555,19 +613,22 @@ fn take_building(world: &DynamicWorld, carrier: &EnemyUnit, tile: &DynamicTile) 
     if !building_can_pickup(world, tile, carrier) {
         return None;
     }
-    let detached = building_placement::detach_building_from_world(world, position)?;
+    let mut detached = building_placement::detach_building_from_world(world, position)?;
     // Carried buildings are read with readAll, including when nested in a
     // unit snapshot. Serialize the detached state without a live grid.
     if let Ok(sync) = crate::engine::save_io::write_building_all_body(&detached) {
-        if let Some(mut live) = world.enemies.get_mut(&carrier.id) {
-            live.payloads
-                .push(CarriedPayload::Build(CarriedBuildPayload {
-                    version: build_payload_version(detached.block),
-                    tile: detached,
-                    sync,
-                }));
+        let payload = Box::new(CarriedPayload::Build(CarriedBuildPayload {
+            version: build_payload_version(detached.block),
+            tile: detached,
+            sync,
+        }));
+        let Some(rejected) = try_load(world, carrier, payload) else {
             return encode_picked_build_payload_frame(carrier.id, position, true).ok();
-        }
+        };
+        let CarriedPayload::Build(build) = *rejected else {
+            unreachable!()
+        };
+        detached = build.tile;
     }
     let _ = building_placement::attach_building_to_world(world, detached, position);
     None
@@ -609,13 +670,20 @@ fn take_passenger(world: &DynamicWorld, carrier_id: i32, target_id: i32) -> Opti
 /// Privileged unit property. New contents are created directly in the hold,
 /// without removing an existing building or consuming its construction cost.
 pub(crate) fn set_cargo(world: &DynamicWorld, id: i32, what: &LObject) {
-    let Some((team, kind, used, count)) = world
+    let Some(carrier) = world
         .enemies
         .get(&id)
-        .map(|u| (u.team, u.unit_type, payload_used(&u), u.payloads.len()))
+        .map(|u| u.clone())
+        .or_else(|| crate::network::combat::avatar::body(world, id))
     else {
         return;
     };
+    let (team, kind, used, count) = (
+        carrier.team,
+        carrier.unit_type,
+        payload_used(&carrier),
+        carrier.payloads.len(),
+    );
     let capacity = payload_capacity(kind);
     if capacity <= 0.
         || (count >= crate::engine::save_io::MAX_CARRIED_PAYLOADS && !matches!(what, LObject::Null))
@@ -624,9 +692,7 @@ pub(crate) fn set_cargo(world: &DynamicWorld, id: i32, what: &LObject) {
     }
     let cargo = match *what {
         LObject::Null => {
-            if let Some(mut u) = world.enemies.get_mut(&id) {
-                u.payloads.pop();
-            }
+            edit_hold(world, &carrier, |hold| hold.pop().is_some());
             return;
         }
         LObject::Block(block) => {
@@ -655,12 +721,7 @@ pub(crate) fn set_cargo(world: &DynamicWorld, id: i32, what: &LObject) {
         _ => return,
     };
     if let Some(load) = cargo {
-        let area = payload_used_of(&load);
-        if let Some(mut u) = world.enemies.get_mut(&id).filter(|u| {
-            u.team == team && u.unit_type == kind && payload_used(u) + area <= capacity + 0.001
-        }) {
-            u.payloads.push(load);
-        }
+        try_load(world, &carrier, Box::new(load));
     }
 }
 
@@ -685,6 +746,7 @@ pub(crate) fn apply_request_unit_payload(
         return Vec::new();
     };
     if !accepts_passenger(carrier.unit_type)
+        || carrier.payloads.len() >= crate::engine::save_io::MAX_CARRIED_PAYLOADS
         || !unit_allowed_in_payloads(target.unit_type)
         || matches!(
             target.authority,
@@ -829,9 +891,7 @@ pub(crate) fn drop_last(world: &DynamicWorld, carrier: &EnemyUnit) -> Option<Dro
         }
     };
     if dropped {
-        if let Some(mut live) = world.enemies.get_mut(&carrier.id) {
-            live.payloads.pop();
-        }
+        edit_hold(world, carrier, |hold| hold.pop().is_some());
     }
     Some(DropAttempt {
         frame,
@@ -861,7 +921,9 @@ pub(crate) fn logic_unit_pickup_unit(world: &DynamicWorld, carrier_id: i32) -> O
 pub(crate) fn pickup_nearest(world: &DynamicWorld, carrier_id: i32, reach: f32) -> Option<Vec<u8>> {
     use crate::network::units::nearby::{order, Entry};
     let carrier = world.enemies.get(&carrier_id)?.clone();
-    if !accepts_passenger(carrier.unit_type) {
+    if !accepts_passenger(carrier.unit_type)
+        || carrier.payloads.len() >= crate::engine::save_io::MAX_CARRIED_PAYLOADS
+    {
         return None;
     }
     let size = unit_hit_size(carrier.unit_type);

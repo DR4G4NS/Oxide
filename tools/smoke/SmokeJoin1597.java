@@ -454,6 +454,112 @@ public final class SmokeJoin1597 {
     }
 
     /** Hold each mining order without sending more movement snapshots. */
+    /** Move one real Erekir wall and then ask the server for a fresh map. */
+    private static final class Cargo {
+        final CountDownLatch built=new CountDownLatch(1), picked=new CountDownLatch(1),
+            dropped=new CountDownLatch(1), loaded=new CountDownLatch(1), empty=new CountDownLatch(1),
+            verified=new CountDownLatch(1), ready=new CountDownLatch(1);
+        volatile Tile from,to;
+        volatile int id,frames;
+        volatile Throwable failed;
+        volatile boolean refresh;
+        volatile mindustry.gen.Unit last;
+
+        void entity(EntitySnapshotCallPacket packet){
+            if(id==0 || refresh)return;
+            try{
+                var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream((byte[])ENTITY_PACKET_DATA.get(packet)));
+                if(in.readUnsignedShort()!=2 || in.readUnsignedShort()!=in.available() || in.readInt()!=id)return;
+                var unit=(mindustry.gen.Unit)mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get();
+                unit.id=id;
+                unit.readSync(arc.util.io.Reads.get(in));
+                unit.snapSync();
+                if(unit.type!=mindustry.content.UnitTypes.evoke || !unit.spawnedByCore || unit.team!=Vars.player.team())
+                    throw new AssertionError("unexpected ship "+unit);
+                if(mindustry.gen.Groups.unit.getByID(id)==null)mindustry.gen.Groups.unit.add(unit);
+                frames++;
+                last=unit;
+                ready.countDown();
+                var hold=(mindustry.gen.Payloadc)unit;
+                if(hold.hasPayload()){
+                    if(hold.payloads().size!=1 || !(hold.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload b)
+                        || b.build.block!=mindustry.content.Blocks.berylliumWall || b.build.team!=unit.team
+                        || !unit.type.hittable(unit))throw new AssertionError("incorrect carried wall");
+                    loaded.countDown();
+                }else if(loaded.getCount()==0 && !unit.type.hittable(unit)){
+                    empty.countDown();
+                }
+            }catch(Throwable e){failed=e;}
+        }
+
+        void waitFor(CountDownLatch latch,String stage)throws Exception{
+            if(!latch.await(10,TimeUnit.SECONDS) || failed!=null)
+                throw new AssertionError("cargo stage="+stage+" ship="+last+" frames="+frames+" source="+from+" dest="+to,failed);
+        }
+
+        void check(Client client)throws Exception{
+            id=2_000_000+client.getID();
+            waitFor(ready,"spawn");
+            var wall=mindustry.content.Blocks.berylliumWall;
+            for(Tile tile:Vars.world.tiles){
+                if(tile.block()!=mindustry.content.Blocks.air || !last.within(tile,30f)
+                    || !mindustry.world.Build.validPlace(wall,Vars.player.team(),tile.x,tile.y,0))continue;
+                if(from==null)from=tile;
+                else{to=tile;break;}
+            }
+            if(to!=null && from.pos()>to.pos()){
+                Tile swap=from;
+                from=to;
+                to=swap;
+            }
+            if(to==null)throw new AssertionError("no adjacent sites "+last+" "+from);
+            int seq=0;
+            while(seq<40 && built.getCount()>0){
+                var start=snapshot(client,++seq,0);
+                start.x=start.viewX=last.x;
+                start.y=start.viewY=last.y;
+                start.selectedBlock=wall;
+                start.building=true;
+                start.plans.add(new BuildPlan(from.x,from.y,0,wall,null));
+                client.sendTCP(start);
+                Thread.sleep(80);
+            }
+            waitFor(built,"construct");
+            var stop=snapshot(client,++seq,0);
+            stop.x=stop.viewX=last.x;
+            stop.y=stop.viewY=last.y;
+            client.sendTCP(stop);
+            var take=new mindustry.gen.RequestBuildPayloadCallPacket();
+            take.build=from.build;
+            client.sendTCP(take);
+            waitFor(picked,"pickup RPC");
+            waitFor(loaded,"loaded sync");
+            var drop=new mindustry.gen.RequestDropPayloadCallPacket();
+            drop.x=to.worldx();
+            drop.y=to.worldy();
+            client.sendTCP(drop);
+            waitFor(dropped,"drop RPC");
+            waitFor(empty,"empty sync");
+            refresh=true;
+            var message=new SendChatMessageCallPacket();
+            message.message="/sync";
+            client.sendTCP(message);
+            waitFor(verified,"world replay");
+            if(!client.isConnected())throw new AssertionError("lost connection after drop");
+            System.out.println("SMOKE_OK cargo client="+Version.buildString()+" unit="+last.type.name+" wall="+wall.name
+                +" from="+from.pos()+" to="+to.pos()+" frames="+frames+" replay=verified");
+        }
+
+        void replay(){
+            if(!refresh)return;
+            var source=Vars.world.tile(from.pos());
+            var target=Vars.world.tile(to.pos());
+            if(source.block()!=mindustry.content.Blocks.air || target.block()!=mindustry.content.Blocks.berylliumWall
+                || target.build==null || target.build.team!=Vars.player.team())failed=new AssertionError("replayed "+source+" -> "+target);
+            verified.countDown();
+        }
+    }
+
     private static final class Mining {
         final CountDownLatch cargo=new CountDownLatch(1), deposits=new CountDownLatch(3);
         volatile Tile far, near;
@@ -531,7 +637,8 @@ public final class SmokeJoin1597 {
      * before the older client is allowed to break the completed wall. */
     private static final class Mixed {
         final CountDownLatch building = new CountDownLatch(1), chat = new CountDownLatch(1);
-        final CountDownLatch ready = new CountDownLatch(1);
+        final CountDownLatch ready = new CountDownLatch(1), builderReleased = new CountDownLatch(1);
+        int firingUnit;
         final boolean sandbox;
         final java.util.Map<Integer,mindustry.gen.Unit> units=new java.util.HashMap<>();
         Mixed(boolean sandbox){this.sandbox=sandbox;}
@@ -540,7 +647,7 @@ public final class SmokeJoin1597 {
         static final String text = "Ωxide 🌋";
 
         void accept(EntitySnapshotCallPacket packet) {
-            if (building.getCount()==0) return;
+            if (builderReleased.getCount()==0) return;
             try {
                 var bytes=(byte[])ENTITY_PACKET_DATA.get(packet);
                 var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
@@ -567,6 +674,12 @@ public final class SmokeJoin1597 {
                 player.id=playerId;
                 player.readSync(read);
                 if(in.available()!=0) throw new AssertionError("extra player data "+in.available());
+                if(building.getCount()==0){
+                    if(id==firingUnit && !player.shooting && !unit.updateBuilding && unit.plans.isEmpty()){
+                        builderReleased.countDown();
+                    }
+                    return;
+                }
                 if(!player.shooting) return;
                 last=player.name+" firing="+unit.isShooting+" active="+unit.updateBuilding
                     +" queue="+unit.plans.size+" aim="+unit.aimX+","+unit.aimY
@@ -581,6 +694,7 @@ public final class SmokeJoin1597 {
                 var plan=unit.plans.first();
                 if(plan.breaking || plan.block.id!=216 || plan.x!=45 || plan.y!=100) return;
                 for(var mount:unit.mounts) if(mount.shoot && mount.aimX==400f && mount.aimY==800f){
+                    firingUnit=id;
                     building.countDown();
                     return;
                 }
@@ -684,6 +798,7 @@ public final class SmokeJoin1597 {
         Mining mining=args.length>1 && args[1].equals("mining")?new Mining():null;
         Refresh refresh=args.length>1 && args[1].equals("sync")?new Refresh():null;
         String role = args.length > 1 ? args[1] : "";
+        Cargo cargo=role.equals("cargo")?new Cargo():null;
         boolean returning = role.startsWith("return-");
         if (role.isEmpty()) wallY = 104;
         var pending = new java.util.concurrent.ArrayBlockingQueue<Packets.ConnectPacket>(1);
@@ -730,6 +845,11 @@ public final class SmokeJoin1597 {
         Vars.customMapDirectory = new arc.files.Fi("target");
         mindustry.gen.Groups.init();
         Vars.indexer = new mindustry.ai.BlockIndexer();
+        if(cargo!=null){
+            Vars.fogControl=new mindustry.game.FogControl();
+            arc.Core.audio=new arc.mock.MockAudio();
+            arc.Core.camera=new arc.graphics.Camera();
+        }
         Vars.controlPath = new mindustry.ai.ControlPathfinder();
         Vars.pathfinder = new mindustry.ai.Pathfinder();
 
@@ -790,7 +910,10 @@ public final class SmokeJoin1597 {
                     rejected.countDown();
                     return;
                 }
-                if(refresh!=null && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                if(cargo!=null && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                    mindustry.gen.Groups.clear();
+                    confirmed.set(false);
+                } else if(refresh!=null && object instanceof mindustry.gen.WorldDataBeginCallPacket){
                     refresh.begin();
                     confirmed.set(false);
                 } else if (object instanceof Packets.StreamBegin begin) {
@@ -809,6 +932,7 @@ public final class SmokeJoin1597 {
                         }
                         if(refresh!=null)refresh.loaded();
                         connection.sendTCP(new ConnectConfirmCallPacket());
+                        if(cargo!=null)return;
                         if ((possession != null || contest != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
                             mindustry.gen.Groups.player.add(Vars.player);
                         }
@@ -858,6 +982,7 @@ public final class SmokeJoin1597 {
                         operator.roles(entities);
                         return;
                     }
+                    if(cargo!=null){cargo.entity(entities);return;}
                     if(mining!=null){
                         mining.entity(entities);
                         return;
@@ -920,8 +1045,28 @@ public final class SmokeJoin1597 {
                     if (packet.x == 46 && packet.y == wallY) deadBuildAccepted.set(true);
                     if (packet.x != 45 || packet.y != wallY || packet.result.id != 216) return;
                     if (beginPlaceSeen.compareAndSet(false, true)) constructionResponses.countDown();
+                } else if(cargo!=null && object instanceof mindustry.gen.PickedBuildPayloadCallPacket packet){
+                    packet.handled();
+                    if(packet.onGround && packet.unit!=null && packet.unit.id==cargo.id && packet.build==cargo.from.build)
+                        cargo.picked.countDown();
+                } else if(cargo!=null && object instanceof mindustry.gen.PayloadDroppedCallPacket packet){
+                    packet.handled();
+                    if(packet.unit!=null && packet.unit.id==cargo.id && packet.x==cargo.to.worldx() && packet.y==cargo.to.worldy())
+                        cargo.dropped.countDown();
                 } else if (object instanceof ConstructFinishCallPacket packet) {
                     packet.handled();
+                    if(cargo!=null){
+                        // The map arrives first. Dynamic buildings are replayed over
+                        // TCP in tile order after ConnectConfirm. Source precedes target.
+                        if(cargo.refresh && packet.tile!=null && (packet.tile.pos()==cargo.from.pos() || packet.tile.pos()==cargo.to.pos())){
+                            packet.handleClient();
+                            if(packet.tile.pos()==cargo.to.pos())cargo.replay();
+                        }else if(packet.tile==cargo.from && packet.block==mindustry.content.Blocks.berylliumWall){
+                            packet.handleClient();
+                            cargo.built.countDown();
+                        }
+                        return;
+                    }
                     if (packet.tile != null && packet.tile.x == 46 && packet.tile.y == wallY) deadBuildAccepted.set(true);
                     if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != wallY || packet.block.id != 216) return;
                     if (constructFinishSeen.compareAndSet(false, true)) constructionResponses.countDown();
@@ -1060,6 +1205,10 @@ public final class SmokeJoin1597 {
                 System.out.println("SMOKE_OK expelled client=" + Version.buildString() + " reason=kick");
                 return;
             }
+            if(cargo!=null){
+                cargo.check(client);
+                return;
+            }
             if(mining!=null){
                 mining.check(client);
                 return;
@@ -1127,13 +1276,20 @@ public final class SmokeJoin1597 {
                         + " finish=" + constructFinishSeen);
                 }
                 peers.verify();
+                // Release the build button and clear the plan before the second
+                // player starts a conflicting order on this tile. Both clients
+                // must see this transition, whichever unit updates first.
+                if (builder) client.sendUDP(snapshot(client, 3, 0));
+                if (!peers.builderReleased.await(10, TimeUnit.SECONDS) || peers.failure!=null) {
+                    throw new AssertionError("missing idle builder after placement",peers.failure);
+                }
                 if (breaker) client.sendUDP(snapshot(client, 1, 2));
                 if (!deconstructionResponses.await(10, TimeUnit.SECONDS) || !client.isConnected()) {
                     throw new AssertionError("missing break events, begin=" + beginBreakSeen
                         + " finish=" + deconstructFinishSeen);
                 }
                 System.out.println("SMOKE_OK mixed client=" + Version.buildString()
-                    + " role=" + args[1] + " place=true break=true mode=" + args[2] + " firingBuilder=true chat=true");
+                    + " role=" + args[1] + " place=true idle=true break=true mode=" + args[2] + " firingBuilder=true chat=true");
                 return;
             }
             if (joinOnly) {

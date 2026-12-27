@@ -6,7 +6,7 @@ use crate::game::content::{block_stats, unit_movement};
 use crate::game::unit_types::unit_stats;
 use crate::network::buildings::snapshot::is_core_block;
 use crate::network::combat::{
-    damage::{apply_incoming_unit_damage_in_world, damage_core_at, damage_player},
+    damage::{apply_incoming_unit_damage_in_world, damage_core_at},
     enemy::{damage_building, navigation_index, world_to_tile},
     kill_enemy,
 };
@@ -142,11 +142,16 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact, ground_only: 
             .players
             .iter()
             .filter(|p| !p.dead && hit.ignore != Some(p.team))
-            .filter_map(|p| hit.force(p.x, p.y).map(|(d, _)| (p.unit_id, d)))
+            .filter_map(|p| {
+                hit.force(p.x, p.y)
+                    .map(|(d, _)| (p.unit_id, p.team, p.x, p.y, !p.payloads.is_empty(), d))
+            })
             .collect();
-        for (id, damage) in players {
-            if possessed_unit_id(world, id).is_none() {
-                damage_player(world, out, id, damage, -1, 0.0);
+        for (id, team, x, y, loaded, damage) in players {
+            if possessed_unit_id(world, id).is_none()
+                && super::super::avatar::hittable_size(world, team, x, y, loaded).is_some()
+            {
+                super::super::avatar::damage_avatar(world, out, id, damage, 1., -1, 0.);
             }
         }
     }

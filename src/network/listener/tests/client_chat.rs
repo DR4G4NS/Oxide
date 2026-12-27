@@ -7,6 +7,7 @@ fn put(data: &mut Vec<u8>, bytes: &[u8]) {
 
 fn profile(p: &SessionPlayer, team: u8) -> PlayerCombatState {
     PlayerCombatState {
+        payloads: Vec::new(),
         uuid: p.uuid.clone(),
         player_id: p.id,
         unit_id: p.unit_id,

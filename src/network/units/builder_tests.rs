@@ -206,6 +206,7 @@ fn assistants_share_one_construction_and_follow_a_moving_core_player() {
                 world.players.insert(
                     id,
                     crate::network::world::PlayerCombatState {
+                        payloads: Vec::new(),
                         uuid: actor.uuid.clone(),
                         player_id: actor.id,
                         unit_id: id,

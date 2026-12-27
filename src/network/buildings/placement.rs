@@ -417,6 +417,7 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
 
 #[cfg(test)]
 mod tests {
+    mod avatar;
     use super::*;
     use crate::network::economy::payload::{
         apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,
@@ -1198,6 +1199,7 @@ mod tests {
         world.players.insert(
             player.unit_id,
             PlayerCombatState {
+                payloads: Vec::new(),
                 uuid: player.uuid.clone(),
                 player_id: player.id,
                 unit_id: player.unit_id,

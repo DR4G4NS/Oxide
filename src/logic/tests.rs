@@ -736,6 +736,7 @@ fn fetch_resolves_units_buildings_and_count_in_world() {
     world.players.insert(
         2_000_001,
         PlayerCombatState {
+            payloads: Vec::new(),
             uuid: "p".into(),
             player_id: 1_000_001,
             unit_id: 2_000_001,

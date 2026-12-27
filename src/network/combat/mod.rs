@@ -1808,6 +1808,7 @@ mod tests {
         // Mid-flight at (50, 0): a live player at ~22 units beats the wall
         // at ~17 even though the wall is nearer.
         let player = crate::network::world::PlayerCombatState {
+            payloads: Vec::new(),
             uuid: "p1".into(),
             player_id: 1,
             unit_id: 900,
@@ -2170,6 +2171,7 @@ mod tests {
         foe.y = 25.0;
         world.enemies.insert(1, foe);
         let ally = crate::network::world::PlayerCombatState {
+            payloads: Vec::new(),
             uuid: "ally".into(),
             player_id: 7,
             unit_id: 901,

@@ -112,6 +112,16 @@ fn building_explosion(tile: &DynamicTile) -> CargoExplosion {
 }
 
 pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
+    fall(world, out, unit, false);
+}
+
+pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
+    fall(world, out, unit, true);
+}
+
+/// Core aircraft still fall and destroy their cargo, but cause neither
+/// inventory explosions nor impact damage of their own.
+fn fall(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit, spawned_by_core: bool) {
     let Some(stats) = unit_stats(unit.unit_type) else {
         return;
     };
@@ -122,7 +132,12 @@ pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &Enemy
         team: unit.team,
         x: unit.x,
         y: unit.y,
-        stack: stack_explosion(unit),
+        spawned_by_core,
+        stack: if spawned_by_core {
+            None
+        } else {
+            stack_explosion(unit)
+        },
         // UnitPayload has no destroyed() effect. BuildPayload invokes
         // Building.onDestroyed for the contents of the carried building.
         cargo: unit
@@ -256,7 +271,7 @@ fn destroy(world: &DynamicWorld, out: &dyn FrameEmit, unit: Remains, crashed: bo
             }
         }
     }
-    if crashed && multiplier > 0.0 {
+    if crashed && !unit.spawned_by_core && multiplier > 0.0 {
         if let Some(stats) = unit_stats(unit.kind) {
             let size = f64::from(unit_movement(unit.kind).hit_size);
             let damage = size.powf(0.75) as f32 * stats.crash_damage_multiplier * 2.5 * multiplier;

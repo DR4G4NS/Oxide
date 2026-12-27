@@ -383,6 +383,7 @@ pub(crate) fn respawn_session_player(
     combat.shield = 0.0;
     combat.status_effect = -1;
     combat.statuses.clear();
+    combat.payloads.clear();
     crate::network::units::StatusContainer::clear_statuses(&mut combat);
     combat.status_duration = 0.0;
     combat.dead = false;

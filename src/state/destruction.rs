@@ -22,6 +22,7 @@ pub(crate) struct CargoExplosion {
 
 #[derive(Debug)]
 pub(crate) struct Remains {
+    pub spawned_by_core: bool,
     pub id: i32,
     pub kind: i16,
     pub team: u8,

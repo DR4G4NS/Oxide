@@ -206,6 +206,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckProperties.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitProperties.java"),
          str(REPO_ROOT / "tools/inspect/CheckSetCargo.java"),
+         str(REPO_ROOT / "tools/inspect/CheckAvatarCargo.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadDump.java"),
@@ -595,6 +596,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_payload_type_pushes_pops_and_checks_all_items_for_eight_carriers",
         ], "CheckSetCargo", f"OK set cargo build={target.build} attempts=8272 added=3093 buildings=2648 units=445 removed=5855")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
+            "erekir_core_hold_survives_pickup_drop_and_synchronized_player_bodies",
+        ], "CheckAvatarCargo", f"OK avatar cargo build={target.build} frames=27 loaded=21 walls=48")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_locations_and_tile_layers_match_bound_units_teams_and_visibility",
         ], "CheckLogicLocations", "OK LExecutor locate and getBlock=720")

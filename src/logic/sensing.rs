@@ -38,7 +38,7 @@ impl WorldView<'_> {
         // Core ships have a persistent player ID and a separate combat table.
         // A radar can return either that body or the currently piloted unit.
         let standard = self.world.enemies.get(&id);
-        let mut core;
+        let core;
         let unit = if let Some(u) = standard.as_deref() {
             u
         } else {
@@ -46,10 +46,6 @@ impl WorldView<'_> {
                 return absent(item);
             };
             core = body;
-            let Some(player_id) = self.world.player_sessions.get(&id).map(|s| s.id) else {
-                return absent(item);
-            };
-            core.authority = UnitAuthority::Player { player_id };
             &core
         };
         let Some(stats) = unit_stats(unit.unit_type) else {
@@ -225,8 +221,16 @@ impl WorldView<'_> {
     pub fn content_sensor(&self, target: &LObject, content: &LObject) -> SensorValue {
         match *target {
             LObject::Unit(id) => {
-                let Some(unit) = self.world.enemies.get(&id) else {
-                    return NULL;
+                let standard = self.world.enemies.get(&id);
+                let core;
+                let unit = if let Some(u) = standard.as_deref() {
+                    u
+                } else {
+                    let Some(body) = crate::network::combat::avatar::body(self.world, id) else {
+                        return NULL;
+                    };
+                    core = body;
+                    &core
                 };
                 match content {
                     LObject::Status(id) => {

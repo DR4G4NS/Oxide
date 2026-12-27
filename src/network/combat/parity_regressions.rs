@@ -543,6 +543,7 @@ fn parity_missile_player_target_uses_current_core_body_size_and_priority() {
     world.players.insert(
         42,
         PlayerCombatState {
+            payloads: Vec::new(),
             uuid: "missile-target".into(),
             player_id: 1,
             unit_id: 42,

@@ -1088,6 +1088,10 @@ impl WorldStore {
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct PlayerCombatState {
+    /// The separately synchronized core unit owns this hold. A possessed
+    /// unit keeps its payloads in the ordinary entity table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payloads: Vec<CarriedPayload>,
     pub uuid: String,
     pub player_id: i32,
     pub unit_id: i32,

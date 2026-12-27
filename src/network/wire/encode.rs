@@ -573,8 +573,12 @@ pub(super) fn player_for_view(
             player.shooting && health > 0.0,
         )?;
         if core_class_id == PAYLOAD_UNIT_CLASS_ID {
-            // PayloadUnit.writeSync: payload count after mounts, before plans.
-            entities.write_i(0)?;
+            // PayloadUnit.writeSync carries complete building bodies after the mounts.
+            let hold = combat.map_or(&[][..], |state| state.payloads.as_slice());
+            entities.write_i(hold.len() as i32)?;
+            for carried in hold {
+                write_carried_payload(&mut entities, carried)?;
+            }
         }
         write_unit_plans_queue(&mut entities, &player_builder_plans(player, world), true)?;
         entities.write_f(player.rotation)?;

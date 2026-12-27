@@ -118,13 +118,13 @@ pub(super) fn unit_line_targets(
             .players
             .iter()
             .filter(|p| !p.dead && p.team != team)
-            .map(|p| (p.unit_id, p.team, p.x, p.y))
+            .map(|p| (p.unit_id, p.team, p.x, p.y, !p.payloads.is_empty()))
             .collect();
-        for (id, side, x, y) in players {
+        for (id, side, x, y, loaded) in players {
             if possessed_unit_id(world, id).is_some() {
                 continue;
             }
-            let Some(size) = super::avatar::hittable_size(world, side, x, y) else {
+            let Some(size) = super::avatar::hittable_size(world, side, x, y, loaded) else {
                 continue;
             };
             if let Some(t) = intersect(from, to, (x, y), (size + collision.hit_size) * 0.5) {
@@ -397,10 +397,8 @@ pub(crate) fn damage_player(
     let final_session = if died {
         player.dead = true;
         player.respawn_timer = 60.0;
-        // UnitDeath invokes MechUnit.destroy() immediately. Send a reliable
-        // final sync with the pair (0, 0) before the RPC; mutating only the
-        // server session is insufficient when the last periodic snapshot is
-        // still queued or was produced by an older server build.
+        // Send the final body with an empty item stack and the intact
+        // hold. The latter belongs to the falling unit until it lands.
         world
             .player_sessions
             .get_mut(&player.unit_id)
@@ -412,16 +410,19 @@ pub(crate) fn damage_player(
     } else {
         None
     };
-    let profile = player.clone();
+    let mut profile = player.clone();
+    if died {
+        player.payloads.clear();
+    }
     let uuid = profile.uuid.clone();
     let unit_id = profile.unit_id;
     drop(player);
 
     if died {
         world.game_state.extras.weapons.remove(&unit_id);
-        if let Some(session) = final_session {
+        if let Some(session) = final_session.as_ref() {
             use crate::network::wire::visibility::{emit, Scope};
-            let _ = emit(world, out, Scope::Single(&session, Some(&profile)));
+            let _ = emit(world, out, Scope::Single(session, Some(&profile)));
         }
         let mut payload = Vec::with_capacity(4);
         use crate::network::codec::Writes;
@@ -430,6 +431,12 @@ pub(crate) fn damage_player(
                 out.broadcast(frame);
             }
         }
+        if let Some(session) = final_session.filter(|s| s.controlled_unit == ControlledUnit::Core) {
+            if let Some(body) = super::avatar::body_for(world, &session, profile.clone()) {
+                super::destruction::avatar_death(world, out, &body);
+            }
+        }
+        profile.payloads.clear();
     }
     world.player_profiles.insert(uuid, profile);
     world.persistence_dirty.store(true, Ordering::Relaxed);
@@ -1613,13 +1620,13 @@ impl AreaDamage {
                 .players
                 .iter()
                 .filter(|p| !p.dead && Some(p.team) != ignore)
-                .map(|p| (p.unit_id, p.team, p.x, p.y))
+                .map(|p| (p.unit_id, p.team, p.x, p.y, !p.payloads.is_empty()))
                 .collect();
-            for (id, side, px, py) in players {
+            for (id, side, px, py, loaded) in players {
                 if possessed_unit_id(world, id).is_some() {
                     continue;
                 }
-                let Some(amount) = super::avatar::hittable_size(world, side, px, py)
+                let Some(amount) = super::avatar::hittable_size(world, side, px, py, loaded)
                     .and_then(|size| scale(px, py, size))
                 else {
                     continue;
@@ -2046,7 +2053,7 @@ pub(crate) fn simulate_player_combat(
             player.respawn_timer = (player.respawn_timer - delta_ticks).max(0.0);
             if player.respawn_timer == 0.0 {
                 player.dead = false;
-
+                player.payloads.clear();
                 player.shield = 0.0;
                 crate::network::units::StatusContainer::clear_statuses(&mut *player);
                 // Respawn on the player's OWN team core (PvP/Attack maps

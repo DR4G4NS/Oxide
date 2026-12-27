@@ -24,7 +24,17 @@ server_log="$run_dir/server.log"
 save_file="$run_dir/world.json"
 server_args=(--no-tui)
 client_args=()
-if [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync || "${OXIDE_SMOKE_SCENARIO:-}" == mining ]]; then
+if [[ "${OXIDE_SMOKE_SCENARIO:-}" == cargo ]]; then
+    client_args+=(cargo)
+    python3 - "$desktop_jar" "$run_dir/onset.msav" <<'PYTHON'
+from pathlib import Path
+from sys import argv
+from zipfile import ZipFile
+with ZipFile(argv[1]) as jar:
+    Path(argv[2]).write_bytes(jar.read("maps/erekir/onset.msav"))
+PYTHON
+    server_args+=(--mode sandbox --map-file "$run_dir/onset.msav")
+elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync || "${OXIDE_SMOKE_SCENARIO:-}" == mining ]]; then
     client_args+=("$OXIDE_SMOKE_SCENARIO")
     server_args+=(--mode sandbox)
     cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"

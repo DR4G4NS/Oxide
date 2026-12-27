@@ -71,6 +71,7 @@ fn compare_possession_fixture(fixture: &Value) -> Result<(), String> {
         world.players.insert(
             player.unit_id,
             PlayerCombatState {
+                payloads: Vec::new(),
                 uuid: player.uuid.clone(),
                 player_id: player.id,
                 unit_id: player.unit_id,

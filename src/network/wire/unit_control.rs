@@ -151,6 +151,23 @@ pub(crate) fn apply_unit_control(
         }
         _ => return None,
     }
+    if previous == ControlledUnit::Core {
+        // The old core unit despawns on transfer. Its cargo cannot be
+        // recovered by returning to the core or reconnecting later.
+        let saved = world.players.get_mut(&player.unit_id).and_then(|mut p| {
+            if p.payloads.is_empty() {
+                return None;
+            }
+            p.payloads.clear();
+            Some(p.clone())
+        });
+        if let Some(profile) = saved {
+            world.player_profiles.insert(profile.uuid.clone(), profile);
+            world
+                .persistence_dirty
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     player.shooting = false;
     player.weapon_aim = None;
     player.boosting = false;

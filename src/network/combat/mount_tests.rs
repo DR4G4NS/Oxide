@@ -352,6 +352,7 @@ fn pvp_projectiles_hit_the_live_core_ship_or_the_intervening_wall() {
                     world.players.insert(
                         42,
                         PlayerCombatState {
+                            payloads: Vec::new(),
                             uuid: "test".into(),
                             player_id: 1,
                             unit_id: 42,

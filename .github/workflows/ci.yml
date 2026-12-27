@@ -266,6 +266,11 @@ jobs:
         run: |
           OXIDE_SMOKE_SCENARIO=mining bash tools/smoke/smoke_join_1597.sh 6608
           OXIDE_SMOKE_SCENARIO=mining MINDUSTRY_CURRENT_JAR="$MINDUSTRY_PREVIOUS_JAR" bash tools/smoke/smoke_join_1597.sh 6609
+      - name: Move a wall with an Erekir core ship and verify the map after sync
+        timeout-minutes: 4
+        run: |
+          OXIDE_SMOKE_SCENARIO=cargo bash tools/smoke/smoke_join_1597.sh 6624
+          OXIDE_SMOKE_SCENARIO=cargo MINDUSTRY_CURRENT_JAR="$MINDUSTRY_PREVIOUS_JAR" bash tools/smoke/smoke_join_1597.sh 6625
       - name: Take a logic-controlled unit from a restored checkpoint
         timeout-minutes: 3
         run: |

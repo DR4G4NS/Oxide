@@ -25,6 +25,19 @@ pub(crate) fn body(world: &DynamicWorld, id: i32) -> Option<EnemyUnit> {
         .get(&id)
         .filter(|p| !p.dead && p.health > 0.0)
         .map(|p| p.clone())?;
+    body_for(world, &session, combat)
+}
+
+pub(super) fn body_for(
+    world: &DynamicWorld,
+    session: &SessionPlayer,
+    combat: PlayerCombatState,
+) -> Option<EnemyUnit> {
+    let id = combat.unit_id;
+    let (item, amount) = crate::network::units::controller::valid_item_stack(
+        session.carried_item,
+        session.carried_amount,
+    );
     let kind = player_core_unit_content_id(world, combat.team, combat.x, combat.y);
     Some(EnemyUnit {
         id,
@@ -42,6 +55,15 @@ pub(crate) fn body(world: &DynamicWorld, id: i32) -> Option<EnemyUnit> {
         status_effect: combat.status_effect,
         status_duration: combat.status_duration,
         statuses: combat.statuses,
+        payloads: combat.payloads,
+        authority: UnitAuthority::Player {
+            player_id: session.id,
+        },
+        items: if amount > 0 {
+            vec![(item, amount)]
+        } else {
+            vec![]
+        },
         ..Default::default()
     })
 }
@@ -84,12 +106,16 @@ pub(crate) fn update(
     mounts::update(world, out, &unit, command, delta)
 }
 
-pub(super) fn hittable_size(world: &DynamicWorld, team: u8, x: f32, y: f32) -> Option<f32> {
+pub(crate) fn hittable_size(
+    world: &DynamicWorld,
+    team: u8,
+    x: f32,
+    y: f32,
+    loaded: bool,
+) -> Option<f32> {
     let kind = player_core_unit_content_id(world, team, x, y);
-    // A possessed payload carrier is checked through its real unit body.
-    // The separately synced core avatar has no carried payloads.
-    unit_stats(kind)?
-        .hittable
+    let stats = unit_stats(kind)?;
+    (stats.hittable || (loaded && stats.vulnerable_with_payloads))
         .then(|| crate::game::content::unit_movement(kind).hit_size)
 }
 

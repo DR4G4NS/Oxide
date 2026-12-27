@@ -692,6 +692,10 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         .filter_map(crate::game::unit_types::unit_stats)
         .map(|s| s.health)
         .fold(0.0, f32::max);
+    let max_hold = (339..=344)
+        .filter_map(crate::game::unit_types::core_block_unit_type)
+        .map(payload_capacity)
+        .fold(0., f32::max);
     for mut player in saved_players {
         let valid = !player.uuid.is_empty()
             && player.uuid.len() <= 256
@@ -706,7 +710,14 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (0.0..=10_000.0).contains(&player.shield)
             && (-1..=crate::game::status::STATUS_DYNAMIC).contains(&player.status_effect)
             && player.status_duration.is_finite()
-            && (0.0..=360_000.0).contains(&player.status_duration)
+            && ((0.0..=360_000.0).contains(&player.status_duration)
+                || (player.status_effect == crate::game::status::STATUS_DYNAMIC
+                    && player.status_duration == f32::MAX
+                    && player.statuses.first().is_some_and(|s| {
+                        s.effect == player.status_effect
+                            && s.time == f32::MAX
+                            && s.dynamic.is_some()
+                    })))
             && player.respawn_timer.is_finite()
             && (0.0..=3600.0).contains(&player.respawn_timer);
         if !valid {
@@ -715,6 +726,22 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         }
         if player.health <= 0.0 {
             player.dead = true;
+        }
+        // Keep a valid login profile even when an old save holds invalid cargo.
+        if player.dead
+            || player.payloads.len() > crate::engine::save_io::MAX_CARRIED_PAYLOADS
+            || !player.payloads.iter_mut().all(|payload| {
+                matches!(payload, CarriedPayload::Build(_))
+                    && sanitize_standalone_payload(payload, player.team)
+            })
+            || player
+                .payloads
+                .iter()
+                .map(crate::network::economy::payload::payload_used_of)
+                .sum::<f32>()
+                > max_hold + 0.001
+        {
+            player.payloads.clear();
         }
         if player.status_duration == 0.0 {
             player.status_effect = -1;

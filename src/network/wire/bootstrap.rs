@@ -765,6 +765,7 @@ pub fn host_map(
             .unwrap_or(1);
         let (team_spawn_x, team_spawn_y) = core_world_for_team(&world, kept_team);
         let combat = PlayerCombatState {
+            payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id,
             unit_id: session.unit_id,

@@ -54,6 +54,7 @@ fn avatar(w: &DynamicWorld, connection: i32, team: u8, x: f32, shooting: bool) -
     w.players.insert(
         p.unit_id,
         PlayerCombatState {
+            payloads: Vec::new(),
             uuid: p.uuid.clone(),
             player_id: p.id,
             unit_id: p.unit_id,
