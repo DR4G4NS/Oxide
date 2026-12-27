@@ -528,6 +528,14 @@ pub async fn handle_tcp(
                 if let Some(connection) = connections.get(&connection_id) {
                     *connection.player_name.write() = Some(connect.name.clone());
                 }
+                admin.player_joined(
+                    &connect.uuid,
+                    &ip,
+                    &connect.name,
+                    &connect.locale,
+                    connect.mobile,
+                    world.game_state.simulation_version,
+                );
                 let uuid = connect.uuid.clone();
                 replace_stale_uuid_session(&world, &connections, &admin, &uuid, connection_id);
                 let player_id = player_id_for_connection(connection_id);

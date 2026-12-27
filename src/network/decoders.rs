@@ -621,38 +621,39 @@ pub fn encode_trace_info_frame(
     let mut payload = Vec::new();
     payload.write_i(session.id)?;
     let current_ip = connection.ip.to_string();
-    payload.write_typeio_string(Some(&current_ip))?;
-    payload.write_typeio_string(Some(&session.uuid))?;
-    // M7: honest TraceInfo fields — the port tracks no locale/modded/mobile
-    // or join/kick history, so empty/zero values are reported instead of
-    // fabricating "en"/1/0. The IP history contains only IPs actually seen
-    // for this player (the current connection), never the server's ban list.
-    payload.write_typeio_string(Some(""))?; // locale (not tracked)
-    payload.write_b(0)?; // modded (not tracked)
-    payload.write_b(0)?; // mobile (not tracked)
-    payload.write_i(0)?; // timesJoined (not tracked)
-    payload.write_i(0)?; // timesKicked (not tracked)
-    let ips: Vec<String> = if admin
-        .connected_players_list()
-        .iter()
-        .any(|p| p.uuid == session.uuid)
-    {
-        vec![current_ip.clone()]
-    } else {
-        Vec::new()
-    };
-    let names: Vec<String> = vec![session.name.clone()];
-    let ip_count = ips.len().min(12) as u8;
-    payload.write_b(ip_count)?;
-    for ip in ips.iter().take(ip_count as usize) {
-        payload.write_typeio_string(Some(ip))?;
-    }
-    let name_count = names.len().min(12) as u8;
-    payload.write_b(name_count)?;
-    for name in names.iter().take(name_count as usize) {
-        payload.write_typeio_string(Some(name))?;
-    }
+    let record = admin.player_record(&session.uuid).unwrap_or_else(|| {
+        crate::state::administration::PlayerRecord {
+            names: vec![session.name.clone()],
+            ips: vec![current_ip.clone()],
+            ..Default::default()
+        }
+    });
+    write_trace_info(&mut payload, &current_ip, &session.uuid, &record)?;
     frame_generated_packet(TRACE_INFO_PACKET_ID, &payload, false)
+}
+
+/// TypeIO limits each history to the first twelve entries in encounter order.
+pub(crate) fn write_trace_info(
+    payload: &mut Vec<u8>,
+    ip: &str,
+    uuid: &str,
+    record: &crate::state::administration::PlayerRecord,
+) -> std::io::Result<()> {
+    use crate::network::codec::Writes;
+    for field in [ip, uuid, &record.locale] {
+        payload.write_typeio_string(Some(field))?;
+    }
+    payload.write_b(0)?; // Modded clients are rejected before admission.
+    payload.write_b(u8::from(record.mobile))?;
+    payload.write_i(record.times_joined)?;
+    payload.write_i(record.times_kicked)?;
+    for values in [&record.ips, &record.names] {
+        payload.write_b(values.len().min(12) as u8)?;
+        for value in values.iter().take(12) {
+            payload.write_typeio_string(Some(value))?;
+        }
+    }
+    Ok(())
 }
 
 /// Validated TypeIO object carried by an AdminRequest `readObjectSafe`

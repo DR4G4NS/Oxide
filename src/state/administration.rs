@@ -1,12 +1,14 @@
 #![allow(dead_code)]
 
 pub(crate) mod display;
+mod history;
 mod names;
+pub(crate) use history::PlayerRecord;
 
 use dashmap::{DashMap, DashSet};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -36,6 +38,7 @@ struct PersistedAdminData {
     #[serde(default)]
     banned_names: Vec<String>,
     name_patterns: Vec<String>,
+    player_info: BTreeMap<String, PlayerRecord>,
     dos_banned_ips: Vec<String>,
     subnet_bans: Vec<String>,
     whitelist: Vec<String>,
@@ -111,6 +114,8 @@ pub struct Administration {
     /// Connected players keyed by uuid (populated by listener.rs).
     pub connected_players: Arc<DashMap<String, ConnectedPlayer>>,
     file: Arc<RwLock<PathBuf>>,
+    player_info: Arc<RwLock<BTreeMap<String, PlayerRecord>>>,
+    save_lock: Arc<parking_lot::Mutex<()>>,
     server_name: Arc<RwLock<String>>,
     server_description: Arc<RwLock<String>>,
     server_build: Arc<RwLock<i32>>,
@@ -197,6 +202,8 @@ impl Administration {
             player_limit: Arc::new(AtomicU32::new(0)),
             connected_players: Arc::new(DashMap::new()),
             file: Arc::new(RwLock::new(path)),
+            player_info: Default::default(),
+            save_lock: Default::default(),
             server_name: Arc::new(RwLock::new("Oxide".to_string())),
             server_description: Arc::new(RwLock::new(
                 "Mindustry server written in Rust".to_string(),
@@ -448,15 +455,21 @@ impl Administration {
             return; // official: `if (duration > 0) handleKicked(...)`
         }
         let until = std::time::Instant::now() + duration;
-        if let Some(mut entry) = self.kicked_ips.get_mut(ip) {
-            if *entry > until {
-                return;
-            }
-            *entry = until;
-        } else {
-            self.kicked_ips.insert(ip.to_string(), until);
+        // A shorter kick must still count. UUID and shared-IP deadlines
+        // are independent and neither can be shortened by a later request.
+        self.kicked_ips
+            .entry(ip.to_owned())
+            .and_modify(|time| *time = (*time).max(until))
+            .or_insert(until);
+        self.last_kicked
+            .entry(uuid.to_owned())
+            .and_modify(|time| *time = (*time).max(until))
+            .or_insert(until);
+        {
+            let mut history = self.player_info.write();
+            let record = history.entry(uuid.to_owned()).or_default();
+            record.times_kicked = record.times_kicked.saturating_add(1);
         }
-        self.last_kicked.insert(uuid.to_string(), until);
         self.persist_quiet();
     }
 
@@ -862,6 +875,7 @@ impl Administration {
             self.banned_names.insert(value);
         }
         self.load_name_patterns(data.name_patterns);
+        *self.player_info.write() = data.player_info;
         self.dos_banned_ips.clear();
         for value in data.dos_banned_ips {
             self.dos_banned_ips.insert(value);
@@ -923,12 +937,16 @@ impl Administration {
 
     /// Atomically writes the current administration state (snapshot first).
     pub fn persist(&self) -> std::io::Result<()> {
+        // Connections and operator commands share one temporary file. Lock
+        // before the snapshot so an older join cannot overwrite a newer one.
+        let _save = self.save_lock.lock();
         // Snapshot every DashSet before serializing (anti-deadlock rule).
         let data = PersistedAdminData {
             banned_ips: self.banned_ips_list(),
             banned_uuids: self.banned_uuids_list(),
             banned_names: self.banned_names_list(),
             name_patterns: self.name_patterns(),
+            player_info: self.player_info.read().clone(),
             dos_banned_ips: self.dos_banned_ips_list(),
             subnet_bans: self.subnet_bans_list(),
             whitelist: self.whitelist_list(),
@@ -994,7 +1012,17 @@ impl Administration {
             std::fs::create_dir_all(parent)?;
         }
         let temporary = path.with_extension("tmp");
-        std::fs::write(&temporary, bytes)?;
+        {
+            use std::io::Write;
+            let mut options = std::fs::OpenOptions::new();
+            options.create(true).truncate(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options.open(&temporary)?.write_all(&bytes)?;
+        }
         std::fs::rename(temporary, path)
     }
 

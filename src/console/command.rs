@@ -27,6 +27,11 @@ pub enum ServerCommand {
         target: String,
         kind: BanKind,
     },
+    Info(String),
+    Search(String),
+    Unban {
+        target: String,
+    },
     Pardon {
         target: String,
     },
@@ -215,6 +220,8 @@ const COMMANDS: &[&str] = &[
     "save",
     "saves",
     "gameover",
+    "info",
+    "search",
     "yes",
     "dos-ban",
     "waves",
@@ -309,7 +316,7 @@ impl ServerCommand {
                     target: (*target).to_string(),
                     kind: BanKind::Auto,
                 }),
-                [kind, target] => {
+                [kind, target @ ..] if !target.is_empty() => {
                     let kind = match kind.to_lowercase().as_str() {
                         "ip" => BanKind::Ip,
                         "id" | "uuid" => BanKind::Id,
@@ -317,16 +324,24 @@ impl ServerCommand {
                         _ => return Some(ServerCommand::Unknown(trimmed.to_string())),
                     };
                     Some(ServerCommand::Ban {
-                        target: (*target).to_string(),
+                        target: target.join(" "),
                         kind,
                     })
                 }
                 _ => Some(ServerCommand::Unknown(trimmed.to_string())),
             },
-            "pardon" | "unban" => {
-                let target = args.first().copied().unwrap_or("").to_string();
-                Some(ServerCommand::Pardon { target })
-            }
+            "info" if !args.is_empty() => Some(Self::Info(
+                trimmed[parts[0].len()..].trim_start().to_owned(),
+            )),
+            "search" if !args.is_empty() => Some(Self::Search(
+                trimmed[parts[0].len()..].trim_start().to_owned(),
+            )),
+            "pardon" if args.len() == 1 => Some(Self::Pardon {
+                target: args[0].to_owned(),
+            }),
+            "unban" if !args.is_empty() => Some(Self::Unban {
+                target: args.join(" "),
+            }),
             "say" => {
                 let message = args.join(" ");
                 Some(ServerCommand::Say { message })
@@ -383,14 +398,15 @@ impl ServerCommand {
                 _ => Some(ServerCommand::Unknown(trimmed.to_string())),
             },
             "admin" => match args {
-                [action, target] => match action.to_lowercase().as_str() {
+                [action, target @ ..] if !target.is_empty() => match action.to_lowercase().as_str()
+                {
                     "add" => Some(ServerCommand::Admin {
                         add: true,
-                        target: (*target).to_string(),
+                        target: target.join(" "),
                     }),
                     "remove" => Some(ServerCommand::Admin {
                         add: false,
-                        target: (*target).to_string(),
+                        target: target.join(" "),
                     }),
                     _ => Some(ServerCommand::Unknown(trimmed.to_string())),
                 },

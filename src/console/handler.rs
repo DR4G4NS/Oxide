@@ -103,6 +103,9 @@ impl ConsoleHandler {
         println!("kick <player>      - Kick player");
         println!("ban <name|uuid|ip> - Ban and immediately kick (ban ip <ip> / ban id <uuid>)");
         println!("unban <uuid|ip>    - Remove a ban");
+        println!("pardon <uuid>      - Clear a temporary kick");
+        println!("info <id|ip|name>  - Show a player's connection history");
+        println!("search <text>      - Look for part of a previous name");
         println!("bans               - List banned IPs and UUIDs");
         println!("pause [on|off]     - Pause or resume the simulation");
         println!("playerlimit [n]    - Show or change the live player limit (off to disable)");
@@ -189,8 +192,15 @@ impl ConsoleHandler {
             ServerCommand::Ban { target, kind } => {
                 self.ban_target(&target, kind);
             }
+            ServerCommand::Info(query) => self.show_player_info(&query, false),
+            ServerCommand::Search(query) => self.show_player_info(&query, true),
+            ServerCommand::Unban { target } => self.unban_target(&target),
             ServerCommand::Pardon { target } => {
-                self.unban_target(&target);
+                if self.admin.pardon_kick(&target) {
+                    println!("Pardoned player: {target}");
+                } else {
+                    println!("That ID could not be found.");
+                }
             }
             ServerCommand::Say { message } => {
                 self.network.send(RuntimeCommand::Say(message));
@@ -678,6 +688,26 @@ impl ConsoleHandler {
         }
     }
 
+    fn show_player_info(&self, query: &str, partial: bool) {
+        let matches = self.admin.player_lookup(query, partial);
+        if matches.is_empty() {
+            println!("Nobody with that name could be found.");
+            return;
+        }
+        println!("Players found: {}", matches.len());
+        for (index, (uuid, player)) in matches.iter().enumerate() {
+            println!("[{index}] {:?} / UUID {uuid}", player.plain_name());
+            if !partial {
+                println!("  Last name: {:?}", player.last_name);
+                println!("  All names used: {:?}", player.names);
+                println!("  IP: {}", player.last_ip);
+                println!("  All IPs used: {:?}", player.ips);
+                println!("  Times joined: {}", player.times_joined);
+                println!("  Times kicked: {}", player.times_kicked);
+            }
+        }
+    }
+
     /// `unban <uuid|name|ip>`: pardons by connected name, uuid and/or IP.
     fn unban_target(&self, target: &str) {
         if target.is_empty() {
@@ -1122,6 +1152,71 @@ mod tests {
             ));
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn info_search_and_pardon_use_saved_profiles_without_removing_permanent_bans() {
+        let (handler, mut rx) = harness("trace");
+        let id = "example-id";
+        let ip = "192.0.2.4";
+        let path = handler.admin.file_path();
+        let name = "[green]Ice Lake";
+        handler.admin.player_joined(
+            id,
+            ip,
+            name,
+            "ja",
+            true,
+            crate::compat_target::SimulationVersion::Current,
+        );
+        register(&handler.admin, id, name, ip);
+        test_assert_info_commands();
+        for command in [
+            "info Ice Lake",
+            "search laKE",
+            "admin add Ice Lake",
+            "ban name Ice Lake",
+        ] {
+            handler
+                .handle_command(ServerCommand::parse(command).unwrap())
+                .await;
+        }
+        assert!(handler.admin.is_admin(id));
+        assert!(handler.admin.is_banned(ip, id));
+        assert!(matches!(rx.try_recv(),Ok(RuntimeCommand::Kick(target)) if target==name));
+        handler
+            .admin
+            .handle_kicked(id, ip, std::time::Duration::from_secs(20));
+        handler
+            .handle_command(ServerCommand::parse("pardon example-id").unwrap())
+            .await;
+        let stored = Administration::with_file(path.clone());
+        assert!(stored.kick_time(id, ip).is_none());
+        assert!(stored.is_banned(ip, id));
+        handler
+            .handle_command(ServerCommand::parse("unban Ice Lake").unwrap())
+            .await;
+        stored.load();
+        assert!(!stored.is_banned(ip, id));
+        assert_eq!(stored.player_record(id).unwrap().times_kicked, 1);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    fn test_assert_info_commands() {
+        assert_eq!(
+            ServerCommand::parse("info Ice  Lake"),
+            Some(ServerCommand::Info("Ice  Lake".into()))
+        );
+        assert_eq!(
+            ServerCommand::parse("search icE  la"),
+            Some(ServerCommand::Search("icE  la".into()))
+        );
+        for bad in ["info", "search", "pardon", "pardon a b", "unban"] {
+            assert!(matches!(
+                ServerCommand::parse(bad),
+                Some(ServerCommand::Unknown(_))
+            ));
+        }
     }
 
     fn register(admin: &Administration, uuid: &str, name: &str, ip: &str) {

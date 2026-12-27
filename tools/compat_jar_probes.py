@@ -115,6 +115,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
          str(REPO_ROOT / "tools/inspect/CheckFootfalls.java"),
          str(REPO_ROOT / "tools/inspect/CheckTracks.java"),
+         str(REPO_ROOT / "tools/inspect/CheckPlayerHistory.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerNames.java"),
          str(REPO_ROOT / "tools/inspect/CheckNameBans.java"),
          str(REPO_ROOT / "tools/inspect/CheckBeltMotion.java"),
@@ -636,6 +637,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "all_initialized_turrets_track_live_reload_barrels_consumption_and_launches",
         ], "CheckTurretFire", f"OK turret firing build={target.build} ticks=56280")
+        fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
+            "player_history_queries_and_privileged_trace_match_across_renames_and_restarts",
+        ], "CheckPlayerHistory", f"OK player history build={target.build} joins=127 kicks=4 profiles=4 "
+            f"names={106 if target.build == '160.9' else 125} queries=60 bytes={628 if target.build == '160.9' else 618}")
         fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
             "packet_names_keep_utf16_limits_and_color_markup_through_fix_and_lookup",
         ], "CheckPlayerNames", f"OK display names build={target.build} cases=436 fixed=278 colors=249 "
