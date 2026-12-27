@@ -249,8 +249,13 @@ of a placement bug.
 
 ## Streamed rules
 
-Compare `world.wave_rules` with the Rules bytes sent at join when changing a
-rule that affects the client. The two are patched through different paths.
+[CheckLiveRules](tools/inspect/CheckLiveRules.java) runs during each JAR gate.
+[Its Rust fixture](src/network/wire/bootstrap/rule_tests.rs) takes both manifests
+as input. It tests each field in a map, a live ArcNet `SetRules` frame and a
+reloaded checkpoint. It also checks the effective mode and the sector count of
+each vanilla planet. Run `python3 tools/smoke/smoke_rules.py` for real client
+joins, hot edits, discovery, reconnects, a saved world and a fresh match with
+the same administration data.
 
 - [world_stream.rs](src/engine/world_stream.rs): `inspect_metadata` reads the
   compressed stream; `replace_rules` patches its Rules document.

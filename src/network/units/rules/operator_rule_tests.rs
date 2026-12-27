@@ -103,3 +103,44 @@ fn global_rule_errors_do_not_partially_mutate_the_simulation() {
     assert!(rules.team_rule(1).infinite_resources);
     assert_eq!(rules.team_rule(1).build_speed_multiplier, 1.75);
 }
+
+#[test]
+fn metadata_validation_rejects_invalid_nested_values_without_mutation() {
+    let mut rules = parse_wave_rules(
+        r#"{mission:Hold,sector:erekir-91,modeName:Valley,
+        researched:{values:[duo,dagger,duo]},tags:{key:{class:java.lang.String,value:123}},
+        planetBackground:{zoom:2,planet:erekir}}"#,
+    );
+    assert_eq!(rules.details.tags["key"], "123");
+    assert_eq!(rules.details.researched, ["duo", "dagger"]);
+    assert_eq!(rules.details.sector.as_deref(), Some("erekir-91"));
+    let before = rules.clone();
+    for (key, value) in [
+        ("planet", json!("unknown")),
+        ("sector", json!("serpulo-272")),
+        ("sector", json!("erekir-92")),
+        ("sector", json!("sun-0")),
+        ("allowLogicData", json!(1)),
+        ("modeName", json!({})),
+        ("ambientMusic", json!(["ok", 3])),
+        ("planetBackground", json!({"zoom":2.3,"camUp":{"y":"no"}})),
+        ("planetBackground", json!({"class":"invalid"})),
+        ("backgroundSpeed", json!(1e300)),
+        ("dynamicColor", json!({"r":1.01})),
+        ("tags", json!({"ok":"here","bad":[1]})),
+        ("researched", json!({"values":["duo","unknown"]})),
+    ] {
+        assert!(rules.set_global_rule(key, &value).is_err(), "{key}");
+        assert_eq!(rules, before, "{key}");
+    }
+    for key in ["mission", "modeName", "sector", "planetBackground"] {
+        rules.set_global_rule(key, &json!(null)).unwrap();
+    }
+    let live = serialize_live_rules_json(
+        "{mission:old,sector:erekir-4,modeName:old,planetBackground:{zoom:1}}",
+        &rules,
+    );
+    let json: serde_json::Value = serde_json::from_str(&live).unwrap();
+    assert!(json.get("sector").is_none());
+    assert_eq!(parse_wave_rules(&live).details, rules.details);
+}

@@ -477,6 +477,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "marker_edits_survive_checkpoint_msav_and_join_with_localized_text",
         ], "CheckMarkers", f"OK markers build={target.build} programs=41 objects=887 saved=32 joined=31")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RULE_FIXTURES", [
+            "manifest_rules_survive_map_set_rules_and_checkpoint",
+        ], "CheckLiveRules", f"OK live rules build={target.build} maps=118 frames=118 reloads=118 planets=7")
         fixture_probe(jar_path, tmp_path, "OXIDE_TIME_FIXTURES", [
             "logic_globals_and_simulation_timers_share_fractional_steps_after_load",
             "processors_share_the_logic_random_stream_sent_in_state_snapshots",

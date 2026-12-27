@@ -1,6 +1,7 @@
 //! Wave spawn tables and map Rules parsing (SpawnGroup/WaveRules/TeamRule).
 //! Units facade re-exports through crate::network::units::*.
 
+mod metadata;
 pub(crate) mod objectives;
 mod spawns;
 use crate::network::combat::enemy::spawn_wave;
@@ -108,6 +109,7 @@ pub(crate) struct MapSpawnGroup {
 /// infiniteResources, canGameOver, instantBuild, and the wave/team contract).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaveRules {
+    pub(crate) details: metadata::Details,
     pub(crate) spawn_groups: Vec<MapSpawnGroup>,
     /// An empty global override removes waves. Empty map tags select stock waves.
     pub(crate) empty_spawn_override: bool,
@@ -284,6 +286,7 @@ pub(crate) struct WaveRules {
 impl Default for WaveRules {
     fn default() -> Self {
         WaveRules {
+            details: metadata::Details::default(),
             spawn_groups: Vec::new(),
             empty_spawn_override: false,
             wave_spacing: DEFAULT_WAVE_SPACING,
@@ -718,6 +721,47 @@ fn ambient_color(value: &serde_json::Value) -> Option<[f32; 4]> {
 }
 
 impl WaveRules {
+    /// The configured host preset is used for rotation. NetworkIO advertises
+    /// the mode derived from the *effective* rules, including live edits.
+    pub(crate) fn effective_mode(&self) -> crate::state::game_state::GameMode {
+        use crate::state::game_state::GameMode;
+        if self.pvp {
+            GameMode::Pvp
+        } else if self.editor {
+            GameMode::Editor
+        } else if self.attack_mode {
+            GameMode::Attack
+        } else if self.infinite_resources {
+            GameMode::Sandbox
+        } else {
+            GameMode::Survival
+        }
+    }
+
+    pub(crate) fn publish_settings(&self, state: &crate::state::game_state::GameState) {
+        use std::sync::atomic::Ordering;
+        state
+            .infinite_resources
+            .store(self.infinite_resources, Ordering::Relaxed);
+        state
+            .pvp_auto_pause
+            .store(self.details.pvp_auto_pause, Ordering::Relaxed);
+        *state.discovery_mode.write() = Some((
+            self.effective_mode(),
+            self.details.mode_name.clone().unwrap_or_default(),
+        ));
+    }
+
+    /// Apply only during Map.applyRules, before saved and operator settings.
+    pub(crate) fn apply_map_planet(&mut self) {
+        const SCORCHING: i32 = 1 << 4;
+        if self.planet == "serpulo" && self.env & SCORCHING != 0 {
+            self.planet = "erekir".into();
+        } else if self.planet.is_empty() {
+            self.planet = "serpulo".into();
+        }
+    }
+
     /// The runtime and persisted operator paths share one typed assignment.
     /// Validation completes before replacing even an array or nested team map.
     pub(crate) fn set_global_rule(
@@ -945,7 +989,8 @@ impl WaveRules {
                 }
                 self.team_rules = updated;
             }
-            _ => return Err("unsupported rule"),
+            "planet" => self.planet = metadata::planet(value)?,
+            _ => self.details.set(key, value)?,
         }
         if matches!(key, "initialWaveSpacing" | "waveSpacing") {
             self.initial_wave_spacing = if self.initial_wave_spacing_setting > 0.0 {
@@ -1127,8 +1172,8 @@ fn parse_item_stack(stack: &serde_json::Value) -> Option<(i16, i32)> {
 
 /// Projects live `WaveRules` onto the map's original Rules JSON.
 ///
-/// Uninterpreted keys (`class` hints, unknown TeamRule fields,
-/// tags) stay on the original object. Every field the authority interprets
+/// Uninterpreted keys (class hints, unknown TeamRule fields)
+/// stay on the original object. Every field the authority interprets
 /// is written from `rules` so join, SetRules and MSAV export share one
 /// document. Nested `teams` objects are merged field-by-field: a partial
 /// TeamRule never replaces the whole team object (ASTRA R01).
@@ -1137,6 +1182,15 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
         Ok(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     };
+    rules.details.write(&mut root);
+    root.insert(
+        "planet".into(),
+        if rules.planet.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::json!(rules.planet)
+        },
+    );
     insert_f32(&mut root, "waveSpacing", rules.wave_spacing);
     insert_f32(
         &mut root,
@@ -1811,6 +1865,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
         .unwrap_or_default();
     (
         WaveRules {
+            details: metadata::Details::parse(&value, &defaults.details),
             spawn_groups,
             empty_spawn_override: value
                 .get("spawns")
@@ -1957,9 +2012,9 @@ pub(crate) fn parse_wave_rules_with_defaults(
                 .and_then(|v| parse_attributes(v).ok())
                 .unwrap_or_default(),
             planet: match value.get("planet") {
-                Some(serde_json::Value::Null) => "sun".into(),
-                Some(serde_json::Value::String(planet)) => planet.clone(),
-                _ => defaults.planet.clone(),
+                Some(serde_json::Value::Null) => String::new(),
+                Some(v) => metadata::planet(v).unwrap_or_else(|_| "serpulo".into()),
+                None => defaults.planet.clone(),
             },
             env: value
                 .get("env")

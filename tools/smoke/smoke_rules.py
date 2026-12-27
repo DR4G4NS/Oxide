@@ -166,6 +166,20 @@ def operator_changes():
         ("limitX", 2), ("limitY", 3), ("limitWidth", 160), ("limitHeight", 160),
         ("disableOutsideArea", False), ("limitMapArea", True),
         ("limitMapArea", False), ("disableOutsideArea", True),
+        ("pvpAutoPause", False), ("allowLogicData", True),
+        ("modeName", "Expedición Ω"), ("mission", "Mantén el sector"),
+        ("alwaysPlayMusic", True), ("ambientMusic", ["game1", "game2"]),
+        ("darkMusic", ["boss1"]), ("disableMusic", True),
+        ("backgroundOffsetX", -0.25), ("backgroundOffsetY", 0.5),
+        ("backgroundScl", 2.5), ("backgroundSpeed", 15000),
+        ("backgroundTexture", "metal-floor"), ("customBackgroundCallback", "sky"),
+        ("cloudColor", "11335566"), ("staticColor", "44330022"),
+        ("dynamicColor", {"r": 0.5, "g": 0.75, "b": 0.125, "a": 1}),
+        ("hideSpawns", False), ("showOtherTeamPings", True),
+        ("schematicsAllowed", False), ("planet", "erekir"),
+        ("planetBackground", {"planet": "serpulo", "camUp": {"y": 1}, "zoom": 0.5}),
+        ("tags", {"region": "Archipiélago", "variant": "v1"}),
+        ("researched", {"values": ["dagger", "duo"]}), ("sector", "erekir-91"),
     ):
         overrides[key] = value
         yield f"rules add {key} {json.dumps(value)}", state()
@@ -175,9 +189,13 @@ def operator_changes():
     # ServerControl removes the saved override but keeps the current value
     # until a new ruleset is created.
     yield "rules remove winWave", state()
-    del overrides["winWave"]
+    # Clear the sector before joining a regular match again.
+    yield "rules remove sector", state()
+    del overrides["winWave"], overrides["sector"]
     yield "mode sandbox", state("sandbox")
     yield "mode survival", state()
+    # A checkpoint must retain the mission while a fresh game must forget it.
+    yield "rules remove mission", state()
 
 
 def main():
@@ -205,9 +223,20 @@ def main():
                     rejoin = run_dir / "rejoin"
                     rejoin.mkdir()
                     check_clients(server, clients, rejoin, actions[-1][1], [])
+                    server.stdin.write(b"save rules\n")
+                    server.stdin.flush()
+                    wait_ready(server, log, "Saved runtime world to")
                 if server.poll() is not None:
                     raise RuntimeError(f"lost {mode} server")
             if actions:
+                restore = run_dir / "restore"
+                restore.mkdir()
+                command[-1] = run_dir / "world-rules.json"
+                if not command[-1].is_file():
+                    raise RuntimeError("missing rules checkpoint")
+                with running(command, run_dir / "restore.log", console=True) as server:
+                    wait_ready(server, run_dir / "restore.log", "Headless Console Ready")
+                    check_clients(server, clients, restore, actions[-1][1], [])
                 # A different world save in the same server directory must
                 # get the persisted global rules independently of checkpoints.
                 restart = run_dir / "restart"
@@ -216,7 +245,11 @@ def main():
                 command[-1] = run_dir / "fresh-world.json"
                 with running(command, log, console=True) as server:
                     wait_ready(server, log, "Headless Console Ready")
-                    check_clients(server, clients, restart, actions[-1][1], [])
+                    _, raw = actions[-1][1].split(":", 1)
+                    persisted = json.loads(raw)
+                    del persisted["mission"]
+                    start = mode + ":" + json.dumps(persisted, separators=(",", ":"))
+                    check_clients(server, clients, restart, start, [])
     except Exception:
         for path in trial.rglob("*.log"):
             print(path, path.read_text()[-4100:], file=sys.stderr)

@@ -54,6 +54,13 @@ The world has one logic random stream for all processors. `op rand` draws a doub
 
 [Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map.
 
+[Rule metadata](src/network/units/rules/metadata.rs) validates client display
+settings, mission text, tags and research hints through the same assignments
+for operator edits and persisted rules. Research hints are independent of
+server unlocks. Only fresh maps infer Erekir from the scorching environment.
+Discovery advertises the effective rules and mode name. Map rotation keeps the
+configured preset. PvP auto-pause counts confirmed players on active teams.
+
 [Native saves](src/engine/msav_roundtrip.rs) use the Mindustry format. Starting from a map applies the game preset and map overrides. Resuming a native match preserves its saved rules and wave state. Before publishing a replacement, [world bootstrap](src/network/wire/bootstrap.rs) prepares the candidate and the client stream. The two-client recovery test checks a truncated input and repeated restores on the existing connections.
 
 ## Protocol contract

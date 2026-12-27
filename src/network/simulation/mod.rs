@@ -457,25 +457,33 @@ pub fn simulation_delta_from_elapsed(elapsed: f64) -> f32 {
 
 pub fn update_pvp_auto_pause(world: &DynamicWorld) {
     let state = &world.game_state;
-    let is_pvp = *state.mode.read() == GameMode::Pvp;
-    if !is_pvp || state.game_over.load(Ordering::Relaxed) {
-        if state.pvp_auto_paused.swap(false, Ordering::Relaxed) && !is_pvp {
-            state.is_paused.store(false, Ordering::Relaxed);
-        }
+    if !world.wave_rules.read().pvp || !state.pvp_auto_pause.load(Ordering::Relaxed) {
+        // Disabling auto-pause leaves the current pause and its owner intact.
         return;
     }
-    if !state.pvp_auto_pause.load(Ordering::Relaxed) {
-        state.pvp_auto_paused.store(false, Ordering::Relaxed);
-        return;
-    }
-    let mut teams_with_players = HashSet::new();
-    for entry in world.players.iter() {
-        let team = entry.value().team;
-        if team != 0 {
-            teams_with_players.insert(team);
+    // A login awaiting ConnectConfirm has a combat state but is not yet
+    // in Groups.player. Only active teams count towards the minimum.
+    let ids: Vec<i32> = world
+        .player_sessions
+        .iter()
+        .map(|entry| *entry.key())
+        .collect();
+    let mut teams = HashSet::new();
+    for id in ids {
+        if let Some(team) = world.players.get(&id).map(|entry| entry.team) {
+            teams.insert(team);
         }
     }
-    let waiting = teams_with_players.len() < 2;
+    let waiting = !state.game_over.load(Ordering::Relaxed)
+        && teams
+            .into_iter()
+            .filter(|&team| {
+                !crate::network::world::team_core_snapshot(world, team).is_empty()
+                    || teams::active_without_core(world, team)
+            })
+            .take(2)
+            .count()
+            < 2;
     let paused = state.is_paused.load(Ordering::Relaxed);
     if waiting != paused {
         if waiting {

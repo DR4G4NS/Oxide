@@ -98,10 +98,7 @@ pub(crate) fn apply_mode_switch_world_state(
     *world.wave_rules.write() = next_rules;
     crate::network::buildings::area::changed(world, previous, next);
     crate::network::simulation::objectives::restore_flags(world, &[]);
-    world.game_state.infinite_resources.store(
-        world.wave_rules.read().infinite_resources,
-        Ordering::Relaxed,
-    );
+    world.wave_rules.read().publish_settings(&world.game_state);
     // Official Logic.play(): the first wave countdown uses the newly
     // selected rules' initial spacing.
     *world.game_state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
@@ -689,10 +686,7 @@ pub fn spawn_runtime_commands(
                                 }
                             }
                         }
-                        world
-                            .game_state
-                            .infinite_resources
-                            .store(next.infinite_resources, Ordering::Relaxed);
+                        next.publish_settings(&world.game_state);
                         if current.core_capture != next.core_capture
                             || current.wave_team != next.wave_team
                         {

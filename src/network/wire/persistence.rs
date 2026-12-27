@@ -177,10 +177,7 @@ pub(crate) fn apply_loaded_team_items(world: &DynamicWorld, loaded: &LoadedWorld
 pub(crate) fn apply_loaded_wave_rules(world: &DynamicWorld, loaded: &LoadedWorld) {
     if !loaded.rules_json.is_empty() {
         let parsed = parse_wave_rules(&loaded.rules_json);
-        world
-            .game_state
-            .infinite_resources
-            .store(parsed.infinite_resources, Ordering::Relaxed);
+        parsed.publish_settings(&world.game_state);
         *world.wave_rules.write() = parsed;
     }
     crate::network::buildings::area::loaded(world);

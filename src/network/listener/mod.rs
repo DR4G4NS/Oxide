@@ -1049,7 +1049,12 @@ pub fn encode_server_info(
     out.extend_from_slice(&(state.wave.load(Ordering::Relaxed) as i32).to_be_bytes());
     out.extend_from_slice(&info.build.to_be_bytes());
     write_discovery_string(&mut out, &info.version_type, 32);
-    out.push(match *state.mode.read() {
+    let (mode, mode_name) = state
+        .discovery_mode
+        .read()
+        .clone()
+        .unwrap_or_else(|| (*state.mode.read(), String::new()));
+    out.push(match mode {
         GameMode::Survival => 0,
         GameMode::Sandbox => 1,
         GameMode::Attack => 2,
@@ -1063,7 +1068,7 @@ pub fn encode_server_info(
         &info.description
     };
     write_discovery_string(&mut out, description, 100);
-    write_discovery_string(&mut out, "", 50);
+    write_discovery_string(&mut out, &mode_name, 50);
     out.extend_from_slice(&(port as i16).to_be_bytes());
     out
 }

@@ -14793,6 +14793,22 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
 fn pvp_auto_pause_waits_for_two_teams() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
+    for team in [1, 5] {
+        world.cores.insert(
+            team,
+            TeamCore {
+                position: i32::from(team) << 16,
+                block: 341,
+                health: 6000.,
+                max_health: 6000.,
+            },
+        );
+    }
+    let session = |unit_id| SessionPlayer {
+        unit_id,
+        ..player()
+    };
     let player = |id: i32, team: u8| PlayerCombatState {
         core_kind: None,
         flag: 0.,
@@ -14817,8 +14833,30 @@ fn pvp_auto_pause_waits_for_two_teams() {
     update_pvp_auto_pause(&world);
     assert!(world.game_state.is_paused.load(Ordering::Relaxed));
     assert!(world.game_state.pvp_auto_paused.load(Ordering::Relaxed));
-    // A second team joins: the game resumes automatically.
+    world.player_sessions.insert(2_000_020, session(2_000_020));
+    // Pending players and confirmed players on inactive teams do not count.
     world.players.insert(2_000_021, player(21, 5));
+    update_pvp_auto_pause(&world);
+    assert!(world.game_state.is_paused.load(Ordering::Relaxed));
+    world.player_sessions.insert(2_000_021, session(2_000_021));
+    world.players.get_mut(&2_000_021).unwrap().team = 99;
+    update_pvp_auto_pause(&world);
+    assert!(world.game_state.is_paused.load(Ordering::Relaxed));
+    world.players.get_mut(&2_000_021).unwrap().team = 5;
+    for enabled in [false, true] {
+        let mut rules = world.wave_rules.write();
+        rules
+            .set_global_rule("pvpAutoPause", &serde_json::json!(enabled))
+            .unwrap();
+        rules.publish_settings(&world.game_state);
+        drop(rules);
+        update_pvp_auto_pause(&world);
+        assert_eq!(world.game_state.is_paused.load(Ordering::Relaxed), !enabled);
+        assert_eq!(
+            world.game_state.pvp_auto_paused.load(Ordering::Relaxed),
+            !enabled
+        );
+    }
     update_pvp_auto_pause(&world);
     assert!(!world.game_state.is_paused.load(Ordering::Relaxed));
     assert!(!world.game_state.pvp_auto_paused.load(Ordering::Relaxed));

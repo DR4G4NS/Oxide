@@ -421,6 +421,8 @@ pub struct GameState {
     pub game_over: Arc<AtomicBool>,
     pub core_health: Arc<RwLock<f32>>,
     pub mode: Arc<RwLock<GameMode>>,
+    /// Effective rules-derived mode and optional label for both discovery transports.
+    pub(crate) discovery_mode: Arc<RwLock<Option<(GameMode, String)>>>,
     pub map_name: Arc<RwLock<String>>,
     pub players_count: Arc<AtomicU32>,
     pub core_items: Arc<RwLock<Vec<i32>>>,
@@ -515,6 +517,7 @@ impl GameState {
             game_over: Arc::new(AtomicBool::new(false)),
             core_health: Arc::new(RwLock::new(6000.0)),
             mode: Arc::new(RwLock::new(GameMode::Survival)),
+            discovery_mode: Arc::new(RwLock::new(None)),
             map_name: Arc::new(RwLock::new("maze".to_string())),
             players_count: Arc::new(AtomicU32::new(0)),
             core_items: Arc::new(RwLock::new(Self::initial_core_items())),

@@ -2,6 +2,7 @@ pub mod abilities;
 pub mod block_names;
 pub mod building;
 pub mod bullet_catalog;
+pub(crate) mod campaign;
 pub mod content;
 pub mod drilling;
 pub mod environment;

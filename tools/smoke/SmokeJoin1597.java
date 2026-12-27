@@ -63,6 +63,13 @@ public final class SmokeJoin1597 {
                 throw new AssertionError("discovery version=" + host.version + " " + host.versionType
                     + " port=" + host.port + " mode=" + host.mode.name());
             }
+            if (trace != null) {
+                String[] spec = trace.states[0].split(":", 2);
+                String label = spec.length < 2 ? null
+                    : new arc.util.serialization.JsonReader().parse(spec[1]).getString("modeName", null);
+                if (!java.util.Objects.equals(label, host.modeName))
+                    throw new AssertionError("discovery label expected=" + label + " got=" + host.modeName);
+            }
             System.out.println("SMOKE_OK discovery client=" + Version.buildString()
                 + " build=" + host.version + " mode=" + host.mode.name() + " trailing=0");
             return host;

@@ -208,10 +208,7 @@ pub(crate) fn apply_wave_rules_overrides(
     let mut rules = world.wave_rules.write();
     let previous = crate::network::buildings::area::Area::from(&*rules);
     apply_global_rules(&mut rules, admin);
-    world
-        .game_state
-        .infinite_resources
-        .store(rules.infinite_resources, Ordering::Relaxed);
+    rules.publish_settings(&world.game_state);
     let next = crate::network::buildings::area::Area::from(&*rules);
     drop(rules);
     crate::network::buildings::area::changed(world, previous, next);
@@ -280,6 +277,7 @@ fn hosted_map_rules(
     apply_game_mode_to_wave_rules(&mut preset, mode);
     let (mut rules, warnings) =
         crate::network::units::rules::parse_wave_rules_with_defaults(&metadata.rules, &preset);
+    rules.apply_map_planet();
     rules.apply_map_spawns();
     // ServerControl applies its stock global rules on PlayEvent.
     rules.reactor_explosions = false;
@@ -507,9 +505,7 @@ pub(crate) fn prepare_round(
     );
     // First wave uses the map's initial spacing (official Logic.play()).
     *state.wave_time.write() = wave_rules.initial_wave_spacing;
-    state
-        .infinite_resources
-        .store(wave_rules.infinite_resources, Ordering::Relaxed);
+    wave_rules.publish_settings(state);
     let world = DynamicWorld {
         game_state: state.clone(),
         width,
@@ -746,10 +742,7 @@ fn publish_round(world: &mut DynamicWorld, previous: &GameState) {
         ready.enemies_count.load(Ordering::Relaxed),
         Ordering::Relaxed,
     );
-    previous.infinite_resources.store(
-        ready.infinite_resources.load(Ordering::Relaxed),
-        Ordering::Relaxed,
-    );
+    world.wave_rules.read().publish_settings(previous);
     previous.game_over.store(false, Ordering::Relaxed);
     previous.is_hosting.store(true, Ordering::SeqCst);
     world.game_state = GameState {
@@ -838,10 +831,7 @@ fn switch_match(
         crate::network::combat::enemy::hostile_unit_count(&world),
         Ordering::Relaxed,
     );
-    state.infinite_resources.store(
-        world.wave_rules.read().infinite_resources,
-        Ordering::Relaxed,
-    );
+    world.wave_rules.read().publish_settings(state);
     state.game_over.store(false, Ordering::Relaxed);
     state.is_hosting.store(true, Ordering::SeqCst);
 
@@ -1145,3 +1135,6 @@ pub(crate) fn team_by_name(name: &str) -> Option<u8> {
         }
     }
 }
+
+#[cfg(test)]
+mod rule_tests;

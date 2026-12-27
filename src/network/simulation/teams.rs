@@ -139,7 +139,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
     changed
 }
 
-fn active_without_core(world: &DynamicWorld, team: u8) -> bool {
+pub(super) fn active_without_core(world: &DynamicWorld, team: u8) -> bool {
     let waves = {
         let rules = world.wave_rules.read();
         rules.waves_enabled && team == rules.wave_team
