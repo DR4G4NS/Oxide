@@ -62,6 +62,8 @@ Wait for `Headless Console Ready`. In either client, open **Play → Join Game �
 
 The launcher selects the dashboard for an interactive terminal. Use `--tui` to force it, `--no-tui` for the line console and `--help` to inspect the available options. Unattended runs continue after standard input closes.
 
+Use `exit` or Ctrl+C to shut down. On Unix, a service manager can send `SIGTERM`. Oxide saves the world and administration data before exiting, even when paused. Wait for `Shutdown complete` before moving the files. A failed final write returns a nonzero exit code.
+
 ### Choosing a simulation
 
 | Server option | World behaviour | Joining clients |
@@ -166,6 +168,8 @@ cargo run --release --locked -- --no-tui --port 6567 --save-file world-delta.jso
 Cuando aparezca `Headless Console Ready`, abre **Jugar → Unirse a partida → Añadir servidor** e introduce `127.0.0.1:6567`. Para jugar desde otro equipo, usa la dirección del anfitrión y habilita **TCP y UDP** en el mismo puerto. Comprueba las conexiones con `status` y `players`.
 
 En una terminal interactiva, el panel se abre de forma automática. `--no-tui` selecciona la consola de texto y `--tui` fuerza el panel. Puedes consultar todas las opciones con `--help`. El servidor sigue activo si se cierra la entrada estándar.
+
+Para detener el servidor usa `exit` o Ctrl+C. En Unix, el gestor de servicios también puede enviar `SIGTERM`. Oxide guarda la partida y los datos de administración al salir, incluso en pausa. Espera a que aparezca `Shutdown complete` antes de mover los archivos. Si falla el guardado final, el proceso devuelve un código de error.
 
 ### Elegir la versión
 
