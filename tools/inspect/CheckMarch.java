@@ -30,7 +30,7 @@ public final class CheckMarch {
             System.err.println("layout="+layout+" tick="+tick+" "+key+" Rust="+rust+" JAR="+jar);
     }
     static void run(DataInputStream in)throws Exception{
-        boolean attack=layout>=4,siege=layout>=8 && layout<12,escort=layout>=12;
+        boolean battery=layout>=16,attack=layout>=4,siege=(layout>=8 && layout<12) || battery,escort=layout>=12 && layout<16;
         boolean[] fallen=new boolean[3];
         int[] previous=new int[escort?22:12];
         Arrays.fill(previous,-1);
@@ -69,12 +69,15 @@ public final class CheckMarch {
         for(int y=0;y<112;y++)for(int x=0;x<112;x++)
             Vars.world.tiles.set(x,y,new Tile(x,y,escort?26:33,0,0));
         var guns=new TurretBuild[3];
+        var ammo=new mindustry.type.Item[guns.length];
         for(int i=0;i<guns.length;i++){
+            var type=battery?Vars.content.block(in.readShort()):Blocks.duo;
+            ammo[i]=battery?Vars.content.item(in.readShort()):Items.copper;
             var cell=Vars.world.tile(in.readInt());
-            cell.setBlock(Blocks.duo,Team.crux,0);
+            cell.setBlock(type,Team.crux,0);
             guns[i]=(TurretBuild)cell.build;
             guns[i].placed();
-            Blocks.duo.placeEnded(cell,null,0,null);
+            type.placeEnded(cell,null,0,null);
             if(!siege)guns[i].health=attack?50000:320;
             Vars.indexer.addIndex(cell);
         }
@@ -107,6 +110,8 @@ public final class CheckMarch {
         Time.time=1000;
         Time.setInternalTime(1000);
         Mathf.rand.setSeed(1123);
+        int lost=0;
+        boolean dirty=false;
         for(tick=1;tick<=720;tick++){
             arc.Events.fire(mindustry.game.EventType.Trigger.update);
             Vars.state.updateId++;
@@ -123,13 +128,34 @@ public final class CheckMarch {
             }
             Groups.unit.update();
             CheckPathfinder.work();
-            for(var gun:guns)
-                if(!gun.dead)while(gun.acceptItem(gun,Items.copper))gun.handleItem(gun,Items.copper);
+            if(battery){
+                int deaths=0;
+                for(var gun:guns)if(gun.dead)deaths++;
+                if(deaths!=lost){
+                    lost=deaths;
+                    dirty=true;
+                }
+                // Use the same worker cadence for every layout, independent
+                // of how fast the host runs these simulated ticks.
+                if(dirty && tick>=120 && tick%60==0){
+                    CheckPathfinder.refresh();
+                    dirty=false;
+                }
+            }
+            for(int g=0;g<guns.length;g++){
+                var gun=guns[g];
+                if(!gun.dead)while(gun.acceptItem(gun,ammo[g]))gun.handleItem(gun,ammo[g]);
+            }
             Groups.build.update();
             Groups.bullet.update();
             Groups.bullet.collide();
             for(int i=0;i<units.length;i++){
                 Unit u=units[i];
+                if(battery){
+                    boolean live=in.readBoolean();
+                    same("unit"+i+" alive",live?1:0,u.isAdded()?1:0);
+                    if(!live)continue;
+                }
                 String k=i+" "+u.type.name+" ";
                 same(k+"x",in.readFloat(),u.x);
                 same(k+"y",in.readFloat(),u.y);
@@ -241,6 +267,25 @@ public final class CheckMarch {
         }
     }
 
+    static void checkFootprint()throws Exception{
+        var origin=Vars.world.tile(24,24);
+        for(var block:new mindustry.world.Block[]{Blocks.copperWall,Blocks.copperWallLarge,
+                Blocks.thoriumReactor,Blocks.spectre,Blocks.smite}){
+            origin.setBlock(block,Team.crux,0);
+            CheckPathfinder.pack();
+            origin.remove();
+            int start=24-(block.size-1)/2, end=start+block.size-1;
+            for(int x=start-1;x<=end+1;x++){
+                for(int y=start-1;y<=end+1;y++){
+                    boolean corner=(x<start || x>end) && (y<start || y>end);
+                    boolean expected=!corner && !(x==24 && y==24) && !(x==end && y==end);
+                    if(PathTile.nearSolid(Vars.pathfinder.get(x,y))!=expected)
+                        throw new AssertionError("proximity after removing "+block+" at "+x+","+y);
+                }
+            }
+        }
+    }
+
     static void checkProximity()throws Exception{
         var origin=Vars.world.tile(10,10);
         var east=Vars.world.tile(11,10);
@@ -266,7 +311,11 @@ public final class CheckMarch {
         verify(args,false);
     }
     static void verify(String[] args,boolean escort)throws Exception{
-        String label=escort?"convoy":"march";
+        verify(args,escort?"convoy":"march");
+    }
+    static void verify(String[] args,String label)throws Exception{
+        boolean escort=label.equals("convoy");
+        boolean battery=label.equals("battery");
         Version.init();
         mindustry.graphics.CacheLayer.init();
         CheckPathfinder.init(112,112);
@@ -278,10 +327,13 @@ public final class CheckMarch {
         Groups.resize(-250,-250,1400,1400);
         var file=Path.of(args[0],label+"-"+Version.buildString()+".bin");
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
-            for(layout=escort?12:0;layout<(escort?16:12);layout++)run(in);
+            int first=battery?16:escort?12:0;
+            int end=battery?20:escort?16:12;
+            for(layout=first;layout<end;layout++)run(in);
             if(in.read()!=-1)throw new AssertionError("trailing groups");
         }
-        if(!escort)checkProximity();
+        if(!escort&&!battery)checkProximity();
+        if(battery)checkFootprint();
         if(!failures.isEmpty())throw new AssertionError(failures.size()+" divergent properties");
         System.out.println("OK "+label+" build="+Version.buildString()+" bodies="+bodies+" healed="+healed
             +" shielded="+shielded+" hurt="+hurt+" moving="+moving+" shots="+shots+" snapshots="+records

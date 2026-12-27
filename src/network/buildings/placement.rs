@@ -71,7 +71,7 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
                 world.tile_footprint.insert(cell, position);
             }
         }
-        refresh_neighbors(world, &cells, false);
+        refresh_neighbors(world, position, &cells, false);
         if crate::game::content::block_stats(block).update {
             world
                 .game_state
@@ -256,9 +256,10 @@ fn occupied_cells(origin: i32, tile: &crate::network::world::DynamicTile) -> Vec
 }
 
 /// TilePreChange runs while the old solid tile still occupies the map.
-/// Its four neighbors retain the proximity penalty. The cells of the
-/// changed building are packed again after the change.
-fn refresh_neighbors(world: &DynamicWorld, cells: &[i32], removed_wall: bool) {
+/// Orthogonal neighbors retain the proximity penalty until repacked.
+/// Linked tiles are cleared in column order before the building origin.
+/// On a square footprint all but the last proxy still see a solid neighbor.
+fn refresh_neighbors(world: &DynamicWorld, origin: i32, cells: &[i32], removed_wall: bool) {
     let mut remembered = world.strategy.near_solid.write();
     if remembered.is_empty() && !removed_wall {
         return;
@@ -277,7 +278,11 @@ fn refresh_neighbors(world: &DynamicWorld, cells: &[i32], removed_wall: bool) {
             );
         }
     }
+    let last = cells.iter().copied().max();
     for &p in cells {
+        if removed_wall && p != origin && Some(p) != last {
+            continue;
+        }
         if let Some(i) = index(p >> 16, i32::from(p as i16)) {
             remembered.remove(&i);
         }
@@ -320,7 +325,7 @@ fn retire_building(
     let cells = occupied_cells(origin, tile);
     let wall = crate::game::content::building_check_solid(tile.block, tile.door_open)
         && !crate::game::content::block_navigation(tile.block).team_passable;
-    refresh_neighbors(world, &cells, wall);
+    refresh_neighbors(world, origin, &cells, wall);
     power::disconnect_building(world, origin);
     world.building_commands.remove(&origin);
     if let Some((_, state)) = world.logic_executors.remove(&origin) {

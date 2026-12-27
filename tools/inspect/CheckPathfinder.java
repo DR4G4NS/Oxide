@@ -1,6 +1,8 @@
 import arc.Core;
 import java.io.*;
 import java.nio.file.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import mindustry.Vars;
 import mindustry.ai.*;
 import mindustry.core.*;
@@ -65,6 +67,41 @@ public final class CheckPathfinder {
             update.setAccessible(true);
             update.invoke(Vars.controlPath,field,Long.MAX_VALUE);
         }
+    }
+
+    private static Object pending(String name) throws Exception {
+        var field = ControlPathfinder.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(Vars.controlPath);
+    }
+
+    // Destruction invalidates existing routes. Let the original worker
+    // rebuild clusters and issue replacement requests at a replay barrier.
+    // Read its private sets on the worker itself, never concurrently.
+    static void refresh() throws Exception {
+        var changes = (arc.struct.IntSet)pending("clustersToUpdate");
+        var inner = (arc.struct.IntSet)pending("clustersToInnerUpdate");
+        var paths = (arc.struct.ObjectSet<?>)pending("invalidRequests");
+        var queue = (arc.util.TaskQueue)pending("queue");
+        var worker = new Thread(Vars.controlPath, "control-replay");
+        var previous = Vars.state.getState();
+        Vars.state.set(GameState.State.playing);
+        worker.setDaemon(true);
+        worker.start();
+        try {
+            long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+            while (true) {
+                var complete = new CompletableFuture<Boolean>();
+                queue.post(() -> complete.complete(changes.size == 0 && inner.size == 0 && paths.size == 0));
+                if (complete.get(limit - System.nanoTime(), TimeUnit.NANOSECONDS)) break;
+            }
+        } finally {
+            worker.interrupt();
+            worker.join(5000);
+            Vars.state.set(previous);
+            if (worker.isAlive()) throw new AssertionError("Control path worker did not stop");
+        }
+        work();
     }
 
     static void pack() throws Exception {

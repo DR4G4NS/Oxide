@@ -63,7 +63,10 @@ fn building_explosion(tile: &DynamicTile) -> CargoExplosion {
     };
     if content.has_items {
         let fallback = [(tile.stored_item, tile.stored_amount)];
-        let items = if tile.inventory.is_empty() {
+        // Item turrets mirror the top ammo entry in stored_item for old
+        // checkpoints. Only their separate ItemModule can fuel a blast.
+        let magazine = crate::game::turrets::turret(tile.block).is_some_and(|s| s.item_turret());
+        let items = if tile.inventory.is_empty() && !magazine {
             fallback.as_slice()
         } else {
             tile.inventory.as_slice()
@@ -553,4 +556,23 @@ fn reactor_blast(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, id: 
             );
         }
     }
+}
+
+#[test]
+fn ammo_is_separate_from_explosive_cargo_even_on_legacy_tiles() {
+    let mut gun = DynamicTile {
+        block: 358,
+        ..Default::default()
+    };
+    let ammo = crate::game::turrets::ORDNANCE[22].item;
+    while crate::network::buildings::turret::insert(&mut gun, ammo) {}
+    assert!(gun.stored_amount > 0);
+    assert_eq!(building_explosion(&gun).blast.explosive, 0.);
+    gun.turret = None;
+    assert_eq!(building_explosion(&gun).blast.explosive, 0.);
+    gun.inventory.push((ammo, gun.stored_amount));
+    assert!(building_explosion(&gun).blast.explosive > 2.);
+    gun.inventory.clear();
+    gun.block = 345;
+    assert!(building_explosion(&gun).blast.explosive > 2.);
 }

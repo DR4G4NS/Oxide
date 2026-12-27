@@ -29,6 +29,7 @@ enum Engagement {
     Hold,
     ReturnFire,
     Siege,
+    Battery,
     Escort,
 }
 
@@ -40,7 +41,15 @@ fn trace(
     counts: &mut [usize; 12],
 ) -> usize {
     let attack = mode != Engagement::Hold;
-    let siege = mode == Engagement::Siege;
+    let battery = mode == Engagement::Battery;
+    let siege = mode == Engagement::Siege || battery;
+    // The three gun slots mix direct fire, arcing shells and bursts.
+    let loads = if battery {
+        [[0, 8, 20], [9, 20, 1], [21, 8, 0], [0, 22, 9]][layout]
+    } else {
+        [0; 3]
+    };
+    let blocks = loads.map(|n| ORDNANCE[n].block);
     let escort = mode == Engagement::Escort;
     let convoy = [
         27, 31, 5, 0, 3, 21, 5, 31, 27, 6, 0, 24, 31, 1, 6, 20, 27, 1, 21, 3, 5, 0,
@@ -51,11 +60,11 @@ fn trace(
     } else {
         GUNS
     };
-    let hp = match mode {
+    let hp = blocks.map(|block| match mode {
         Engagement::Hold => 320.,
         Engagement::ReturnFire | Engagement::Escort => 50_000.,
-        Engagement::Siege => crate::game::content::block_health(349),
-    };
+        Engagement::Siege | Engagement::Battery => crate::game::content::block_health(block),
+    });
     let mut destroyed = [false; 3];
     let mut shots = [0; 3];
     let mut previous = vec![None; n];
@@ -70,8 +79,18 @@ fn trace(
     w.base_centers = vec![false; 112 * 112];
     w.sharded_unit_cap = 1000;
     let power = HashMap::new();
-    for pos in guns {
-        insert_wall_at_team(&w, pos, 349, 2, hp);
+    for (i, pos) in guns.into_iter().enumerate() {
+        let block = blocks[i];
+        insert_wall_at_team(&w, pos, block, 2, hp[i]);
+        if battery {
+            let area =
+                crate::network::buildings::construction::block_footprint(&w, pos, block).unwrap();
+            let mut tile = w.tiles.get_mut(&pos).unwrap();
+            tile.occupied = area;
+            drop(tile);
+            data.write_s(block).unwrap();
+            data.write_s(ORDNANCE[loads[i]].item).unwrap();
+        }
         after_placement(&w, pos, &[0]);
         data.write_i(pos).unwrap();
     }
@@ -127,8 +146,10 @@ fn trace(
         let before: Vec<_> = ids
             .iter()
             .map(|id| {
-                let u = w.enemies.get(id).unwrap();
-                (u.health, u.shield, u.x)
+                w.enemies
+                    .get(id)
+                    .map(|u| (u.health, u.shield, u.x))
+                    .unwrap_or_default()
             })
             .collect();
         simulate_all_unit_statuses(&w, &NOOP, 1.);
@@ -137,25 +158,29 @@ fn trace(
         if escort {
             crate::network::simulation::simulate_enemy_point_defense(&w, &NOOP, 1.);
         }
-        for pos in guns {
-            if let Some(mut t) = w.tiles.get_mut(&pos).filter(|t| t.block == 349) {
-                while store::insert(&mut t, 0) {}
+        for (i, pos) in guns.into_iter().enumerate() {
+            if let Some(mut t) = w.tiles.get_mut(&pos).filter(|t| t.block == blocks[i]) {
+                while store::insert(&mut t, ORDNANCE[loads[i]].item) {}
             }
         }
         simulate_active_buildings(&w, &NOOP, 1., &power);
         if siege {
             for (i, pos) in guns.iter().enumerate() {
-                if let Some(t) = w.tiles.get(pos).filter(|t| t.block == 349) {
+                if let Some(t) = w.tiles.get(pos).filter(|t| t.block == blocks[i]) {
                     shots[i] = t.turret.as_ref().unwrap().control.shots;
                 }
             }
         }
         simulate_projectiles(&w, &NOOP, 1.);
         for (index, (&id, (hp, shield, x))) in ids.iter().zip(before).enumerate() {
-            let u = w
-                .enemies
-                .get(&id)
-                .unwrap_or_else(|| panic!("unit {id} died on tick {tick}"));
+            let unit = w.enemies.get(&id);
+            if battery {
+                data.write_bool(unit.is_some()).unwrap();
+                if unit.is_none() {
+                    continue;
+                }
+            }
+            let u = unit.unwrap_or_else(|| panic!("unit {id} died on tick {tick}"));
             floats(
                 data,
                 &[
@@ -244,7 +269,7 @@ fn trace(
             let tile = w
                 .tiles
                 .get(&pos)
-                .filter(|t| t.block == 349)
+                .filter(|t| t.block == blocks[i])
                 .map(|t| t.clone());
             if siege {
                 data.write_bool(tile.is_some()).unwrap();
@@ -277,7 +302,7 @@ fn trace(
             data.write_i(c.shots).unwrap();
             if attack {
                 data.write_f(t.health).unwrap();
-                counts[10] += usize::from(t.health < hp);
+                counts[10] += usize::from(t.health < hp[i]);
             }
             if tick == TICKS {
                 counts[5] += c.shots as usize;
@@ -314,7 +339,10 @@ fn trace(
         }
     }
     if siege {
-        assert!(destroyed.into_iter().all(|b| b));
+        assert!(
+            destroyed.into_iter().all(|b| b),
+            "layout {layout} live {destroyed:?}"
+        );
     }
     switches
 }
@@ -381,6 +409,41 @@ fn marching_squads_keep_formation_and_field_pulses_under_turret_fire() {
         if let Some(dir) = std::env::var_os("OXIDE_MARCH_FIXTURES") {
             std::fs::write(
                 std::path::Path::new(&dir).join(format!("march-{}.bin", version.name())),
+                data,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn mixed_turrets_defend_against_a_moving_squad_and_retarget_after_losses() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let mut data = Vec::new();
+        let mut counts = [0; 12];
+        let mut switches = 0;
+        for layout in 0..4 {
+            switches += trace(&mut data, version, layout, Engagement::Battery, &mut counts);
+        }
+        let (expected, changes) = match version {
+            SimulationVersion::Current => (
+                [
+                    32824, 143, 218, 65, 32770, 74, 14, 88688, 8574, 250, 566, 17858,
+                ],
+                16,
+            ),
+            SimulationVersion::Previous => (
+                [
+                    32824, 143, 218, 66, 32770, 75, 15, 88688, 8974, 267, 598, 19388,
+                ],
+                17,
+            ),
+        };
+        assert_eq!(counts, expected, "{}", version.name());
+        assert_eq!(switches, changes, "{}", version.name());
+        if let Some(dir) = std::env::var_os("OXIDE_BATTERY_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("battery-{}.bin", version.name())),
                 data,
             )
             .unwrap();
@@ -456,4 +519,40 @@ fn retired_wall_neighbors_keep_their_penalty_until_repacked() {
     assert_eq!(around(), [7, 1, 7, 7, 1]);
     w.strategy.near_solid.write().clear();
     assert_eq!(around(), [1; 5]);
+}
+
+#[test]
+fn retiring_linked_tiles_preserves_the_costs_seen_during_column_order_removal() {
+    use crate::network::buildings::{
+        construction::block_footprint, placement::remove_building_from_world,
+    };
+    use crate::network::combat::enemy::{build_control_costs, NavigationClass};
+    for (size, block) in (1..=5).zip([216, 217, 315, 365, 375]) {
+        let (mut w, _) = test_world();
+        w.width = 32;
+        w.height = 32;
+        w.floors = vec![33; 32 * 32];
+        w.base_blocks = vec![0; 32 * 32];
+        let origin = (10 << 16) | 10;
+        let area = block_footprint(&w, origin, block).unwrap();
+        assert_eq!(area.len(), size * size);
+        insert_wall_at_team(&w, origin, block, 2, 320.);
+        w.tiles.get_mut(&origin).unwrap().occupied = area;
+        after_placement(&w, origin, &[0]);
+        remove_building_from_world(&w, origin).unwrap();
+        let costs = build_control_costs(&w, NavigationClass::for_control(0), 1);
+        let start = 10 - (size - 1) / 2;
+        let end = start + size - 1;
+        for y in start - 1..=end + 1 {
+            for x in start - 1..=end + 1 {
+                let corner = (x < start || x > end) && (y < start || y > end);
+                let clear = corner || (x, y) == (10, 10) || (x, y) == (end, end);
+                assert_eq!(
+                    costs.terrain[x + y * 32],
+                    if clear { 1 } else { 7 },
+                    "{block} ({x},{y})"
+                );
+            }
+        }
+    }
 }

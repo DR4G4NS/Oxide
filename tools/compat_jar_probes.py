@@ -168,6 +168,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckSkirmish.java"),
          str(REPO_ROOT / "tools/inspect/CheckMarch.java"),
          str(REPO_ROOT / "tools/inspect/CheckConvoy.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBattery.java"),
          str(REPO_ROOT / "tools/inspect/CheckDefeat.java"),
          str(REPO_ROOT / "tools/inspect/CheckScathe.java"),
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
@@ -802,6 +803,15 @@ def main() -> int:
             f"damaged={7001 if target.build == '160.9' else 7000} "
             f"projectiles={113398 if target.build == '160.9' else 113624} "
             "destroyed=0 switches=0 clocks=46080 overclock=8669")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BATTERY_FIXTURES", [
+            "mixed_turrets_defend_against_a_moving_squad_and_retarget_after_losses",
+        ], "CheckBattery", f"OK battery build={target.build} bodies=32824 healed=143 shielded=218 "
+            f"hurt={65 if target.build == '160.9' else 66} moving=32770 "
+            f"shots={74 if target.build == '160.9' else 75} snapshots={14 if target.build == '160.9' else 15} "
+            f"mounts=88688 triggered={8574 if target.build == '160.9' else 8974} "
+            f"launched={250 if target.build == '160.9' else 267} damaged={566 if target.build == '160.9' else 598} "
+            f"projectiles={17858 if target.build == '160.9' else 19388} "
+            f"destroyed=12 switches={16 if target.build == '160.9' else 17}")
         fixture_probe(jar_path, tmp_path, "OXIDE_SKIRMISH_FIXTURES", [
             "automatic_turrets_predict_moving_groups_across_status_transitions_and_live_impacts",
             "queued_barrels_follow_team_changes_and_expire_with_their_building_instance",
