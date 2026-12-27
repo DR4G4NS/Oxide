@@ -283,7 +283,7 @@ impl Landing {
         config::selected_item(&t.config).flatten()
     }
 
-    fn start(&mut self, item: i16) {
+    fn begin_descent(&mut self, item: i16) {
         self.cooldown = 1.;
         self.arriving = item;
         self.timer = 0.;
@@ -401,7 +401,7 @@ pub(crate) fn advance(
         let mut landed = false;
         if let Some(item) = state.ready(&live) {
             if Some(team) != owner {
-                state.start(item);
+                state.begin_descent(item);
                 landed = true;
             } else if let Some(queue) = &mut queue {
                 queue.request(pos, generation, item);

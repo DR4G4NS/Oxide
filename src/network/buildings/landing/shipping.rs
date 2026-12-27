@@ -34,7 +34,7 @@ fn update(world: &DynamicWorld, request: Request, priority: i32, arrive: bool) -
     let mut pad = Landing::of(&tile);
     pad.priority = priority;
     if arrive {
-        pad.start(request.item);
+        pad.begin_descent(request.item);
     }
     tile.building_data = Some(Box::new(BuildingData::Landing(pad)));
     true
