@@ -257,6 +257,9 @@ fn distribute(
             ports[from].refund(world, t.team, item);
             break;
         }
+        if ports[from].core {
+            crate::network::simulation::campaign::core_delta(world, t.team, item, -1);
+        }
         ports[from].age.wait = 0;
         ports[to].age.wait = 0;
         *timer -= speed;

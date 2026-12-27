@@ -229,6 +229,7 @@ pub(crate) fn deposit_core_items(world: &DynamicWorld, team: u8, item: i16, amou
         stored_amount
     };
     drop(items);
+    crate::network::simulation::campaign::core_delta(world, team, item, accepted);
     if stored_amount > 0 {
         crate::state::game_state::GameStats::bump_amount(
             &mut world.game_state.game_stats.write().core_item_count,

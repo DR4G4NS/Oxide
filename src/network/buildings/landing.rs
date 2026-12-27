@@ -20,6 +20,7 @@ use crate::{
         world::{DynamicTile, DynamicWorld},
     },
 };
+mod shipping;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Cursor, Result};
@@ -68,6 +69,7 @@ pub(crate) fn allowed(world: &DynamicWorld, team: u8, raw: &[u8]) -> bool {
     if !(rules.editor
         || rules.infinite_resources
         || rules.allow_edit_world_processors
+        || rules.details.sector.is_some()
         || (team != rules.default_team && !rules.pvp && team != 0))
     {
         return false;
@@ -77,6 +79,7 @@ pub(crate) fn allowed(world: &DynamicWorld, team: u8, raw: &[u8]) -> bool {
         Some(None) => true,
         Some(Some(i)) => item_stats(i).is_some_and(|s| {
             !s.removed
+                && (rules.details.sector.is_none() || shipping::unlocked(world, i))
                 && match rules.planet.as_str() {
                     "serpulo" => s.serpulo,
                     "erekir" => s.erekir,
@@ -199,7 +202,7 @@ fn remove(t: &mut DynamicTile, liquid: i16, n: f32) {
     }
 }
 
-fn launch(t: &mut DynamicTile, s: &PadStats, dt: f32, power: f32) -> bool {
+fn launch(t: &mut DynamicTile, s: &PadStats, dt: f32, power: f32) -> (bool, Vec<(i16, i32)>) {
     let scaled = dt * t.modifiers.time_scale;
     let active = launch_efficiency(t, s, scaled, power);
     let mut changed =
@@ -218,11 +221,10 @@ fn launch(t: &mut DynamicTile, s: &PadStats, dt: f32, power: f32) -> bool {
     if t.production_progress >= s.duration
         && inventory_total(&t.inventory) >= block_stats(t.block).item_capacity
     {
-        t.inventory.clear();
         t.production_progress = 0.;
-        changed = true;
+        return (true, std::mem::take(&mut t.inventory));
     }
-    changed
+    (changed, Vec::new())
 }
 
 impl Landing {
@@ -270,22 +272,30 @@ impl Landing {
         attempts
     }
 
-    fn schedule(&mut self, t: &DynamicTile) -> bool {
+    fn ready(&self, t: &DynamicTile) -> Option<i16> {
         if self.arriving >= 0
             || self.cooldown > 0.
             || self.sample != Some(1.)
             || inventory_total(&t.inventory) != 0
         {
-            return false;
+            return None;
         }
-        let Some(item) = config::selected_item(&t.config).flatten() else {
-            return false;
-        };
+        config::selected_item(&t.config).flatten()
+    }
+
+    fn start(&mut self, item: i16) {
         self.cooldown = 1.;
         self.arriving = item;
         self.timer = 0.;
         self.liquid_removed = 0.;
-        true
+    }
+}
+
+fn notify(out: &dyn FrameEmit, pos: i32) {
+    if let Ok(frame) =
+        frame_generated_packet(LANDING_PAD_LANDED_PACKET_ID, &pos.to_be_bytes(), false)
+    {
+        out.broadcast(frame);
     }
 }
 
@@ -312,7 +322,19 @@ pub(crate) fn advance(
         .filter(|t| matches!(t.block, 426..=428))
         .map(|t| (t.generation, t.position, t.block))
         .collect();
+    if pads.is_empty() {
+        return false;
+    }
     pads.sort_unstable();
+    let owner = {
+        let rules = world.wave_rules.read();
+        rules.details.sector.as_ref().map(|_| rules.default_team)
+    };
+    let mut queue = if owner.is_some() && pads.iter().any(|(_, _, block)| *block == 428) {
+        shipping::Queue::advance(world, out, dt)
+    } else {
+        None
+    };
     let mut changed = false;
     for (generation, pos, block) in pads {
         let Some(s) = pad(block) else {
@@ -326,7 +348,14 @@ pub(crate) fn advance(
             continue;
         };
         if block != 428 {
-            changed |= launch(&mut live, s, dt, power.get(&pos).copied().unwrap_or(0.));
+            let (busy, payload) = launch(&mut live, s, dt, power.get(&pos).copied().unwrap_or(0.));
+            changed |= busy;
+            if Some(live.team) == owner && !payload.is_empty() {
+                drop(live);
+                if let Some(freight) = world.game_state.extras.campaign.lock().freight() {
+                    freight.launch(payload);
+                }
+            }
             continue;
         }
         let mut state = Landing::of(&live);
@@ -343,7 +372,16 @@ pub(crate) fn advance(
             }
             continue;
         }
+        let arrival = state.arriving;
+        let team = live.team;
         let attempts = state.update(&mut live, s, dt);
+        if arrival >= 0 && state.arriving < 0 && Some(team) == owner {
+            let amount = block_stats(block).item_capacity;
+            crate::network::simulation::campaign::produced(world, team, 0, arrival, amount);
+            if let Some(freight) = world.game_state.extras.campaign.lock().freight() {
+                freight.receive(arrival, amount);
+            }
+        }
         if attempts > 0 {
             // Reserve one candidate per item and attempt while locked. This
             // prevents a simultaneous withdrawal from spending the same item.
@@ -360,17 +398,24 @@ pub(crate) fn advance(
                 inventory_add(&mut live.inventory, id, n);
             }
         }
-        let landed = state.schedule(&live);
+        let mut landed = false;
+        if let Some(item) = state.ready(&live) {
+            if Some(team) != owner {
+                state.start(item);
+                landed = true;
+            } else if let Some(queue) = &mut queue {
+                queue.request(pos, generation, item);
+            }
+        }
         live.building_data = Some(Box::new(BuildingData::Landing(state)));
         changed = true;
         drop(live);
         if landed {
-            if let Ok(frame) =
-                frame_generated_packet(LANDING_PAD_LANDED_PACKET_ID, &pos.to_be_bytes(), false)
-            {
-                out.broadcast(frame);
-            }
+            notify(out, pos);
         }
+    }
+    if let Some(queue) = queue {
+        queue.finish(world);
     }
     changed
 }

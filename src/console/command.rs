@@ -304,6 +304,8 @@ impl ServerCommand {
                     },
                     ["research", name] => Research((*name).to_owned()),
                     ["export", name] => Export((*name).to_owned()),
+                    ["pads", "legacy"] => Pads { legacy: true },
+                    ["pads", "modern"] => Pads { legacy: false },
                     _ => return None,
                 }))
             }
@@ -608,6 +610,8 @@ mod tests {
         for (input, action) in [
             ("campaign", Status),
             ("campaign status", Status),
+            ("campaign pads legacy", Pads { legacy: true }),
+            ("campaign pads modern", Pads { legacy: false }),
             (
                 "campaign play groundZero",
                 Play {

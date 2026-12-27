@@ -325,6 +325,17 @@ objectives over 1,920 ticks with 16 complete block snapshots. The
 per-tick refund samples across five sets of campaign unlocks, including a
 material discovered while reversing a build. Regenerate the node table with `InspectCampaign research`.
 
+[CheckShipping](tools/inspect/CheckShipping.java) drives real launch payloads,
+landing pads, SectorInfo and Universe.runTurn. Replay
+`cargo test --locked --lib sector_shipments_redirect -- --test-threads=1`
+or run either JAR gate for the comparison. The [fixture](src/network/economy/tests/shipping.rs)
+covers 12,120 building ticks, 20,760 sync bodies and 172 BlockSnapshot checks.
+It redirects a flight, changes a waiting pad's configuration, includes both
+modes of Serpulo freight and reloads JSON during flight and at a turn boundary.
+Twelve turns cover production, shortages, storage ceilings, frozen bases and
+the other planet. The [sector balances](src/state/campaign/shipping.rs) and
+[pad queue](src/network/buildings/landing/shipping.rs) have separate owners.
+
 Run `cargo test --locked --lib -- campaign:: --test-threads=1` for both
 profiles' [sector transitions and archive failures](src/network/wire/bootstrap/campaign/tests.rs)
 and [progress validation](src/state/campaign/tests.rs). The

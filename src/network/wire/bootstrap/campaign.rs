@@ -215,6 +215,13 @@ pub(super) fn transition(
     if let Some(id) = campaign.active.take() {
         let base = campaign.bases.get_mut(&id).unwrap();
         if base.has_core {
+            let team = old.wave_rules.read().default_team;
+            let active_pads = old.tiles.iter().any(|t| {
+                t.team == team
+                    && matches!(t.block, 426 | 427)
+                    && crate::network::buildings::landing::sample(&t, 0.) > 0.
+            });
+            base.freight.depart(active_pads);
             base.archive = Some(archive(old, &id)?);
         }
     }

@@ -68,7 +68,7 @@ fn publish(w: &DynamicWorld, out: &dyn FrameEmit, entries: Vec<&Node>) {
 
 /// Building.produced and dumpLiquid can run deep inside routing. Do
 /// not broadcast or acquire a write guard on the rules in that context.
-pub(crate) fn produced(w: &DynamicWorld, team: u8, kind: u8, id: i16) {
+pub(crate) fn produced(w: &DynamicWorld, team: u8, kind: u8, id: i16, amount: i32) {
     {
         let rules = w.wave_rules.read_recursive();
         if rules.details.sector.is_none() || rules.default_team != team {
@@ -77,10 +77,46 @@ pub(crate) fn produced(w: &DynamicWorld, team: u8, kind: u8, id: i16) {
     }
     let mut campaign = w.game_state.extras.campaign.lock();
     if campaign.active.is_some() {
+        if kind == 0 && amount > 0 {
+            if let Some(freight) = campaign.freight() {
+                freight.produce(id, amount);
+            }
+        }
         if let Some(node) = campaign.discover(kind, id) {
             campaign.notify.push(node);
         }
     }
+}
+
+/// Only transfers through the live core count as sector production.
+/// Direct changes such as construction and research do not.
+pub(crate) fn core_delta(w: &DynamicWorld, team: u8, item: i16, amount: i32) {
+    let rules = w.wave_rules.read_recursive();
+    if rules.details.sector.is_some() && rules.default_team == team && amount != 0 {
+        if let Some(freight) = w.game_state.extras.campaign.lock().freight() {
+            freight.core(item, amount);
+        }
+    }
+}
+
+pub(crate) fn advance(w: &DynamicWorld, dt: f32) -> bool {
+    let mut campaign = w.game_state.extras.campaign.lock();
+    if campaign.active.is_none() {
+        return false;
+    }
+    let incoming = campaign.advance(dt);
+    drop(campaign);
+    if incoming.iter().any(|n| *n != 0) {
+        let team = w.wave_rules.read().default_team;
+        let cap = core_item_capacity(w, team);
+        let mut items = items_for_team_mut(w, team);
+        for (item, n) in items.iter_mut().zip(incoming) {
+            if n > 0 {
+                *item = item.saturating_add(n).min(cap);
+            }
+        }
+    }
+    true
 }
 
 /// Control.update also discovers items already in a player's core while
@@ -148,13 +184,26 @@ pub(crate) fn command(
     let mut campaign = snapshot(w);
     if request == CampaignCommand::Status {
         let mut text = format!(
-            "campaign active={} unlocked={} projects={}",
+            "campaign active={} unlocked={} projects={} pads={}",
             campaign.active.as_deref().unwrap_or("none"),
             campaign.unlocked.len(),
-            campaign.paid.len()
+            campaign.paid.len(),
+            if campaign.legacy() {
+                "legacy"
+            } else {
+                "modern"
+            }
         );
         for (key, base) in &campaign.bases {
-            let _=write!(text,"\n{key} core={} captured={} captures={} losses={} wave={} destination={} items={:?}",base.has_core,base.captured(),base.captures,base.losses,base.wave,base.destination.as_deref().unwrap_or("none"),base.items);
+            let _ = write!(
+                text,
+                "\n{key} core={} captured={} captures={} losses={} wave={} destination={} items={:?}",
+                base.has_core, base.captured(), base.captures, base.losses, base.wave,
+                base.destination.as_deref().unwrap_or("none"), base.items
+            );
+            if base.destination.is_some() {
+                let _ = write!(text, " per_second={:?}", base.freight.exports());
+            }
         }
         for (key, paid) in &campaign.paid {
             let _ = write!(text, "\n{key} paid={paid:?}");
@@ -189,6 +238,16 @@ pub(crate) fn command(
                     payment.finished, payment.spent
                 ),
                 payment.unlocked,
+            )
+        }
+        CampaignCommand::Pads { legacy } => {
+            if !id.starts_with("serpulo-") {
+                return Err(invalid("launch pads require a Serpulo sector"));
+            }
+            campaign.legacy_pads = legacy;
+            (
+                format!("campaign pads {}", if legacy { "legacy" } else { "modern" }),
+                vec![],
             )
         }
         CampaignCommand::Export(target) => {

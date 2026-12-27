@@ -606,7 +606,13 @@ pub(crate) fn simulate_liquids(
                 || bridge && bridge_link.is_none()
                 || is_liquid_source)
         {
-            crate::network::simulation::campaign::produced(world, snapshot.team, 4, source_liquid);
+            crate::network::simulation::campaign::produced(
+                world,
+                snapshot.team,
+                4,
+                source_liquid,
+                1,
+            );
         }
         // Conduits use official 1 Hz pressure flow. Routers/pumps/bridges use
         // dumpLiquid / moveLiquid (no 1.2 throttle). Other blocks keep the

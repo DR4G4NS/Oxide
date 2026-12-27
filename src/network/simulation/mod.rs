@@ -652,6 +652,7 @@ pub fn spawn_world_simulation(
             crate::network::buildings::construction::rebuild_footprints(&world);
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             let delta = world.game_state.simulation_time.advance(elapsed);
+            dirty |= campaign::advance(&world, delta);
             dirty |= simulate_unit_collisions(&world);
             crate::network::units::collision::sample_motion(&world, delta);
             dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);

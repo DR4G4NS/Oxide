@@ -247,6 +247,8 @@ pub(crate) fn withdraw_storage_items(
         let stored = items.get_mut(item as usize)?;
         let n = wanted.min(*stored);
         *stored -= n;
+        drop(items);
+        crate::network::simulation::campaign::core_delta(world, target.team(), item, -n);
         n
     } else {
         let mut t = world.tiles.get_mut(&target.position()).filter(|t| {

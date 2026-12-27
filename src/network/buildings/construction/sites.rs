@@ -48,7 +48,19 @@ pub(crate) fn visible(world: &DynamicWorld, team: u8, block: i16) -> bool {
         1 => true,
         3 => core_zone_present(world),
         4 => rules.allow_edit_world_processors,
-        5 | 8 => unlimited,
+        5 => unlimited,
+        6 => rules.details.sector.is_some(),
+        7 => {
+            rules.details.sector.is_some() && {
+                let progress = world.game_state.extras.campaign.lock();
+                progress.legacy() && progress.has("advanced-launch-pad")
+            }
+        }
+        8 => {
+            unlimited
+                || (rules.details.sector.is_some()
+                    && !world.game_state.extras.campaign.lock().legacy())
+        }
         9 => rules.lighting || unlimited,
         10 => rules.fog,
         _ => false,

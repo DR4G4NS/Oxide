@@ -1,0 +1,309 @@
+//! Per-sector resource flows. Each sample covers a second of game time.
+//! A shipment belongs to its launch sector until the payload expires.
+use super::{invalid, Base, Campaign, Stock, ITEMS};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, io::Result};
+
+const WINDOW: usize = 60;
+const TURN: f32 = 7200.;
+const CORE: usize = 0;
+const MADE: usize = 1;
+const SENT: usize = 2;
+const RECEIVED: usize = 3;
+type Counts = [i32; 4];
+type Rates = [f32; 4];
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Flow {
+    counters: Counts,
+    samples: Vec<Counts>,
+    cursor: usize,
+    mean: Rates,
+}
+
+impl Flow {
+    fn add(&mut self, channel: usize, n: i32) {
+        self.counters[channel] = self.counters[channel].saturating_add(n);
+    }
+
+    fn refresh(&mut self, available: f32) {
+        let frame = std::mem::take(&mut self.counters);
+        if self.samples.len() == WINDOW {
+            self.samples[self.cursor] = frame;
+            self.cursor = (self.cursor + 1) % WINDOW;
+        } else {
+            self.samples.push(frame);
+        }
+        for (channel, mean) in self.mean.iter_mut().enumerate() {
+            *mean = self.samples.iter().map(|s| s[channel] as f32).sum::<f32>() / WINDOW as f32;
+        }
+        self.mean[CORE] = self.mean[CORE].min(self.mean[MADE]);
+        self.mean[SENT] = self.mean[SENT].min(self.mean[MADE] + (-self.mean[CORE]).max(0.));
+        self.mean[RECEIVED] = self.mean[RECEIVED].min(available);
+    }
+
+    fn valid(&self) -> bool {
+        self.samples.len() <= WINDOW
+            && self.cursor < WINDOW
+            && (self.cursor == 0 || self.samples.len() == WINDOW)
+            && self
+                .mean
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= i32::MAX as f32)
+            && self.mean[MADE..].iter().all(|v| *v >= 0.)
+            && self
+                .samples
+                .iter()
+                .chain([&self.counters])
+                .all(|s| s[MADE..].iter().all(|&v| v >= 0))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+struct Flight {
+    elapsed: f32,
+    cargo: Stock,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Request {
+    pub pos: i32,
+    pub generation: u64,
+    pub item: i16,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Freight {
+    elapsed: f32,
+    flows: BTreeMap<usize, Flow>,
+    flights: Vec<Flight>,
+    pub timers: [f32; ITEMS],
+    pub waiting: Vec<Request>,
+}
+
+impl Freight {
+    pub fn validate(&self) -> Result<()> {
+        if !(0. ..=120.).contains(&self.elapsed)
+            || self
+                .flows
+                .iter()
+                .any(|(&i, flow)| i >= ITEMS || !flow.valid())
+            || self
+                .flights
+                .iter()
+                .any(|f| !(0. ..120.).contains(&f.elapsed) || f.cargo.iter().any(|&n| n < 0))
+            || self.timers.iter().any(|n| !n.is_finite() || *n < 0.)
+            || self.waiting.iter().any(|r| r.item as usize >= ITEMS)
+        {
+            return Err(invalid("invalid sector shipping data"));
+        }
+        Ok(())
+    }
+
+    pub fn core(&mut self, item: i16, n: i32) {
+        self.flows.entry(item as usize).or_default().add(CORE, n);
+    }
+
+    pub fn produce(&mut self, item: i16, n: i32) {
+        self.flows.entry(item as usize).or_default().add(MADE, n);
+    }
+
+    pub fn receive(&mut self, item: i16, n: i32) {
+        self.flows
+            .entry(item as usize)
+            .or_default()
+            .add(RECEIVED, n);
+    }
+
+    pub fn launch(&mut self, contents: Vec<(i16, i32)>) {
+        let mut cargo = [0; ITEMS];
+        for (item, n) in contents {
+            if let Some(stored) = cargo.get_mut(item as usize) {
+                *stored = n.max(0);
+            }
+        }
+        self.flights.push(Flight { elapsed: 0., cargo });
+    }
+
+    pub fn depart(&mut self, active_pads: bool) {
+        // A map transfer removes transient entities and pad identities.
+        self.flights.clear();
+        self.waiting.clear();
+        if !active_pads {
+            for flow in self.flows.values_mut() {
+                flow.mean[SENT] = 0.;
+                flow.counters[SENT] = 0;
+                for frame in &mut flow.samples {
+                    frame[SENT] = 0;
+                }
+            }
+        }
+    }
+
+    pub fn exports(&self) -> [f32; ITEMS] {
+        let mut result = [0.; ITEMS];
+        for (&item, flow) in &self.flows {
+            result[item] = flow.mean[SENT];
+        }
+        result
+    }
+
+    #[cfg(test)]
+    pub fn rates(&self, item: usize) -> Rates {
+        self.flows.get(&item).map_or([0.; 4], |flow| flow.mean)
+    }
+
+    fn advance(&mut self, dt: f32, has_target: bool) -> Stock {
+        let mut shipped: Stock = [0; ITEMS];
+        self.flights.retain_mut(|f| {
+            f.elapsed += dt;
+            if f.elapsed < 120. {
+                return true;
+            }
+            if has_target {
+                for (i, &n) in f.cargo.iter().enumerate().filter(|&(_, n)| *n > 0) {
+                    shipped[i] = shipped[i].saturating_add(n);
+                    self.flows.entry(i).or_default().add(SENT, n);
+                }
+            }
+            false
+        });
+        shipped
+    }
+}
+
+impl Base {
+    fn credit(&mut self, amounts: &Stock) {
+        for (stored, &n) in self.items.iter_mut().zip(amounts) {
+            *stored = stored.saturating_add(n).clamp(0, self.capacity);
+        }
+    }
+}
+
+impl Campaign {
+    pub fn freight(&mut self) -> Option<&mut Freight> {
+        self.bases
+            .get_mut(self.active.as_ref()?)
+            .filter(|b| b.has_core)
+            .map(|b| &mut b.freight)
+    }
+
+    pub fn legacy(&self) -> bool {
+        self.legacy_pads
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|s| s.starts_with("serpulo-"))
+    }
+
+    pub fn imports(&self) -> [f32; ITEMS] {
+        let mut rates = [0.; ITEMS];
+        if let Some(active) = &self.active {
+            let mut sources: Vec<_> = self
+                .bases
+                .iter()
+                .filter(|(_, b)| b.has_core && b.destination.as_ref() == Some(active))
+                .collect();
+            // Planet.sectors iterates numeric indices, including those above 99.
+            sources.sort_unstable_by_key(|(id, _)| super::playable(id).unwrap().1);
+            for (_, base) in sources {
+                for (&i, flow) in &base.freight.flows {
+                    rates[i] += flow.mean[SENT];
+                }
+            }
+        }
+        rates
+    }
+
+    /// Universe advances only the played planet. Return live credits to
+    /// the caller so it can apply them without holding the progress lock.
+    fn turn(&mut self) -> Stock {
+        let active = self.active.as_ref().unwrap();
+        let planet = super::playable(active).unwrap().0;
+        let legacy = self.legacy();
+        let mut incoming = BTreeMap::<String, Stock>::new();
+        let seconds = TURN / 60.;
+        if legacy {
+            for (key, base) in &self.bases {
+                if key == active || !base.captured() || super::playable(key).unwrap().0 != planet {
+                    continue;
+                }
+                if let Some(dest) = base
+                    .destination
+                    .as_ref()
+                    .filter(|to| self.bases.get(*to).is_some_and(|b| b.has_core))
+                {
+                    let cargo = incoming.entry(dest.clone()).or_default();
+                    for (item, flow) in &base.freight.flows {
+                        cargo[*item] =
+                            cargo[*item].saturating_add((flow.mean[SENT] * seconds) as i32);
+                    }
+                }
+            }
+        }
+        for (key, base) in &mut self.bases {
+            if key == active || !base.has_core || super::playable(key).unwrap().0 != planet {
+                continue;
+            }
+            let arrivals = incoming.remove(key).unwrap_or_default();
+            base.credit(&arrivals);
+            if base.captured() {
+                for (&i, flow) in &mut base.freight.flows {
+                    let n = (flow.mean[CORE] * seconds) as i32;
+                    base.items[i] = base.items[i].saturating_add(n).clamp(0, base.capacity);
+                    if legacy && base.items[i] == 0 && flow.mean[CORE] < 0. {
+                        flow.mean[SENT] = flow.mean[SENT].min(arrivals[i] as f32 / seconds);
+                    }
+                }
+            }
+        }
+        incoming.remove(active).unwrap_or_default()
+    }
+
+    /// Sample the previous frame before advancing time. Payloads already
+    /// in the entity group expire before this frame's buildings update.
+    pub fn advance(&mut self, dt: f32) -> Stock {
+        let Some(freight) = self.freight() else {
+            return [0; ITEMS];
+        };
+        if freight.elapsed >= 60. {
+            let rates = self.imports();
+            let current = self.freight().unwrap();
+            current.elapsed = 0.;
+            for (&i, flow) in &mut current.flows {
+                flow.refresh(rates[i]);
+            }
+        }
+        self.turn_time += dt;
+        let live = if self.turn_time >= TURN {
+            self.turn_time = 0.;
+            self.turn()
+        } else {
+            [0; ITEMS]
+        };
+        let base = self.bases.get_mut(self.active.as_ref().unwrap()).unwrap();
+        base.freight.elapsed += dt;
+        if !base.freight.flights.is_empty() {
+            let cargo = base.freight.advance(dt, base.destination.is_some());
+            let destination = base.destination.clone();
+            if self.legacy() {
+                if let Some(target) = destination
+                    .and_then(|id| self.bases.get_mut(&id))
+                    .filter(|b| b.has_core)
+                {
+                    target.credit(&cargo);
+                }
+            }
+        }
+        live
+    }
+}
+
+#[cfg(test)]
+impl Freight {
+    pub(crate) fn source(&mut self, item: usize, core: f32, export: f32) {
+        let flow = self.flows.entry(item).or_default();
+        flow.mean = [core, core.max(0.) + export, export, 0.];
+    }
+}

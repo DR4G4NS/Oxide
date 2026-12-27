@@ -245,7 +245,7 @@ pub(super) fn dump_liquid(
     if initial <= 0.0001 {
         return false;
     }
-    crate::network::simulation::campaign::produced(w, t.team, 4, id);
+    crate::network::simulation::campaign::produced(w, t.team, 4, id, 1);
     let direction = recipe(t.block)
         .and_then(|r| r.fluids.iter().find(|p| p.0 == id))
         .map_or(-1, |p| p.2);
@@ -429,7 +429,13 @@ fn cycle(
             let count = c.residual.floor();
             c.residual -= count;
             if count >= 1. && b.item_capacity > 0 {
-                crate::network::simulation::campaign::produced(w, t.team, 0, item);
+                crate::network::simulation::campaign::produced(
+                    w,
+                    t.team,
+                    0,
+                    item,
+                    (count as i32).min(b.item_capacity),
+                );
             }
             for _ in 0..(count as i32).min(b.item_capacity) {
                 if !send_item(w, t.position, &mut c, &adj, item) {

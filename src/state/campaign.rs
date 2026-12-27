@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error, ErrorKind, Result};
 mod research;
+pub(crate) mod shipping;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,7 @@ pub(crate) struct Base {
     pub capacity: i32,
     pub items: Stock,
     pub destination: Option<String>,
+    pub freight: shipping::Freight,
 }
 
 impl Base {
@@ -50,6 +52,7 @@ impl Base {
         self.has_core = false;
         self.items.fill(0);
         self.capacity = 0;
+        self.freight = shipping::Freight::default();
     }
 
     pub fn available(&self, active: bool) -> bool {
@@ -73,6 +76,8 @@ impl Base {
 pub(crate) struct Campaign {
     /// Only an explicit campaign launch selects an automatic restart map.
     pub active: Option<String>,
+    pub legacy_pads: bool,
+    pub turn_time: f32,
     pub bases: BTreeMap<String, Base>,
     pub unlocked: BTreeSet<String>,
     pub paid: BTreeMap<String, Stock>,
@@ -102,7 +107,11 @@ impl Campaign {
         {
             return Err(invalid("campaign has no archive for the active sector"));
         }
+        if !(0. ..7200.).contains(&self.turn_time) {
+            return Err(invalid("invalid campaign turn time"));
+        }
         for (key, base) in &self.bases {
+            base.freight.validate()?;
             let (planet, _) =
                 playable(key).ok_or_else(|| invalid("unknown sector in campaign progress"))?;
             if base.capacity < 0 || base.items.iter().any(|&n| n < 0 || n > base.capacity) {
@@ -184,4 +193,5 @@ pub enum CampaignCommand {
     Play { sector: String, map: Option<String> },
     Research(String),
     Export(String),
+    Pads { legacy: bool },
 }
