@@ -1274,6 +1274,7 @@ mod command_queue_tests {
             puddles: Vec::new(),
             fires: Vec::new(),
             weather: None,
+            logic_random: None,
             rules_json: String::new(),
             static_fog: None,
             markers: None,

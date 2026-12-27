@@ -479,7 +479,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckMarkers", f"OK markers build={target.build} programs=41 objects=887 saved=32 joined=31")
         fixture_probe(jar_path, tmp_path, "OXIDE_TIME_FIXTURES", [
             "logic_globals_and_simulation_timers_share_fractional_steps_after_load",
-        ], "CheckTime", f"OK clock build={target.build} frames=16384 globals=81920")
+            "processors_share_the_logic_random_stream_sent_in_state_snapshots",
+        ], "CheckTime", f"OK clock build={target.build} frames=16384 globals=81920 draws=4096 snapshots=64")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_layer_edits_replace_footprints_and_persist_ore_clearing",
         ], "CheckTileLayers", f"OK layers build={target.build} programs=926 cells=37966 packets=128")

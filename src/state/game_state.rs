@@ -3,7 +3,9 @@
 use dashmap::DashMap;
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering,
+};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +134,9 @@ pub struct WorldExtras {
     pub limit_y: AtomicI32,
     pub limit_w: AtomicI32,
     pub limit_h: AtomicI32,
+    /// GlobalVars.rand is shared by all processors. Serialize reads of
+    /// the two words with draws, including concurrent network snapshots.
+    logic_stream: Mutex<()>,
     pub rand_seed0: AtomicI64,
     pub rand_seed1: AtomicI64,
     /// Units queued for `kill_enemy` from domains that lack a `FrameEmit`.
@@ -269,6 +274,7 @@ impl Default for WorldExtras {
             limit_y: AtomicI32::new(0),
             limit_w: AtomicI32::new(0),
             limit_h: AtomicI32::new(0),
+            logic_stream: Mutex::new(()),
             rand_seed0: AtomicI64::new(0x9E37_79B9_7F4A_7C15u64 as i64),
             rand_seed1: AtomicI64::new(0xA076_1D64_78BD_642Fu64 as i64),
             pending_unit_kills: Mutex::new(Vec::new()),
@@ -289,10 +295,35 @@ impl WorldExtras {
     }
 
     pub fn rand_seeds(&self) -> (i64, i64) {
+        let _lock = self.logic_stream.lock();
+        self.read_stream()
+    }
+
+    fn read_stream(&self) -> (i64, i64) {
         (
             self.rand_seed0.load(Ordering::Relaxed),
             self.rand_seed1.load(Ordering::Relaxed),
         )
+    }
+
+    fn write_stream(&self, (a, b): (i64, i64)) {
+        self.rand_seed0.store(a, Ordering::Relaxed);
+        self.rand_seed1.store(b, Ordering::Relaxed);
+    }
+
+    pub(crate) fn restore_logic_random(&self, words: (i64, i64)) {
+        let _lock = self.logic_stream.lock();
+        self.write_stream(words);
+    }
+
+    pub(crate) fn logic_random(&self, scale: f64) -> f64 {
+        let _lock = self.logic_stream.lock();
+        let (a, b) = self.read_stream();
+        let mut stream = crate::engine::arc_rand::ArcRand::from_state(a as u64, b as u64);
+        let value = stream.next_double() * scale;
+        let (a, b) = stream.state();
+        self.write_stream((a as i64, b as i64));
+        value
     }
 
     pub fn queue_unit_kill(&self, unit_id: i32) {
@@ -415,6 +446,8 @@ pub struct GameState {
     /// own fixed loop; these counters track the authoritative game loop.
     /// Number of world-loop iterations processed.
     pub world_ticks: Arc<AtomicU64>,
+    /// Completed headless frames in the last sample, capped at the packet limit.
+    pub(crate) server_tps: Arc<AtomicU8>,
     /// Duration of the most recent world-loop iteration, in microseconds.
     pub world_tick_us: Arc<AtomicU64>,
     /// Round 74d develop mode: periodic runtime diagnostics dump.
@@ -490,6 +523,7 @@ impl GameState {
             infinite_resources: Arc::new(AtomicBool::new(false)),
             strict_mode: Arc::new(AtomicBool::new(false)),
             world_ticks: Arc::new(AtomicU64::new(0)),
+            server_tps: Arc::new(AtomicU8::new(0)),
             world_tick_us: Arc::new(AtomicU64::new(0)),
             develop_mode: Arc::new(AtomicBool::new(false)),
             develop_interval_ms: Arc::new(AtomicU64::new(5000)),

@@ -41,6 +41,36 @@ public final class CheckTime {
         throw new AssertionError("missing headless delta provider");
     }
 
+    private static void random(Path dir) throws IOException {
+        var result = new mindustry.logic.LVar("result");
+        var argument = new mindustry.logic.LVar("scale");
+        var instruction = new mindustry.logic.LExecutor.OpI(mindustry.logic.LogicOp.rand,
+            argument, argument, result);
+        var machines = new mindustry.logic.LExecutor[]{new mindustry.logic.LExecutor(),
+            new mindustry.logic.LExecutor()};
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("logic-random.bin"))))) {
+            for (int game = 0; game < 2; game++) {
+                GlobalVars.rand.seed0 = in.readLong();
+                GlobalVars.rand.seed1 = in.readLong();
+                for (int i = 0; i < 2048; i++) {
+                    argument.setnum(in.readDouble());
+                    instruction.run(machines[i % 2]);
+                    same(i, "rand", in.readDouble(), result.num());
+                    if (i % 64 != 63) continue;
+                    int tps = in.readUnsignedByte();
+                    int bytes = in.readUnsignedShort();
+                    var packet = new mindustry.gen.StateSnapshotCallPacket();
+                    packet.read(arc.util.io.Reads.get(in), bytes);
+                    packet.handled();
+                    if (Byte.toUnsignedInt(packet.tps) != tps || packet.rand0 != GlobalVars.rand.seed0
+                            || packet.rand1 != GlobalVars.rand.seed1 || packet.coreData.length + 37 != bytes)
+                        throw new AssertionError("state snapshot mismatch at draw " + i);
+                }
+            }
+            if (in.read() != -1) throw new AssertionError("extra random data");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         mindustry.graphics.CacheLayer.init();
@@ -78,6 +108,8 @@ public final class CheckTime {
             }
             if (in.read() != -1) throw new AssertionError("trailing clock data");
         }
-        System.out.println("OK clock build=" + Version.buildString() + " frames=" + frames + " globals=" + frames * names.length);
+        random(Path.of(args[0]));
+        System.out.println("OK clock build=" + Version.buildString() + " frames=" + frames + " globals=" + frames * names.length
+            + " draws=4096 snapshots=64");
     }
 }

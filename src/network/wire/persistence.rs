@@ -185,6 +185,9 @@ pub(crate) fn apply_loaded_wave_rules(world: &DynamicWorld, loaded: &LoadedWorld
     }
     crate::network::buildings::area::loaded(world);
     crate::network::simulation::objectives::restore_flags(world, &loaded.logic_flags);
+    if let Some(words) = loaded.logic_random {
+        world.game_state.extras.restore_logic_random(words);
+    }
 }
 
 pub(crate) fn checkpoint_rules_json(world: &DynamicWorld) -> String {
@@ -223,6 +226,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 puddles: Vec::new(),
                 fires: Vec::new(),
                 weather: None,
+                logic_random: None,
                 rules_json: String::new(),
                 static_fog: None,
                 markers: None,
@@ -256,6 +260,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_puddles,
         saved_fires,
         saved_weather,
+        saved_random,
         saved_rules_json,
         static_fog,
         markers,
@@ -387,6 +392,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.puddles,
                 saved.fires,
                 saved.weather,
+                saved.logic_random,
                 saved.rules_json,
                 saved
                     .static_fog
@@ -423,6 +429,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             crate::state::game_state::GameStats::default(),
             Vec::new(),
             Vec::new(),
+            None,
             None,
             String::new(),
             None,
@@ -906,6 +913,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         puddles: saved_puddles,
         fires: saved_fires,
         weather: saved_weather,
+        logic_random: saved_random,
         rules_json: saved_rules_json,
         static_fog,
         markers,
@@ -1191,6 +1199,7 @@ pub fn snapshot_persisted_world(
         puddles: puddle_snapshot,
         fires: puddles.fire_snapshot(),
         weather: Some(state.extras.weather.read().clone()),
+        logic_random: Some(state.extras.rand_seeds()),
         static_fog: cores.exploration(),
         markers: cores.marker_data(),
         terrain: TerrainEdits::capture(state),

@@ -75,6 +75,28 @@ impl SimulationClock {
     }
 }
 
+/// Arc headless graphics reports a count over a completed time window.
+/// Pausing game time does not pause the headless application.
+#[derive(Default)]
+pub(crate) struct FrameRate {
+    start: Option<std::time::Instant>,
+    frames: u8,
+    last: u8,
+}
+
+impl FrameRate {
+    pub(crate) fn sample(&mut self, now: std::time::Instant) -> u8 {
+        let start = self.start.get_or_insert(now);
+        if now.duration_since(*start) >= std::time::Duration::from_secs(1) {
+            self.last = self.frames;
+            self.frames = 0;
+            *start = now;
+        }
+        self.frames = self.frames.saturating_add(1);
+        self.last
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +125,20 @@ mod tests {
             assert_eq!(clock.tick(), 0.);
             assert_eq!(clock.snapshot().timers, 0.);
         }
+    }
+
+    #[test]
+    fn network_rate_samples_actual_frames_before_counting_the_current_one() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut rate = FrameRate::default();
+        for i in 0..20 {
+            assert_eq!(rate.sample(start + Duration::from_millis(i * 50)), 0);
+        }
+        for i in 0..500 {
+            assert_eq!(rate.sample(start + Duration::from_millis(1000 + i * 2)), 20);
+        }
+        assert_eq!(rate.sample(start + Duration::from_secs(2)), 255);
+        assert_eq!(rate.sample(start + Duration::from_secs(4)), 1);
     }
 }

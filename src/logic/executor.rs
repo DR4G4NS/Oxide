@@ -942,7 +942,9 @@ pub fn run_instruction(
         }
         Instr::Op(dest, op, a, b) => {
             let av = state.eval(a);
-            let value = if op.unary() {
+            let value = if let (Op::Rand, Some(view)) = (op, world) {
+                view.world.game_state.extras.logic_random(av.num())
+            } else if op.unary() {
                 op.apply_unary(av.num())
             } else if let Some(b) = b {
                 let bv = state.eval(b);

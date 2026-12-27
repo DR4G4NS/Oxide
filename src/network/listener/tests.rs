@@ -17702,6 +17702,8 @@ fn team_items_survive_a_save_and_load_round_trip() {
         crate::state::game_state::GameStats::bump_block(&mut stats.placed_block_count, 98);
         crate::state::game_state::GameStats::bump_block(&mut stats.placed_block_count, 99);
     }
+    state.extras.logic_random(12.);
+    let saved_words = state.extras.rand_seeds();
     persist_tiles(
         &path,
         &tiles,
@@ -17759,6 +17761,13 @@ fn team_items_survive_a_save_and_load_round_trip() {
     // The world apply path restores the per-team map.
     let world = legacy_weapons_test_world().0;
     *world.game_state.core_items.write() = loaded.core_items.clone().unwrap();
+    assert_eq!(loaded.logic_random, Some(saved_words));
+    apply_loaded_wave_rules(&world, &loaded);
+    assert_eq!(world.game_state.extras.rand_seeds(), saved_words);
+    assert_eq!(
+        state.extras.logic_random(-3.5),
+        world.game_state.extras.logic_random(-3.5)
+    );
     apply_loaded_team_items(&world, &loaded);
     assert_eq!(items_for_team(&world, 1)[0], 123);
     assert_eq!(items_for_team(&world, 5)[0], 456);
@@ -17775,12 +17784,14 @@ fn team_items_survive_a_save_and_load_round_trip() {
     legacy.remove("team_items");
     legacy.remove("simulation_time");
     legacy.remove("logic_flags");
+    legacy.remove("logic_random");
     legacy.remove("game_stats");
     legacy.insert("version".into(), serde_json::json!(10));
     std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
     let loaded_legacy = load_tiles(&path, None).unwrap();
     assert_eq!(loaded_legacy.core_items.as_ref().unwrap()[0], 123);
     assert!(loaded_legacy.team_items.is_empty());
+    assert!(loaded_legacy.logic_random.is_none());
     std::fs::remove_file(&path).unwrap();
 }
 #[test]

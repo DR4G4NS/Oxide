@@ -693,7 +693,7 @@ public final class SmokeJoin1597 {
     private static final class RouterTrace {
         final CountDownLatch done = new CountDownLatch(1);
         float first = Float.NaN, elapsed;
-        int prior = -1, samples, north, south;
+        int prior = -1, samples, north, south, rate;
         Throwable failure;
 
         void state(StateSnapshotCallPacket packet) {
@@ -701,6 +701,15 @@ public final class SmokeJoin1597 {
             packet.handled();
             if (Float.isNaN(first)) first = packet.waveTime;
             elapsed = first - packet.waveTime;
+            rate = Byte.toUnsignedInt(packet.tps);
+            // This world has no processors. Snapshots must preserve both
+            // GlobalVars.rand words from the initial NetworkIO stream.
+            if (packet.rand0 != mindustry.logic.GlobalVars.rand.seed0
+                    || packet.rand1 != mindustry.logic.GlobalVars.rand.seed1
+                    || (packet.rand0 == 0 && packet.rand1 == 0)) {
+                failure = new AssertionError("logic random state changed");
+                done.countDown();
+            }
         }
 
         void blocks(mindustry.gen.BlockSnapshotCallPacket packet) {
@@ -734,11 +743,11 @@ public final class SmokeJoin1597 {
         }
 
         void verify() throws Exception {
-            if (!done.await(22, TimeUnit.SECONDS) || failure != null)
+            if (!done.await(22, TimeUnit.SECONDS) || failure != null || rate == 0)
                 throw new AssertionError("router samples=" + samples + " elapsed=" + elapsed
                     + " copper=" + north + "/" + south, failure);
             System.out.println("SMOKE_OK router client=" + Version.buildString()
-                + " snapshots=" + samples + " ticks=" + elapsed + " copper=" + north + "/" + south);
+                + " snapshots=" + samples + " tps=" + rate + " ticks=" + elapsed + " copper=" + north + "/" + south);
         }
     }
 

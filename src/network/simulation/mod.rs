@@ -555,6 +555,7 @@ pub fn spawn_world_simulation(
             std::collections::HashMap::new();
         let mut game_over_since: Option<f32> = None;
         // Count the time between processed frames, including skipped wakeups.
+        let mut rate = crate::state::clock::FrameRate::default();
         let mut last_step = std::time::Instant::now();
         loop {
             interval.tick().await;
@@ -569,6 +570,10 @@ pub fn spawn_world_simulation(
             // Reload the shared world each tick so a `host` hot-swap takes
             // effect immediately and the previous world stops simulating.
             let world = store.load();
+            world
+                .game_state
+                .server_tps
+                .store(rate.sample(std::time::Instant::now()), Ordering::Relaxed);
             // Rules.pvpAutoPause: pause while waiting for players of both
             // teams, resume as soon as a second team joins. Runs before the
             // is_active gate so the paused world can still be evaluated.

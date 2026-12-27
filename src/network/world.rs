@@ -442,6 +442,9 @@ pub struct PersistedWorld {
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
+    /// GlobalVars.rand words. Earlier checkpoints have no shared stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) logic_random: Option<(i64, i64)>,
     /// Live Rules JSON (ASTRA R02, revision 15). Map + Gamemode + setrule /
     /// operator overrides as the client would see them. Empty in older saves:
     /// those keep the map-derived `WaveRules`.
@@ -738,6 +741,7 @@ pub struct LoadedWorld {
     pub(crate) puddles: Vec<PersistedPuddle>,
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
+    pub(crate) logic_random: Option<(i64, i64)>,
     /// Live Rules JSON (revision 15; empty for v<=14).
     pub(crate) rules_json: String,
     pub(crate) static_fog: Option<crate::game::fog::Fog>,

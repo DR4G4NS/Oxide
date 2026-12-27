@@ -353,9 +353,10 @@ pub(crate) fn encode_state_snapshot_for(
     payload.write_bool(state.is_paused.load(Ordering::Relaxed))?;
     payload.write_bool(state.game_over.load(Ordering::Relaxed))?;
     payload.write_i(0)?;
-    payload.write_b(60)?;
-    payload.write_l(0)?;
-    payload.write_l(0)?;
+    payload.write_b(state.server_tps.load(Ordering::Relaxed))?;
+    let (seed0, seed1) = state.extras.rand_seeds();
+    payload.write_l(seed0)?;
+    payload.write_l(seed1)?;
     // coreData mirrors `StateSnapshotCallPacket` (158.1): b teamCount, then
     // per team `b team` + an ItemModule (official `NetServer.writeStateSnapshot`:
     // `dataStream.writeByte(activeTeams); for(TeamData data : teams.present)
