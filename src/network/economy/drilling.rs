@@ -215,6 +215,7 @@ impl Output<'_> {
         false
     }
     fn offload(&mut self, t: &mut DynamicTile, c: &mut Cycle, item: i16) {
+        crate::network::simulation::campaign::produced(self.world, t.team, 0, item);
         if !self.send(t, c, item) {
             inventory_add(&mut t.inventory, item, 1);
         }
@@ -343,6 +344,7 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, status: 
             if t.transport_progress >= delay {
                 for (_, id) in lines {
                     if inventory_total(&t.inventory) < stats.item_capacity {
+                        crate::network::simulation::campaign::produced(w, t.team, 0, id);
                         inventory_add(&mut t.inventory, id, 1);
                     }
                 }

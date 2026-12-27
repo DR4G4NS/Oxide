@@ -1011,6 +1011,9 @@ pub(crate) fn refund_requirements_for(world: &DynamicWorld, team: u8, block: i16
         rules.deconstruct_refund_multiplier.max(0.0) * rules.build_cost_multiplier.max(0.0);
     drop(rules);
     for (item, amount) in crate::game::content::block_requirements(block) {
+        if !crate::network::simulation::campaign::refund(world, *item) {
+            continue;
+        }
         crate::network::core_inventory::deposit_core_items(
             world,
             team,

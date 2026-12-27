@@ -66,6 +66,56 @@ fn publish(w: &DynamicWorld, out: &dyn FrameEmit, entries: Vec<&Node>) {
     }
 }
 
+/// Building.produced and dumpLiquid can run deep inside routing. Do
+/// not broadcast or acquire a write guard on the rules in that context.
+pub(crate) fn produced(w: &DynamicWorld, team: u8, kind: u8, id: i16) {
+    {
+        let rules = w.wave_rules.read_recursive();
+        if rules.details.sector.is_none() || rules.default_team != team {
+            return;
+        }
+    }
+    let mut campaign = w.game_state.extras.campaign.lock();
+    if campaign.active.is_some() {
+        if let Some(node) = campaign.discover(kind, id) {
+            campaign.notify.push(node);
+        }
+    }
+}
+
+/// Control.update also discovers items already in a player's core while
+/// paused. Collect the live module before locking progress, then deliver
+/// each new content ID once, even if many buildings produced it.
+pub(crate) fn discoveries(w: &DynamicWorld, out: &dyn FrameEmit) {
+    if !managed(w) || w.game_state.game_over.load(Ordering::Acquire) {
+        return;
+    }
+    let team = w.wave_rules.read().default_team;
+    let amounts = items_for_team(w, team);
+    let mut campaign = w.game_state.extras.campaign.lock();
+    let mut grants = std::mem::take(&mut campaign.notify);
+    for (item, n) in amounts.into_iter().enumerate() {
+        if n > 0 {
+            if let Some(node) = campaign.discover(0, item as i16) {
+                grants.push(node);
+            }
+        }
+    }
+    if !grants.is_empty() {
+        grants.extend(campaign.automatic());
+    }
+    drop(campaign);
+    publish(w, out, grants);
+}
+
+/// ConstructBlock discards whole accumulated refunds for locked items.
+/// Client hints in Rules.researched never grant a campaign refund.
+pub(crate) fn refund(w: &DynamicWorld, item: usize) -> bool {
+    let progress = w.game_state.extras.campaign.lock();
+    progress.active.is_none()
+        || crate::logic::item_name_from_id(item as i16).is_some_and(|name| progress.has(name))
+}
+
 pub(crate) fn lost(w: &DynamicWorld) {
     let mut campaign = w.game_state.extras.campaign.lock();
     if let Some(id) = campaign.active.clone() {

@@ -145,6 +145,68 @@ public final class CheckCampaign {
         eq("after capture",input.readBoolean(),next.unlocked());
     }
 
+    static void discoveries(Path dir) throws IOException {
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("discoveries.bin"))))){
+            for(int sample=0;sample<4;sample++){
+                Vars.state=new GameState();
+                Vars.indexer=new mindustry.ai.BlockIndexer();
+                for(int y=0;y<40;y++)for(int x=0;x<40;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+                var team=Team.get(in.readUnsignedByte());
+                var rules=Vars.state.rules;
+                rules.defaultTeam=Team.get(in.readUnsignedByte());
+                if(in.readBoolean())rules.sector=Planets.serpulo.sectors.get(170);
+                Items.graphite.clearUnlock();
+                Liquids.oil.clearUnlock();
+                // Client hints cannot grant these on the host.
+                rules.researched.add(Items.graphite);
+                rules.researched.add(Liquids.oil);
+                var made=new MapObjectives.ResearchObjective(Items.graphite);
+                var pumped=new MapObjectives.ProduceObjective(Liquids.oil);
+                var source=Vars.world.tile(16,16);
+                source.setBlock(Blocks.graphitePress,team,0);
+                var tank=Vars.world.tile(24,24);
+                tank.setBlock(Blocks.liquidRouter,team,0);
+                source.build.items.set(Items.coal,8);
+                tank.build.liquids.add(Liquids.oil,0.0001f);
+                var first=new java.util.ArrayList<mindustry.ctype.Content>();
+                for(int tick=1;tick<=480;tick++){
+                    step="discovery scenario="+sample+" tick="+tick;
+                    arc.util.Time.delta=1;
+                    arc.util.Time.time++;
+                    arc.util.Time.setInternalTime(arc.util.Time.time);
+                    if(tick==101){
+                        tank.build.liquids.clear();
+                        tank.build.liquids.add(Liquids.oil,1);
+                    }
+                    source.build.update();
+                    tank.build.update();
+                    eq("graphite",in.readBoolean(),made.update());
+                    eq("oil",in.readBoolean(),pumped.update());
+                    if(made.update()&&!first.contains(Items.graphite))first.add(Items.graphite);
+                    if(pumped.update()&&!first.contains(Liquids.oil))first.add(Liquids.oil);
+                    if(tick%120==0){
+                        var data=new ByteArrayOutputStream();
+                        source.build.writeSync(new arc.util.io.Writes(new DataOutputStream(data)));
+                        byte[] bytes=in.readNBytes(in.readUnsignedShort());
+                        if(!java.util.Arrays.equals(bytes,data.toByteArray()))throw new AssertionError(step+" block mismatch");
+                        var snapshot=new DataInputStream(new ByteArrayInputStream(bytes));
+                        source.build.readSync(new arc.util.io.Reads(snapshot),source.build.version());
+                        eq("block trailing",snapshot.read(),-1);
+                    }
+                }
+                eq("packets",in.readUnsignedByte(),first.size());
+                for(var kind:first){
+                    var buffer=ByteBuffer.wrap(in.readNBytes(in.readUnsignedShort()));
+                    var p=(ResearchedCallPacket)CheckRoundState.codec.read(buffer);
+                    p.handled();
+                    eq("typed discovery",p.content,kind);
+                    eq("trailing",buffer.remaining(),0);
+                }
+            }
+            eq("discovery trace trailing",in.read(),-1);
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         Path dir=Path.of(args[0]);
         CheckRoundState.init(dir);
@@ -156,7 +218,8 @@ public final class CheckCampaign {
             research(input);
             eq("trailing bytes",input.read(),-1);
         }
+        discoveries(dir);
         System.out.println("OK campaign build="+Version.buildString()+" presets="+scenarios+" packets="+TechTree.all.size
-            +" payments="+payments+" items="+paid+" completions="+unlocks);
+            +" payments="+payments+" items="+paid+" completions="+unlocks+" production=1920 syncs=16");
     }
 }

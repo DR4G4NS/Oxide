@@ -76,6 +76,10 @@ pub(crate) struct Campaign {
     pub bases: BTreeMap<String, Base>,
     pub unlocked: BTreeSet<String>,
     pub paid: BTreeMap<String, Stock>,
+    /// Newly produced items and liquids awaiting the end-of-frame
+    /// notification. The authoritative unlock already lives in unlocked.
+    #[serde(skip)]
+    pub notify: Vec<&'static tree::Node>,
 }
 
 fn invalid(reason: &str) -> Error {

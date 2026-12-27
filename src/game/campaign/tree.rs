@@ -11,7 +11,7 @@ pub(crate) enum Objective {
     Planet(&'static str),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Node {
     pub planet: &'static str,
     pub name: &'static str,

@@ -96,6 +96,36 @@ public final class CheckPartialBuild {
         build.deconstruct(builder, core, speed);
         if(origin.block()!=Blocks.air || build.progress!=0)throw new AssertionError("reverse build at 481");
         inventory(core, 98, 95);
-        System.out.println("OK partial build ticks=481 remote break and resources");
+        Vars.state.rules.sector=Planets.serpulo.sectors.get(170);
+        try(var balances=new DataInputStream(Files.newInputStream(dir.resolve("campaign-refunds.bin")))){
+            for(int mask=0;mask<5;mask++){
+                Items.plastanium.clearUnlock();
+                Items.metaglass.clearUnlock();
+                core.items.set(Items.metaglass,100);
+                core.items.set(Items.plastanium,100);
+                origin.setBlock(ConstructBlock.get(wall.size),Team.sharded,0);
+                var site=(ConstructBuild)origin.build;
+                site.setConstruct(Blocks.air,wall);
+                for(int tick=1;tick<=240;tick++)site.construct(builder,core,speed,null);
+                core.items.clear();
+                if((mask&1)!=0)Items.metaglass.quietUnlock();
+                if((mask&2)!=0)Items.plastanium.quietUnlock();
+                for(int tick=241;tick<=481;tick++){
+                    if(mask==4 && tick==361)Items.plastanium.quietUnlock();
+                    site.deconstruct(builder,core,speed);
+                    inventory(core,balances.readInt(),balances.readInt());
+                    if(tick==360){
+                        var in=snapshot(dir.resolve("refund-"+mask+".bin"),1);
+                        if(in.readInt()!=origin.pos() || in.readShort()!=site.block.id)throw new AssertionError("campaign site");
+                        float at=site.progress;
+                        site.readSync(Reads.get(in),site.version());
+                        if(site.progress!=at || in.read()!=-1)throw new AssertionError("campaign progress "+mask);
+                    }
+                }
+                if(origin.block()!=Blocks.air)throw new AssertionError("site not removed");
+            }
+            if(balances.read()!=-1)throw new AssertionError("unread balances");
+        }
+        System.out.println("OK partial build ticks=481 remote break and resources campaign=5 refundSamples=1205");
     }
 }

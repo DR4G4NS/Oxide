@@ -138,6 +138,96 @@ fn partial_construct_reverses_on_tick_481_and_preserves_breaking_plan() {
 }
 
 #[test]
+fn campaign_dismantling_only_refunds_unlocked_materials() {
+    use crate::network::codec::Writes;
+    use crate::state::campaign::Base;
+    let mut data = Vec::new();
+    for mask in 0..=4 {
+        let (world, mut builder, place, remove) = setup();
+        let admin = test_admin();
+        let events = Events::default();
+        apply_build_plans(&mut builder, &[place], &world, &events, &admin, true).unwrap();
+        for _ in 0..240 {
+            simulate_constructions(&world, &events, 1.);
+        }
+        world.game_state.core_items.write().fill(0);
+        let sector = "serpulo-170";
+        world.wave_rules.write().details.sector = Some(sector.into());
+        {
+            let mut c = world.game_state.extras.campaign.lock();
+            c.active = Some(sector.into());
+            c.bases.insert(
+                sector.into(),
+                Base {
+                    has_core: true,
+                    waves: true,
+                    ..Default::default()
+                },
+            );
+            if mask & 1 != 0 {
+                c.discover(0, 2);
+            }
+            if mask & 2 != 0 {
+                c.discover(0, 10);
+            }
+        }
+        apply_build_plans(
+            &mut builder,
+            std::slice::from_ref(&remove),
+            &world,
+            &events,
+            &admin,
+            true,
+        )
+        .unwrap();
+        for tick in 241..=481 {
+            if tick % 12 == 0 {
+                apply_build_plans(
+                    &mut builder,
+                    std::slice::from_ref(&remove),
+                    &world,
+                    &events,
+                    &admin,
+                    true,
+                )
+                .unwrap();
+            }
+            if mask == 4 && tick == 361 {
+                world.game_state.extras.campaign.lock().discover(0, 10);
+            }
+            simulate_constructions(&world, &events, 1.);
+            let stock = world.game_state.core_items.read();
+            for item in [2, 10] {
+                data.write_i(stock[item]).unwrap();
+            }
+            drop(stock);
+            if tick == 360 {
+                let frames = encode_block_snapshots(&world, &HashMap::new()).unwrap();
+                let packet = read_tcp_packet(frames[0].as_slice()).unwrap();
+                assert_eq!(packet[0], BLOCK_SNAPSHOT_PACKET_ID);
+                fixture(&format!("refund-{mask}.bin"), &packet[1..]);
+            }
+        }
+        assert!(world.tiles.get(&ORIGIN).is_none());
+        assert_eq!(
+            world.game_state.core_items.read()[2],
+            if mask & 1 != 0 { 2 } else { 0 }
+        );
+        assert_eq!(
+            world.game_state.core_items.read()[10],
+            if mask & 2 != 0 {
+                5
+            } else if mask == 4 {
+                3
+            } else {
+                0
+            }
+        );
+    }
+    fixture("campaign-refunds.bin", &data);
+}
+
+#[test]
 fn partial_construct_stalls_then_survives_pause_reload_and_resume() {
     let (world, mut builder, place, remove) = setup();
     let events = Events::default();

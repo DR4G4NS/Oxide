@@ -136,6 +136,16 @@ pub(super) fn credit(
         let Some(stock) = inventory.get_mut(item) else {
             continue;
         };
+        let unlocked = crate::network::simulation::campaign::refund(world, item);
+        if !unlocked {
+            if row[0] >= 1. && amount > 0. {
+                row[0] -= row[0].floor();
+            }
+            if done && !free {
+                row[2] = (base as f32 * cost * factor).round();
+            }
+            continue;
+        }
         if row[0] >= 1. && amount > 0. {
             let n = (row[0] as i32).min(capacity.saturating_sub(*stock).max(0));
             if !free {

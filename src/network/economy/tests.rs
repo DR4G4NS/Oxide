@@ -1,3 +1,4 @@
+mod campaign;
 #[path = "fire_tests.rs"]
 mod fire_tests;
 #[path = "spill_tests.rs"]

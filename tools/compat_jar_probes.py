@@ -349,7 +349,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckArmoredConveyor", f"OK armored conveyor client={target.build} ticks=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "partial_construct_reverses_on_tick_481_and_preserves_breaking_plan",
-        ], "CheckPartialBuild", "OK partial build ticks=481 remote break and resources")
+            "campaign_dismantling_only_refunds_unlocked_materials",
+        ], "CheckPartialBuild", "OK partial build ticks=481 remote break and resources campaign=5 refundSamples=1205")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [
             "joining_replays_autonomous_sites_and_actual_builder_refs_before_snapshot",
         ], "CheckBuilderReplay", f"OK builder replay build={target.build} packets=7 sites=5")
@@ -553,7 +554,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckBaseGrowth", f"OK base growth build={target.build} cases=72 ticks=25920 routes=36 designs=1097 tiles=47635")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "campaign_rules_payments_and_content_packets_match_both_builds",
-        ], "CheckCampaign", f"OK campaign build={target.build} presets=190 packets=375 payments=8 items=326 completions=6")
+            "only_campaign_owners_discover_produced_items_and_dumped_liquids",
+        ], "CheckCampaign", f"OK campaign build={target.build} presets=190 packets=375 payments=8 items=326 completions=6 production=1920 syncs=16")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over",
         ], "CheckRoundState", f"OK round state build={target.build} sectors=95 steps=328 winners=140 captures=48 secondPhase=16")

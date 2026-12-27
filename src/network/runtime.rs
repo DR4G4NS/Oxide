@@ -567,6 +567,7 @@ pub fn spawn_runtime_commands(
                     };
                     let _guard = world.persistence_lock.lock();
                     if crate::network::core_inventory::fill_core_items(&world, team) {
+                        crate::network::simulation::campaign::discoveries(&world, &connections);
                         info!("Core filled.");
                     } else {
                         warn!("That team has no cores.");

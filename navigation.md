@@ -319,7 +319,11 @@ serialization constructor to skip graphical initialization. It calls the
 official resource cache, spend, unlock, save and objective methods. Eight
 payments include two partial purchases, 326 items and six completions.
 The inspector selects the donor order from the official cache keys before
-checking each balance. Regenerate the node table with `InspectCampaign research`.
+checking each balance. Two buildings exercise production discoveries and
+objectives over 1,920 ticks with 16 complete block snapshots. The
+[construction probe](tools/inspect/CheckPartialBuild.java) compares 1,205
+per-tick refund samples across five sets of campaign unlocks, including a
+material discovered while reversing a build. Regenerate the node table with `InspectCampaign research`.
 
 Run `cargo test --locked --lib -- campaign:: --test-threads=1` for both
 profiles' [sector transitions and archive failures](src/network/wire/bootstrap/campaign/tests.rs)
@@ -327,6 +331,13 @@ and [progress validation](src/state/campaign/tests.rs). The
 [operator entry point](src/network/wire/bootstrap/campaign.rs) uses the ordinary
 map transition. The [campaign state](src/state/campaign.rs) owns off-map
 balances while the active team's item module owns live inventory.
+
+The current and previous client groups run
+[smoke_campaign.py](tools/smoke/smoke_campaign.py). Each group connects
+both clients, observes research and sector capture, streams Ground Zero,
+Frozen Forest and Onset, exits the process and checks two more world
+loads on each client after restart. The harness uses a shortened win
+wave and maps from the pinned client JAR under a temporary trial directory.
 
 ## Tool troubleshooting
 

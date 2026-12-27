@@ -590,6 +590,7 @@ pub fn spawn_world_simulation(
             // teams, resume as soon as a second team joins. Runs before the
             // is_active gate so the paused world can still be evaluated.
             update_pvp_auto_pause(&world);
+            campaign::discoveries(&world, &connections);
             if world.game_state.is_hosting.load(Ordering::Acquire)
                 && world.game_state.is_paused.load(Ordering::Relaxed)
             {
@@ -776,6 +777,7 @@ pub fn spawn_world_simulation(
             }
             dirty |= simulate_support_units(&world, &connections, delta);
             dirty |= simulate_unit_elevation(&world, delta);
+            campaign::discoveries(&world, &connections);
             *world.strategy.frame_hostiles.lock() = None;
             outcome::check(&world, &connections, Some(initial_hostiles));
             if !health_updates.is_empty() {
