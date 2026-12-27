@@ -38,6 +38,7 @@ pub enum BuildingData {
     CargoUnload {
         cursor: u8,
     },
+    TargetDummy(super::dummy::Dummy, super::dummy::Counter),
     CargoLoader {
         efficiency: f32,
     },
@@ -240,6 +241,7 @@ impl DynamicTile {
                 Some(BuildingData::Regen(c)) => c.valid(self.block),
                 Some(BuildingData::Repair(c)) => c.valid(self.block),
                 Some(BuildingData::CargoUnload { .. }) => self.block == 282,
+                Some(BuildingData::TargetDummy(d, _)) => d.valid(self.block),
                 Some(BuildingData::CargoLoader { efficiency }) => {
                     self.block == 281 && (0.0..=1.0).contains(efficiency)
                 }

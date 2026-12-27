@@ -177,6 +177,9 @@ impl<'a> Ray<'a> {
         (x + length * a.cos() as f32, y + length * a.sin() as f32)
     }
     fn exposed(&self, p: &Projectile, stats: &BulletStats, b: Structure, at: i32) -> bool {
+        if b.block == crate::network::buildings::dummy::BLOCK {
+            return false;
+        }
         if !block_under_bullets(b.block)
             || b.team == p.team
             || stats.hit_under

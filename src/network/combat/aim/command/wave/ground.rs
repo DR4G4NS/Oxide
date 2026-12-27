@@ -95,13 +95,13 @@ fn stuck_threshold(s: &UnitStats) -> f32 {
 /// On the transition into a jam, nearby ground units use avoidance as
 /// well. Snapshot before acquiring any controller state for another unit.
 fn notify(world: &DynamicWorld, u: &EnemyUnit) {
-    let radius = unit_hit_size(u.unit_type) * 0.6 * 2.;
+    let radius = u.hit_size() * 0.6 * 2.;
     let nearby: Vec<_> = world
         .enemies
         .iter()
         .filter_map(|other| {
             let s = unit_stats(other.unit_type)?;
-            let hit = unit_hit_size(other.unit_type);
+            let hit = other.hit_size();
             let valid = other.id != u.id
                 && other.team == u.team
                 && matches!(s.wave_ai, WaveAI::Ground | WaveAI::Suicide)
@@ -167,9 +167,7 @@ fn obstructed(world: &DynamicWorld, u: &EnemyUnit, t: Sight, suicide: bool) -> (
 fn close_in(world: &DynamicWorld, u: &mut EnemyUnit, t: Target, circle: bool, dt: f32) {
     let v = (t.point.0 - u.x, t.point.1 - u.y);
     let speed = terrain_speed(world, u);
-    let vec = if circle
-        && v.0 * v.0 + v.1 * v.1 < (unit_hit_size(u.unit_type) * 0.5 + t.radius).powi(2)
-    {
+    let vec = if circle && v.0 * v.0 + v.1 * v.1 < (u.hit_size() * 0.5 + t.radius).powi(2) {
         steering::scale((-v.1, v.0), speed)
     } else if v.0 * v.0 + v.1 * v.1 > speed * speed {
         steering::scale(v, speed)

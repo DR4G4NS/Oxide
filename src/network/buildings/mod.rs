@@ -16,6 +16,7 @@ pub(crate) mod cargo;
 pub(crate) mod construction;
 #[cfg(test)]
 mod construction_tests;
+pub(crate) mod dummy;
 pub mod junction;
 pub(crate) use construction::{
     add_team_plan, apply_build_plans, base_block, base_origin, block_footprint, block_footprint_in,

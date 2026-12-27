@@ -26,6 +26,12 @@ pub fn after_placement(
     let block = world.tiles.get(&position).map(|t| t.block);
     if let Some(block) = block {
         create_controller(world, block);
+        if block == super::dummy::BLOCK {
+            let wave = world.wave_rules.read().wave_team;
+            if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                super::dummy::configure(&mut t, wave, initial_config);
+            }
+        }
         if block == crate::game::building::AUTO_DOOR.block {
             if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
                 crate::network::economy::doors::initialize(&mut t, &world.game_state);

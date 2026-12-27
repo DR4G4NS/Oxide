@@ -143,7 +143,7 @@ impl Frame {
             });
             insert(
                 u.team,
-                unit_hit_size(u.unit_type),
+                u.hit_size(),
                 Body {
                     id: ProjectileHit::Unit(id),
                     current,

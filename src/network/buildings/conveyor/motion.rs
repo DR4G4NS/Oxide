@@ -1,10 +1,7 @@
 //! UnitComp applies a belt's impulse after movement and before AI steering.
 use super::{Belt, CONVEYOR_ITEM_SPACE};
 use crate::{
-    game::{
-        content::{block_stats, unit_movement},
-        unit_types::unit_stats,
-    },
+    game::{content::block_stats, unit_types::unit_stats},
     network::{
         buildings::{construction::dynamic_at, stack},
         combat::world_to_tile,
@@ -98,7 +95,7 @@ pub(crate) fn push(w: &DynamicWorld, u: &mut EnemyUnit, dt: f32) {
         2 => (-forward, center(y as f32 * 8. - u.y)),
         _ => (center(x as f32 * 8. - u.x), -forward),
     };
-    let hit = unit_movement(u.unit_type).hit_size;
+    let hit = u.hit_size();
     let mass = hit * hit * std::f32::consts::PI;
     let elapsed = dt * scale;
     u.velocity_x += fx * elapsed / mass;

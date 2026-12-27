@@ -3,6 +3,7 @@
 
 use crate::game::status::{ActiveStatus, StatusAggregate, StatusImpact};
 use crate::game::unit_types::unit_stats;
+use crate::network::buildings::dummy::Counter;
 use crate::network::{
     combat::{apply_unit_armor, unit_health_rule},
     world::*,
@@ -11,6 +12,8 @@ use crate::network::{
 /// Local copy separates the mutable borrow of the effect list from updates
 /// to health and shields. No event can move ahead of another effect.
 struct Vitals {
+    meter: Option<Counter>,
+    credited: bool,
     health: f32,
     shield: f32,
     maximum: f32,
@@ -20,16 +23,32 @@ struct Vitals {
 }
 
 impl Vitals {
-    fn new(kind: i16, health: f32, shield: f32, rule: f32) -> Self {
+    fn new(kind: i16, unit: &mut (impl StatusContainer + ?Sized), rule: f32) -> Self {
         let stats = unit_stats(kind);
+        let meter = unit.status_meter().cloned();
+        let (health, shield) = unit.status_vitals();
+        let (health, shield) = (*health, *shield);
+        let armor = meter
+            .as_ref()
+            .map_or_else(|| stats.map_or(0., |s| s.armor), |d| d.read().armor);
         Self {
+            meter,
+            credited: false,
             health,
             shield,
             maximum: stats.map_or(health, |s| s.health),
-            armor: stats.map_or(0., |s| s.armor),
+            armor,
             killable: stats.is_none_or(|s| s.killable),
             rule,
         }
+    }
+
+    fn commit(self, unit: &mut (impl StatusContainer + ?Sized)) -> bool {
+        let (health, shield) = unit.status_vitals();
+        let changed = *health != self.health || *shield != self.shield;
+        *health = self.health;
+        *shield = self.shield;
+        changed || self.credited
     }
 
     fn apply(&mut self, agg: StatusAggregate, impact: StatusImpact) {
@@ -46,6 +65,11 @@ impl Vitals {
             }
         };
         let scaled = scaled_damage(raw, agg.health, self.rule);
+        if let Some(meter) = self.meter.as_mut() {
+            meter.hit(scaled);
+            self.credited = true;
+            return;
+        }
         let absorbed = self.shield.max(0.).min(scaled);
         self.shield -= absorbed;
         if self.killable && scaled > absorbed {
@@ -73,6 +97,9 @@ pub(crate) trait StatusContainer {
     }
     fn status_team(&self) -> u8;
     fn status_vitals(&mut self) -> (&mut f32, &mut f32);
+    fn status_meter(&self) -> Option<&Counter> {
+        None
+    }
 
     fn apply_status(&mut self, status: i16, duration: f32) {
         self.apply_status_scaled(status, duration, self.unit_type_id(), 1.);
@@ -106,15 +133,14 @@ pub(crate) trait StatusContainer {
         };
         if reaction.pierce_damage > 0. || reaction.damage > 0. {
             let agg = self.status_aggregate_cached().unwrap_or_default();
-            let (health, shield) = self.status_vitals();
-            let mut vitals = Vitals::new(kind, *health, *shield, rule);
+            let mut vitals = Vitals::new(kind, self, rule);
             if reaction.pierce_damage > 0. {
                 vitals.apply(agg, StatusImpact::Pierce(reaction.pierce_damage));
             }
             if reaction.damage > 0. {
                 vitals.apply(agg, StatusImpact::Normal(reaction.damage));
             }
-            (*health, *shield) = (vitals.health, vitals.shield);
+            vitals.commit(self);
         }
     }
 
@@ -136,8 +162,7 @@ pub(crate) trait StatusContainer {
             self.set_status_aggregate_cache(StatusAggregate::default());
             return false;
         }
-        let (health, shield) = self.status_vitals();
-        let mut vitals = Vitals::new(kind, *health, *shield, rule);
+        let mut vitals = Vitals::new(kind, self, rule);
         let (effect, time, statuses) = self.status_fields();
         if statuses.is_empty() && *effect >= 0 {
             statuses.push(ActiveStatus::simple(*effect, *time));
@@ -148,10 +173,7 @@ pub(crate) trait StatusContainer {
             });
         (*effect, *time) = crate::game::status::sync_legacy_view(statuses);
         self.set_status_aggregate_cache(agg);
-        let (health, shield) = self.status_vitals();
-        let changed = changed || *health != vitals.health || *shield != vitals.shield;
-        (*health, *shield) = (vitals.health, vitals.shield);
-        changed
+        vitals.commit(self) || changed
     }
 
     fn status_multipliers_composite(&self) -> (f32, f32, f32) {

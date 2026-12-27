@@ -253,7 +253,7 @@ impl<'a> Squad<'a> {
             return None;
         }
         let attacker = targeting::enemy_unit(world, team, self.air, self.ground, |u, _, t| {
-            let hit = unit_hit_size(u.unit_type);
+            let hit = u.hit_size();
             let d = dist2(t.point, point) - hit * hit;
             (d < 350. * 350.).then_some(d)
         });

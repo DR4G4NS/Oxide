@@ -2239,6 +2239,8 @@ mod secondary_tests;
 #[cfg(test)]
 mod beam_tests;
 #[cfg(test)]
+mod dummy_tests;
+#[cfg(test)]
 mod mount_tests;
 #[cfg(test)]
 mod repair_tests;

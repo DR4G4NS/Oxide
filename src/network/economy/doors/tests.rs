@@ -36,7 +36,7 @@ impl FrameEmit for Toggles {
 
 fn movement(tick: usize, i: usize, pos: i32, u: &mut EnemyUnit, data: &mut Vec<u8>) {
     let (x, y) = building_world_center(pos, AUTO_DOOR.block);
-    let edge = 20.0 + unit_hit_size(u.unit_type) * 0.5;
+    let edge = 20.0 + u.hit_size() * 0.5;
     let step = tick + 17 * i;
     let offset = match (step / 33) % 9 {
         0 => -edge,

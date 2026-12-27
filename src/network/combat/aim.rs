@@ -55,11 +55,10 @@ impl Target {
         }
     }
     pub fn unit(u: &EnemyUnit) -> Self {
-        let body = crate::game::content::unit_movement(u.unit_type);
         Self {
             point: (u.x, u.y),
             velocity: (u.velocity_x, u.velocity_y),
-            radius: body.hit_size * 0.5,
+            radius: u.hit_size() * 0.5,
             elevation: u.elevation,
         }
     }

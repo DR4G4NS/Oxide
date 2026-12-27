@@ -83,7 +83,7 @@ impl Guard {
         let s = unit_stats(u.unit_type)?;
         Some(Self {
             at: (u.x, u.y),
-            radius: unit_hit_size(u.unit_type) * 0.5,
+            radius: u.hit_size() * 0.5,
             health: u.health,
             range: s.max_range,
             dps: s.dps_estimate,

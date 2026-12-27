@@ -188,7 +188,7 @@ fn choose_ally(world: &DynamicWorld, u: &EnemyUnit, defender: bool) -> Option<i3
         candidates.push(Entry {
             x: t.x,
             y: t.y,
-            size: unit_hit_size(t.unit_type),
+            size: t.hit_size(),
             value: (t.id, allowed, b.health),
         });
     };
@@ -223,7 +223,7 @@ fn choose_ally(world: &DynamicWorld, u: &EnemyUnit, defender: bool) -> Option<i3
 }
 
 fn escort(world: &DynamicWorld, u: &mut EnemyUnit, goal: Target, dt: f32) {
-    let distance = goal.radius * 1.1 + unit_hit_size(u.unit_type) * 0.5 + 15.;
+    let distance = goal.radius * 1.1 + u.hit_size() * 0.5 + 15.;
     steering::approach(world, u, goal.point, distance, 50., true, dt);
 }
 

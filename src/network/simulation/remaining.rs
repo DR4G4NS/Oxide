@@ -39,7 +39,7 @@ fn tick_ground_items(world: &DynamicWorld, delta: f32) -> bool {
         .enemies
         .iter()
         .map(|unit| {
-            let reach = crate::network::combat::unit_hit_size(unit.unit_type) + 4.0;
+            let reach = unit.hit_size() + 4.0;
             (*unit.key(), unit.x, unit.y, reach)
         })
         .collect();

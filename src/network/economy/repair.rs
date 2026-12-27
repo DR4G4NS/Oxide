@@ -321,6 +321,7 @@ pub(crate) fn simulate_repair_and_cargo(
     changed |= super::stations::advance(world, delta_ticks, power);
     changed |= simulate_build_towers(world, delta_ticks, power);
     changed |= crate::network::units::tether::prune(world, out);
+    changed |= crate::network::buildings::dummy::advance(world, out, delta_ticks);
     changed |= crate::network::units::cargo::advance(world, out, delta_ticks);
     changed |= super::loader::advance(world, out, delta_ticks, power);
     changed |= super::loader::unload_points(world, delta_ticks);

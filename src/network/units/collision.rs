@@ -3,7 +3,7 @@
 use crate::{
     game::{content::unit_movement, unit_types::unit_stats},
     network::{
-        combat::{collision_position_passable, unit_combat::unit_hit_size, world_to_tile},
+        combat::{collision_position_passable, world_to_tile},
         world::{DynamicWorld, EnemyUnit},
     },
 };
@@ -59,7 +59,7 @@ pub(crate) fn slide(world: &DynamicWorld, unit: &EnemyUnit, dx: f32, dy: f32) ->
     if dx.abs() < 0.0001 && dy.abs() < 0.0001 {
         return (x, y);
     }
-    let size = (unit_hit_size(unit.unit_type) * 0.66).min(7.8);
+    let size = (unit.hit_size() * 0.66).min(7.8);
     let half = size * 0.5;
     for (horizontal, delta) in [(true, dx), (false, dy)] {
         let mut remaining = delta.clamp(-1000., 1000.);

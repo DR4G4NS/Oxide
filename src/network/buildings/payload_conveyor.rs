@@ -544,7 +544,7 @@ pub(crate) fn pick(world: &DynamicWorld, out: &dyn FrameEmit, t: &DynamicTile, d
 /// unit. Applying this once after all line updates also covers empty belts.
 fn move_passengers(world: &DynamicWorld) -> bool {
     use crate::network::{
-        combat::{enemy::world_to_tile, unit_combat::unit_hit_size},
+        combat::enemy::world_to_tile,
         units::{collision::slide, unit_receives_floor_status},
     };
     let ids: Vec<_> = world
@@ -576,7 +576,7 @@ fn move_passengers(world: &DynamicWorld) -> bool {
         };
         let step = (lane.current - lane.previous) * f32::from(block_size(t.block)) * 8.;
         let (dx, dy) = offset_degrees(f32::from(t.rotation) * 90., step * stats.move_force);
-        let hit = unit_hit_size(snapshot.unit_type);
+        let hit = snapshot.hit_size();
         let inv = 1. / (hit * hit * std::f32::consts::PI).max(201.);
         let (nx, ny) = slide(world, &snapshot, dx * inv, dy * inv);
         if let Some(mut live) = world.enemies.get_mut(&id).filter(|u| u.x == x && u.y == y) {

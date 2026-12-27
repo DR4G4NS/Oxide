@@ -111,6 +111,7 @@ pub(crate) fn valid_tile_config(block: i16, config: &[u8]) -> bool {
         432..=434 | 443 => processor::links::valid_config(block, config),
         // Sandbox source selection is a nullable typed Content object.
         412 | 428 => building_config::selected_item(config).is_some(),
+        419 => crate::network::buildings::dummy::valid_config(config),
         420 => matches!(config, [1, _, _, _, _]),
         414 => building_config::selected_liquid(config).is_some(),
         416 => {
@@ -274,12 +275,16 @@ pub(crate) fn apply_authorized_config(
     if matches!(tile.block, 228 | 229) {
         return apply_manual_door_config(world, tile.position, config);
     }
+    let wave = (tile.block == 419).then(|| world.wave_rules.read().wave_team);
     let power_node = power_nodes::is_power_node(tile.block);
     let Some(mut live) = world.tiles.get_mut(&tile.position).filter(|b| {
         b.identity() == tile.identity() && b.block == tile.block && b.team == tile.team
     }) else {
         return false;
     };
+    if let Some(team) = wave {
+        return crate::network::buildings::dummy::configure(&mut live, team, config);
+    }
     if matches!(live.block,377..=383|386..=392) {
         if let Some(command) = decode_unit_command_config(config) {
             // P0-10: the factory command lives in the typed field, never in

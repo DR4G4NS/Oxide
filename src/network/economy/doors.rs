@@ -7,7 +7,6 @@ use crate::{
     },
     network::{
         buildings::construction::building_world_center,
-        combat::unit_hit_size,
         outbound::FrameEmit,
         units::unit_is_grounded,
         wire::encode::encode_auto_door_toggle_frame,
@@ -39,7 +38,7 @@ fn occupied(world: &DynamicWorld, pos: i32, team: u8) -> bool {
         {
             return false;
         }
-        let size = unit_hit_size(u.unit_type);
+        let size = u.hit_size();
         let ux = u.x - size * 0.5;
         let uy = u.y - size * 0.5;
         left < ux + size && left + side > ux && bottom < uy + size && bottom + side > uy

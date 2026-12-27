@@ -82,7 +82,7 @@ pub(crate) fn projectile_line_targets(
         }
         for tile in world.tiles.iter() {
             if !seen.insert(tile.position)
-                || tile.block == 0
+                || matches!(tile.block, 0 | 419)
                 || (tile.team == team && !collision.team)
             {
                 continue;
@@ -92,7 +92,10 @@ pub(crate) fn projectile_line_targets(
             }
         }
         for tile in world.base_buildings.iter() {
-            if (tile.team == team && !collision.team) || !seen.insert(tile.position) {
+            if tile.block == 419
+                || (tile.team == team && !collision.team)
+                || !seen.insert(tile.position)
+            {
                 continue;
             }
             if let Some(t) = building_line_entry(from, to, tile.position, tile.block) {
@@ -144,7 +147,6 @@ pub(super) fn unit_line_targets(
         if unit.team == team || unit.health <= 0.0 {
             continue;
         }
-        let movement = crate::game::content::unit_movement(unit.unit_type);
         if !crate::network::units::unit_check_target(
             unit.elevation,
             collision.air,
@@ -158,7 +160,7 @@ pub(super) fn unit_line_targets(
             from,
             to,
             (unit.x, unit.y),
-            (movement.hit_size + collision.hit_size) * 0.5,
+            (unit.hit_size() + collision.hit_size) * 0.5,
         ) {
             targets.push((t, ProjectileHit::Unit(unit.id)));
         }
@@ -191,9 +193,9 @@ fn apply_bullet_impulse(world: &DynamicWorld, target: ProjectileHit, p: &Project
     else {
         return;
     };
-    let impulse = |kind, x: f32, y: f32| {
+    let impulse = |kind, size: f32, x: f32, y: f32| {
         let k = crate::game::unit_types::unit_stats(kind)?.knockback_multiplier;
-        let weight = unit_hit_size(kind).powi(2) * std::f32::consts::PI;
+        let weight = size.powi(2) * std::f32::consts::PI;
         let force = b.knockback * 80.0 * k;
         let (dx, dy) = (x - m.x, y - m.y);
         let length = (dx * dx + dy * dy).sqrt();
@@ -214,19 +216,21 @@ fn apply_bullet_impulse(world: &DynamicWorld, target: ProjectileHit, p: &Project
     match target {
         ProjectileHit::Unit(id) => {
             if let Some(mut u) = world.enemies.get_mut(&id) {
-                if let Some((x, y)) = impulse(u.unit_type, u.x, u.y) {
+                if let Some((x, y)) = impulse(u.unit_type, u.hit_size(), u.x, u.y) {
                     u.velocity_x += x;
                     u.velocity_y += y;
                 }
             } else {
-                super::destruction::wrecks::impulse(world, id, impulse);
+                super::destruction::wrecks::impulse(world, id, |kind, x, y| {
+                    impulse(kind, unit_hit_size(kind), x, y)
+                });
             }
         }
         ProjectileHit::Player(id) => {
             let Some(u) = super::avatar::body(world, id) else {
                 return;
             };
-            if let Some((x, y)) = impulse(u.unit_type, u.x, u.y) {
+            if let Some((x, y)) = impulse(u.unit_type, unit_hit_size(u.unit_type), u.x, u.y) {
                 if let Some(mut session) = world.player_sessions.get_mut(&id) {
                     session.velocity_x += x;
                     session.velocity_y += y;
@@ -371,9 +375,7 @@ pub(crate) fn damage_player(
                     status_duration,
                 );
             }
-            let absorbed = unit.shield.max(0.).min(dealt);
-            unit.shield -= absorbed;
-            unit.health -= dealt - absorbed;
+            unit.raw_damage(dealt);
             unit.health <= 0.0
         };
         if died {
@@ -565,11 +567,7 @@ pub(super) fn damage_armored_unit(
         let Some(mut unit) = world.enemies.get_mut(&unit_id) else {
             return 0.0;
         };
-        let absorbed = unit.shield.max(0.0).min(dealt);
-        unit.shield -= absorbed;
-        if crate::game::unit_types::unit_stats(unit.unit_type).is_none_or(|s| s.killable) {
-            unit.health -= dealt - absorbed;
-        }
+        unit.raw_damage(dealt);
         if status_effect >= 0
             && status_duration > 0.0
             && !unit_immune_to_status(unit.unit_type, status_effect)
@@ -710,9 +708,7 @@ pub(crate) fn apply_allied_pierce_damage_for_team(
                 let mut dead = false;
                 if let Some(mut unit) = world.enemies.get_mut(&id) {
                     let dealt = apply_incoming_unit_damage_in_world(world, &unit, damage, 1.0);
-                    let absorbed = unit.shield.max(0.).min(dealt);
-                    unit.shield -= absorbed;
-                    unit.health -= dealt - absorbed;
+                    unit.raw_damage(dealt);
                     if status_effect >= 0
                         && status_duration > 0.0
                         && !unit_immune_to_status(unit.unit_type, status_effect)
@@ -1534,7 +1530,7 @@ impl AreaDamage {
                     })
             })
             .filter_map(|unit| {
-                let size = crate::game::content::unit_movement(unit.unit_type).hit_size;
+                let size = unit.hit_size();
                 let amount = scale(unit.x, unit.y, size)?;
                 Some((unit.id, amount, size))
             })
@@ -1574,9 +1570,7 @@ impl AreaDamage {
                 };
                 unit.velocity_x += dx * scale;
                 unit.velocity_y += dy * scale;
-                let absorbed = unit.shield.max(0.).min(dealt);
-                unit.shield -= absorbed;
-                unit.health -= dealt - absorbed;
+                unit.raw_damage(dealt);
                 if status_effect >= 0
                     && status_duration > 0.0
                     && !unit_immune_to_status(unit.unit_type, status_effect)
@@ -1862,14 +1856,7 @@ pub(crate) fn apply_emp_bullet_effects(
             (u.team != team
                 && u.health > 0.0
                 && (body.hittable || (body.vulnerable_with_payloads && !u.payloads.is_empty())))
-            .then(|| {
-                (
-                    u.id,
-                    u.x,
-                    u.y,
-                    crate::game::content::unit_movement(u.unit_type).hit_size,
-                )
-            })
+            .then(|| (u.id, u.x, u.y, u.hit_size()))
         })
         .collect();
     for (id, ux, uy, size) in targets {
@@ -2063,10 +2050,33 @@ pub(crate) fn apply_unit_armor(damage: f32, armor: f32) -> f32 {
 }
 
 /// Official `ShieldComp` armor: `armorOverride >= 0 ? armorOverride : armor`.
+impl EnemyUnit {
+    /// The normal path consumes shields before health. A target dummy
+    /// replaces rawDamage entirely and reports the post-armor amount.
+    pub(crate) fn raw_damage(&mut self, amount: f32) {
+        if self.unit_type == 64 {
+            if let Some(meter) = self.tether.as_mut().and_then(|t| t.dummy.as_mut()) {
+                meter.hit(amount);
+            }
+            return;
+        }
+        let absorbed = self.shield.max(0.).min(amount);
+        self.shield -= absorbed;
+        if amount > absorbed
+            && crate::game::unit_types::unit_stats(self.unit_type).is_none_or(|s| s.killable)
+        {
+            self.health -= amount - absorbed;
+        }
+    }
+}
+
 pub(crate) fn unit_effective_armor(unit: &EnemyUnit) -> f32 {
     crate::network::units::StatusContainer::status_aggregate(unit)
         .armor_override
-        .unwrap_or_else(|| enemy_armor(unit.unit_type))
+        .unwrap_or_else(|| {
+            unit.dummy()
+                .map_or_else(|| enemy_armor(unit.unit_type), |d| d.armor)
+        })
 }
 
 /// Official `ShieldComp.damage`: armor, then divide by status healthMultiplier

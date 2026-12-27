@@ -297,14 +297,7 @@ fn encode_misc_sync(
     )?;
     match tile.block {
         416 | 417 => super::payload::write(output, tile, world)?,
-        419 => {
-            output.write_i(-1)?;
-            output.write_bool(false)?;
-            output.write_f(0.0)?;
-            output.write_f(120.0)?;
-            output.write_f(12.0)?;
-            output.write_i(0)?;
-        }
+        419 => super::dummy::write(output, tile)?,
         // Legacy readers still consume the old pad and factory fields.
         421 => output.extend_from_slice(&[0; 12]),
         422..=424 => output.extend_from_slice(&[0; 8]),

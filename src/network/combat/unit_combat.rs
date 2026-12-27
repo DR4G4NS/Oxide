@@ -908,10 +908,7 @@ pub(crate) fn simulate_missile_units(
             .missile_target
             .and_then(|target| {
                 let size = match target {
-                    ProjectileHit::Unit(id) => world
-                        .enemies
-                        .get(&id)
-                        .map(|u| crate::game::content::unit_movement(u.unit_type).hit_size),
+                    ProjectileHit::Unit(id) => world.enemies.get(&id).map(|u| u.hit_size()),
                     ProjectileHit::Player(id) => world.players.get(&id).map(|p| {
                         crate::game::content::unit_movement(
                             crate::network::combat::avatar::core_ship_type(world, &p),

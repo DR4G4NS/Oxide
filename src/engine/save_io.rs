@@ -1620,6 +1620,7 @@ pub(crate) fn apply_msav_building_tail_revision(
         return crate::network::economy::crafting::read_tail(tile, extra);
     }
     match tile.block {
+        419 => crate::network::buildings::dummy::read(tile, extra),
         257 | 258 | 260 => crate::network::buildings::conveyor::read_tail(tile, extra, revision),
         261 => crate::network::buildings::junction::read_tail(tile, extra, revision),
         271 => crate::network::buildings::driver::read_tail(tile, extra),

@@ -2,7 +2,7 @@
 //! individual rays. A crash instead hits each grounded structure in its disk.
 
 use super::{DynamicWorld, FrameEmit};
-use crate::game::content::{block_stats, unit_movement};
+use crate::game::content::block_stats;
 use crate::game::unit_types::unit_stats;
 use crate::network::buildings::snapshot::is_core_block;
 use crate::network::combat::{
@@ -117,16 +117,14 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact, ground_only: 
             continue;
         };
         let amount = apply_incoming_unit_damage_in_world(world, &u, damage, 1.0);
-        let absorbed = u.shield.min(amount).max(0.0);
-        u.shield -= absorbed;
-        u.health -= amount - absorbed;
+        u.raw_damage(amount);
         if u.health <= 0.0 {
             dead.push(id);
         }
         let dx = u.x - hit.x;
         let dy = u.y - hit.y;
         let d2 = dx * dx + dy * dy;
-        let size = unit_movement(u.unit_type).hit_size;
+        let size = u.hit_size();
         if d2 > 0.0 && size > 0.0 {
             let momentum = fraction * 2.0 / (size * size * std::f32::consts::PI);
             let scale = (momentum * momentum / d2).sqrt();

@@ -15,6 +15,8 @@ pub(crate) struct Binding {
     pub(super) flight: Option<super::cargo::Flight>,
     #[serde(default)]
     pub(super) last_item: i16,
+    #[serde(skip)]
+    pub(crate) dummy: Option<crate::network::buildings::dummy::Counter>,
 }
 impl Binding {
     pub(crate) fn read(position: i32, item: i16) -> Option<Box<Self>> {
@@ -23,6 +25,7 @@ impl Binding {
                 position,
                 generation: None,
                 flight: None,
+                dummy: None,
                 last_item: if crate::game::content::item_stats(item).is_some() {
                     item
                 } else {
@@ -68,6 +71,7 @@ pub(crate) fn claim(w: &DynamicWorld, t: &DynamicTile, id: i32, kind: i16) -> bo
             position: t.position,
             generation: Some(t.generation),
             flight: None,
+            dummy: None,
             last_item: 0,
         }));
     }
@@ -86,23 +90,31 @@ pub(crate) fn prune(w: &DynamicWorld, out: &dyn FrameEmit) -> bool {
     let mut linked = w
         .enemies
         .iter()
-        .filter(|u| u.unit_type == 62)
-        .filter_map(|u| Some((u.id, u.team, u.tether.as_deref()?.clone())))
+        .filter(|u| matches!(u.unit_type, 62 | 64))
+        .filter_map(|u| {
+            let link = u.tether.as_deref()?;
+            Some((u.id, u.team, u.unit_type, link.position, link.generation))
+        })
         .collect::<Vec<_>>();
     linked.sort_unstable_by_key(|q| q.0);
     let mut changed = false;
-    for (id, team, link) in linked {
-        if w.tiles.get(&link.position).is_some_and(|t| {
-            t.block == 281 && t.stored_amount == id && t.team == team && link.matches(&t)
+    for (id, team, kind, position, generation) in linked {
+        if w.tiles.get(&position).is_some_and(|t| {
+            generation.is_none_or(|g| g == t.generation)
+                && match (kind, t.block) {
+                    (62, 281) => t.stored_amount == id && t.team == team,
+                    (64, 419) => crate::network::buildings::dummy::Dummy::get(&t).id == id,
+                    _ => false,
+                }
         }) {
             continue;
         }
         if w.enemies
             .remove_if(&id, |_, u| {
-                u.unit_type == 62
-                    && u.tether.as_ref().is_some_and(|b| {
-                        b.position == link.position && b.generation == link.generation
-                    })
+                u.unit_type == kind
+                    && u.tether
+                        .as_ref()
+                        .is_some_and(|b| b.position == position && b.generation == generation)
             })
             .is_some()
         {

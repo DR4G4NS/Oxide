@@ -44,14 +44,7 @@ pub(crate) fn threatened_site(world: &DynamicWorld, u: &EnemyUnit, at: Point) ->
     let overlaps =
         |x: f32, y: f32, r: f32| (at.0 - x).abs() < half + r && (at.1 - y).abs() < half + r;
     if world.enemies.iter().any(|v| {
-        v.team != 0
-            && v.team != u.team
-            && v.health > 0.
-            && overlaps(
-                v.x,
-                v.y,
-                crate::network::combat::unit_hit_size(v.unit_type) / 2.,
-            )
+        v.team != 0 && v.team != u.team && v.health > 0. && overlaps(v.x, v.y, v.hit_size() / 2.)
     }) {
         return true;
     }

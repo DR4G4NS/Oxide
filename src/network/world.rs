@@ -843,6 +843,10 @@ pub struct DynamicWorld {
 }
 
 impl crate::network::units::StatusContainer for EnemyUnit {
+    fn status_meter(&self) -> Option<&crate::network::buildings::dummy::Counter> {
+        self.tether.as_deref()?.dummy.as_ref()
+    }
+
     fn status_effect(&self) -> i16 {
         self.status_effect
     }
@@ -1541,6 +1545,21 @@ pub(crate) const fn default_update_building() -> bool {
 pub use crate::state::strategy::UnitBuildPlan;
 
 impl EnemyUnit {
+    pub(crate) fn dummy(&self) -> Option<crate::network::buildings::dummy::Meter> {
+        self.tether
+            .as_deref()?
+            .dummy
+            .as_ref()
+            .filter(|_| self.unit_type == 64)
+            .map(|c| c.read())
+    }
+    pub(crate) fn hit_size(&self) -> f32 {
+        self.dummy().map_or_else(
+            || crate::network::combat::unit_hit_size(self.unit_type),
+            |d| d.size,
+        )
+    }
+
     /// BlockUnitUnit.add throws. A controlled turret is represented by a
     /// TypeIO tile reference, never a standalone entity in Groups.unit.
     pub(crate) fn block_unit(&self) -> bool {

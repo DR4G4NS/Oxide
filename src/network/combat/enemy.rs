@@ -687,6 +687,13 @@ pub(super) fn damage_structure(
     damage: f32,
     armor_multiplier: f32,
 ) -> Option<(bool, f32)> {
+    if let Some(t) = world
+        .tiles
+        .get(&position)
+        .filter(|t| t.block == crate::network::buildings::dummy::BLOCK)
+    {
+        return Some((false, t.health));
+    }
     // BuildingComp.lastDamageTime: feeds RepairBeamWeapon's
     // wasRecentlyDamaged heal modifier.
     world

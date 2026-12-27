@@ -47,6 +47,10 @@ impl BuildingContact {
             }
             _ => return None,
         };
+        // TargetDummyBuild.collide always refuses the building contact.
+        if block == crate::network::buildings::dummy::BLOCK {
+            return None;
+        }
         let stats = bullet_stats(p.bullet_id)?;
         if team == p.team
             && stats.heal_percent > 0.0

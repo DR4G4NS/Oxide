@@ -108,6 +108,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckCarriers.java"),
          str(REPO_ROOT / "tools/inspect/CheckAirPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckTethers.java"),
+         str(REPO_ROOT / "tools/inspect/CheckDummies.java"),
          str(REPO_ROOT / "tools/inspect/CheckCargoFlights.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitEntry.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrderFlow.java"),
@@ -993,6 +994,11 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TETHER_FIXTURES", [
             "cargo_tether_consumption_and_spawn_records",
         ], "CheckTethers", f"OK tethers build={target.build} cases=10 ticks=12000 bodies=413 packets=17")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DUMMY_FIXTURES", [
+            "target_dummy_tracks_tethered_unit_hits_boosts_and_resets",
+            "target_dummy_projectiles_pass_through_pedestal_and_hit_configured_radius",
+        ], "CheckDummies", f"OK dummies build={target.build} cases=12 ticks=8640 hits=480 flying=3923 "
+            "records=1360 spawns=16 shots=204 contacts=110")
         fixture_probe(jar_path, tmp_path, "OXIDE_CARGO_FLIGHTS", [
             "cargo_routes_match_air_motion_transfers_and_backpressure",
         ], "CheckCargoFlights", f"OK cargo flights build={target.build} cases=16 ticks=23040 bodies=1280 "

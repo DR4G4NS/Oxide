@@ -2756,9 +2756,7 @@ pub(crate) fn simulate_projectiles(
         {
             let damage =
                 apply_incoming_unit_damage_in_world(world, &enemy, damage, armor_multiplier);
-            let absorbed = enemy.shield.max(0.).min(damage);
-            enemy.shield -= absorbed;
-            enemy.health -= damage - absorbed;
+            enemy.raw_damage(damage);
             if status_effect >= 0
                 && status_duration > 0.0
                 && !unit_immune_to_status(enemy.unit_type, status_effect)

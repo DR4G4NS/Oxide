@@ -191,7 +191,7 @@ impl Search<'_> {
     fn over_bomber_target(&self) -> bool {
         let u = self.unit;
         let at = (u.x, u.y);
-        let size = crate::network::combat::unit_hit_size(u.unit_type);
+        let size = u.hit_size();
         // Bombers can release over a different ground target. Ignore the
         // assigned attack target's preference and use the ordinary search.
         Search {
