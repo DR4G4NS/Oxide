@@ -52,15 +52,28 @@ pub(crate) fn update(
     session: &SessionPlayer,
     delta: f32,
 ) -> bool {
-    let Some(unit) = body(world, session.unit_id) else {
+    let Some(mut unit) = body(world, session.unit_id) else {
         return false;
     };
-    let aim = super::aim::pointer(&unit, (session.mouse_x, session.mouse_y));
-    let shooting = session.shooting
-        && session.last_shot.elapsed() <= std::time::Duration::from_millis(500)
-        && aim.0.is_finite()
-        && aim.1.is_finite();
-    if !shooting && !world.game_state.extras.weapons.contains_key(&unit.id) {
+    let aim = session
+        .weapon_aim
+        .unwrap_or_else(|| super::aim::pointer(&unit, (session.mouse_x, session.mouse_y)));
+    let builder = crate::game::mounts::weapon_mounts(unit.unit_type)
+        .iter()
+        .any(|m| m.no_attack && !m.repair_beam);
+    if builder {
+        if let Some(q) = world
+            .strategy
+            .player_plans
+            .get(&unit.id)
+            .filter(|q| q.body == unit.id && q.player == session.id)
+        {
+            unit.build_plans.clone_from(&q.plans);
+            unit.update_building = q.updating;
+        }
+    }
+    let shooting = session.shooting && aim.0.is_finite() && aim.1.is_finite();
+    if !shooting && !builder && !world.game_state.extras.weapons.contains_key(&unit.id) {
         return false;
     }
     let command = Command {

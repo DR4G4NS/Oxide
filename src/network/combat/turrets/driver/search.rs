@@ -134,7 +134,7 @@ impl Gun<'_> {
             return Some(Manual {
                 point: (p.mouse_x, p.mouse_y),
                 unit: -1,
-                shoot: p.shooting && p.last_shot.elapsed() <= std::time::Duration::from_millis(500),
+                shoot: p.shooting,
                 player: true,
             });
         }

@@ -1110,7 +1110,8 @@ fn tile_config_uses_exact_typeio_object_and_server_forward_layout() {
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now(),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::listener::ChatRateLimiter::new(),
     };
@@ -1207,7 +1208,8 @@ fn rotate_block_uses_exact_client_and_server_layout() {
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now(),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::listener::ChatRateLimiter::new(),
     };
@@ -2074,7 +2076,8 @@ fn player() -> SessionPlayer {
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now() - std::time::Duration::from_secs(1),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::listener::ChatRateLimiter::new(),
     }
@@ -3695,6 +3698,7 @@ fn generated_packet_id(frame: &[u8]) -> u8 {
 
 fn snapshot_with_break(snapshot_id: i32, unit_id: i32, position: i32) -> ClientSnapshot {
     ClientSnapshot {
+        selection: Default::default(),
         snapshot_id,
         unit_id,
         dead: false,
@@ -3728,8 +3732,8 @@ fn stale_client_snapshot_does_not_apply_break_plans() {
     actor.unit_id = 2;
     let position = (44 << 16) | 104;
     assert!(
-        !client_snapshot_applies(&actor, &snapshot_with_break(10, 2, position)),
-        "equal snapshot_id is stale"
+        client_snapshot_applies(&actor, &snapshot_with_break(10, 2, position)),
+        "the current sequence can update its controls again"
     );
     assert!(
         !client_snapshot_applies(&actor, &snapshot_with_break(5, 2, position)),
@@ -3737,7 +3741,7 @@ fn stale_client_snapshot_does_not_apply_break_plans() {
     );
     let mismatched = snapshot_with_break(11, 99, position);
     assert!(
-        client_snapshot_id_is_new(&actor, &mismatched),
+        client_snapshot_is_current(&actor, &mismatched),
         "NetServer still copies plans when unit id mismatches"
     );
     assert!(
@@ -3746,15 +3750,15 @@ fn stale_client_snapshot_does_not_apply_break_plans() {
     );
     assert!(
         !client_snapshot_applies(&actor, &mismatched),
-        "motion/combat still require a matching unit"
+        "motion still requires a matching unit"
     );
     assert!(client_snapshot_applies(
         &actor,
         &snapshot_with_break(11, 2, position)
     ));
     assert!(
-        client_snapshot_applies(&actor, &snapshot_with_break(12, -1, position)),
-        "unit_id -1 is the official wildcard"
+        !client_snapshot_applies(&actor, &snapshot_with_break(12, -1, position)),
+        "an absent local body cannot move the server unit"
     );
 }
 
@@ -3797,6 +3801,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
     builder.x = (position >> 16) as i16 as f32 * 8.0;
     builder.y = (position as i16 as f32) * 8.0;
     let snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 11,
         unit_id: 20_000_020,
         dead: false,
@@ -3820,7 +3825,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
             config: vec![0],
         }],
     };
-    assert!(client_snapshot_id_is_new(&builder, &snapshot));
+    assert!(client_snapshot_is_current(&builder, &snapshot));
     assert!(!client_snapshot_unit_matches(&builder, &snapshot));
     assert!(!client_snapshot_applies(&builder, &snapshot));
     apply_build_plans(
@@ -4021,6 +4026,7 @@ fn dead_combat_state_still_applies_survival_build_plans() {
     actor.last_snapshot = 10;
     let position = (44 << 16) | 104;
     let snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 11,
         unit_id: actor.unit_id,
         dead: false,
@@ -4386,7 +4392,7 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
     crate::network::buildings::reset_break_timing();
 
     for snapshot in [
-        snapshot_with_break(20, builder.unit_id, position),
+        snapshot_with_break(18, builder.unit_id, position),
         snapshot_with_break(19, builder.unit_id, position),
         snapshot_with_break(21, 99, position),
         snapshot_with_break(8, builder.unit_id, position),
@@ -10519,7 +10525,6 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         .rand
         .set_seed(1111);
     for _ in 0..300 {
-        shooter.last_shot = std::time::Instant::now();
         world
             .player_sessions
             .insert(shooter.unit_id, shooter.clone());
@@ -14953,14 +14958,14 @@ fn pvp_snapshots_carry_real_teams_not_fixed_sharded() {
 #[test]
 fn client_plan_snapshot_forward_is_scoped_to_actor_team() {
     // SOL-002: plan previews must only reach players of the SAME team.
-    // Three connections (ids 1..3) with authoritative player state on
-    // teams 1, 1 and 5. Forwarding from the team-1 actor (id 1) must
+    // Connections (ids 1..3 plus signed extremes) with authoritative player state on
+    // teams 1, 1, 5, 1 and 5. Forwarding from the team-1 actor (id 1) must
     // reach the team-1 peer (id 2) but NOT the team-5 player (id 3).
     use crate::network::world::PendingConnection;
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let connections = DashMap::new();
     let mut receivers = std::collections::HashMap::new();
-    for (id, team) in [(1i32, 1u8), (2, 1), (3, 5)] {
+    for (id, team) in [(1i32, 1u8), (2, 1), (3, 5), (i32::MAX, 1), (i32::MIN, 5)] {
         let (tx, rx) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
         connections.insert(
             id,
@@ -14978,12 +14983,17 @@ fn client_plan_snapshot_forward_is_scoped_to_actor_team() {
                 outbound_queued: Arc::new(AtomicU64::new(0)),
             },
         );
+        let unit = match id {
+            3 => 2_500_002,
+            i32::MAX => 2_500_003,
+            _ => initial_unit_for_connection(id),
+        };
         world.players.insert(
-            2_000_000 + id,
+            unit,
             PlayerCombatState {
                 uuid: format!("plan-{id}"),
-                player_id: 1_000_000 + id,
-                unit_id: 2_000_000 + id,
+                player_id: player_id_for_connection(id),
+                unit_id: unit,
                 x: 0.0,
                 y: 0.0,
                 health: 150.0,
@@ -15011,6 +15021,12 @@ fn client_plan_snapshot_forward_is_scoped_to_actor_team() {
     assert_eq!(count(1), 0, "sender must be excluded");
     assert_eq!(count(2), 1, "team-1 peer must receive the plan preview");
     assert_eq!(count(3), 0, "team-5 player must NOT receive the preview");
+    assert_eq!(count(i32::MAX), 1, "respawned ally still receives the plan");
+    assert_eq!(
+        count(i32::MIN),
+        0,
+        "signed IDs must preserve team boundaries"
+    );
 }
 
 #[test]
@@ -19662,6 +19678,9 @@ fn p011_register_tcp_connection_id_is_nonzero_and_unique() {
     for _ in 0..16 {
         let id = allocate_connection_id(&connections);
         assert_ne!(id, 0, "RegisterTCP connectionID must not be 0");
+        assert_ne!(id, -1);
+        assert!(!matches!(player_id_for_connection(id), 0 | -1));
+        assert!(!matches!(initial_unit_for_connection(id), 0 | -1));
         let frame = framework_registration(REGISTER_TCP, id);
         assert_eq!(&frame[..2], &(FRAMEWORK_PACKET_LEN as u16).to_be_bytes());
         assert_eq!(frame[2] as i8, FRAMEWORK_MESSAGE_ID);
@@ -19961,10 +19980,19 @@ fn p109_arcnet_keepalive_timeout_and_dos_gates() {
 
 #[test]
 fn p110_send_message2_uses_player_name_not_ip() {
-    let sender = player();
+    let mut sender = player();
+    sender.color = 0x20a5ccff;
+    sender.name = "Ωxide 🌋".into();
     let frame = encode_chat_message2_frame(&sender, "hello").unwrap();
     let packet = crate::network::codec::read_tcp_packet(std::io::Cursor::new(&frame)).unwrap();
     assert_eq!(packet[0], SEND_MESSAGE_2_PACKET_ID);
+    if let Some(dir) = std::env::var_os("OXIDE_INPUT_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("input-chat.bin"),
+            &packet[1..],
+        )
+        .unwrap();
+    }
     let mut cursor = std::io::Cursor::new(&packet[1..]);
     use crate::network::codec::Reads;
     let formatted = cursor.read_typeio_string().unwrap().unwrap();
@@ -19975,12 +20003,8 @@ fn p110_send_message2_uses_player_name_not_ip() {
         "chat must not embed the sender IP"
     );
     assert!(formatted.contains(&sender.name));
-    let entity_id = i32::from_be_bytes(
-        cursor.get_ref()[cursor.position() as usize..][..4]
-            .try_into()
-            .unwrap(),
-    );
-    assert_eq!(entity_id, sender.id);
+    assert_eq!(cursor.read_i().unwrap(), sender.id);
+    assert_eq!(cursor.position() as usize, cursor.get_ref().len());
 
     let mut limiter = ChatRateLimiter::new();
     assert!(limiter.allow(2000, 2));
@@ -20003,6 +20027,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     actor.x = 0.0;
     actor.y = 0.0;
     let snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 1,
         unit_id: actor.unit_id,
         dead: false,
@@ -20058,6 +20083,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     near.x = 0.0;
     near.y = 0.0;
     let near_snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 3,
         unit_id: near.unit_id,
         dead: false,
@@ -20088,6 +20114,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     let mut dead = player();
     dead.x = 5.0;
     let dead_snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 2,
         unit_id: dead.unit_id,
         dead: true,

@@ -153,6 +153,7 @@ pub(crate) fn apply_unit_control(
         _ => return None,
     }
     player.shooting = false;
+    player.weapon_aim = None;
     player.boosting = false;
     player.mining_position = None;
     player.mining_progress = 0.0;

@@ -399,6 +399,7 @@ pub(crate) fn respawn_session_player(
     player.x = core_x;
     player.y = core_y;
     player.shooting = false;
+    player.weapon_aim = None;
     player.boosting = false;
     player.mining_position = None;
     player.mining_progress = 0.0;

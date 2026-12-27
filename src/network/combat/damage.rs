@@ -2049,6 +2049,7 @@ pub(crate) fn simulate_player_combat(
                 session.x = profile.x;
                 session.y = profile.y;
                 session.shooting = false;
+                session.weapon_aim = None;
                 session.boosting = false;
                 session.mining_position = None;
                 session.mining_progress = 0.0;

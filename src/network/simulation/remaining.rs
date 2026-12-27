@@ -236,7 +236,8 @@ fn synthetic_builder() -> SessionPlayer {
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now(),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::wire::ChatRateLimiter::default(),
     }

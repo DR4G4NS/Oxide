@@ -4,6 +4,7 @@ use super::{
     auth::player_team,
     encode::{self, frame_generated_packet},
 };
+use crate::network::protocol::connection_for_player;
 use crate::network::{
     codec::Writes,
     fog,
@@ -166,7 +167,7 @@ pub(crate) fn emit(world: &DynamicWorld, out: &dyn FrameEmit, scope: Scope<'_>) 
         recipients
             .entry(player_team(world, &session))
             .or_default()
-            .push(session.id - 1_000_000);
+            .push(connection_for_player(session.id));
     }
     for (team, connections) in recipients {
         for (kind, data) in frames(world, Some(team), scope)? {

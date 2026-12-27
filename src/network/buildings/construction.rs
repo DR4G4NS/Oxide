@@ -396,7 +396,7 @@ pub(crate) fn apply_build_plans(
                 if let Ok(frame) =
                     frame_generated_packet(REMOVE_QUEUE_BLOCK_PACKET_ID, &payload, false)
                 {
-                    out.enqueue_to(player.id - 1_000_000, frame, true);
+                    out.enqueue_to(connection_for_player(player.id), frame, true);
                 }
             }
             continue;

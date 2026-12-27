@@ -743,7 +743,7 @@ pub fn host_map(
     let mut kicked = 0usize;
     let mut next_player_unit_id = world.next_player_unit_id.load(Ordering::Relaxed);
     for connection in connections.iter() {
-        let player_id = 1_000_000i32.wrapping_add(*connection.key());
+        let player_id = player_id_for_connection(*connection.key());
         let Some(session) = sessions
             .iter()
             .find(|session| session.id == player_id)
@@ -871,7 +871,7 @@ pub fn host_map(
     let tick = f64::from(*world.game_state.simulation_time.read());
     let begin_frame = frame_generated_packet(WORLD_DATA_BEGIN_PACKET_ID, &[], false)?;
     for connection in connections.iter() {
-        let player_id = 1_000_000i32.wrapping_add(*connection.key());
+        let player_id = player_id_for_connection(*connection.key());
         let Some(session) = sessions.iter().find(|session| session.id == player_id) else {
             continue;
         };

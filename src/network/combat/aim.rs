@@ -271,15 +271,19 @@ fn control(
 }
 
 pub(crate) fn pointer(unit: &EnemyUnit, point: Point) -> Point {
-    let (dx, dy) = (point.0 - unit.x, point.1 - unit.y);
+    player_pointer(unit.unit_type, unit.x, unit.y, point)
+}
+
+pub(crate) fn player_pointer(kind: i16, x0: f32, y0: f32, point: Point) -> Point {
+    let (dx, dy) = (point.0 - x0, point.1 - y0);
     let distance = (dx * dx + dy * dy).sqrt();
-    let min = unit_stats(unit.unit_type).map_or(0.0, |s| s.aim_dst);
+    let min = unit_stats(kind).map_or(0.0, |s| s.aim_dst);
     let (x, y) = if distance < min {
         crate::network::units::steering::scale((dx, dy), min)
     } else {
         (dx, dy)
     };
-    (unit.x + x, unit.y + y)
+    (x0 + x, y0 + y)
 }
 
 /// Select an enemy body by content priority and hitbox-adjusted distance.

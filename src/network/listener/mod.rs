@@ -146,7 +146,7 @@ pub(crate) use crate::network::wire::unit_control::{
 
 pub(crate) use crate::network::wire::client_snapshot::{
     apply_client_snapshot, apply_controlled_client_snapshot, client_snapshot_applies,
-    client_snapshot_applies_build_plans, client_snapshot_id_is_new, client_snapshot_unit_matches,
+    client_snapshot_applies_build_plans, client_snapshot_is_current, client_snapshot_unit_matches,
     mine_result, raw_mine_result, update_mining,
 };
 
@@ -736,12 +736,12 @@ impl NetworkListener {
                     // Resolve the current world so a hot-swapped map is cleaned
                     // against its own player tables.
                     let task_world = task_store.load();
-                    let player_id = 1_000_000i32.wrapping_add(id);
+                    let player_id = player_id_for_connection(id);
                     let unit_id = task_world
                         .player_sessions
                         .iter()
                         .find_map(|session| (session.id == player_id).then_some(*session.key()))
-                        .unwrap_or(2_000_000i32.wrapping_add(id));
+                        .unwrap_or(initial_unit_for_connection(id));
                     if let Some((_, mut session)) = task_world.player_sessions.remove(&unit_id) {
                         crate::network::units::formation::disconnected(&task_world, session.id);
                         if let Ok(frames) = encode_player_disconnect_frames(&session) {
@@ -790,12 +790,17 @@ impl NetworkListener {
 }
 
 /// Arc `Server.generateId`: `Rand.nextInt()` until the id is unused in
-/// pending/active connections. 0 is skipped so RegisterTCP never looks like
-/// an unset connectionID (the 158.1 client treats that as the handshake id).
+/// pending/active connections. Keep the handshake and the two derived
+/// entity references distinct from the protocol's unset values.
 pub(crate) fn allocate_connection_id(connections: &DashMap<i32, PendingConnection>) -> i32 {
     loop {
         let id: i32 = rand::random();
-        if id != 0 && !connections.contains_key(&id) {
+        if id != 0
+            && id != -1
+            && !matches!(player_id_for_connection(id), 0 | -1)
+            && !matches!(initial_unit_for_connection(id), 0 | -1)
+            && !connections.contains_key(&id)
+        {
             return id;
         }
     }
@@ -929,8 +934,7 @@ pub(crate) fn send_message_to_player(
     let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) else {
         return;
     };
-    // player_id == 1_000_000 + connection_id
-    if let Some(connection) = connections.get(&(player_id - 1_000_000)) {
+    if let Some(connection) = connections.get(&connection_for_player(player_id)) {
         enqueue_outbound(&connection, frame, false);
     }
 }
@@ -972,9 +976,9 @@ pub(crate) fn handle_client_command(
                 return false;
             };
             for entry in connections.iter() {
-                let player_id = 1_000_000 + *entry.key();
+                let player_id = player_id_for_connection(*entry.key());
                 let same_team = world
-                    .player_profiles
+                    .players
                     .iter()
                     .any(|profile| profile.player_id == player_id && profile.team == team);
                 if same_team {
@@ -1002,7 +1006,7 @@ pub(crate) fn handle_client_command(
                 return false;
             };
             for entry in connections.iter() {
-                let player_id = 1_000_000 + *entry.key();
+                let player_id = player_id_for_connection(*entry.key());
                 let session_admin = world
                     .player_sessions
                     .iter()
@@ -1272,60 +1276,19 @@ pub(crate) fn kick_message_frame(message: &str) -> std::io::Result<Vec<u8>> {
     frame_generated_packet(KICK_PACKET_ID, &payload, false)
 }
 
-/// Player / Syncc.writeSync entity payload, byte-aligned with the official
-/// generated Player class (mindustry/gen/Player.java). Used both by the
-/// initial EntitySnapshot (unit + player batch) and by the chat
-/// SendMessageCallPacket2 so the client renders the sender's colored name.
-pub(crate) fn encode_player_entity(
-    player: &SessionPlayer,
-    x: f32,
-    y: f32,
-    shooting: bool,
-) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-    let mut entities = Vec::new();
-    entities.write_i(player.id)?;
-    entities.write_b(PLAYER_CLASS_ID)?;
-    entities.write_bool(player.admin)?; // admin (impl-console Administration)
-    entities.write_bool(player.boosting)?;
-    entities.write_i(player.color)?;
-    entities.write_f(player.mouse_x)?;
-    entities.write_f(player.mouse_y)?;
-    entities.write_typeio_string(Some(&player.name))?;
-    entities.write_s(-1)?; // selected block
-    entities.write_i(0)?; // selected rotation
-    entities.write_bool(shooting)?;
-    entities.write_b(1)?; // team
-    entities.write_bool(false)?; // typing
-    entities.write_b(2)?; // normal unit reference
-    entities.write_i(player.unit_id)?;
-    entities.write_f(x)?;
-    entities.write_f(y)?;
-    Ok(entities)
-}
-
-/// SendMessageCallPacket2 (ID 92): TypeIO.writeString(message) +
-/// writeString(unformatted) + writeEntity(playersender). The formatted message
-/// uses the official chat format `[name] message` so the client renders the
-/// sender's colored name (NetClient.sendMessage). Falls back to the plain
-/// SendMessageCallPacket (91) if the sender cannot be located.
+/// TypeIO.writeEntity on a chat RPC is the sender's ID only. Its player
+/// body is delivered independently by EntitySnapshot.
 pub(crate) fn encode_chat_message2_frame(
     sender: &SessionPlayer,
     message: &str,
 ) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
-    // Official chatFormatter (NetServer.java:77):
-    // "[coral][[" + player.coloredName() + "[coral]]:[white] " + message
-    // where coloredName() = "[#RRGGBB]" + name. The client renders the
-    // sender's colored name from the embedded Player entity (message field)
-    // and the raw text (unformatted field).
-    let colored = format!("[#{:06X}]{}", sender.color & 0xFFFFFF, sender.name);
+    let colored = format!("[#{:08X}]{}", sender.color as u32, sender.name);
     let formatted = format!("[coral][[{colored}[coral]]:[white] {message}");
     let mut payload = Vec::new();
     payload.write_typeio_string(Some(&formatted))?;
     payload.write_typeio_string(Some(message))?;
-    let entity = encode_player_entity(sender, sender.x, sender.y, false)?;
-    payload.extend_from_slice(&entity);
+    payload.write_i(sender.id)?;
     frame_generated_packet(SEND_MESSAGE_2_PACKET_ID, &payload, false)
 }
 

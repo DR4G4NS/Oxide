@@ -560,8 +560,11 @@ pub(super) fn player_for_view(
         entities.write_i(player.unit_id)?;
         entities.write_b(core_class_id)?;
         entities.write_b(0)?; // abilities
-        entities.write_f(player.mouse_x)?; // aim X
-        entities.write_f(player.mouse_y)?; // aim Y
+        let aim = player
+            .weapon_aim
+            .unwrap_or((player.mouse_x, player.mouse_y));
+        entities.write_f(aim.0)?;
+        entities.write_f(aim.1)?;
         entities.write_b(0)?; // player controller
         entities.write_i(player.id)?;
         entities.write_f(1.0)?; // elevation
@@ -574,7 +577,7 @@ pub(super) fn player_for_view(
             world,
             player.unit_id,
             core_content_id,
-            (player.mouse_x, player.mouse_y),
+            aim,
             player.shooting && health > 0.0,
         )?;
         if core_class_id == PAYLOAD_UNIT_CLASS_ID {
@@ -617,11 +620,11 @@ pub(super) fn player_for_view(
     entities.write_f(player.mouse_x)?;
     entities.write_f(player.mouse_y)?;
     entities.write_typeio_string(Some(&player.name))?;
-    entities.write_s(-1)?; // selected block
-    entities.write_i(0)?; // selected rotation
+    entities.write_s(player.selection.block.unwrap_or(-1))?;
+    entities.write_i(player.selection.rotation)?;
     entities.write_bool(player.shooting && health > 0.0)?;
     entities.write_b(team)?; // player team
-    entities.write_bool(false)?; // typing
+    entities.write_bool(player.selection.typing)?;
     match player.controlled_unit {
         ControlledUnit::Core => {
             entities.write_b(2)?;
@@ -718,7 +721,9 @@ pub(super) fn units_for_view(
             controlling_player.as_ref(),
         );
         let (aim_x, aim_y) = if let Some(player) = controlling_player.as_ref() {
-            (player.mouse_x, player.mouse_y)
+            player
+                .weapon_aim
+                .unwrap_or((player.mouse_x, player.mouse_y))
         } else if let Some(aim) = world
             .game_state
             .extras

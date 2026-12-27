@@ -46,6 +46,15 @@ pub fn next_building_generation() -> u64 {
 }
 use tracing::warn;
 
+/// Player-only input fields. These travel with the player even when
+/// the client still reports the previous unit during a change of control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlayerSelection {
+    pub block: Option<i16>,
+    pub rotation: i32,
+    pub typing: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionPlayer {
     pub id: i32,
@@ -88,7 +97,10 @@ pub struct SessionPlayer {
     /// (forwarded verbatim to other clients as ClientPlanSnapshotReceived).
     pub preview_plan_group: i32,
     pub preview_plans: Vec<u8>,
-    pub last_shot: std::time::Instant,
+    pub selection: PlayerSelection,
+    /// The body resolves minimum aim distance at input time, before moving.
+    /// Player.writeSync still exposes the cursor's original coordinates.
+    pub weapon_aim: Option<(f32, f32)>,
     /// Whether this player is a registered admin (Player.writeSync admin flag).
     pub admin: bool,
     /// Official chat spam limit (NetClient.chatRate: 2 msgs / 2 s).

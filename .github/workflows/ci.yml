@@ -274,6 +274,8 @@ jobs:
         run: |
           python3 tools/smoke/smoke_mixed_clients.py
           python3 tools/smoke/smoke_mixed_clients.py 6605 --simulation-version 160.5
+          python3 tools/smoke/smoke_mixed_clients.py 6606 --mode survival
+          python3 tools/smoke/smoke_mixed_clients.py 6607 --mode survival --simulation-version 160.5
       - name: Survival unit production and factory deselection
         timeout-minutes: 10
         env:

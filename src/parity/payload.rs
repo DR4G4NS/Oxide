@@ -205,7 +205,8 @@ fn payload_player_for(carrier_id: i32) -> SessionPlayer {
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now() - std::time::Duration::from_secs(1),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::wire::ChatRateLimiter::new(),
     }

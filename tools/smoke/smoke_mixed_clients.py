@@ -10,14 +10,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", type=int, default=6602)
     parser.add_argument("--simulation-version")
+    parser.add_argument("--mode", choices=["survival", "sandbox"], default="sandbox")
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("mixed", args.port)
-    clients["previous"][0].append("mixed-breaker")
-    clients["target"][0].append("mixed-builder")
+    clients["previous"][0].extend(["mixed-breaker", args.mode])
+    clients["target"][0].extend(["mixed-builder", args.mode])
     save = trial / "world.json"
     save.write_bytes((ROOT / "tools/smoke/smoke-sandbox-build-world-1597.json").read_bytes())
     command = [binary, "--port", str(args.port),
-               "--no-tui", "--mode", "sandbox", "--save-file", save]
+               "--no-tui", "--mode", args.mode, "--save-file", save]
     if args.simulation_version:
         command += ["--simulation-version", args.simulation_version]
     previous, previous_log, previous_build = clients["previous"]
@@ -36,7 +37,8 @@ def main():
                 text = log.read_text()
                 if (f"SMOKE_OK discovery client={build} " not in text
                         or f"SMOKE_OK load-world client={build} " not in text
-                        or f"SMOKE_OK mixed client={build} " not in text):
+                        or f"SMOKE_OK mixed client={build} " not in text
+                        or f"mode={args.mode} firingBuilder=true chat=true" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
                 print(text.strip())
     except Exception:

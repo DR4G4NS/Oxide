@@ -3,6 +3,20 @@
 //! Verified against official Mindustry v8 Build 160.9 desktop JAR bytecode
 //! and the Call.registerPackets generated registry.
 
+// ArcNet generates signed connection IDs across the entire i32 range.
+// Preserve the same mapping on either side of the signed boundary.
+pub(crate) const fn player_id_for_connection(connection: i32) -> i32 {
+    connection.wrapping_add(1_000_000)
+}
+
+pub(crate) const fn connection_for_player(player: i32) -> i32 {
+    player.wrapping_sub(1_000_000)
+}
+
+pub(crate) const fn initial_unit_for_connection(connection: i32) -> i32 {
+    connection.wrapping_add(2_000_000)
+}
+
 pub(crate) const REGISTER_UDP: u8 = 3;
 pub(crate) const REGISTER_TCP: u8 = 4;
 pub(crate) const KEEP_ALIVE: u8 = 2;
@@ -174,6 +188,21 @@ pub(crate) fn packet_unreliable(packet_id: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_connections_survive_player_and_avatar_offsets() {
+        for id in [
+            i32::MIN,
+            -1,
+            1,
+            i32::MAX - 1_500_000,
+            i32::MAX - 500_000,
+            i32::MAX,
+        ] {
+            assert_eq!(connection_for_player(player_id_for_connection(id)), id);
+            assert_eq!(initial_unit_for_connection(id), id.wrapping_add(2_000_000));
+        }
+    }
 
     #[test]
     fn core_unit_sync_ids_match_legacy_classes() {

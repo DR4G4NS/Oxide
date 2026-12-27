@@ -280,15 +280,17 @@ pub fn simulate_controlled_unit_weapons(
             continue;
         }
         let valid = controller.mouse_x.is_finite() && controller.mouse_y.is_finite();
-        let shoot = controller.shooting
-            && valid
-            && controller.last_shot.elapsed() <= std::time::Duration::from_millis(500);
+        // ClientSnapshot latches the trigger until the next control sample
+        // or a change of owner. A paused simulation has no wall-clock lease.
+        let shoot = controller.shooting && valid;
         let pointer = if valid {
             (controller.mouse_x, controller.mouse_y)
         } else {
             (snapshot.x, snapshot.y)
         };
-        let aim = crate::network::combat::aim::pointer(&snapshot, pointer);
+        let aim = controller
+            .weapon_aim
+            .unwrap_or_else(|| crate::network::combat::aim::pointer(&snapshot, pointer));
         world.weapon_aims.insert((false, unit_id), aim);
         changed |= mounts::update(
             world,

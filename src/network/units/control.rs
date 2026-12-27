@@ -124,10 +124,11 @@ pub(crate) fn integrate_world_velocity(
     }
 }
 
-/// Client snapshots supply the transforms for possessed bodies. They skip
-/// the AI integration path, including its border check.
+/// Remote players still run VelComp. Slide and drag affect the velocity
+/// seen by weapons even though synchronization restores the reported pose.
 pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer, dt: f32) -> bool {
-    if !world.wave_rules.read().limit_map_area {
+    let limited = world.wave_rules.read().limit_map_area;
+    if !limited && session.velocity_x == 0. && session.velocity_y == 0. {
         return false;
     }
     let mut unit = match session.controlled_unit {
@@ -135,19 +136,31 @@ pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer
         ControlledUnit::Core => crate::network::combat::avatar::body(world, session.unit_id),
         ControlledUnit::Standard(id) => world.enemies.get(&id).map(|u| u.clone()),
     };
-    let Some(unit) = unit.as_mut().filter(|u| {
-        u.health > 0. && crate::game::unit_types::unit_stats(u.unit_type).is_some_and(|s| s.bounded)
-    }) else {
+    let Some(unit) = unit.as_mut().filter(|u| u.health > 0.) else {
         return false;
     };
+    let kind = unit.unit_type;
     let before = (unit.x, unit.y);
-    bounds(world, unit, dt);
-    if before == (unit.x, unit.y) {
+    let velocity = (unit.velocity_x, unit.velocity_y);
+    if velocity != (0., 0.) {
+        let drag = crate::network::combat::terrain_drag(world, unit);
+        let predicted =
+            super::collision::slide(world, unit, unit.velocity_x * dt, unit.velocity_y * dt);
+        finish_velocity(unit, kind, predicted, dt, drag);
+        (unit.x, unit.y) = before;
+    }
+    if limited && crate::game::unit_types::unit_stats(kind).is_some_and(|s| s.bounded) {
+        bounds(world, unit, dt);
+    }
+    if before == (unit.x, unit.y) && velocity == (unit.velocity_x, unit.velocity_y) {
         return false;
     }
     // A new network snapshot wins over this detached tick.
     if let Some(mut live) = world.player_sessions.get_mut(&session.unit_id).filter(|s| {
-        s.controlled_unit == session.controlled_unit && s.last_snapshot == session.last_snapshot
+        s.controlled_unit == session.controlled_unit
+            && s.last_snapshot == session.last_snapshot
+            && (s.x, s.y, s.velocity_x, s.velocity_y)
+                == (session.x, session.y, session.velocity_x, session.velocity_y)
     }) {
         (live.x, live.y) = (unit.x, unit.y);
         (live.velocity_x, live.velocity_y) = (unit.velocity_x, unit.velocity_y);
@@ -156,7 +169,11 @@ pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer
         return false;
     }
     if let Some(id) = session.controlled_unit.standard_id() {
-        if let Some(mut body) = world.enemies.get_mut(&id).filter(|u| (u.x, u.y) == before) {
+        if let Some(mut body) = world
+            .enemies
+            .get_mut(&id)
+            .filter(|u| (u.x, u.y) == before && (u.velocity_x, u.velocity_y) == velocity)
+        {
             (body.x, body.y) = (unit.x, unit.y);
             (body.velocity_x, body.velocity_y) = (unit.velocity_x, unit.velocity_y);
         }

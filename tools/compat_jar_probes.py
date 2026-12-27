@@ -95,6 +95,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckMinerFlight.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerMotion.java"),
+         str(REPO_ROOT / "tools/inspect/CheckInputs.java"),
          str(REPO_ROOT / "tools/inspect/CheckMechs.java"),
          str(REPO_ROOT / "tools/inspect/CheckWaypoints.java"),
          str(REPO_ROOT / "tools/inspect/CheckFormation.java"),
@@ -821,6 +822,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "controlled_snapshots_limit_velocity_slide_against_walls_and_keep_mech_headings",
         ], "CheckPlayerMotion", f"OK player motion build={target.build} snapshots=5568 mechs=960 corrections=1745")
+        fixture_probe(jar_path, tmp_path, "OXIDE_INPUT_FIXTURES", [
+            "building_while_firing_respects_trigger_and_plans_when_motion_is_ignored",
+            "p110_send_message2_uses_player_name_not_ip",
+        ], "CheckInputs", f"OK inputs build={target.build} cases=28 ticks=13440 accepted=8288 equal=252 ignored=672 shots=472 during=88 quiet=102 finished=28")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "miner_flight_to_distant_and_nearby_ore_matches_entire_pickup_and_return_cycles",
         ], "CheckMinerFlight", f"OK miner flight build={target.build} ticks=46080 delivered=2390")

@@ -2078,31 +2078,16 @@ pub fn broadcast_plan_snapshot_team(
     team: u8,
     frame: Vec<u8>,
 ) {
-    let mut recipients: Vec<(i32, u8)> = Vec::new();
-    out.for_each_connection(&mut |connection_id| {
-        if connection_id == excluded {
-            return;
-        }
-        let unit_id = 2_000_000 + connection_id;
-        let recipient_team = world
-            .players
-            .get(&unit_id)
-            .map(|combat| combat.team)
-            .or_else(|| {
-                world.player_sessions.get(&unit_id).map(|session| {
-                    world
-                        .players
-                        .get(&session.unit_id)
-                        .map(|combat| combat.team)
-                        .unwrap_or(1)
-                })
-            })
-            .unwrap_or(1);
-        recipients.push((connection_id, recipient_team));
-    });
-    for (connection_id, recipient_team) in recipients {
-        if recipient_team == team {
-            out.enqueue_to(connection_id, frame.clone(), false);
-        }
+    // A respawn changes the unit ID. The player ID and connection stay
+    // paired, including while the new core body is being synchronized.
+    let recipients: Vec<_> = world
+        .players
+        .iter()
+        .filter(|player| player.team == team)
+        .map(|player| connection_for_player(player.player_id))
+        .filter(|&id| id != excluded)
+        .collect();
+    for id in recipients {
+        out.enqueue_to(id, frame.clone(), false);
     }
 }

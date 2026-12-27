@@ -1,6 +1,7 @@
 //! Action-policy gates and unit-control admission. The listener adapter
 //! re-exports these through crate::network::listener::*.
 
+use crate::network::protocol::connection_for_player;
 use crate::network::protocol::KICK_PACKET_ID;
 use crate::network::protocol::SEND_MESSAGE_PACKET_ID;
 use crate::network::wire::encode::frame_generated_packet;
@@ -75,7 +76,7 @@ pub(crate) fn rejected_action_aftermath(
     out: &dyn crate::network::outbound::FrameEmit,
 ) -> Option<Vec<u8>> {
     if let Some(until) = admin.take_pending_kick(&player.uuid) {
-        let ip = out.connection_ip(player.id - 1_000_000);
+        let ip = out.connection_ip(connection_for_player(player.id));
         let duration = until.saturating_duration_since(std::time::Instant::now());
         admin.handle_kicked(&player.uuid, &ip, duration);
         return kick_message_frame("You are interacting with too many blocks.").ok();
@@ -85,7 +86,7 @@ pub(crate) fn rejected_action_aftermath(
             encode_typeio_string("[scarlet]You are interacting with blocks too quickly.")
         {
             if let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) {
-                out.enqueue_to(player.id - 1_000_000, frame, false);
+                out.enqueue_to(connection_for_player(player.id), frame, false);
             }
         }
     }

@@ -158,25 +158,40 @@ fn align(m: &mut Mount, w: &MountStats, unit: &EnemyUnit, delta: f32, can_fire: 
     }
 }
 
-fn builder_command(unit: &EnemyUnit, w: &MountStats) -> Command {
-    let aim = unit.build_plans.first().map_or_else(
-        || {
+fn builder_command(world: &DynamicWorld, unit: &EnemyUnit, w: &MountStats) -> Command {
+    let aim = unit
+        .build_plans
+        .first()
+        .filter(|_| unit.update_building)
+        .and_then(|plan| {
+            let block = if plan.breaking {
+                world
+                    .tiles
+                    .get(&plan.position)
+                    .map_or(plan.block, |b| b.block)
+            } else {
+                plan.block
+            };
+            let offset = if crate::game::content::block_size(block) % 2 == 0 {
+                4.
+            } else {
+                0.
+            };
+            let x = f32::from((plan.position >> 16) as i16) * 8.0 + offset;
+            let y = f32::from(plan.position as i16) * 8.0 + offset;
+            let range = crate::game::unit_types::unit_stats(unit.unit_type)?.build_range;
+            (crate::game::within(unit.x, unit.y, x, y, range)
+                || world.wave_rules.read().infinite_resources)
+                .then_some((x, y))
+        })
+        .unwrap_or_else(|| {
             translate(
                 axis(unit, w),
                 unit.rotation - 90.0 + w.base_rotation,
                 w.shoot_x,
                 w.shoot_y,
             )
-        },
-        |plan| {
-            let size = crate::game::content::block_size(plan.block);
-            let offset = if size % 2 == 0 { 4.0 } else { 0.0 };
-            (
-                f32::from((plan.position >> 16) as i16) * 8.0 + offset,
-                f32::from(plan.position as i16) * 8.0 + offset,
-            )
-        },
-    );
+        });
     Command {
         aim,
         shoot: false,
@@ -199,7 +214,7 @@ fn trigger(
     let i = usize::from(w.index);
     let m = &mut mounts[i];
     let control = if w.no_attack && !w.repair_beam {
-        builder_command(unit, w)
+        builder_command(world, unit, w)
     } else {
         control
     };

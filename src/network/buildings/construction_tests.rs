@@ -399,7 +399,8 @@ fn block_limit_rechecked_at_construct_finish() {
             carried_amount: 0,
             preview_plan_group: -1,
             preview_plans: Vec::new(),
-            last_shot: std::time::Instant::now(),
+            weapon_aim: None,
+            selection: Default::default(),
             admin: false,
             // Architecture rule: tests must construct domain-owned types
             // (SessionPlayer::chat_rate is owned by network::wire, not listener).

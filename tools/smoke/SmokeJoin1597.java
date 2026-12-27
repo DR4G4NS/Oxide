@@ -275,6 +275,85 @@ public final class SmokeJoin1597 {
         }
     }
 
+    /** Both peers must decode the same firing builder and chat message
+     * before the older client is allowed to break the completed wall. */
+    private static final class Mixed {
+        final CountDownLatch building = new CountDownLatch(1), chat = new CountDownLatch(1);
+        final CountDownLatch ready = new CountDownLatch(1);
+        final boolean sandbox;
+        final java.util.Map<Integer,mindustry.gen.Unit> units=new java.util.HashMap<>();
+        Mixed(boolean sandbox){this.sandbox=sandbox;}
+        volatile Throwable failure;
+        volatile String last = "no player snapshot";
+        static final String text = "Ωxide 🌋";
+
+        void accept(EntitySnapshotCallPacket packet) {
+            if (building.getCount()==0) return;
+            try {
+                var bytes=(byte[])ENTITY_PACKET_DATA.get(packet);
+                var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+                if(in.readUnsignedShort()!=2 || in.readUnsignedShort()!=in.available()) return;
+                int id=in.readInt();
+                var read=arc.util.io.Reads.get(in);
+                int kind=in.readUnsignedByte();
+                var unit=units.get(id);
+                if(unit==null){
+                    if(!(mindustry.gen.EntityMapping.map(kind).get() instanceof mindustry.gen.Unit next)) return;
+                    unit=next;
+                    units.put(id,unit);
+                }
+                // Local prediction deliberately ignores incoming mount and
+                // queue fields. On the sender, inspect the same bytes as an
+                // initialized observer with no local controller attached.
+                if(unit.isLocal())unit=unit.type.create(unit.team);
+                if(unit.classId()!=kind)throw new AssertionError("changed unit class");
+                unit.id=id;
+                unit.readSync(read);
+                unit.snapSync();
+                int playerId=in.readInt();
+                if(!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Player player)) return;
+                player.id=playerId;
+                player.readSync(read);
+                if(in.available()!=0) throw new AssertionError("extra player data "+in.available());
+                if(!player.shooting) return;
+                last=player.name+" firing="+unit.isShooting+" active="+unit.updateBuilding
+                    +" queue="+unit.plans.size+" aim="+unit.aimX+","+unit.aimY
+                    +" chat="+player.typing+" rotation="+player.selectedRotation
+                    +" selected="+player.selectedBlock+" cursor="+player.mouseX+","+player.mouseY
+                    +" type="+unit.type+" mounts="+unit.mounts.length;
+                if(!unit.plans.isEmpty())last+=" plan="+unit.plans.first();
+                for(var m:unit.mounts)last+=" mount="+m.shoot+","+m.aimX+","+m.aimY;
+                if(!player.typing || player.selectedBlock!=Vars.content.block(216) || player.selectedRotation!=3
+                    || player.mouseX!=400f || player.mouseY!=800f || !unit.isShooting
+                    || unit.aimX!=400f || unit.aimY!=800f || unit.updateBuilding==sandbox || unit.plans.isEmpty()) return;
+                var plan=unit.plans.first();
+                if(plan.breaking || plan.block.id!=216 || plan.x!=45 || plan.y!=100) return;
+                for(var mount:unit.mounts) if(mount.shoot && mount.aimX==400f && mount.aimY==800f){
+                    building.countDown();
+                    return;
+                }
+            } catch(Throwable error){
+                failure=error;
+                building.countDown();
+            }
+        }
+
+        void accept(SendMessageCallPacket2 packet){
+            packet.handled();
+            if("ready-to-build".equals(packet.unformatted))ready.countDown();
+            if(text.equals(packet.unformatted) && packet.message.endsWith("[coral]]:[white] "+text)
+                && packet.message.contains("oxide-")) chat.countDown();
+        }
+
+        void verify() throws Exception {
+            // The first client becomes ready before the other JVM starts.
+            // Start the snapshot deadline when its peer is connected.
+            if(!chat.await(30,TimeUnit.SECONDS)) throw new AssertionError("missing builder chat");
+            if(!building.await(10,TimeUnit.SECONDS) || failure!=null)
+                throw new AssertionError("missing firing builder: "+last, failure);
+        }
+    }
+
     private static ClientSnapshotCallPacket snapshot(
             Connection connection, int snapshotId, int planMode) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
@@ -343,6 +422,8 @@ public final class SmokeJoin1597 {
         boolean builder = args.length > 1 && args[1].equals("mixed-builder");
         boolean breaker = args.length > 1 && args[1].equals("mixed-breaker");
         boolean mixed = builder || breaker;
+        boolean sandbox=mixed && args[2].equals("sandbox");
+        Mixed peers = mixed ? new Mixed(sandbox) : null;
         Possession possession = args.length > 1 && args[1].equals("possession") ? new Possession() : null;
         boolean oldClient = args.length > 1 && args[1].equals("rules-previous");
         RuleTrace trace = args.length > 2 && (oldClient || args[1].equals("rules-current"))
@@ -466,6 +547,10 @@ public final class SmokeJoin1597 {
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
                     joinedTraffic.countDown();
                     if (trace != null) return;
+                    if(peers!=null){
+                        peers.accept(entities);
+                        return;
+                    }
                     if(refresh!=null){
                         refresh.entity(connection,entities);
                         return;
@@ -487,6 +572,8 @@ public final class SmokeJoin1597 {
                     joinedTraffic.countDown();
                 } else if (object instanceof PingResponseCallPacket) {
                     interactionResponses.countDown();
+                } else if(peers!=null && object instanceof SendMessageCallPacket2 chat){
+                    peers.accept(chat);
                 } else if(refresh!=null && object instanceof SendMessageCallPacket notice){
                     notice.handled();
                     if(notice.message.contains("only /sync every 5 seconds"))refresh.cooldown.countDown();
@@ -624,20 +711,45 @@ public final class SmokeJoin1597 {
                 return;
             }
             if (mixed) {
-                if (!Vars.state.rules.infiniteResources) throw new AssertionError("not sandbox");
+                if (Vars.state.rules.infiniteResources!=sandbox) throw new AssertionError("unexpected game mode");
                 System.out.println("MIXED_READY " + Version.buildString());
-                if (builder) client.sendUDP(snapshot(client, 1, 1));
+                if (builder) {
+                    var input=snapshot(client, 1, 1);
+                    // Sandbox completes a wall in one tick. Keep the plan
+                    // queued until both peers acknowledge the firing builder.
+                    input.building=!sandbox;
+                    input.shooting=true;
+                    input.chatting=true;
+                    input.selectedRotation=3;
+                    client.sendUDP(input);
+                    var chat=new SendChatMessageCallPacket();
+                    chat.message=Mixed.text;
+                    client.sendTCP(chat);
+                    if(sandbox){
+                        peers.verify();
+                        if(!peers.ready.await(15,TimeUnit.SECONDS))throw new AssertionError("peer was not ready");
+                        input.building=true;
+                        input.snapshotID=2;
+                        client.sendUDP(input);
+                    }
+                } else if(sandbox){
+                    peers.verify();
+                    var ready=new SendChatMessageCallPacket();
+                    ready.message="ready-to-build";
+                    client.sendTCP(ready);
+                }
                 if (!constructionResponses.await(30, TimeUnit.SECONDS)) {
                     throw new AssertionError("missing place events, begin=" + beginPlaceSeen
                         + " finish=" + constructFinishSeen);
                 }
+                peers.verify();
                 if (breaker) client.sendUDP(snapshot(client, 1, 2));
                 if (!deconstructionResponses.await(10, TimeUnit.SECONDS) || !client.isConnected()) {
                     throw new AssertionError("missing break events, begin=" + beginBreakSeen
                         + " finish=" + deconstructFinishSeen);
                 }
                 System.out.println("SMOKE_OK mixed client=" + Version.buildString()
-                    + " role=" + args[1] + " place=true break=true");
+                    + " role=" + args[1] + " place=true break=true mode=" + args[2] + " firingBuilder=true chat=true");
                 return;
             }
             if (joinOnly) {

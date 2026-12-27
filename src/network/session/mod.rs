@@ -91,7 +91,7 @@ pub(crate) fn replace_stale_uuid_session(
         .map(|session| (*session.key(), session.value().clone()))
         .collect();
     for (unit_id, mut session) in stale {
-        let old_connection = session.id.wrapping_sub(1_000_000);
+        let old_connection = connection_for_player(session.id);
         if old_connection == incoming_connection_id {
             continue;
         }
@@ -216,6 +216,7 @@ pub async fn handle_tcp(
                     player.x = profile.x;
                     player.y = profile.y;
                     player.shooting = false;
+                    player.weapon_aim = None;
                     player.boosting = false;
                 }
             }
@@ -518,8 +519,8 @@ pub async fn handle_tcp(
                 }
                 let uuid = connect.uuid.clone();
                 replace_stale_uuid_session(&world, &connections, &admin, &uuid, connection_id);
-                let player_id = 1_000_000i32.wrapping_add(connection_id);
-                let unit_id = 2_000_000i32.wrapping_add(connection_id);
+                let player_id = player_id_for_connection(connection_id);
+                let unit_id = initial_unit_for_connection(connection_id);
                 // Official NetServer.assignTeam runs on ConnectPacket (before
                 // sendWorldData) so the world stream and core spawn already
                 // use the PvP team. ConnectConfirm only finishes the join.
@@ -564,7 +565,7 @@ pub async fn handle_tcp(
                     crate::engine::world_stream::StreamPlayer {
                         id: player_id,
                         name: &connect.name,
-                        color: connect.color,
+                        color: connect.color | 0xff,
                         position: Some((combat.x, combat.y)),
                         team,
                         admin: is_admin_player,
@@ -582,7 +583,7 @@ pub async fn handle_tcp(
                     unit_id,
                     uuid,
                     name: connect.name,
-                    color: connect.color,
+                    color: connect.color | 0xff,
                     last_snapshot: -1,
                     x: combat.x,
                     y: combat.y,
@@ -604,7 +605,8 @@ pub async fn handle_tcp(
                     carried_amount: 0,
                     preview_plan_group: -1,
                     preview_plans: Vec::new(),
-                    last_shot: std::time::Instant::now() - std::time::Duration::from_secs(1),
+                    weapon_aim: None,
+                    selection: Default::default(),
                     admin: is_admin_player,
                     chat_rate: crate::network::listener::ChatRateLimiter::new(),
                 };
@@ -731,7 +733,7 @@ pub async fn handle_tcp(
                 // snapshot unit is not Player.writeSync's unit (possessed
                 // Mono, or a stale id). The live Alpha path uses the same
                 // apply_build_plans. Motion still requires a matching unit.
-                if !crate::network::wire::client_snapshot::client_snapshot_id_is_new(
+                if !crate::network::wire::client_snapshot::client_snapshot_is_current(
                     player, &snapshot,
                 ) {
                     crate::network::buildings::construction::record_snapshot_rejected();
@@ -740,47 +742,41 @@ pub async fn handle_tcp(
                         .players
                         .get(&player.unit_id)
                         .is_none_or(|combat| !combat.dead);
-                    let unit_matches =
-                        crate::network::wire::client_snapshot::client_snapshot_unit_matches(
+                    // The control sample and build queue precede the unit-ID
+                    // check. Ignore displacement when the client reports a
+                    // different body, and keep range checks on the live one.
+                    let now = std::time::Instant::now();
+                    let elapsed_ms = now
+                        .duration_since(last_client_snapshot_time)
+                        .as_millis()
+                        .min(1500) as u64;
+                    last_client_snapshot_time = now;
+                    if alive {
+                        if let Some(combat) = world.players.get(&player.unit_id) {
+                            player.x = combat.x;
+                            player.y = combat.y;
+                        }
+                        let motion = crate::network::wire::client_snapshot::client_snapshot_applies(
                             player, &snapshot,
                         );
-                    if alive {
-                        if unit_matches {
-                            if let Some(combat) = world.players.get(&player.unit_id) {
-                                player.x = combat.x;
-                                player.y = combat.y;
+                        let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
+                        // M3: a correction beyond the official 112-unit
+                        // threshold returns the authoritative position to
+                        // push back to this client via SetPosition(110).
+                        let correction = apply_controlled_client_snapshot(
+                            player, &snapshot, &world, strict, elapsed_ms,
+                        );
+                        if let Some((x, y)) = correction {
+                            let mut payload = Vec::new();
+                            crate::network::codec::Writes::write_f(&mut payload, x)?;
+                            crate::network::codec::Writes::write_f(&mut payload, y)?;
+                            let frame =
+                                frame_generated_packet(SET_POSITION_PACKET_ID, &payload, false)?;
+                            if let Some(connection) = connections.get(&connection_id) {
+                                enqueue_outbound(&connection, frame, true);
                             }
-                            // P1 anticheat: official NetServer.clientSnapshot
-                            // measures the elapsed wall time since the previous
-                            // snapshot (`lastReceivedClientTime`, capped at
-                            // 1500 ms) and limits the applied movement to
-                            // `elapsed/1000*60*speed*1.1` in strict mode.
-                            let now = std::time::Instant::now();
-                            let elapsed_ms = now
-                                .duration_since(last_client_snapshot_time)
-                                .as_millis()
-                                .min(1500) as u64;
-                            last_client_snapshot_time = now;
-                            let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
-                            // M3: a correction beyond the official 112-unit
-                            // threshold returns the authoritative position to
-                            // push back to this client via SetPosition(110).
-                            let correction = apply_controlled_client_snapshot(
-                                player, &snapshot, &world, strict, elapsed_ms,
-                            );
-                            if let Some((x, y)) = correction {
-                                let mut payload = Vec::new();
-                                crate::network::codec::Writes::write_f(&mut payload, x)?;
-                                crate::network::codec::Writes::write_f(&mut payload, y)?;
-                                let frame = frame_generated_packet(
-                                    SET_POSITION_PACKET_ID,
-                                    &payload,
-                                    false,
-                                )?;
-                                if let Some(connection) = connections.get(&connection_id) {
-                                    enqueue_outbound(&connection, frame, true);
-                                }
-                            }
+                        }
+                        if motion {
                             if let Some(mut combat) = world.players.get_mut(&player.unit_id) {
                                 combat.x = player.x;
                                 combat.y = player.y;
@@ -790,23 +786,16 @@ pub async fn handle_tcp(
                                 world.player_profiles.insert(uuid, profile);
                                 world.persistence_dirty.store(true, Ordering::Relaxed);
                             }
-                        } else {
-                            player.last_snapshot = snapshot.snapshot_id;
-                            player.building = !snapshot.dead && snapshot.building;
-                            // Build-range for simulate_constructions follows
-                            // the reporting unit (the Mono on screen), not the
-                            // last Alpha combat cell. Do not write this into
-                            // world.players: that row is still the Alpha.
-                            player.x = snapshot.x;
-                            player.y = snapshot.y;
                         }
                     } else {
-                        // Motion stays gated on a live combat row. Plans still
-                        // apply (NetServer copies them before the dead check),
-                        // so BeginPlace is not skipped while the client Alpha
-                        // is already flying with the build beam on.
                         player.last_snapshot = snapshot.snapshot_id;
-                        player.building = !snapshot.dead && snapshot.building;
+                        player.selection = snapshot.selection;
+                        player.building = snapshot.building;
+                        player.shooting = false;
+                        player.weapon_aim = None;
+                        player.boosting = false;
+                        player.mouse_x = snapshot.mouse_x;
+                        player.mouse_y = snapshot.mouse_y;
                         player.x = snapshot.x;
                         player.y = snapshot.y;
                     }
@@ -829,22 +818,12 @@ pub async fn handle_tcp(
                         )?;
                     }
                     if alive
-                        && unit_matches
                         && !matches!(
                             player.controlled_unit,
                             crate::network::world::ControlledUnit::Building(_)
                         )
                     {
                         update_mining(player, &snapshot, &world, &connections)?;
-                        world.player_sessions.insert(player.unit_id, player.clone());
-                    }
-                    // Input refreshes the trigger. Only the authoritative tick can fire.
-                    if player.controlled_unit == crate::network::world::ControlledUnit::Core {
-                        if alive && unit_matches {
-                            player.last_shot = std::time::Instant::now();
-                        } else {
-                            player.shooting = false;
-                        }
                     }
                     world.player_sessions.insert(player.unit_id, player.clone());
                 }
@@ -1708,7 +1687,7 @@ pub async fn handle_tcp(
                     );
                     continue;
                 }
-                let target_connection_id = target_id - 1_000_000;
+                let target_connection_id = connection_for_player(target_id);
                 // Clone the connection and DROP the DashMap Ref immediately:
                 // the kick/ban branch removes the entry from the same map,
                 // and a live Ref would deadlock the shard write lock
@@ -1771,7 +1750,7 @@ pub async fn handle_tcp(
                         let trace =
                             encode_trace_info_frame(&target_session, &target_connection, &admin)?;
                         if let Some(connection) = connections
-                            .get(&(player.id - 1_000_000))
+                            .get(&connection_for_player(player.id))
                             .map(|connection| connection.clone())
                         {
                             enqueue_outbound(&connection, trace, false);

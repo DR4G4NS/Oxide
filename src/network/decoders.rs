@@ -32,6 +32,7 @@ pub struct ClientSnapshot {
     pub velocity_y: f32,
     pub boosting: bool,
     pub shooting: bool,
+    pub selection: crate::network::world::PlayerSelection,
     /// Official ClientSnapshot `isBuilding` → `unit.updateBuilding`.
     pub building: bool,
     pub plans: Vec<BuildPlan>,
@@ -57,10 +58,15 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
     let mining_tile = input.read_i()?;
     let boosting = input.read_bool()?;
     let shooting = input.read_bool()?;
-    let _chatting = input.read_bool()?;
+    let typing = input.read_bool()?;
     let building = input.read_bool()?;
-    let _selected_block = input.read_s()?;
-    let _selected_rotation = input.read_i()?;
+    let selected = input.read_s()?;
+    let selection = crate::network::world::PlayerSelection {
+        block: (selected >= 0 && crate::game::content::valid_content_id(1, selected))
+            .then_some(selected),
+        rotation: input.read_i()?,
+        typing,
+    };
     let plan_count = input.read_i()?;
     if !(-1..=20).contains(&plan_count) {
         return Err(Error::new(
@@ -148,6 +154,7 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
         velocity_y,
         boosting,
         shooting,
+        selection,
         building,
         plans,
         mining_position: (mining_tile != -1).then_some(mining_tile),
