@@ -1,5 +1,5 @@
 use crate::console::command::{
-    BanKind, BanListAction, NameBanAction, ServerCommand, WhitelistAction,
+    BanKind, BanListAction, MapFilter, NameBanAction, ServerCommand, WhitelistAction,
 };
 use crate::engine::tick::TickEngine;
 use crate::network::packets::KickReason;
@@ -98,7 +98,7 @@ impl ConsoleHandler {
         println!("host [map] [mode]  - Start hosting or hot-switch map");
         println!("stop               - Disconnect all players and stop hosting");
         println!("exit / quit        - Flush saves and shutdown server");
-        println!("maps               - List available maps");
+        println!("maps [custom/default/all] - List available maps");
         println!("save <slot>        - Save game state");
         println!("load <slot>        - Load an Oxide JSON checkpoint");
         println!("save-msav <slot>   - Export a native Mindustry save");
@@ -127,7 +127,7 @@ impl ConsoleHandler {
         println!("time <n> [s]       - Set wave countdown in ticks (or seconds with s)");
         println!("version            - Print the advertised protocol build and type");
         println!("rules [add k v]    - Inspect/set global rules (rules remove <k>)");
-        println!("nextmap            - Advance to the next map in the rotation");
+        println!("nextmap [name]     - Queue a named map, or advance now without a name");
         println!("saves              - List save slots");
         println!("loadautosave       - Load the autosave1 slot");
         println!("reloadmaps         - Rescan the maps directory and refresh the rotation");
@@ -173,12 +173,14 @@ impl ConsoleHandler {
             ServerCommand::Exit => {
                 self.exit_server().await;
             }
-            ServerCommand::Maps => {
-                println!(
-                    "Loaded map: {}. Select an official/custom .msav at startup with \
-                     --map-file <path>.",
-                    self.state.map_name.read()
-                );
+            ServerCommand::Maps(filter) => {
+                println!("Loaded map: {}", self.state.map_name.read());
+                let maps = available_maps(filter);
+                if maps.is_empty() {
+                    println!("{:?} maps: <none>", filter);
+                } else {
+                    println!("{:?} maps: {}", filter, maps.join(", "));
+                }
             }
             ServerCommand::Save { slot } => {
                 self.network.send(RuntimeCommand::Save(slot));
@@ -423,29 +425,30 @@ impl ConsoleHandler {
             ServerCommand::Rules { key, value } => {
                 self.rules_command(key.as_deref(), value.as_deref());
             }
+            ServerCommand::QueueMap(name) => {
+                let query = name.replace('_', " ");
+                let map = available_maps(MapFilter::All)
+                    .into_iter()
+                    .find(|map| map.replace('_', " ").eq_ignore_ascii_case(&query));
+                if let Some(map) = map {
+                    println!("Queued next map: {}", map);
+                    self.admin.queue_map(map);
+                } else {
+                    println!("No map '{}' found.", name);
+                }
+            }
             ServerCommand::NextMap => {
                 self.network.send(RuntimeCommand::NextMap);
                 println!("Advancing to the next map in the rotation.");
             }
             ServerCommand::Saves => {
-                let pattern = std::path::Path::new(".")
-                    .read_dir()
-                    .map(|entries| {
-                        entries
-                            .filter_map(Result::ok)
-                            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                            .filter(|name| name.ends_with(".json") || name.ends_with(".msav"))
-                            .filter(|name| name.contains("autosave") || name.contains("slot"))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                if pattern.is_empty() {
-                    println!("Save slots: <none>");
-                } else {
-                    println!("Save slots:");
-                    for name in pattern {
-                        println!("\t{}", name);
-                    }
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                self.network.send(RuntimeCommand::ListSaves(tx));
+                match rx.await {
+                    Ok(Ok(files)) if files.is_empty() => println!("Save slots: <none>"),
+                    Ok(Ok(files)) => println!("Save slots: {}", files.join(", ")),
+                    Ok(Err(err)) => warn!("Could not list save slots: {}", err),
+                    Err(_) => warn!("Network runtime is not available"),
                 }
             }
             ServerCommand::LoadAutosave => {
@@ -454,7 +457,7 @@ impl ConsoleHandler {
                 println!("Loading autosave1 slot.");
             }
             ServerCommand::ReloadMaps => {
-                let maps = default_map_list();
+                let maps = available_maps(MapFilter::All);
                 self.admin.set_map_list(maps.clone());
                 println!("Reloaded {} maps into the rotation.", maps.len());
             }
@@ -1034,24 +1037,47 @@ impl ConsoleHandler {
     }
 }
 
-/// Rescans the default maps directory (`../core/assets/maps/default` plus the
-/// bundled repo layout) and returns the sorted map names for the rotation.
-fn default_map_list() -> Vec<String> {
-    let mut maps = Vec::new();
-    let candidates = ["../core/assets/maps/default", "maps"];
-    for directory in candidates {
-        if let Ok(entries) = std::fs::read_dir(directory) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.ends_with(".msav") {
-                    maps.push(name.trim_end_matches(".msav").to_string());
-                }
+/// List the same named maps that the host command can resolve. Only inspect
+/// the header. A broken download must not enter the round rotation.
+fn available_maps(filter: MapFilter) -> Vec<String> {
+    use crate::engine::save_io::SaveIO;
+    let mut maps = std::collections::BTreeSet::new();
+    if filter != MapFilter::Custom {
+        maps.insert("maze".to_owned());
+    }
+    for (kind, directory) in [
+        (MapFilter::Custom, "maps"),
+        (MapFilter::Default, "third_party/mindustry-maps"),
+        (MapFilter::Default, "../core/assets/maps/default"),
+    ] {
+        if filter != MapFilter::All && kind != filter {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if path.extension().is_none_or(|ext| ext != "msav")
+                || name == "maze"
+                || name.chars().any(char::is_control)
+                || maps.contains(name)
+                || !path.is_file()
+            {
+                continue;
+            }
+            let Ok(file) = std::fs::File::open(&path) else {
+                continue;
+            };
+            if SaveIO::read_meta(file).is_ok() {
+                maps.insert(name.to_owned());
             }
         }
     }
-    maps.sort();
-    maps.dedup();
-    maps
+    maps.into_iter().collect()
 }
 
 #[cfg(test)]

@@ -156,15 +156,15 @@ pub(crate) fn apply_mode_switch_world_state(
     removed_wave_units
 }
 
-pub fn save_slot_path(base: &Path, slot: &str) -> std::io::Result<PathBuf> {
-    if slot.is_empty()
-        || slot.len() > 64
-        || !slot
+fn valid_slot(slot: &str) -> bool {
+    !slot.is_empty()
+        && slot.len() <= 64
+        && slot
             .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
-    {
-        return Err(Error::new(ErrorKind::InvalidInput, "invalid save slot"));
-    }
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+fn slot_parts(base: &Path) -> (&str, &str) {
     let stem = base
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -173,7 +173,45 @@ pub fn save_slot_path(base: &Path, slot: &str) -> std::io::Result<PathBuf> {
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("json");
+    (stem, extension)
+}
+
+pub fn save_slot_path(base: &Path, slot: &str) -> std::io::Result<PathBuf> {
+    if !valid_slot(slot) {
+        return Err(Error::new(ErrorKind::InvalidInput, "invalid save slot"));
+    }
+    let (stem, extension) = slot_parts(base);
     Ok(base.with_file_name(format!("{stem}-{slot}.{extension}")))
+}
+
+fn list_save_slots(base: &Path) -> std::io::Result<Vec<String>> {
+    let (stem, extension) = slot_parts(base);
+    let prefix = format!("{stem}-");
+    let directory = base
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(suffix) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some((slot, ext)) = suffix.rsplit_once('.') else {
+            continue;
+        };
+        if ext != extension && ext != "msav" {
+            continue;
+        }
+        if valid_slot(slot) && entry.file_type()?.is_file() {
+            files.push(name);
+        }
+    }
+    files.sort();
+    Ok(files)
 }
 
 pub fn spawn_runtime_commands(
@@ -202,6 +240,9 @@ pub fn spawn_runtime_commands(
             };
             let world = store.load();
             match command {
+                RuntimeCommand::ListSaves(reply) => {
+                    let _ = reply.send(list_save_slots(world.save_path()));
+                }
                 RuntimeCommand::Save(slot) => match save_slot_path(&world.save_path, &slot)
                     .and_then(|path| {
                         let _guard = world.persistence_lock.lock();

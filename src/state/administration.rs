@@ -152,6 +152,8 @@ pub struct Administration {
     /// Ordered rotation list of map names (listener.rs populates it from the
     /// map folder; `advance_map` cycles it with wrap-around).
     map_list: Arc<RwLock<Vec<String>>>,
+    /// The operator's next-round override is consumed once, even without a rotation.
+    next_map: Arc<RwLock<Option<String>>>,
     /// Current position in `map_list`; persisted so rotation survives restarts.
     map_index: Arc<RwLock<usize>>,
     /// Game-over wait before loading the next map, in game ticks. Official
@@ -239,6 +241,7 @@ impl Administration {
             server_version_type: Arc::new(RwLock::new("official".to_string())),
             autosave_interval_secs: Arc::new(RwLock::new(300)),
             map_list: Arc::new(RwLock::new(Vec::new())),
+            next_map: Arc::default(),
             map_index: Arc::new(RwLock::new(0)),
             round_wait_ticks: Arc::new(RwLock::new(720)),
             rules_overrides: Arc::new(RwLock::new(HashMap::new())),
@@ -783,12 +786,20 @@ impl Administration {
         self.persist_quiet();
     }
 
-    /// Returns the map name at the current rotation position and advances the
+    pub fn queue_map(&self, name: String) {
+        *self.next_map.write() = Some(name);
+    }
+
+    /// The one-shot override leaves the normal rotation index untouched.
+    /// Otherwise returns the name at the current position and advances the
     /// position by one, wrapping around (sequential deterministic form of the
     /// official `Maps.getNextMap`/`shuffle` behavior). `None` when the list
     /// is empty. A stale persisted index (>= list length, e.g. after the map
     /// list shrank) is clamped to 0 first.
     pub fn advance_map(&self) -> Option<String> {
+        if let Some(name) = self.next_map.write().take() {
+            return Some(name);
+        }
         let maps = self.map_list.read().clone();
         if maps.is_empty() {
             return None;
@@ -1435,6 +1446,23 @@ mod tests {
         let reloaded = Administration::with_file(path.clone());
         assert_eq!(reloaded.autosave_interval_secs(), 10);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_named_round_overrides_the_next_selection_once() {
+        let path = temp_file("nextmap");
+        let admin = Administration::with_file(path.clone());
+        admin.queue_map("maze".into());
+        assert_eq!(admin.advance_map().as_deref(), Some("maze"));
+        assert_eq!(admin.advance_map(), None);
+        admin.set_map_list(vec!["frontier".into(), "archipelago".into()]);
+        admin.set_map_index(1);
+        admin.queue_map("maze".into());
+        admin.queue_map("groundZero".into());
+        assert_eq!(admin.advance_map().as_deref(), Some("groundZero"));
+        assert_eq!(admin.map_index(), 1);
+        assert_eq!(admin.advance_map().as_deref(), Some("archipelago"));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

@@ -1785,6 +1785,8 @@ impl PendingConnection {
 
 #[derive(Debug)]
 pub enum RuntimeCommand {
+    /// Read the active world's slot directory after earlier saves finish.
+    ListSaves(tokio::sync::oneshot::Sender<std::io::Result<Vec<String>>>),
     Save(String),
     /// Export a native save using the pinned SaveVersion.
     SaveMsav(String),
