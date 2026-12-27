@@ -918,7 +918,15 @@ public final class SmokeJoin1597 {
         Vars.controlPath = new mindustry.ai.ControlPathfinder();
         Vars.pathfinder = new mindustry.ai.Pathfinder();
 
-        discover(port, trace);
+        Host listing = discover(port, trace);
+        if (operator != null || returning) {
+            String description = returning ? "" : "prueba de red";
+            if (!listing.name.equals("Óxido Ω") || !listing.description.equals(description)) {
+                throw new AssertionError("stale discovery " + listing.name + " / " + listing.description);
+            }
+            System.out.println("SMOKE_OK listing client=" + Version.buildString()
+                + " description=" + listing.description);
+        }
         Client client = new Client(16384, 16384, new ArcNetProvider.PacketSerializer());
         CountDownLatch joinedTraffic = new CountDownLatch(3);
         CountDownLatch interactionResponses = new CountDownLatch(2);

@@ -83,6 +83,8 @@ def check_operator_commands(binary, trial, clients, port):
                     raise RuntimeError(f"missing {role} result for {build}")
                 print(output.read_text().strip(), flush=True)
 
+        send("config name Óxido Ω\nconfig desc prueba de red")
+        wait_ready(server, log, "desc set to prueba de red.")
         active = []
         for section, (java, _, build) in clients.items():
             client_log = folder / f"{section}.log"
@@ -118,6 +120,8 @@ def check_operator_commands(binary, trial, clients, port):
         send("whitelist on")
         wait_ready(server, log, "Whitelist enabled.")
         reconnect("foreign", "SMOKE_OK rejected client={build} reason=whitelist")
+        send("config desc off")
+        wait_ready(server, log, "desc set to off.")
         reconnect("return", "ok reconnect=true")
         name_pattern = r"^OXIDE-160\.[59]$"
         send(f"name-ban add {name_pattern}")

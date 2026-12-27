@@ -1,3 +1,4 @@
+use crate::state::administration::Administration;
 use clap::Parser;
 use std::path::PathBuf;
 
@@ -76,6 +77,33 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
+    /// CLI options take precedence over saved console edits. A default supplied
+    /// by clap should not undo a deliberate change on the next restart.
+    pub fn administration(&self, args: &clap::ArgMatches, path: PathBuf) -> Administration {
+        let admin = Administration::with_defaults(path, self.max_players, self.description.clone());
+        let use_arg = |key| args.value_source(key) == Some(clap::parser::ValueSource::CommandLine);
+        if use_arg("max_players") {
+            admin.set_startup_limit(self.max_players);
+        }
+        let select =
+            |key, arg: &str, saved: String| if use_arg(key) { arg.to_owned() } else { saved };
+        admin.set_listing(
+            select("name", &self.name, admin.server_name()),
+            select("description", &self.description, admin.server_description()),
+            if use_arg("build") {
+                self.build
+            } else {
+                admin.server_build()
+            },
+            select(
+                "version_type",
+                &self.version_type,
+                admin.server_version_type(),
+            ),
+        );
+        admin
+    }
+
     /// Selects the dashboard without making terminal detection part of the
     /// configuration model.  `--no-tui` always wins for programmatic callers;
     /// clap prevents users from passing it together with `--tui`.
@@ -91,6 +119,49 @@ mod tests {
 
     fn config(args: &[&str]) -> ServerConfig {
         ServerConfig::try_parse_from(args).expect("valid server arguments")
+    }
+
+    #[test]
+    fn explicit_flags_override_individual_saved_settings_and_legacy_files_have_defaults() {
+        use clap::{CommandFactory, FromArgMatches};
+        let path =
+            std::env::temp_dir().join(format!("oxide-saved-config-{}.json", std::process::id()));
+        let load = |options: &[&str]| {
+            let args = ServerConfig::command()
+                .try_get_matches_from(options)
+                .unwrap();
+            ServerConfig::from_arg_matches(&args)
+                .unwrap()
+                .administration(&args, path.clone())
+        };
+        std::fs::write(&path, br#"{"admins":["legacy"]}"#).unwrap();
+        let admin = load(&["oxide"]);
+        assert!(admin.is_admin("legacy"));
+        assert_eq!(admin.get_player_limit(), 100);
+        assert_eq!(admin.server_build(), 160);
+        assert_eq!(admin.server_version_type(), "official");
+        assert_eq!(admin.server_name(), "Oxide");
+        admin.set_player_limit(0);
+        admin.set_server_name("Saved name");
+        admin.set_server_description("Saved description");
+        let restored = load(&["oxide"]);
+        assert_eq!(restored.get_player_limit(), 0);
+        assert_eq!(restored.server_name(), "Saved name");
+        let explicit = load(&[
+            "oxide",
+            "--name",
+            "Oxide",
+            "--max-players",
+            "8",
+            "--build",
+            "163",
+        ]);
+        assert_eq!(explicit.server_name(), "Oxide");
+        assert_eq!(explicit.get_player_limit(), 8);
+        assert_eq!(explicit.server_build(), 163);
+        assert_eq!(explicit.server_description(), "Saved description");
+        assert!(explicit.is_admin("legacy"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

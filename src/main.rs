@@ -3,12 +3,11 @@
 // (SOL-AUDIT SOL-013).
 mod tui;
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches};
 use oxide::config::ServerConfig;
 use oxide::console::handler::ConsoleHandler;
 use oxide::engine::tick::TickEngine;
 use oxide::network::listener::NetworkListener;
-use oxide::state::administration::Administration;
 use oxide::state::game_state::{GameMode, GameState};
 use std::io::IsTerminal;
 use std::sync::atomic::Ordering;
@@ -18,7 +17,8 @@ use tracing_subscriber::FmtSubscriber;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let config = ServerConfig::parse();
+    let args = ServerConfig::command().get_matches();
+    let config = ServerConfig::from_arg_matches(&args).unwrap_or_else(|err| err.exit());
     let use_tui = config.should_use_tui(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
@@ -93,8 +93,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if config.develop {
         info!(target: "develop", "develop mode enabled: dump every {} ms", config.develop_interval_ms);
     }
-    let admin = Administration::new();
-    admin.set_player_limit(config.max_players);
+    let admin = config.administration(&args, "admin-data.json".into());
 
     // Auto-start hosting on configured map and game mode
     let mode = GameMode::from_name(&config.mode).unwrap_or(GameMode::Survival);
@@ -106,12 +105,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Start Tokio TCP Listener on port 6567 (accepts incoming Mindustry clients)
     let net_listener = NetworkListener::new(config.port, state.clone(), admin.clone())
-        .with_server_info(
-            config.name,
-            config.description,
-            config.build,
-            config.version_type,
-        )
         .with_save_path(config.save_file)
         .with_map_path(config.map_file)
         .with_tps(config.tps);

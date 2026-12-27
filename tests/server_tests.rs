@@ -358,9 +358,51 @@ fn test_discovery_response_matches_network_io_layout() {
         6567,
     );
 
-    assert_eq!(bytes[0], 4);
-    assert_eq!(&bytes[1..5], b"Rust");
-    assert_eq!(&bytes[bytes.len() - 2..], &6567i16.to_be_bytes());
+    let mut expected = b"\x04Rust\x04maze".to_vec();
+    for number in [0_i32, 1, 151] {
+        expected.extend(number.to_be_bytes());
+    }
+    expected.extend(b"\x08official\x00");
+    expected.extend(20_i32.to_be_bytes());
+    expected.extend(b"\x04Test\x00");
+    expected.extend(6567i16.to_be_bytes());
+    assert_eq!(bytes, expected);
+
+    // Every field is byte-limited, including Version.type. A configurable
+    // multibyte name must leave room for the rest of the 500-byte datagram.
+    admin.set_server_name(&"Ω".repeat(80));
+    admin.set_server_description("off");
+    admin.set_server_version_type(&"v".repeat(260));
+    admin.set_server_build(160);
+    *state.map_name.write() = format!("{}🦀", "a".repeat(63));
+    state
+        .players_count
+        .store(3, std::sync::atomic::Ordering::Relaxed);
+    state.wave.store(123, std::sync::atomic::Ordering::Relaxed);
+    for (mode, tag) in [
+        (GameMode::Survival, 0),
+        (GameMode::Sandbox, 1),
+        (GameMode::Attack, 2),
+        (GameMode::Pvp, 3),
+        (GameMode::Editor, 4),
+    ] {
+        *state.mode.write() = mode;
+        let actual = encode_server_info(&ServerInfo::from(&admin), &state, &admin, 7123);
+        let mut expected = vec![100];
+        expected.extend("Ω".repeat(50).bytes());
+        expected.push(63);
+        expected.extend([b'a'; 63]);
+        for number in [3_i32, 123, 160] {
+            expected.extend(number.to_be_bytes());
+        }
+        expected.push(32);
+        expected.extend([b'v'; 32]);
+        expected.push(tag);
+        expected.extend(20_i32.to_be_bytes());
+        expected.extend([0, 0]);
+        expected.extend(7123u16.to_be_bytes());
+        assert_eq!(actual, expected);
+    }
     drop(admin);
     let _ = std::fs::remove_file(admin_path);
 }

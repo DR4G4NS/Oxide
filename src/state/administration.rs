@@ -59,11 +59,11 @@ struct PersistedAdminData {
     limits: Limits,
     admins: Vec<String>,
     identities: Identities,
-    player_limit: u32,
-    server_name: String,
-    server_description: String,
-    server_build: i32,
-    server_version_type: String,
+    player_limit: Option<u32>,
+    server_name: Option<String>,
+    server_description: Option<String>,
+    server_build: Option<i32>,
+    server_version_type: Option<String>,
     // --- SOL-012 operational model (Java ServerControl parity) ---
     // Field-level #[serde(default)] keeps files written by older builds (which
     // lack these keys) loadable; the struct-level #[serde(default)] would
@@ -212,6 +212,10 @@ impl Administration {
 
     /// Creates the manager and loads persisted state from `path` when present.
     pub fn with_file(path: PathBuf) -> Self {
+        Self::with_defaults(path, 0, "Mindustry server written in Rust".into())
+    }
+
+    pub(crate) fn with_defaults(path: PathBuf, max_players: u32, description: String) -> Self {
         let admin = Self {
             banned_ips: Arc::new(DashSet::new()),
             banned_uuids: Arc::new(DashSet::new()),
@@ -228,15 +232,13 @@ impl Administration {
             votes: Arc::default(),
             admins: Arc::new(DashSet::new()),
             identities: Default::default(),
-            player_limit: Arc::new(AtomicU32::new(0)),
+            player_limit: Arc::new(AtomicU32::new(max_players)),
             connected_players: Arc::new(DashMap::new()),
             file: Arc::new(RwLock::new(path)),
             player_info: Default::default(),
             save_lock: Default::default(),
             server_name: Arc::new(RwLock::new("Oxide".to_string())),
-            server_description: Arc::new(RwLock::new(
-                "Mindustry server written in Rust".to_string(),
-            )),
+            server_description: Arc::new(RwLock::new(description)),
             server_build: Arc::new(RwLock::new(crate::compat_target::CURRENT_PROTOCOL_BUILD)),
             server_version_type: Arc::new(RwLock::new("official".to_string())),
             autosave_interval_secs: Arc::new(RwLock::new(300)),
@@ -686,8 +688,12 @@ impl Administration {
 
     // --- player limit ---
 
-    pub fn set_player_limit(&self, limit: u32) {
+    pub(crate) fn set_startup_limit(&self, limit: u32) {
         self.player_limit.store(limit, Ordering::Relaxed);
+    }
+
+    pub fn set_player_limit(&self, limit: u32) {
+        self.set_startup_limit(limit);
         self.persist_quiet();
     }
 
@@ -703,6 +709,21 @@ impl Administration {
     }
 
     // --- runtime config overrides (config command / discovery parity) ---
+
+    /// Install the initial listing without writing a partial configuration
+    /// before the map is loaded. Console edits persist immediately.
+    pub(crate) fn set_listing(
+        &self,
+        name: String,
+        description: String,
+        build: i32,
+        version_type: String,
+    ) {
+        *self.server_name.write() = name;
+        *self.server_description.write() = description;
+        *self.server_build.write() = build;
+        *self.server_version_type.write() = version_type;
+    }
 
     pub fn server_name(&self) -> String {
         self.server_name.read().clone()
@@ -968,12 +989,17 @@ impl Administration {
         for value in data.admins {
             self.admins.insert(value);
         }
-        self.player_limit
-            .store(data.player_limit, Ordering::Relaxed);
-        *self.server_name.write() = data.server_name;
-        *self.server_description.write() = data.server_description;
-        *self.server_build.write() = data.server_build;
-        *self.server_version_type.write() = data.server_version_type;
+        if let Some(limit) = data.player_limit {
+            self.set_startup_limit(limit);
+        }
+        self.set_listing(
+            data.server_name.unwrap_or_else(|| self.server_name()),
+            data.server_description
+                .unwrap_or_else(|| self.server_description()),
+            data.server_build.unwrap_or_else(|| self.server_build()),
+            data.server_version_type
+                .unwrap_or_else(|| self.server_version_type()),
+        );
         *self.autosave_interval_secs.write() = data.autosave_interval_secs;
         *self.map_list.write() = data.map_list;
         *self.map_index.write() = data.map_index;
@@ -1029,11 +1055,11 @@ impl Administration {
             limits: self.limits(),
             admins: self.admins_list(),
             identities: self.identities.read().clone(),
-            player_limit: self.get_player_limit(),
-            server_name: self.server_name(),
-            server_description: self.server_description(),
-            server_build: self.server_build(),
-            server_version_type: self.server_version_type(),
+            player_limit: Some(self.get_player_limit()),
+            server_name: Some(self.server_name()),
+            server_description: Some(self.server_description()),
+            server_build: Some(self.server_build()),
+            server_version_type: Some(self.server_version_type()),
             autosave_interval_secs: self.autosave_interval_secs(),
             map_list: self.map_list(),
             map_index: self.map_index(),

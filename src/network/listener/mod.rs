@@ -267,8 +267,8 @@ impl NetworkListener {
         Self {
             port,
             state,
+            server_info: ServerInfo::from(&admin),
             admin,
-            server_info: ServerInfo::default(),
             save_path: PathBuf::from("world-delta.json"),
             map_path: None,
             tps: 10,
@@ -508,6 +508,13 @@ impl NetworkListener {
             self.tps,
             self.admin.clone(),
         );
+        let info = &self.server_info;
+        self.admin.set_listing(
+            info.name.clone(),
+            info.description.clone(),
+            info.build,
+            info.version_type.clone(),
+        );
         let discovery = Arc::new(parking_lot::Mutex::new(DiscoveryWindow::new()));
         self.spawn_udp(udp.clone(), connections.clone(), discovery.clone());
         self.spawn_multicast_discovery(discovery);
@@ -527,7 +534,6 @@ impl NetworkListener {
 
         let state = self.state.clone();
         let admin = self.admin.clone();
-        let info = self.server_info.clone();
         let port = self.port;
         tokio::spawn(async move {
             let std_socket = match std::net::UdpSocket::bind(format!("0.0.0.0:{}", MULTICAST_PORT))
@@ -577,7 +583,8 @@ impl NetworkListener {
                         .lock()
                         .allow(source.ip(), std::time::Instant::now())
                 {
-                    let response = encode_server_info(&info, &state, &admin, port);
+                    let response =
+                        encode_server_info(&ServerInfo::from(&admin), &state, &admin, port);
                     if let Err(err) = tokio_socket.send_to(&response, source).await {
                         warn!(
                             "Could not answer multicast discovery from {}: {}",
@@ -597,7 +604,6 @@ impl NetworkListener {
     ) {
         let state = self.state.clone();
         let admin = self.admin.clone();
-        let info = self.server_info.clone();
         let port = self.port;
         tokio::spawn(async move {
             let mut buf = [0u8; 16_384];
@@ -619,7 +625,8 @@ impl NetworkListener {
                             {
                                 continue;
                             }
-                            let response = encode_server_info(&info, &state, &admin, port);
+                            let response =
+                                encode_server_info(&ServerInfo::from(&admin), &state, &admin, port);
                             if let Err(err) = socket.send_to(&response, source).await {
                                 warn!(
                                     "Could not answer discovery request from {}: {}",
@@ -1018,6 +1025,17 @@ pub(crate) fn parse_framework_ping(packet_data: &[u8]) -> Option<(i32, bool)> {
     }
 }
 
+impl From<&Administration> for ServerInfo {
+    fn from(admin: &Administration) -> Self {
+        Self {
+            name: admin.server_name(),
+            description: admin.server_description(),
+            build: admin.server_build(),
+            version_type: admin.server_version_type(),
+        }
+    }
+}
+
 pub fn encode_server_info(
     info: &ServerInfo,
     state: &GameState,
@@ -1030,7 +1048,7 @@ pub fn encode_server_info(
     out.extend_from_slice(&(state.players_count.load(Ordering::Relaxed) as i32).to_be_bytes());
     out.extend_from_slice(&(state.wave.load(Ordering::Relaxed) as i32).to_be_bytes());
     out.extend_from_slice(&info.build.to_be_bytes());
-    write_discovery_string(&mut out, &info.version_type, u8::MAX as usize);
+    write_discovery_string(&mut out, &info.version_type, 32);
     out.push(match *state.mode.read() {
         GameMode::Survival => 0,
         GameMode::Sandbox => 1,
@@ -1039,7 +1057,12 @@ pub fn encode_server_info(
         GameMode::Editor => 4,
     });
     out.extend_from_slice(&(admin.get_player_limit() as i32).to_be_bytes());
-    write_discovery_string(&mut out, &info.description, 100);
+    let description = if info.description == "off" {
+        ""
+    } else {
+        &info.description
+    };
+    write_discovery_string(&mut out, description, 100);
     write_discovery_string(&mut out, "", 50);
     out.extend_from_slice(&(port as i16).to_be_bytes());
     out
