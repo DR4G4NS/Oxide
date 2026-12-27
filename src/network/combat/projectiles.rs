@@ -2034,9 +2034,9 @@ pub(crate) fn spawn_unit_frag_carrier(bullet_id: i16) -> i16 {
 /// Bullet.update runs building raycasts and expiry. Groups.bullet.collide
 /// then checks the survivors, including the newly created children, against
 /// unit bodies. Keep the pre-update point until the second pass completes.
-enum Step {
+enum Step<'a> {
     Update(f32, Option<(f32, f32)>),
-    Units((f32, f32)),
+    Units((f32, f32), &'a super::sweep::Frame),
 }
 
 fn simulate_ballistic_projectile(
@@ -2044,17 +2044,17 @@ fn simulate_ballistic_projectile(
     out: &dyn crate::network::outbound::FrameEmit,
     slot: &mut super::flight_order::Slot,
     mut projectile: Projectile,
-    step: Step,
+    step: Step<'_>,
 ) -> bool {
     let id = slot.id;
     let mut collision = crate::game::bullet_catalog::bullet_collision(projectile.bullet_id);
     collision.air &= projectile.collides_air;
     collision.ground &= projectile.collides_ground;
-    let units = matches!(step, Step::Units(_));
+    let units = matches!(step, Step::Units(..));
     let physical = projectile.motion.is_some();
     let mut changed = false;
     let (from, to) = match step {
-        Step::Units(from) => (from, projectile.segment(0.0).0),
+        Step::Units(from, _) => (from, projectile.segment(0.0).0),
         Step::Update(delta, aim) => {
             let (from, to) = projectile.segment(delta);
             if physical {
@@ -2083,26 +2083,31 @@ fn simulate_ballistic_projectile(
         }
     };
     let stats = crate::game::bullet_catalog::bullet_stats(projectile.bullet_id);
-    let mut hits = Vec::new();
-    if collision.collides {
-        if !units {
-            hits =
-                super::damage::projectile_line_targets(world, projectile.team, from, to, collision);
-        }
-        if units || !physical {
-            hits.extend(super::damage::unit_line_targets(
+    let hits = if !collision.collides {
+        Vec::new()
+    } else if let Step::Units(_, bodies) = step {
+        bodies.contacts(projectile.team, from, to, collision)
+    } else {
+        let mut targets =
+            super::damage::projectile_line_targets(world, projectile.team, from, to, collision);
+        if !physical {
+            targets.extend(super::damage::unit_line_targets(
                 world,
                 projectile.team,
                 from,
                 to,
                 collision,
-                physical,
             ));
-            if !physical {
-                hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-            }
+            targets.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
-    }
+        targets
+            .into_iter()
+            .map(|(t, target)| {
+                let point = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                (point, target)
+            })
+            .collect()
+    };
     (projectile.damage, projectile.splash_damage) = inventoried_hit(
         projectile.bullet_id,
         projectile.damage,
@@ -2110,7 +2115,7 @@ fn simulate_ballistic_projectile(
     );
 
     let mut removed = false;
-    for (fraction, target) in hits {
+    for (point, target) in hits {
         if projectile.collided.contains(&target) {
             continue;
         }
@@ -2128,13 +2133,7 @@ fn simulate_ballistic_projectile(
         } else {
             None
         };
-        let (x, y) = contact.map_or(
-            (
-                from.0 + (to.0 - from.0) * fraction,
-                from.1 + (to.1 - from.1) * fraction,
-            ),
-            |c| c.point,
-        );
+        let (x, y) = contact.map_or(point, |c| c.point);
         if units {
             changed |= projectile_impact_effects(world, out, &projectile, x, y);
         }
@@ -2913,11 +2912,21 @@ pub(crate) fn simulate_projectiles(
         }
     }
     group.collide();
+    let mut bodies = None;
     while let Some(slot) = group.next(world) {
         let Some(from) = slot.from else { continue };
         let id = slot.id;
         if let Some(p) = world.projectiles.get(&id).map(|p| p.clone()) {
-            world_changed |= simulate_ballistic_projectile(world, out, slot, p, Step::Units(from));
+            world_changed |= simulate_ballistic_projectile(
+                world,
+                out,
+                slot,
+                p,
+                Step::Units(
+                    from,
+                    bodies.get_or_insert_with(|| super::sweep::Frame::new(world)),
+                ),
+            );
         }
     }
     group.finish(world);

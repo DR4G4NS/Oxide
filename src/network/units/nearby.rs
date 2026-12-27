@@ -152,6 +152,38 @@ impl Index {
         Self::build(world, units, Mode::Formation)
     }
 
+    /// Branches refer to the positions at the start of the tick. The
+    /// resident hitboxes are read at their current positions.
+    pub(crate) fn visit_rect<T>(
+        &self,
+        units: &[Entry<T>],
+        rect: [f32; 4],
+        visit: &mut impl FnMut(&Entry<T>),
+    ) {
+        let [left, bottom, width, height] = rect;
+        for child in &self.children {
+            let r = child.region;
+            if left < r.left + r.width
+                && left + width > r.left
+                && bottom < r.bottom + r.height
+                && bottom + height > r.bottom
+            {
+                child.visit_rect(units, rect, visit);
+            }
+        }
+        let area = Region {
+            left,
+            bottom,
+            width,
+            height,
+        };
+        for &i in &self.residents {
+            if area.overlaps(&units[i]) {
+                visit(&units[i]);
+            }
+        }
+    }
+
     fn collect<T: Copy>(&self, units: &[Entry<T>], out: &mut Vec<Entry<T>>) {
         for branch in &self.children {
             branch.collect(units, out);

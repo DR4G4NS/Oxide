@@ -104,45 +104,14 @@ pub(crate) fn projectile_line_targets(
     targets
 }
 
-/// EntityCollisions checks overlap at the start of the step, then a
-/// swept box at non-zero relative velocity. With one stationary axis the
-/// entry and exit quotients are reversed infinities on the JVM. Contact is
-/// therefore made on the next frame if the bodies still overlap then.
-pub(super) fn moving_body_entry(
-    from: (f32, f32),
-    to: (f32, f32),
-    center: (f32, f32),
-    half: f32,
-) -> Option<f32> {
-    if (from.0 - center.0).abs() < half && (from.1 - center.1).abs() < half {
-        return Some(1.0);
-    }
-    if from.0 == to.0 || from.1 == to.1 {
-        return None;
-    }
-    if from.0.min(to.0) >= center.0 + half
-        || from.0.max(to.0) <= center.0 - half
-        || from.1.min(to.1) >= center.1 + half
-        || from.1.max(to.1) <= center.1 - half
-    {
-        return None;
-    }
-    segment_hitbox_entry(from, to, center, half)
-}
-
 pub(super) fn unit_line_targets(
     world: &DynamicWorld,
     team: u8,
     from: (f32, f32),
     to: (f32, f32),
     collision: crate::game::bullet_catalog::BulletCollision,
-    physical: bool,
 ) -> Vec<(f32, ProjectileHit)> {
-    let intersect = if physical {
-        moving_body_entry
-    } else {
-        segment_hitbox_entry
-    };
+    let intersect = segment_hitbox_entry;
     let mut targets = Vec::new();
     if collision.air {
         let players: Vec<_> = world
@@ -186,7 +155,7 @@ pub(super) fn unit_line_targets(
             targets.push((t, ProjectileHit::Unit(unit.id)));
         }
     }
-    super::destruction::wrecks::contacts(world, team, from, to, collision, physical, &mut targets);
+    super::destruction::wrecks::contacts(world, team, from, to, collision, &mut targets);
     targets.sort_by(|a, b| a.0.total_cmp(&b.0));
     targets
 }

@@ -193,7 +193,7 @@ impl<'a> Ray<'a> {
     fn bodies(&self, p: &Projectile, end: Point, padding: f32) -> Vec<Contact> {
         let mut collision = bullet_collision(p.bullet_id);
         collision.hit_size = padding * 2.0;
-        unit_line_targets(self.world, p.team, self.start, end, collision, false)
+        unit_line_targets(self.world, p.team, self.start, end, collision)
             .into_iter()
             .filter_map(|(t, target)| {
                 let (center, health, shield) = match target {

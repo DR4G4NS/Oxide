@@ -101,6 +101,7 @@ pub(crate) use lightning::{
 
 mod damage;
 mod destruction;
+mod sweep;
 pub(crate) use damage::{
     apply_allied_pierce_damage, apply_allied_pierce_damage_for_team, apply_allied_splash_damage,
     apply_allied_splash_damage_for_team, apply_emp_bullet_effects, apply_enemy_direct_damage,

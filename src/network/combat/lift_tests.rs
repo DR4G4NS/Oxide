@@ -62,9 +62,17 @@ fn exercise(w: &DynamicWorld, air: bool, ground: bool, data: &mut Vec<u8>) {
     collision.air = air;
     collision.ground = ground;
     let ray = |physical| {
-        damage::unit_line_targets(w, 1, (136., 128.), (144., 128.), collision, physical)
-            .iter()
-            .any(|(_, hit)| *hit == ProjectileHit::Unit(ID))
+        let expected = ProjectileHit::Unit(ID);
+        if physical {
+            super::sweep::Frame::new(w)
+                .contacts(1, (136., 128.), (144., 128.), collision)
+                .iter()
+                .any(|(_, hit)| *hit == expected)
+        } else {
+            damage::unit_line_targets(w, 1, (136., 128.), (144., 128.), collision)
+                .iter()
+                .any(|(_, hit)| *hit == expected)
+        }
     };
     let mode = match (air, ground) {
         (true, true) => LightningTarget::All,

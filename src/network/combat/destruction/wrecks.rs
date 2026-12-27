@@ -1,7 +1,7 @@
 //! A dead aircraft leaves all command and targeting lists. During its fall
 //! it remains in the collision index until UnitDestroy, including the gap
 //! below flight altitude in which neither air nor ground rounds can hit.
-use super::super::damage::{apply_unit_armor, moving_body_entry, segment_hitbox_entry};
+use super::super::damage::{apply_unit_armor, segment_hitbox_entry};
 use super::{unit_movement, DynamicWorld, Wreck};
 use crate::{game::bullet_catalog::BulletCollision, network::world::ProjectileHit};
 
@@ -84,18 +84,27 @@ pub(super) fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32)
     changed
 }
 
+/// Landing and retirement remove an aircraft from the next index.
+pub(in crate::network::combat) fn physics_bodies(world: &DynamicWorld) -> Vec<FallingHitbox> {
+    let state = world.game_state.extras.destruction.lock();
+    state
+        .wrecks
+        .iter()
+        .filter_map(hitbox)
+        .chain(state.landed.iter().copied())
+        .collect()
+}
+
 pub(in crate::network::combat) fn contacts(
     world: &DynamicWorld,
     team: u8,
     from: Point,
     to: Point,
     collision: BulletCollision,
-    physical: bool,
     targets: &mut Vec<(f32, ProjectileHit)>,
 ) {
     let state = world.game_state.extras.destruction.lock();
-    let old = state.landed.iter().copied().filter(|_| physical);
-    for w in state.wrecks.iter().filter_map(hitbox).chain(old) {
+    for w in state.wrecks.iter().filter_map(hitbox) {
         if w.team == team
             || !(collision.air && w.elevation >= 0.09 || collision.ground && w.elevation < 0.001)
         {
@@ -103,19 +112,7 @@ pub(in crate::network::combat) fn contacts(
         }
         let (x, y) = w.position;
         let half = (unit_movement(w.kind).hit_size + collision.hit_size) * 0.5;
-        let t = if physical {
-            if from.0.min(to.0) >= x + half
-                || from.0.max(to.0) <= x - half
-                || from.1.min(to.1) >= y + half
-                || from.1.max(to.1) <= y - half
-            {
-                continue;
-            }
-            let relative = (to.0 - (x - w.previous.0), to.1 - (y - w.previous.1));
-            moving_body_entry(from, relative, w.previous, half)
-        } else {
-            segment_hitbox_entry(from, to, (x, y), half)
-        };
+        let t = segment_hitbox_entry(from, to, (x, y), half);
         if let Some(t) = t {
             targets.push((t, ProjectileHit::Unit(w.id)));
         }

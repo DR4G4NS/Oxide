@@ -153,6 +153,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLift.java"),
          str(REPO_ROOT / "tools/inspect/CheckRadar.java"),
          str(REPO_ROOT / "tools/inspect/CheckDetonations.java"),
+         str(REPO_ROOT / "tools/inspect/CheckSweeps.java"),
          str(REPO_ROOT / "tools/inspect/CheckStationPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwave.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwavePower.java"),
@@ -762,6 +763,10 @@ def main() -> int:
             "overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan",
         ], "CheckRegen", f"OK regen build={target.build} cases=12 ticks=17280 "
             "repairs=46757 active=19414 healing=13696 boosted=12003 partial=3514 snapshots=288 reloads=24")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SWEEP_FIXTURES", [
+            "moving_contacts_preserve_masks_quadtree_order_and_precise_impact_points",
+        ], "CheckSweeps", f"OK moving contacts build={target.build} shots=14400 "
+            "contacts=13837 multiple=2995")
         fixture_probe(jar_path, tmp_path, "OXIDE_DETONATION_FIXTURES", [
             "logic_explosions_keep_team_masks_scaled_armor_impulses_tile_delay_and_effect_calls",
             "spawnwave_setrule_explosion_setprop_mutate_world",
