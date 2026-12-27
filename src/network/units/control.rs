@@ -116,6 +116,7 @@ pub(crate) fn integrate_world_velocity(
         bounds(world, unit, delta_ticks);
     }
     super::terrain::sample_chassis(world, out, unit, delta_ticks);
+    crate::network::buildings::conveyor::push(world, unit, delta_ticks);
     if unit.elevation < 0.09
         && crate::network::combat::boost_properties(unit.unit_type).is_some()
         && !crate::network::combat::collision_position_passable(world, unit, unit.x, unit.y)

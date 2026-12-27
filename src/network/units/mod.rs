@@ -69,6 +69,8 @@ pub(crate) use spawn::{
     VELA, ZENITH,
 };
 #[cfg(test)]
+mod belt_tests;
+#[cfg(test)]
 mod death_tests;
 #[cfg(test)]
 mod deployment_tests;

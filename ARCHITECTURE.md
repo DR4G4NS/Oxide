@@ -116,7 +116,7 @@ Until subclass-typed state exists:
 | Stack conveyor 259/279 | `stack_state` / `stack_link` / `stack_cooldown` / `building_data` | Live dock role, source position, remaining reeling time and the plastanium output cursor. The package lives in `conveyor_items`. The role is derived from adjacent belts. |
 | Cargo loader 281 | `stored_amount` | Tethered manifold ID, or −1 while waiting |
 | Cargo unload point 282 | `config` / `stored_item` / `ammo_units` | Item selection, legacy item ID and stale flag |
-| Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0, `BuildingData::Belt` carries the matching lateral offsets and admission state |
+| Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0. `BuildingData::Belt` stores lateral offsets and admission state. Its transient `clog_heat` controls the impulse on grounded units and resets on load. |
 | Payload conveyors / routers 398-401 | `payload_progress` / `payload_rotation` / `stored_amount` | Global clock phase, cargo angle and legacy incoming direction plus one. The lane stores the last step, receipt step, animation and logic override in `building_data`. |
 | Payload facilities 402-409, 416-417 | `building_data` / `payload` / `payload_rotation` | Motion vector, held cargo and angle. The launcher keeps its own queue and turret. Deconstructors distinguish inbound and active payloads, track elapsed work in `payload_progress` and use `payload_accum` for each material’s outstanding refund. |
 | Battery / BeamNode 306-307 and 317-318 | `power_stored` / `building_data` | The graph and diodes update the fractional status and derive the stored energy from it. Direct writes to the legacy energy field are recognized on the next read. |

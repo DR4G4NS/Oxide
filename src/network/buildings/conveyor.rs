@@ -2,6 +2,7 @@
 //! server keeps the front item at index zero. The Java arrays run in the
 //! opposite direction. Admission uses the preceding update's minimum Y.
 use super::data::BuildingData;
+mod motion;
 use crate::network::{
     codec::{Reads, Writes},
     economy::{
@@ -10,6 +11,7 @@ use crate::network::{
     },
     world::DynamicTile,
 };
+pub(crate) use motion::push;
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Error, ErrorKind, Result};
 
@@ -21,6 +23,9 @@ pub struct Belt {
     offsets: [f32; CAPACITY],
     pub(crate) minimum: f32,
     mid: u8,
+    /// Local timer, reset when the queue clears. It never crosses TypeIO.
+    #[serde(skip)]
+    pub(crate) clog_heat: f32,
 }
 
 impl Default for Belt {
@@ -29,6 +34,7 @@ impl Default for Belt {
             offsets: [0.; CAPACITY],
             minimum: 1.,
             mid: 0,
+            clog_heat: 0.,
         }
     }
 }

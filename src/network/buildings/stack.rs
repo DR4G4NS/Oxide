@@ -12,7 +12,7 @@ use crate::{
 
 const MOVE: u8 = 0;
 pub(crate) const LOAD: u8 = 1;
-const UNLOAD: u8 = 2;
+pub(super) const UNLOAD: u8 = 2;
 
 pub(crate) fn is_stack(block: i16) -> bool {
     matches!(block, 259 | 279)

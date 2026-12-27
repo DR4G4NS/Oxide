@@ -506,7 +506,7 @@ pub(crate) fn simulate_logistics(
         if is_plain_conveyor(tile.block) {
             let mut moved_items = normalized_conveyor_items(&tile);
             let mut belt = Belt::of(&tile, &moved_items);
-            if moved_items.is_empty() && belt.minimum == 1.0 {
+            if moved_items.is_empty() && belt.minimum == 1.0 && belt.clog_heat == 0. {
                 continue;
             }
             let raw_step = speed * (delta_ticks * tile.modifiers.time_scale);
@@ -542,6 +542,7 @@ pub(crate) fn simulate_logistics(
                 }
                 true
             });
+            belt.clog(world, &tile, delta_ticks);
             if let Some(mut conveyor) = world.tiles.get_mut(&key) {
                 belt.store(&mut conveyor, moved_items);
             }
