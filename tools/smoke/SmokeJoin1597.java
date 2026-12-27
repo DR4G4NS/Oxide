@@ -88,7 +88,7 @@ public final class SmokeJoin1597 {
             throw new AssertionError("client cannot load the complete world", error);
         }
     }
-    private static final Field ENTITY_PACKET_DATA;
+    static final Field ENTITY_PACKET_DATA;
 
     static {
         try {
@@ -574,7 +574,7 @@ public final class SmokeJoin1597 {
         }
     }
 
-    private static ClientSnapshotCallPacket snapshot(
+    static ClientSnapshotCallPacket snapshot(
             Connection connection, int snapshotId, int planMode) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
         snapshot.snapshotID = snapshotId;
@@ -657,8 +657,10 @@ public final class SmokeJoin1597 {
         boolean mixed = builder || breaker;
         boolean sandbox=mixed && args[2].equals("sandbox");
         Mixed peers = mixed ? new Mixed(sandbox) : null;
+        SmokeContest contest = role.startsWith("contest-") ? new SmokeContest(args) : null;
         boolean delayed = args.length>1 && args[1].equals("handoff");
-        int connectPort = delayed ? Integer.parseInt(args[2]) : port;
+        int connectPort = contest != null ? Integer.parseInt(args[4])
+            : delayed ? Integer.parseInt(args[2]) : port;
         Possession possession = delayed || (args.length>1 && args[1].equals("possession"))
             ? new Possession(delayed) : null;
         OperatorTrace operator = args.length > 1 && args[1].startsWith("operator-") ? new OperatorTrace() : null;
@@ -674,7 +676,7 @@ public final class SmokeJoin1597 {
         RuleTrace trace = args.length > 2 && role.startsWith("rules-")
             ? new RuleTrace(args) : null;
         Version.init();
-        String name = mixed || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
+        String name = mixed || contest != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -761,14 +763,15 @@ public final class SmokeJoin1597 {
                         if (returning && !Vars.player.admin) throw new AssertionError("missing admin after reconnect");
                         if(refresh!=null)refresh.loaded();
                         connection.sendTCP(new ConnectConfirmCallPacket());
-                        if (possession != null && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
+                        if ((possession != null || contest != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
                             mindustry.gen.Groups.player.add(Vars.player);
                         }
                         if (trace != null) {
                             trace.check(Vars.state.rules);
                             return;
                         }
-                        if (operator != null || joinOnly || consoleMode || mixed || possession != null || refresh != null || mining != null) {
+                        if (operator != null || joinOnly || consoleMode || mixed || contest != null
+                                || possession != null || refresh != null || mining != null) {
                             return;
                         }
                         connection.sendUDP(snapshot(connection, 1, 1));
@@ -818,6 +821,10 @@ public final class SmokeJoin1597 {
                     }
                     if(refresh!=null){
                         refresh.entity(connection,entities);
+                        return;
+                    }
+                    if (contest != null) {
+                        contest.accept(entities);
                         return;
                     }
                     if (possession != null) {
@@ -1000,6 +1007,10 @@ public final class SmokeJoin1597 {
                     throw new AssertionError("rules stage=" + trace.next, trace.failure);
                 }
                 System.out.println("SMOKE_OK rules client=" + Version.buildString() + " states=" + trace.next);
+                return;
+            }
+            if (contest != null) {
+                contest.run(client);
                 return;
             }
             if (possession != null) {

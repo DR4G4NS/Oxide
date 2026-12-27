@@ -18,7 +18,7 @@ case "${OXIDE_SMOKE_PROFILE:-release}" in
     *) echo "OXIDE_SMOKE_PROFILE must be release or debug" >&2; exit 2 ;;
 esac
 mkdir -p "$class_dir"
-javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SmokeJoin1597.java
+javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SmokeJoin1597.java tools/smoke/SmokeContest.java
 run_dir="$(mktemp -d "$project_dir/target/smoke-join-160.XXXXXX")"
 server_log="$run_dir/server.log"
 save_file="$run_dir/world.json"
@@ -30,20 +30,11 @@ if [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync || "${OXIDE_SMOKE_SCENARIO:-}" == mini
     cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"
 elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == possession || "${OXIDE_SMOKE_SCENARIO:-}" == handoff ]]; then
     client_args+=("$OXIDE_SMOKE_SCENARIO")
-    python3 - "$project_dir/tools/smoke/smoke-unit-payload-world-1597.json" "$save_file" <<'PYTHON'
-import json, struct, sys, zlib
+    PYTHONPATH=tools/smoke python3 - "$save_file" <<'PYTHON'
+import sys
 from pathlib import Path
-world = json.loads(Path(sys.argv[1]).read_text())
-processor = world["tiles"][0]
-pos = (45 << 16) | 100
-source = b"ubind @dagger\nucontrol flag 37 0 0 0 0\nucontrol idle 0 0 0 0 0\nend"
-code = zlib.compress(struct.pack(">Bi", 1, len(source)) + source + bytes(4))
-processor.update(block=432, position=pos, occupied=[pos], enabled=True, inventory=[],
-                 config=list(struct.pack(">Bi", 14, len(code)) + code), health=40.0, power_links=[])
-world.update(version=15, tiles=[processor], core_health=6000, wave_time=10000)
-# Simulate an interrupted session that had been driving this unit.
-world["enemies"][0].update(items=[[1, 3]], flag=0.0, authority={"Player": {"player_id": 777}})
-Path(sys.argv[2]).write_text(json.dumps(world))
+from client_smoke import write_dagger_world
+write_dagger_world(Path(sys.argv[1]))
 PYTHON
 elif [[ -n "${OXIDE_SMOKE_MAP_FILE:-}" ]]; then
     server_args+=(--map-file "$(realpath "$OXIDE_SMOKE_MAP_FILE")" --mode "${OXIDE_SMOKE_MODE:-survival}")

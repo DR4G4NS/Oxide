@@ -280,6 +280,11 @@ jobs:
       - name: Match live rules and rejoin across all five modes
         timeout-minutes: 5
         run: python3 tools/smoke/smoke_rules.py
+      - name: Competing mixed-version pilots over delayed and reordered links
+        timeout-minutes: 5
+        run: |
+          python3 tools/smoke/smoke_contest.py
+          python3 tools/smoke/smoke_contest.py 6614 --simulation-version 160.5
       - name: Cross-version building and demolition in a shared world
         timeout-minutes: 3
         run: |
