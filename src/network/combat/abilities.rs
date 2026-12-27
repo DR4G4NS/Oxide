@@ -125,6 +125,16 @@ pub(crate) struct Runtime {
     previous: f32,
     pub(super) active: bool,
     pub(super) radius_scale: f32,
+    #[serde(skip)]
+    pulse: Pulse,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pulse {
+    #[default]
+    Idle,
+    Pending,
+    Applied,
 }
 
 #[derive(Clone, Copy)]
@@ -347,7 +357,7 @@ fn restore(world: &DynamicWorld, u: &mut EnemyUnit, s: &FieldStats, dt: f32) {
     }
 }
 
-fn advance_field(world: &DynamicWorld, id: i32, s: &FieldStats, dt: f32) {
+fn advance_field(world: &DynamicWorld, id: i32, s: &FieldStats, dt: f32, before_mounts: bool) {
     let kind = s.unit;
     let Some(mut u) = world
         .enemies
@@ -360,6 +370,17 @@ fn advance_field(world: &DynamicWorld, id: i32, s: &FieldStats, dt: f32) {
         REGEN | LIQUID_REGEN => restore(world, &mut u, s, dt),
         REPAIR | SHIELD | STATUS => {
             let state = u.ability_runtime.get_or_insert_with(Default::default);
+            if before_mounts {
+                if state.pulse != Pulse::Pending {
+                    return;
+                }
+                state.pulse = Pulse::Applied;
+            } else if matches!(s.kind, REPAIR | SHIELD) {
+                // Units without an active mount pass still run their timer.
+                if std::mem::take(&mut state.pulse) == Pulse::Applied {
+                    return;
+                }
+            }
             if !state.ready(s, dt) {
                 return;
             }
@@ -375,11 +396,40 @@ fn advance_field(world: &DynamicWorld, id: i32, s: &FieldStats, dt: f32) {
     }
 }
 
+// Unit.update checks timed fields after motion, before the weapons on
+// that same unit. A successful pulse consumes sound pitch randomness,
+// so waiting for all weapons to fire also changes later shot angles.
+pub(crate) fn prepare_pulse(unit: &mut EnemyUnit) {
+    if fields(unit.unit_type)
+        .iter()
+        .any(|s| matches!(s.kind, REPAIR | SHIELD))
+    {
+        unit.ability_runtime
+            .get_or_insert_with(Default::default)
+            .pulse = Pulse::Pending;
+    }
+}
+
+pub(super) fn before_mounts(world: &DynamicWorld, unit: &EnemyUnit, dt: f32) {
+    let Some(runtime) = unit.ability_runtime.as_deref() else {
+        return;
+    };
+    if runtime.pulse != Pulse::Pending {
+        return;
+    }
+    if let Some(s) = fields(unit.unit_type)
+        .iter()
+        .find(|s| matches!(s.kind, REPAIR | SHIELD))
+    {
+        advance_field(world, unit.id, s, dt, true);
+    }
+}
+
 /// A pulse is visible to units whose StatusComp has yet to run. Its owner
 /// and earlier allies keep their cached multipliers until the next tick.
 pub(crate) fn status_field(world: &DynamicWorld, id: i32, kind: i16, dt: f32) {
     if let Some(s) = crate::game::abilities::field(kind, STATUS) {
-        advance_field(world, id, s, dt);
+        advance_field(world, id, s, dt, false);
     }
 }
 
@@ -415,7 +465,7 @@ fn update(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32, include_status: bo
         }
         for s in fields(kind) {
             if s.kind != STATUS || include_status {
-                advance_field(world, id, s, dt);
+                advance_field(world, id, s, dt, false);
             }
         }
     }

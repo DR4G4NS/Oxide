@@ -24,7 +24,13 @@ fn floats(out: &mut Vec<u8>, values: &[f32]) {
     }
 }
 
-fn trace(data: &mut Vec<u8>, version: SimulationVersion, layout: usize, counts: &mut [usize; 7]) {
+fn trace(
+    data: &mut Vec<u8>,
+    version: SimulationVersion,
+    layout: usize,
+    attack: bool,
+    counts: &mut [usize; 12],
+) {
     let (mut w, _) = test_world();
     w.game_state.simulation_version = version;
     w.width = 112;
@@ -36,7 +42,7 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, layout: usize, counts: 
     w.sharded_unit_cap = 1000;
     let power = HashMap::new();
     for pos in GUNS {
-        insert_wall_at_team(&w, pos, 349, 2, 320.);
+        insert_wall_at_team(&w, pos, 349, 2, if attack { 50000. } else { 320. });
         after_placement(&w, pos, &[0]);
         data.write_i(pos).unwrap();
     }
@@ -54,7 +60,7 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, layout: usize, counts: 
             u.shield = 15.;
         }
         let mut order = fresh_command_order(id, 0);
-        order.stances = 1 << 1;
+        order.stances = if attack { 0 } else { 1 << 1 };
         order.target_x = Some(785.);
         order.target_y = Some(y);
         w.unit_orders.insert(id, order);
@@ -109,6 +115,41 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, layout: usize, counts: 
             counts[2] += usize::from(u.shield > shield);
             counts[3] += usize::from(u.health < hp || u.shield < shield);
             counts[4] += usize::from(u.x != x);
+            if attack {
+                let kind = u.unit_type;
+                drop(u);
+                let weapons = w
+                    .game_state
+                    .extras
+                    .weapons
+                    .get(&id)
+                    .map(|v| v.value().clone())
+                    .unwrap_or_else(|| crate::state::weapons::Armament::new(kind));
+                data.write_b(weapons.mounts.len() as u8).unwrap();
+                for m in weapons.mounts {
+                    let cmd = m.command;
+                    data.write_bool(cmd.shoot).unwrap();
+                    data.write_bool(cmd.rotate).unwrap();
+                    data.write_bool(m.side).unwrap();
+                    data.write_i(m.shots).unwrap();
+                    floats(
+                        data,
+                        &[
+                            m.reload,
+                            m.rotation,
+                            m.target_rotation,
+                            m.warmup,
+                            cmd.aim.0,
+                            cmd.aim.1,
+                        ],
+                    );
+                    counts[7] += 1;
+                    counts[8] += usize::from(cmd.shoot);
+                    if tick == TICKS {
+                        counts[9] += m.shots as usize;
+                    }
+                }
+            }
         }
         for pos in GUNS {
             let t = w.tiles.get(&pos).unwrap().clone();
@@ -129,6 +170,10 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, layout: usize, counts: 
                 ],
             );
             data.write_i(c.shots).unwrap();
+            if attack {
+                data.write_f(t.health).unwrap();
+                counts[10] += usize::from(t.health < 50000.);
+            }
             if tick == TICKS {
                 counts[5] += c.shots as usize;
             }
@@ -140,6 +185,28 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, layout: usize, counts: 
                 counts[6] += 1;
             }
         }
+        if attack {
+            let order = w.game_state.extras.projectile_order.lock().clone();
+            assert_eq!(order.len(), w.projectiles.len());
+            counts[11] += order.len();
+            data.write_i(order.len() as i32).unwrap();
+            for id in order {
+                let p = w.projectiles.get(&id).unwrap();
+                data.write_s(p.bullet_id).unwrap();
+                let m = p.motion.unwrap();
+                floats(data, &[m.x, m.y, m.age, m.vx, m.vy]);
+            }
+            data.write_l(
+                w.game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .rand
+                    .clone()
+                    .next_long(),
+            )
+            .unwrap();
+        }
     }
 }
 
@@ -147,13 +214,40 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, layout: usize, counts: 
 fn marching_squads_keep_formation_and_field_pulses_under_turret_fire() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
         let mut data = Vec::new();
-        let mut counts = [0; 7];
+        let mut counts = [0; 12];
         for layout in 0..4 {
-            trace(&mut data, version, layout, &mut counts);
+            trace(&mut data, version, layout, false, &mut counts);
         }
         assert_eq!(
             counts,
-            [34560, 179, 238, 375, 34512, 409, 96],
+            [34560, 179, 238, 375, 34512, 409, 96, 0, 0, 0, 0, 0],
+            "{}",
+            version.name()
+        );
+        let mut firing = [0; 12];
+        for layout in 0..4 {
+            trace(&mut data, version, layout, true, &mut firing);
+        }
+        let (hits, damaged, projectiles) = match version {
+            SimulationVersion::Current => (374, 7053, 75317),
+            SimulationVersion::Previous => (376, 7076, 75913),
+        };
+        assert_eq!(
+            firing,
+            [
+                34560,
+                179,
+                238,
+                hits,
+                34512,
+                409,
+                96,
+                92160,
+                62750,
+                1836,
+                damaged,
+                projectiles
+            ],
             "{}",
             version.name()
         );

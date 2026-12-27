@@ -34,6 +34,7 @@ pub fn simulate_enemy_statuses(
             dead.push(id);
             continue;
         }
+        abilities::prepare_pulse(&mut unit);
         let kind = unit.unit_type;
         drop(unit);
         abilities::status_field(world, id, kind, delta_ticks);

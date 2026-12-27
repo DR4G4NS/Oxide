@@ -2053,7 +2053,7 @@ fn simulate_ballistic_projectile(
     let units = matches!(step, Step::Units(..));
     let physical = projectile.motion.is_some();
     let mut changed = false;
-    let (from, to) = match step {
+    let (from, mut to) = match step {
         Step::Units(from, _) => (from, projectile.segment(0.0).0),
         Step::Update(delta, aim) => {
             let (from, to) = projectile.segment(delta);
@@ -2144,6 +2144,13 @@ fn simulate_ballistic_projectile(
                 removed = projectile.remaining_ticks <= 0.0;
                 break;
             }
+            // BulletComp.tileRaycast moves the bullet itself when the
+            // tile center is closer. Piercing shots resume here, and
+            // lightning uses the bullet's position for the first node.
+            if let Some(motion) = projectile.motion.as_mut() {
+                (motion.x, motion.y) = c.point;
+                to = c.point;
+            }
         }
         if !units {
             if let Some(c) =
@@ -2160,6 +2167,10 @@ fn simulate_ballistic_projectile(
         };
         if pierce == 0 || projectile.collided.len() >= usize::from(pierce) {
             removed = true;
+            break;
+        }
+        // Piercing buildings still terminates the ray for this tick.
+        if contact.is_some() {
             break;
         }
     }

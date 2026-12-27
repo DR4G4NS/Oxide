@@ -462,6 +462,7 @@ pub(super) fn update_with(
     mut command_for: impl FnMut(&MountStats, &mut Mount) -> Command,
 ) -> bool {
     use crate::network::units::StatusContainer;
+    super::abilities::before_mounts(world, unit, delta);
     let weapons = weapon_mounts(unit.unit_type);
     if weapons.is_empty() {
         return false;

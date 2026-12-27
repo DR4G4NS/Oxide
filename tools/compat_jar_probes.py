@@ -685,8 +685,11 @@ def main() -> int:
             "woke=222 shots=828 simultaneous=207")
         fixture_probe(jar_path, tmp_path, "OXIDE_MARCH_FIXTURES", [
             "marching_squads_keep_formation_and_field_pulses_under_turret_fire",
-        ], "CheckMarch", f"OK march build={target.build} bodies=34560 healed=179 "
-            "shielded=238 hurt=375 moving=34512 shots=409 snapshots=96")
+        ], "CheckMarch", f"OK march build={target.build} bodies=69120 healed=358 "
+            f"shielded=476 hurt={749 if target.build == '160.9' else 751} "
+            "moving=69024 shots=818 snapshots=192 mounts=92160 triggered=62750 launched=1836 "
+            f"damaged={7053 if target.build == '160.9' else 7076} "
+            f"projectiles={75317 if target.build == '160.9' else 75913}")
         fixture_probe(jar_path, tmp_path, "OXIDE_SKIRMISH_FIXTURES", [
             "automatic_turrets_predict_moving_groups_across_status_transitions_and_live_impacts",
             "queued_barrels_follow_team_changes_and_expire_with_their_building_instance",

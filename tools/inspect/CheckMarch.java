@@ -21,6 +21,7 @@ import mindustry.world.blocks.defense.turrets.Turret.TurretBuild;
  * support abilities and three live guns interact for twelve seconds. */
 public final class CheckMarch {
     static int layout,tick,bodies,healed,shielded,hurt,moving,shots,records;
+    static int mounts,triggered,launched,damaged,projectiles;
     static final Set<String> failures=new LinkedHashSet<>();
     static void same(String key,float rust,float jar){
         if(Float.floatToIntBits(rust)==Float.floatToIntBits(jar))return;
@@ -28,8 +29,14 @@ public final class CheckMarch {
             System.err.println("layout="+layout+" tick="+tick+" "+key+" Rust="+rust+" JAR="+jar);
     }
     static void run(DataInputStream in)throws Exception{
+        boolean attack=layout>=4;
         Groups.clear();
         Time.clear();
+        // Each layout is a new Rust world. Reset the static branch
+        // counter too, so the first lightning arc uses the same seed.
+        var seed=mindustry.entities.Lightning.class.getDeclaredField("lastSeed");
+        seed.setAccessible(true);
+        seed.setInt(null,0);
         Vars.state=new GameState();
         Vars.state.rules.unitCap=1000;
         Vars.state.rules.waves=false;
@@ -44,7 +51,8 @@ public final class CheckMarch {
             guns[i]=(TurretBuild)cell.build;
             guns[i].placed();
             Blocks.duo.placeEnded(cell,null,0,null);
-            guns[i].health=320;
+            // Keep the three targets present for the entire trace.
+            guns[i].health=attack?50000:320;
             Vars.indexer.addIndex(cell);
         }
         var units=new Unit[12];
@@ -60,7 +68,7 @@ public final class CheckMarch {
             unit.shield=15;
             var ai=unit.command();
             ai.command(UnitCommand.moveCommand);
-            ai.setStance(UnitStance.holdFire);
+            if(!attack)ai.setStance(UnitStance.holdFire);
             ai.commandPosition(new Vec2(785,unit.y));
             units[i]=unit;
         }
@@ -103,6 +111,26 @@ public final class CheckMarch {
                 if(u.shield>prev[i][1])shielded++;
                 if(u.health<prev[i][0]||u.shield<prev[i][1])hurt++;
                 if(u.x!=prev[i][2])moving++;
+                if(attack){
+                    if(in.readUnsignedByte()!=u.mounts.length)throw new AssertionError("mount count "+u.type);
+                    for(int j=0;j<u.mounts.length;j++){
+                        var m=u.mounts[j];
+                        String tag=k+"m"+j+" ";
+                        same(tag+"shoot",in.readUnsignedByte(),m.shoot?1:0);
+                        same(tag+"rotate",in.readUnsignedByte(),m.rotate?1:0);
+                        same(tag+"side",in.readUnsignedByte(),m.side?1:0);
+                        same(tag+"shots",in.readInt(),m.totalShots);
+                        same(tag+"reload",in.readFloat(),m.reload);
+                        same(tag+"rotation",in.readFloat(),m.rotation);
+                        same(tag+"targetRotation",in.readFloat(),m.targetRotation);
+                        same(tag+"warmup",in.readFloat(),m.warmup);
+                        same(tag+"aimx",in.readFloat(),m.aimX);
+                        same(tag+"aimy",in.readFloat(),m.aimY);
+                        mounts++;
+                        if(m.shoot)triggered++;
+                        if(tick==720)launched+=m.totalShots;
+                    }
+                }
             }
             for(int i=0;i<guns.length;i++){
                 var t=guns[i];
@@ -114,12 +142,37 @@ public final class CheckMarch {
                 same(k+"reload",in.readFloat(),t.reloadCounter);
                 same(k+"shots",in.readInt(),t.totalShots);
                 if(tick==720)shots+=t.totalShots;
+                if(attack){
+                    same(k+"health",in.readFloat(),t.health);
+                    if(t.health<50000)damaged++;
+                }
                 if(tick%90==0){
                     var raw=new ByteArrayOutputStream();
                     t.writeSync(Writes.get(new DataOutputStream(raw)));
                     same(k+"body",-1,Arrays.mismatch(in.readNBytes(in.readInt()),raw.toByteArray()));
                     records++;
                 }
+            }
+            if(attack){
+                int count=in.readInt();
+                same("bullets",count,Groups.bullet.size());
+                projectiles+=Groups.bullet.size();
+                for(int i=0;i<count;i++){
+                    int type=in.readShort();
+                    float x=in.readFloat(),y=in.readFloat(),age=in.readFloat(),vx=in.readFloat(),vy=in.readFloat();
+                    if(i>=Groups.bullet.size())continue;
+                    var b=Groups.bullet.index(i);
+                    same("bullet",type,b.type.id);
+                    same("bullet x",x,b.x);
+                    same("bullet y",y,b.y);
+                    same("age",age,b.time);
+                    same("vx",vx,b.vel.x);
+                    same("vy",vy,b.vel.y);
+                }
+                long state=in.readLong();
+                long actual=new arc.math.Rand(Mathf.rand.seed0,Mathf.rand.seed1).nextLong();
+                if(state!=actual && failures.add(layout+" random"))
+                    System.err.println("layout="+layout+" tick="+tick+" random Rust="+state+" JAR="+actual);
             }
         }
     }
@@ -136,11 +189,12 @@ public final class CheckMarch {
         Groups.resize(-250,-250,1400,1400);
         var file=Path.of(args[0],"march-"+Version.buildString()+".bin");
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
-            for(layout=0;layout<4;layout++)run(in);
+            for(layout=0;layout<8;layout++)run(in);
             if(in.read()!=-1)throw new AssertionError("trailing groups");
         }
         if(!failures.isEmpty())throw new AssertionError(failures.size()+" divergent properties");
         System.out.println("OK march build="+Version.buildString()+" bodies="+bodies+" healed="+healed
-            +" shielded="+shielded+" hurt="+hurt+" moving="+moving+" shots="+shots+" snapshots="+records);
+            +" shielded="+shielded+" hurt="+hurt+" moving="+moving+" shots="+shots+" snapshots="+records
+            +" mounts="+mounts+" triggered="+triggered+" launched="+launched+" damaged="+damaged+" projectiles="+projectiles);
     }
 }
