@@ -994,7 +994,13 @@ pub(crate) fn assign_team_for_join(world: &DynamicWorld, _uuid: &str, current_te
 /// `Team.get(id)` in the official server.
 pub(crate) fn parse_team_id(team: &str) -> Option<u8> {
     let normalized = team.trim().to_lowercase();
-    match normalized.as_str() {
+    team_by_name(&normalized).or_else(|| normalized.parse::<u8>().ok())
+}
+
+/// The headless fillitems command accepts exact Team.name values, including
+/// the numeric extension teams. Team assignment also accepts bare numbers.
+pub(crate) fn team_by_name(name: &str) -> Option<u8> {
+    match name {
         "derelict" => Some(0),
         "sharded" => Some(1),
         "crux" => Some(2),
@@ -1002,6 +1008,12 @@ pub(crate) fn parse_team_id(team: &str) -> Option<u8> {
         "green" => Some(4),
         "blue" => Some(5),
         "neoplastic" => Some(6),
-        _ => normalized.parse::<u8>().ok(),
+        _ => {
+            let number = name.strip_prefix("team#")?;
+            number
+                .parse::<u8>()
+                .ok()
+                .filter(|id| *id >= 7 && number == id.to_string())
+        }
     }
 }

@@ -490,6 +490,33 @@ pub fn spawn_runtime_commands(
                         }
                     }
                 }
+                RuntimeCommand::RunWave => {
+                    if !world.game_state.is_hosting.load(Ordering::Relaxed) {
+                        warn!("Not hosting. Host a game first.");
+                        continue;
+                    }
+                    let _guard = world.persistence_lock.lock();
+                    crate::network::combat::enemy::spawn_wave(&world, &connections);
+                    info!("Wave spawned.");
+                }
+                RuntimeCommand::FillItems(name) => {
+                    if !world.game_state.is_hosting.load(Ordering::Relaxed) {
+                        warn!("Not playing. Host first.");
+                        continue;
+                    }
+                    let Some(team) = crate::network::wire::bootstrap::team_by_name(
+                        name.as_deref().unwrap_or("sharded"),
+                    ) else {
+                        warn!("No team with that name found.");
+                        continue;
+                    };
+                    let _guard = world.persistence_lock.lock();
+                    if crate::network::core_inventory::fill_core_items(&world, team) {
+                        info!("Core filled.");
+                    } else {
+                        warn!("That team has no cores.");
+                    }
+                }
                 RuntimeCommand::GameOver => {
                     world.game_state.game_over.store(true, Ordering::Relaxed);
                     // Winner is the waveTeam (enemy team 2) like the official
@@ -925,6 +952,89 @@ mod tests {
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: DashMap::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn runwave_and_fillitems_use_live_teams_even_when_wave_clock_is_paused() {
+        use crate::network::world::{register_team_core, TeamCore};
+        let world = test_world();
+        *world.wave_rules.write() = sandbox_rules();
+        world.wave_rules.write().wave_spacing = 3712.;
+        world.game_state.is_paused.store(true, Ordering::Relaxed);
+        for (team, block, position) in [(2, 340, 3), (2, 339, 10), (227, 342, 15)] {
+            register_team_core(
+                &world,
+                team,
+                TeamCore {
+                    position,
+                    block,
+                    health: 3000.,
+                    max_health: 3000.,
+                },
+            );
+        }
+        let store = WorldStore::new(world);
+        let world = store.load();
+        let state = &world.game_state;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        spawn_runtime_commands(
+            store,
+            Arc::new(DashMap::new()),
+            rx,
+            crate::state::administration::Administration::new(),
+        );
+        let sync = || async {
+            // The pause command runs on the same FIFO as the operator commands.
+            let value = !state.is_paused.load(Ordering::Relaxed);
+            tx.send(RuntimeCommand::Pause(value)).unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while state.is_paused.load(Ordering::Relaxed) != value {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        let before = state.core_items.read().clone();
+        let fill = |team: &str| {
+            tx.send(RuntimeCommand::FillItems(Some(team.into())))
+                .unwrap()
+        };
+        for invalid in [
+            "derelict",
+            "malis",
+            "CRUX",
+            "team#02",
+            "team#0227",
+            "2",
+            "team#256",
+        ] {
+            fill(invalid);
+        }
+        tx.send(RuntimeCommand::RunWave).unwrap();
+        sync().await;
+        assert_eq!(*state.core_items.read(), before);
+        assert!(state.team_items.is_empty());
+        assert_eq!(state.wave.load(Ordering::Relaxed), 2);
+        assert_eq!(*state.wave_time.read(), 3712.);
+        assert_eq!(state.game_stats.read().waves_lasted, 1);
+        fill("crux");
+        fill("team#227");
+        sync().await;
+        assert_eq!(*state.core_items.read(), before);
+        assert_eq!(*state.team_items.get(&2).unwrap(), vec![13000; 22]);
+        assert_eq!(*state.team_items.get(&227).unwrap(), vec![2000; 22]);
+        tx.send(RuntimeCommand::FillItems(None)).unwrap();
+        sync().await;
+        assert_eq!(*state.core_items.read(), vec![4000; 22]);
+        assert!(state.game_stats.read().core_item_count.is_empty());
+        state.stop_hosting();
+        *state.core_items.write() = before.clone();
+        tx.send(RuntimeCommand::RunWave).unwrap();
+        tx.send(RuntimeCommand::FillItems(None)).unwrap();
+        sync().await;
+        assert_eq!(*state.core_items.read(), before);
+        assert_eq!(state.wave.load(Ordering::Relaxed), 2);
     }
 
     fn wave_unit(id: i32, team: u8) -> EnemyUnit {

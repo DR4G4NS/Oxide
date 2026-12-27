@@ -82,7 +82,30 @@ pub(crate) fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
 
 /// Maximum amount of each item shared by `team`'s cores.
 pub(crate) fn core_item_capacity(world: &DynamicWorld, team: u8) -> i32 {
-    let team = if team == 0 { 1 } else { team };
+    capacity_for_owner(world, if team == 0 { 1 } else { team })
+}
+
+/// ServerControl writes the shared module directly. This operation does not
+/// mine or deposit items and must not advance production statistics.
+pub(crate) fn fill_core_items(world: &DynamicWorld, team: u8) -> bool {
+    let capacity = capacity_for_owner(world, team);
+    if capacity == 0 {
+        return false;
+    }
+    if team == 0 {
+        // Neutral tiles deposit to sharded in normal play. An explicit team
+        // name must never redirect a console write to another team's core.
+        world
+            .game_state
+            .team_items
+            .insert(team, vec![capacity; ITEM_COUNT]);
+    } else {
+        *items_for_team_mut(world, team) = vec![capacity; ITEM_COUNT];
+    }
+    true
+}
+
+fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
     let mut cores = team_core_snapshot(world, team);
     // Legacy/custom worlds may expose only `core_position`; preserve that
     // compatibility as a sharded core instead of turning every deposit into

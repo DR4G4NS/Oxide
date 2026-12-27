@@ -113,6 +113,67 @@ public final class SmokeJoin1597 {
         }
     }
 
+    /** Read the same per-team modules the original client receives while paused. */
+    private static final class OperatorTrace {
+        final CountDownLatch done = new CountDownLatch(1);
+        volatile Throwable failure;
+        int stage;
+        int capacity;
+        int[] original;
+
+        void check(StateSnapshotCallPacket packet) {
+            if (done.getCount() == 0) return;
+            try {
+                packet.handled();
+                if (!packet.paused || packet.gameOver) throw new AssertionError("expected a paused game");
+                var input = new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.coreData));
+                var reads = arc.util.io.Reads.get(input);
+                int[] items = null;
+                for (int n = input.readUnsignedByte(); n > 0; n--) {
+                    int team = input.readUnsignedByte();
+                    var module = new mindustry.world.modules.ItemModule();
+                    module.read(reads);
+                    if (team != mindustry.game.Team.sharded.id) continue;
+                    items = new int[Vars.content.items().size];
+                    for (var item : Vars.content.items()) items[item.id] = module.get(item);
+                }
+                if (input.available() != 0 || items == null || items.length != 22) {
+                    throw new AssertionError("incomplete core data");
+                }
+                if (stage == 0) {
+                    // Maze has one sharded core, with no connected storage.
+                    for (var tile : Vars.world.tiles) {
+                        if (tile.build instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild b
+                                && b.team == mindustry.game.Team.sharded && tile == b.tile) {
+                            capacity += b.block.itemCapacity;
+                        }
+                    }
+                    original = items;
+                    if (capacity <= 0 || packet.wave != 1 || java.util.Arrays.stream(items).allMatch(x -> x == capacity)) {
+                        throw new AssertionError("initial wave=" + packet.wave + " capacity=" + capacity);
+                    }
+                    System.out.println("OPERATOR_READY " + Version.buildString());
+                    stage = 1;
+                } else if (stage == 1 && packet.wave == 2) {
+                    if (packet.waveTime != Vars.state.rules.waveSpacing || !java.util.Arrays.equals(original, items)) {
+                        throw new AssertionError("wave reset=" + packet.waveTime + " core=" + java.util.Arrays.toString(items));
+                    }
+                    System.out.println("OPERATOR_WAVE " + Version.buildString());
+                    stage = 2;
+                } else if (stage == 2 && !java.util.Arrays.equals(original, items)) {
+                    if (packet.wave != 2 || java.util.Arrays.stream(items).anyMatch(x -> x != capacity)) {
+                        throw new AssertionError("wave=" + packet.wave + " capacity=" + capacity
+                            + " core=" + java.util.Arrays.toString(items));
+                    }
+                    done.countDown();
+                }
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
+        }
+    }
+
     /** Compare the complete official Rules serializer output to the live
      * client state. Build expectations from the map tags, not the server's
      * top-level live rules, so preset and global override ordering matters. */
@@ -560,11 +621,12 @@ public final class SmokeJoin1597 {
         int connectPort = delayed ? Integer.parseInt(args[2]) : port;
         Possession possession = delayed || (args.length>1 && args[1].equals("possession"))
             ? new Possession(delayed) : null;
-        boolean oldClient = args.length > 1 && args[1].equals("rules-previous");
+        OperatorTrace operator = args.length > 1 && args[1].startsWith("operator-") ? new OperatorTrace() : null;
+        boolean oldClient = args.length > 1 && (args[1].equals("rules-previous") || args[1].equals("operator-previous"));
         RuleTrace trace = args.length > 2 && (oldClient || args[1].equals("rules-current"))
             ? new RuleTrace(args) : null;
         Version.init();
-        String name = mixed || trace != null ? "oxide-" + Version.buildString() : "smoke-join";
+        String name = mixed || trace != null || operator != null ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -646,7 +708,7 @@ public final class SmokeJoin1597 {
                             trace.check(Vars.state.rules);
                             return;
                         }
-                        if (joinOnly || consoleMode || mixed || possession != null || refresh != null || mining != null) {
+                        if (operator != null || joinOnly || consoleMode || mixed || possession != null || refresh != null || mining != null) {
                             return;
                         }
                         connection.sendUDP(snapshot(connection, 1, 1));
@@ -707,7 +769,8 @@ public final class SmokeJoin1597 {
                         moved.viewX = 328f;
                         connection.sendUDP(moved);
                     }
-                } else if (object instanceof StateSnapshotCallPacket) {
+                } else if (object instanceof StateSnapshotCallPacket state) {
+                    if (operator != null && confirmed.get()) operator.check(state);
                     joinedTraffic.countDown();
                 } else if (object instanceof PingResponseCallPacket) {
                     interactionResponses.countDown();
@@ -827,6 +890,14 @@ public final class SmokeJoin1597 {
                         + " confirmed=" + confirmed.get()
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
+            }
+            if (operator != null) {
+                if (!operator.done.await(35, TimeUnit.SECONDS) || operator.failure != null || !client.isConnected()) {
+                    throw new AssertionError("operator stage=" + operator.stage, operator.failure);
+                }
+                System.out.println("SMOKE_OK operator client=" + Version.buildString()
+                    + " paused=true wave=2 items=22 capacity=" + operator.capacity);
+                return;
             }
             if(mining!=null){
                 mining.check(client);

@@ -34,6 +34,36 @@ def check_clients(server, clients, run_dir, start, actions):
             print(text.strip(), flush=True)
 
 
+def check_operator_commands(binary, trial, clients, port):
+    folder = trial / "operator"
+    folder.mkdir()
+    log = folder / "server.log"
+    command = [binary, "--port", str(port), "--no-tui", "--mode", "survival",
+               "--save-file", folder / "world.json"]
+    with running(command, log, console=True) as server, ExitStack() as stack:
+        def send(lines):
+            server.stdin.write((lines + "\n").encode())
+            server.stdin.flush()
+
+        wait_ready(server, log, "Headless Console Ready")
+        send("pause on")
+        wait_ready(server, log, "Console paused the game")
+        active = []
+        for section, (java, _, build) in clients.items():
+            client_log = folder / f"{section}.log"
+            process = stack.enter_context(running([*java, "operator-" + section], client_log))
+            wait_ready(process, client_log, f"OPERATOR_READY {build}")
+            active.append((process, client_log, build))
+        send("fillitems derelict\nrunwve\nyes\nyes")
+        for process, client_log, build in active:
+            wait_ready(process, client_log, f"OPERATOR_WAVE {build}")
+        send("fillitems")
+        for process, client_log, build in active:
+            if process.wait(timeout=15) != 0 or f"SMOKE_OK operator client={build}" not in client_log.read_text():
+                raise RuntimeError(f"incomplete command trace for {build}")
+            print(client_log.read_text().strip(), flush=True)
+
+
 def operator_changes():
     def state(mode="survival"):
         return mode + ":" + json.dumps(overrides, separators=(",", ":"))
@@ -79,6 +109,7 @@ def main():
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("rules", args.port)
     try:
+        check_operator_commands(binary, trial, clients, args.port)
         for mode in ("survival", "sandbox", "attack", "pvp", "editor"):
             run_dir = trial / mode
             run_dir.mkdir()

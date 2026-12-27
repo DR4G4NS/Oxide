@@ -23,6 +23,7 @@ pub struct ConsoleHandler {
     pub admin: Administration,
     pub tick_engine: Arc<TickEngine>,
     pub network: NetworkControl,
+    suggested: parking_lot::Mutex<Option<ServerCommand>>,
 }
 
 impl ConsoleHandler {
@@ -37,6 +38,7 @@ impl ConsoleHandler {
             admin,
             tick_engine,
             network,
+            suggested: parking_lot::Mutex::new(None),
         }
     }
 
@@ -52,6 +54,9 @@ impl ConsoleHandler {
 
         while let Ok(Some(line)) = lines.next_line().await {
             if let Some(cmd) = ServerCommand::parse(&line) {
+                if matches!(cmd, ServerCommand::Status | ServerCommand::Help) {
+                    self.suggested.lock().take();
+                }
                 match cmd {
                     ServerCommand::Status => {
                         // The status sampling state lives in the loop so UPS
@@ -82,6 +87,10 @@ impl ConsoleHandler {
         println!("--- Mindustry Server Commands ---");
         println!("help               - Display this help message");
         println!("status             - Print server CPU/TPS and player stats");
+        println!("runwave            - Spawn the next wave immediately");
+        println!("fillitems [team]   - Fill the team's shared core inventory");
+        println!("dumpsettings       - List server settings");
+        println!("yes                - Run the most recent suggested command");
         println!("players            - List connected players (name/uuid/ip/admin)");
         println!("host [map] [mode]  - Start hosting or hot-switch map");
         println!("stop               - Disconnect all players and stop hosting");
@@ -123,6 +132,17 @@ impl ConsoleHandler {
     /// The caller owns the event loop, which lets a TUI restore raw mode and
     /// the alternate screen before `main` returns.
     pub async fn handle_command(&self, cmd: ServerCommand) -> bool {
+        let previous = self.suggested.lock().take();
+        let cmd = match cmd {
+            ServerCommand::Yes => match previous {
+                Some(command) => command,
+                None => {
+                    println!("No suggested command to run.");
+                    return false;
+                }
+            },
+            cmd => cmd,
+        };
         let exit_requested = matches!(&cmd, ServerCommand::Exit);
         match cmd {
             ServerCommand::Help => self.print_help(),
@@ -269,6 +289,28 @@ impl ConsoleHandler {
                     }
                 }
             },
+            ServerCommand::RunWave => self.network.send(RuntimeCommand::RunWave),
+            ServerCommand::FillItems { team } => self.network.send(RuntimeCommand::FillItems(team)),
+            ServerCommand::DumpSettings => {
+                self.manage_config(None, None);
+                println!(
+                    "| strict: {}",
+                    self.state.strict_mode.load(Ordering::Relaxed)
+                );
+                println!("| whitelist: {}", self.admin.is_whitelist_enabled());
+                println!("| shuffle: {}", self.admin.shuffle_mode());
+                println!(
+                    "| autosaveIntervalSeconds: {}",
+                    self.admin.autosave_interval_secs()
+                );
+                println!("| roundWaitTicks: {}", self.admin.round_wait_ticks());
+                println!("| mapRotation: {:?}", self.admin.map_list());
+                println!("| mapIndex: {}", self.admin.map_index());
+                for (key, value) in self.admin.rules_overrides_snapshot() {
+                    println!("| rules.{key}: {value}");
+                }
+            }
+            ServerCommand::Yes => unreachable!("suggestions cannot chain"),
             ServerCommand::Waves { wave } => match wave {
                 Some(wave) => {
                     self.state.wave.store(wave, Ordering::Relaxed);
@@ -378,7 +420,12 @@ impl ConsoleHandler {
                 }
             },
             ServerCommand::Unknown(u) => {
-                println!("Unknown command: '{}'. Type 'help' for command list.", u);
+                if let Some((name, command)) = ServerCommand::suggest(&u) {
+                    *self.suggested.lock() = Some(command);
+                    println!("Command not found. Did you mean '{name}'? Type 'yes' to run it.");
+                } else {
+                    println!("Unknown command: '{}'. Type 'help' for command list.", u);
+                }
             }
         }
         exit_requested
@@ -923,6 +970,73 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let network = NetworkControl { sender: tx };
         (ConsoleHandler::new(state, admin, tick_engine, network), rx)
+    }
+
+    #[tokio::test]
+    async fn manual_waves_and_team_fills_preserve_arguments_across_one_confirmation() {
+        let (handler, mut rx) = harness("suggest");
+        for bad in [
+            "runwave 1",
+            "fillitems crux sharded",
+            "dumpsettings name",
+            "yes yes",
+        ] {
+            assert!(matches!(
+                ServerCommand::parse(bad),
+                Some(ServerCommand::Unknown(_))
+            ));
+            assert!(ServerCommand::suggest(bad).is_none());
+        }
+        for (typo, expected) in [
+            ("runwve", RuntimeCommand::RunWave),
+            (
+                "fillitms team#227",
+                RuntimeCommand::FillItems(Some("team#227".into())),
+            ),
+        ] {
+            assert!(
+                !handler
+                    .handle_command(ServerCommand::parse(typo).unwrap())
+                    .await
+            );
+            assert!(rx.is_empty());
+            assert!(!handler.handle_command(ServerCommand::Yes).await);
+            match (rx.try_recv().unwrap(), expected) {
+                (RuntimeCommand::RunWave, RuntimeCommand::RunWave) => (),
+                (
+                    RuntimeCommand::FillItems(Some(got)),
+                    RuntimeCommand::FillItems(Some(expected)),
+                ) => assert_eq!(got, expected),
+                (actual, expected) => panic!("expected {expected:?}, got {actual:?}"),
+            }
+            assert!(!handler.handle_command(ServerCommand::Yes).await);
+            assert!(rx.is_empty());
+        }
+        for command in ["fillitems", "dumpsettings"] {
+            assert!(
+                !handler
+                    .handle_command(ServerCommand::parse(command).unwrap())
+                    .await
+            );
+        }
+        assert!(matches!(rx.try_recv(), Ok(RuntimeCommand::FillItems(None))));
+        for text in [
+            "runwve",
+            "status",
+            "yes",
+            "fillitemsx",
+            "help",
+            "yes",
+            "ye",
+            "yes",
+        ] {
+            assert!(
+                !handler
+                    .handle_command(ServerCommand::parse(text).unwrap())
+                    .await
+            );
+        }
+        assert!(rx.is_empty());
     }
 
     fn register(admin: &Administration, uuid: &str, name: &str, ip: &str) {

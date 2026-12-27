@@ -1634,6 +1634,8 @@ pub enum RuntimeCommand {
     Kick(String),
     Say(String),
     GameOver,
+    RunWave,
+    FillItems(Option<String>),
     SpawnEnemy {
         unit: String,
         count: u32,

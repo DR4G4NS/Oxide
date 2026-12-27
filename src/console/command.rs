@@ -34,6 +34,13 @@ pub enum ServerCommand {
         message: String,
     },
     GameOver,
+    /// Immediate manual wave. This also runs when automatic waves are disabled.
+    RunWave,
+    FillItems {
+        team: Option<String>,
+    },
+    DumpSettings,
+    Yes,
     Waves {
         wave: Option<u32>,
     },
@@ -162,7 +169,91 @@ fn parse_pause_arg(args: &[&str]) -> Option<bool> {
     }
 }
 
+// In registration order, so ties in edit distance resolve consistently.
+const COMMANDS: &[&str] = &[
+    "help",
+    "version",
+    "exit",
+    "stop",
+    "host",
+    "maps",
+    "reloadmaps",
+    "status",
+    "say",
+    "pause",
+    "rules",
+    "dumpsettings",
+    "fillitems",
+    "playerlimit",
+    "config",
+    "subnet-ban",
+    "whitelist",
+    "shuffle",
+    "nextmap",
+    "kick",
+    "ban",
+    "bans",
+    "unban",
+    "pardon",
+    "admin",
+    "admins",
+    "players",
+    "runwave",
+    "loadautosave",
+    "load",
+    "save",
+    "saves",
+    "gameover",
+    "yes",
+    "dos-ban",
+    "waves",
+    "spawn",
+    "team",
+    "mode",
+    "time",
+    "save-msav",
+    "resume",
+    "quit",
+];
+
+fn distance(word: &str, command: &str) -> usize {
+    let mut costs: Vec<_> = (0..=command.len()).collect();
+    for (i, letter) in word.chars().enumerate() {
+        let mut diagonal = costs[0];
+        costs[0] = i + 1;
+        for (j, candidate) in command.chars().enumerate() {
+            let old = costs[j + 1];
+            costs[j + 1] = (diagonal + usize::from(letter != candidate)).min(old.min(costs[j]) + 1);
+            diagonal = old;
+        }
+    }
+    costs[command.len()]
+}
+
 impl ServerCommand {
+    /// Only suggest a corrected command if the unmodified arguments parse.
+    /// Never reinterpret a valid command with bad arguments as another one.
+    pub(super) fn suggest(line: &str) -> Option<(&'static str, Self)> {
+        let input = line.trim();
+        let verb = input.split_whitespace().next()?;
+        let name = verb.to_ascii_lowercase();
+        if COMMANDS.contains(&name.as_str()) || name.len() > 24 {
+            return None;
+        }
+        let (edits, nearest) = COMMANDS
+            .iter()
+            .map(|&cmd| (distance(&name, cmd), cmd))
+            .min_by_key(|x| x.0)?;
+        if edits > 2 || nearest == "yes" {
+            return None;
+        }
+        let corrected = Self::parse(&format!("{nearest}{}", &input[verb.len()..]))?;
+        if matches!(corrected, Self::Unknown(_)) {
+            return None;
+        }
+        Some((nearest, corrected))
+    }
+
     pub fn parse(input: &str) -> Option<Self> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
@@ -230,6 +321,16 @@ impl ServerCommand {
                 Some(ServerCommand::Say { message })
             }
             "gameover" => Some(ServerCommand::GameOver),
+            "runwave" if args.is_empty() => Some(Self::RunWave),
+            "fillitems" => match args {
+                [] => Some(Self::FillItems { team: None }),
+                [team] => Some(Self::FillItems {
+                    team: Some((*team).to_owned()),
+                }),
+                _ => None,
+            },
+            "dumpsettings" if args.is_empty() => Some(Self::DumpSettings),
+            "yes" if args.is_empty() => Some(Self::Yes),
             "players" => Some(ServerCommand::Players),
             "bans" => Some(ServerCommand::Bans),
             "pause" => parse_pause_arg(args)
