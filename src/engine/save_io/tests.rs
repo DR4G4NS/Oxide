@@ -1,3 +1,4 @@
+mod unit_history;
 use super::*;
 use std::path::Path;
 
@@ -1534,4 +1535,34 @@ fn rust_save12_empty_patches_round_trip_read_map() {
     let (meta, tiles) = SaveIO::read_map(&bytes[..]).unwrap();
     assert_eq!(meta.version, 12);
     assert_eq!(tiles.len(), 4);
+}
+
+#[test]
+fn editor_metadata_is_the_only_supported_nonempty_patch() {
+    fn record(kind: u8, path: &str, embedded: bool, body: &str) -> Vec<u8> {
+        let mut v = vec![0, 0, 0, 2, 0, 0, 0, 1, kind];
+        v.extend_from_slice(&(path.len() as u16).to_be_bytes());
+        v.extend_from_slice(path.as_bytes());
+        v.push(embedded as u8);
+        v.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        v.extend_from_slice(body.as_bytes());
+        v
+    }
+    let name = r#"{"name":"Patch0"}"#;
+    let mut patch = record(0, "patch-name.json", true, name);
+    SaveIO::validate_patches_region(13, &patch).unwrap();
+    for length in 0..patch.len() {
+        assert!(SaveIO::validate_patches_region(13, &patch[..length]).is_err());
+    }
+    patch.push(1);
+    for invalid in [
+        patch,
+        record(1, "test.json", true, name),
+        record(0, "../test.json", true, name),
+        record(0, "test.json", false, name),
+        record(0, "test.json", true, r#"{"name":"a","block":{"duo":{}}}"#),
+        record(0, "test.json", true, r#"{"name":"a","name":"b"}"#),
+    ] {
+        assert!(SaveIO::validate_patches_region(13, &invalid).is_err());
+    }
 }

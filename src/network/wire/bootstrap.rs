@@ -379,10 +379,14 @@ pub(crate) fn prepare_round(
             (rules, warnings, mode, None)
         }
         None => {
-            let (rules, warnings) = crate::network::units::parse_wave_rules_report(&metadata.rules);
+            let (mut rules, warnings) =
+                crate::network::units::parse_wave_rules_report(&metadata.rules);
             if warnings.iter().any(|w| w == "rules JSON does not parse") {
                 return Err(Error::new(ErrorKind::InvalidData, "invalid saved rules"));
             }
+            // SaveVersion.readRules replaces even an explicit empty list
+            // with the default waves before sending the map to a client.
+            rules.apply_map_spawns();
             let round = crate::engine::msav_roundtrip::resume::Round::read(&metadata, &rules)?;
             (rules, warnings, round.mode, Some(round))
         }
@@ -816,7 +820,7 @@ fn switch_match(
     if let HostMapSource::Msav(msav) = &source {
         crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
         crate::network::simulation::remaining::restore_pending_from_construct(&world);
-        crate::network::buildings::power::normalize_power_links(&world);
+        crate::network::buildings::power::restore_saved_links(&world);
     }
 
     crate::network::fog::update(&world, 3.);

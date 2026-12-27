@@ -93,7 +93,7 @@ fn scenario(mode: u8, wave: u32) -> DynamicWorld {
                 rules.spawn_groups.push(MapSpawnGroup {
                     unit_type: kind,
                     begin: 0,
-                    end: u32::MAX,
+                    end: i32::MAX,
                     spacing: 1,
                     max: 40,
                     scaling: 1000.,

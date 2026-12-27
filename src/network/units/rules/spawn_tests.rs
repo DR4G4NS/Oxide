@@ -56,6 +56,9 @@ fn stock_and_edited_wave_groups_match_counts_shields_and_rejoin() {
         json!([{"type":"pulsar","spacing":2,"scaling":0.1,"max":10},
             {"type":"horizon","begin":44,"end":138,"amount":12,"max":0},
             {"type":"fortress","amount":3,"max":12,"spacing":12,"shields":55.5,"shieldScaling":0.125}]),
+        json!([{"type":"dagger","begin":-5,"end":5,"spacing":2,"scaling":2.,"shieldScaling":0.5},
+            {"type":"nova","begin":-12,"end":-1},
+            {"type":"flare","begin":-1,"max":12,"scaling":1.,"shieldScaling":1.}]),
         serde_json::Value::Array((1..=crate::game::status::STATUS_DYNAMIC).map(|id|
             json!({"type":"dagger","begin":id,"spacing":id,"effect":crate::game::status::status_name(id)})).collect()),
     ];
@@ -105,7 +108,7 @@ fn stock_and_edited_wave_groups_match_counts_shields_and_rejoin() {
             }
         }
     }
-    assert_eq!(stats, [8, 65, 5808, 11893, 125222]);
+    assert_eq!(stats, [9, 68, 6534, 12621, 133875]);
     if let Some(dir) = std::env::var_os("OXIDE_SPAWN_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("spawns.bin"), data).unwrap();
     }

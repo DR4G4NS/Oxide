@@ -91,7 +91,11 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
         }
     }
     crate::network::combat::enemy::restore_base_buildings(world, &loaded.base_building_health);
-    crate::network::buildings::power::normalize_power_links(world);
+    if loaded.core_team_order.is_some() {
+        crate::network::buildings::power::restore_saved_links(world);
+    } else {
+        crate::network::buildings::power::normalize_power_links(world);
+    }
     crate::network::units::mining::reload_ores(world);
 }
 

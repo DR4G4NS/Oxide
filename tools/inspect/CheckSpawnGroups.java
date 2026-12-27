@@ -77,7 +77,7 @@ public final class CheckSpawnGroups {
         CheckTerrain.init();
         Core.files=new arc.mock.MockFiles();
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"spawns.bin"))))){
-            for(int i=0;i<8;i++)test(in);
+            for(int i=0;i<9;i++)test(in);
             if(in.read()!=-1)throw new IOException("extra spawn data");
         }
         System.out.println("OK spawns build="+Version.buildString()+" cases="+cases+" groups="+groups+

@@ -472,7 +472,10 @@ impl NetworkListener {
                 }
             }
         }
-        if crate::network::core_inventory::clamp_core_inventories(&world) {
+        if crate::network::core_inventory::normalize_loaded_inventories(
+            &world,
+            loaded.core_team_order.is_some(),
+        ) {
             info!("Clamped persisted core inventory to the loaded core topology");
             world.persistence_dirty.store(true, Ordering::Relaxed);
         }

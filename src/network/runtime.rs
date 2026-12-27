@@ -342,7 +342,10 @@ pub fn spawn_runtime_commands(
                         if let Some(items) = loaded.core_items {
                             *world.game_state.core_items.write() = items;
                         }
-                        if crate::network::core_inventory::clamp_core_inventories(&world) {
+                        if crate::network::core_inventory::normalize_loaded_inventories(
+                            &world,
+                            loaded.core_team_order.is_some(),
+                        ) {
                             world.persistence_dirty.store(true, Ordering::Relaxed);
                         }
                         if let Some(simulation_time) = loaded.simulation_time {

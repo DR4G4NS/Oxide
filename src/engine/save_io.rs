@@ -3,6 +3,7 @@
 mod nested;
 mod terrain;
 
+use super::world_stream::entity_content::EntityContent;
 use byteorder::{BigEndian, ReadBytesExt};
 use flate2::read::ZlibDecoder;
 use std::collections::HashMap;
@@ -83,7 +84,7 @@ impl SaveIO {
         let vanilla_empty = match version {
             11 => patches == [0u8],
             12 => patches.len() == 12 && patches[4..] == [0, 0, 0, 0, 0, 0, 0, 0],
-            13.. => patches == [0, 0, 0, 2, 0, 0, 0, 0],
+            13.. => Self::metadata_only_patches(patches),
             _ => true,
         };
         if vanilla_empty {
@@ -91,9 +92,54 @@ impl SaveIO {
         } else {
             Err(Error::new(
                 ErrorKind::Unsupported,
-                "maps with data patches or external assets are outside the certified vanilla 159.7 host scope",
+                "content changes and external map assets are unsupported",
             ))
         }
+    }
+
+    /// An editor-created patch can have a display name and no content.
+    /// Check its entire bounded record. No path is opened, cached or exported.
+    fn metadata_only_patches(mut bytes: &[u8]) -> bool {
+        fn take<'a>(data: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
+            data.split_off(..len)
+        }
+        fn number(data: &mut &[u8]) -> Option<u32> {
+            Some(u32::from_be_bytes(take(data, 4)?.try_into().ok()?))
+        }
+        fn check(data: &mut &[u8]) -> Option<()> {
+            if number(data)? != 2 {
+                return None;
+            }
+            let count = number(data)?;
+            if count > 4096 {
+                return None;
+            }
+            for _ in 0..count {
+                if take(data, 1)? != [0] {
+                    return None;
+                }
+                let len = u16::from_be_bytes(take(data, 2)?.try_into().ok()?);
+                let path = std::str::from_utf8(take(data, len.into())?).ok()?;
+                if !path.ends_with(".json")
+                    || path.contains(['/', '\\', '\0'])
+                    || take(data, 1)? != [1]
+                {
+                    return None;
+                }
+                let size = number(data)? as usize;
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct PatchName<'a> {
+                    name: &'a str,
+                }
+                let patch: PatchName<'_> = serde_json::from_slice(take(data, size)?).ok()?;
+                if patch.name.is_empty() {
+                    return None;
+                }
+            }
+            data.is_empty().then_some(())
+        }
+        check(&mut bytes).is_some()
     }
 
     fn read_patches_region<R: Read>(reader: &mut R, version: i32) -> Result<(), Error> {
@@ -1750,6 +1796,14 @@ pub(crate) fn read_payload_at_depth<R: crate::network::codec::Reads + std::io::S
     input: &mut R,
     depth: usize,
 ) -> std::io::Result<Option<crate::network::world::CarriedPayload>> {
+    read_saved_payload(input, depth, &EntityContent::default())
+}
+
+fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
+    input: &mut R,
+    depth: usize,
+    ids: &EntityContent,
+) -> std::io::Result<Option<crate::network::world::CarriedPayload>> {
     use crate::network::world::CarriedPayload;
     if !input.read_bool()? {
         return Ok(None);
@@ -1763,7 +1817,7 @@ pub(crate) fn read_payload_at_depth<R: crate::network::codec::Reads + std::io::S
     match input.read_b()? {
         0 => {
             let class_id = input.read_b()?;
-            let unit = read_unit_at_depth(input, class_id, depth + 1)?;
+            let unit = read_unit_at_depth(input, class_id, depth + 1, ids)?;
             Ok(Some(CarriedPayload::Unit(unit)))
         }
         1 => Ok(Some(CarriedPayload::Build(nested::read(input, depth + 1)?))),
@@ -1897,9 +1951,11 @@ pub(crate) fn read_unit_write_preamble<R: crate::network::codec::Reads>(
             "unsupported unit class or revision",
         ));
     }
-    let current = revision == latest;
+    // Revisions are local to each generated entity class. The final
+    // changes (abilities added, aim fields, ammo removed) were shared.
+    let age = latest - revision;
     let mut ability_data = Vec::new();
-    if current || revision >= 5 {
+    if age <= 2 {
         let count = input.read_b()?;
         if count > 127 {
             return Err(Error::new(ErrorKind::InvalidData, "invalid ability count"));
@@ -1907,31 +1963,30 @@ pub(crate) fn read_unit_write_preamble<R: crate::network::codec::Reads>(
         for _ in 0..count {
             ability_data.push(input.read_f()?);
         }
-    } else {
-        // Legacy units had one or two fixed floats in the preamble.
-        input.read_f()?;
-        if revision < 4 {
-            input.read_f()?;
-        }
+    }
+    if age > 0 {
+        input.read_f()?; // retired ammo
+    }
+    if age > 3 {
+        input.read_f()?; // retired armor
     }
     let owner = if matches!(class_id, 36 | 49) {
         input.read_i()?
     } else {
         -1
     };
-    let mech_base_rotation =
-        if (class_id == 4 && revision >= 7) || (current && matches!(class_id, 17 | 19 | 32)) {
-            let angle = input.read_f()?;
-            if !angle.is_finite() {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    "non-finite chassis rotation",
-                ));
-            }
-            Some(angle)
-        } else {
-            None
-        };
+    let mech_base_rotation = if matches!(class_id, 4 | 17 | 19 | 32) {
+        let angle = input.read_f()?;
+        if !angle.is_finite() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "non-finite chassis rotation",
+            ));
+        }
+        Some(angle)
+    } else {
+        None
+    };
     Ok(UnitPreamble {
         revision,
         ability_data,
@@ -1940,17 +1995,27 @@ pub(crate) fn read_unit_write_preamble<R: crate::network::codec::Reads>(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn read_unit_write<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
     class_id: u8,
 ) -> std::io::Result<crate::network::world::EnemyUnit> {
-    read_unit_at_depth(input, class_id, 0)
+    read_saved_unit(input, class_id, &EntityContent::default())
+}
+
+pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
+    input: &mut R,
+    class_id: u8,
+    ids: &EntityContent,
+) -> std::io::Result<crate::network::world::EnemyUnit> {
+    read_unit_at_depth(input, class_id, 0, ids)
 }
 
 fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
     class_id: u8,
     depth: usize,
+    ids: &EntityContent,
 ) -> std::io::Result<crate::network::world::EnemyUnit> {
     use crate::network::units::controller::read_unit_controller;
     use crate::network::world::EnemyUnit;
@@ -1962,12 +2027,31 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         mech_base_rotation,
     } = read_unit_write_preamble(input, class_id)?;
     let controller = read_unit_controller(input, 0)?;
+    let latest = crate::network::units::controller::unit_save_revision(class_id);
+    let age = latest - revision;
+    // The oldest oct had no deactivated flag and gained flag/mineTile
+    // one revision earlier than the other payload carriers.
+    let oct = class_id == 26;
+    if revision == 0 && latest >= 7 && !oct {
+        input.read_bool()?;
+    }
     let elevation = input.read_f()?;
-    let flag = input.read_d()?;
+    let flag = if latest < 7 || revision >= if oct { 1 } else { 2 } {
+        input.read_d()?
+    } else {
+        0.
+    };
     let health = input.read_f()?;
     let _shooting = input.read_bool()?;
     let lifetime = if class_id == 39 { input.read_f()? } else { 0.0 };
-    let _mine = input.read_i()?;
+    let mine_from = match class_id {
+        2 | 3 | 4 | 20 | 21 | 23 | 24 => 3,
+        26 => 2,
+        _ => 0,
+    };
+    if revision >= mine_from {
+        input.read_i()?;
+    }
     let mounts = input.read_b()? as usize;
     for _ in 0..mounts {
         let _ = input.read_b()?;
@@ -1984,12 +2068,21 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
             ));
         }
         for _ in 0..count {
-            let payload = read_payload_at_depth(input, depth)?
+            let payload = read_saved_payload(input, depth, ids)?
                 .ok_or_else(|| Error::new(ErrorKind::InvalidData, "empty unit payload"))?;
             payloads.push(payload);
         }
     }
-    let plan_count = input.read_i()?;
+    let plans_from = match class_id {
+        2 | 3 | 4 | 20 | 24 => 4,
+        16 => 3,
+        _ => 0,
+    };
+    let plan_count = if revision >= plans_from {
+        input.read_i()?
+    } else {
+        0
+    };
     if !(0..=65_536).contains(&plan_count) {
         return Err(Error::new(
             ErrorKind::InvalidData,
@@ -2003,7 +2096,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         let (block, rotation, config) = if breaking {
             (0i16, 0u8, vec![0])
         } else {
-            let block = input.read_s()?;
+            let block = ids.block(input.read_s()?)?;
             if !crate::game::content::valid_content_id(1, block) {
                 return Err(Error::new(ErrorKind::InvalidData, "invalid plan block"));
             }
@@ -2023,9 +2116,10 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     let rotation = input.read_f()?;
     let shield = input.read_f()?;
     let _spawned = input.read_bool()?;
-    let item = input.read_s()?;
+    let item = ids.item(input.read_s()?)?;
     let amount = input.read_i()?;
-    let statuses = crate::network::units::unit_fields::read_statuses(input)?;
+    let statuses =
+        crate::network::units::unit_fields::read_mapped_statuses(input, |id| ids.status(id))?;
     let team = input.read_b()?;
     let missile_time = if class_id == 39 {
         let age = input.read_f()?;
@@ -2036,7 +2130,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     } else {
         0.0
     };
-    let unit_type = input.read_s()?;
+    let unit_type = ids.unit(input.read_s()?)?;
     if statuses.iter().any(|s| {
         s.dynamic
             .as_ref()
@@ -2049,13 +2143,8 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
             "non-finite speed for mobile unit",
         ));
     }
-    let current = revision == crate::network::units::controller::unit_save_revision(class_id);
-    let update_building = if current || revision >= 3 {
-        input.read_bool()?
-    } else {
-        true
-    };
-    let (velocity_x, velocity_y) = if current || revision >= 4 {
+    let update_building = if age <= 4 { input.read_bool()? } else { true };
+    let (velocity_x, velocity_y) = if age <= 3 {
         (input.read_f()?, input.read_f()?)
     } else {
         (0.0, 0.0)

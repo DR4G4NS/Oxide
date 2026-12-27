@@ -7,8 +7,9 @@
 
 pub(crate) mod resume;
 
+use super::world_stream::entity_content::EntityContent;
 use crate::engine::save_io::{
-    read_unit_write, read_unit_write_preamble, write_msav_complete, MsavWorld,
+    read_saved_unit, read_unit_write_preamble, write_msav_complete, MsavWorld,
 };
 use crate::engine::world_stream;
 use crate::network::simulation::{simulate_logic, simulate_logic_control_leases};
@@ -43,7 +44,7 @@ pub fn load_msav_world(msav: &[u8], save_name: &str) -> std::io::Result<Arc<Dyna
         Ordering::Relaxed,
     );
     crate::network::fog::update(&world, 3.);
-    crate::network::buildings::power::normalize_power_links(&world);
+    crate::network::buildings::power::restore_saved_links(&world);
     crate::network::simulation::remaining::restore_pending_from_construct(&world);
     Ok(Arc::new(world))
 }
@@ -158,8 +159,8 @@ fn encode_world(
 /// - v6–v9 (`ShortChunkSaveVersion`): count i32, chunk length u16, classId + i32 id + body
 /// - v10–v11 (`SaveVersion.readWorldEntities`): count i32, chunk length i32, classId + i32 id + body
 pub fn apply_msav_entities(world: &DynamicWorld, msav: &[u8]) -> std::io::Result<()> {
-    let section = world_stream::msav_world_entity_section(msav)?;
-    apply_msav_world_entity_section(world, &section)?;
+    let (section, ids) = world_stream::msav_entity_data(msav)?;
+    apply_msav_world_entity_section(world, &section, &ids)?;
     world.restore_payload_ids();
     Ok(())
 }
@@ -167,6 +168,7 @@ pub fn apply_msav_entities(world: &DynamicWorld, msav: &[u8]) -> std::io::Result
 fn apply_msav_world_entity_section(
     world: &DynamicWorld,
     section: &world_stream::MsavWorldEntitySection,
+    ids: &EntityContent,
 ) -> std::io::Result<()> {
     let save_version = section.save_version;
     let bytes = section.bytes.as_slice();
@@ -245,9 +247,9 @@ fn apply_msav_world_entity_section(
                 crate::network::wire::weather::restore_entity(world, assigned_id, body)?
             }
             WorldEntitySlot::Fire => restore_fire(world, assigned_id, body)?,
-            WorldEntitySlot::Puddle => restore_puddle(world, assigned_id, body)?,
+            WorldEntitySlot::Puddle => restore_puddle(world, assigned_id, body, ids)?,
             WorldEntitySlot::Unit => {
-                restore_unit(world, assigned_id, class_id, body)?;
+                restore_unit(world, assigned_id, class_id, body, ids)?;
                 restored_units.push(assigned_id);
             }
             WorldEntitySlot::Skip => {}
@@ -513,13 +515,18 @@ fn restore_fire(world: &DynamicWorld, entity_id: i32, body: &[u8]) -> std::io::R
     Ok(())
 }
 
-fn restore_puddle(world: &DynamicWorld, entity_id: i32, body: &[u8]) -> std::io::Result<()> {
+fn restore_puddle(
+    world: &DynamicWorld,
+    entity_id: i32,
+    body: &[u8],
+    ids: &EntityContent,
+) -> std::io::Result<()> {
     use crate::network::buildings::puddles::PuddleState;
     use crate::network::codec::Reads;
     let mut cursor = Cursor::new(body);
     let _rev = cursor.read_s()?;
     let amount = cursor.read_f()?;
-    let liquid = cursor.read_s()?;
+    let liquid = ids.liquid(cursor.read_s()?)?;
     let position = cursor.read_i()?;
     let x = cursor.read_f()?;
     let y = cursor.read_f()?;
@@ -545,14 +552,20 @@ fn restore_puddle(world: &DynamicWorld, entity_id: i32, body: &[u8]) -> std::io:
     Ok(())
 }
 
-fn restore_unit(world: &DynamicWorld, id: i32, class_id: u8, body: &[u8]) -> std::io::Result<()> {
+fn restore_unit(
+    world: &DynamicWorld,
+    id: i32,
+    class_id: u8,
+    body: &[u8],
+    ids: &EntityContent,
+) -> std::io::Result<()> {
     let mut cursor = Cursor::new(body);
-    let mut unit = read_unit_write(&mut cursor, class_id)?;
+    let mut unit = read_saved_unit(&mut cursor, class_id, ids)?;
     unit.id = id;
     unit.entity_class = class_id;
     let snapshot = {
         // Re-read the controller from the same body so afterRead can drop
-        // missing refs. `read_unit_write` already applied authority; we still
+        // missing refs. `read_saved_unit` already applied authority; we still
         // run the shared afterRead pipeline for queue pruning.
         let mut again = Cursor::new(body);
         let _ = read_unit_write_preamble(&mut again, class_id)?;
@@ -582,7 +595,7 @@ pub fn tick_campaign(world: &DynamicWorld, ticks: u32) {
             }
         }
     }
-    crate::network::buildings::power::normalize_power_links(world);
+    crate::network::buildings::power::restore_saved_links(world);
 }
 
 /// Observable snapshot compared against the Java 158.1 probe fixture.
@@ -2016,7 +2029,7 @@ public class AstraMsavRules {
             rules.spawn_groups = vec![crate::network::units::MapSpawnGroup {
                 unit_type: 0,
                 begin: 0,
-                end: u32::MAX,
+                end: i32::MAX,
                 spacing: 1,
                 max: 40,
                 scaling: 1.0,

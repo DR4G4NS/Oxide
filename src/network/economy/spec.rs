@@ -332,7 +332,10 @@ pub(crate) fn factory_recipe(block: i16) -> Option<FactoryRecipe> {
 }
 
 pub(crate) fn inventory_total(inventory: &[(i16, i32)]) -> i32 {
-    inventory.iter().map(|(_, amount)| *amount).sum()
+    inventory
+        .iter()
+        .map(|(_, amount)| *amount)
+        .fold(0, i32::saturating_add)
 }
 
 pub(crate) fn inventory_count(inventory: &[(i16, i32)], item: i16) -> i32 {
@@ -344,7 +347,7 @@ pub(crate) fn inventory_count(inventory: &[(i16, i32)], item: i16) -> i32 {
 
 pub(crate) fn inventory_add(inventory: &mut Vec<(i16, i32)>, item: i16, amount: i32) {
     if let Some((_, stored)) = inventory.iter_mut().find(|(stored, _)| *stored == item) {
-        *stored += amount;
+        *stored = stored.saturating_add(amount);
     } else if amount > 0 {
         inventory.push((item, amount));
     }

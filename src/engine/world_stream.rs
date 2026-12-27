@@ -1,3 +1,4 @@
+pub(crate) mod entity_content;
 pub(crate) mod exploration;
 pub(crate) mod markers;
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
@@ -755,23 +756,6 @@ pub(crate) fn replace_team_state(
     Ok(compressed)
 }
 
-fn reject_nonvanilla_patches(version: i32, patches: &[u8]) -> std::io::Result<()> {
-    let vanilla_empty = match version {
-        11 => patches == [0u8],
-        12 => patches.len() == 12 && patches[4..] == [0, 0, 0, 0, 0, 0, 0, 0],
-        13.. => patches == [0, 0, 0, 2, 0, 0, 0, 0],
-        _ => true,
-    };
-    if vanilla_empty {
-        Ok(())
-    } else {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "maps with data patches or external assets are outside the certified vanilla 159.7 host scope",
-        ))
-    }
-}
-
 struct ExtractedMsav {
     save_version: i32,
     meta: Vec<u8>,
@@ -1199,12 +1183,22 @@ pub fn msav_markers(compressed_msav: &[u8]) -> std::io::Result<Vec<u8>> {
 pub fn msav_world_entity_section(
     compressed_msav: &[u8],
 ) -> std::io::Result<MsavWorldEntitySection> {
+    Ok(msav_entity_data(compressed_msav)?.0)
+}
+
+pub(crate) fn msav_entity_data(
+    compressed_msav: &[u8],
+) -> std::io::Result<(MsavWorldEntitySection, entity_content::EntityContent)> {
     let extracted = extract_msav_regions(compressed_msav)?;
-    Ok(MsavWorldEntitySection {
-        save_version: extracted.save_version,
-        mapping: extracted.entity_mapping,
-        bytes: extracted.world_entities,
-    })
+    let ids = entity_content::EntityContent::read(&extracted.content)?;
+    Ok((
+        MsavWorldEntitySection {
+            save_version: extracted.save_version,
+            mapping: extracted.entity_mapping,
+            bytes: extracted.world_entities,
+        },
+        ids,
+    ))
 }
 
 fn extract_msav_regions(compressed_msav: &[u8]) -> std::io::Result<ExtractedMsav> {
@@ -1285,9 +1279,9 @@ fn extract_msav_regions(compressed_msav: &[u8]) -> std::io::Result<ExtractedMsav
     }
     let content = regions[content_region].clone();
     if version == 11 {
-        reject_nonvanilla_patches(version, &regions[2])?;
+        super::save_io::SaveIO::validate_patches_region(version, &regions[2])?;
     } else if version >= 12 {
-        reject_nonvanilla_patches(version, &regions[1])?;
+        super::save_io::SaveIO::validate_patches_region(version, &regions[1])?;
     }
     let map = regions[map_region].clone();
     let (entity_mapping, team_blocks, world_entities) = match version {
@@ -1926,24 +1920,33 @@ fn read_network_map_remapped(
                 let mut liquids = Vec::new();
                 let mut enabled = true;
                 let mut modifiers = crate::game::building::BuildingModifiers::default();
-                if raw_rotation & 0x80 != 0 {
-                    let version = cursor.read_u8()?;
+                let legacy = raw_rotation & 0x80 == 0;
+                if !legacy || block_remap.is_some() {
+                    let version = if legacy { 0 } else { cursor.read_u8()? };
                     if version >= 1 {
                         enabled = cursor.read_u8()? == 1;
                     }
-                    // Versions 0/1 did not persist the module bitmask; it was
-                    // derived from the block's runtime module set.  The network
-                    // reader intentionally has no content registry at this
-                    // stage, so do not guess that every optional module exists:
-                    // interpreting arbitrary legacy subclass bytes as modules
-                    // would overrun the bounded building chunk.  We retain the
-                    // legacy module bytes in `extra_data` for later block-aware
-                    // decoding and consume only the legacy consume flag below.
-                    let module_bits = if version >= 2 { cursor.read_u8()? } else { 0 };
+                    // BuildingComp derives these bits from the loaded block
+                    // before base revision 2. During an offset-only scan the
+                    // input ID may still belong to an older content table.
+                    let module_bits = if version >= 2 {
+                        cursor.read_u8()?
+                    } else if block_remap.is_some() {
+                        let stats = crate::game::content::block_stats(block);
+                        u8::from(stats.has_items)
+                            | (u8::from(stats.has_power) << 1)
+                            | (u8::from(stats.has_liquids) << 2)
+                    } else {
+                        0
+                    };
                     if module_bits & 1 != 0 {
-                        let count = read_module_count(cursor, false)?;
+                        let count = read_module_count(cursor, legacy)?;
                         for _ in 0..count {
-                            let item = cursor.read_i16::<BigEndian>()?;
+                            let item = if legacy {
+                                i16::from(cursor.read_u8()?)
+                            } else {
+                                cursor.read_i16::<BigEndian>()?
+                            };
                             let amount = cursor.read_i32::<BigEndian>()?;
                             if item >= 0 && amount > 0 {
                                 inventory.push((item, amount));
@@ -1961,9 +1964,13 @@ fn read_network_map_remapped(
                         }
                     }
                     if module_bits & 4 != 0 {
-                        let count = read_module_count(cursor, false)?;
+                        let count = read_module_count(cursor, legacy)?;
                         for _ in 0..count {
-                            let liquid = cursor.read_i16::<BigEndian>()?;
+                            let liquid = if legacy {
+                                i16::from(cursor.read_u8()?)
+                            } else {
+                                cursor.read_i16::<BigEndian>()?
+                            };
                             let amount = cursor.read_f32::<BigEndian>()?;
                             if liquid >= 0 && amount.is_finite() && amount > 0.0 {
                                 liquids.push((liquid, amount));

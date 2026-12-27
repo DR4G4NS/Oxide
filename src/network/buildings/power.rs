@@ -411,9 +411,8 @@ pub fn autolink_after_placement(world: &DynamicWorld, position: i32) -> bool {
 /// Self-healing relink for power nodes/sources (round 74): prunes stale
 /// links (targets that were deconstructed or lost their power role) and
 /// tops the link list up from nearby buildings, mirroring the official
-/// placement autolink. Runs periodically from the world loop so links
-/// missed by a placement path repair themselves instead of leaving the
-/// graph split (drills without power, sandbox sources that never connect).
+/// placement autolink. Only placement or a repair request should trigger
+/// this search. A deliberate disconnect must outlive subsequent ticks.
 pub fn relink_power_node(world: &DynamicWorld, position: i32) -> bool {
     let Some(placed) = tile_at(world, position) else {
         return false;
@@ -588,6 +587,24 @@ pub fn relink_after_insulated_removed(
         occupied.to_vec()
     };
     relink_autolink_nodes_near(world, &cells)
+}
+
+/// Restore a saved graph without running PowerNode.placed. Reconnecting a
+/// deliberately isolated node could start a factory or discharge a battery.
+/// An invalid coordinate cannot belong to this map. Keep link order intact.
+pub(crate) fn restore_saved_links(world: &DynamicWorld) {
+    let mut nodes = Vec::new();
+    for mut tile in world.tiles.iter_mut() {
+        tile.power_links.retain(|pos| {
+            (0..world.width).contains(&(pos >> 16)) && (0..world.height).contains(&(pos & 0xffff))
+        });
+        if is_power_node(tile.block) {
+            nodes.push(tile.position);
+        }
+    }
+    for node in nodes {
+        sync_node_config_with_links(world, node);
+    }
 }
 
 /// Repairs persisted PowerNode state before a loaded world is published.

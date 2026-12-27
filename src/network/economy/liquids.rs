@@ -435,24 +435,26 @@ pub(crate) fn accept_liquid_from(
             return 0.0;
         }
     }
-    let switch_threshold = if is_conduit(target.block)
-        || is_liquid_router(target.block)
-        || is_liquid_bridge(target.block)
+    // LiquidModule.add switches the current liquid but leaves residual
+    // quantities in their original slots. Capacity applies per liquid.
+    if is_conduit(target.block) || is_liquid_router(target.block) || is_liquid_bridge(target.block)
     {
-        0.2
-    } else {
-        0.0001
-    };
-    if target.liquid_amount >= switch_threshold && target.stored_liquid != liquid {
-        return 0.0;
+        if target.liquid_amount >= 0.2 && target.stored_liquid != liquid {
+            return 0.0;
+        }
+        let current = if target.stored_liquid == liquid {
+            target.liquid_amount
+        } else {
+            stored_liquid_amount(&target, liquid)
+        };
+        let accepted = amount.max(0.).min((capacity - current).max(0.));
+        if accepted > 0. {
+            crate::network::buildings::base::set_liquid(&mut target, liquid, current + accepted);
+        }
+        return accepted;
     }
-    if (is_conduit(target.block)
-        || is_liquid_router(target.block)
-        || is_liquid_bridge(target.block))
-        && target.stored_liquid != liquid
-    {
-        target.liquid_amount = 0.0;
-        target.stored_liquid = -1;
+    if target.liquid_amount >= 0.0001 && target.stored_liquid != liquid {
+        return 0.0;
     }
     if matches!(target.block, 315 | 316) && liquid != 3 {
         return 0.0;
@@ -702,6 +704,13 @@ pub(crate) fn simulate_liquids(
                             source_liquid,
                             remaining_transfer.max(0.),
                         );
+                    } else if matches!(source.block,286..=294|296..=301) {
+                        let remaining = (source.liquid_amount - accepted).max(0.);
+                        crate::network::buildings::base::set_liquid(
+                            &mut source,
+                            source_liquid,
+                            remaining,
+                        );
                     } else if separate_output {
                         source.output_liquid_amount =
                             (source.output_liquid_amount - accepted).max(0.0);
@@ -730,11 +739,8 @@ pub(crate) fn simulate_liquids(
                     let leaked = source.liquid_amount.max(0.0) / 1.5;
                     if leaked > 0.0001 {
                         let liquid = source.stored_liquid;
-                        source.liquid_amount = (source.liquid_amount - leaked).max(0.0);
-                        if source.liquid_amount <= 0. {
-                            source.liquid_amount = 0.0;
-                            source.stored_liquid = -1;
-                        }
+                        let remaining = (source.liquid_amount - leaked).max(0.);
+                        crate::network::buildings::base::set_liquid(&mut source, liquid, remaining);
                         drop(source);
                         // P1: the leaked liquid becomes an authoritative
                         // puddle on the front tile (official

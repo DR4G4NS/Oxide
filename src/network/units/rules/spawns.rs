@@ -11,12 +11,11 @@ pub(super) fn stock() -> &'static [MapSpawnGroup] {
         include_str!("../../../game/default_spawns.tsv").lines().skip(1).map(|row|{
             let fields: [&str;12]=row.split('\t').collect::<Vec<_>>().try_into().expect("ExportWaves row");
             let [kind,begin,end,spacing,max,scaling,shields,shield_scaling,amount,effect,item,count]=fields;
-            let end:u32=end.parse().unwrap();
             let item:i16=item.parse().unwrap();
             MapSpawnGroup{
                 unit_type:kind.parse().unwrap(),
                 begin:begin.parse().unwrap(),
-                end:if end==i32::MAX as u32{u32::MAX}else{end},
+                end:end.parse().unwrap(),
                 spacing:spacing.parse().unwrap(),max:max.parse().unwrap(),
                 scaling:scaling.parse().unwrap(),shields:shields.parse().unwrap(),
                 shield_scaling:shield_scaling.parse().unwrap(),
@@ -60,7 +59,9 @@ pub(super) fn editor(value: &Value) -> Result<Vec<MapSpawnGroup>, &'static str> 
                         .as_i64()
                         .and_then(|n| i32::try_from(n).ok())
                         .ok_or("expected an integer spawn field")?;
-                    if (key != "spawn" && n < 0) || (key == "team" && n > 255) {
+                    if (!matches!(key, "spawn" | "begin" | "end") && n < 0)
+                        || (key == "team" && n > 255)
+                    {
                         return Err("spawn group field out of range");
                     }
                 }
@@ -113,9 +114,13 @@ pub(super) fn editor(value: &Value) -> Result<Vec<MapSpawnGroup>, &'static str> 
 impl MapSpawnGroup {
     pub(super) fn json(&self) -> Value {
         let mut v = json!({"type":unit_name_from_id(self.unit_type).unwrap_or("dagger")});
+        if self.begin != 0 {
+            v["begin"] = json!(self.begin);
+        }
+        if self.end != i32::MAX {
+            v["end"] = json!(self.end);
+        }
         for (key, n, default) in [
-            ("begin", self.begin, 0),
-            ("end", self.end, u32::MAX),
             ("spacing", self.spacing, 1),
             ("max", self.max, 40),
             ("amount", self.unit_amount, 1),
@@ -129,7 +134,13 @@ impl MapSpawnGroup {
             ("shields", self.shields, 0.),
             ("shieldScaling", self.shield_scaling, 0.),
         ] {
-            if n != default {
+            if n.is_infinite() {
+                v[key] = json!(if n.is_sign_positive() {
+                    "Infinity"
+                } else {
+                    "-Infinity"
+                });
+            } else if n != default {
                 v[key] = json!(n);
             }
         }

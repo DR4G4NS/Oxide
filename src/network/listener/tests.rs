@@ -18097,7 +18097,7 @@ fn w02_spawns_amount_per_overlay_and_drops_missing_filters() {
         rules.spawn_groups = vec![MapSpawnGroup {
             unit_type: 0,
             begin: 0,
-            end: u32::MAX,
+            end: i32::MAX,
             spacing: 1,
             max: 40,
             scaling: 1.0,
@@ -18169,7 +18169,7 @@ fn w03_spawn_geometry_shockwave_and_spawn_effect() {
         rules.spawn_groups = vec![MapSpawnGroup {
             unit_type: 15,
             begin: 0,
-            end: u32::MAX,
+            end: i32::MAX,
             spacing: 1,
             max: 40,
             scaling: 1.0,
@@ -18338,7 +18338,7 @@ fn w05_wave_effects_are_status_only() {
         rules.spawn_groups = vec![MapSpawnGroup {
             unit_type: 0,
             begin: 0,
-            end: u32::MAX,
+            end: i32::MAX,
             spacing: 1,
             max: 40,
             scaling: 1.0,
@@ -20773,9 +20773,7 @@ fn core_inventory_enforces_topology_capacity_and_repairs_legacy_overflow() {
     );
 
     world.game_state.core_items.write()[4] = 117_720;
-    assert!(crate::network::core_inventory::clamp_core_inventories(
-        &world
-    ));
+    assert!(crate::network::core_inventory::normalize_loaded_inventories(&world, false));
     assert_eq!(
         world.game_state.core_items.read()[4],
         13_300,
@@ -21037,7 +21035,7 @@ fn map_wave_spawns_use_loaded_rules_not_maze_table() {
 fn spawn_group_amount_respects_map_max_not_fixed_40() {
     use crate::network::units::MapSpawnGroup;
 
-    let group = |begin: u32, end: u32, spacing: u32, max: u32, scaling: f32, amount: u32| {
+    let group = |begin: i32, end: i32, spacing: u32, max: u32, scaling: f32, amount: u32| {
         MapSpawnGroup {
             unit_type: 1, // mace
             begin,
@@ -21057,12 +21055,12 @@ fn spawn_group_amount_respects_map_max_not_fixed_40() {
     };
     // mace max=120 (like the official `mace 120` late-wave group): the
     // old heuristic cap of 40 must not truncate it. 5 + 100/1/1 = 105.
-    let big = group(0, u32::MAX, 1, 120, 1.0, 5);
+    let big = group(0, i32::MAX, 1, 120, 1.0, 5);
     assert_eq!(map_spawn_group_amount(100, &big), 105);
     assert_eq!(map_spawn_group_amount(200, &big), 120); // capped by max
                                                         // capped group mirrors a map max (e.g. groundZero flare max=40,
                                                         // custom maps may set lower): the cap must be respected.
-    let capped = group(0, u32::MAX, 1, 10, 1.0, 1);
+    let capped = group(0, i32::MAX, 1, 10, 1.0, 1);
     assert_eq!(map_spawn_group_amount(99, &capped), 10);
     // arkyid: begin 14, end 15, max 2, boss. With scaling=1 the amount
     // grows (1 then 2) until end=15; afterwards it stops.
@@ -21072,13 +21070,13 @@ fn spawn_group_amount_respects_map_max_not_fixed_40() {
     assert_eq!(map_spawn_group_amount(15, &boss), 2);
     assert_eq!(map_spawn_group_amount(16, &boss), 0);
     // scaling absent (unitScaling=never): amount stays at unitAmount.
-    let never_scaling = group(0, u32::MAX, 1, 40, i32::MAX as f32, 1);
+    let never_scaling = group(0, i32::MAX, 1, 40, i32::MAX as f32, 1);
     assert_eq!(map_spawn_group_amount(1_000, &never_scaling), 1);
     // spacing 0 in JSON is normalized to 1, like SpawnGroup.getSpawned.
-    let zero_spacing = group(0, u32::MAX, 0, 10, i32::MAX as f32, 1);
+    let zero_spacing = group(0, i32::MAX, 0, 10, i32::MAX as f32, 1);
     assert_eq!(map_spawn_group_amount(7, &zero_spacing), 1);
     // ASTRA W04: max=0 stays zero.
-    let none = group(0, u32::MAX, 1, 0, 1.0, 3);
+    let none = group(0, i32::MAX, 1, 0, 1.0, 3);
     assert_eq!(map_spawn_group_amount(0, &none), 0);
 }
 

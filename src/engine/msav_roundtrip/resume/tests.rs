@@ -150,3 +150,32 @@ fn native_resume_publishes_a_valid_match_and_leaves_a_live_game_alone_on_invalid
     check(&current, false);
     std::fs::remove_file(path()).unwrap();
 }
+
+#[test]
+fn native_stock_above_capacity_survives_a_deposit_and_a_complete_checkpoint() {
+    use crate::network::core_inventory::{
+        core_item_capacity, deposit_core_items, normalize_loaded_inventories,
+    };
+    let original = prepared(GameMode::Survival);
+    let excess = i32::MAX / 2;
+    items_for_team_mut(&original, 1)[0] = excess;
+    let raw = save_msav_world(&original).unwrap();
+    let loaded = load_msav_world(&raw, "oversupply").unwrap();
+    let capacity = core_item_capacity(&loaded, 1);
+    assert!((1..excess).contains(&capacity));
+    for incinerate in [false, true] {
+        loaded.wave_rules.write().core_incinerates = incinerate;
+        assert_eq!(
+            deposit_core_items(&loaded, 1, 0, 50),
+            if incinerate { 50 } else { 0 }
+        );
+        assert_eq!(items_for_team(&loaded, 1)[0], excess);
+    }
+    normalize_loaded_inventories(&loaded, true);
+    assert_eq!(items_for_team(&loaded, 1)[0], excess);
+    let saved = save_msav_world(&loaded).unwrap();
+    let resumed = load_msav_world(&saved, "oversupply").unwrap();
+    assert_eq!(items_for_team(&resumed, 1)[0], excess);
+    normalize_loaded_inventories(&resumed, false);
+    assert_eq!(items_for_team(&resumed, 1)[0], capacity);
+}

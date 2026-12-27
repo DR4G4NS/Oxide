@@ -2951,7 +2951,7 @@ fn spawnwave_setrule_explosion_setprop_mutate_world() {
         rules.spawn_groups = vec![crate::network::units::MapSpawnGroup {
             unit_type: 0,
             begin: 0,
-            end: u32::MAX,
+            end: i32::MAX,
             spacing: 1,
             max: 8,
             // SpawnGroup.never keeps this group at exactly one unit.

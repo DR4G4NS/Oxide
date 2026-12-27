@@ -49,14 +49,33 @@ pub(crate) fn restore_saved_modules(world: &DynamicWorld) {
         let Some(inventory) = world.tiles.get(&pos).map(|t| t.inventory.clone()) else {
             continue;
         };
-        let limit = core_item_capacity(world, team);
+        // CoreBlock.onProximityUpdate leaves amounts untouched during
+        // generation. Stock campaign maps can start above capacity.
         let mut amounts = vec![0; ITEM_COUNT];
         for (item, n) in inventory {
             if let Some(count) = amounts.get_mut(item as usize) {
-                *count = n.clamp(0, limit);
+                *count = n.max(0);
             }
         }
         *items_for_team_mut(world, team) = amounts;
+    }
+    // Linked stores serialize a copy of the same ItemModule. Keep only
+    // the shared ledger live so a checkpoint cannot count or restore
+    // obsolete local copies when the network later changes.
+    let stores: Vec<_> = world
+        .tiles
+        .iter()
+        .filter(|t| !t.inventory.is_empty() && (339..=348).contains(&t.block))
+        .map(|t| t.value().clone())
+        .collect();
+    for store in stores {
+        if crate::game::content::is_core(store.block)
+            || crate::network::economy::storage_linked_to_core(world, &store)
+        {
+            if let Some(mut live) = world.tiles.get_mut(&store.position) {
+                live.inventory.clear();
+            }
+        }
     }
 }
 
@@ -201,9 +220,9 @@ pub(crate) fn deposit_core_items(world: &DynamicWorld, team: u8, item: i16, amou
         items.resize(ITEM_COUNT, 0);
     }
     let stored = &mut items[item as usize];
-    *stored = (*stored).clamp(0, capacity);
-    let stored_amount = amount.min(capacity.saturating_sub(*stored));
-    *stored = stored.saturating_add(stored_amount).min(capacity);
+    *stored = (*stored).max(0);
+    let stored_amount = amount.min(capacity.saturating_sub(*stored).max(0));
+    *stored += stored_amount;
     let accepted = if core_incinerates {
         amount
     } else {
@@ -220,9 +239,9 @@ pub(crate) fn deposit_core_items(world: &DynamicWorld, team: u8, item: i16, amou
     accepted
 }
 
-/// Clamp legacy saves and all team inventories to their current topology.
-/// Returns true when any stored value was repaired.
-pub(crate) fn clamp_core_inventories(world: &DynamicWorld) -> bool {
+/// Partial checkpoints overlay a different topology and need capacity
+/// repair. Complete checkpoints also preserve imported over-capacity stock.
+pub(crate) fn normalize_loaded_inventories(world: &DynamicWorld, complete: bool) -> bool {
     let mut teams: Vec<u8> = world
         .team_core_lists
         .iter()
@@ -246,7 +265,7 @@ pub(crate) fn clamp_core_inventories(world: &DynamicWorld) -> bool {
             changed = true;
         }
         for amount in items.iter_mut() {
-            let repaired = (*amount).clamp(0, capacity);
+            let repaired = (*amount).clamp(0, if complete { i32::MAX } else { capacity });
             changed |= repaired != *amount;
             *amount = repaired;
         }

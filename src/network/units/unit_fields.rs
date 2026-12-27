@@ -91,7 +91,15 @@ pub(crate) fn write_statuses(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn read_statuses(input: &mut impl Reads) -> Result<Vec<ActiveStatus>> {
+    read_mapped_statuses(input, Ok)
+}
+
+pub(crate) fn read_mapped_statuses(
+    input: &mut impl Reads,
+    resolve: impl Fn(i16) -> Result<i16>,
+) -> Result<Vec<ActiveStatus>> {
     let count = input.read_i()?;
     if !(0..=256).contains(&count) {
         return Err(Error::new(
@@ -101,7 +109,7 @@ pub(crate) fn read_statuses(input: &mut impl Reads) -> Result<Vec<ActiveStatus>>
     }
     let mut entries = Vec::with_capacity(count as usize);
     for _ in 0..count {
-        let effect = input.read_s()?;
+        let effect = resolve(input.read_s()?)?;
         let time = input.read_f()?;
         if !crate::game::content::valid_content_id(5, effect) || time.is_nan() {
             return Err(Error::new(ErrorKind::InvalidData, "invalid unit status"));

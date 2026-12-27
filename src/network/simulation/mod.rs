@@ -311,7 +311,14 @@ fn develop_dump(
         .get(&1)
         .map(|core| core.health)
         .unwrap_or(world.core_max_health);
-    let core_items: i32 = world.game_state.core_items.read().iter().sum();
+    let core_items: i64 = world
+        .game_state
+        .core_items
+        .read()
+        .iter()
+        .copied()
+        .map(i64::from)
+        .sum();
     let stats = world.game_state.game_stats.read();
     let ups = window_ticks as f64 / window_secs.max(0.001);
     let rss_mb = std::fs::read_to_string("/proc/self/statm")
@@ -543,13 +550,6 @@ pub fn spawn_world_simulation(
         // P2: Administration lifecycle hooks — periodic autosave slots and
         // game-over -> round wait -> next map rotation.
         let mut last_autosave = std::time::Instant::now();
-        // Round 74: power-node self-heal sweep (stale-link pruning +
-        // autolink top-up), one node per sweep tick to keep the graph cost
-        // tiny. Heals the split-graph cases where a placement path missed
-        // the autolink or a deconstruction left dangling links (drills
-        // losing power, sandbox sources never connecting).
-        let mut last_relink_sweep = std::time::Instant::now();
-        let mut relink_sweep_index = 0usize;
         // Round 74d develop diagnostics dump cadence.
         let mut last_develop_dump = std::time::Instant::now();
         let mut develop_dump_index = 0u64;
@@ -613,53 +613,6 @@ pub fn spawn_world_simulation(
             dirty |= crate::network::economy::generators::run(&world, &connections, delta);
             dirty |= simulate_reactors_with_network(&world, &connections, delta);
             let power = update_power_network(&world, delta);
-            // Round 74f: 3 nodes per 100 ms instead of 1 per 250 ms — with
-            // ~20 nodes the full self-heal cycle used to take 5 s ("los
-            // nodos tardan mucho en linkearse"); now <1 s.
-            if last_relink_sweep.elapsed() >= std::time::Duration::from_millis(100) {
-                last_relink_sweep = std::time::Instant::now();
-                let relink_candidates: Vec<i32> = world
-                    .tiles
-                    .iter()
-                    .filter(|tile| crate::network::buildings::power::is_power_node(tile.block))
-                    .map(|tile| *tile.key())
-                    .collect();
-                for _ in 0..3 {
-                    if relink_candidates.is_empty() {
-                        break;
-                    }
-                    relink_sweep_index %= relink_candidates.len();
-                    let node_position = relink_candidates[relink_sweep_index];
-                    if crate::network::buildings::power::relink_power_node(&world, node_position) {
-                        // Round 74f: push the updated node config to every
-                        // client (TileConfig broadcast) — the client only
-                        // merges power graphs through the PowerNode config
-                        // handler, so live autolink changes must be sent
-                        // explicitly or the new link stays invisible and
-                        // unpowered client-side.
-                        if let Some(config) = world
-                            .tiles
-                            .get(&node_position)
-                            .map(|tile| tile.config.clone())
-                        {
-                            let player_id = world
-                                .player_sessions
-                                .iter()
-                                .next()
-                                .map(|session| session.id)
-                                .unwrap_or(1);
-                            if let Ok(frame) = crate::network::wire::encode_tile_config_broadcast(
-                                player_id,
-                                node_position,
-                                &config,
-                            ) {
-                                broadcast(&connections, frame);
-                            }
-                        }
-                    }
-                    relink_sweep_index += 1;
-                }
-            }
             // P0-03 / P1-B1: LogicAI lease + processor validity — the Rust
             // counterpart of the timeout block at the top of
             // `LogicAI.updateMovement` (LogicAI.java:59-64). Runs before the

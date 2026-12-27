@@ -39,6 +39,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckBuilderReplay.java"),
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckCanyonSave.java"),
+         str(REPO_ROOT / "tools/inspect/CheckCatalog.java"),
+         str(REPO_ROOT / "tools/inspect/CheckUnitHistory.java"),
          str(REPO_ROOT / "tools/inspect/CheckResumeSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckFog.java"),
          str(REPO_ROOT / "tools/inspect/CheckFogSave.java"),
@@ -303,9 +305,12 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
     editions = [("desktop", jar)]
     if server is not None:
         editions.append(("server", server))
+    # Keep the all-map replay bounded even on hosts where the JVM sizes
+    # its heap for physical RAM instead of the container's memory quota.
+    options = ["-Xmx1250m"] if probe == "CheckCatalog" else []
     for edition, artifact in editions:
         checked = subprocess.run(
-            ["java", "-cp", f"{artifact}{os.pathsep}{TOOLS_CLASSES}", probe, str(directory)],
+            ["java", *options, "-cp", f"{artifact}{os.pathsep}{TOOLS_CLASSES}", probe, str(directory)],
             capture_output=True, text=True,
         )
         if checked.returncode or marker not in checked.stdout:
@@ -506,6 +511,19 @@ def main() -> int:
             readback_key="OXIDE_RESUME_READBACK")
         with zipfile.ZipFile(jar_path) as archive:
             (tmp_path / "canyon.msav").write_bytes(archive.read("maps/default/canyon.msav"))
+            catalog = tmp_path / "catalog"
+            catalog.mkdir()
+            names = sorted(name for name in archive.namelist()
+                           if name.startswith("maps/") and name.endswith(".msav"))
+            (catalog / "catalog.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
+            for index, name in enumerate(names):
+                (catalog / f"{index}.msav").write_bytes(archive.read(name))
+        fixture_probe(jar_path, tmp_path, "OXIDE_HISTORY_FIXTURES", [
+            "every_registered_unit_loads_all_its_historical_entity_bodies",
+        ], "CheckUnitHistory", f"OK unit history build={target.build} types=70 classes=25 bodies=532")
+        fixture_probe(jar_path, catalog, "OXIDE_CATALOG_FIXTURES", [
+            "every_stock_map_can_resume_save_and_send_a_client_world",
+        ], "CheckCatalog", f"OK catalog build={target.build} maps=114 tiles=19586152 buildings=718732")
         fixture_probe(jar_path, tmp_path, "OXIDE_CANYON_FIXTURES", [
             "legacy_canyon_reconstructs_an_entire_nucleus_and_survives_a_current_save",
         ], "CheckCanyonSave", f"OK canyon build={target.build} tiles=62500 footprint=25 items=20000 versions=2,13")
@@ -564,7 +582,7 @@ def main() -> int:
         ], "CheckSeparators", f"OK separation build={target.build} cases=20 ticks=21600 snapshots=180 reloads=40 drops=817")
         fixture_probe(jar_path, tmp_path, "OXIDE_SPAWN_FIXTURES", [
             "stock_and_edited_wave_groups_match_counts_shields_and_rejoin",
-        ], "CheckSpawnGroups", f"OK spawns build={target.build} cases=8 groups=65 waves=5808 entries=11893 units=125222")
+        ], "CheckSpawnGroups", f"OK spawns build={target.build} cases=9 groups=68 waves=6534 entries=12621 units=133875")
         fixture_probe(jar_path, tmp_path, "OXIDE_AREA_FIXTURES", [
             "map_area_traces_rules_packets_block_resets_and_bounded_unit_motion",
         ], "CheckMapArea", f"OK map area build={target.build} cases=8 steps=112 packets=72 buildings=1120 motions=4032")

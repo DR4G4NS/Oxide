@@ -74,8 +74,12 @@ pub(crate) fn placed(world: &DynamicWorld, position: i32) {
 
 pub(crate) fn loaded(world: &DynamicWorld) {
     let area = Area::from(&*world.wave_rules.read());
+    // WorldLoadEvent checks Groups.build. Passive buildings can have an
+    // enabled bit from readBase even when they belong to the derelict team.
     for mut tile in world.tiles.iter_mut() {
-        area.check(&mut tile, None);
+        if block_stats(tile.block).update {
+            area.check(&mut tile, None);
+        }
     }
 }
 

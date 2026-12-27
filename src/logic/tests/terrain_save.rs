@@ -257,6 +257,33 @@ fn bundled_maps_stream_with_current_ids_and_one_body_per_center() {
     }
 }
 
+/// The compatibility gate supplies the official maps and compares both
+/// projections with an independent SaveIO load in each supported JAR.
+#[test]
+fn every_stock_map_can_resume_save_and_send_a_client_world() {
+    let Some(dir) = std::env::var_os("OXIDE_CATALOG_FIXTURES") else {
+        return;
+    };
+    let root = std::path::Path::new(&dir);
+    let catalog = std::fs::read_to_string(root.join("catalog.txt")).unwrap();
+    assert_eq!(catalog.lines().count(), 114);
+    for (index, name) in catalog.lines().enumerate() {
+        let raw = std::fs::read(root.join(format!("{index}.msav"))).unwrap();
+        let world = save::load_msav_world(&raw, "catalog")
+            .unwrap_or_else(|error| panic!("load {name}: {error}"));
+        let projection = crate::network::buildings::construction::project_world(&world)
+            .unwrap_or_else(|error| panic!("project {name}: {error}"));
+        std::fs::write(
+            root.join(format!("{index}.net")),
+            personalize(&projection.template),
+        )
+        .unwrap();
+        let saved =
+            save::save_msav_world(&world).unwrap_or_else(|error| panic!("save {name}: {error}"));
+        std::fs::write(root.join(format!("{index}.save")), saved).unwrap();
+    }
+}
+
 fn personalize(template: &[u8]) -> Vec<u8> {
     world_stream::personalize_current_with_state_mode(
         template,

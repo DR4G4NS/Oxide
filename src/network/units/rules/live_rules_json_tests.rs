@@ -101,3 +101,37 @@ fn w04_parses_item_object_team_payloads_legacy_type_and_max_zero() {
         "missing type is dagger"
     );
 }
+
+#[test]
+fn minimal_arc_rules_preserve_campaign_text_colors_and_constant_groups() {
+    let original = r#"{teams:{2:{infiniteResources:true}},ambientLight:00000000,
+    tags:{mission title:Sector 9: "Here",path:base\\one,quoted:"ok, next"},
+    objectives:[{class:Timer,details:Start the first set.,completionLogicCode:setrule wave 1 0 0 100 100\nstop\n}],
+    spawns:[{type:dagger,amount:4,scaling:Infinity},{type:flare,scaling:-Infinity}]}"#;
+    let (rules, issues) = parse_wave_rules_report(original);
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(rules.spawn_groups[0].scaling, f32::INFINITY);
+    assert_eq!(rules.spawn_groups[1].scaling, f32::NEG_INFINITY);
+    let json = serialize_live_rules_json(original, &rules);
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["ambientLight"], "00000000");
+    assert_eq!(v["tags"]["mission title"], "Sector 9: \"Here\"");
+    assert_eq!(v["tags"]["path"], "base\\one");
+    assert_eq!(v["tags"]["quoted"], "ok, next");
+    assert_eq!(v["objectives"][0]["details"], "Start the first set.");
+    assert_eq!(
+        v["objectives"][0]["completionLogicCode"],
+        "setrule wave 1 0 0 100 100\nstop\n"
+    );
+    assert_eq!(parse_wave_rules(&json).spawn_groups, rules.spawn_groups);
+    assert_eq!(arc_json_to_strict(&json), json);
+}
+
+#[test]
+fn old_effect_numbers_only_recognize_historical_boss() {
+    for (number, expected) in [(6, -1), (8, 16), (16, -1)] {
+        let v = format!("{{spawns:[{{type:titan,effect:{number}}}]}}");
+        let rules = parse_wave_rules(&v);
+        assert_eq!(rules.spawn_groups[0].effect, expected);
+    }
+}

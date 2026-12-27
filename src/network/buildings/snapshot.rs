@@ -312,16 +312,13 @@ pub fn encode_simple_power_sync(
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
     let status = power
         .get(&tile.position)
         .copied()
         .unwrap_or(0.0)
         .clamp(0.0, 1.0);
     super::base::header(output, tile, 10)?;
-    output.write_s(0)?; // PowerModule links are reconstructed by the receiving world.
-    output.write_f(status)?;
+    write_power_module(output, tile, status)?;
     let eff = if game_content::block_stats(tile.block).power_usage == 0. {
         1.
     } else {
@@ -897,10 +894,7 @@ pub fn encode_switch_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::
     Ok(())
 }
 
-/// BaseShieldBuild (shield-projector 255, large-shield-projector 256) does
-/// NOT override Building.write, so its sync is exactly the base with a power
-/// module (hasPower = true, consumePower(5f)). Without this codec the blocks
-/// were invisible in the client.
+/// BaseShieldBuild saves its power links and both visual state fields.
 pub fn encode_shield_sync(
     output: &mut Vec<u8>,
     tile: &DynamicTile,
@@ -920,9 +914,7 @@ pub fn encode_shield_sync(
         .unwrap_or(0.0)
         .clamp(0.0, 1.0);
     super::base::header(output, tile, 2 | 8)?;
-    // PowerModule.write: s links.size, i*links, f status.
-    output.write_s(0)?;
-    output.write_f(efficiency)?;
+    write_power_module(output, tile, efficiency)?;
     super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
     // BaseShieldBuild.write tail: smoothRadius converges to radius*efficiency.
     let radius = if tile.block == 256 { 400.0 } else { 200.0 };
@@ -1454,6 +1446,19 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
     if tile.stored_liquid >= 0 && tile.liquid_amount > 0. {
         liquids.push((tile.stored_liquid, tile.liquid_amount));
     }
+    // A transport block can switch to another liquid with up to 0.2
+    // units of the previous one still present. Save every occupied slot.
+    if matches!(tile.block,286..=294|296..=301) {
+        liquids.extend(
+            tile.liquid_inventory
+                .iter()
+                .copied()
+                .filter(|&(id, amount)| {
+                    id != tile.stored_liquid && amount.is_finite() && amount > 0.
+                }),
+        );
+        liquids.sort_unstable_by_key(|entry| entry.0);
+    }
     if tile.block == 189 && tile.output_liquid_amount > 0. {
         if let Some((_, amount)) = liquids.iter_mut().find(|(liquid, _)| *liquid == 3) {
             *amount += tile.output_liquid_amount;
@@ -1674,8 +1679,6 @@ pub fn encode_liquid_block_sync(
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
     let has_power = power_role(tile.block).is_some();
     let efficiency = if has_power {
         power.get(&tile.position).copied().unwrap_or(0.0)
@@ -1685,8 +1688,7 @@ pub fn encode_liquid_block_sync(
     .clamp(0.0, 1.0);
     super::base::header(output, tile, 12 | (u8::from(has_power) << 1))?;
     if has_power {
-        output.write_s(0)?;
-        output.write_f(efficiency)?;
+        write_power_module(output, tile, efficiency)?;
     }
     write_liquid_module(output, tile)?;
     let active = if matches!(tile.block, 283 | 295)

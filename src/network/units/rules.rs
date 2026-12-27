@@ -11,20 +11,22 @@ use super::*;
 
 pub(crate) fn spawn_group_amount(
     wave: u32,
-    begin: u32,
-    end: u32,
+    begin: i32,
+    end: i32,
     spacing: u32,
     scaling: f32,
     base: u32,
     max: u32,
 ) -> u32 {
-    let spacing = spacing.max(1); // official: `if(spacing == 0) spacing = 1;`
-    if wave < begin || wave > end || !(wave - begin).is_multiple_of(spacing) {
+    let wave = wave as i32;
+    let elapsed = wave.wrapping_sub(begin);
+    let spacing = (spacing as i32).max(1);
+    if wave < begin || wave > end || elapsed % spacing != 0 {
         return 0;
     }
     // A Java float-to-int conversion saturates before the signed addition.
     // In particular a zero scaling can overflow the sum to a negative count.
-    let increment = (((wave - begin) / spacing) as f32 / scaling) as i32;
+    let increment = ((elapsed / spacing) as f32 / scaling) as i32;
     ((base as i32).wrapping_add(increment).max(0) as u32).min(max)
 }
 
@@ -79,8 +81,8 @@ pub(crate) const DEFAULT_INITIAL_WAVE_SPACING: f32 = DEFAULT_WAVE_SPACING * 2.0;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MapSpawnGroup {
     pub(crate) unit_type: i16,
-    pub(crate) begin: u32,
-    pub(crate) end: u32,
+    pub(crate) begin: i32,
+    pub(crate) end: i32,
     pub(crate) spacing: u32,
     pub(crate) max: u32,
     pub(crate) scaling: f32,
@@ -1031,20 +1033,23 @@ pub(crate) fn parse_spawn_group(value: &serde_json::Value) -> SpawnGroupParse {
     let unit_amount = integer("unitAmount", integer("amount", 1)).max(0) as u32;
     SpawnGroupParse::Supported(MapSpawnGroup {
         unit_type,
-        begin: integer("begin", 0).max(0) as u32,
-        end: if end >= i32::MAX as i64 {
-            u32::MAX
-        } else {
-            end.max(0) as u32
-        },
+        // Generated campaign groups can start before wave zero. The
+        // negative offset still affects spacing, counts and shields.
+        begin: integer("begin", 0).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        end: end.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
         spacing: integer("spacing", 1).max(1) as u32,
         // ASTRA W04: max=0 is a valid "spawn nobody" value; do not raise it.
         max: integer("max", 40).max(0) as u32,
         scaling: value
             .get("scaling")
             .or_else(|| value.get("unitScaling"))
-            .and_then(serde_json::Value::as_f64)
-            .map(|scaling| scaling as f32)
+            .and_then(|v| match v.as_str() {
+                // Arc reads these strings with JsonValue.getFloat. A group
+                // with infinite scaling keeps the initial amount forever.
+                Some("Infinity") => Some(f32::INFINITY),
+                Some("-Infinity") => Some(f32::NEG_INFINITY),
+                _ => v.as_f64().map(|n| n as f32),
+            })
             .unwrap_or(i32::MAX as f32),
         shields: value
             .get("shields")
@@ -1083,11 +1088,9 @@ pub(crate) fn parse_spawn_group(value: &serde_json::Value) -> SpawnGroupParse {
 fn parse_spawn_effect(value: Option<&serde_json::Value>) -> i16 {
     match value {
         Some(serde_json::Value::String(name)) => status_effect_id_by_name(name),
-        Some(serde_json::Value::Number(n)) => match n.as_i64() {
-            Some(8) => 16, // historical boss id
-            Some(id) => i16::try_from(id).unwrap_or(-1),
-            None => -1,
-        },
+        // SpawnGroup.read recognizes only the historical boss number.
+        // Other old ordinals are unrelated to the current content IDs.
+        Some(serde_json::Value::Number(n)) if n.as_i64() == Some(8) => 16,
         _ => -1,
     }
 }
@@ -1693,25 +1696,33 @@ pub(crate) fn arc_json_to_strict(input: &str) -> String {
                 i += 1;
             }
             _ => {
+                // Arc's minimal format permits spaces, colons and even
+                // internal quotes in values. The writer escapes backslashes
+                // and line breaks before deciding whether it needs quotes.
                 let start = i;
                 while i < bytes.len()
-                    && !matches!(
-                        bytes[i] as char,
-                        '{' | '}' | '[' | ']' | ':' | ',' | '"' | ' ' | '\t' | '\n' | '\r'
-                    )
+                    && !matches!(bytes[i], b'}' | b']' | b',' | b'\n' | b'\r')
+                    && !(expecting_key && bytes[i] == b':')
                 {
                     i += 1;
                 }
-                let token = &input[start..i];
-                let literal =
-                    token.parse::<f64>().is_ok() || matches!(token, "true" | "false" | "null");
+                let token = input[start..i].trim_end();
+                // Only emit valid JSON numbers verbatim. Hex colors such as
+                // 00000000 and the Arc float Infinity must stay strings.
+                let literal = matches!(token, "true" | "false" | "null")
+                    || (matches!(bytes[start], b'-' | b'0'..=b'9')
+                        && serde_json::from_str::<serde_json::Number>(token).is_ok());
                 if expecting_key || !literal {
                     output.push('"');
-                    for ch in token.chars() {
-                        if ch == '"' || ch == '\\' {
+                    let mut chars = token.chars();
+                    while let Some(ch) = chars.next() {
+                        if ch == '"' {
                             output.push('\\');
                         }
                         output.push(ch);
+                        if ch == '\\' {
+                            output.extend(chars.next());
+                        }
                     }
                     output.push('"');
                 } else {
@@ -2093,7 +2104,7 @@ fn groups_at(wave: u32, definitions: &[MapSpawnGroup]) -> Vec<WaveSpawn> {
             spec,
             amount,
             shield: (group.shields
-                + group.shield_scaling * wave.saturating_sub(group.begin) as f32)
+                + group.shield_scaling * (wave as i32).wrapping_sub(group.begin) as f32)
                 .max(0.0),
             status_effect: group.effect,
             spawn: group.spawn,

@@ -4475,6 +4475,48 @@ fn reinforced_pump_on_water_floor_produces_water() {
 }
 
 #[test]
+fn switching_conduit_liquids_preserves_both_slots_and_returns_to_the_residual() {
+    use crate::network::codec::Reads;
+    let world = erekir_test_world();
+    let position = (10 << 16) | 10;
+    let feeder = (6 << 16) | 10;
+    let mut source = erekir_tile(feeder, 298, 0);
+    source.occupied = vec![feeder];
+    world.tiles.insert(feeder, source);
+    for block in [
+        286, 287, 288, 289, 290, 291, 293, 294, 296, 298, 299, 300, 301,
+    ] {
+        let mut tile = erekir_tile(position, block, 0);
+        tile.occupied = vec![position];
+        tile.stored_liquid = 0;
+        tile.liquid_amount = 0.125;
+        world.tiles.insert(position, tile);
+        let supply = |liquid, amount| {
+            accept_liquid_from(
+                &world,
+                (block == 298).then_some(feeder),
+                position,
+                liquid,
+                amount,
+            )
+        };
+        assert_eq!(supply(3, 0.0625), 0.0625, "{block}");
+        assert_eq!(supply(0, 1.), 1., "{block}");
+        assert_eq!(supply(3, 1.), 0., "{block}");
+        let tile = world.tiles.get(&position).unwrap();
+        let mut module = Vec::new();
+        crate::network::buildings::snapshot::write_liquid_module(&mut module, &tile).unwrap();
+        let mut r = std::io::Cursor::new(module.as_slice());
+        assert_eq!(r.read_s().unwrap(), 2, "{block}");
+        for (liquid, level) in [(0, 1.125), (3, 0.0625)] {
+            assert_eq!(r.read_s().unwrap(), liquid);
+            assert_eq!(r.read_f().unwrap(), level);
+        }
+        assert_eq!(r.position() as usize, module.len());
+    }
+}
+
+#[test]
 fn conduit_moves_liquid_forward_by_pressure_and_rejects_front_fill() {
     // SOL-010 / A4: official Conduit semantics — ConduitBuild.updateTile
     // moves liquid FORWARD only (Conduit.java:144-151) with the pressure
