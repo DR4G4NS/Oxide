@@ -224,7 +224,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/mindustry
-          key: mindustry-${{ steps.target.outputs.tag }}-${{ steps.target.outputs.sha }}
+          key: mindustry-${{ steps.target.outputs.tag }}-${{ hashFiles('compat/current.toml') }}
       - name: Resolve and verify official current-target JAR
         id: resolve
         run: |
@@ -239,10 +239,17 @@ jobs:
           previous="$(python3 tools/fetch_current_mindustry.py --previous --output-dir .cache/mindustry --quiet)"
           test -f "$previous"
           echo "MINDUSTRY_PREVIOUS_JAR=$previous" >> "$GITHUB_ENV"
-      - name: Official current-target compatibility gate
-        run: bash tools/compat_jar_gate.sh
-      - name: Previous client compatibility gate
-        run: bash tools/compat_jar_gate.sh --previous
+      - name: Resolve both official headless releases
+        run: |
+          set -euo pipefail
+          server="$(python3 tools/fetch_current_mindustry.py --server --quiet)"
+          previous="$(python3 tools/fetch_current_mindustry.py --previous --server --quiet)"
+          echo "MINDUSTRY_SERVER_JAR=$server" >> "$GITHUB_ENV"
+          echo "MINDUSTRY_PREVIOUS_SERVER_JAR=$previous" >> "$GITHUB_ENV"
+      - name: Current desktop and server compatibility gate
+        run: bash tools/compat_jar_gate.sh --server-jar "$MINDUSTRY_SERVER_JAR"
+      - name: Previous desktop and server compatibility gate
+        run: bash tools/compat_jar_gate.sh --previous --server-jar "$MINDUSTRY_PREVIOUS_SERVER_JAR"
       - name: Load the whole world and reconnect with both clients
         timeout-minutes: 5
         run: |

@@ -358,6 +358,34 @@ def test_release_jar_resolver() -> None:
                 {"name": "159.7.jar", "browser_download_url": "https://example.test/159.7.jar"}
             ],
         }
+        from compatlib.release_jar import CurrentTarget
+        both = {
+            "previous": {
+                **vars(target),
+                "server_jar_filename": "server-159.7.jar",
+                "server_jar_size_bytes": size + 1,
+                "server_jar_sha256": "a" * 64,
+            }
+        }
+        server = CurrentTarget.from_current(both, "previous", server=True)
+        check("server_release_pins_are_separate", server.jar_sha256 == "a" * 64
+              and server.jar_filename == "server-159.7.jar" and server.jar_size_bytes == size + 1)
+        try:
+            select_release_asset(metadata, server)
+            missing_server = False
+        except ReleaseResolutionError:
+            missing_server = True
+        check("server_release_rejects_desktop_only", missing_server)
+        both_assets = {
+            **metadata,
+            "assets": [*metadata["assets"], {
+                "name": "server-release.jar",
+                "size": size + 1,
+                "browser_download_url": "https://example.test/server-release.jar",
+            }],
+        }
+        check("server_release_exact_edition", select_release_asset(both_assets, server).name == "server-release.jar")
+        check("desktop_release_exact_edition", select_release_asset(both_assets, target).name == "159.7.jar")
         selected = select_release_asset(metadata, target)
         check("release_asset_correct_name_selected", selected.name == "159.7.jar")
 
