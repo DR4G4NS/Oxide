@@ -679,7 +679,9 @@ public final class SmokeJoin1597 {
                 Packets.ConnectPacket packet = new Packets.ConnectPacket();
                 packet.versionType = Version.type;
                 packet.mods = new Seq<>();
-                packet.name = name;
+                // The streamed Player must contain the display name after trimming
+                // whitespace and discarding transparent markup.
+                packet.name = operator == null ? name : " \t[clear]" + name + "  ";
                 packet.locale = "en";
                 packet.uuid = breaker || oldClient ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=";
                 packet.usid = "";

@@ -374,7 +374,8 @@ pub async fn handle_tcp(
         match Packet::read(std::io::Cursor::new(&packet_data[1..]), id)
             .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")))
         {
-            Ok(Packet::ConnectPacket(connect)) => {
+            Ok(Packet::ConnectPacket(mut connect)) => {
+                use crate::state::administration::display::{display_name, raw_name, strip_colors};
                 // P0-11: the 158.1 client does not send ConnectPacket until
                 // RegisterUDP completes. Reject an early ConnectPacket so a
                 // session is never promoted from TCP-only.
@@ -405,6 +406,11 @@ pub async fn handle_tcp(
                     }
                     return Err(Error::new(ErrorKind::PermissionDenied, "client is banned"));
                 }
+                connect.name = raw_name(
+                    &connect.name,
+                    world.game_state.simulation_version
+                        == crate::compat_target::SimulationVersion::Current,
+                );
                 if admin.is_name_banned(&connect.name) {
                     if let Ok(frame) = kick_reason_frame(3) {
                         // banned (direct write, round-73 A1)
@@ -464,7 +470,7 @@ pub async fn handle_tcp(
                     }
                     return Ok(());
                 }
-                // 7. version/type + empty name (order matches the JAR).
+                // 7. Version type and custom-client policy precede strict duplicate checks.
                 const SERVER_BUILD: i32 = crate::compat_target::CURRENT_PROTOCOL_BUILD;
                 const SERVER_TYPE: &str = "official";
                 let mut kick_reason: Option<u8> = None;
@@ -472,25 +478,23 @@ pub async fn handle_tcp(
                     kick_reason = Some(12); // typeMismatch
                 } else if connect.version == -1 {
                     kick_reason = Some(9); // customClient
-                } else if connect.version != SERVER_BUILD {
-                    kick_reason = Some(if connect.version > SERVER_BUILD { 2 } else { 1 });
-                } else if connect.name.trim().is_empty() {
-                    kick_reason = Some(8); // nameEmpty
                 }
                 // 8. strict duplicates (official `preventDuplicates =
                 //    headless && admins.isStrict()`): duplicate names ->
                 //    nameInUse (6), duplicate uuid/usid -> idInUse (7).
                 let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
-                let duplicate_name = strict
-                    && world.player_sessions.iter().any(|session| {
-                        session
-                            .value()
-                            .name
-                            .trim()
-                            .eq_ignore_ascii_case(connect.name.trim())
-                    });
-                if kick_reason.is_none() && duplicate_name {
-                    kick_reason = Some(6); // nameInUse
+                if kick_reason.is_none() && strict {
+                    let wanted = strip_colors(&connect.name)
+                        .trim_matches(|ch| ch <= ' ')
+                        .to_lowercase();
+                    if world.player_sessions.iter().any(|session| {
+                        strip_colors(&session.name)
+                            .trim_matches(|ch| ch <= ' ')
+                            .to_lowercase()
+                            == wanted
+                    }) {
+                        kick_reason = Some(6);
+                    }
                 }
                 if kick_reason.is_none() && strict {
                     let duplicate_id = world
@@ -499,6 +503,14 @@ pub async fn handle_tcp(
                         .any(|session| session.value().uuid == connect.uuid);
                     if duplicate_id {
                         kick_reason = Some(7); // idInUse
+                    }
+                }
+                if kick_reason.is_none() {
+                    connect.name = display_name(&connect.name);
+                    if connect.name.trim_matches(|ch| ch <= ' ').is_empty() {
+                        kick_reason = Some(8);
+                    } else if connect.version != SERVER_BUILD {
+                        kick_reason = Some(if connect.version > SERVER_BUILD { 2 } else { 1 });
                     }
                 }
                 if let Some(reason) = kick_reason {
