@@ -543,6 +543,11 @@ def _fetch_json(url: str, *, opener: Callable[..., Any], purpose: str) -> Mappin
     )
     try:
         _validate_https_host(url, allowed_hosts=GITHUB_API_HOSTS, purpose=purpose)
+        # GitHub-hosted runners can exhaust the shared anonymous API quota.
+        # Keep the read token off redirects and release asset downloads.
+        token = os.environ.get("MINDUSTRY_GITHUB_TOKEN")
+        if token:
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
         with opener(request, timeout=60) as response:
             status = getattr(response, "status", 200)
             if status != 200:

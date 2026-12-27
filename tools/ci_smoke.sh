@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 current="$(python3 tools/fetch_current_mindustry.py --quiet)"
 previous="$(python3 tools/fetch_current_mindustry.py --previous --quiet)"
+unset MINDUSTRY_GITHUB_TOKEN
 export MINDUSTRY_CURRENT_JAR="$current" MINDUSTRY_PREVIOUS_JAR="$previous"
 export OXIDE_SMOKE_PROFILE=debug
 

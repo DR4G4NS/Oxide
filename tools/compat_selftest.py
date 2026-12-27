@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -417,6 +418,14 @@ def test_release_jar_resolver() -> None:
             == "c9686eb5d0ae5dd47ee02c40f99f7d5018ccbc8c",
         )
 
+        def authenticated_tag(request, timeout=60):
+            check("api_read_token_sent", request.get_header("Authorization") == "Bearer test-token")
+            check("api_token_excluded_from_redirects", "Authorization" not in request.headers)
+            return tag_opener(request, timeout)
+
+        with patch.dict("os.environ", MINDUSTRY_GITHUB_TOKEN="test-token"):
+            fetch_tag_commit(target, opener=authenticated_tag)
+
         def wrong_tag_opener(request, timeout=60):
             del request, timeout
             payload = {
@@ -606,17 +615,19 @@ def test_release_jar_resolver() -> None:
 
         def release_asset_opener(request, timeout=60):
             del timeout
+            check("no_api_token_on_download", not request.has_header("Authorization"))
             if request.full_url != "https://example.test/github.jar":
                 raise AssertionError(f"unexpected hermetic URL: {request.full_url}")
             return _BinaryResponse(correct.read_bytes())
 
-        resolved = resolve_current_jar(
-            current_path=current_file,
-            output_dir=root / "cache",
-            tag_metadata=tag_fixture,
-            release_metadata=release_fixture,
-            opener=release_asset_opener,
-        )
+        with patch.dict("os.environ", MINDUSTRY_GITHUB_TOKEN="test-token"):
+            resolved = resolve_current_jar(
+                current_path=current_file,
+                output_dir=root / "cache",
+                tag_metadata=tag_fixture,
+                release_metadata=release_fixture,
+                opener=release_asset_opener,
+            )
         check("github_end_to_end_resolve_download_passes", resolved.is_file())
         check("github_end_to_end_final_identity_passes", verify_current_jar(resolved, target).sha256 == digest)
         check(

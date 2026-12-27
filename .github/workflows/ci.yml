@@ -23,7 +23,7 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy, rust-src
@@ -32,6 +32,14 @@ jobs:
           workspaces: |
             . -> target
             tools/dashmap_guard -> target
+      - name: Validate both GitHub workflows
+        shell: bash
+        run: |
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
       - run: cargo fmt --all -- --check
       - run: python3 tools/compat_selftest.py
       - run: python3 tools/mindustry_manifest.py
@@ -48,7 +56,7 @@ jobs:
     name: Rust tests on two CPUs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: python3 tools/low_core_test.py --self-test --cpus 0,1
@@ -74,7 +82,7 @@ jobs:
     outputs:
       shards: ${{ steps.build.outputs.shards }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - id: build
@@ -85,7 +93,7 @@ jobs:
           cp "$binary" target/oxide-tests
           shards="$(python3 tools/compat_jar_probes.py --list-shards)"
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: oxide-tests
           path: target/oxide-tests
@@ -104,17 +112,17 @@ jobs:
         profile: [current, previous]
         shard: ${{ fromJSON(needs.fixtures.outputs.shards) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - &java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: oxide-tests
           path: target
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .cache/mindustry
           key: jars-${{ matrix.profile }}-${{ hashFiles('compat/current.toml') }}
@@ -122,6 +130,7 @@ jobs:
         shell: bash
         env:
           OXIDE_FIXTURE_RUNNER: ./target/oxide-tests
+          MINDUSTRY_GITHUB_TOKEN: ${{ github.token }}
           PROFILE: ${{ matrix.profile }}
           SHARD: ${{ matrix.shard }}
         run: |
@@ -130,6 +139,7 @@ jobs:
           if [[ "$PROFILE" == previous ]]; then flags+=(--previous); fi
           desktop="$(python3 tools/fetch_current_mindustry.py "${flags[@]}" --quiet)"
           server="$(python3 tools/fetch_current_mindustry.py "${flags[@]}" --quiet --server)"
+          unset MINDUSTRY_GITHUB_TOKEN
           export "MINDUSTRY_${PROFILE^^}_JAR=$desktop"
           bash tools/compat_jar_gate.sh "${flags[@]}" --server-jar "$server" --shard "$SHARD"
 
@@ -142,17 +152,19 @@ jobs:
       matrix:
         group: [current, previous, shared]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: smoke
       - *java
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .cache/mindustry
           key: clients-${{ hashFiles('compat/current.toml') }}
       - run: bash tools/ci_smoke.sh ${{ matrix.group }}
+        env:
+          MINDUSTRY_GITHUB_TOKEN: ${{ github.token }}
 
   compatibility-scope:
     runs-on: ubuntu-latest
@@ -161,7 +173,7 @@ jobs:
     steps:
       - id: paths
         if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@v4
         with:
           filters: |
             compatibility:
@@ -180,7 +192,7 @@ jobs:
     if: needs.compatibility-scope.outputs.upstream == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: target
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -190,7 +202,7 @@ jobs:
           print("tag=" + target["source_tag"])
           print("commit=" + target["source_commit"])
           PY
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Anuken/Mindustry
           ref: ${{ steps.target.outputs.tag }}
@@ -209,13 +221,13 @@ jobs:
           sha="$(gh api "repos/Anuken/Arc/commits/$prefix" --jq .sha)"
           [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" == "$prefix"* ]]
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Anuken/Arc
           ref: ${{ steps.arc.outputs.commit }}
           path: Arc
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -250,7 +262,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Download the official 158.1 desktop JAR
