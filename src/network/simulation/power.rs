@@ -9,9 +9,7 @@ use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::*;
 use crate::network::combat::enemy::damage_building;
 use crate::network::combat::*;
-use crate::network::economy::spec::{
-    generator_fuel, inventory_add, inventory_remove, inventory_total,
-};
+use crate::network::economy::spec::{inventory_add, inventory_remove, inventory_total};
 use crate::network::economy::*;
 use crate::network::protocol::*;
 use crate::network::units::*;
@@ -32,43 +30,7 @@ pub fn simulate_mass_drivers(
 }
 
 pub fn simulate_generators(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == 308)
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(mut generator) = world.tiles.get_mut(&key) else {
-            continue;
-        };
-        if generator.production_progress <= 0.0 {
-            let fuel = generator
-                .inventory
-                .iter()
-                .find_map(|(item, amount)| (*amount > 0).then_some(*item))
-                .filter(|item| generator_fuel(*item).is_some());
-            if let Some(item) = fuel {
-                let (_, duration_multiplier) = generator_fuel(item).unwrap();
-                if inventory_remove(&mut generator.inventory, item, 1) {
-                    generator.stored_item = item;
-                    generator.production_progress = 120.0 * duration_multiplier;
-                    changed = true;
-                }
-            }
-        }
-        if generator.production_progress > 0.0 {
-            generator.production_progress = (generator.production_progress
-                - delta_ticks * generator.modifiers.time_scale)
-                .max(0.0);
-            if generator.production_progress == 0.0 {
-                generator.stored_item = -1;
-            }
-            changed = true;
-        }
-    }
-    changed
+    crate::network::economy::generators::run(world, &crate::network::outbound::NOOP, delta_ticks)
 }
 
 pub fn simulate_reactors_with_network(

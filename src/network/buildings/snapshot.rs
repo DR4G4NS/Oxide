@@ -148,7 +148,7 @@ pub fn encode_dynamic_tile_sync(
         encode_power_node_sync(output, tile, power, world)
     } else if tile.block == 305 {
         encode_simple_wall_sync(output, tile)
-    } else if matches!(tile.block, 309..=312 | 315 | 316 | 320..=322) {
+    } else if matches!(tile.block, 308..=316 | 320..=322) {
         encode_power_generator_sync(output, tile, power)
     } else if tile.block == 323 {
         encode_variable_reactor_sync(output, tile, power)
@@ -1454,7 +1454,8 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
         tile.block,
         200 | 201 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
     ) || crate::game::turrets::turret(tile.block).is_some()
-        || crate::network::economy::crafting::handles(tile.block))
+        || crate::network::economy::crafting::handles(tile.block)
+        || crate::network::economy::generators::handles(tile.block))
         && !tile.liquid_inventory.is_empty()
     {
         let liquids: Vec<_> = tile
@@ -1980,6 +1981,7 @@ pub fn encode_power_generator_sync(
             .copied()
             .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
             .collect();
+        items.sort_unstable_by_key(|p| p.0);
         if tile.block == 316 && tile.stored_item == 14 && tile.production_progress > 0.0 {
             if let Some((_, amount)) = items.iter_mut().find(|(item, _)| *item == 14) {
                 *amount = (*amount).max(1);
@@ -1998,6 +2000,13 @@ pub fn encode_power_generator_sync(
         .copied()
         .unwrap_or(1.0)
         .clamp(0.0, 1.0);
+    // A producer-only PowerModule keeps its own status. Legacy tiles
+    // without a generator sample still use the caller's graph estimate.
+    let status = if super::base::generator_state(tile).is_some() {
+        tile.power_stored
+    } else {
+        status
+    };
     write_power_module(output, tile, status)?;
     if has_liquids {
         if matches!(tile.block, 315 | 316) {
@@ -2006,8 +2015,11 @@ pub fn encode_power_generator_sync(
             write_liquid_module(output, tile)?;
         }
     }
-    let active = super::base::generator_running(tile);
-    super::base::finish(output, tile, if active { 255 } else { 0 }, 255)?;
+    let sample = crate::network::economy::generators::Run::get(tile).map_or_else(
+        || f32::from(super::base::generator_running(tile)),
+        |run| run.efficiency,
+    );
+    super::base::finish(output, tile, (sample * 255.) as u8, 255)?;
     let (eff, time) =
         super::base::generator_state(tile).unwrap_or((production_efficiency, generate_time));
     output.write_f(eff)?;

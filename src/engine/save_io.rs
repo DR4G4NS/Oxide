@@ -1595,7 +1595,7 @@ fn write_building_state(
     if !stats.has_building
         || matches!(tile.block,
         5..=20 | 200 | 201 | 228 | 229 | 239 | 244 | 249 | 251 | 252 | 281 | 282 |
-        308..=316 | 320..=323 | 335 | 336 | 377..=396)
+        315 | 316 | 323 | 335 | 336 | 377..=396)
         || crate::game::turrets::turret(tile.block).is_some()
         || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
     {
@@ -1722,9 +1722,19 @@ pub(crate) fn apply_msav_building_tail_revision(
         432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
         426 | 427 if revision >= 1 => crate::network::buildings::landing::read_launch(tile, extra),
         428 if !extra.is_empty() => crate::network::buildings::landing::read(tile, extra, revision),
-        308..=314 | 320..=322 if extra.len() >= 8 => {
+        308..=314 | 320..=322 => {
+            if extra.len() < if revision == 0 { 4 } else { 8 } {
+                return Err(Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "short generator state",
+                ));
+            }
             let efficiency = f32::from_be_bytes(extra[..4].try_into().unwrap());
-            let time = f32::from_be_bytes(extra[4..8].try_into().unwrap());
+            let time = if revision == 0 {
+                0.
+            } else {
+                f32::from_be_bytes(extra[4..8].try_into().unwrap())
+            };
             if !efficiency.is_finite() || !time.is_finite() {
                 return Err(Error::new(
                     ErrorKind::InvalidData,

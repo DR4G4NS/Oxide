@@ -1385,17 +1385,31 @@ impl<'a> WorldView<'a> {
             LogicRule::MapArea => {
                 let _ = (p1, p2, p3, p4);
             }
-            LogicRule::AttackMode
-            | LogicRule::DropZoneRadius
-            | LogicRule::Lighting
-            | LogicRule::AmbientLight => {}
+            LogicRule::AttackMode => self.world.wave_rules.write().attack_mode = lvar_bool(value),
+            LogicRule::DropZoneRadius => {
+                self.world.wave_rules.write().drop_zone_radius = value.num() as f32 * 8.
+            }
+            LogicRule::Lighting => self.world.wave_rules.write().lighting = lvar_bool(value),
+            LogicRule::AmbientLight => {
+                let rgba = value.num().to_bits() as u32;
+                self.world.wave_rules.write().ambient_light =
+                    Some(rgba.to_be_bytes().map(|v| f32::from(v) / 255.));
+            }
             LogicRule::UnitLight => {
                 self.world.wave_rules.write().unit_light = lvar_bool(value);
             }
             LogicRule::SolarMultiplier => {
                 self.world.wave_rules.write().solar_multiplier = (value.num() as f32).max(0.0);
             }
-            LogicRule::DragMultiplier | LogicRule::PauseDisabled | LogicRule::MusicVolume => {}
+            LogicRule::DragMultiplier => {
+                self.world.wave_rules.write().drag_multiplier = (value.num() as f32).max(0.)
+            }
+            LogicRule::PauseDisabled => {
+                self.world.wave_rules.write().pause_disabled = lvar_bool(value)
+            }
+            LogicRule::MusicVolume => {
+                self.world.wave_rules.write().music_volume = (value.num() as f32).clamp(0., 1.)
+            }
         }
     }
 

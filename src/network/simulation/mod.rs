@@ -617,7 +617,7 @@ pub fn spawn_world_simulation(
             dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
                 accept_logistics_item_from(world, position, item, source, 0)
             });
-            dirty |= simulate_generators(&world, delta);
+            dirty |= crate::network::economy::generators::run(&world, &connections, delta);
             dirty |= simulate_reactors_with_network(&world, &connections, delta);
             let power = update_power_network(&world, delta);
             // Round 74f: 3 nodes per 100 ms instead of 1 per 250 ms — with

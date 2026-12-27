@@ -71,6 +71,7 @@ pub(crate) use transport::{
 mod attributes;
 pub(crate) mod crafting;
 mod fires;
+pub(crate) mod generators;
 pub(crate) mod pumps;
 pub(crate) mod separation;
 pub(crate) use fires::simulate_fires;
@@ -121,10 +122,10 @@ pub(crate) use power::{
     active_cycle_item, apply_power_diode_transfers, beam_east_target, beam_node_spec,
     beam_nodes_connected, beam_target, calculate_power_network, compute_power_efficiency,
     continuous_liquid_efficiency, economy_is_power_node, effective_power_role,
-    floor_power_attribute, generator_efficiency, item_explosiveness, item_flammability,
-    item_radioactivity, output_item_fits, power_component_at, power_connected,
-    power_graph_components, power_role, power_role_vertices, refresh_beam_power_links,
-    should_consume_power, snapshot_for_component, stored_liquid_amount, update_power_network,
+    generator_efficiency, item_explosiveness, output_item_fits, power_component_at,
+    power_connected, power_graph_components, power_role, power_role_vertices,
+    refresh_beam_power_links, should_consume_power, snapshot_for_component, stored_liquid_amount,
+    update_power_network,
 };
 
 mod erekir;

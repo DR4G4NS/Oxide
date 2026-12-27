@@ -421,6 +421,10 @@ pub(crate) struct WaveRules {
     pub(crate) place_range_check: bool,
     /// Rules.lighting (Rules.java:207, default false).
     pub(crate) lighting: bool,
+    /// Absent colors preserve the native default's exact 0.99 alpha.
+    pub(crate) ambient_light: Option<[f32; 4]>,
+    pub(crate) pause_disabled: bool,
+    pub(crate) music_volume: f32,
     /// Rules.unitLight (v160.5, default true).
     pub(crate) unit_light: bool,
     /// Rules.coreBuildAndConfig (v160.5, default false).
@@ -517,6 +521,9 @@ impl Default for WaveRules {
             polygon_core_protection: false,
             place_range_check: false,
             lighting: false,
+            ambient_light: None,
+            pause_disabled: false,
+            music_volume: 1.,
             unit_light: true,
             core_build_and_config: false,
             static_fog: true,
@@ -849,6 +856,30 @@ impl TeamRule {
     }
 }
 
+fn ambient_color(value: &serde_json::Value) -> Option<[f32; 4]> {
+    if let Some(hex) = value.as_str() {
+        let hex = hex.strip_prefix('#').unwrap_or(hex);
+        if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let n = u32::from_str_radix(hex, 16).ok()?;
+        let rgba = if hex.len() == 6 { n << 8 | 255 } else { n };
+        return Some(rgba.to_be_bytes().map(|v| f32::from(v) / 255.));
+    }
+    let rgb = value.as_object()?;
+    let mut color = [0.; 4];
+    for (i, name) in ["r", "g", "b", "a"].iter().enumerate() {
+        if let Some(v) = rgb.get(*name) {
+            let component = v.as_f64()? as f32;
+            if !(0. ..=1.).contains(&component) {
+                return None;
+            }
+            color[i] = component;
+        }
+    }
+    Some(color)
+}
+
 impl WaveRules {
     /// The runtime and persisted operator paths share one typed assignment.
     /// Validation completes before replacing even an array or nested team map.
@@ -992,6 +1023,12 @@ impl WaveRules {
             "polygonCoreProtection" => self.polygon_core_protection = flag()?,
             "placeRangeCheck" => self.place_range_check = flag()?,
             "lighting" => self.lighting = flag()?,
+            "ambientLight" => {
+                self.ambient_light =
+                    Some(ambient_color(value).ok_or("expected an RGB or RGBA color")?)
+            }
+            "pauseDisabled" => self.pause_disabled = flag()?,
+            "musicVolume" => self.music_volume = number().ok_or("expected a finite number")?,
             "unitLight" => self.unit_light = flag()?,
             "coreBuildAndConfig" => self.core_build_and_config = flag()?,
             "staticFog" => self.static_fog = flag()?,
@@ -1410,6 +1447,15 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     );
     insert_bool(&mut root, "placeRangeCheck", rules.place_range_check);
     insert_bool(&mut root, "lighting", rules.lighting);
+    insert_bool(&mut root, "pauseDisabled", rules.pause_disabled);
+    insert_f32(&mut root, "musicVolume", rules.music_volume);
+    if let Some(color) = rules.ambient_light {
+        let packed = u32::from_be_bytes(color.map(|v| (v.clamp(0., 1.) * 255.) as u8));
+        root.insert(
+            "ambientLight".into(),
+            serde_json::Value::String(format!("{packed:08x}")),
+        );
+    }
     insert_bool(&mut root, "unitLight", rules.unit_light);
     insert_bool(&mut root, "coreBuildAndConfig", rules.core_build_and_config);
     insert_bool(&mut root, "staticFog", rules.static_fog);
@@ -2103,6 +2149,12 @@ pub(crate) fn parse_wave_rules_with_defaults(
             polygon_core_protection: flag("polygonCoreProtection", false),
             place_range_check: flag("placeRangeCheck", false),
             lighting: flag("lighting", false),
+            ambient_light: value
+                .get("ambientLight")
+                .and_then(ambient_color)
+                .or(defaults.ambient_light),
+            pause_disabled: flag("pauseDisabled", defaults.pause_disabled),
+            music_volume: mult("musicVolume", defaults.music_volume),
             unit_light: flag("unitLight", true),
             core_build_and_config: flag("coreBuildAndConfig", false),
             static_fog: flag("staticFog", true),
@@ -2157,358 +2209,13 @@ pub(crate) fn map_wave_spawns(wave: u32, rules: &WaveRules) -> Vec<WaveSpawn> {
 }
 
 #[cfg(test)]
-mod patch_rules_json_tests {
-    use super::*;
-
-    #[test]
-    fn overwrites_existing_bare_arc_key_in_place() {
-        let patched = patch_rules_json(
-            "{alwaysPlayMusic:true,infiniteResources:false,waveSpacing:7200.0}",
-            &[("infiniteResources", "true".into())],
-        );
-        assert_eq!(
-            patched,
-            "{alwaysPlayMusic:true,infiniteResources:true,waveSpacing:7200.0}"
-        );
-        assert!(parse_wave_rules(&patched).infinite_resources);
-    }
-
-    #[test]
-    fn inserts_absent_key_and_handles_the_empty_object() {
-        let patched = patch_rules_json("{waves:true}", &[("infiniteResources", "true".into())]);
-        assert_eq!(patched, "{\"infiniteResources\":true,waves:true}");
-        assert!(parse_wave_rules(&patched).infinite_resources);
-        assert_eq!(
-            patch_rules_json("{}", &[("attackMode", "true".into())]),
-            "{\"attackMode\":true}"
-        );
-        assert_eq!(
-            patch_rules_json("", &[("attackMode", "true".into())]),
-            "{\"attackMode\":true}"
-        );
-    }
-
-    #[test]
-    fn never_touches_nested_team_rules_or_spawn_groups() {
-        // `teams:{1:{infiniteResources:...}}` is a TeamRule, not the global
-        // flag; spawn groups must survive byte for byte.
-        let source = "{spawns:[{type:dagger,effect:sapped,end:1}],teams:{1:{infiniteResources:false}},infiniteResources:false}";
-        let patched = patch_rules_json(source, &[("infiniteResources", "true".into())]);
-        assert_eq!(
-            patched,
-            "{spawns:[{type:dagger,effect:sapped,end:1}],teams:{1:{infiniteResources:false}},infiniteResources:true}"
-        );
-        let rules = parse_wave_rules(&patched);
-        assert!(rules.infinite_resources, "global flag patched");
-        assert_eq!(rules.spawn_groups.len(), 1, "spawn group preserved");
-        assert!(
-            !rules.team_rule(1).infinite_resources,
-            "nested TeamRule untouched"
-        );
-    }
-
-    #[test]
-    fn quoted_keys_and_string_values_that_look_like_keys_are_safe() {
-        let patched = patch_rules_json(
-            "{\"tags\":\"infiniteResources\",\"waveTimer\":true}",
-            &[("waveTimer", "false".into())],
-        );
-        assert_eq!(
-            patched,
-            "{\"tags\":\"infiniteResources\",\"waveTimer\":false}"
-        );
-        assert!(!parse_wave_rules(&patched).wave_timer);
-    }
-
-    #[test]
-    fn applies_every_override_in_one_pass() {
-        let patched = patch_rules_json(
-            "{waveSpacing:7200.0,waveTimer:true}",
-            &[
-                ("waveTimer", "false".into()),
-                ("waveSpacing", "120".into()),
-                ("attackMode", "true".into()),
-            ],
-        );
-        let rules = parse_wave_rules(&patched);
-        assert!(!rules.wave_timer);
-        assert_eq!(rules.wave_spacing, 120.0);
-        assert!(rules.attack_mode);
-    }
-}
+mod patch_rules_json_tests;
 
 #[cfg(test)]
-mod live_rules_json_tests {
-    use super::*;
-
-    #[test]
-    fn loadout_uses_vanilla_item_stack_arrays_including_explicit_empty() {
-        for (map, expected) in [
-            ("{}", vec![(0, 100)]),
-            ("{loadout:[]}", vec![]),
-            (
-                "{loadout:[{item:lead,amount:50},{item:surge-alloy,amount:7}]}",
-                vec![(1, 50), (12, 7)],
-            ),
-            (
-                r#"{"loadout":"copper-20/surge-alloy-7"}"#,
-                vec![(0, 20), (12, 7)],
-            ),
-        ] {
-            let rules = parse_wave_rules(map);
-            assert_eq!(rules.loadout, expected, "{map}");
-            let live = serialize_live_rules_json(map, &rules);
-            let value: serde_json::Value = serde_json::from_str(&live).unwrap();
-            assert!(value["loadout"].is_array(), "{live}");
-            assert_eq!(parse_wave_rules(&live).loadout, expected);
-        }
-        let mut rules = parse_wave_rules("{}");
-        rules.loadout.clear();
-        assert!(parse_wave_rules(&serialize_live_rules_json("{}", &rules))
-            .loadout
-            .is_empty());
-    }
-
-    #[test]
-    fn r01_preserves_uninterpreted_keys_and_writes_live_interpreted_fields() {
-        // ASTRA R01: join/SetRules/save share one document. Custom spawns and
-        // unknown TeamRule keys survive; a live setrule is visible.
-        let map = "{alwaysPlayMusic:true,spawns:[{type:dagger,begin:0,end:2,unitAmount:3,items:{item:pyratite,amount:7}}],waveSpacing:3600,waitEnemies:false,winWave:40,defaultTeam:1,waveTeam:2,unitCap:8,unitCapVariable:true,unitBuildSpeedMultiplier:1,teams:{1:{rtsAi:true,unitDamageMultiplier:2,customHint:true}}}";
-        let mut rules = parse_wave_rules(map);
-        rules.wait_enemies = true;
-        rules.unit_cap = 20;
-        rules
-            .team_rules
-            .entry(1)
-            .or_default()
-            .unit_health_multiplier = 3.0;
-        let live = serialize_live_rules_json(map, &rules);
-        assert!(
-            live.contains("alwaysPlayMusic"),
-            "uninterpreted map key kept: {live}"
-        );
-        assert!(
-            live.contains("customHint"),
-            "unknown TeamRule field kept: {live}"
-        );
-        assert!(
-            live.contains("pyratite"),
-            "spawn group items object kept: {live}"
-        );
-        let parsed = parse_wave_rules(&live);
-        assert!(parsed.wait_enemies, "live waitEnemies");
-        assert_eq!(parsed.unit_cap, 20);
-        assert_eq!(parsed.win_wave, 40);
-        assert_eq!(parsed.wave_spacing, 3600.0);
-        assert_eq!(parsed.default_team, 1);
-        assert_eq!(parsed.wave_team, 2);
-        assert!(parsed.unit_cap_variable);
-        assert_eq!(parsed.spawn_groups.len(), 1, "custom spawns preserved");
-        assert_eq!(parsed.team_rule(1).unit_health_multiplier, 3.0);
-        assert_eq!(parsed.team_rule(1).unit_damage_multiplier, 2.0);
-        assert!(parsed.team_rule(1).rts_ai);
-    }
-
-    #[test]
-    fn r01_does_not_replace_a_team_object_with_a_partial_rule() {
-        let map = "{teams:{1:{unitDamageMultiplier:2,buildAi:true,mystery:1}}}";
-        let mut rules = parse_wave_rules(map);
-        rules.team_rules.entry(1).or_default().unit_cost_multiplier = 4.0;
-        let live = serialize_live_rules_json(map, &rules);
-        let value: serde_json::Value = serde_json::from_str(&live).unwrap();
-        assert_eq!(value["teams"]["1"]["mystery"], 1);
-        assert_eq!(value["teams"]["1"]["buildAi"], true);
-        assert_eq!(value["teams"]["1"]["unitCostMultiplier"], 4.0);
-        assert_eq!(value["teams"]["1"]["unitDamageMultiplier"], 2.0);
-    }
-
-    #[test]
-    fn w04_parses_item_object_team_payloads_legacy_type_and_max_zero() {
-        let parsed = parse_wave_rules(
-            "{spawns:[{type:draug,items:{item:pyratite,amount:7},team:5,payloads:[dagger],max:0,effect:8}]}",
-        );
-        assert_eq!(parsed.spawn_groups.len(), 1);
-        let group = &parsed.spawn_groups[0];
-        assert_eq!(group.unit_type, 20, "draug remaps to mono");
-        assert_eq!(group.items, vec![(15, 7)]);
-        assert_eq!(group.team, Some(5));
-        assert_eq!(group.payloads, vec![0]);
-        assert_eq!(group.max, 0);
-        assert_eq!(group.effect, 16, "historical effect 8 is boss");
-        assert_eq!(map_spawn_group_amount(0, group), 0);
-        let omitted = parse_wave_rules("{spawns:[{begin:0}]}");
-        assert_eq!(
-            omitted.spawn_groups[0].unit_type, 0,
-            "missing type is dagger"
-        );
-    }
-}
+mod live_rules_json_tests;
 
 #[cfg(test)]
-mod upstream_oracle_tests {
-    use super::*;
-
-    /// Independent behavioral subset of v159.7 `ApplicationTests.writeRules`.
-    ///
-    /// Rust does not expose the desktop-only `TypeIO.writeRules` object codec;
-    /// map rules arrive as the Rules JSON embedded in MSAV metadata.  This
-    /// test therefore checks the represented contract (global multiplier,
-    /// team multiplier, flags, and tags that affect server authority) rather
-    /// than serializing a Rust struct against itself.
-    #[test]
-    fn upstream_application_write_rules_1597_behavioral_subset() {
-        let (rules, diagnostics) = parse_wave_rules_report(
-            r#"{
-                "buildSpeedMultiplier": 99.0,
-                "infiniteResources": true,
-                "waves": true,
-                "waveTeam": 2,
-                "defaultTeam": 1,
-                "teams": {"1": {"buildSpeedMultiplier": 2.0}}
-            }"#,
-        );
-        assert!(diagnostics.is_empty());
-        assert!((rules.build_speed_multiplier - 99.0).abs() < f32::EPSILON);
-        assert!((rules.build_speed_for(1) - 198.0).abs() < f32::EPSILON);
-        assert!(rules.infinite_resources);
-        assert!(rules.waves_enabled);
-        assert_eq!(rules.wave_team, 2);
-        assert_eq!(rules.default_team, 1);
-    }
-
-    #[test]
-    fn java_defaults_for_deconstruct_payloads_and_drag() {
-        let (rules, _) = parse_wave_rules_report("{}");
-        assert!(
-            !rules.logic_unit_deconstruct,
-            "Rules.logicUnitDeconstruct defaults to false"
-        );
-        assert!(!rules.unit_payload_update);
-        assert!(!rules.unit_payload_explode);
-        assert!((rules.drag_multiplier - 1.0).abs() < f32::EPSILON);
-        assert!(rules.waves_spawn_at_cores);
-        assert!(rules.derelict_repair);
-        assert!(rules.damage_explosions);
-        let (payloads, _) = parse_wave_rules_report(r#"{"unitPayloadExplode":true}"#);
-        assert!(payloads.unit_payload_explode);
-        let (official, _) = parse_wave_rules_report(r#"{"unitPayloadsExplode":true}"#);
-        assert!(official.unit_payload_explode);
-    }
-
-    #[test]
-    fn official_waves_stamp_nova_blast_compound_and_dagger_pyratite() {
-        let nova = initial_official_wave_groups(35)
-            .into_iter()
-            .find(|group| group.spec.unit_type == NOVA.unit_type)
-            .expect("nova group at wave 35");
-        assert_eq!(nova.items, vec![(14, 60)]);
-        let dagger = initial_official_wave_groups(42)
-            .into_iter()
-            .find(|group| group.spec.unit_type == DAGGER.unit_type && !group.items.is_empty())
-            .expect("dagger group at wave 42 with items");
-        assert_eq!(dagger.items, vec![(15, 100)]);
-        assert!(
-            initial_official_wave_groups(34)
-                .iter()
-                .all(|group| group.spec.unit_type != NOVA.unit_type),
-            "nova items group begins at wave 35"
-        );
-    }
-
-    /// The upstream `Rules.attackMode` and arbitrary `Rules.tags` fields are
-    /// intentionally not claimed here: game mode is selected by the host and
-    /// tags have no Rust authority consumer.  This test records the exact
-    /// defaulting behavior for those out-of-scope fields while guarding the
-    /// fields that are represented.
-    #[test]
-    fn upstream_application_write_rules_1597_unrepresented_fields_are_ignored() {
-        let (rules, diagnostics) = parse_wave_rules_report(r#"{}"#);
-        assert!(diagnostics.is_empty());
-        assert_eq!(rules.build_speed_multiplier, 1.0);
-        assert_eq!(rules.default_team, 1);
-        assert_eq!(rules.wave_team, 2);
-    }
-}
+mod upstream_oracle_tests;
 
 #[cfg(test)]
-mod operator_rule_tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn global_scalar_types_round_trip_through_the_live_rules_serializer() {
-        let defaults = WaveRules::default();
-        let encoded = serialize_live_rules_json("{}", &defaults);
-        let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-        let mut edited = defaults.clone();
-        for (key, v) in value.as_object().unwrap() {
-            edited
-                .set_global_rule(key, v)
-                .unwrap_or_else(|e| panic!("{key}: {e}"));
-        }
-        assert_eq!(edited, defaults);
-    }
-
-    #[test]
-    fn explicit_map_rules_override_the_mode_and_the_server_keeps_the_raw_countdown() {
-        let preset = WaveRules {
-            waves_enabled: true,
-            unit_build_speed_multiplier: 2.0,
-            enemy_core_build_radius: 600.0,
-            ..Default::default()
-        };
-        let (mut rules, diagnostics) = parse_wave_rules_with_defaults(
-            "{waves:false,unitBuildSpeedMultiplier:3,waveSpacing:8000}",
-            &preset,
-        );
-        assert!(diagnostics.is_empty());
-        assert!(!rules.waves_enabled);
-        assert_eq!(rules.unit_build_speed_multiplier, 3.0);
-        assert_eq!(rules.enemy_core_build_radius, 600.0);
-        assert_eq!(rules.initial_wave_spacing, 16_000.0);
-        for (key, value, countdown) in [
-            ("waveSpacing", 9000, 18_000.0),
-            ("initialWaveSpacing", 7000, 7000.0),
-            ("waveSpacing", 800, 7000.0),
-            ("initialWaveSpacing", 0, 1600.0),
-        ] {
-            rules.set_global_rule(key, &json!(value)).unwrap();
-            assert_eq!(rules.initial_wave_spacing, countdown);
-            let live = serialize_live_rules_json("{}", &rules);
-            let round_trip = parse_wave_rules(&live);
-            assert_eq!(round_trip.initial_wave_spacing, countdown);
-            assert_eq!(
-                round_trip.initial_wave_spacing_setting,
-                rules.initial_wave_spacing_setting
-            );
-        }
-    }
-
-    #[test]
-    fn global_rule_errors_do_not_partially_mutate_the_simulation() {
-        let mut rules = parse_wave_rules("{teams:{1:{buildSpeedMultiplier:1.75}}}");
-        let before = rules.clone();
-        for (key, value) in [
-            ("unknown", json!(1)),
-            ("waveTeam", json!(256)),
-            ("buildSpeedMultiplier", json!(1e90)),
-            ("fog", json!("true")),
-            ("winWave", json!(2.5)),
-            ("bannedUnits", json!(["dagger", "invalid-unit"])),
-            ("bannedBlocks", json!(["no-such-block"])),
-            (
-                "teams",
-                json!({"1":{"infiniteResources":true},"2":{"buildSpeedMultiplier":"bad"}}),
-            ),
-            ("loadout", json!([{"item":"unknown","amount":10}])),
-        ] {
-            assert!(rules.set_global_rule(key, &value).is_err(), "{key}");
-            assert_eq!(rules, before);
-        }
-        rules
-            .set_global_rule("teams", &json!({"1":{"infiniteResources":true}}))
-            .unwrap();
-        assert!(rules.team_rule(1).infinite_resources);
-        assert_eq!(rules.team_rule(1).build_speed_multiplier, 1.75);
-    }
-}
+mod operator_rule_tests;

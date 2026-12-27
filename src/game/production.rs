@@ -68,3 +68,35 @@ pub fn recipe(block: i16) -> Option<&'static Recipe> {
     });
     RECIPES.get(block as usize)?.as_ref()
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Fuel {
+    pub efficiency: f32,
+    pub duration: f32,
+    pub warmup: f32,
+    pub explode_on_full: bool,
+}
+
+/// Item-specific filter, or the generator defaults at item -1.
+pub fn fuel(block: i16, item: i16) -> Option<Fuel> {
+    static DATA: LazyLock<std::collections::BTreeMap<(i16, i16), Fuel>> = LazyLock::new(|| {
+        include_str!("fuel.tsv")
+            .lines()
+            .filter(|row| !row.is_empty() && !row.starts_with('#'))
+            .map(|row| {
+                let [b, i, eff, duration, warm, explosion]: [&str; 6] =
+                    row.split('\t').collect::<Vec<_>>().try_into().unwrap();
+                (
+                    (b.parse().unwrap(), i.parse().unwrap()),
+                    Fuel {
+                        efficiency: eff.parse().unwrap(),
+                        duration: duration.parse().unwrap(),
+                        warmup: warm.parse().unwrap(),
+                        explode_on_full: explosion.parse().unwrap(),
+                    },
+                )
+            })
+            .collect()
+    });
+    DATA.get(&(block, item)).copied()
+}

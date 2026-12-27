@@ -11616,4 +11616,24 @@ fn write_production_sensors(w: &DynamicWorld, key: i32, progress: bool, trace: &
     }
 }
 
+mod generators;
 mod separators;
+
+/// A payload carries the same versioned Building.writeAll body. Decode it
+/// to exercise all base modules and ensure the next entry remains aligned.
+fn production_reload(block: i16, chunk: &[u8]) -> DynamicTile {
+    use crate::network::world::CarriedPayload;
+    let mut bytes = vec![1, 1];
+    bytes.write_s(block).unwrap();
+    bytes.extend_from_slice(&chunk[4..]);
+    let end = bytes.len();
+    bytes.push(0x7f);
+    let mut input = std::io::Cursor::new(bytes);
+    let Some(CarriedPayload::Build(p)) =
+        crate::engine::save_io::read_carried_payload(&mut input).unwrap()
+    else {
+        panic!("embedded building expected");
+    };
+    assert_eq!(input.position() as usize, end);
+    p.tile
+}

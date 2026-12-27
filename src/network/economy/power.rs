@@ -4,7 +4,7 @@
 //! de-collided wrapper (the authoritative is_power_node lives in
 //! buildings::power).
 
-use crate::network::buildings::construction::{block_footprint, dynamic_at};
+use crate::network::buildings::construction::dynamic_at;
 use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::*;
 use crate::network::economy::spec::{
@@ -36,12 +36,14 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         // and PowerVoid consumes Float.MAX_VALUE.
         410 => (1_000_000.0 / 60.0, 0.0, 6.0 * 8.0, 0.0),
         411 => (0.0, f32::MAX, 0.0, 0.0),
+        id if super::generators::handles(id) => (
+            crate::game::content::block_stats(id).power_production,
+            0.,
+            0.,
+            0.,
+        ),
         // Reactors: production depends on fuel (checked in
         // calculate_power_network); demand for impact is its 25 power draw.
-        311 => (18.0, 0.0, 0.0, 0.0),
-        320 => (20.0 / 60.0, 0.0, 0.0, 0.0),
-        321 => (550.0 / 60.0, 0.0, 0.0, 0.0),
-        322 => (1_400.0 / 60.0, 0.0, 0.0, 0.0),
         315 => (15.0, 0.0, 0.0, 0.0),
         316 => (130.0, 25.0, 0.0, 0.0),
         199 => (0.0, 5.0, 0.0, 0.0),
@@ -52,9 +54,6 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         212 => (0.0, 1.5, 0.0, 0.0),
         213 => (0.0, 2.0, 0.0, 0.0),
         214 => (0.0, 8.0, 0.0, 0.0),
-        308 => (1.0, 0.0, 0.0, 0.0),
-        313 => (0.12, 0.0, 0.0, 0.0),
-        314 => (1.6, 0.0, 0.0, 0.0),
         284 => (0.0, 0.3, 0.0, 0.0),
         285 => (0.0, 1.3, 0.0, 0.0),
         263 | 279 | 280 | 294 => (
@@ -124,9 +123,6 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
             0.,
         ),
         429 => (0.0, 10.0, 0.0, 0.0),
-        309 => (1.8, 0.0, 0.0, 0.0),
-        310 => (5.5, 0.0, 0.0, 0.0),
-        312 => (4.5, 0.0, 0.0, 0.0),
         323 => (300.0, 0.0, 0.0, 0.0),
         324 => (140.0, 0.0, 0.0, 0.0),
         203 => (0.0, 100.0 / 60.0, 0.0, 0.0),
@@ -204,14 +200,6 @@ pub(crate) fn item_explosiveness(item: i16) -> f32 {
     crate::game::content::item_stats(item).map_or(0.0, |stats| stats.explosiveness)
 }
 
-pub(crate) fn item_flammability(item: i16) -> f32 {
-    crate::game::content::item_stats(item).map_or(0.0, |stats| stats.flammability)
-}
-
-pub(crate) fn item_radioactivity(item: i16) -> f32 {
-    crate::game::content::item_stats(item).map_or(0.0, |stats| stats.radioactivity)
-}
-
 pub(crate) fn active_cycle_item(tile: &DynamicTile, accepted: impl Fn(i16) -> bool) -> Option<i16> {
     if tile.production_progress > 0.0 && accepted(tile.stored_item) {
         return Some(tile.stored_item);
@@ -221,82 +209,15 @@ pub(crate) fn active_cycle_item(tile: &DynamicTile, accepted: impl Fn(i16) -> bo
         .find_map(|(item, amount)| (*amount > 0 && accepted(*item)).then_some(*item))
 }
 
-pub(crate) fn floor_power_attribute(world: &DynamicWorld, tile: &DynamicTile, steam: bool) -> f32 {
-    let footprint = if tile.occupied.is_empty() {
-        block_footprint(world, tile.position, tile.block).unwrap_or_else(|| vec![tile.position])
-    } else {
-        tile.occupied.clone()
-    };
-    footprint
-        .into_iter()
-        .filter_map(|position| {
-            let x = (position >> 16) as i16 as i32;
-            let y = position as i16 as i32;
-            (x >= 0 && y >= 0 && x < world.width && y < world.height)
-                .then(|| crate::network::combat::floor_at_tile(world, x, y))
-        })
-        .map(|floor| {
-            if steam {
-                f32::from(matches!(floor, 61..=68))
-            } else {
-                match floor {
-                    30 => 0.85, // molten-slag
-                    37 => 0.5,  // hotrock
-                    38 => 0.75, // magmarock
-                    _ => 0.0,
-                }
-            }
-        })
-        .sum()
-}
-
-/// Real per-tick production multiplier for every vanilla generator whose
-/// nominal value is registered in `power_role`. Values and consumers mirror
-/// the local 158.1 JAR (`PowerGenerator`, `ConsumeGenerator`,
-/// `ThermalGenerator`, `VariableReactor`, `HeaterGenerator`).
+/// Keep a single production sample for the entire power graph update.
 pub(crate) fn generator_efficiency(
     world: &DynamicWorld,
     tile: &DynamicTile,
     scaled_delta: f32,
 ) -> f32 {
     match tile.block {
-        308 | 310 => {
-            let fuel = active_cycle_item(tile, |item| item_flammability(item) >= 0.2);
-            let fuel_efficiency = fuel.map(item_flammability).unwrap_or(0.0);
-            if tile.block == 310 {
-                fuel_efficiency * continuous_liquid_efficiency(tile, 0, 0.1, scaled_delta)
-            } else {
-                fuel_efficiency
-            }
-        }
-        309 => floor_power_attribute(world, tile, false),
-        311 => {
-            let fuel = active_cycle_item(tile, |item| item == 15).is_some() as u8 as f32;
-            fuel * continuous_liquid_efficiency(tile, 3, 0.1, scaled_delta)
-        }
-        312 => active_cycle_item(tile, |item| item_radioactivity(item) >= 0.2)
-            .map(item_radioactivity)
-            .unwrap_or(0.0),
-        313 | 314 => {
-            let solar = world.wave_rules.read().solar_multiplier.max(0.0);
-            let light_env: f32 = world
-                .game_state
-                .extras
-                .weather
-                .read()
-                .iter()
-                .map(|entry| {
-                    let attr = match entry.weather_id {
-                        0 => -0.15, // snow
-                        1 => -0.2,  // rain
-                        2 => -0.1,  // sandstorm
-                        3 => -0.25, // sporestorm
-                        _ => 0.0,
-                    };
-                    attr * entry.intensity.clamp(0.0, 1.0)
-                })
-                .sum();
-            solar * (1.0 + light_env).max(0.0)
+        id if super::generators::handles(id) => {
+            super::generators::production(world, tile, scaled_delta)
         }
         315 => (inventory_count(&tile.inventory, 7).max(0) as f32
             / crate::network::buildings::reactor::ITEM_CAPACITY as f32)
@@ -306,13 +227,6 @@ pub(crate) fn generator_efficiency(
             fuel * continuous_liquid_efficiency(tile, 3, 0.25, scaled_delta)
                 * tile.output_liquid_amount.clamp(0.0, 1.0).powi(5)
         }
-        320 => floor_power_attribute(world, tile, true),
-        321 => continuous_liquid_efficiency(tile, 7, 2.0 / 60.0, scaled_delta).min(
-            continuous_liquid_efficiency(tile, 5, 40.0 / 60.0, scaled_delta),
-        ),
-        322 => continuous_liquid_efficiency(tile, 1, 20.0 / 60.0, scaled_delta).min(
-            continuous_liquid_efficiency(tile, 5, 40.0 / 60.0, scaled_delta),
-        ),
         323 => {
             // VariableReactor multiplies liquid efficiency by
             // clamp(receivedHeat/maxHeat). DynamicTile persists its current

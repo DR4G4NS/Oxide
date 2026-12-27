@@ -81,6 +81,12 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
         193 | 194 => {
             tile.building_data = Some(Box::new(BuildingData::Separator(Default::default())))
         }
+        308..=314 | 320..=322 => {
+            tile.building_data = Some(Box::new(BuildingData::Generation {
+                efficiency: 0.,
+                time: 0.,
+            }))
+        }
         244 => tile.shield = s.shield_health,
         249 => crate::network::economy::set_force_broken(&mut tile, true),
         281 => tile.stored_amount = -1,

@@ -300,12 +300,9 @@ pub(crate) fn configured_item(config: &[u8]) -> Option<i16> {
 }
 
 pub(crate) fn generator_fuel(item: i16) -> Option<(f32, f32)> {
-    match item {
-        5 => Some((1.0, 1.0)),
-        13 => Some((1.15, 1.0)),
-        15 => Some((1.4, 3.0)),
-        _ => None,
-    }
+    crate::game::production::fuel(308, item)
+        .filter(|_| item >= 0)
+        .map(|f| (f.efficiency, f.duration))
 }
 
 #[derive(Clone, Copy)]

@@ -98,6 +98,7 @@ pub(crate) fn battery_status(t: &DynamicTile) -> f32 {
 /// GeneratorBuild.write includes negative fuel time after an empty update.
 pub(crate) fn generator_state(tile: &DynamicTile) -> Option<(f32, f32)> {
     match tile.building_data.as_deref() {
+        Some(super::data::BuildingData::LiveGenerator(run)) => Some((run.production, run.time)),
         Some(super::data::BuildingData::Generation { efficiency, time }) => {
             Some((*efficiency, *time))
         }

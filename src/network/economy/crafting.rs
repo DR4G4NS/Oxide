@@ -205,7 +205,7 @@ fn send_item(w: &DynamicWorld, key: i32, c: &mut Craft, adj: &[(i32, i16)], item
     false
 }
 
-fn dump_liquid(
+pub(super) fn dump_liquid(
     w: &DynamicWorld,
     t: &mut DynamicTile,
     c: &Craft,
