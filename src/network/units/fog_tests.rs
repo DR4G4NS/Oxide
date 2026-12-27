@@ -309,3 +309,136 @@ fn fog_exploration_survives_a_checkpoint_msav_and_late_join_without_the_scout() 
         std::fs::write(format!("{dir}/scouts.net"), personal).unwrap();
     }
 }
+
+#[test]
+fn world_transfer_contains_visible_units_hazards_and_weather_before_the_first_snapshot() {
+    use crate::{
+        engine::world_stream::{self, StreamPlayer},
+        game::unit_types::unit_stats,
+        network::{
+            buildings::construction::project_world,
+            world::{CarriedPayload, PlayerCombatState},
+        },
+        state::weather::WeatherEntry,
+    };
+    let mut w = landscape();
+    w.network_template = std::sync::Arc::new(world_stream::embedded_map_template().unwrap());
+    w.wave_rules.write().pvp = true;
+    let body = |id, kind, team, x| EnemyUnit {
+        id,
+        team,
+        x: x as f32 * 8.,
+        y: 72. * 8.,
+        unit_type: kind,
+        entity_class: unit_stats(kind).unwrap().entity_class,
+        health: 61.,
+        shield: 13.,
+        flag: 7.5,
+        rotation: 65.,
+        ..Default::default()
+    };
+    for (id, team, x) in [(801, 1, 26), (802, 2, 109), (803, 2, 110)] {
+        w.enemies.insert(id, body(id, 0, team, x));
+        w.register_unit_group(id);
+    }
+    w.game_state
+        .extras
+        .logic_controls
+        .entry(803)
+        .or_default()
+        .shooting = true;
+    let mut ship = super::authority_tests::session(17);
+    ship.x = 26. * 8.;
+    ship.y = 72. * 8.;
+    ship.carried_item = 0;
+    ship.carried_amount = 9;
+    ship.boosting = true;
+    ship.last_command = Some(4);
+    ship.mouse_x = 87.5;
+    ship.mouse_y = 66.;
+    ship.selection.block = Some(216);
+    ship.selection.rotation = 3;
+    ship.selection.typing = true;
+    w.players.insert(
+        ship.unit_id,
+        PlayerCombatState {
+            player_id: ship.id,
+            unit_id: ship.unit_id,
+            uuid: ship.uuid.clone(),
+            team: 1,
+            core_kind: Some(58),
+            flag: 32.,
+            x: ship.x,
+            y: ship.y,
+            health: 100.,
+            shield: 1.,
+            dead: false,
+            respawn_timer: 0.,
+            status_effect: -1,
+            status_duration: 0.,
+            statuses: vec![],
+            payloads: vec![CarriedPayload::Unit(body(850, 0, 1, 26))],
+        },
+    );
+    w.player_sessions.insert(ship.unit_id, ship);
+    assert!(w.puddles.deposit((10 << 16) | 10, 0, 30.));
+    w.puddles.create_fire((17 << 16) | 18);
+    w.game_state
+        .extras
+        .weather
+        .write()
+        .entries
+        .push(WeatherEntry {
+            entity_id: 901,
+            weather_id: 0,
+            intensity: 0.75,
+            remaining: 300.,
+            opacity: 0.4,
+            effect_time: 27.,
+            wind: (0.8, 0.6),
+            position: (100., 150.),
+        });
+    vision::update(&w, 3.);
+    let send = |team: u8, file: &str, expected: &[i32]| {
+        let template = project_world(&w).unwrap().template;
+        let bytes = world_stream::personalize_for_session(
+            &template,
+            StreamPlayer {
+                id: if file == "join-pilot" { 17 } else { 1_000_001 },
+                name: "Explorer",
+                team,
+                admin: false,
+                color: 0,
+                position: Some((20., 50.)),
+            },
+            (11, 77., 913.),
+            (12, 34),
+            Some(&w),
+        )
+        .unwrap();
+        let ids = world_stream::transferred_entities(&bytes).unwrap();
+        assert_eq!(ids.len(), expected.len() + 3, "{file} {ids:?}");
+        assert_eq!(ids[2], 901);
+        assert_eq!(&ids[3..], expected, "{file}");
+        if let Ok(dir) = std::env::var("OXIDE_FOG_FIXTURES") {
+            std::fs::write(format!("{dir}/{file}.net"), bytes).unwrap();
+        }
+    };
+    send(1, "join-blue", &[801, 803, 2_500_017]);
+    send(2, "join-red", &[802, 803]);
+    w.player_sessions.get_mut(&2_500_017).unwrap().shooting = true;
+    send(2, "join-shot", &[802, 803, 2_500_017]);
+    send(1, "join-pilot", &[801, 803, 2_500_017]);
+    w.wave_rules.write().fog = false;
+    let mut all = vec![801, 802, 803];
+    for kind in 0..70 {
+        let id = 1000 + i32::from(kind);
+        w.enemies.insert(id, body(id, kind, 1, 65));
+        w.register_unit_group(id);
+        if !matches!(kind, 61 | 69) {
+            all.push(id);
+        }
+    }
+    all.push(2_500_017);
+    send(1, "join-all", &all);
+}

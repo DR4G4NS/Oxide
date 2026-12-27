@@ -492,6 +492,54 @@ pub(crate) fn encode_initial_entity_snapshot_in(
     )
 }
 
+/// Player.write and Player.writeSync share the layout except for
+/// lastCommand, which is only saved in full world transfers.
+pub(crate) fn write_player_body(
+    entities: &mut Vec<u8>,
+    player: &SessionPlayer,
+    team: u8,
+    health: f32,
+    (world_x, world_y): (f32, f32),
+    full: bool,
+) -> std::io::Result<()> {
+    entities.write_bool(player.admin)?; // admin
+    entities.write_bool(player.boosting)?;
+    entities.write_i(player.color)?;
+    if full {
+        entities.write_b(player.last_command.unwrap_or(255))?;
+    }
+    entities.write_f(player.mouse_x)?;
+    entities.write_f(player.mouse_y)?;
+    entities.write_typeio_string(Some(&player.name))?;
+    entities.write_s(player.selection.block.unwrap_or(-1))?;
+    entities.write_i(player.selection.rotation)?;
+    entities.write_bool(player.shooting && health > 0.0)?;
+    entities.write_b(team)?; // player team
+    entities.write_bool(player.selection.typing)?;
+    match player.controlled_unit {
+        ControlledUnit::Core if full && health <= 0. => {
+            entities.write_b(0)?;
+            entities.write_i(0)?;
+        }
+        ControlledUnit::Core => {
+            entities.write_b(2)?;
+            entities.write_i(player.unit_id)?;
+        }
+        ControlledUnit::Standard(unit_id) => {
+            entities.write_b(2)?;
+            entities.write_i(unit_id)?;
+        }
+        ControlledUnit::Building(position) => {
+            entities.write_b(1)?;
+            entities.write_i(position)?;
+        }
+    }
+    entities.write_f(world_x)?;
+    entities.write_f(world_y)?;
+
+    Ok(())
+}
+
 pub(super) fn player_for_view(
     player: &SessionPlayer,
     combat: Option<&PlayerCombatState>,
@@ -615,33 +663,14 @@ pub(super) fn player_for_view(
     // Player / Syncc.writeSync.
     entities.write_i(player.id)?;
     entities.write_b(PLAYER_CLASS_ID)?;
-    entities.write_bool(player.admin)?; // admin
-    entities.write_bool(player.boosting)?;
-    entities.write_i(player.color)?;
-    entities.write_f(player.mouse_x)?;
-    entities.write_f(player.mouse_y)?;
-    entities.write_typeio_string(Some(&player.name))?;
-    entities.write_s(player.selection.block.unwrap_or(-1))?;
-    entities.write_i(player.selection.rotation)?;
-    entities.write_bool(player.shooting && health > 0.0)?;
-    entities.write_b(team)?; // player team
-    entities.write_bool(player.selection.typing)?;
-    match player.controlled_unit {
-        ControlledUnit::Core => {
-            entities.write_b(2)?;
-            entities.write_i(player.unit_id)?;
-        }
-        ControlledUnit::Standard(unit_id) => {
-            entities.write_b(2)?;
-            entities.write_i(unit_id)?;
-        }
-        ControlledUnit::Building(position) => {
-            entities.write_b(1)?;
-            entities.write_i(position)?;
-        }
-    }
-    entities.write_f(world_x)?;
-    entities.write_f(world_y)?;
+    write_player_body(
+        &mut entities,
+        player,
+        team,
+        health,
+        (world_x, world_y),
+        false,
+    )?;
 
     let data_len = i16::try_from(entities.len())
         .map_err(|_| Error::new(ErrorKind::InvalidData, "entity snapshot is too large"))?;

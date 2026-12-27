@@ -211,6 +211,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckMarkers.java"),
          str(REPO_ROOT / "tools/inspect/CheckTileLayers.java"),
          str(REPO_ROOT / "tools/inspect/CheckMapEdits.java"),
+         str(REPO_ROOT / "tools/inspect/CheckJoinEntities.java"),
          str(REPO_ROOT / "tools/inspect/CheckSetCargo.java"),
          str(REPO_ROOT / "tools/inspect/CheckAvatarCargo.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
@@ -517,6 +518,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
             "fog_exploration_survives_a_checkpoint_msav_and_late_join_without_the_scout",
         ], "CheckFogSave", f"OK fog persistence build={target.build} teams=2 MSAV and NetworkIO")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
+            "world_transfer_contains_visible_units_hazards_and_weather_before_the_first_snapshot",
+        ], "CheckJoinEntities", f"OK join entities build={target.build} worlds=5 units=83 "
+           "types=68 blocks=2 hazards=10 weather=5")
         fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
             "fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness",
         ], "CheckFogWire", f"OK fog network build={target.build} ticks=180 packets=454 hidden=246 returns=12 firing=28")

@@ -1519,6 +1519,16 @@ pub(crate) const fn default_update_building() -> bool {
 
 pub use crate::state::strategy::UnitBuildPlan;
 
+impl EnemyUnit {
+    /// BlockUnitUnit.add throws. A controlled turret is represented by a
+    /// TypeIO tile reference, never a standalone entity in Groups.unit.
+    pub(crate) fn block_unit(&self) -> bool {
+        self.entity_class == 2
+            || crate::game::unit_types::unit_stats(self.unit_type)
+                .is_some_and(|s| s.entity_class == 2)
+    }
+}
+
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 #[allow(clippy::large_enum_variant)]

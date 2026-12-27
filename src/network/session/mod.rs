@@ -659,6 +659,7 @@ pub async fn handle_tcp(
                         f64::from(*world.game_state.simulation_time.read()),
                     ),
                     world.game_state.extras.rand_seeds(),
+                    Some(&world),
                 )?;
                 let session = SessionPlayer {
                     id: player_id,

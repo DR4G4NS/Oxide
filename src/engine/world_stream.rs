@@ -160,6 +160,7 @@ pub fn personalize_with_position(
         StreamPlayer::sharded(player_id, name, color, position),
         None,
         None,
+        None,
     )
 }
 
@@ -178,6 +179,7 @@ pub fn personalize_with_state(
         compressed_template,
         StreamPlayer::sharded(player_id, name, color, Some(position)),
         Some((wave, wave_time, tick)),
+        None,
         None,
     )
 }
@@ -199,6 +201,7 @@ pub fn personalize_with_state_and_rand(
         StreamPlayer::sharded(player_id, name, color, Some(position)),
         Some((wave, wave_time, tick)),
         Some(rand_seeds),
+        None,
     )
 }
 
@@ -330,8 +333,15 @@ pub(crate) fn personalize_for_session(
     player: StreamPlayer<'_>,
     timing: (u32, f32, f64),
     rand_seeds: (i64, i64),
+    live: Option<&crate::network::world::DynamicWorld>,
 ) -> std::io::Result<Vec<u8>> {
-    personalize_impl(compressed_template, player, Some(timing), Some(rand_seeds))
+    personalize_impl(
+        compressed_template,
+        player,
+        Some(timing),
+        Some(rand_seeds),
+        live,
+    )
 }
 
 fn personalize_impl(
@@ -339,6 +349,7 @@ fn personalize_impl(
     player: StreamPlayer<'_>,
     state: Option<(u32, f32, f64)>,
     rand_seeds: Option<(i64, i64)>,
+    live: Option<&crate::network::world::DynamicWorld>,
 ) -> std::io::Result<Vec<u8>> {
     let StreamPlayer {
         id: player_id,
@@ -371,11 +382,15 @@ fn personalize_impl(
     // The historical embedded template has only the plans between the
     // map and markers. Both 160 clients call SaveVersion.readEntities,
     // including the short custom mapping count and int world entity count.
-    // Units and puddles are synchronized by the post-join snapshots.
     let (_, map_end) = locate_network_map_range(&world)?;
     let tail = locate_trailing_sections(&world, map_end)?;
-    if tail.plans.start == map_end {
+    if let Some(w) = live {
+        let entities = super::save_io::network_world_entities(w, team)?;
+        world.splice(tail.plans.end..tail.markers_start, entities);
+    } else if tail.plans.start == map_end {
         world.splice(tail.markers_start..tail.markers_start, 0i32.to_be_bytes());
+    }
+    if tail.plans.start == map_end {
         world.splice(map_end..map_end, 0i16.to_be_bytes());
     }
     let offsets = locate_player(&world)?;
@@ -420,10 +435,47 @@ fn personalize_impl(
         world[offsets.x..offsets.x + 4].copy_from_slice(&x.to_be_bytes());
         world[offsets.y..offsets.y + 4].copy_from_slice(&y.to_be_bytes());
     }
-    // Change the variable-length field last so all other offsets stay valid.
-    let mut encoded_name = Vec::new();
-    write_utf(&mut encoded_name, name)?;
-    world.splice(offsets.name_length..offsets.name_end, encoded_name);
+    // Change the variable-length fields last. A fresh join has no linked
+    // session before ConnectConfirm. A /sync needs the current pilot state.
+    let session = live.and_then(|w| {
+        w.player_sessions
+            .iter()
+            .find_map(|s| (s.id == player_id).then(|| (w, s.value().clone())))
+    });
+    if let Some((w, mut session)) = session {
+        session.name = name.to_owned();
+        session.admin = admin;
+        session.color = color;
+        let health = w.players.get(&session.unit_id).map_or(0., |p| p.health);
+        let mut body = Vec::new();
+        crate::network::wire::encode::write_player_body(
+            &mut body,
+            &session,
+            team,
+            health,
+            position.unwrap_or((session.x, session.y)),
+            true,
+        )?;
+        world.splice(offsets.color - 2..offsets.y + 4, body);
+    } else {
+        if live.is_some() {
+            world[offsets.color - 1] = 0;
+            world[offsets.color + 4] = 255;
+            world[offsets.color + 5..offsets.color + 13].fill(0);
+            world[offsets.name_end..offsets.name_end + 2].fill(255);
+            world[offsets.name_end + 2..offsets.name_end + 7].fill(0);
+            world[offsets.name_end + 8..offsets.x].fill(0);
+        }
+        let mut encoded_name = Vec::new();
+        write_utf(&mut encoded_name, name)?;
+        world.splice(offsets.name_length..offsets.name_end, encoded_name);
+    }
+    if world.len() as u64 > MAX_WORLD_STREAM_SIZE {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "personalized world exceeds the stream limit",
+        ));
+    }
 
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     encoder.write_all(&world)?;
@@ -757,6 +809,25 @@ fn locate_network_metadata_range(world: &[u8]) -> std::io::Result<(usize, usize)
     Ok((start, cursor.position() as usize))
 }
 
+#[cfg(test)]
+pub(crate) fn transferred_entities(compressed: &[u8]) -> std::io::Result<Vec<i32>> {
+    let world = decompress_limited(compressed, "test network world")?;
+    let (_, end) = locate_network_map_range(&world)?;
+    let tail = locate_trailing_sections(&world, end)?;
+    let bytes = &world[tail.plans.end..tail.markers_start];
+    let mut reader = Cursor::new(bytes);
+    let count = reader.read_i32::<BigEndian>()?;
+    let mut ids = Vec::new();
+    for _ in 0..count {
+        let n = reader.read_i32::<BigEndian>()?;
+        let _class = reader.read_u8()?;
+        ids.push(reader.read_i32::<BigEndian>()?);
+        advance(&mut reader, (n - 5) as usize, bytes.len())?;
+    }
+    assert_eq!(reader.position() as usize, bytes.len());
+    Ok(ids)
+}
+
 struct NetworkTail {
     plans: std::ops::Range<usize>,
     markers_start: usize,
@@ -781,11 +852,21 @@ fn locate_trailing_sections(world: &[u8], map_end: usize) -> std::io::Result<Net
         skip_team_blocks(&mut cursor)?;
         plans = start..cursor.position() as usize;
         let entities = cursor.read_i32::<BigEndian>()?;
-        if entities != 0 {
+        if !(0..=50_000).contains(&entities) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
-                "unexpected network world entities",
+                "invalid network entity count",
             ));
+        }
+        for _ in 0..entities {
+            let length = cursor.read_i32::<BigEndian>()?;
+            if length < 5 {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "invalid network entity chunk length",
+                ));
+            }
+            advance(&mut cursor, length as usize, world.len())?;
         }
     }
     let markers_start = cursor.position() as usize;
@@ -2859,6 +2940,48 @@ mod tests {
     }
 
     #[test]
+    fn network_entities_reject_corrupt_counts_and_chunk_boundaries() {
+        // Mapping, empty team list, entity count, class/id/body, markers
+        // and custom chunks. Do not trust a declared length past the end.
+        let section = |count: i32, n: i32| {
+            let mut b = vec![0; 6];
+            b.extend_from_slice(&count.to_be_bytes());
+            b.extend_from_slice(&n.to_be_bytes());
+            b.extend_from_slice(&[4, 0, 0, 3, 33, 0, 1]);
+            b.extend_from_slice(b"{}");
+            b.extend_from_slice(&0i32.to_be_bytes());
+            b
+        };
+        let valid = section(1, 7);
+        let tail = locate_trailing_sections(&valid, 0).unwrap();
+        assert_eq!(tail.plans, 2..6);
+        assert_eq!(tail.markers_start, 21);
+        for end in 0..valid.len() {
+            assert!(
+                locate_trailing_sections(&valid[..end], 0).is_err(),
+                "end={end}"
+            );
+        }
+        for (count, n) in [
+            (-1, 7),
+            (0, 7),
+            (2, 7),
+            (50001, 7),
+            (1, -1),
+            (1, 0),
+            (1, 4),
+            (1, 6),
+            (1, 8),
+            (1, i32::MAX),
+        ] {
+            assert!(
+                locate_trailing_sections(&section(count, n), 0).is_err(),
+                "{count}/{n}"
+            );
+        }
+    }
+
+    #[test]
     fn current_network_stream_frames_plans_and_personalizes_player_before_snapshots() {
         use crate::engine::typeio::{TeamBlockPlan, TeamBlocks, TeamPlans};
         let plans = TeamBlocks {
@@ -2882,7 +3005,8 @@ mod tests {
             team: 5,
             admin: true,
         };
-        let stream = personalize_for_session(&template, player, (1, 33.0, 20.0), (12, 34)).unwrap();
+        let stream =
+            personalize_for_session(&template, player, (1, 33.0, 20.0), (12, 34), None).unwrap();
         let bytes = decompress_limited(&stream, "current join").unwrap();
         let offsets = locate_player(&bytes).unwrap();
         assert_eq!(bytes[offsets.color - 2], 1);

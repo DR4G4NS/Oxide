@@ -966,6 +966,33 @@ fn write_msav_entities_region_with_units(
             crate::engine::typeio::write_object_bytes(&mut out, &plan.config)?;
         }
     }
+    out.extend_from_slice(&write_world_entities(enemy_units, puddles, runtime)?);
+    Ok(out)
+}
+
+/// SaveVersion.writeWorldEntities follows the team section. Player bodies
+/// are live units in this stream and are visibility-filtered per recipient.
+pub(crate) fn network_world_entities(
+    world: &crate::network::world::DynamicWorld,
+    team: u8,
+) -> std::io::Result<Vec<u8>> {
+    let units = crate::network::wire::visibility::world_units(world, team);
+    let mut puddles: Vec<_> = world
+        .puddles
+        .puddles
+        .iter()
+        .map(|p| (*p.key(), p.amount, p.liquid, p.entity_id))
+        .collect();
+    puddles.sort_unstable_by_key(|p| p.3);
+    write_world_entities(&units, &puddles, Some(world))
+}
+
+fn write_world_entities(
+    enemy_units: &[crate::network::world::EnemyUnit],
+    puddles: &[(i32, f32, i16, i32)],
+    runtime: Option<&crate::network::world::DynamicWorld>,
+) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
     // SaveVersion.writeWorldEntities: only entities with serialize()==true.
     // BuildingComp is @EntityDef(serialize=false), so map buildings live
     // exclusively in the map region — never as class-6 world entities.
@@ -975,21 +1002,15 @@ fn write_msav_entities_region_with_units(
     let weather = runtime
         .map(|w| w.game_state.extras.weather.read().entries.clone())
         .unwrap_or_default();
-    out.extend_from_slice(
-        &((enemy_units.len() + puddles.len() + fires.len() + weather.len()) as i32).to_be_bytes(),
-    );
-    for unit in enemy_units {
-        // Preserve each generated subclass. Substituting UnitEntity loses
-        // tether references, payloads and timed-kill fields on rejoin.
-        let class_id = unit.entity_class;
-        let body = write_unit_entity_body(unit, class_id, runtime)?;
-        let mut chunk = Vec::with_capacity(5 + body.len());
-        chunk.push(class_id);
-        chunk.extend_from_slice(&unit.id.to_be_bytes());
-        chunk.extend_from_slice(&body);
-        out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());
-        out.extend_from_slice(&chunk);
+    let units = enemy_units.iter().filter(|unit| !unit.block_unit());
+    let count = units.clone().count() + puddles.len() + fires.len() + weather.len();
+    if count > 50_000 {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "world entity count exceeds the supported limit",
+        ));
     }
+    out.extend_from_slice(&(count as i32).to_be_bytes());
     // Puddles (round 73 A2): `SaveVersion.writeWorldEntities` includes every
     // entity with `serialize()==true`, and `Puddle.serialize()` returns true.
     // Chunk = [b classId 13][i entity id][Puddle.write] with
@@ -1032,6 +1053,19 @@ fn write_msav_entities_region_with_units(
     for entry in &weather {
         crate::network::wire::weather::write_chunk(&mut out, entry)?;
     }
+    // Groups.unit is serialized after the non-unit entities.
+    for unit in units {
+        // Preserve each generated subclass. Substituting UnitEntity loses
+        // tether references, payloads and timed-kill fields on rejoin.
+        let class_id = unit.entity_class;
+        let body = write_unit_entity_body(unit, class_id, runtime)?;
+        let mut chunk = Vec::with_capacity(5 + body.len());
+        chunk.push(class_id);
+        chunk.extend_from_slice(&unit.id.to_be_bytes());
+        chunk.extend_from_slice(&body);
+        out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());
+        out.extend_from_slice(&chunk);
+    }
     Ok(out)
 }
 
@@ -1062,21 +1096,39 @@ pub(crate) fn write_unit_entity_body(
     out.extend_from_slice(&unit.elevation.to_be_bytes());
     out.extend_from_slice(&unit.flag.to_be_bytes());
     out.extend_from_slice(&unit.health.to_be_bytes());
-    out.push(0); // isShooting
+    let core = runtime.and_then(|w| {
+        w.player_sessions
+            .get(&unit.id)
+            .filter(|s| s.controlled_unit == crate::network::world::ControlledUnit::Core)
+            .map(|s| s.value().clone())
+    });
+    let controller = core.clone().or_else(|| {
+        runtime.and_then(|w| {
+            crate::network::units::controller::controlling_session_for_unit(w, unit.id)
+        })
+    });
+    let shooting = runtime
+        .is_some_and(|w| crate::network::wire::visibility::firing(w, unit, controller.as_ref()));
+    out.write_bool(shooting)?;
     let lifetime = crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0);
     if class_id == 39 {
         out.write_f(lifetime)?;
     }
-    out.extend_from_slice(&(-1i32).to_be_bytes()); // mineTile: null
-                                                   // Detached units have no live weapon commands. A map save retains
-                                                   // the same per-mount flags and aim as a network snapshot.
+    let mine = runtime.and_then(|w| {
+        crate::network::units::mining::active_mine_tile(w, unit, controller.as_ref())
+    });
+    out.write_i(mine.unwrap_or(-1))?;
     crate::network::wire::encode::write_unit_mounts(
         &mut out,
         runtime,
         unit.id,
         unit.unit_type,
-        (0., 0.),
-        false,
+        controller.as_ref().map_or((0., 0.), |session| {
+            session
+                .weapon_aim
+                .unwrap_or((session.mouse_x, session.mouse_y))
+        }),
+        shooting,
     )?;
     if matches!(class_id, 5 | 23 | 26 | 36) {
         out.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;
@@ -1087,7 +1139,7 @@ pub(crate) fn write_unit_entity_body(
     crate::network::wire::write_unit_plans_queue(&mut out, &unit.build_plans, false)?;
     out.extend_from_slice(&unit.rotation.to_be_bytes());
     out.extend_from_slice(&unit.shield.to_be_bytes());
-    out.push(0); // spawnedByCore
+    out.write_bool(core.is_some())?;
 
     let (item, amount) = crate::network::units::unit_fields::unit_stack(unit).unwrap_or((0, 0));
     out.write_s(item)?;

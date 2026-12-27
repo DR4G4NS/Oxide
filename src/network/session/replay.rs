@@ -140,6 +140,7 @@ pub(super) async fn refresh_world(
             f64::from(*world.game_state.simulation_time.read()),
         ),
         world.game_state.extras.rand_seeds(),
+        Some(world),
     )?;
     send_generated_packet(writer, WORLD_DATA_BEGIN_PACKET_ID, &[], false).await?;
     send_world_stream(writer, &stream).await?;

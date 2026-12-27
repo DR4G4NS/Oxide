@@ -910,6 +910,7 @@ pub fn host_map(
             },
             (wave, wave_time, tick),
             world.game_state.extras.rand_seeds(),
+            Some(&world),
         )?;
         enqueue_outbound(&connection, begin_frame.clone(), true);
         for frame in world_stream_frames(&stream)? {

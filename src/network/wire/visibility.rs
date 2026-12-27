@@ -42,6 +42,9 @@ impl View {
         u: &EnemyUnit,
         controller: Option<&SessionPlayer>,
     ) -> bool {
+        if u.block_unit() {
+            return true;
+        }
         let Some(team) = self.team else { return false };
         if fog::visible(world, team, u) || firing(world, u, controller) {
             return false;
@@ -96,7 +99,7 @@ impl View {
 
 /// Firing exposes the unit to other teams even outside the current field.
 /// Use the same trigger reported in the synchronized weapon state.
-pub(super) fn firing(
+pub(crate) fn firing(
     world: &DynamicWorld,
     u: &EnemyUnit,
     controller: Option<&SessionPlayer>,
@@ -114,6 +117,48 @@ pub(super) fn firing(
         .get(&u.id)
         .filter(|w| w.kind == u.unit_type)
         .is_some_and(|w| w.mounts.iter().any(|m| m.command.shoot))
+}
+
+/// Full world transfers use the same per-team visibility as the subsequent
+/// snapshots. Avoid adding a player's core body while they pilot another
+/// unit, including during a reconnect.
+pub(crate) fn world_units(world: &DynamicWorld, team: u8) -> Vec<EnemyUnit> {
+    let mut view = View::new(world, Some(team));
+    let mut units = Vec::new();
+    for id in world.active_unit_ids() {
+        let Some(unit) = world.enemies.get(&id).map(|t| t.value().clone()) else {
+            continue;
+        };
+        let controller = crate::network::units::controller::controlling_session_for_unit(world, id);
+        if !view.hide_unit(world, &unit, controller.as_ref()) {
+            units.push(unit);
+        }
+    }
+    let mut players: Vec<_> = world
+        .player_sessions
+        .iter()
+        .map(|p| p.value().clone())
+        .collect();
+    players.sort_unstable_by_key(|p| p.id);
+    for player in players {
+        let Some(mut body) = crate::network::combat::avatar::body(world, player.unit_id) else {
+            continue;
+        };
+        if view.hide_avatar(
+            Some(world),
+            &player,
+            body.team,
+            body.unit_type,
+            (body.x, body.y),
+            player.shooting,
+        ) {
+            continue;
+        }
+        body.build_plans = encode::player_builder_plans(&player, Some(world));
+        body.update_building = player.building;
+        units.push(body);
+    }
+    units
 }
 
 pub(crate) fn frames(
