@@ -146,6 +146,9 @@ pub fn simulate_waves_and_enemies(
             )
             || crate::network::units::controller::unit_is_player_controlled(world, enemy.id)
             || crate::network::units::unit_uses_command_ai(Some(world), &enemy);
+        if controlled && !crate::network::units::terrain::ensure_passable(world, out, &enemy) {
+            continue;
+        }
         if !controlled
             && !super::units::builder::autonomous(world, out, &enemy, delta_ticks)
             && aim::command::wave::drive(world, out, &mut lanes, enemy, delta_ticks)

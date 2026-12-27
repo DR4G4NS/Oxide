@@ -40,7 +40,7 @@
 27	bryde	YES	CommandAI	naval	core_buildings	FULL	NO	none	flow_field_naval	FULL
 28	sei	YES	CommandAI	naval	core_buildings	FULL	NO	none	flow_field_naval	FULL
 29	omura	YES	CommandAI	naval	core_buildings	FULL	NO	none	flow_field_naval	FULL
-30	retusa	YES	CommandAI	naval	core_buildings	REPAIR	NO	build	flow_field_naval	PARTIAL
+30	retusa	YES	CommandAI	naval	core_buildings	REPAIR	NO	build	flow_field_naval	FULL
 31	oxynoe	YES	CommandAI	naval	core_buildings	PD	NO	build	flow_field_naval	FULL
 32	cyerce	YES	CommandAI	naval	core_buildings	REPAIR	NO	build	flow_field_naval	FULL
 33	aegires	YES	CommandAI	naval	core_buildings	PD	NO	build	flow_field_naval	FULL

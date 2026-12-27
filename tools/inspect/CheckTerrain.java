@@ -7,6 +7,7 @@ import mindustry.entities.EntityCollisions;
 import mindustry.entities.units.AIController;
 import mindustry.game.Team;
 import mindustry.gen.Unit;
+import mindustry.gen.Groups;
 import mindustry.world.Tile;
 
 /** Compares real movement components against the authoritative Rust tick. */
@@ -159,6 +160,48 @@ public final class CheckTerrain {
         System.out.println("OK crossing channels walkers=10 ticks=480 max-foot-error="+error);
     }
 
+    static void occupied(Path dir) throws IOException {
+        int deaths=0, flight=0, ground=0, errors=0;
+        Vars.unitPhysics=new mindustry.async.PhysicsProcess();
+        Groups.resize(-200,-200,800,800);
+        try(var in=new DataInputStream(Files.newInputStream(dir.resolve("unit-terrain.bin")))){
+            while(in.available()>0){
+                int kind=in.readShort(),floor=in.readShort(),block=in.readShort();
+                float height=in.readFloat();
+                Groups.clear();
+                Time.clear();
+                Vars.state=new mindustry.core.GameState();
+                Vars.state.rules.unitCap=1000;
+                Vars.indexer=new mindustry.ai.BlockIndexer();
+                for(int y=0;y<32;y++)for(int x=0;x<32;x++)
+                    Vars.world.tiles.set(x,y,new Tile(x,y,floor,0,0));
+                if(block!=0)Vars.world.tile(16,16).setBlock(Vars.content.block(block),Team.sharded);
+                var u=Vars.content.unit(kind).create(Team.sharded);
+                u.set(128,128);
+                u.add();
+                var pilot=mindustry.gen.Player.create();
+                pilot.team(Team.sharded);
+                pilot.unit(u);
+                u.updateLastPosition();
+                Time.delta=1;
+                Time.update();
+                Groups.unit.updatePhysics();
+                Vars.state.teams.updateTeamStats();
+                u.update();
+                float actual=u.dead?-1:u.elevation;
+                if(actual!=height){
+                    if(errors++<15)System.err.println(u.type+" floor="+floor+" block="+block+
+                        " Rust="+height+" JAR="+actual);
+                }
+                if(u.dead)deaths++;
+                else if(u.isFlying())flight++;
+                else ground++;
+            }
+        }
+        System.out.println("occupied deaths="+deaths+" flying="+flight+" grounded="+ground);
+        if(errors>0)throw new AssertionError(errors+" different terrain outcomes");
+    }
+
     public static void main(String[] args) throws Exception {
         init();
         Path dir = Path.of(args[0]);
@@ -167,5 +210,6 @@ public final class CheckTerrain {
         drowning(dir);
         randomness(dir);
         walking(dir);
+        occupied(dir);
     }
 }

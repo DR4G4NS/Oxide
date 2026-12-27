@@ -512,6 +512,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "recovery_while_lifting_and_drowning_remove_unit_on_the_exact_tick",
             "arc_gameplay_random_streams_match_signed_seeds_and_resume",
             "walkers_cross_two_channels_with_seeded_stride_phases",
+            "impossible_tiles_kill_grounded_units_or_force_a_boost",
         ], "CheckTerrain", "OK crossing channels walkers=10 ticks=480")
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "heavy_walkers_hit_grounded_enemies_and_break_scenery_on_foot_contact",
