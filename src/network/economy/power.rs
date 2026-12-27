@@ -71,7 +71,7 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
             0.,
             0.,
         ),
-        253 => (0.0, 1.0, 0.0, 0.0),
+        REGEN_PROJECTOR_BLOCK => (0., crate::game::building::REGEN.power, 0., 0.),
         SHOCKWAVE_TOWER_BLOCK => (0., crate::game::building::SHOCKWAVE.power, 0., 0.),
         182 => (0.0, 1.8, 0.0, 0.0),
         183 => (0.0, 0.5, 0.0, 0.0),
@@ -231,6 +231,9 @@ pub(crate) fn output_item_fits(
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     if !tile.enabled {
         return false;
+    }
+    if tile.block == REGEN_PROJECTOR_BLOCK {
+        return super::regen::requests_power(tile);
     }
     if tile.block == SHOCKWAVE_TOWER_BLOCK {
         return crate::network::combat::shockwave::requests_power(tile);
@@ -681,6 +684,7 @@ pub(crate) fn calculate_power_network(
             // receive if they started drawing power now.
             if (super::drilling::handles(tile.block)
                 && !super::drilling::ready_for_power(tile, delta))
+                || (tile.block == REGEN_PROJECTOR_BLOCK && !super::regen::supplied(tile))
                 || (tile.block == SHOCKWAVE_TOWER_BLOCK
                     && !crate::network::combat::shockwave::supplied(tile))
             {

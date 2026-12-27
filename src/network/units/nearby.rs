@@ -67,6 +67,7 @@ impl Region {
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Team,
+    Buildings,
     Formation,
     Physics,
 }
@@ -79,7 +80,14 @@ pub(crate) struct Index {
 
 impl Index {
     fn build<T>(world: &DynamicWorld, units: &[Entry<T>], mode: Mode) -> Self {
-        let region = Region::bounds(world, if mode == Mode::Formation { 0. } else { 250. });
+        let region = Region::bounds(
+            world,
+            if matches!(mode, Mode::Formation | Mode::Buildings) {
+                0.
+            } else {
+                250.
+            },
+        );
         let entries = (0..units.len())
             .filter(|&i| mode == Mode::Physics || region.overlaps(&units[i]))
             .collect();
@@ -132,6 +140,10 @@ impl Index {
 
     pub(crate) fn team<T>(world: &DynamicWorld, units: &[Entry<T>]) -> Self {
         Self::build(world, units, Mode::Team)
+    }
+    /// BlockIndexer uses the playable rectangle without the flying-unit margin.
+    pub(crate) fn buildings<T>(world: &DynamicWorld, buildings: &[Entry<T>]) -> Self {
+        Self::build(world, buildings, Mode::Buildings)
     }
     pub(super) fn physics<T>(world: &DynamicWorld, units: &[Entry<T>]) -> Self {
         Self::build(world, units, Mode::Physics)

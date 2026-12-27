@@ -103,6 +103,9 @@ pub struct WorldExtras {
     /// Previous controller frame's payload target, keyed by building instance.
     pub(crate) entry_targets: DashMap<i32, (i32, u64)>,
     pub(crate) formation_slots: DashMap<i32, FormationSlot>,
+    /// Late RegenProjector contributions carry into the first unsuppressed
+    /// update of the next frame, scoped to one world.
+    pub(crate) pending_regen: Mutex<HashMap<i32, f32>>,
     pub(crate) bullet_frame: Mutex<Option<super::physics::BulletFrame>>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
@@ -240,6 +243,7 @@ impl Default for WorldExtras {
             logic_controls: DashMap::new(),
             pending_mined_items: Mutex::new(Vec::new()),
             destruction: Mutex::default(),
+            pending_regen: Mutex::default(),
             bullet_frame: Mutex::default(),
             projectile_order: Mutex::default(),
             builders: DashMap::new(),
@@ -485,6 +489,7 @@ impl GameState {
         self.extras.logic_transfer_times.clear();
         self.extras.builders.clear();
         self.extras.weapons.clear();
+        self.extras.pending_regen.lock().clear();
         self.extras.bullet_frame.lock().take();
         self.extras.projectile_order.lock().clear();
         self.extras.rounds.lock().clear();

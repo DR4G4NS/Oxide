@@ -1456,7 +1456,7 @@ fn internal_unit_specs_are_never_spawnable() {
 // ===================== EREKIR FUNCTIONAL TESTS =====================
 
 /// Minimal world with a few Erekir tiles for simulation tests.
-fn erekir_test_world() -> DynamicWorld {
+pub(super) fn erekir_test_world() -> DynamicWorld {
     let state = crate::state::game_state::GameState::new();
     state.start_hosting(
         "erekir-test".into(),
@@ -1634,7 +1634,7 @@ fn manual_link_to_factory_survives_relink_sweep() {
     );
 }
 
-fn erekir_tile(position: i32, block: i16, rotation: u8) -> DynamicTile {
+pub(super) fn erekir_tile(position: i32, block: i16, rotation: u8) -> DynamicTile {
     DynamicTile {
         logic_control: None,
         payload_inventory: Vec::new(),

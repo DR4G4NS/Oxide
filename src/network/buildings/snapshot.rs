@@ -1597,8 +1597,7 @@ pub fn encode_regen_projector_sync(
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    let has_hydrogen = tile.stored_liquid == HYDROGEN_LIQUID && tile.liquid_amount > 0.0001;
-    let efficiency = power.get(&tile.position).copied().unwrap_or(0.0) * f32::from(has_hydrogen);
+    let (efficiency, optional) = crate::network::economy::regen::sample(tile);
     super::base::header(output, tile, 15)?;
     let items: Vec<_> = tile
         .inventory
@@ -1623,14 +1622,9 @@ pub fn encode_regen_projector_sync(
     super::base::finish(
         output,
         tile,
-        (efficiency.clamp(0.0, 1.0) * 255.0) as u8,
-        if inventory_count(&tile.inventory, 11) > 0 {
-            255
-        } else {
-            0
-        },
-    )?;
-    Ok(())
+        (efficiency * 255.) as u8,
+        (optional * 255.) as u8,
+    )
 }
 
 pub fn encode_shockwave_tower_sync(

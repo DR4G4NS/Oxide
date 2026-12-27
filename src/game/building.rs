@@ -283,3 +283,20 @@ pub(crate) struct ShockwaveStats {
 }
 pub(crate) const SHOCKWAVE: ShockwaveStats =
     include!(concat!(env!("OUT_DIR"), "/shockwave_stats.rs"))[0];
+
+#[derive(Clone, Copy)]
+pub(crate) struct RegenStats {
+    pub block: i16,
+    pub side: f32,
+    pub percent: f32,
+    pub multiplier: f32,
+    pub period: f32,
+    pub chance: f32,
+    pub power: f32,
+    pub capacity: f32,
+    pub liquid: i16,
+    pub rate: f32,
+    pub item: i16,
+    pub amount: i32,
+}
+pub(crate) const REGEN: RegenStats = include!(concat!(env!("OUT_DIR"), "/regen_stats.rs"))[0];

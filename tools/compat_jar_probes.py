@@ -139,6 +139,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
          str(REPO_ROOT / "tools/inspect/CheckMixedDefense.java"),
+         str(REPO_ROOT / "tools/inspect/CheckRegen.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwave.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwavePower.java"),
          str(REPO_ROOT / "tools/inspect/CheckSupportTurrets.java"),
@@ -732,6 +733,10 @@ def main() -> int:
             "artillery_over_multiple_core_cells_matches_the_shot_and_blast_radius",
             "guiding_and_healing_projectiles_choose_the_versioned_aim_before_weaving",
         ], "CheckProjectileMotion", f"OK Bullet motion and guidance build={target.build} samples=14110")
+        fixture_probe(jar_path, tmp_path, "OXIDE_REGEN_FIXTURES", [
+            "overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan",
+        ], "CheckRegen", f"OK regen build={target.build} cases=12 ticks=17280 "
+            "repairs=46757 active=19414 healing=13696 boosted=12003 partial=3514 snapshots=288 reloads=24")
         fixture_probe(jar_path, tmp_path, "OXIDE_SHOCKWAVE_FIXTURES", [
             "shockwaves_gate_ready_scans_on_power_cyanogen_and_hittable_rounds",
         ], "CheckShockwave",
