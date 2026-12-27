@@ -27,6 +27,12 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
             0.,
             0.,
         ),
+        327 | 328 | 333..=338 => (
+            0.,
+            crate::game::content::block_stats(block).power_usage,
+            0.,
+            0.,
+        ),
         302 => (0.0, 0.0, 6.0 * 8.0, 0.0),
         303 => (0.0, 0.0, 15.0 * 8.0, 0.0),
         304 => (0.0, 0.0, 40.0 * 8.0, 0.0),
@@ -82,14 +88,8 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         194 => (0.0, 4.0, 0.0, 0.0),
         252 => (0.0, 3.0, 0.0, 0.0),
         281 => (0.0, 8.0 / 60.0, 0.0, 0.0),
-        327 => (0.0, 1.1, 0.0, 0.0),
-        328 => (0.0, 3.0, 0.0, 0.0),
         331 => (0.0, 3.0, 0.0, 0.0),
         332 => (0.0, 0.5, 0.0, 0.0),
-        334 => (0.0, 1.0, 0.0, 0.0),
-        336 => (0.0, 0.8, 0.0, 0.0),
-        337 => (0.0, 2.666_666_7, 0.0, 0.0),
-        338 => (0.0, 6.0, 0.0, 0.0),
         377..=379 => (0.0, 1.2, 0.0, 0.0),
         380 => (0.0, 3.0, 0.0, 0.0),
         381 => (0.0, 6.0, 0.0, 0.0),
@@ -123,8 +123,6 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         211 => (0.0, 2.0 / 60.0, 0.0, 0.0),
         251 => (0.0, 0.6, 0.0, 0.0),
 
-        333 => (0.0, 11.0 / 60.0, 0.0, 0.0),
-        335 => (0.0, 0.15, 0.0, 0.0),
         id if crate::game::turrets::support(id).is_some() => (
             0.0,
             crate::game::content::block_stats(id).power_usage,
@@ -266,10 +264,8 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
         return (shooting || tile.production_progress < stats.reload)
             && (!stats.item_turret() || tile.ammo_units >= f32::from(stats.ammo_per_shot));
     }
-    if let Some(spec) = crate::network::economy::erekir_drill_spec(tile.block) {
-        return inventory_total(&tile.inventory) < spec.item_capacity
-            && (spec.hydrogen_rate <= 0.0 || stored_liquid_amount(tile, 8) > 0.0)
-            && !crate::network::economy::beam_drill_facing(world, tile, &spec).is_empty();
+    if super::drilling::handles(tile.block) {
+        return super::drilling::requests_power(world, tile);
     }
     if matches!(tile.block, 404 | 405) {
         return tile.payload.is_some()
@@ -609,35 +605,56 @@ pub(crate) fn calculate_power_network(
                 }
             }
         }
-        let production: f32 = component
+        let delta = delta_ticks.unwrap_or(1.);
+        if world
+            .wave_rules
+            .read()
+            .team_rule(vertices[start].0.team)
+            .cheat
+            && component
+                .iter()
+                .any(|&i| crate::game::content::block_stats(vertices[i].0.block).power_usage > 0.)
+        {
+            for i in component {
+                efficiency.insert(vertices[i].0.position, 1.);
+            }
+            continue;
+        }
+        let produced_energy: f32 = component
             .iter()
-            .map(|index| vertices[*index].1.production)
+            .map(|&i| vertices[i].1.production * delta)
             .sum();
-        let demand: f32 = component
+        // ConsumePower charges usage times Building.delta(), including
+        // a local boost or slowdown, for each consumer separately.
+        let demanded_energy: f32 = component
             .iter()
-            .map(|index| vertices[*index].1.demand)
+            .map(|&i| vertices[i].1.demand * (delta * vertices[i].0.modifiers.time_scale))
             .sum();
         let stored: f32 = component
             .iter()
-            .filter(|index| vertices[**index].1.battery_capacity > 0.0)
-            .map(|index| vertices[*index].0.power_stored)
+            .filter(|&&i| vertices[i].1.battery_capacity > 0.)
+            .map(|&i| vertices[i].0.power_stored)
             .sum();
-        let delta = delta_ticks.unwrap_or(1.0);
-        let produced_energy = production * delta;
-        let demanded_energy = demand * delta;
-        let discharge = (demanded_energy - produced_energy).max(0.0).min(stored);
-        let status = if demanded_energy <= 0.0 {
-            1.0
+        let capacity: f32 = component
+            .iter()
+            .map(|&i| vertices[i].1.battery_capacity)
+            .sum();
+        let missing = (capacity - stored).max(0.);
+        let diff = produced_energy - demanded_energy;
+        let surplus = diff > 0.000001;
+        let charge = if surplus { diff.min(missing) } else { 0. };
+        let discharge = if diff < -0.000001 {
+            (-diff).min(stored)
         } else {
-            ((produced_energy + discharge) / demanded_energy).clamp(0.0, 1.0)
+            0.
+        };
+        let available = produced_energy + discharge - charge;
+        let status = if demanded_energy.abs() <= 0.000001 {
+            f32::from(surplus || available.abs() > 0.000001 || stored.abs() > 0.000001)
+        } else {
+            (available / demanded_energy).clamp(0., 1.)
         };
         if delta_ticks.is_some() {
-            let capacity: f32 = component
-                .iter()
-                .map(|index| vertices[*index].1.battery_capacity)
-                .sum();
-            let missing = (capacity - stored).max(0.0);
-            let charge = (produced_energy - demanded_energy).max(0.0).min(missing);
             for index in component.iter().copied() {
                 let role = vertices[index].1;
                 if role.battery_capacity <= 0.0 {
@@ -656,11 +673,22 @@ pub(crate) fn calculate_power_network(
             }
         }
         for index in component {
-            // PowerModule.status is graph-wide. Publish it for every member
-            // so writeSync (impact reactor, factories, generators) does not
-            // default a live tile to 0/1 just because it is missing from
-            // the map. ConsumePower on the client reads this field.
-            efficiency.insert(vertices[index].0.position, status);
+            let tile = &vertices[index].0;
+            let mut supplied = status;
+            // An unavailable drill is excluded from demand. Its meter
+            // predicts coverage if it were to start drawing power now.
+            if super::drilling::handles(tile.block)
+                && !super::drilling::ready_for_power(tile, delta)
+            {
+                let extra = crate::game::content::block_stats(tile.block).power_usage
+                    * (delta * tile.modifiers.time_scale);
+                supplied = if demanded_energy + extra > 0. {
+                    (available / (demanded_energy + extra)).clamp(0., 1.)
+                } else {
+                    0.
+                };
+            }
+            efficiency.insert(tile.position, supplied);
         }
     }
     efficiency

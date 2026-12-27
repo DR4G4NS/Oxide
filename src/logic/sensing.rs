@@ -429,6 +429,18 @@ impl WorldView<'_> {
             Efficiency if economy::crafting::handles(block) => {
                 num(economy::crafting::Craft::get(tile).map_or(0., |c| c.efficiency))
             }
+            Efficiency if economy::drilling::handles(block) => {
+                num(economy::drilling::Cycle::get(tile).map_or(0., |c| c.efficiency))
+            }
+            Progress if matches!(block, 333..=336) => NULL,
+            Progress if economy::drilling::floor(block) => {
+                let tier = crate::game::environment::environment(block).tier;
+                if economy::dominant_drill_ore(self.world, tile, tier).is_some() {
+                    num(tile.production_progress)
+                } else {
+                    NULL
+                }
+            }
             Efficiency if economy::is_pump(block) => num(economy::pumps::sense(self.world, tile)),
             Efficiency if economy::generators::handles(block) => {
                 num(economy::generators::Run::get(tile).map_or(0., |g| g.efficiency))

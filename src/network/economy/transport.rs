@@ -17,9 +17,9 @@ use super::*;
 
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::economy::spec::{
-    accept_logistics_item_from, dominant_drill_ore, drill_parameters, dump_drill_item,
-    factory_recipe, inventory_count, inventory_remove, item_transport_speed, offset_position,
-    simulate_junctions, simulate_unloaders,
+    accept_logistics_item_from, dominant_drill_ore, drill_parameters, factory_recipe,
+    inventory_count, inventory_remove, item_transport_speed, offset_position, simulate_junctions,
+    simulate_unloaders,
 };
 use crate::network::economy::{items_for_team, items_for_team_mut};
 pub(crate) fn is_plain_conveyor(block: i16) -> bool {
@@ -385,7 +385,7 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
         let Some(building) = world.base_buildings.get(&key).map(|b| b.clone()) else {
             continue;
         };
-        let Some((tier, drill_time, _capacity)) = drill_parameters(building.block) else {
+        let Some((tier, _, _)) = drill_parameters(building.block) else {
             continue;
         };
         let synthetic = DynamicTile {
@@ -436,12 +436,14 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
             stack_cooldown: 0.0,
             generation: 0,
         };
-        let Some((item, hardness, _ore_count)) = dominant_drill_ore(world, &synthetic, tier) else {
+        let Some((item, _, _)) = dominant_drill_ore(world, &synthetic, tier) else {
             continue;
         };
         let mut progress = *world.base_drill_progress.entry(key).or_insert(0.0).value();
         progress += delta_ticks;
-        let delay = drill_time + hardness as f32 * 50.0;
+        let delay = crate::game::drilling::drill(building.block)
+            .unwrap()
+            .delay(item);
         let mut produced = 0;
         while progress >= delay {
             progress -= delay;
@@ -461,20 +463,6 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
     changed
 }
 
-/// Vanilla Drill `liquidBoostIntensity` / water consume / `warmupSpeed`.
-/// `progress += delta * oreCount * speed * warmup` with warmup approaching
-/// `speed`, so a full water boost multiplies throughput by intensity²
-/// (mechanical 1.6² = 2.56). timeDrilled/lastDrillSpeed are client-local.
-pub(crate) fn drill_liquid_boost(block: i16) -> (f32, f32, f32) {
-    match block {
-        325 => (1.6, 0.05, 0.015),
-        326 => (1.6, 3.5 / 60.0, 0.015),
-        327 => (1.6, 0.08, 0.015),
-        328 => (1.8, 0.1, 0.01),
-        _ => (1.0, 0.0, 0.015),
-    }
-}
-
 pub(crate) fn simulate_logistics(
     world: &DynamicWorld,
     delta_ticks: f32,
@@ -482,87 +470,7 @@ pub(crate) fn simulate_logistics(
 ) -> bool {
     let mut keys: Vec<_> = world.tiles.iter().map(|tile| *tile.key()).collect();
     keys.sort_unstable();
-    let mut changed = false;
-    // Official Block.dumpTime = 5 (DrillBuild.updateTile:
-    // `timer(timerDump, dumpTime / timeScale)`): a drill attempts to dump ONE
-    // buffered item every five ticks, not every tick. Dumping ungated pushed
-    // items onto belts up to 5x faster than the client predicts, so the two
-    // states diverged between block snapshots and every authoritative 6 s
-    // correction looked like belts and drills "resetting" (r9-reset-bug).
-    let dump_tick_ready = world
-        .game_state
-        .world_ticks
-        .load(Ordering::Relaxed)
-        .is_multiple_of(5);
-    for key in &keys {
-        let Some(tile) = world.tiles.get(key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some((tier, drill_time, capacity)) = drill_parameters(tile.block) else {
-            continue;
-        };
-        let ore = dominant_drill_ore(world, &tile, tier);
-        let efficiency = power
-            .get(key)
-            .copied()
-            .unwrap_or(if matches!(tile.block, 325 | 326) {
-                1.0
-            } else {
-                0.0
-            })
-            .clamp(0.0, 1.0);
-        let (boost_intensity, water_rate, warmup_speed) = drill_liquid_boost(tile.block);
-        let water_available =
-            tile.stored_liquid == 0 && tile.liquid_amount > 0.0 && water_rate > 0.0;
-        let optional_efficiency = if water_available { 1.0 } else { 0.0 };
-        // DrillBuild.updateTile: speed = lerp(1, liquidBoostIntensity, optionalEfficiency) * efficiency.
-        let speed = (1.0 + (boost_intensity - 1.0) * optional_efficiency) * efficiency;
-        let operating = ore.is_some() && tile.stored_amount < capacity && efficiency > 0.0;
-        if let Some(mut drill) = world.tiles.get_mut(key) {
-            // Warmup approaches `speed` (not unit efficiency). Water boost
-            // therefore drives warmup to 1.6/1.8; that value is the second
-            // f32 in DrillBuild.write and lastDrillSpeed is derived from it.
-            let target_warmup = if operating { speed } else { 0.0 };
-            let warmup_step = warmup_speed * delta_ticks.max(0.0);
-            let old_warmup = drill.transport_progress;
-            drill.transport_progress = if old_warmup < target_warmup {
-                (old_warmup + warmup_step).min(target_warmup)
-            } else {
-                (old_warmup - warmup_step).max(target_warmup)
-            };
-            changed |= (drill.transport_progress - old_warmup).abs() > f32::EPSILON;
-
-            if operating {
-                if water_available {
-                    drill.liquid_amount =
-                        (drill.liquid_amount - water_rate * delta_ticks.max(0.0)).max(0.0);
-                    if drill.liquid_amount <= 0.0001 {
-                        drill.liquid_amount = 0.0;
-                        drill.stored_liquid = -1;
-                    }
-                }
-                let (item, hardness, ore_count) = ore.expect("operating drill has ore");
-                drill.production_progress += delta_ticks.max(0.0)
-                    * drill.modifiers.time_scale
-                    * ore_count as f32
-                    * speed
-                    * drill.transport_progress;
-                let delay = drill_time + hardness as f32 * 50.0;
-                if drill.production_progress >= delay {
-                    drill.production_progress %= delay;
-                    if drill.stored_amount == 0 || drill.stored_item == item {
-                        drill.stored_item = item;
-                        drill.stored_amount += 1;
-                    }
-                }
-                changed = true;
-            }
-        }
-        if dump_tick_ready {
-            changed |= dump_drill_item(world, *key);
-        }
-    }
-
+    let mut changed = super::drilling::run(world, delta_ticks, power, true);
     changed |= simulate_junctions(world, delta_ticks);
     changed |= simulate_unloaders(world, delta_ticks);
 

@@ -111,29 +111,20 @@ pub(crate) struct ErekirDrillSpec {
 }
 
 pub(crate) fn erekir_drill_spec(block: i16) -> Option<ErekirDrillSpec> {
-    match block {
-        335 => Some(ErekirDrillSpec {
-            tier: 3,
-            drill_time: 160.0,
-            size: 2,
-            range: 5,
-            item_capacity: 10,
-            booster_liquid: 8, // hydrogen
-            booster_rate: 0.25 / 60.0,
-            hydrogen_rate: 0.0,
-        }),
-        336 => Some(ErekirDrillSpec {
-            tier: 5,
-            drill_time: 100.0,
-            size: 3,
-            range: 6,
-            item_capacity: 20,
-            booster_liquid: 9, // nitrogen
-            booster_rate: 3.0 / 60.0,
-            hydrogen_rate: 0.5 / 60.0,
-        }),
-        _ => None,
-    }
+    let d = crate::game::drilling::drill(block).filter(|d| d.range > 0)?;
+    let s = crate::game::content::block_stats(block);
+    let r = crate::game::production::recipe(block)?;
+    let (booster_liquid, booster_rate) = r.optional.first().copied().unwrap_or((-1, 0.));
+    Some(ErekirDrillSpec {
+        tier: d.beam_tier,
+        drill_time: d.base,
+        size: s.size,
+        range: d.range,
+        item_capacity: s.item_capacity,
+        booster_liquid,
+        booster_rate,
+        hydrogen_rate: r.liquids.first().map_or(0., |&(_, rate)| rate),
+    })
 }
 
 /// Tile.wallDrop reads the solid block and its overlay, never the floor.
@@ -177,7 +168,10 @@ pub(crate) fn beam_drill_facing(
                 continue;
             }
             if let Some((item, hardness)) = wall_ore_drop(world, position) {
-                if hardness <= spec.tier {
+                if hardness <= spec.tier
+                    && crate::game::environment::environment(snapshot.block).blocked & (1 << item)
+                        == 0
+                {
                     facing.push((position, item));
                 }
             }
@@ -192,115 +186,9 @@ pub(crate) fn simulate_erekir_drills(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| erekir_drill_spec(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(spec) = erekir_drill_spec(snapshot.block) else {
-            continue;
-        };
-        let facing = beam_drill_facing(world, &snapshot, &spec);
-        let scale = snapshot.modifiers.time_scale;
-        let delta = delta_ticks.max(0.0) * scale;
-        let active = snapshot.enabled
-            && !facing.is_empty()
-            && inventory_total(&snapshot.inventory) < spec.item_capacity;
-        let efficiency = if active {
-            power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0).min(
-                continuous_liquid_efficiency(&snapshot, 8, spec.hydrogen_rate, delta),
-            )
-        } else {
-            0.0
-        };
-        let optional = efficiency.min(continuous_liquid_efficiency(
-            &snapshot,
-            spec.booster_liquid,
-            spec.booster_rate,
-            delta,
-        ));
-        let work = delta * efficiency;
-        let mut completed = false;
-        if let Some(mut drill) = world.tiles.get_mut(&key) {
-            let old = drill.production_progress;
-            let step = delta_ticks.max(0.0) / 60.0;
-            drill.production_progress = if work > 0.0 {
-                (old + step).min(1.0)
-            } else {
-                (old - step).max(0.0)
-            };
-            changed |= drill.production_progress != old;
-            if work > 0.0 {
-                // Both consumers remove their own rate times edelta. Only
-                // the optional consumer determines the extra production.
-                for (id, rate) in [
-                    (8, spec.hydrogen_rate),
-                    (spec.booster_liquid, spec.booster_rate),
-                ] {
-                    let stored = stored_liquid_amount(&snapshot, id);
-                    if rate > 0.0 && stored > 0.0 {
-                        super::liquids::set_crafter_liquid(
-                            &mut drill,
-                            id,
-                            (stored - work * rate).max(0.0),
-                        );
-                    }
-                }
-                drill.transport_progress += work * (1.0 + 1.5 * optional);
-                changed = true;
-                if drill.transport_progress >= spec.drill_time {
-                    drill.transport_progress %= spec.drill_time;
-                    for (_, item) in &facing {
-                        if inventory_total(&drill.inventory) >= spec.item_capacity {
-                            break;
-                        }
-                        inventory_add(&mut drill.inventory, *item, 1);
-                        completed = true;
-                    }
-                }
-            }
-        }
-        if completed || !snapshot.inventory.is_empty() {
-            changed |= dump_erekir_drill(world, key);
-        }
-    }
-    changed
+    super::drilling::run(world, delta_ticks, power, false)
 }
 
-/// Dump one mined item to an adjacent duct first, then to any acceptor
-/// (BeamDrillBuild.dump / DrillBuild.dump).
-pub(crate) fn dump_erekir_drill(world: &DynamicWorld, key: i32) -> bool {
-    let Some(drill) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-        return false;
-    };
-    if drill.inventory.is_empty() {
-        return false;
-    }
-    let item = drill.inventory[0].0;
-    for position in &drill.occupied {
-        for rotation in 0..4 {
-            let target = offset_position(*position, rotation);
-            if drill.occupied.contains(&target) {
-                continue;
-            }
-            if deliver_item_to(world, target, item, key) {
-                if let Some(mut live) = world.tiles.get_mut(&key) {
-                    inventory_remove(&mut live.inventory, item, 1);
-                }
-                return true;
-            }
-        }
-    }
-    false
-}
-
-// ===========================================================================
 pub(crate) fn is_erekir_turret_block(block: i16) -> bool {
     matches!(block, 367..=376)
 }

@@ -10522,6 +10522,14 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     assert!(world.enemies.is_empty());
     assert_eq!(state.enemies_count.load(Ordering::Relaxed), 0);
 
+    // Bare terrain makes a laser drill request zero power.
+    for x in [20, 100] {
+        world
+            .game_state
+            .extras
+            .overlay_overrides
+            .insert((x << 16) | 10, 167);
+    }
     for (x, block) in [(10, 313), (15, 302), (20, 327), (100, 328)] {
         let position = (x << 16) | 10;
         // Power nodes connect ONLY through explicit power_links

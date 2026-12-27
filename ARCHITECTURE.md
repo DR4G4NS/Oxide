@@ -95,8 +95,8 @@ Until subclass-typed state exists:
 | AutoDoor 239 | `production_progress` | `checkInterval` (20 tick) scan accumulator |
 | ShieldWall 244 | `shield` / `production_progress` / `transport_progress` | remaining shield, cooldown ticks and current power efficiency. Only shield is part of the subclass sync tail. |
 | Turret (logic control, H18) | `logic_control` | `Some((aim_x, aim_y, shooting, unit_id))`: `control shoot/shootp` aim state; `None` = automatic targeting |
-| BeamDrill 335/336 | `transport_progress` / `production_progress` | elapsed drill time / warmup (0..=1) |
-| BeamDrill 335/336 | `liquid_inventory` | hydrogen and optional nitrogen, with hydrogen mirrored in `stored_liquid` |
+| Drills 325–328 and 337–338, crushers 333–334 | `production_progress` / `transport_progress` / `building_data` | Progress then warmup. `Drill` stores consumer state, dump cursor and timers. Single floor-ore stacks use `stored_item` and `stored_amount`, mixed stacks use `inventory`. Crushers have no extra native tail. |
+| BeamDrill 335–336 | `transport_progress` / `production_progress` / `liquid_inventory` | Elapsed time then warmup. Separate tanks hold required and optional liquids. `stored_liquid` mirrors the current tank. |
 | Duct 272–276 and router 266/267 | `stored_item` / `stored_amount` | One item from the base ItemModule. Ducts accept `transport_progress` down to −1 on the input tick. |
 | Mass driver 271 | `mass_driver_rotation` / `mass_driver_waiting` / `mass_driver_incoming` / `building_data` | Angle, shooter order and cargo in flight. The driver retains reload fraction, state, output cursor, and release timers. `production_progress` mirrors remaining reload ticks for older checkpoints. |
 | Unloader 270 | `transport_progress` / `building_data` | Accumulated time, next material and neighbor service order. Filters come from the TypeIO config. |

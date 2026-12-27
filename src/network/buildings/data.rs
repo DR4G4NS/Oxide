@@ -30,6 +30,7 @@ pub enum BuildingData {
     Separator(crate::network::economy::separation::Separator),
     Battery(f32),
     LiveGenerator(crate::network::economy::generators::Run),
+    Drill(crate::network::economy::drilling::Cycle),
     Generation {
         efficiency: f32,
         time: f32,
@@ -216,6 +217,7 @@ impl DynamicTile {
                         && (0. ..=crate::game::fog::block(self.block).radius).contains(announced)
                 }
                 Some(BuildingData::LiveGenerator(run)) => run.valid(self.block),
+                Some(BuildingData::Drill(c)) => c.valid(self.block),
                 Some(BuildingData::Generation { efficiency, time }) => {
                     matches!(self.block,308..=314|320..=322)
                         && efficiency.is_finite()

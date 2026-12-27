@@ -38,11 +38,11 @@ pub(crate) use inventory::{has_requirements, items_for_team, items_for_team_mut,
 pub(crate) mod spec;
 pub(crate) use spec::{
     accept_logistics_item, accept_logistics_item_from, angle_near, configured_item,
-    configured_link, dominant_drill_ore, drill_parameters, dump_drill_item, factory_recipe,
-    generator_fuel, inventory_add, inventory_count, inventory_remove, inventory_total,
-    item_transport_speed, move_toward_angle, offset_position, simulate_junctions,
-    simulate_reactors, simulate_unloaders, storage_capacity, storage_linked_to_core,
-    valid_bridge_link, valid_mass_driver_link, FactoryRecipe,
+    configured_link, dominant_drill_ore, drill_parameters, factory_recipe, generator_fuel,
+    inventory_add, inventory_count, inventory_remove, inventory_total, item_transport_speed,
+    move_toward_angle, offset_position, simulate_junctions, simulate_reactors, simulate_unloaders,
+    storage_capacity, storage_linked_to_core, valid_bridge_link, valid_mass_driver_link,
+    FactoryRecipe,
 };
 
 pub(crate) mod payload;
@@ -63,13 +63,14 @@ pub(crate) use payload::{
 mod transport;
 pub(crate) use transport::{
     accept_plain_conveyor_item, aligned_conveyor_next_max, conveyor_accept_minitem,
-    conveyor_facing_edge, conveyor_rotates, conveyor_side_insert_index, drill_liquid_boost,
-    is_plain_conveyor, normalized_conveyor_items, sanitize_conveyor_queue, simulate_base_drills,
+    conveyor_facing_edge, conveyor_rotates, conveyor_side_insert_index, is_plain_conveyor,
+    normalized_conveyor_items, sanitize_conveyor_queue, simulate_base_drills,
     simulate_base_factories, simulate_logistics, tile_relative_to,
 };
 
 mod attributes;
 pub(crate) mod crafting;
+pub(crate) mod drilling;
 mod fires;
 pub(crate) mod generators;
 pub(crate) mod pumps;
@@ -133,10 +134,9 @@ pub(crate) use heat::{erekir_heat_at, simulate_heat_network, update_heat_source}
 mod erekir;
 pub(crate) use erekir::{
     assembler_for_module, assembler_plan, assembler_tier, beam_drill_facing, deliver_item_to,
-    duct_accept_item, duct_speed, dump_erekir_drill, erekir_drill_spec, erekir_offset_by,
-    is_erekir_conveyor_block, is_erekir_duct_block, is_erekir_turret_block, module_tier,
-    simulate_erekir_assemblers, simulate_erekir_crafters, simulate_erekir_drills,
-    simulate_erekir_ducts, wall_ore_drop,
+    duct_accept_item, duct_speed, erekir_drill_spec, erekir_offset_by, is_erekir_conveyor_block,
+    is_erekir_duct_block, is_erekir_turret_block, module_tier, simulate_erekir_assemblers,
+    simulate_erekir_crafters, simulate_erekir_drills, simulate_erekir_ducts, wall_ore_drop,
 };
 
 #[cfg(test)]

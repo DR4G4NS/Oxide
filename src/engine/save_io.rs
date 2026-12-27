@@ -1430,10 +1430,6 @@ fn write_building_tail(
             );
             out.push(u8::from(tile.ammo_units > 0.5));
         }
-        335 | 336 => {
-            out.extend_from_slice(&tile.transport_progress.to_be_bytes());
-            out.extend_from_slice(&tile.production_progress.to_be_bytes());
-        }
         377..=383 | 386..=396 => {
             crate::network::buildings::unit_block::write_tail(out, tile, world)?
         }
@@ -1554,7 +1550,7 @@ fn write_building_state(
     if !stats.has_building
         || matches!(tile.block,
         5..=20 | 228 | 229 | 239 | 244 | 249 | 251 | 252 | 281 | 282 |
-        335 | 336 | 377..=396)
+        377..=396)
         || crate::game::turrets::turret(tile.block).is_some()
         || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
     {
@@ -1631,6 +1627,9 @@ pub(crate) fn apply_msav_building_tail_revision(
     extra: &[u8],
     revision: u8,
 ) -> std::io::Result<()> {
+    if matches!(tile.block,325..=328|335..=338) {
+        return crate::network::economy::drilling::read_tail(tile, extra, revision);
+    }
     if extra.is_empty() && !matches!(tile.block, 315 | 316 | 323 | 324) {
         return Ok(());
     }
@@ -1689,20 +1688,6 @@ pub(crate) fn apply_msav_building_tail_revision(
             tile.building_data = Some(Box::new(
                 crate::network::buildings::data::BuildingData::Generation { efficiency, time },
             ));
-            Ok(())
-        }
-        335 | 336 if !extra.is_empty() => {
-            let mut cursor = std::io::Cursor::new(extra);
-            let time = cursor.read_f32::<BigEndian>()?;
-            let warmup = cursor.read_f32::<BigEndian>()?;
-            if !time.is_finite() || time < 0.0 || !(0.0..=1.0).contains(&warmup) {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    "invalid beam drill state",
-                ));
-            }
-            tile.transport_progress = time;
-            tile.production_progress = warmup;
             Ok(())
         }
         377..=383 | 386..=396 => {

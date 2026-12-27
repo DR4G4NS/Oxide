@@ -1087,7 +1087,10 @@ pub fn encode_basic_modules_sync_with_items(
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    let efficiency = if has_power {
+    let cycle = crate::network::economy::drilling::Cycle::get(tile);
+    let efficiency = if cycle.is_some() {
+        tile.power_stored
+    } else if has_power {
         power.get(&tile.position).copied().unwrap_or(0.0)
     } else {
         1.0
@@ -1099,8 +1102,13 @@ pub fn encode_basic_modules_sync_with_items(
         u8::from(has_items) | (u8::from(has_power) << 1) | (u8::from(has_liquids) << 2) | 8,
     )?;
     if has_items {
-        let single = [(tile.stored_item, 1)];
-        let slot = matches!(tile.block, 274..=276)
+        let is_drill =
+            crate::network::economy::drilling::floor(tile.block) && tile.inventory.is_empty();
+        let single = [(
+            tile.stored_item,
+            if is_drill { tile.stored_amount } else { 1 },
+        )];
+        let slot = (is_drill || matches!(tile.block, 274..=276))
             && tile.stored_amount > 0
             && crate::game::content::item_stats(tile.stored_item).is_some();
         let mut items: Vec<_> = items_source
@@ -1125,6 +1133,14 @@ pub fn encode_basic_modules_sync_with_items(
     }
     if has_liquids {
         write_liquid_module(output, tile)?;
+    }
+    if let Some(c) = cycle {
+        return super::base::finish(
+            output,
+            tile,
+            (c.efficiency * 255.) as u8,
+            (c.optional * 255.) as u8,
+        );
     }
     let stats = game_content::block_stats(tile.block);
     let active = match tile.block {
@@ -1419,7 +1435,8 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
         200 | 201 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
     ) || crate::game::turrets::turret(tile.block).is_some()
         || crate::network::economy::crafting::handles(tile.block)
-        || crate::network::economy::generators::handles(tile.block))
+        || crate::network::economy::generators::handles(tile.block)
+        || crate::network::economy::drilling::handles(tile.block))
         && !tile.liquid_inventory.is_empty()
     {
         let liquids: Vec<_> = tile

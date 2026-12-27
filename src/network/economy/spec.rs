@@ -17,15 +17,15 @@ use crate::network::wire::raw_mine_result;
 use dashmap::DashMap;
 
 pub(crate) fn drill_parameters(block: i16) -> Option<(u8, f32, i32)> {
-    match block {
-        325 => Some((2, 600.0, 10)),
-        326 => Some((3, 400.0, 10)),
-        327 => Some((4, 280.0, 10)),
-        328 => Some((5, 280.0, 20)),
-        337 => Some((6, 720.0, 40)),
-        338 => Some((7, 281.25, 60)),
-        _ => None,
+    if !super::drilling::floor(block) {
+        return None;
     }
+    let s = crate::game::environment::environment(block);
+    Some((
+        s.tier,
+        s.drill_time,
+        crate::game::content::block_stats(block).item_capacity,
+    ))
 }
 
 pub(crate) fn item_transport_speed(
@@ -45,48 +45,35 @@ pub(crate) fn dominant_drill_ore(
     tier: u8,
 ) -> Option<(i16, u8, usize)> {
     let mut counts = std::collections::BTreeMap::<(i16, u8), usize>::new();
-    for position in &drill.occupied {
+    let cells;
+    let area = if drill.occupied.is_empty() {
+        cells = crate::network::buildings::construction::block_footprint(
+            world,
+            drill.position,
+            drill.block,
+        )?;
+        cells.as_slice()
+    } else {
+        &drill.occupied
+    };
+    let attr = crate::game::environment::environment(drill.block);
+    for position in area {
         if let Some((item, hardness)) = raw_mine_result(world, *position) {
-            if hardness <= tier {
+            if hardness <= tier && attr.drills(item, hardness) {
                 *counts.entry((item, hardness)).or_default() += 1;
             }
         }
     }
     counts
         .into_iter()
-        .max_by_key(|((item, _), count)| (*count, std::cmp::Reverse(*item)))
+        .max_by_key(|((item, _), count)| {
+            (
+                !crate::game::content::item_stats(*item).is_some_and(|s| s.low_priority),
+                *count,
+                *item,
+            )
+        })
         .map(|((item, hardness), count)| (item, hardness, count))
-}
-
-pub(crate) fn dump_drill_item(world: &DynamicWorld, key: i32) -> bool {
-    let Some(drill) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-        return false;
-    };
-    if drill.stored_amount <= 0 {
-        return false;
-    }
-    let mut targets = Vec::new();
-    for position in &drill.occupied {
-        for rotation in 0..4 {
-            let target = offset_position(*position, rotation);
-            if !drill.occupied.contains(&target) && !targets.contains(&target) {
-                targets.push(target);
-            }
-        }
-    }
-    if !targets
-        .into_iter()
-        .any(|target| accept_logistics_item_from(world, target, drill.stored_item, Some(key), 0))
-    {
-        return false;
-    }
-    if let Some(mut drill) = world.tiles.get_mut(&key) {
-        drill.stored_amount -= 1;
-        if drill.stored_amount == 0 {
-            drill.stored_item = -1;
-        }
-    }
-    true
 }
 
 pub(crate) fn accept_logistics_item(world: &DynamicWorld, position: i32, item: i16) -> bool {

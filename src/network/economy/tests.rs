@@ -2237,9 +2237,9 @@ fn plastanium_line_fed_by_multitile_drill_survives_inspection() {
         let power = HashMap::new();
         for tick in 0..1200 {
             simulate_erekir_ducts(&world, 1.0, &power);
-            if tick % 5 == 0 {
-                crate::network::economy::spec::dump_drill_item(&world, drill_pos);
-            }
+            *world.game_state.simulation_time.write() = (tick + 1) as f32;
+            let drill = world.tiles.get(&drill_pos).unwrap().clone();
+            super::drilling::advance(&world, drill, 1., 1.);
             if tick == 400 || tick == 800 {
                 let tile = world.tiles.get(&tip).unwrap().clone();
                 let mut bytes = Vec::new();
@@ -3348,6 +3348,18 @@ fn power_nodes_link_at_distance_and_adjacent_proximity_connects() {
     // an autolink placement aid (PowerNode.getPotentialLinks/placed), not a
     // live radius.
     let world = erekir_test_world();
+    // These graph scenarios need a working laser drill, so supply
+    // copper on each tile where the consumer will be placed.
+    world
+        .game_state
+        .extras
+        .overlay_overrides
+        .insert((12 << 16) | 10, 167);
+    world
+        .game_state
+        .extras
+        .overlay_overrides
+        .insert((16 << 16) | 10, 167);
     let solar = (9 << 16) | 10; // solar-panel (313, production 0.12)
     let node_a = (10 << 16) | 10; // power-node (302)
     let node_b = (11 << 16) | 10; // power-node (302)
@@ -3825,6 +3837,13 @@ fn power_demand_respects_enabled_inputs_and_payload_activity() {
 #[test]
 fn upstream_power_tests_1597_satisfaction_and_battery_scenarios() {
     let world = erekir_test_world();
+    // These graph scenarios need a working laser drill, so supply
+    // copper on each tile where the consumer will be placed.
+    world
+        .game_state
+        .extras
+        .overlay_overrides
+        .insert((11 << 16) | 10, 167);
     let source = (10 << 16) | 10; // sandbox power source, production > demand
     let consumer = (11 << 16) | 10; // laser drill, demand 1.1
     let battery = (12 << 16) | 10; // battery, capacity 4,000
@@ -3909,6 +3928,13 @@ fn upstream_power_tests_1597_stable_production_equals_consumption() {
 #[test]
 fn upstream_power_tests_1597_fractional_shortage_zero_demand_and_float_tolerance() {
     let world = erekir_test_world();
+    // These graph scenarios need a working laser drill, so supply
+    // copper on each tile where the consumer will be placed.
+    world
+        .game_state
+        .extras
+        .overlay_overrides
+        .insert((21 << 16) | 20, 167);
     let source = (20 << 16) | 20;
     let consumer = (21 << 16) | 20;
     let mut s = erekir_tile(source, 313, 0); // solar: fixed production .12
@@ -4041,6 +4067,18 @@ fn upstream_direct_consumer_tests_1597_item_gating_and_requested_power() {
 #[test]
 fn beam_nodes_are_cardinal_nearest_target_links_and_insulation_blocks_them() {
     let world = erekir_test_world();
+    // These graph scenarios need a working laser drill, so supply
+    // copper on each tile where the consumer will be placed.
+    world
+        .game_state
+        .extras
+        .overlay_overrides
+        .insert((12 << 16) | 10, 167);
+    world
+        .game_state
+        .extras
+        .overlay_overrides
+        .insert((12 << 16) | 11, 167);
     let solar = (5 << 16) | 10;
     let beam = (6 << 16) | 10;
     let target = (12 << 16) | 10;
@@ -6465,6 +6503,13 @@ fn beam_topology_chains_through_a_second_beam_node() {
 #[test]
 fn beam_topology_prunes_partner_links_after_beam_destruction() {
     let mut world = erekir_test_world();
+    // These graph scenarios need a working laser drill, so supply
+    // copper on each tile where the consumer will be placed.
+    world
+        .game_state
+        .extras
+        .overlay_overrides
+        .insert((12 << 16) | 10, 167);
     let solar = (5 << 16) | 10;
     let beam = (6 << 16) | 10;
     let consumer = (12 << 16) | 10;
@@ -6711,18 +6756,21 @@ fn r9_reset_bug_drill_dump_cadence_matches_official_dump_time() {
     let drill_pos = (10 << 16) | 10;
     world.overlays[(10 * world.width + 10) as usize] = 167;
     let mut drill = erekir_tile(drill_pos, 325, 0);
-    drill.occupied = vec![drill_pos];
+    drill.occupied =
+        crate::network::buildings::construction::block_footprint(&world, drill_pos, 325).unwrap();
     // Full buffer: every gated dump attempt must succeed into the void.
     drill.stored_item = 0;
     drill.stored_amount = 60;
     world.tiles.insert(drill_pos, drill);
-    let void_pos = (11 << 16) | 10;
+    // The mechanical drill covers x=10..11. Connect the void at its east edge.
+    let void_pos = (12 << 16) | 10;
     world.tiles.insert(void_pos, erekir_tile(void_pos, 413, 0));
 
     let ticks = 50;
     for _ in 0..ticks {
         // Mirror the simulation loop: one shared tick per simulation step.
         world.game_state.world_ticks.fetch_add(1, Ordering::Relaxed);
+        *world.game_state.simulation_time.write() += 1.;
         simulate_logistics(&world, 1.0, &HashMap::new());
     }
     let dumped = 60 - world.tiles.get(&drill_pos).unwrap().stored_amount;
@@ -11607,6 +11655,7 @@ fn write_production_sensors(w: &DynamicWorld, key: i32, progress: bool, trace: &
     }
 }
 
+mod drilling;
 mod generators;
 mod reactors;
 mod separators;

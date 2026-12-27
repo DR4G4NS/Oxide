@@ -19,6 +19,7 @@ pub(crate) fn memory_capacity(block: i16) -> Option<usize> {
 pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
     if super::crafting::handles(block)
         || super::generators::handles(block)
+        || super::drilling::handles(block)
         || matches!(block, 193 | 194)
         || is_pump(block)
         || crate::game::turrets::turret(block).is_some()
@@ -46,10 +47,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         414 | 415 => Some(10_000.0),
         // Drill.hasLiquids: liquidCapacity = round(10 * consumeAmount/s).
         // mechanical 0.05/tick → 30; pneumatic 3.5/s → 35.
-        325 => Some(30.0),
-        326 => Some(35.0),
-        327 | 328 | 335 | 337 => Some(10.0),
-        334 => Some(30.0),
         // Block.init sizes these tanks for ten seconds of consumption.
         382 | 383 | 389..=392 => {
             reconstructor_recipe(block).map(|recipe| (recipe.liquid_rate * 600.0).round())
@@ -62,8 +59,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         198 | 209 | 393..=397 => Some(10.0),
         296 => Some(50.0),
         299 => Some(150.0),
-        336 => Some(30.0),
-        338 => Some(40.0),
         385 => Some(40.0),
         427 | 428 => Some(crate::game::content::block_stats(block).liquid_capacity),
         434 => Some(10.0),
@@ -112,7 +107,7 @@ pub(crate) fn set_crafter_liquid(tile: &mut DynamicTile, liquid: i16, amount: f3
 }
 
 pub(crate) fn liquid_can_output(block: i16, liquid: i16) -> bool {
-    if crate::game::turrets::turret(block).is_some() {
+    if super::drilling::handles(block) || crate::game::turrets::turret(block).is_some() {
         return false;
     }
     !matches!(
@@ -215,6 +210,7 @@ pub(crate) fn resolve_liquid_destination(
 pub(crate) fn same_liquid_amount(tile: &DynamicTile, liquid: i16) -> f32 {
     if super::crafting::handles(tile.block)
         || super::generators::handles(tile.block)
+        || super::drilling::handles(tile.block)
         || matches!(tile.block, 193 | 194)
         || crate::game::turrets::turret(tile.block).is_some()
         || is_pump(tile.block)
@@ -366,6 +362,7 @@ pub(crate) fn accept_liquid_from(
     }
     if super::crafting::handles(target.block)
         || super::generators::handles(target.block)
+        || super::drilling::handles(target.block)
         || matches!(target.block, 193 | 194)
     {
         return super::crafting::feed(&mut target, liquid, amount);
@@ -405,17 +402,6 @@ pub(crate) fn accept_liquid_from(
         if accepted > 0.0 {
             set_crafter_liquid(&mut target, liquid, current + accepted);
         }
-        return accepted;
-    }
-    if matches!(target.block, 335 | 336) {
-        // Only consumed liquids enter these buildings. Each liquid has
-        // independent storage up to block.liquidCapacity.
-        if !matches!((target.block, liquid), (335, 8) | (336, 8 | 9)) {
-            return 0.0;
-        }
-        let current = stored_liquid_amount(&target, liquid);
-        let accepted = amount.max(0.0).min((capacity - current).max(0.0));
-        set_crafter_liquid(&mut target, liquid, current + accepted);
         return accepted;
     }
     if is_conduit(target.block) || target.block == 298 {
@@ -500,6 +486,7 @@ pub(crate) fn simulate_liquids(
         // Generic crafters dump just their products during updateTile.
         if super::crafting::handles(snapshot.block)
             || super::generators::handles(snapshot.block)
+            || super::drilling::handles(snapshot.block)
             || matches!(snapshot.block, 193 | 194)
         {
             continue;
