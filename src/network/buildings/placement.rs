@@ -282,12 +282,27 @@ fn refresh_neighbors(world: &DynamicWorld, cells: &[i32], removed_wall: bool) {
 /// When `remove_tile` is true the origin is erased from `tiles` and its
 /// footprint cells are cleared; when false the tile may be tombstoned in
 /// place (combat destruction).
+/// The map may keep a building only in its prebuilt table. Retire a
+/// block unit here as well, even if another building takes the same cell.
+pub(crate) fn retire_base_building(world: &DynamicWorld, origin: i32) {
+    if world.base_buildings.remove(&origin).is_some() {
+        crate::network::units::respawn::detach(
+            world,
+            crate::network::world::ControlledUnit::Building(origin),
+        );
+    }
+}
+
 fn retire_building(
     world: &DynamicWorld,
     origin: i32,
     tile: &crate::network::world::DynamicTile,
     remove_tile: bool,
 ) {
+    crate::network::units::respawn::detach(
+        world,
+        crate::network::world::ControlledUnit::Building(origin),
+    );
     world
         .game_state
         .extras

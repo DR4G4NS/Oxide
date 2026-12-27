@@ -66,7 +66,8 @@ def prepare_clients(prefix, port):
         classes = trial / target.build
         classes.mkdir()
         subprocess.run(["javac", "-cp", jar, "-d", classes,
-                        "tools/smoke/SmokeJoin1597.java", "tools/smoke/SmokeContest.java"], check=True)
+                        "tools/smoke/SmokeJoin1597.java", "tools/smoke/SmokeContest.java",
+                        "tools/smoke/SmokePilot.java"], check=True)
         clients[section] = (["java", "-cp", f"{jar}:{classes}", "SmokeJoin1597", str(port)],
                             trial / f"{section}.log", target.build)
     return ROOT / "target" / profile / "oxide", trial, clients

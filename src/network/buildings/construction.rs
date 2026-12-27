@@ -1839,9 +1839,7 @@ fn finish_removal(
     if pending.dynamic {
         building_placement::remove_building_from_world(world, pending.position);
     } else {
-        world
-            .base_buildings
-            .remove(&base_origin(world, pending.position));
+        building_placement::retire_base_building(world, base_origin(world, pending.position));
     }
     replacement::mark_vacant(world, &pending.occupied);
     if !pending.dynamic && base_block(world, pending.position) == 0 {

@@ -252,7 +252,12 @@ pub async fn send_player_spawn(
     // coordinate makes the official client ignore the spawn entirely. In
     // PvP the spawn tile is the player's OWN team's core.
     let team = combat.as_ref().map(|state| state.team).unwrap_or(1);
-    let tile_position = core_position_for_team(world, team);
+    let Some(core) = crate::network::units::respawn::ready_core(world, team, player.x, player.y)
+        .filter(|_| combat.as_ref().is_none_or(|s| !s.dead))
+    else {
+        return Ok(());
+    };
+    let tile_position = core.position;
     let mut spawn = Vec::with_capacity(8);
     spawn.write_i(tile_position)?;
     spawn.write_i(player.id)?;

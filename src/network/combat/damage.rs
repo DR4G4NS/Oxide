@@ -404,7 +404,7 @@ pub(crate) fn damage_player(
     let died = player.health <= 0.0;
     let final_session = if died {
         player.dead = true;
-        player.respawn_timer = 60.0;
+        player.respawn_timer = crate::network::units::respawn::DELAY;
         // Send the final body with an empty item stack and the intact
         // hold. The latter belongs to the falling unit until it lands.
         world
@@ -430,7 +430,11 @@ pub(crate) fn damage_player(
         world.game_state.extras.weapons.remove(&unit_id);
         if let Some(session) = final_session.as_ref() {
             use crate::network::wire::visibility::{emit, Scope};
-            let _ = emit(world, out, Scope::Single(session, Some(&profile)));
+            // The final reliable body precedes UnitDeath. Normal player
+            // snapshots omit the removed unit until PlayerSpawn.
+            let mut last = profile.clone();
+            last.dead = false;
+            let _ = emit(world, out, Scope::Single(session, Some(&last)));
         }
         let mut payload = Vec::with_capacity(4);
         use crate::network::codec::Writes;
@@ -2065,78 +2069,12 @@ pub(crate) fn simulate_player_combat(
         if fatal {
             damage_player(world, out, id, 0., -1, 0.);
         }
-        let Some(mut player) = world.players.get_mut(&id) else {
-            continue;
-        };
-        let mut respawned = false;
-        let mut replacement_id = id;
-        if player.dead {
-            player.respawn_timer = (player.respawn_timer - delta_ticks).max(0.0);
-            if player.respawn_timer == 0.0 {
-                player.dead = false;
-                player.payloads.clear();
-                player.shield = 0.0;
-                crate::network::units::StatusContainer::clear_statuses(&mut *player);
-                // Respawn on the player's OWN team core (PvP/Attack maps
-                // carry one core per team; fallback: the sharded core).
-                let (core_x, core_y) = core_world_for_team(world, player.team);
-                player.core_kind = Some(
-                    crate::network::wire::unit_control::player_core_unit_content_id(
-                        world,
-                        player.team,
-                        core_x,
-                        core_y,
-                    ),
-                );
-                player.flag = 0.;
-                player.health = super::avatar::spawn_health(world, player.team, core_x, core_y);
-                player.x = core_x;
-                player.y = core_y;
-                replacement_id = world
-                    .next_player_unit_id
-                    .fetch_add(1, Ordering::Relaxed)
-                    .max(2_500_000);
-                player.unit_id = replacement_id;
-                respawned = true;
-            }
-            changed = true;
-        }
-        let profile = player.clone();
-        let uuid = profile.uuid.clone();
-        let player_id = profile.player_id;
-        drop(player);
-        if respawned {
-            world.players.remove(&id);
-            world.players.insert(replacement_id, profile.clone());
-            if let Some((_, mut session)) = world.player_sessions.remove(&id) {
-                // Death/respawn clears Player.unit before the session is
-                // re-keyed to its replacement core avatar.
-                crate::network::units::switch_player_unit(world, &mut session, None);
-                session.unit_id = replacement_id;
-                session.x = profile.x;
-                session.y = profile.y;
-                session.shooting = false;
-                session.weapon_aim = None;
-                session.boosting = false;
-                session.mining_position = None;
-                session.mining_progress = 0.0;
-                session.carried_item = -1;
-                session.carried_amount = 0;
-                world.player_sessions.insert(replacement_id, session);
-            }
-        }
-        world.player_profiles.insert(uuid, profile);
-        if changed {
-            world.persistence_dirty.store(true, Ordering::Relaxed);
-        }
-        if respawned {
-            let position = world.core_position;
-            let mut payload = Vec::with_capacity(8);
-            use crate::network::codec::Writes;
-            if payload.write_i(position).is_ok() && payload.write_i(player_id).is_ok() {
-                if let Ok(frame) = frame_generated_packet(PLAYER_SPAWN_PACKET_ID, &payload, false) {
-                    out.broadcast(frame);
-                }
+        if world.players.get(&id).is_some_and(|p| p.dead) {
+            changed |= crate::network::units::respawn::advance(world, out, id, delta_ticks);
+        } else if let Some(profile) = world.players.get(&id).map(|p| p.clone()) {
+            world.player_profiles.insert(profile.uuid.clone(), profile);
+            if changed {
+                world.persistence_dirty.store(true, Ordering::Relaxed);
             }
         }
     }

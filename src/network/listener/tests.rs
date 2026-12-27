@@ -7049,6 +7049,17 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         use crate::network::codec::Reads;
         let snapshots = encode_all_player_snapshots(&world).unwrap();
         let mut snapshot = std::io::Cursor::new(&snapshots[0]);
+        assert_eq!(snapshot.read_s().unwrap(), 1);
+        let _length = snapshot.read_s().unwrap();
+        assert_eq!(snapshot.read_i().unwrap(), 1_000_001);
+        assert_eq!(snapshot.read_b().unwrap(), PLAYER_CLASS_ID);
+    }
+    {
+        use crate::network::codec::Reads;
+        let frame = player_rx.try_recv().unwrap();
+        let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
+        assert_eq!(packet[0], ENTITY_SNAPSHOT_PACKET_ID);
+        let mut snapshot = std::io::Cursor::new(&packet[1..]);
         assert_eq!(snapshot.read_s().unwrap(), 2);
         let _data_length = snapshot.read_s().unwrap();
         assert_eq!(snapshot.read_i().unwrap(), 2_000_001);
@@ -7072,7 +7083,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert!(simulate_player_combat(&world, &connections, 59.0));
     assert!(world.players.get(&2_000_001).unwrap().dead);
     assert!(simulate_player_combat(&world, &connections, 1.0));
-    let mut lifecycle_packets = Vec::new();
+    let mut lifecycle_packets = vec![ENTITY_SNAPSHOT_PACKET_ID];
     while let Ok(frame) = player_rx.try_recv() {
         lifecycle_packets.push(read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0]);
     }
@@ -17016,12 +17027,26 @@ fn player_spawn_resolves_to_own_team_core() {
         },
     );
     let old_unit = session.unit_id;
-    respawn_session_player(&mut session, &world).unwrap();
+    // A dead controller waits for Player.update. An explicit UnitClear is
+    // meaningful once the replacement exists. Both use the same team core.
+    assert_eq!(respawn_session_player(&mut session, &world), None);
+    assert!(crate::network::units::respawn::advance(
+        &world,
+        &crate::network::outbound::NOOP,
+        old_unit,
+        1.0,
+    ));
+    let auto_id = world.player_profiles.get(&session.uuid).unwrap().unit_id;
+    assert_ne!(auto_id, old_unit);
+    session = world.player_sessions.get(&auto_id).unwrap().clone();
+    // A size-four core sits half a tile beyond the anchor on each axis.
+    assert_eq!((session.x, session.y), (964.0, 484.0));
+    assert_eq!(respawn_session_player(&mut session, &world), Some(auto_id));
     let new_unit = session.unit_id;
-    assert_ne!(new_unit, old_unit);
+    assert_ne!(new_unit, auto_id);
     let combat = world.players.get(&new_unit).unwrap();
-    assert_eq!(combat.x, 120.0 * 8.0, "team-5 respawn at blue core");
-    assert_eq!(combat.y, 60.0 * 8.0);
+    assert_eq!(combat.x, 964.0, "team-5 respawn at blue core");
+    assert_eq!(combat.y, 484.0);
     assert_eq!(combat.team, 5);
     drop(combat);
     // broadcast_respawn writes the same team core into PLAYER_SPAWN.
@@ -17044,7 +17069,7 @@ fn player_spawn_resolves_to_own_team_core() {
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
-    broadcast_respawn(&connections, &session, &world, Some(old_unit)).unwrap();
+    broadcast_respawn(&connections, &session, &world, Some(auto_id)).unwrap();
     let mut spawn_position = None;
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();

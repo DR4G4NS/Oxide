@@ -290,6 +290,11 @@ jobs:
         run: |
           python3 tools/smoke/smoke_contest.py
           python3 tools/smoke/smoke_contest.py 6614 --simulation-version 160.5
+      - name: Lose a controlled turret, rebuild and respawn with mixed clients
+        timeout-minutes: 3
+        run: |
+          python3 tools/smoke/smoke_pilot.py
+          python3 tools/smoke/smoke_pilot.py 6617 --simulation-version 160.5
       - name: Three-player vote and reconnect with both protocol builds
         timeout-minutes: 3
         run: python3 tools/smoke/smoke_votes.py 6615

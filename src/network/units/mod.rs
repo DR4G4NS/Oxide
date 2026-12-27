@@ -126,6 +126,9 @@ pub(crate) use orders::{
 };
 pub(crate) mod collision;
 mod control;
+pub(crate) mod respawn;
+#[cfg(test)]
+mod respawn_tests;
 #[cfg(test)]
 pub(crate) use control::apply_logic_unit_movement;
 pub(crate) use control::{
@@ -1984,6 +1987,16 @@ mod possession_tests {
     #[test]
     fn respawn_at_core_releases_possession() {
         let world = authority_world();
+        crate::network::world::register_team_core(
+            &world,
+            1,
+            crate::network::world::TeamCore {
+                position: world.core_position,
+                block: 339,
+                health: 4000.,
+                max_health: 4000.,
+            },
+        );
         let mut player = session(11);
         world.players.insert(player.unit_id, combat(&player, ACTOR));
         let id = 3_002_041;
@@ -2056,8 +2069,9 @@ mod possession_tests {
             let old = unit_clear_session_player(&mut player, &world);
             assert!(old.is_some(), "Serpulo coreUnitDock is false: playerSpawn");
             assert_eq!(player.controlled_unit, ControlledUnit::Core);
-            let (core_x, core_y) = crate::network::world::core_world_for_team(&world, ACTOR);
-            assert!((player.x - core_x).abs() < 0.01 && (player.y - core_y).abs() < 0.01);
+            // Core: Foundation has a four-tile footprint centered between cells.
+            let center = if block == 340 { 164. } else { 160. };
+            assert_eq!((player.x, player.y), (center, center));
             let health = world.players.get(&player.unit_id).unwrap().health;
             assert_eq!(
                 health,
@@ -2173,6 +2187,23 @@ mod possession_tests {
         assert_eq!(authority_of(&world, id), UnitAuthority::Command);
         assert_eq!(unit_possessed_by(&world, id), None);
         assert_eq!(world.enemies.len(), 1, "no orphaned player unit entity");
+        let profile = world.players.get(&player.unit_id).unwrap();
+        assert!(profile.dead);
+        assert_eq!(profile.respawn_timer, 0.);
+        drop(profile);
+        crate::network::world::register_team_core(
+            &world,
+            ACTOR,
+            crate::network::world::TeamCore {
+                position: world.core_position,
+                block: 339,
+                health: 4000.,
+                max_health: 4000.,
+            },
+        );
+        crate::network::combat::simulate_player_combat(&world, &crate::network::outbound::NOOP, 1.);
+        assert!(!world.players.contains_key(&player.unit_id));
+        assert!(!world.player_profiles.get(&player.uuid).unwrap().dead);
     }
 
     /// Test 6 — the possessed unit dying (kill_enemy path) removes the

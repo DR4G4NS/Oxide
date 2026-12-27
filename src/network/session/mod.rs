@@ -39,7 +39,6 @@ use crate::network::listener::SnapshotTarget;
 use crate::network::listener::*;
 use crate::network::packets::{KickReason, Packet};
 use crate::network::protocol::*;
-use crate::network::world::core_position_for_team;
 use crate::network::world::{
     core_world_for_team, DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection,
     PlayerCombatState, Projectile, SessionPlayer, StreamMap, WorldStore,
@@ -590,7 +589,16 @@ pub async fn handle_tcp(
                     .map(|profile| profile.team)
                     .unwrap_or(1);
                 let team = assign_team_for_join(&world, &uuid, persisted_team);
-                let (spawn_x, spawn_y) = core_world_for_team(&world, team);
+                let origin = core_world_for_team(&world, team);
+                let (spawn_x, spawn_y) =
+                    crate::network::units::respawn::ready_core(&world, team, origin.0, origin.1)
+                        .map(|core| {
+                            crate::network::buildings::construction::building_world_center(
+                                core.position,
+                                core.block,
+                            )
+                        })
+                        .unwrap_or(origin);
                 let mut combat = world
                     .player_profiles
                     .get(&uuid)
@@ -856,21 +864,21 @@ pub async fn handle_tcp(
                     } else {
                         player.last_snapshot = snapshot.snapshot_id;
                         player.selection = snapshot.selection;
-                        player.building = snapshot.building;
+                        player.building = false;
                         player.shooting = false;
                         player.weapon_aim = None;
                         player.boosting = false;
                         player.mouse_x = snapshot.mouse_x;
                         player.mouse_y = snapshot.mouse_y;
-                        player.x = snapshot.x;
-                        player.y = snapshot.y;
                     }
                     crate::network::wire::client_snapshot::publish_input(&world, player);
-                    if matches!(
-                        player.controlled_unit,
-                        crate::network::world::ControlledUnit::Core
-                            | crate::network::world::ControlledUnit::Standard(_)
-                    ) {
+                    if alive
+                        && matches!(
+                            player.controlled_unit,
+                            crate::network::world::ControlledUnit::Core
+                                | crate::network::world::ControlledUnit::Standard(_)
+                        )
+                    {
                         if snapshot.plans.iter().any(|plan| plan.breaking) {
                             crate::network::buildings::construction::record_break_plan_seen();
                         }

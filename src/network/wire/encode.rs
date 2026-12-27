@@ -517,7 +517,7 @@ pub(crate) fn write_player_body(
     entities.write_b(team)?; // player team
     entities.write_bool(player.selection.typing)?;
     match player.controlled_unit {
-        ControlledUnit::Core if full && health <= 0. => {
+        ControlledUnit::Core if health <= 0. => {
             entities.write_b(0)?;
             entities.write_i(0)?;
         }
@@ -593,6 +593,7 @@ pub(super) fn player_for_view(
 
     // UnitEntityLegacyAlpha/Beta/Gamma share UnitEntity.writeSync (ASTRA C07).
     let send_avatar = core_controlled
+        && combat.is_none_or(|s| !s.dead)
         && !viewer.hide_avatar(
             world,
             player,

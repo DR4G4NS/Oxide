@@ -228,7 +228,7 @@ pub(super) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
         }
     }
     for origin in bases {
-        world.base_buildings.remove(&origin);
+        building_placement::retire_base_building(world, origin);
         world.building_commands.remove(&origin);
     }
 }

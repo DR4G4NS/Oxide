@@ -775,7 +775,7 @@ pub(super) fn damage_structure(
     let destroyed_state = destroyed.then(|| building.clone());
     drop(building);
     if let Some(building) = destroyed_state {
-        world.base_buildings.remove(&position);
+        building_placement::retire_base_building(world, position);
         super::destruction::building_death(
             world,
             &DynamicTile {

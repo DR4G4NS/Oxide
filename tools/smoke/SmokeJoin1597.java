@@ -817,6 +817,7 @@ public final class SmokeJoin1597 {
         boolean sandbox=mixed && args[2].equals("sandbox");
         Mixed peers = mixed ? new Mixed(sandbox) : null;
         SmokeContest contest = role.startsWith("contest-") ? new SmokeContest(args) : null;
+        SmokePilot pilot = role.startsWith("pilot-") ? new SmokePilot(args) : null;
         boolean delayed = args.length>1 && args[1].equals("handoff");
         int connectPort = contest != null ? Integer.parseInt(args[4])
             : delayed ? Integer.parseInt(args[2]) : port;
@@ -835,7 +836,7 @@ public final class SmokeJoin1597 {
         RuleTrace trace = args.length > 2 && role.startsWith("rules-")
             ? new RuleTrace(args) : null;
         Version.init();
-        String name = mixed || contest != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
+        String name = mixed || contest != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -943,14 +944,14 @@ public final class SmokeJoin1597 {
                         if(cargoJoin)Cargo.checkMap(Integer.parseInt(args[2]),Integer.parseInt(args[3]));
                         connection.sendTCP(new ConnectConfirmCallPacket());
                         if(cargo!=null)return;
-                        if ((possession != null || contest != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
+                        if ((possession != null || contest != null || pilot != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
                             mindustry.gen.Groups.player.add(Vars.player);
                         }
                         if (trace != null) {
                             trace.check(Vars.state.rules);
                             return;
                         }
-                        if (operator != null || joinOnly || consoleMode || mixed || contest != null
+                        if (operator != null || joinOnly || consoleMode || mixed || contest != null || pilot != null
                                 || possession != null || refresh != null || mining != null) {
                             return;
                         }
@@ -980,7 +981,8 @@ public final class SmokeJoin1597 {
                 } else if (trace != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
                     rpc.handled();
                     trace.check(rpc.rules);
-                } else if (object instanceof PlayerSpawnCallPacket) {
+                } else if (object instanceof PlayerSpawnCallPacket spawn) {
+                    if (pilot != null) pilot.spawn(spawn);
                     joinedTraffic.countDown();
                     if (playerSpawns.incrementAndGet() == 2) {
                         playerLifecycle.countDown();
@@ -992,6 +994,7 @@ public final class SmokeJoin1597 {
                         operator.roles(entities);
                         return;
                     }
+                    if (pilot != null) {pilot.entity(entities);return;}
                     if(cargo!=null){cargo.entity(entities);return;}
                     if(mining!=null){
                         mining.entity(entities);
@@ -1065,6 +1068,7 @@ public final class SmokeJoin1597 {
                         cargo.dropped.countDown();
                 } else if (object instanceof ConstructFinishCallPacket packet) {
                     packet.handled();
+                    if (pilot != null) {pilot.rebuilt(packet);return;}
                     if(cargo!=null){
                         if(!cargo.refresh && packet.tile==cargo.from && packet.block==mindustry.content.Blocks.berylliumWall){
                             packet.handleClient();
@@ -1096,6 +1100,7 @@ public final class SmokeJoin1597 {
                     if (beginBreakSeen.compareAndSet(false, true)) deconstructionResponses.countDown();
                 } else if (object instanceof DeconstructFinishCallPacket packet) {
                     packet.handled();
+                    if (pilot != null) {pilot.removed(packet);return;}
                     if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != wallY || packet.block.id != 216) return;
                     if (deconstructFinishSeen.compareAndSet(false, true)) deconstructionResponses.countDown();
                     if (mixed) return;
@@ -1231,6 +1236,10 @@ public final class SmokeJoin1597 {
                     throw new AssertionError("rules stage=" + trace.next, trace.failure);
                 }
                 System.out.println("SMOKE_OK rules client=" + Version.buildString() + " states=" + trace.next);
+                return;
+            }
+            if (pilot != null) {
+                pilot.run(client);
                 return;
             }
             if (contest != null) {

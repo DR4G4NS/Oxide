@@ -252,8 +252,11 @@ pub(crate) fn apply_controlled_client_snapshot(
             player.shooting = snapshot.shooting;
             player.building = false;
             if let Some(tile) = dynamic_at(world, position) {
-                player.x = (tile.position >> 16) as i16 as f32 * 8.0;
-                player.y = tile.position as i16 as f32 * 8.0;
+                (player.x, player.y) =
+                    crate::network::buildings::construction::building_world_center(
+                        tile.position,
+                        tile.block,
+                    );
             }
             None
         }

@@ -5,8 +5,6 @@ use crate::network::economy::*;
 use crate::network::units::*;
 use crate::network::world::*;
 
-use std::sync::atomic::Ordering;
-
 use crate::network::protocol::*;
 
 use crate::network::buildings::construction::{base_block, base_origin, dynamic_at};
@@ -324,6 +322,9 @@ pub(crate) fn unit_clear_session_player(
         .get(&player.unit_id)
         .map(|combat| combat.team)
         .unwrap_or(1);
+    if world.players.get(&player.unit_id).is_some_and(|p| p.dead) {
+        return None;
+    }
     let possessing = matches!(player.controlled_unit, ControlledUnit::Standard(_));
     let docked = player
         .docked_type
@@ -367,56 +368,7 @@ pub(crate) fn respawn_session_player(
     player: &mut SessionPlayer,
     world: &DynamicWorld,
 ) -> Option<i32> {
-    let old_unit_id = player.unit_id;
-    let (_, mut combat) = world.players.remove(&old_unit_id)?;
-    let new_unit_id = world
-        .next_player_unit_id
-        .fetch_add(1, Ordering::Relaxed)
-        .max(2_500_000);
-    let (core_x, core_y) = core_world_for_team(world, combat.team);
-    combat.unit_id = new_unit_id;
-    combat.core_kind = Some(
-        crate::network::wire::unit_control::player_core_unit_content_id(
-            world,
-            combat.team,
-            core_x,
-            core_y,
-        ),
-    );
-    combat.flag = 0.;
-    combat.x = core_x;
-    combat.y = core_y;
-    world.game_state.extras.weapons.remove(&old_unit_id);
-    combat.health =
-        crate::network::combat::avatar::spawn_health(world, combat.team, core_x, core_y);
-    combat.shield = 0.0;
-    combat.status_effect = -1;
-    combat.statuses.clear();
-    combat.payloads.clear();
-    crate::network::units::StatusContainer::clear_statuses(&mut combat);
-    combat.status_duration = 0.0;
-    combat.dead = false;
-    combat.respawn_timer = 0.0;
-    world.players.insert(new_unit_id, combat.clone());
-    world
-        .player_profiles
-        .insert(combat.uuid.clone(), combat.clone());
-
-    world.player_sessions.remove(&old_unit_id);
-    // Respawning at the core is Player.clearUnit().
-    switch_player_unit(world, player, None);
-    player.unit_id = new_unit_id;
-    player.x = core_x;
-    player.y = core_y;
-    player.shooting = false;
-    player.weapon_aim = None;
-    player.boosting = false;
-    player.mining_position = None;
-    player.mining_progress = 0.0;
-    player.carried_item = -1;
-    player.carried_amount = 0;
-    world.player_sessions.insert(new_unit_id, player.clone());
-    Some(old_unit_id)
+    crate::network::units::respawn::request(world, player)
 }
 
 pub(crate) fn broadcast_respawn(
@@ -443,7 +395,11 @@ pub(crate) fn broadcast_respawn(
         .get(&player.unit_id)
         .map(|state| state.team)
         .unwrap_or(1);
-    spawn.write_i(core_position_for_team(world, team))?;
+    let Some(core) = crate::network::units::respawn::ready_core(world, team, player.x, player.y)
+    else {
+        return Ok(());
+    };
+    spawn.write_i(core.position)?;
     spawn.write_i(player.id)?;
     out.broadcast(frame_generated_packet(
         PLAYER_SPAWN_PACKET_ID,

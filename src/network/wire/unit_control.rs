@@ -75,8 +75,10 @@ pub(crate) fn resolve_controllable_building(
     if let Some(tile) = dynamic_at(world, position).filter(|tile| {
         tile.team == actor_team && tile.block != 0 && is_controllable_block(tile.block)
     }) {
-        let x = (tile.position >> 16) as i16 as f32 * 8.0;
-        let y = tile.position as i16 as f32 * 8.0;
+        let (x, y) = crate::network::buildings::construction::building_world_center(
+            tile.position,
+            tile.block,
+        );
         return Some((tile.position, x, y));
     }
     base_building_at(world, position)
@@ -86,8 +88,10 @@ pub(crate) fn resolve_controllable_building(
                 && is_controllable_block(building.block)
         })
         .map(|building| {
-            let x = (building.position >> 16) as i16 as f32 * 8.0;
-            let y = building.position as i16 as f32 * 8.0;
+            let (x, y) = crate::network::buildings::construction::building_world_center(
+                building.position,
+                building.block,
+            );
             (building.position, x, y)
         })
 }
@@ -251,13 +255,22 @@ pub(crate) fn best_core_position_for_team(
     player_x: f32,
     player_y: f32,
 ) -> Option<i32> {
+    best_team_core(world, team, player_x, player_y).map(|core| core.position)
+}
+
+pub(crate) fn best_team_core(
+    world: &DynamicWorld,
+    team: u8,
+    player_x: f32,
+    player_y: f32,
+) -> Option<TeamCore> {
     let cores = live_team_cores(world, team);
     if cores.is_empty() {
         return None;
     }
     let single = cores.len() == 1;
     let env = world.wave_rules.read().env;
-    let mut best: Option<(i32, i32, f32)> = None;
+    let mut best: Option<(TeamCore, i32, f32)> = None;
     for core in cores.iter() {
         if !single {
             let Some(core_unit) = crate::game::unit_types::core_block_unit_type(core.block) else {
@@ -268,21 +281,23 @@ pub(crate) fn best_core_position_for_team(
             }
         }
         let size = crate::game::content::block_size(core.block) as i32;
-        let cx = (core.position >> 16) as i16 as f32 * 8.0;
-        let cy = core.position as i16 as f32 * 8.0;
+        let (cx, cy) = crate::network::buildings::construction::building_world_center(
+            core.position,
+            core.block,
+        );
         let dx = cx - player_x;
         let dy = cy - player_y;
         let dist2 = dx * dx + dy * dy;
         match best {
-            None => best = Some((core.position, size, dist2)),
+            None => best = Some((*core, size, dist2)),
             Some((_, best_size, best_dist2)) => {
                 if size > best_size || (size == best_size && dist2 < best_dist2) {
-                    best = Some((core.position, size, dist2));
+                    best = Some((*core, size, dist2));
                 }
             }
         }
     }
-    best.map(|(pos, _, _)| pos)
+    best.map(|(core, _, _)| core)
 }
 
 /// CoreBlock.unitType of the core `best_core_position_for_team` would dock at.
@@ -292,18 +307,8 @@ pub(crate) fn player_core_unit_content_id(
     player_x: f32,
     player_y: f32,
 ) -> i16 {
-    best_core_position_for_team(world, team, player_x, player_y)
-        .and_then(|pos| {
-            world
-                .team_core_lists
-                .get(&team)
-                .and_then(|list| {
-                    list.iter()
-                        .find(|core| core.position == pos)
-                        .map(|core| core.block)
-                })
-                .or_else(|| world.tiles.get(&pos).map(|tile| tile.block))
-        })
+    best_team_core(world, team, player_x, player_y)
+        .map(|core| core.block)
         .and_then(crate::game::unit_types::core_block_unit_type)
         .unwrap_or(ALPHA_CONTENT_ID)
 }
@@ -331,7 +336,7 @@ fn live_team_cores(world: &DynamicWorld, team: u8) -> Vec<TeamCore> {
     };
     if let Some(list) = world.team_core_lists.get(&team) {
         for core in list.iter() {
-            if core_alive_at(world, core.position, core.block) {
+            if core_alive_at(world, team, core.position, core.block) {
                 push_core(
                     &mut cores,
                     &mut seen,
@@ -342,7 +347,7 @@ fn live_team_cores(world: &DynamicWorld, team: u8) -> Vec<TeamCore> {
             }
         }
     } else if let Some(core) = world.cores.get(&team) {
-        if core_alive_at(world, core.position, core.block) {
+        if core_alive_at(world, team, core.position, core.block) {
             push_core(
                 &mut cores,
                 &mut seen,
@@ -394,12 +399,12 @@ fn live_team_cores(world: &DynamicWorld, team: u8) -> Vec<TeamCore> {
     cores
 }
 
-fn core_alive_at(world: &DynamicWorld, position: i32, block: i16) -> bool {
+fn core_alive_at(world: &DynamicWorld, team: u8, position: i32, block: i16) -> bool {
     if let Some(tile) = world.tiles.get(&position) {
-        return is_core_block(tile.block) && tile.health > 0.0;
+        return tile.team == team && tile.block == block && tile.health > 0.;
     }
     if let Some(building) = base_building_at(world, position) {
-        return building.block == block && building.health > 0.0;
+        return building.team == team && building.block == block && building.health > 0.0;
     }
     true
 }

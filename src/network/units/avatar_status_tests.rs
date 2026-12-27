@@ -41,6 +41,16 @@ fn joined() -> (DynamicWorld, i32) {
 #[test]
 fn periodic_damage_on_avatar_uses_shield_team_scale_and_resets_after_respawn() {
     let (world, id) = joined();
+    crate::network::world::register_team_core(
+        &world,
+        1,
+        crate::network::world::TeamCore {
+            position: world.core_position,
+            block: 339,
+            health: 4000.,
+            max_health: 4000.,
+        },
+    );
     world.wave_rules.write().unit_health_multiplier = 2.;
     world.players.get_mut(&id).unwrap().apply_status(19, 60.);
     for _ in 0..14 {

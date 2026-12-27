@@ -1,0 +1,168 @@
+import arc.net.Client;
+import arc.util.io.Reads;
+import java.io.*;
+import java.nio.file.*;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import mindustry.Vars;
+import mindustry.content.Blocks;
+import mindustry.core.Version;
+import mindustry.entities.units.BuildPlan;
+import mindustry.gen.*;
+import mindustry.world.blocks.ControlBlock;
+import mindustry.world.blocks.storage.CoreBlock;
+
+/** Same live player as seen by the pilot and by the peer dismantling its tower. */
+final class SmokePilot {
+    private static final int SITE=(45<<16)|100, CORE=(40<<16)|100;
+    private final Path folder;
+    private final String me,peer,pilot;
+    private final boolean owner;
+    private int watch,original,replacement,spawns,waiting,post;
+    private boolean ready,started,claimed,removed,rebuilt;
+    private Throwable problem;
+    private String last="none";
+
+    SmokePilot(String[] args){
+        folder=Path.of(args[2]);
+        me=args[1].substring("pilot-".length());
+        peer=me.equals("target")?"previous":"target";
+        pilot=args[3];
+        owner=me.equals(pilot);
+    }
+    private void meet(String stage)throws Exception{
+        Files.createFile(folder.resolve(stage+"-"+me));
+        SmokeJoin1597.awaitGate(folder.resolve(stage+"-"+peer).toString());
+    }
+    private synchronized void until(String stage, BooleanSupplier done)throws Exception{
+        long stop=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
+        while(!done.getAsBoolean() && problem==null && System.nanoTime()<stop)wait(100);
+        if(problem!=null||!done.getAsBoolean())throw new AssertionError(me+" awaiting "+stage+
+            " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
+            " waiting="+waiting+" spawns="+spawns+" replacement="+replacement,problem);
+    }
+    synchronized void spawn(PlayerSpawnCallPacket packet){
+        if(!ready||!claimed)return;
+        try{
+            packet.handled();
+            if(packet.player==null||packet.player.id!=watch||packet.tile==null||packet.tile.pos()!=CORE)
+                throw new AssertionError("wrong core or player in respawn packet");
+            spawns++;
+        }catch(Throwable e){problem=e;}
+        notifyAll();
+    }
+    synchronized void removed(DeconstructFinishCallPacket packet){
+        if(packet.tile!=null && packet.tile.pos()==SITE && packet.block==Blocks.duo)removed=true;
+        notifyAll();
+    }
+    synchronized void rebuilt(ConstructFinishCallPacket packet){
+        if(removed && packet.tile!=null && packet.tile.pos()==SITE && packet.block==Blocks.duo)rebuilt=true;
+        notifyAll();
+    }
+    synchronized void entity(EntitySnapshotCallPacket packet){
+        if(!ready||problem!=null)return;
+        try{
+            byte[] body=(byte[])SmokeJoin1597.ENTITY_PACKET_DATA.get(packet);
+            var in=new DataInputStream(new ByteArrayInputStream(body));
+            int count=in.readUnsignedShort();
+            if((count!=1&&count!=2)||in.readUnsignedShort()!=in.available())return;
+            var read=Reads.get(in);
+            Unit ship=null;
+            if(count==2){
+                int id=in.readInt(),kind=in.readUnsignedByte();
+                if(!(EntityMapping.map(kind).get() instanceof Unit unit))return;
+                ship=unit;
+                ship.id=id;
+                ship.readSync(read);
+                ship.snapSync();
+            }
+            if(in.readInt()!=watch||in.readUnsignedByte()!=Vars.player.classId())return;
+            if(ship!=null&&Groups.unit.getByID(ship.id)==null)Groups.unit.add(ship);
+            var player=Player.create();
+            player.id=watch;
+            player.readSync(read);
+            player.snapSync();
+            if(in.available()!=0)throw new AssertionError("trailing player snapshot bytes");
+            var current=player.unit();
+            if(current instanceof BlockUnitc block){
+                if(block.tile()==null||block.tile().pos()!=SITE||ship!=null)throw new AssertionError("unexpected control");
+                if(waiting>0)throw new AssertionError("retained control of replacement");
+                last="duo";
+                claimed=true;
+            }else if(current==null){
+                if(ship!=null)throw new AssertionError("phantom core avatar");
+                last="waiting";
+                if(claimed && replacement==0)waiting++;
+            }else{
+                if(ship==null||ship.id!=current.id||!ship.spawnedByCore)throw new AssertionError("invalid player reference");
+                last=ship.type.name+" id="+ship.id+" at="+ship.x+","+ship.y;
+                if(!claimed){
+                    original=ship.id;
+                    started=true;
+                }else if(ship.id!=original){
+                    if(ship.type!=((CoreBlock)Vars.world.tile(CORE).block()).unitType ||
+                        ship.health!=ship.type.health || ship.stack.amount!=0 ||
+                        !ship.within(Vars.world.tile(CORE).build,8f))
+                        throw new AssertionError("invalid replacement "+last);
+                    if(replacement!=0&&replacement!=ship.id)throw new AssertionError("changed ship twice");
+                    replacement=ship.id;
+                    post++;
+                }
+            }
+        }catch(Throwable e){problem=e;}
+        notifyAll();
+    }
+    private void stale(Client client,int sequence){
+        var old=SmokeJoin1597.snapshot(client,sequence,0);
+        old.unitID=original;
+        old.x=660f;
+        old.y=460f;
+        client.sendUDP(old);
+    }
+    void run(Client client)throws Exception{
+        Files.writeString(folder.resolve(me+".id"),Integer.toString(Vars.player.id));
+        meet("joined");
+        var other=Player.create();
+        other.id=Integer.parseInt(Files.readString(folder.resolve(peer+".id")));
+        synchronized(this){
+            // Unit controller sync uses Groups.player. PlayerSpawn instead
+            // resolves its Entityc through the general sync group.
+            if(Groups.player.getByID(other.id)==null)Groups.player.add(other);
+            if(Groups.sync.getByID(other.id)==null)Groups.sync.add(other);
+            if(Groups.sync.getByID(Vars.player.id)==null)Groups.sync.add(Vars.player);
+            watch=owner?Vars.player.id:other.id;
+            ready=true;
+        }
+        until("first ship",()->started);
+        meet("first");
+        if(owner){
+            var tower=Vars.world.build(SITE);
+            if(tower==null||tower.block!=Blocks.duo)throw new AssertionError("missing Duo");
+            var control=new UnitControlCallPacket();
+            control.unit=((ControlBlock)tower).unit();
+            client.sendTCP(control);
+        }
+        until("control",()->claimed);
+        meet("control");
+        if(!owner)client.sendUDP(SmokeJoin1597.snapshot(client,1,2));
+        until("vacant",()->removed && waiting>0);
+        if(owner)stale(client,1);
+        else{
+            var place=SmokeJoin1597.snapshot(client,2,1);
+            place.selectedBlock=Blocks.duo;
+            place.plans.clear();
+            place.plans.add(new BuildPlan(45,100,0,Blocks.duo,null));
+            client.sendUDP(place);
+        }
+        until("new ship",()->rebuilt && replacement!=0 && spawns==1);
+        meet("respawn");
+        if(owner)stale(client,2);
+        int before;
+        synchronized(this){before=post;}
+        until("stale motion rejected",()->post>=before+4);
+        meet("verified");
+        if(!client.isConnected()||spawns!=1||problem!=null)throw new AssertionError("respawn failed",problem);
+        System.out.println("SMOKE_OK pilot client="+Version.buildString()+" owner="+pilot+
+            " old="+original+" new="+replacement+" tower=duo waiting="+waiting+" spawn="+spawns+" rebuilt=true stale=true");
+    }
+}

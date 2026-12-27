@@ -130,6 +130,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckWrecks.java"),
          str(REPO_ROOT / "tools/inspect/CheckFallingCargo.java"),
          str(REPO_ROOT / "tools/inspect/CheckWreckCombat.java"),
+         str(REPO_ROOT / "tools/inspect/CheckRespawn.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectileMotion.java"),
          str(REPO_ROOT / "tools/inspect/CheckWallContact.java"),
          str(REPO_ROOT / "tools/inspect/CheckSecondary.java"),
@@ -934,6 +935,10 @@ def main() -> int:
             f"units={272 if args.previous else 305} builds=128 launches=516 "
             f"locks={3838 if args.previous else 3820} hits={335 if args.previous else 333} "
             f"frames={95630 if args.previous else 95041} reflected={6948 if args.previous else 6814}")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RESPAWN_FIXTURES", [
+            "respawn_waits_for_the_pilots_own_core_and_releases_replaced_blocks",
+        ], "CheckRespawn", f"OK respawn build={target.build} cases=96 ticks=40320 buildings=72 "
+            "spawns=96 waiting=10412 second=24 syncs=6864")
         fixture_probe(jar_path, tmp_path, "OXIDE_DUEL_FIXTURES", [
             "autonomous_pursuit_under_falling_cargo_retains_movement_and_weapon_targets",
         ], "CheckWreckCombat", f"OK wreck combat build={target.build} ticks=3072 falling=640 moving=9120 "
