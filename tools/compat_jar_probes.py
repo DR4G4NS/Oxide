@@ -148,6 +148,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTurretFire.java"),
          str(REPO_ROOT / "tools/inspect/CheckTurretHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckSkirmish.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMarch.java"),
          str(REPO_ROOT / "tools/inspect/CheckScathe.java"),
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
@@ -667,6 +668,10 @@ def main() -> int:
             "idle_transport_leaves_and_rejoins_the_building_group_during_firing",
         ], "CheckSleeping", f"OK sleeping build={target.build} checks=56160 slept=246 "
             "woke=222 shots=828 simultaneous=207")
+        fixture_probe(jar_path, tmp_path, "OXIDE_MARCH_FIXTURES", [
+            "marching_squads_keep_formation_and_field_pulses_under_turret_fire",
+        ], "CheckMarch", f"OK march build={target.build} bodies=34560 healed=179 "
+            "shielded=238 hurt=375 moving=34512 shots=409 snapshots=96")
         fixture_probe(jar_path, tmp_path, "OXIDE_SKIRMISH_FIXTURES", [
             "automatic_turrets_predict_moving_groups_across_status_transitions_and_live_impacts",
             "queued_barrels_follow_team_changes_and_expire_with_their_building_instance",

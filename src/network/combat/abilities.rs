@@ -139,7 +139,25 @@ struct Target {
 
 impl Target {
     fn collect(world: &DynamicWorld, owner: &EnemyUnit, s: &FieldStats) -> Vec<Self> {
-        let entries = nearby::allied_health(world, owner.team);
+        let mut entries = nearby::allied_health(world, owner.team);
+        // Unit.update moves the emitter before its pulse. Allies after it
+        // in Groups.unit have not moved yet. For the post-movement repair
+        // and shield pass use their actual positions at the physics sample.
+        // Extrapolation from velocity misses collision responses.
+        if matches!(s.kind, REPAIR | SHIELD) {
+            if let Some(at) = entries
+                .iter()
+                .position(|e| !e.value.core && e.value.id == owner.id)
+            {
+                let motion = world.game_state.extras.unit_motion.lock();
+                for entry in &mut entries[at + 1..] {
+                    if let Some(sample) = motion.get(&entry.value.id).filter(|_| !entry.value.core)
+                    {
+                        (entry.x, entry.y) = sample.position;
+                    }
+                }
+            }
+        }
         let maximum = if s.limit >= 0 {
             s.limit as usize + 2
         } else {
