@@ -38,7 +38,13 @@ pub(crate) fn write_statuses(
     output.write_i(entries.len() as i32)?;
     for status in entries {
         output.write_s(status.effect)?;
-        output.write_f(status.time.max(0.0))?;
+        output.write_f(
+            if status.effect == STATUS_DYNAMIC && status.time == f32::MAX {
+                f32::INFINITY
+            } else {
+                status.time.max(0.)
+            },
+        )?;
         if status.effect != STATUS_DYNAMIC {
             continue;
         }
@@ -86,6 +92,9 @@ pub(crate) fn read_statuses(input: &mut impl Reads) -> Result<Vec<ActiveStatus>>
         }
         let mut status = ActiveStatus::simple(effect, time);
         if effect == STATUS_DYNAMIC {
+            if time == f32::INFINITY {
+                status.time = f32::MAX;
+            }
             let flags = input.read_b()?;
             if flags & 0x80 != 0 {
                 return Err(Error::new(

@@ -93,10 +93,10 @@ mod track_tests;
 #[cfg(test)]
 mod wave_tests;
 pub(crate) use status::{
-    apply_status_in_world, floor_id_under_unit, immune_to_status, reapply_floor_status,
-    scaled_damage, status_kind, status_multipliers_composite, tick_unit_statuses_with_floor,
-    unit_check_target, unit_is_flying, unit_is_grounded, unit_receives_floor_status,
-    StatusContainer,
+    apply_status_in_world, dynamic_status, floor_id_under_unit, immune_to_status,
+    reapply_floor_status, scaled_damage, set_status_duration_in_world, status_kind,
+    status_multipliers_composite, tick_unit_statuses_with_floor, unit_check_target, unit_is_flying,
+    unit_is_grounded, unit_receives_floor_status, StatusContainer,
 };
 
 /// `UnitOrder` that exists without an active target (factory/wave default

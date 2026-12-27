@@ -33,6 +33,7 @@ pub enum LObject {
     Block(i16),
     Liquid(i16),
     Weather(i16),
+    Status(i16),
     /// Team content reference (`LVar.team()` instanceof Team).
     Team(u8),
     /// String value (print/printflush and set).
@@ -398,6 +399,8 @@ pub struct ExplosionSpec {
 /// item/liquid content key.
 #[derive(Clone, Debug)]
 pub enum SetPropKey {
+    Runtime(Expr),
+    Status(i16),
     Access(LAccess),
     Item(i16),
     Liquid(i16),
@@ -797,6 +800,7 @@ fn image_content_packed(value: &LVar) -> i32 {
         (true, LObject::Item(id)) => return i32::from(*id) << 5,
         (true, LObject::Block(id)) => return (i32::from(*id) << 5) | 1,
         (true, LObject::Liquid(id)) => return (i32::from(*id) << 5) | 4,
+        (true, LObject::Status(id)) => return (i32::from(*id) << 5) | 5,
         (true, LObject::Weather(id)) => return (i32::from(*id) << 5) | 7,
         (true, LObject::UnitType(id)) => return (i32::from(*id) << 5) | 6,
         (true, LObject::Str(name)) => name.as_str(),
@@ -1847,7 +1851,17 @@ pub fn run_instruction(
             if let Some(w) = world {
                 let of = state.eval(&spec.of);
                 let value = state.eval(&spec.value);
-                w.set_prop(&spec.key, &of, &value);
+                if let SetPropKey::Runtime(key) = &spec.key {
+                    let key = match state.eval(key).objval {
+                        LObject::Item(id) => SetPropKey::Item(id),
+                        LObject::Liquid(id) => SetPropKey::Liquid(id),
+                        LObject::Status(id) => SetPropKey::Status(id),
+                        _ => return !state.yield_flag,
+                    };
+                    w.set_prop(&key, &of, &value);
+                } else {
+                    w.set_prop(&spec.key, &of, &value);
+                }
             }
         }
         Instr::End => {
@@ -1941,6 +1955,9 @@ pub fn java_double_to_string(value: f64) -> String {
 pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
     match &value.objval {
         LObject::Item(id) => item_name_from_id(*id).unwrap_or("[object]").to_string(),
+        LObject::Status(id) => crate::game::status::status_name(*id)
+            .unwrap_or("[object]")
+            .to_string(),
         LObject::Weather(id) => crate::game::weather::get(*id)
             .map_or("[object]", |w| w.name)
             .to_string(),

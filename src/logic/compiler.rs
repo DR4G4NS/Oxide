@@ -1250,11 +1250,11 @@ impl Assembler {
             "setprop" => {
                 // Official LogicIO SetPropStatement: setprop <type> <of> <value>
                 if args.len() >= 3 {
-                    if let Some(key) = parse_setprop_key(&args[0]) {
-                        let of = self.expr(&args[1..2]);
-                        let value = self.expr(&args[2..3]);
-                        return Instr::SetProp(SetPropSpec { key, of, value });
-                    }
+                    let key = parse_setprop_key(&args[0])
+                        .unwrap_or_else(|| SetPropKey::Runtime(self.expr(&args[0..1])));
+                    let of = self.expr(&args[1..2]);
+                    let value = self.expr(&args[2..3]);
+                    return Instr::SetProp(SetPropSpec { key, of, value });
                 }
                 self.warn_unsupported("setprop");
                 Instr::NoOp
@@ -1381,6 +1381,9 @@ impl Assembler {
         }
         if !self.name_map.contains_key(&token) {
             if let Some(name) = token.strip_prefix('@') {
+                if let Some(id) = status_content(name) {
+                    return Expr::Content(LObject::Status(id));
+                }
                 if let Some(id) = crate::game::weather::find(name) {
                     return Expr::Content(LObject::Weather(id));
                 }
@@ -1543,7 +1546,16 @@ fn parse_status_clear(token: &str) -> Option<bool> {
     })
 }
 
+fn status_content(name: &str) -> Option<i16> {
+    let status = name.strip_prefix("status-")?;
+    (0..=crate::game::status::STATUS_DYNAMIC)
+        .find(|id| crate::game::status::status_name(*id) == Some(status))
+}
+
 fn parse_setprop_key(token: &str) -> Option<SetPropKey> {
+    if let Some(status) = token.strip_prefix('@').and_then(status_content) {
+        return Some(SetPropKey::Status(status));
+    }
     let name = token.trim().trim_start_matches('@').trim_matches('"');
     if let Some(access) = LAccess::parse(name) {
         return Some(SetPropKey::Access(access));

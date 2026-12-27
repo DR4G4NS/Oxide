@@ -11,6 +11,7 @@ fn encoded(value: SensorValue) -> String {
             LObject::Item(id) => format!("item {id}"),
             LObject::Block(id) => format!("block {id}"),
             LObject::UnitType(id) => format!("unit {id}"),
+            LObject::Status(id) => format!("status {id}"),
             LObject::Weather(id) => format!("weather {id}"),
             LObject::Liquid(id) => format!("liquid {id}"),
             LObject::Team(id) => format!("team {id}"),

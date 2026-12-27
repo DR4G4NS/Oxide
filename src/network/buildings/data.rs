@@ -136,6 +136,7 @@ impl Object {
             LObject::Block(id)
             | LObject::UnitType(id)
             | LObject::Item(id)
+            | LObject::Status(id)
             | LObject::Weather(id)
             | LObject::Liquid(id) => {
                 raw.write_b(5)?;
@@ -144,6 +145,7 @@ impl Object {
                     LObject::Block(_) => 1,
                     LObject::Liquid(_) => 4,
                     LObject::UnitType(_) => 6,
+                    LObject::Status(_) => 5,
                     LObject::Weather(_) => 7,
                     _ => unreachable!(),
                 })?;
@@ -182,6 +184,7 @@ impl Object {
                     0 => LObject::Item(id),
                     1 => LObject::Block(id),
                     4 => LObject::Liquid(id),
+                    5 if crate::game::status::status_name(id).is_some() => LObject::Status(id),
                     6 => LObject::UnitType(id),
                     7 if crate::game::weather::get(id).is_some() => LObject::Weather(id),
                     _ => LObject::Null,

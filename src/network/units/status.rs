@@ -79,6 +79,17 @@ pub(crate) trait StatusContainer {
     }
 
     fn apply_status_scaled(&mut self, status: i16, duration: f32, kind: i16, rule: f32) {
+        self.change_status_scaled(status, duration, kind, rule, false)
+    }
+
+    fn change_status_scaled(
+        &mut self,
+        status: i16,
+        duration: f32,
+        kind: i16,
+        rule: f32,
+        shorten: bool,
+    ) {
         if !(1..=crate::game::status::STATUS_DYNAMIC).contains(&status)
             || immune_to_status(kind, status)
         {
@@ -89,7 +100,7 @@ pub(crate) trait StatusContainer {
             if statuses.is_empty() && *effect >= 0 {
                 statuses.push(ActiveStatus::simple(*effect, *time));
             }
-            let reaction = crate::game::status::apply_status(statuses, status, duration, false);
+            let reaction = crate::game::status::change_status(statuses, status, duration, shorten);
             (*effect, *time) = crate::game::status::sync_legacy_view(statuses);
             reaction
         };
@@ -188,6 +199,43 @@ pub(crate) fn status_kind(unit: &(impl StatusContainer + ?Sized), world: &Dynami
     } else {
         unit.unit_type_id()
     }
+}
+
+pub(crate) fn set_status_duration_in_world(
+    unit: &mut (impl StatusContainer + ?Sized),
+    world: &DynamicWorld,
+    status: i16,
+    seconds: f32,
+) {
+    let ticks = (seconds * 60.).clamp(-f32::MAX, f32::MAX);
+    unit.change_status_scaled(
+        status,
+        ticks,
+        status_kind(unit, world),
+        unit_health_rule(world, unit.status_team()),
+        true,
+    );
+}
+
+/// Keep permanent durations finite in JSON and translate the sentinel at
+/// the TypeIO boundary. Multiple overrides share the same StatusEntry.
+pub(crate) fn dynamic_status(
+    unit: &mut impl StatusContainer,
+) -> &mut crate::game::status::DynamicStatus {
+    use crate::game::status::{sync_legacy_view, STATUS_DYNAMIC};
+    let (effect, time, statuses) = unit.status_fields();
+    if statuses.is_empty() && *effect > 0 {
+        statuses.push(ActiveStatus::simple(*effect, *time));
+    }
+    let index = statuses
+        .iter()
+        .position(|s| s.effect == STATUS_DYNAMIC)
+        .unwrap_or_else(|| {
+            statuses.push(ActiveStatus::simple(STATUS_DYNAMIC, f32::MAX));
+            statuses.len() - 1
+        });
+    (*effect, *time) = sync_legacy_view(statuses);
+    statuses[index].dynamic.get_or_insert_default()
 }
 
 pub(crate) fn apply_status_in_world(

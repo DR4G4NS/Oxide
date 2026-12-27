@@ -292,12 +292,34 @@ pub fn apply_status(
     incoming_time: f32,
     immune: bool,
 ) -> StatusReaction {
-    if incoming < 0 || incoming == STATUS_NONE || immune {
+    if immune {
+        return StatusReaction::default();
+    }
+    change_status(statuses, incoming, incoming_time, false)
+}
+
+/// Timed applications extend an existing effect. A processor may shorten
+/// the remaining duration or remove it by setting exactly zero seconds.
+pub(crate) fn change_status(
+    statuses: &mut Vec<ActiveStatus>,
+    incoming: i16,
+    incoming_time: f32,
+    shorten: bool,
+) -> StatusReaction {
+    if incoming <= STATUS_NONE {
+        return StatusReaction::default();
+    }
+    if shorten && incoming_time == 0. {
+        statuses.retain(|s| s.effect != incoming);
         return StatusReaction::default();
     }
     for existing in statuses.iter_mut() {
         if existing.effect == incoming {
-            existing.time = existing.time.max(incoming_time);
+            existing.time = if shorten {
+                incoming_time
+            } else {
+                existing.time.max(incoming_time)
+            };
             return StatusReaction::default();
         }
         if let Some(reaction) = apply_status_transition(existing, incoming, incoming_time) {

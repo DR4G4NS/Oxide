@@ -1364,6 +1364,16 @@ impl<'a> WorldView<'a> {
 
     /// Official SetPropI against a unit or building object.
     pub fn set_prop(&self, key: &SetPropKey, of: &LVar, value: &LVar) {
+        if let SetPropKey::Access(property) = key {
+            if value.isobj
+                && !matches!(
+                    (property, &value.objval),
+                    (LAccess::Team, LObject::Team(_)) | (LAccess::PayloadType, _)
+                )
+            {
+                return;
+            }
+        }
         match of.objval {
             LObject::Unit(id) => self.set_unit_prop(id, key, value),
             LObject::Building(pos) => self.set_building_prop(pos, key, value),
@@ -1395,7 +1405,7 @@ impl<'a> WorldView<'a> {
                 if let Some(team) = crate::logic::executor::lvar_team(value) {
                     unit.team = team;
                 } else {
-                    unit.team = value.num() as u8;
+                    unit.team = value.num() as i32 as u8;
                 }
             }
             SetPropKey::Access(LAccess::VelocityX) => {
@@ -1403,6 +1413,26 @@ impl<'a> WorldView<'a> {
             }
             SetPropKey::Access(LAccess::VelocityY) => {
                 unit.velocity_y = (value.num() * 8.0 / 60.0) as f32
+            }
+            SetPropKey::Access(LAccess::Speed) => {
+                let speed = crate::game::unit_types::unit_stats(unit.unit_type)
+                    .map_or(0., |s| s.speed * 60. / 8.);
+                if speed > 0. {
+                    crate::network::units::dynamic_status(&mut *unit).speed =
+                        (value.num() as f32).clamp(0., 1000.) / speed;
+                }
+            }
+            SetPropKey::Access(LAccess::Armor) => {
+                crate::network::units::dynamic_status(&mut *unit).armor_override =
+                    Some((value.num() as f32).clamp(0., f32::MAX));
+            }
+            SetPropKey::Status(status) => {
+                crate::network::units::set_status_duration_in_world(
+                    &mut *unit,
+                    self.world,
+                    *status,
+                    value.num() as f32,
+                );
             }
             SetPropKey::Access(LAccess::Flag) => unit.flag = value.num(),
             SetPropKey::Access(LAccess::Rotation) => unit.rotation = value.num() as f32,
@@ -1441,7 +1471,7 @@ impl<'a> WorldView<'a> {
                 let team = if let Some(team) = crate::logic::executor::lvar_team(value) {
                     team
                 } else {
-                    value.num() as u8
+                    value.num() as i32 as u8
                 };
                 crate::network::buildings::placement::change_building_team(self.world, pos, team);
             }

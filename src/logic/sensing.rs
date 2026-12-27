@@ -229,6 +229,17 @@ impl WorldView<'_> {
                     return NULL;
                 };
                 match content {
+                    LObject::Status(id) => {
+                        let ticks = if unit.statuses.is_empty() && unit.status_effect == *id {
+                            unit.status_duration
+                        } else {
+                            unit.statuses
+                                .iter()
+                                .find(|s| s.effect == *id)
+                                .map_or(0., |s| s.time)
+                        };
+                        num(ticks / 60.)
+                    }
                     LObject::Item(id) => unit
                         .items
                         .first()
@@ -342,6 +353,14 @@ impl WorldView<'_> {
 
     fn type_sensor(target: &LObject, item: LAccess) -> SensorValue {
         use LAccess::*;
+        if let LObject::Status(id) = *target {
+            return match item {
+                Name => crate::game::status::status_name(id)
+                    .map_or(NULL, |s| SensorValue::Obj(LObject::Str(s.to_owned()))),
+                Id => num(id),
+                _ => NULL,
+            };
+        }
         let (kind, id) = match *target {
             LObject::Item(id) => (LookupKind::Item, id),
             LObject::Liquid(id) => (LookupKind::Liquid, id),

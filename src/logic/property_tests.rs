@@ -219,3 +219,143 @@ fn shared_setprop_reads_one_inventory_through_cores_and_linked_storage() {
         .unwrap();
     }
 }
+
+fn fresh_unit(world: &crate::network::world::DynamicWorld, kind: i16) {
+    world.enemies.insert(
+        42,
+        crate::network::world::EnemyUnit {
+            id: 42,
+            team: 1,
+            unit_type: kind,
+            status_effect: -1,
+            health: 100.,
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
+fn unit_properties_preserve_dynamic_fields_and_status_durations_in_seconds() {
+    use crate::network::{
+        units::unit_fields::{read_statuses, write_statuses},
+        world::EnemyUnit,
+    };
+    let world = logic_test_world("unit-properties");
+    let view = WorldView {
+        world: &world,
+        processor_pos: 0,
+        out: &crate::network::outbound::NOOP,
+    };
+    let target = LVar::new_obj("", LObject::Unit(42));
+    let mut data = vec![];
+    let set =
+        |key, value| view.set_prop(&SetPropKey::Access(key), &target, &LVar::new_num("", value));
+    let mut frames = 0;
+    for kind in 0..70 {
+        let spec = crate::game::unit_types::unit_stats(kind).unwrap();
+        data.write_s(kind).unwrap();
+        fresh_unit(&world, kind);
+        for amount in [12.25, -1.25, 1400.] {
+            if spec.speed > 0. {
+                set(LAccess::Speed, amount);
+            }
+            set(LAccess::Armor, amount * 2.);
+            let unit = world.enemies.get(&42).unwrap().clone();
+            let encoded = serde_json::to_vec(&unit).unwrap();
+            let loaded: EnemyUnit = serde_json::from_slice(&encoded).unwrap();
+            assert_eq!(loaded.statuses, unit.statuses);
+            assert_eq!(loaded.status_duration, f32::MAX);
+            assert_eq!(loaded.statuses.len(), 1);
+            let mut bytes = vec![];
+            write_statuses(
+                &mut bytes,
+                &loaded.statuses,
+                loaded.status_effect,
+                loaded.status_duration,
+            )
+            .unwrap();
+            let mut input = bytes.as_slice();
+            let restored = read_statuses(&mut input).unwrap();
+            assert_eq!(restored, unit.statuses);
+            assert!(input.is_empty());
+            data.write_i(bytes.len() as i32).unwrap();
+            data.extend(bytes);
+            frames += 1;
+        }
+        for id in [2, -1, 260, 513] {
+            set(LAccess::Team, f64::from(id));
+            data.write_b(world.enemies.get(&42).unwrap().team).unwrap();
+        }
+        for obj in [LObject::Team(2), LObject::Null, LObject::Item(0)] {
+            view.set_prop(
+                &SetPropKey::Access(LAccess::Team),
+                &target,
+                &LVar::new_obj("", obj),
+            );
+            let id = world.enemies.get(&42).unwrap().team;
+            assert_eq!(id, 2);
+            data.write_b(id).unwrap();
+        }
+        for status in 0..=crate::game::status::STATUS_DYNAMIC {
+            fresh_unit(&world, kind);
+            for seconds in [3.5, 1.25, 5., 0.] {
+                view.set_prop(
+                    &SetPropKey::Status(status),
+                    &target,
+                    &LVar::new_num("", seconds),
+                );
+                let ticks = world
+                    .enemies
+                    .get(&42)
+                    .unwrap()
+                    .statuses
+                    .iter()
+                    .find(|s| s.effect == status)
+                    .map_or(0., |s| s.time);
+                let sensed =
+                    read_number(view.content_sensor(&target.objval, &LObject::Status(status)));
+                assert_eq!(sensed, ticks / 60.);
+                data.write_f(ticks).unwrap();
+                data.write_f(sensed).unwrap();
+            }
+            assert!(world.enemies.get(&42).unwrap().statuses.is_empty());
+        }
+    }
+    assert_eq!(frames, 210);
+    if let Some(path) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&path).join("unit-properties.bin"),
+            data,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn privileged_setprop_accepts_typed_status_keys_and_runtime_content() {
+    let world = logic_test_world("typed-setprop");
+    fresh_unit(&world, 0);
+    let view = WorldView {
+        world: &world,
+        processor_pos: 0,
+        out: &crate::network::outbound::NOOP,
+    };
+    let program = compile(
+        "ubind @dagger
+set effect @status-burning
+setprop effect @unit 7
+setprop @status-burning @unit 3
+sensor duration @unit effect
+print duration
+set drop @lead
+setprop drop @unit 4
+sensor cargo @unit @lead
+print cargo
+end",
+    )
+    .unwrap();
+    let mut state = ExecutorState::new(program, vec![]);
+    state.privileged = true;
+    state.run_tick(Some(&view), 11);
+    assert_eq!(state.text_buffer, "34");
+}
