@@ -1,448 +1,448 @@
-# ID size group replaceable alwaysReplace rotate quickRotate privileged anyReplace subclass kind synthetic allowRepair instantBuild breakable overlap
-0	1	none	true	true	false	true	false	false	0	ordinary	false	true	true	false	50.0
-1	1	none	true	false	false	true	false	false	1	ordinary	false	true	true	false	50.0
-2	1	none	true	false	false	true	false	false	2	clearWall	false	true	true	false	50.0
-3	1	none	true	false	false	true	false	false	3	clearOre	false	true	true	false	50.0
-4	1	none	true	false	false	true	false	false	4	ordinary	false	true	false	false	50.0
-5	1	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-6	2	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-7	3	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-8	4	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-9	5	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-10	6	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-11	7	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-12	8	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-13	9	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-14	10	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-15	11	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-16	12	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-17	13	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-18	14	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-19	15	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-20	16	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0
-21	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-22	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-23	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-24	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-25	1	none	true	false	false	true	false	false	25	ordinary	false	true	true	false	50.0
-26	1	none	true	false	false	true	false	false	25	ordinary	false	true	true	false	50.0
-27	1	none	true	false	false	true	false	false	25	ordinary	false	true	true	false	50.0
-28	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-29	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-30	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-31	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-32	1	none	true	false	false	true	false	false	32	ordinary	false	true	true	false	50.0
-33	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-34	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-35	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-36	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-37	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-38	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-39	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-40	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-41	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-42	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-43	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-44	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-45	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-46	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-47	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-48	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-49	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-50	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-51	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-52	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-53	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-54	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-55	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-56	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-57	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-58	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-59	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-60	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-61	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0
-62	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0
-63	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0
-64	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0
-65	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0
-66	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0
-67	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0
-68	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0
-69	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-70	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-71	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-72	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-73	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-74	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-75	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-76	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-77	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-78	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-79	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-80	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-81	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-82	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-83	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-84	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-85	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-86	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-87	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-88	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-89	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-90	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-91	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-92	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-93	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-94	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-95	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-96	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-97	1	none	true	false	false	true	false	false	97	wall	false	true	true	false	50.0
-98	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-99	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-100	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-101	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-102	1	none	true	false	false	true	false	false	97	wall	false	true	true	false	50.0
-103	1	none	true	false	false	true	false	false	97	wall	false	true	true	false	50.0
-104	1	none	true	false	false	true	false	false	97	wall	false	true	true	false	50.0
-105	1	none	true	false	false	true	false	false	105	ordinary	false	true	false	false	50.0
-106	1	none	true	false	false	true	false	false	105	ordinary	false	true	false	false	50.0
-107	1	none	true	true	false	true	false	false	107	ordinary	false	true	false	true	50.0
-108	1	none	true	true	false	true	false	false	108	ordinary	false	true	false	true	50.0
-109	1	none	true	true	false	true	false	false	109	ordinary	false	true	false	true	50.0
-110	1	none	true	true	false	true	false	false	109	ordinary	false	true	false	true	50.0
-111	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-112	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-113	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-114	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-115	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-116	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-117	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-118	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-119	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-120	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-121	1	none	true	true	false	true	false	false	107	ordinary	false	true	false	true	50.0
-122	1	none	true	false	false	true	false	false	122	ordinary	false	true	false	false	50.0
-123	1	none	true	false	false	true	false	false	122	ordinary	false	true	false	false	50.0
-124	1	none	true	false	false	true	false	false	122	ordinary	false	true	false	false	50.0
-125	1	none	true	false	false	true	false	false	122	ordinary	false	true	false	false	50.0
-126	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-127	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-128	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-129	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0
-130	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-131	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-132	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-133	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-134	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-135	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-136	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-137	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-138	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-139	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-140	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-141	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-142	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-143	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-144	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-145	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-146	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-147	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-148	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-149	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-150	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-151	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-152	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-153	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-154	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-155	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0
-156	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-157	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-158	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-159	1	none	true	false	false	true	false	false	159	ordinary	false	true	true	false	50.0
-160	1	none	true	false	false	true	false	false	160	wall	false	true	true	false	50.0
-161	1	none	true	false	true	true	false	false	161	ordinary	false	true	true	false	50.0
-162	1	none	true	false	true	true	false	false	161	ordinary	false	true	true	false	50.0
-163	1	none	true	false	false	true	false	false	163	ordinary	false	true	true	false	50.0
-164	1	none	true	false	false	true	false	false	163	ordinary	false	true	true	false	50.0
-165	1	none	true	false	false	true	false	false	165	ordinary	false	true	true	false	50.0
-166	1	none	true	false	false	true	false	false	165	ordinary	false	true	true	false	50.0
-167	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-168	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-169	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-170	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-171	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-172	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-173	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-174	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-175	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-176	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-177	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-178	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0
-179	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-180	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0
-181	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-182	3	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-183	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-184	3	none	true	false	false	true	false	false	184	ordinary	true	true	false	true	50.0
-185	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-186	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-187	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-188	3	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-189	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-190	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-191	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-192	1	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-193	2	none	true	false	false	true	false	false	193	ordinary	true	true	false	true	50.0
-194	3	none	true	false	false	true	false	false	193	ordinary	true	true	false	true	50.0
-195	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-196	1	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-197	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-198	1	none	true	false	false	true	false	false	198	ordinary	true	true	false	true	50.0
-199	3	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-200	3	liquids	true	false	true	true	false	true	181	ordinary	true	true	false	true	50.0
-201	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0
-202	3	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0
-203	2	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0
-204	3	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0
-205	2	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0
-206	3	heat	true	false	true	true	false	true	206	ordinary	true	true	false	true	50.0
-207	2	heat	true	false	true	true	false	true	206	ordinary	true	true	false	true	50.0
-208	3	heat	true	false	true	true	false	true	206	ordinary	true	true	false	true	50.0
-209	1	none	true	false	false	true	false	false	209	ordinary	true	true	false	true	50.0
-210	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0
-211	3	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0
-212	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0
-213	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0
-214	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0
-215	3	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0
-216	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-217	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-218	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-219	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-220	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-221	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-222	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-223	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-224	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-225	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-226	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-227	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-228	1	walls	true	false	false	true	false	true	228	ordinary	true	true	false	true	50.0
-229	2	walls	true	false	false	true	false	true	228	ordinary	true	true	false	true	50.0
-230	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-231	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-232	3	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-233	4	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-234	4	walls	true	false	true	false	false	true	234	ordinary	true	true	false	true	50.0
-235	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-236	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-237	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-238	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-239	2	walls	true	false	false	true	false	true	239	ordinary	true	true	false	true	50.0
-240	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-241	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-242	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-243	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0
-244	2	walls	true	false	false	true	false	true	244	ordinary	true	true	false	true	50.0
-245	1	projectors	true	false	false	true	false	true	245	ordinary	true	true	false	true	50.0
-246	2	projectors	true	false	false	true	false	true	245	ordinary	true	true	false	true	50.0
-247	2	projectors	true	false	false	true	false	true	247	ordinary	true	true	false	true	50.0
-248	3	projectors	true	false	false	true	false	true	247	ordinary	true	true	false	true	50.0
-249	3	projectors	true	false	false	true	false	true	249	ordinary	true	true	false	true	50.0
-250	1	none	true	false	false	true	false	false	250	ordinary	true	true	false	true	50.0
-251	1	none	true	false	false	true	false	false	251	ordinary	true	true	false	true	50.0
-252	3	turrets	true	false	false	true	false	true	252	ordinary	true	true	false	true	256.0
-253	3	projectors	true	false	false	true	false	true	253	ordinary	true	true	false	true	50.0
-254	3	none	true	false	false	true	false	false	254	ordinary	true	true	false	true	50.0
-255	3	none	true	false	false	true	false	false	255	ordinary	true	true	false	true	50.0
-256	4	none	true	false	false	true	false	false	255	ordinary	true	true	false	true	50.0
-257	1	transportation	true	false	true	true	false	true	257	belt	true	true	false	true	50.0
-258	1	transportation	true	false	true	true	false	true	257	belt	true	true	false	true	50.0
-259	1	transportation	true	false	true	true	false	true	259	stack	true	true	false	true	50.0
-260	1	transportation	true	false	true	true	false	true	260	belt	true	true	false	true	50.0
-261	1	transportation	true	false	false	true	false	true	261	ordinary	true	true	false	true	50.0
-262	1	transportation	true	false	false	true	false	true	262	ordinary	true	true	false	true	50.0
-263	1	transportation	true	false	false	true	false	true	263	ordinary	true	true	false	true	50.0
-264	1	transportation	true	false	false	true	false	true	264	ordinary	true	true	false	true	50.0
-265	1	transportation	true	false	false	true	false	true	264	ordinary	true	true	false	true	50.0
-266	1	transportation	true	false	false	true	false	true	266	ordinary	true	true	false	true	50.0
-267	2	transportation	true	false	false	true	false	true	266	ordinary	true	true	false	true	50.0
-268	1	transportation	true	false	false	true	false	true	268	ordinary	true	true	false	true	50.0
-269	1	transportation	true	false	false	true	false	true	268	ordinary	true	true	false	true	50.0
-270	1	transportation	true	false	false	true	false	true	270	ordinary	true	true	false	true	50.0
-271	3	none	true	false	false	true	false	false	271	ordinary	true	true	false	true	50.0
-272	1	transportation	true	false	true	true	false	true	272	ordinary	true	true	false	true	50.0
-273	1	transportation	true	false	true	true	false	true	272	ordinary	true	true	false	true	50.0
-274	1	transportation	true	false	true	true	false	true	274	ordinary	true	true	false	true	50.0
-275	1	transportation	true	false	true	true	false	true	275	ordinary	true	true	false	true	50.0
-276	1	transportation	true	false	true	true	false	true	275	ordinary	true	true	false	true	50.0
-277	1	transportation	true	false	true	true	false	true	277	ordinary	true	true	false	true	50.0
-278	1	transportation	true	false	true	true	false	true	278	ordinary	true	true	false	true	50.0
-279	1	transportation	true	false	true	true	false	true	259	stack	true	true	false	true	50.0
-280	1	transportation	true	false	true	true	false	true	280	ordinary	true	true	false	true	50.0
-281	3	none	true	false	false	true	false	false	281	ordinary	true	true	false	true	50.0
-282	2	none	true	false	false	true	false	false	282	ordinary	true	true	false	true	50.0
-283	1	liquids	true	false	false	true	false	true	283	ordinary	true	true	false	true	50.0
-284	2	liquids	true	false	false	true	false	true	283	ordinary	true	true	false	true	50.0
-285	3	liquids	true	false	false	true	false	true	283	ordinary	true	true	false	true	50.0
-286	1	liquids	true	false	true	true	false	true	286	ordinary	true	true	false	true	50.0
-287	1	liquids	true	false	true	true	false	true	286	ordinary	true	true	false	true	50.0
-288	1	liquids	true	false	true	true	false	true	288	ordinary	true	true	false	true	50.0
-289	1	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0
-290	2	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0
-291	3	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0
-292	1	liquids	true	false	false	true	false	true	292	ordinary	true	true	false	true	50.0
-293	1	liquids	true	false	false	true	false	true	293	ordinary	true	true	false	true	50.0
-294	1	liquids	true	false	false	true	false	true	293	ordinary	true	true	false	true	50.0
-295	2	liquids	true	false	false	true	false	true	283	ordinary	true	true	false	true	50.0
-296	1	liquids	true	false	true	true	false	true	288	ordinary	true	true	false	true	50.0
-297	1	liquids	true	false	false	true	false	true	292	ordinary	true	true	false	true	50.0
-298	1	liquids	true	false	true	true	false	true	298	ordinary	true	true	false	true	50.0
-299	1	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0
-300	2	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0
-301	3	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0
-302	1	power	true	false	false	true	false	false	302	ordinary	true	true	false	true	50.0
-303	2	power	true	false	false	true	false	false	302	ordinary	true	true	false	true	50.0
-304	2	power	true	false	false	true	false	false	302	ordinary	true	true	false	true	50.0
-305	1	power	true	false	true	true	false	false	305	ordinary	true	true	false	true	50.0
-306	1	power	true	false	false	true	false	false	306	ordinary	true	true	false	true	50.0
-307	3	power	true	false	false	true	false	false	306	ordinary	true	true	false	true	50.0
-308	1	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0
-309	2	power	true	false	false	true	false	false	309	ordinary	true	true	false	true	50.0
-310	2	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0
-311	3	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0
-312	2	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0
-313	1	power	true	false	false	true	false	false	313	ordinary	true	true	false	true	50.0
-314	3	power	true	false	false	true	false	false	313	ordinary	true	true	false	true	50.0
-315	3	power	true	false	false	true	false	false	315	ordinary	true	true	false	true	50.0
-316	4	power	true	false	false	true	false	false	316	ordinary	true	true	false	true	50.0
-317	1	power	true	false	false	true	false	false	317	ordinary	true	true	false	true	50.0
-318	3	power	true	false	false	true	false	false	317	ordinary	true	true	false	true	50.0
-319	3	power	true	false	false	true	false	false	319	ordinary	true	true	false	true	50.0
-320	3	liquids	true	false	false	true	false	true	309	ordinary	true	true	false	true	50.0
-321	3	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0
-322	3	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0
-323	5	power	true	false	false	true	false	false	323	ordinary	true	true	false	true	50.0
-324	5	power	true	false	true	true	false	false	324	ordinary	true	true	false	true	50.0
-325	2	drills	true	false	false	true	false	false	325	ordinary	true	true	false	true	50.0
-326	2	drills	true	false	false	true	false	false	325	ordinary	true	true	false	true	50.0
-327	3	drills	true	false	false	true	false	false	325	ordinary	true	true	false	true	50.0
-328	4	drills	true	false	false	true	false	false	325	ordinary	true	true	false	true	50.0
-329	2	liquids	true	false	false	true	false	true	329	ordinary	true	true	false	true	50.0
-330	2	none	true	false	false	true	false	false	184	ordinary	true	true	false	true	50.0
-331	3	liquids	true	false	false	true	false	true	331	ordinary	true	true	false	true	50.0
-332	3	liquids	true	false	false	true	false	true	184	ordinary	true	true	false	true	50.0
-333	2	none	true	false	true	true	false	false	333	ordinary	true	true	false	true	50.0
-334	3	none	true	false	true	true	false	false	333	ordinary	true	true	false	true	50.0
-335	2	none	true	false	true	true	false	false	335	ordinary	true	true	false	true	50.0
-336	3	none	true	false	true	true	false	false	335	ordinary	true	true	false	true	50.0
-337	4	drills	true	false	false	true	false	false	337	ordinary	true	true	false	true	50.0
-338	5	drills	true	false	false	true	false	false	337	ordinary	true	true	false	true	50.0
-339	3	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0
-340	4	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0
-341	5	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0
-342	4	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0
-343	5	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0
-344	6	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0
-345	2	transportation	true	false	false	true	false	true	345	ordinary	true	true	false	true	50.0
-346	3	transportation	true	false	false	true	false	true	345	ordinary	true	true	false	true	50.0
-347	2	transportation	true	false	false	true	false	true	345	ordinary	true	true	false	true	50.0
-348	3	transportation	true	false	false	true	false	true	345	ordinary	true	true	false	true	50.0
-349	1	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	232.0
-350	2	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	50.0
-351	1	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	116.0
-352	1	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	291.0
-353	2	turrets	true	false	true	false	false	true	353	ordinary	true	true	false	true	166.0
-354	2	turrets	true	false	true	false	false	true	354	ordinary	true	true	false	true	221.0
-355	1	turrets	true	false	true	false	false	true	354	ordinary	true	true	false	true	146.0
-356	2	turrets	true	false	false	true	false	true	356	ordinary	true	true	false	true	356.0
-357	2	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	296.0
-358	2	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	278.0
-359	2	turrets	true	false	false	true	false	true	359	ordinary	true	true	false	true	236.0
-360	3	turrets	true	false	true	false	false	true	353	ordinary	true	true	false	true	246.0
-361	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	146.0
-362	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	346.0
-363	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	256.0
-364	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	556.0
-365	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	316.0
-366	4	turrets	true	false	true	false	false	true	366	ordinary	true	true	false	true	251.0
-367	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	302.0
-368	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	181.0
-369	3	turrets	true	false	true	false	false	true	369	ordinary	true	true	false	true	256.0
-370	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	526.0
-371	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	50.0
-372	4	turrets	true	false	true	false	false	true	354	ordinary	true	true	false	true	424.0
-373	4	turrets	true	false	true	false	false	true	373	ordinary	true	true	false	true	306.0
-374	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	1406.0
-375	5	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	356.0
-376	5	turrets	true	false	true	false	false	true	354	ordinary	true	true	false	true	466.0
-377	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0
-378	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0
-379	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0
-380	3	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0
-381	5	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0
-382	7	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0
-383	9	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0
-384	1	projectors	true	false	false	true	false	true	384	ordinary	true	true	false	true	50.0
-385	2	projectors	true	false	false	true	false	true	384	ordinary	true	true	false	true	50.0
-386	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0
-387	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0
-388	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0
-389	3	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0
-390	3	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0
-391	3	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0
-392	5	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0
-393	5	units	true	false	true	false	false	false	393	ordinary	true	true	false	true	50.0
-394	5	units	true	false	true	false	false	false	393	ordinary	true	true	false	true	50.0
-395	5	units	true	false	true	false	false	false	393	ordinary	true	true	false	true	50.0
-396	5	payloads	true	false	true	true	false	true	396	ordinary	true	true	false	true	50.0
-397	2	none	true	false	false	true	false	false	397	ordinary	true	true	false	true	50.0
-398	3	payloads	true	false	true	true	false	true	398	ordinary	true	true	false	true	50.0
-399	3	payloads	true	false	true	true	false	true	399	ordinary	true	true	false	true	50.0
-400	3	payloads	true	false	true	true	false	true	398	ordinary	true	true	false	true	50.0
-401	3	payloads	true	false	true	true	false	true	399	ordinary	true	true	false	true	50.0
-402	3	units	true	false	true	true	false	false	402	ordinary	true	true	false	true	50.0
-403	5	units	true	false	true	true	false	false	402	ordinary	true	true	false	true	50.0
-404	3	payloads	true	false	false	true	false	true	404	ordinary	true	true	false	true	50.0
-405	5	payloads	true	false	false	true	false	true	404	ordinary	true	true	false	true	50.0
-406	3	payloads	true	false	true	true	false	true	406	ordinary	true	true	false	true	50.0
-407	5	payloads	true	false	true	true	false	true	406	ordinary	true	true	false	true	50.0
-408	3	payloads	true	false	true	true	false	true	408	ordinary	true	true	false	true	50.0
-409	3	payloads	true	false	true	true	false	true	409	ordinary	true	true	false	true	50.0
-410	1	power	true	false	false	true	false	false	410	ordinary	true	true	false	true	50.0
-411	1	power	true	false	false	true	false	false	411	ordinary	true	true	false	true	50.0
-412	1	transportation	true	false	false	true	false	true	412	ordinary	true	true	false	true	50.0
-413	1	transportation	true	false	false	true	false	true	413	ordinary	true	true	false	true	50.0
-414	1	liquids	true	false	false	true	false	true	414	ordinary	true	true	false	true	50.0
-415	1	liquids	true	false	false	true	false	true	415	ordinary	true	true	false	true	50.0
-416	5	payloads	true	false	true	true	false	true	416	ordinary	true	true	false	true	50.0
-417	5	payloads	true	false	false	true	false	true	417	ordinary	true	true	false	true	50.0
-418	1	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0
-419	2	none	true	false	false	true	false	false	419	ordinary	true	true	false	true	50.0
-420	1	none	true	false	false	true	false	false	420	ordinary	true	true	false	true	50.0
-421	1	none	true	false	false	true	false	false	421	ordinary	true	true	false	true	50.0
-422	1	none	true	false	false	true	false	false	422	ordinary	true	true	false	true	50.0
-423	1	none	true	false	false	true	false	false	422	ordinary	true	true	false	true	50.0
-424	1	none	true	false	false	true	false	false	422	ordinary	true	true	false	true	50.0
-425	2	none	true	false	false	true	false	false	425	ordinary	true	true	false	true	50.0
-426	3	none	true	false	false	true	false	false	426	ordinary	true	true	false	true	50.0
-427	4	none	true	false	false	true	false	false	426	ordinary	true	true	false	true	50.0
-428	4	none	true	false	false	true	false	false	428	ordinary	true	true	false	true	50.0
-429	7	none	true	false	false	true	false	false	429	ordinary	true	true	false	true	50.0
-430	1	logic	true	false	false	true	false	true	430	ordinary	true	true	false	true	50.0
-431	1	logic	true	false	false	true	false	true	431	ordinary	true	true	false	true	50.0
-432	1	logic	true	false	false	true	false	true	432	ordinary	true	true	false	true	50.0
-433	2	logic	true	false	false	true	false	true	432	ordinary	true	true	false	true	50.0
-434	3	logic	true	false	false	true	false	true	432	ordinary	true	true	false	true	50.0
-435	1	logic	true	false	false	true	false	true	435	ordinary	true	true	false	true	50.0
-436	2	logic	true	false	false	true	false	true	435	ordinary	true	true	false	true	50.0
-437	3	logic	true	false	false	true	false	true	437	ordinary	true	true	false	true	50.0
-438	6	logic	true	false	false	true	false	true	437	ordinary	true	true	false	true	50.0
-439	1	logic	true	false	false	true	false	true	439	ordinary	true	true	false	true	50.0
-440	2	none	true	false	false	true	false	false	440	ordinary	true	true	false	true	50.0
-441	3	none	true	false	false	true	false	false	440	ordinary	true	true	false	true	50.0
-442	1	logic	true	false	false	true	false	true	430	ordinary	true	true	false	true	50.0
-443	1	logic	true	false	false	true	true	true	432	ordinary	true	true	false	true	50.0
-444	1	logic	true	false	false	true	true	true	435	ordinary	true	true	false	true	50.0
-445	1	logic	true	false	false	true	true	true	430	ordinary	true	true	false	true	50.0
-446	1	logic	true	false	false	true	true	true	431	ordinary	true	true	false	true	50.0
+# ID size group replaceable alwaysReplace rotate quickRotate privileged anyReplace subclass kind synthetic allowRepair instantBuild breakable overlap canPickUp
+0	1	none	true	true	false	true	false	false	0	ordinary	false	true	true	false	50.0	false
+1	1	none	true	false	false	true	false	false	1	ordinary	false	true	true	false	50.0	false
+2	1	none	true	false	false	true	false	false	2	clearWall	false	true	true	false	50.0	false
+3	1	none	true	false	false	true	false	false	3	clearOre	false	true	true	false	50.0	false
+4	1	none	true	false	false	true	false	false	4	ordinary	false	true	false	false	50.0	false
+5	1	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+6	2	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+7	3	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+8	4	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+9	5	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+10	6	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+11	7	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+12	8	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+13	9	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+14	10	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+15	11	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+16	12	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+17	13	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+18	14	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+19	15	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+20	16	none	true	false	false	true	false	false	5	ordinary	true	true	false	true	50.0	false
+21	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+22	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+23	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+24	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+25	1	none	true	false	false	true	false	false	25	ordinary	false	true	true	false	50.0	false
+26	1	none	true	false	false	true	false	false	25	ordinary	false	true	true	false	50.0	false
+27	1	none	true	false	false	true	false	false	25	ordinary	false	true	true	false	50.0	false
+28	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+29	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+30	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+31	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+32	1	none	true	false	false	true	false	false	32	ordinary	false	true	true	false	50.0	false
+33	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+34	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+35	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+36	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+37	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+38	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+39	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+40	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+41	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+42	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+43	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+44	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+45	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+46	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+47	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+48	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+49	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+50	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+51	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+52	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+53	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+54	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+55	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+56	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+57	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+58	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+59	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+60	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+61	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0	false
+62	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0	false
+63	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0	false
+64	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0	false
+65	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0	false
+66	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0	false
+67	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0	false
+68	1	none	true	false	false	true	false	false	61	ordinary	false	true	true	false	50.0	false
+69	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+70	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+71	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+72	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+73	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+74	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+75	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+76	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+77	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+78	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+79	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+80	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+81	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+82	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+83	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+84	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+85	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+86	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+87	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+88	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+89	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+90	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+91	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+92	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+93	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+94	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+95	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+96	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+97	1	none	true	false	false	true	false	false	97	wall	false	true	true	false	50.0	false
+98	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+99	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+100	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+101	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+102	1	none	true	false	false	true	false	false	97	wall	false	true	true	false	50.0	false
+103	1	none	true	false	false	true	false	false	97	wall	false	true	true	false	50.0	false
+104	1	none	true	false	false	true	false	false	97	wall	false	true	true	false	50.0	false
+105	1	none	true	false	false	true	false	false	105	ordinary	false	true	false	false	50.0	false
+106	1	none	true	false	false	true	false	false	105	ordinary	false	true	false	false	50.0	false
+107	1	none	true	true	false	true	false	false	107	ordinary	false	true	false	true	50.0	false
+108	1	none	true	true	false	true	false	false	108	ordinary	false	true	false	true	50.0	false
+109	1	none	true	true	false	true	false	false	109	ordinary	false	true	false	true	50.0	false
+110	1	none	true	true	false	true	false	false	109	ordinary	false	true	false	true	50.0	false
+111	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+112	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+113	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+114	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+115	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+116	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+117	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+118	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+119	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+120	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+121	1	none	true	true	false	true	false	false	107	ordinary	false	true	false	true	50.0	false
+122	1	none	true	false	false	true	false	false	122	ordinary	false	true	false	false	50.0	false
+123	1	none	true	false	false	true	false	false	122	ordinary	false	true	false	false	50.0	false
+124	1	none	true	false	false	true	false	false	122	ordinary	false	true	false	false	50.0	false
+125	1	none	true	false	false	true	false	false	122	ordinary	false	true	false	false	50.0	false
+126	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+127	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+128	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+129	1	none	true	true	false	true	false	false	111	ordinary	false	true	false	true	50.0	false
+130	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+131	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+132	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+133	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+134	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+135	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+136	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+137	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+138	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+139	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+140	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+141	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+142	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+143	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+144	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+145	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+146	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+147	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+148	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+149	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+150	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+151	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+152	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+153	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+154	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+155	1	none	true	false	false	true	false	false	21	ordinary	false	true	true	false	50.0	false
+156	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+157	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+158	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+159	1	none	true	false	false	true	false	false	159	ordinary	false	true	true	false	50.0	false
+160	1	none	true	false	false	true	false	false	160	wall	false	true	true	false	50.0	false
+161	1	none	true	false	true	true	false	false	161	ordinary	false	true	true	false	50.0	false
+162	1	none	true	false	true	true	false	false	161	ordinary	false	true	true	false	50.0	false
+163	1	none	true	false	false	true	false	false	163	ordinary	false	true	true	false	50.0	false
+164	1	none	true	false	false	true	false	false	163	ordinary	false	true	true	false	50.0	false
+165	1	none	true	false	false	true	false	false	165	ordinary	false	true	true	false	50.0	false
+166	1	none	true	false	false	true	false	false	165	ordinary	false	true	true	false	50.0	false
+167	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+168	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+169	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+170	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+171	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+172	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+173	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+174	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+175	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+176	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+177	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+178	1	none	true	false	false	true	false	false	80	wall	false	true	true	false	50.0	false
+179	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+180	1	none	true	false	false	true	false	false	167	ordinary	false	true	true	false	50.0	false
+181	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+182	3	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+183	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+184	3	none	true	false	false	true	false	false	184	ordinary	true	true	false	true	50.0	true
+185	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+186	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+187	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+188	3	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+189	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+190	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+191	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+192	1	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+193	2	none	true	false	false	true	false	false	193	ordinary	true	true	false	true	50.0	true
+194	3	none	true	false	false	true	false	false	193	ordinary	true	true	false	true	50.0	true
+195	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+196	1	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+197	2	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+198	1	none	true	false	false	true	false	false	198	ordinary	true	true	false	true	50.0	true
+199	3	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+200	3	liquids	true	false	true	true	false	true	181	ordinary	true	true	false	true	50.0	true
+201	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0	true
+202	3	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0	true
+203	2	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0	true
+204	3	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0	true
+205	2	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0	true
+206	3	heat	true	false	true	true	false	true	206	ordinary	true	true	false	true	50.0	true
+207	2	heat	true	false	true	true	false	true	206	ordinary	true	true	false	true	50.0	true
+208	3	heat	true	false	true	true	false	true	206	ordinary	true	true	false	true	50.0	true
+209	1	none	true	false	false	true	false	false	209	ordinary	true	true	false	true	50.0	true
+210	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0	true
+211	3	none	true	false	false	true	false	false	181	ordinary	true	true	false	true	50.0	true
+212	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0	true
+213	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0	true
+214	3	none	true	false	false	true	false	false	201	ordinary	true	true	false	true	50.0	true
+215	3	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0	true
+216	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+217	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+218	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+219	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+220	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+221	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+222	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+223	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+224	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+225	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+226	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+227	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+228	1	walls	true	false	false	true	false	true	228	ordinary	true	true	false	true	50.0	true
+229	2	walls	true	false	false	true	false	true	228	ordinary	true	true	false	true	50.0	true
+230	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+231	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+232	3	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+233	4	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+234	4	walls	true	false	true	false	false	true	234	ordinary	true	true	false	true	50.0	true
+235	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+236	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+237	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+238	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+239	2	walls	true	false	false	true	false	true	239	ordinary	true	true	false	true	50.0	true
+240	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+241	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+242	1	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+243	2	walls	true	false	false	true	false	true	216	ordinary	true	true	false	true	50.0	true
+244	2	walls	true	false	false	true	false	true	244	ordinary	true	true	false	true	50.0	true
+245	1	projectors	true	false	false	true	false	true	245	ordinary	true	true	false	true	50.0	true
+246	2	projectors	true	false	false	true	false	true	245	ordinary	true	true	false	true	50.0	true
+247	2	projectors	true	false	false	true	false	true	247	ordinary	true	true	false	true	50.0	true
+248	3	projectors	true	false	false	true	false	true	247	ordinary	true	true	false	true	50.0	true
+249	3	projectors	true	false	false	true	false	true	249	ordinary	true	true	false	true	50.0	true
+250	1	none	true	false	false	true	false	false	250	ordinary	true	true	false	true	50.0	true
+251	1	none	true	false	false	true	false	false	251	ordinary	true	true	false	true	50.0	false
+252	3	turrets	true	false	false	true	false	true	252	ordinary	true	true	false	true	256.0	true
+253	3	projectors	true	false	false	true	false	true	253	ordinary	true	true	false	true	50.0	true
+254	3	none	true	false	false	true	false	false	254	ordinary	true	true	false	true	50.0	true
+255	3	none	true	false	false	true	false	false	255	ordinary	true	true	false	true	50.0	false
+256	4	none	true	false	false	true	false	false	255	ordinary	true	true	false	true	50.0	false
+257	1	transportation	true	false	true	true	false	true	257	belt	true	true	false	true	50.0	true
+258	1	transportation	true	false	true	true	false	true	257	belt	true	true	false	true	50.0	true
+259	1	transportation	true	false	true	true	false	true	259	stack	true	true	false	true	50.0	true
+260	1	transportation	true	false	true	true	false	true	260	belt	true	true	false	true	50.0	true
+261	1	transportation	true	false	false	true	false	true	261	ordinary	true	true	false	true	50.0	true
+262	1	transportation	true	false	false	true	false	true	262	ordinary	true	true	false	true	50.0	true
+263	1	transportation	true	false	false	true	false	true	263	ordinary	true	true	false	true	50.0	true
+264	1	transportation	true	false	false	true	false	true	264	ordinary	true	true	false	true	50.0	true
+265	1	transportation	true	false	false	true	false	true	264	ordinary	true	true	false	true	50.0	true
+266	1	transportation	true	false	false	true	false	true	266	ordinary	true	true	false	true	50.0	true
+267	2	transportation	true	false	false	true	false	true	266	ordinary	true	true	false	true	50.0	true
+268	1	transportation	true	false	false	true	false	true	268	ordinary	true	true	false	true	50.0	true
+269	1	transportation	true	false	false	true	false	true	268	ordinary	true	true	false	true	50.0	true
+270	1	transportation	true	false	false	true	false	true	270	ordinary	true	true	false	true	50.0	true
+271	3	none	true	false	false	true	false	false	271	ordinary	true	true	false	true	50.0	true
+272	1	transportation	true	false	true	true	false	true	272	ordinary	true	true	false	true	50.0	true
+273	1	transportation	true	false	true	true	false	true	272	ordinary	true	true	false	true	50.0	true
+274	1	transportation	true	false	true	true	false	true	274	ordinary	true	true	false	true	50.0	true
+275	1	transportation	true	false	true	true	false	true	275	ordinary	true	true	false	true	50.0	true
+276	1	transportation	true	false	true	true	false	true	275	ordinary	true	true	false	true	50.0	true
+277	1	transportation	true	false	true	true	false	true	277	ordinary	true	true	false	true	50.0	true
+278	1	transportation	true	false	true	true	false	true	278	ordinary	true	true	false	true	50.0	true
+279	1	transportation	true	false	true	true	false	true	259	stack	true	true	false	true	50.0	true
+280	1	transportation	true	false	true	true	false	true	280	ordinary	true	true	false	true	50.0	true
+281	3	none	true	false	false	true	false	false	281	ordinary	true	true	false	true	50.0	true
+282	2	none	true	false	false	true	false	false	282	ordinary	true	true	false	true	50.0	true
+283	1	liquids	true	false	false	true	false	true	283	ordinary	true	true	false	true	50.0	true
+284	2	liquids	true	false	false	true	false	true	283	ordinary	true	true	false	true	50.0	true
+285	3	liquids	true	false	false	true	false	true	283	ordinary	true	true	false	true	50.0	true
+286	1	liquids	true	false	true	true	false	true	286	ordinary	true	true	false	true	50.0	true
+287	1	liquids	true	false	true	true	false	true	286	ordinary	true	true	false	true	50.0	true
+288	1	liquids	true	false	true	true	false	true	288	ordinary	true	true	false	true	50.0	true
+289	1	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0	true
+290	2	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0	true
+291	3	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0	true
+292	1	liquids	true	false	false	true	false	true	292	ordinary	true	true	false	true	50.0	true
+293	1	liquids	true	false	false	true	false	true	293	ordinary	true	true	false	true	50.0	true
+294	1	liquids	true	false	false	true	false	true	293	ordinary	true	true	false	true	50.0	true
+295	2	liquids	true	false	false	true	false	true	283	ordinary	true	true	false	true	50.0	true
+296	1	liquids	true	false	true	true	false	true	288	ordinary	true	true	false	true	50.0	true
+297	1	liquids	true	false	false	true	false	true	292	ordinary	true	true	false	true	50.0	true
+298	1	liquids	true	false	true	true	false	true	298	ordinary	true	true	false	true	50.0	true
+299	1	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0	true
+300	2	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0	true
+301	3	liquids	true	false	false	true	false	true	289	ordinary	true	true	false	true	50.0	true
+302	1	power	true	false	false	true	false	false	302	ordinary	true	true	false	true	50.0	true
+303	2	power	true	false	false	true	false	false	302	ordinary	true	true	false	true	50.0	true
+304	2	power	true	false	false	true	false	false	302	ordinary	true	true	false	true	50.0	true
+305	1	power	true	false	true	true	false	false	305	ordinary	true	true	false	true	50.0	true
+306	1	power	true	false	false	true	false	false	306	ordinary	true	true	false	true	50.0	true
+307	3	power	true	false	false	true	false	false	306	ordinary	true	true	false	true	50.0	true
+308	1	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0	true
+309	2	power	true	false	false	true	false	false	309	ordinary	true	true	false	true	50.0	true
+310	2	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0	true
+311	3	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0	true
+312	2	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0	true
+313	1	power	true	false	false	true	false	false	313	ordinary	true	true	false	true	50.0	true
+314	3	power	true	false	false	true	false	false	313	ordinary	true	true	false	true	50.0	true
+315	3	power	true	false	false	true	false	false	315	ordinary	true	true	false	true	50.0	true
+316	4	power	true	false	false	true	false	false	316	ordinary	true	true	false	true	50.0	true
+317	1	power	true	false	false	true	false	false	317	ordinary	true	true	false	true	50.0	true
+318	3	power	true	false	false	true	false	false	317	ordinary	true	true	false	true	50.0	true
+319	3	power	true	false	false	true	false	false	319	ordinary	true	true	false	true	50.0	true
+320	3	liquids	true	false	false	true	false	true	309	ordinary	true	true	false	true	50.0	true
+321	3	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0	true
+322	3	power	true	false	false	true	false	false	308	ordinary	true	true	false	true	50.0	true
+323	5	power	true	false	false	true	false	false	323	ordinary	true	true	false	true	50.0	true
+324	5	power	true	false	true	true	false	false	324	ordinary	true	true	false	true	50.0	true
+325	2	drills	true	false	false	true	false	false	325	ordinary	true	true	false	true	50.0	true
+326	2	drills	true	false	false	true	false	false	325	ordinary	true	true	false	true	50.0	true
+327	3	drills	true	false	false	true	false	false	325	ordinary	true	true	false	true	50.0	true
+328	4	drills	true	false	false	true	false	false	325	ordinary	true	true	false	true	50.0	true
+329	2	liquids	true	false	false	true	false	true	329	ordinary	true	true	false	true	50.0	true
+330	2	none	true	false	false	true	false	false	184	ordinary	true	true	false	true	50.0	true
+331	3	liquids	true	false	false	true	false	true	331	ordinary	true	true	false	true	50.0	true
+332	3	liquids	true	false	false	true	false	true	184	ordinary	true	true	false	true	50.0	true
+333	2	none	true	false	true	true	false	false	333	ordinary	true	true	false	true	50.0	true
+334	3	none	true	false	true	true	false	false	333	ordinary	true	true	false	true	50.0	true
+335	2	none	true	false	true	true	false	false	335	ordinary	true	true	false	true	50.0	true
+336	3	none	true	false	true	true	false	false	335	ordinary	true	true	false	true	50.0	true
+337	4	drills	true	false	false	true	false	false	337	ordinary	true	true	false	true	50.0	true
+338	5	drills	true	false	false	true	false	false	337	ordinary	true	true	false	true	50.0	true
+339	3	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0	false
+340	4	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0	false
+341	5	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0	false
+342	4	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0	false
+343	5	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0	false
+344	6	transportation	false	false	false	true	false	true	339	core	true	true	false	true	50.0	false
+345	2	transportation	true	false	false	true	false	true	345	ordinary	true	true	false	true	50.0	true
+346	3	transportation	true	false	false	true	false	true	345	ordinary	true	true	false	true	50.0	true
+347	2	transportation	true	false	false	true	false	true	345	ordinary	true	true	false	true	50.0	true
+348	3	transportation	true	false	false	true	false	true	345	ordinary	true	true	false	true	50.0	true
+349	1	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	232.0	true
+350	2	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	50.0	true
+351	1	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	116.0	true
+352	1	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	291.0	true
+353	2	turrets	true	false	true	false	false	true	353	ordinary	true	true	false	true	166.0	true
+354	2	turrets	true	false	true	false	false	true	354	ordinary	true	true	false	true	221.0	true
+355	1	turrets	true	false	true	false	false	true	354	ordinary	true	true	false	true	146.0	true
+356	2	turrets	true	false	false	true	false	true	356	ordinary	true	true	false	true	356.0	true
+357	2	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	296.0	true
+358	2	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	278.0	true
+359	2	turrets	true	false	false	true	false	true	359	ordinary	true	true	false	true	236.0	true
+360	3	turrets	true	false	true	false	false	true	353	ordinary	true	true	false	true	246.0	true
+361	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	146.0	true
+362	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	346.0	true
+363	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	256.0	true
+364	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	556.0	true
+365	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	316.0	true
+366	4	turrets	true	false	true	false	false	true	366	ordinary	true	true	false	true	251.0	true
+367	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	302.0	true
+368	3	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	181.0	true
+369	3	turrets	true	false	true	false	false	true	369	ordinary	true	true	false	true	256.0	true
+370	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	526.0	true
+371	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	50.0	true
+372	4	turrets	true	false	true	false	false	true	354	ordinary	true	true	false	true	424.0	true
+373	4	turrets	true	false	true	false	false	true	373	ordinary	true	true	false	true	306.0	true
+374	4	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	1406.0	true
+375	5	turrets	true	false	true	false	false	true	349	ordinary	true	true	false	true	356.0	true
+376	5	turrets	true	false	true	false	false	true	354	ordinary	true	true	false	true	466.0	true
+377	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0	true
+378	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0	true
+379	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0	true
+380	3	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0	true
+381	5	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0	true
+382	7	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0	true
+383	9	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0	true
+384	1	projectors	true	false	false	true	false	true	384	ordinary	true	true	false	true	50.0	true
+385	2	projectors	true	false	false	true	false	true	384	ordinary	true	true	false	true	50.0	true
+386	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0	true
+387	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0	true
+388	3	units	true	false	true	true	false	false	377	ordinary	true	true	false	true	50.0	true
+389	3	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0	true
+390	3	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0	true
+391	3	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0	true
+392	5	units	true	false	true	true	false	false	380	ordinary	true	true	false	true	50.0	true
+393	5	units	true	false	true	false	false	false	393	ordinary	true	true	false	true	50.0	true
+394	5	units	true	false	true	false	false	false	393	ordinary	true	true	false	true	50.0	true
+395	5	units	true	false	true	false	false	false	393	ordinary	true	true	false	true	50.0	true
+396	5	payloads	true	false	true	true	false	true	396	ordinary	true	true	false	true	50.0	true
+397	2	none	true	false	false	true	false	false	397	ordinary	true	true	false	true	50.0	true
+398	3	payloads	true	false	true	true	false	true	398	ordinary	true	true	false	true	50.0	true
+399	3	payloads	true	false	true	true	false	true	399	ordinary	true	true	false	true	50.0	true
+400	3	payloads	true	false	true	true	false	true	398	ordinary	true	true	false	true	50.0	true
+401	3	payloads	true	false	true	true	false	true	399	ordinary	true	true	false	true	50.0	true
+402	3	units	true	false	true	true	false	false	402	ordinary	true	true	false	true	50.0	true
+403	5	units	true	false	true	true	false	false	402	ordinary	true	true	false	true	50.0	true
+404	3	payloads	true	false	false	true	false	true	404	ordinary	true	true	false	true	50.0	true
+405	5	payloads	true	false	false	true	false	true	404	ordinary	true	true	false	true	50.0	true
+406	3	payloads	true	false	true	true	false	true	406	ordinary	true	true	false	true	50.0	true
+407	5	payloads	true	false	true	true	false	true	406	ordinary	true	true	false	true	50.0	true
+408	3	payloads	true	false	true	true	false	true	408	ordinary	true	true	false	true	50.0	true
+409	3	payloads	true	false	true	true	false	true	409	ordinary	true	true	false	true	50.0	true
+410	1	power	true	false	false	true	false	false	410	ordinary	true	true	false	true	50.0	true
+411	1	power	true	false	false	true	false	false	411	ordinary	true	true	false	true	50.0	true
+412	1	transportation	true	false	false	true	false	true	412	ordinary	true	true	false	true	50.0	true
+413	1	transportation	true	false	false	true	false	true	413	ordinary	true	true	false	true	50.0	true
+414	1	liquids	true	false	false	true	false	true	414	ordinary	true	true	false	true	50.0	true
+415	1	liquids	true	false	false	true	false	true	415	ordinary	true	true	false	true	50.0	true
+416	5	payloads	true	false	true	true	false	true	416	ordinary	true	true	false	true	50.0	true
+417	5	payloads	true	false	false	true	false	true	417	ordinary	true	true	false	true	50.0	true
+418	1	none	true	false	true	true	false	false	202	ordinary	true	true	false	true	50.0	true
+419	2	none	true	false	false	true	false	false	419	ordinary	true	true	false	true	50.0	false
+420	1	none	true	false	false	true	false	false	420	ordinary	true	true	false	true	50.0	true
+421	1	none	true	false	false	true	false	false	421	ordinary	true	true	false	true	50.0	false
+422	1	none	true	false	false	true	false	false	422	ordinary	true	true	false	true	50.0	false
+423	1	none	true	false	false	true	false	false	422	ordinary	true	true	false	true	50.0	false
+424	1	none	true	false	false	true	false	false	422	ordinary	true	true	false	true	50.0	false
+425	2	none	true	false	false	true	false	false	425	ordinary	true	true	false	true	50.0	false
+426	3	none	true	false	false	true	false	false	426	ordinary	true	true	false	true	50.0	true
+427	4	none	true	false	false	true	false	false	426	ordinary	true	true	false	true	50.0	true
+428	4	none	true	false	false	true	false	false	428	ordinary	true	true	false	true	50.0	true
+429	7	none	true	false	false	true	false	false	429	ordinary	true	true	false	true	50.0	true
+430	1	logic	true	false	false	true	false	true	430	ordinary	true	true	false	true	50.0	false
+431	1	logic	true	false	false	true	false	true	431	ordinary	true	true	false	true	50.0	true
+432	1	logic	true	false	false	true	false	true	432	ordinary	true	true	false	true	50.0	false
+433	2	logic	true	false	false	true	false	true	432	ordinary	true	true	false	true	50.0	false
+434	3	logic	true	false	false	true	false	true	432	ordinary	true	true	false	true	50.0	false
+435	1	logic	true	false	false	true	false	true	435	ordinary	true	true	false	true	50.0	false
+436	2	logic	true	false	false	true	false	true	435	ordinary	true	true	false	true	50.0	false
+437	3	logic	true	false	false	true	false	true	437	ordinary	true	true	false	true	50.0	true
+438	6	logic	true	false	false	true	false	true	437	ordinary	true	true	false	true	50.0	true
+439	1	logic	true	false	false	true	false	true	439	ordinary	true	true	false	true	50.0	true
+440	2	none	true	false	false	true	false	false	440	ordinary	true	true	false	true	50.0	true
+441	3	none	true	false	false	true	false	false	440	ordinary	true	true	false	true	50.0	true
+442	1	logic	true	false	false	true	false	true	430	ordinary	true	true	false	true	50.0	false
+443	1	logic	true	false	false	true	true	true	432	ordinary	true	true	false	true	50.0	false
+444	1	logic	true	false	false	true	true	true	435	ordinary	true	true	false	true	50.0	false
+445	1	logic	true	false	false	true	true	true	430	ordinary	true	true	false	true	50.0	false
+446	1	logic	true	false	false	true	true	true	431	ordinary	true	true	false	true	50.0	false

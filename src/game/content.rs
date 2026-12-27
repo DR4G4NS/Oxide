@@ -310,6 +310,9 @@ pub struct BlockPlacement {
     pub instant_build: bool,
     pub breakable: bool,
     pub overlap: f32,
+    /// Initialized whole-building pickup permission before checking a
+    /// live storage link, carrier capacity, reach and team.
+    pub can_pick_up: bool,
 }
 
 pub fn block_placement(block: i16) -> BlockPlacement {

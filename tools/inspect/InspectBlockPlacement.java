@@ -26,16 +26,19 @@ public final class InspectBlockPlacement {
         mindustry.graphics.CacheLayer.init();
         Vars.content=new ContentLoader();
         Vars.content.createBaseContent();
+        Vars.state=new mindustry.core.GameState();
         Vars.content.init();
         Map<Class<?>,Integer> family = new HashMap<>();
-        System.out.println("# ID size group replaceable alwaysReplace rotate quickRotate privileged anyReplace subclass kind synthetic allowRepair instantBuild breakable overlap");
+        System.out.println("# ID size group replaceable alwaysReplace rotate quickRotate privileged anyReplace subclass kind synthetic allowRepair instantBuild breakable overlap canPickUp");
         for (Block block : Vars.content.blocks()) {
             int id=block.subclass==null?-1:family.computeIfAbsent(block.subclass, key->(int)block.id);
-            System.out.printf(Locale.ROOT,"%d\t%d\t%s\t%b\t%b\t%b\t%b\t%b\t%b\t%d\t%s\t%b\t%b\t%b\t%b\t%s%n",
+            System.out.printf(Locale.ROOT,"%d\t%d\t%s\t%b\t%b\t%b\t%b\t%b\t%b\t%d\t%s\t%b\t%b\t%b\t%b\t%s\t%b%n",
                 block.id, block.size, block.group.name(), block.replaceable,
                 block.alwaysReplace, block.rotate, block.quickRotate, block.privileged,
                 block.group.anyReplace,id,kind(block),block.synthetic(),block.allowDerelictRepair,
-                block.instantBuild,block.destructible||block.breakable||block.update,block.placeOverlapRange);
+                block.instantBuild,block.destructible||block.breakable||block.update,block.placeOverlapRange,
+                block.hasBuilding() && block.buildVisibility!=mindustry.world.meta.BuildVisibility.hidden
+                    && block.newBuilding().create(block,mindustry.game.Team.sharded).canPickup());
         }
     }
 }

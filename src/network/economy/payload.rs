@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::logic::*;
 use crate::network::buildings::snapshot::{
-    build_payload_version, encode_payload_build_sync, is_core_block, is_pickup_payload_supported,
+    build_payload_version, encode_payload_build_sync, is_pickup_payload_supported,
 };
 use crate::network::buildings::{payload_conveyor, placement as building_placement};
 use crate::network::combat::unit_combat::unit_hit_size;
@@ -443,16 +443,17 @@ pub(crate) fn building_center(position: i32, block: i16) -> (f32, f32) {
     )
 }
 
-pub(crate) fn building_can_pickup(block: i16) -> bool {
-    if is_core_block(block) {
-        return false;
-    }
-    // Storage, radar, logic/message/switch/memory — `Building.canPickup()` is
-    // false in 158.1. Hidden/non-snapshot blocks are also rejected here.
-    if matches!(block, 251 | 345..=348 | 430..=436 | 442..=445) {
-        return false;
-    }
-    is_pickup_payload_supported(block)
+pub(crate) fn building_can_pickup(
+    world: &DynamicWorld,
+    tile: &DynamicTile,
+    carrier: &EnemyUnit,
+) -> bool {
+    let area = f32::from(crate::game::content::block_size(tile.block) * 8).powi(2);
+    carrier.team == tile.team
+        && payload_used(carrier) + area <= payload_capacity(carrier.unit_type) + 0.001
+        && crate::game::content::block_placement(tile.block).can_pick_up
+        && is_pickup_payload_supported(tile.block)
+        && !super::storage_linked_to_core(world, tile)
 }
 
 pub(crate) fn player_is_dead(world: &DynamicWorld, player: &SessionPlayer) -> bool {
@@ -491,53 +492,71 @@ pub(crate) fn apply_request_build_payload(
     if tile.team != 0 && tile.team != carrier.team {
         return Vec::new();
     }
-    if let Some(inner) = tile.payload.clone() {
-        if (!matches!(*inner, CarriedPayload::Unit(_)) || accepts_passenger(carrier.unit_type))
-            && payload_used(&carrier) + payload_used_of(&inner)
-                <= payload_capacity(carrier.unit_type) + 0.001
+    take_building(world, &carrier, &tile).into_iter().collect()
+}
+
+/// The player request and payTake differ in how they select a building.
+/// Both first try the current load, then the building itself.
+fn take_building(world: &DynamicWorld, carrier: &EnemyUnit, tile: &DynamicTile) -> Option<Vec<u8>> {
+    let position = tile.position;
+    let fits = |unit: &EnemyUnit, inner: &CarriedPayload| {
+        (!matches!(inner, CarriedPayload::Unit(_)) || accepts_passenger(unit.unit_type))
+            && payload_used(unit) + payload_used_of(inner)
+                <= payload_capacity(unit.unit_type) + 0.001
+    };
+    if tile
+        .payload
+        .as_deref()
+        .is_some_and(|inner| fits(carrier, inner))
+    {
+        let current = |t: &DynamicTile| {
+            t.identity() == tile.identity() && t.block == tile.block && t.team == tile.team
+        };
+        let inner = world
+            .tiles
+            .get_mut(&position)
+            .filter(|t| current(t))?
+            .payload
+            .take()?;
+        if let Some(mut unit) = world
+            .enemies
+            .get_mut(&carrier.id)
+            .filter(|u| u.team == carrier.team && fits(u, &inner))
         {
-            if let Some(mut live) = world.tiles.get_mut(&tile.position) {
-                live.payload = None;
+            unit.payloads.push(*inner);
+        } else {
+            if let Some(mut t) = world
+                .tiles
+                .get_mut(&position)
+                .filter(|t| current(t) && t.payload.is_none())
+            {
+                t.payload = Some(inner);
             }
-            if let Some(mut live) = world.enemies.get_mut(&carrier.id) {
-                live.payloads.push(*inner);
-            }
-            return encode_picked_build_payload_frame(carrier.id, tile.position, false)
-                .ok()
-                .into_iter()
-                .collect();
+            return None;
+        }
+        // Only lifting the inner payload consumes a pitch draw.
+        world.game_state.extras.destruction.lock().rand.next_float();
+        return encode_picked_build_payload_frame(carrier.id, position, false).ok();
+    }
+    if !building_can_pickup(world, tile, carrier) {
+        return None;
+    }
+    let detached = building_placement::detach_building_from_world(world, position)?;
+    // Carried buildings are read with readAll, including when nested in a
+    // unit snapshot. Serialize the detached state without a live grid.
+    if let Ok(sync) = crate::engine::save_io::write_building_all_body(&detached) {
+        if let Some(mut live) = world.enemies.get_mut(&carrier.id) {
+            live.payloads
+                .push(CarriedPayload::Build(CarriedBuildPayload {
+                    version: build_payload_version(detached.block),
+                    tile: detached,
+                    sync,
+                }));
+            return encode_picked_build_payload_frame(carrier.id, position, true).ok();
         }
     }
-    // Whole-building pickup: visible, `canPickup()`, same team, capacity.
-    if !building_can_pickup(tile.block) || tile.team != carrier.team {
-        return Vec::new();
-    }
-    let area = f32::from(crate::game::content::block_size(tile.block) * 8).powi(2);
-    if area > payload_capacity(carrier.unit_type) - payload_used(&carrier) + 0.001 {
-        return Vec::new();
-    }
-    let Some(detached) = building_placement::detach_building_from_world(world, tile.position)
-    else {
-        return Vec::new();
-    };
-    let power = crate::network::economy::compute_power_efficiency(world);
-    let mut sync = Vec::new();
-    if encode_payload_build_sync(&mut sync, &detached, &power, world).is_err() {
-        let _ = building_placement::attach_building_to_world(world, detached, tile.position);
-        return Vec::new();
-    }
-    if let Some(mut live) = world.enemies.get_mut(&carrier.id) {
-        live.payloads
-            .push(CarriedPayload::Build(CarriedBuildPayload {
-                version: build_payload_version(detached.block),
-                tile: detached.clone(),
-                sync,
-            }));
-    }
-    encode_picked_build_payload_frame(carrier.id, detached.position, true)
-        .ok()
-        .into_iter()
-        .collect()
+    let _ = building_placement::attach_building_to_world(world, detached, position);
+    None
 }
 
 pub(crate) fn payload_used_of(payload: &CarriedPayload) -> f32 {
@@ -840,43 +859,7 @@ pub(crate) fn pickup_underneath(
         | (crate::network::combat::world_to_tile(carrier.y) & 0xffff);
     let tile = dynamic_at(world, position)
         .filter(|t| t.team == carrier.team || (derelict && t.team == 0))?;
-    if let Some(inner) = tile.payload.clone() {
-        if (!matches!(*inner, CarriedPayload::Unit(_)) || accepts_passenger(carrier.unit_type))
-            && payload_used(&carrier) + payload_used_of(&inner) <= capacity + 0.001
-        {
-            if let Some(mut live) = world.tiles.get_mut(&tile.position) {
-                live.payload = None;
-            }
-            if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
-                live.payloads.push(*inner);
-            }
-            return encode_picked_build_payload_frame(carrier_id, tile.position, false).ok();
-        }
-    }
-    // Whole-building pickup: visible, `canPickup()`, same team, capacity.
-    if !building_can_pickup(tile.block) || tile.team != carrier.team {
-        return None;
-    }
-    let area = f32::from(crate::game::content::block_size(tile.block) * 8).powi(2);
-    if area > capacity - payload_used(&carrier) + 0.001 {
-        return None;
-    }
-    let detached = building_placement::detach_building_from_world(world, tile.position)?;
-    let power = crate::network::economy::compute_power_efficiency(world);
-    let mut sync = Vec::new();
-    if encode_payload_build_sync(&mut sync, &detached, &power, world).is_err() {
-        let _ = building_placement::attach_building_to_world(world, detached, tile.position);
-        return None;
-    }
-    if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
-        live.payloads
-            .push(CarriedPayload::Build(CarriedBuildPayload {
-                version: build_payload_version(detached.block),
-                tile: detached.clone(),
-                sync,
-            }));
-    }
-    encode_picked_build_payload_frame(carrier_id, detached.position, true).ok()
+    take_building(world, &carrier, &tile)
 }
 
 pub(crate) fn encode_payload_dropped_frame(
