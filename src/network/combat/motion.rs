@@ -2,15 +2,18 @@
 //! is at the muzzle, which matters for delayed bursts and close targets.
 use crate::engine::arc_rand::ArcRand;
 use crate::game::bullet_catalog::{bullet_collision, bullet_stats, BulletStats};
+use crate::game::turn;
 use crate::game::{arc_angle, arc_cos, arc_sin};
-use crate::network::units::unit_move_toward_angle;
 use crate::network::world::{BulletMotion, DynamicWorld, Projectile};
 
 type Point = (f32, f32);
 
 fn polar(angle: f32, speed: f32) -> Point {
     let a = angle.to_radians();
-    (speed * arc_cos(a), speed * arc_sin(a))
+    // Rotate (speed, 0) as a vector. For zero-speed arcs each component
+    // can be a signed zero, even when no position changes.
+    let (c, s) = (arc_cos(a), arc_sin(a));
+    (speed * c - 0. * s, speed * s + 0. * c)
 }
 
 fn length(x: f32, y: f32) -> f32 {
@@ -26,6 +29,24 @@ fn scaled(rand: &mut ArcRand, low: f32, high: f32) -> f32 {
 }
 
 impl BulletMotion {
+    pub(super) fn elapsed(&mut self, slot: usize, now: f32, interval: f32) -> bool {
+        let last = &mut self.timers[slot];
+        if now >= *last && now - *last < interval {
+            return false;
+        }
+        *last = now;
+        true
+    }
+    pub(super) fn retire(self, world: &DynamicWorld) {
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .timers
+            .release(self.timers);
+    }
+
     fn next_position(self, delta: f32) -> Point {
         let (mut x, mut y) = (self.x, self.y);
         if !self.just_spawned {
@@ -42,7 +63,7 @@ impl BulletMotion {
     }
 
     fn steer(&mut self, point: Point, delta: f32) {
-        let angle = unit_move_toward_angle(
+        let angle = turn(
             arc_angle(self.vx, self.vy),
             arc_angle(point.0 - self.x, point.1 - self.y),
             delta,
@@ -89,7 +110,6 @@ impl BulletMotion {
         }
         if self.keep_alive {
             self.keep_alive = false;
-            self.launched += delta;
         } else {
             self.age += delta;
         }
@@ -182,7 +202,7 @@ impl Projectile {
         owner: Point,
         stats: &BulletStats,
     ) {
-        let (angle, speed, mut lifetime) = {
+        let (angle, speed, mut lifetime, timers) = {
             let mut effects = world.game_state.extras.destruction.lock();
             let rand = &mut effects.rand;
             let angle = angle + (stats.angle_offset + rand.range(stats.random_angle_offset));
@@ -196,7 +216,7 @@ impl Projectile {
             let lifetime = stats.lifetime
                 * self.lifetime_scale
                 * scaled(rand, stats.life_scale_rand_min, stats.life_scale_rand_max);
-            (angle, speed, lifetime)
+            (angle, speed, lifetime, effects.timers.take())
         };
         let (mut vx, mut vy) = polar(angle, speed);
         if self.bullet_id == crate::network::buildings::puddles::FIRE_BALL_BULLET_ID {
@@ -245,8 +265,7 @@ impl Projectile {
             },
             weave,
             initial_angle: angle,
-            launched: *world.game_state.simulation_time.read(),
-            last_interval: 0.0,
+            timers,
             beam_length: 0.0,
             detonate: None,
             just_spawned: true,
@@ -284,16 +303,22 @@ impl Projectile {
         } else {
             None
         };
+        // Time.run starts counting down on the following frame. Its first
+        // delta need not match the one that primed this shell.
+        if let Some(remaining) = motion.detonate.as_mut() {
+            *remaining -= delta;
+            if *remaining <= 0. {
+                motion.age = self.total_ticks;
+            }
+        }
         let age = motion.age;
-        let primed = motion.detonate;
         motion.update(stats, delta, target, aim);
         // Trail probability consumes the same generator as the next salvo,
         // including on a headless server. No vanilla interval trail has spread.
-        if stats.trail_chance > 0.0
-            && (stats.trail_min_velocity <= 0.0
-                || motion.vx * motion.vx + motion.vy * motion.vy
-                    >= stats.trail_min_velocity * stats.trail_min_velocity)
-        {
+        let visible = stats.trail_min_velocity <= 0.0
+            || motion.vx * motion.vx + motion.vy * motion.vy
+                >= stats.trail_min_velocity * stats.trail_min_velocity;
+        if stats.trail_chance > 0. && visible {
             let mut state = world.game_state.extras.destruction.lock();
             if f64::from(state.rand.next_float()) < f64::from(stats.trail_chance) * f64::from(delta)
                 && stats.trail_spread > 0.0
@@ -304,35 +329,35 @@ impl Projectile {
         }
         // BulletType checks interval shots and proximity in this order,
         // sharing timer 2. Malign emits lightning instead of priming a blast.
-        let now = motion.launched + age;
+        // Arc Interval samples global Time.time. Bullet age has not yet
+        // consumed this frame's delta, which may differ from its first one.
+        let now = *world.game_state.simulation_time.read();
+        if stats.trail_interval > 0. && visible {
+            motion.elapsed(0, now, stats.trail_interval);
+        }
+        if stats.artillery_trail_multiplier > 0. {
+            let slope = 1. - (age / self.total_ticks - 0.5).abs() * 2.;
+            motion.elapsed(0, now, (3. + slope * 2.) * stats.artillery_trail_multiplier);
+        }
         let emit = stats.interval_bullet >= 0
             && age >= stats.interval_delay
-            && (now - motion.last_interval >= stats.bullet_interval || now < motion.last_interval);
-        if emit {
-            motion.last_interval = now;
-        }
+            && motion.elapsed(2, now, stats.bullet_interval);
         if stats.flak_range > 0.0
             && age >= stats.flak_delay
             && motion.detonate.is_none()
-            && (now - motion.last_interval >= stats.flak_interval || now < motion.last_interval)
-        {
-            motion.last_interval = now;
-            if in_flak_range(
+            && motion.elapsed(2, now, stats.flak_interval)
+            && in_flak_range(
                 world,
                 self.team,
                 self.bullet_id,
                 motion.x,
                 motion.y,
                 stats.flak_range,
-            ) {
-                motion.detonate = Some(age + stats.explode_delay);
-            }
+            )
+        {
+            motion.detonate = Some(stats.explode_delay);
         }
-        self.remaining_ticks = if primed.is_some_and(|deadline| age >= deadline) {
-            0.0
-        } else {
-            self.total_ticks - motion.age
-        };
+        self.remaining_ticks = (self.total_ticks - motion.age).max(0.);
         self.target_x = motion.x + motion.vx * self.remaining_ticks;
         self.target_y = motion.y + motion.vy * self.remaining_ticks;
         emit

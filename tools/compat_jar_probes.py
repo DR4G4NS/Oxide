@@ -147,6 +147,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckSecondary.java"),
          str(REPO_ROOT / "tools/inspect/CheckMounts.java"),
          str(REPO_ROOT / "tools/inspect/CheckBeams.java"),
+         str(REPO_ROOT / "tools/inspect/CheckReused.java"),
          str(REPO_ROOT / "tools/inspect/CheckAim.java"),
          str(REPO_ROOT / "tools/inspect/CheckFlights.java"),
          str(REPO_ROOT / "tools/inspect/CheckVolleys.java"),
@@ -168,6 +169,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckSkirmish.java"),
          str(REPO_ROOT / "tools/inspect/CheckMarch.java"),
          str(REPO_ROOT / "tools/inspect/CheckConvoy.java"),
+         str(REPO_ROOT / "tools/inspect/CheckEscort.java"),
          str(REPO_ROOT / "tools/inspect/CheckBattery.java"),
          str(REPO_ROOT / "tools/inspect/CheckDefeat.java"),
          str(REPO_ROOT / "tools/inspect/CheckScathe.java"),
@@ -803,6 +805,14 @@ def main() -> int:
             f"damaged={7001 if target.build == '160.9' else 7000} "
             f"projectiles={113398 if target.build == '160.9' else 113624} "
             "destroyed=0 switches=0 clocks=46080 overclock=8669")
+        fixture_probe(jar_path, tmp_path, "OXIDE_VARIABLE_ESCORT_FIXTURES", [
+            "naval_escorts_match_under_variable_steps_and_repeated_short_frames",
+        ], "CheckEscort", f"OK escort build={target.build} bodies=63360 healed=198 "
+            f"shielded={3155 if target.build == '160.9' else 3156} hurt={258 if target.build == '160.9' else 262} "
+            f"moving=62893 shots=415 snapshots=96 mounts=155520 triggered={81472 if target.build == '160.9' else 81470} "
+            f"launched=2589 damaged={6990 if target.build == '160.9' else 6993} "
+            f"projectiles={115147 if target.build == '160.9' else 114797} "
+            "destroyed=0 switches=0 clocks=46080 overclock=8669")
         fixture_probe(jar_path, tmp_path, "OXIDE_BATTERY_FIXTURES", [
             "mixed_turrets_defend_against_a_moving_squad_and_retarget_after_losses",
         ], "CheckBattery", f"OK battery build={target.build} bodies=32824 healed=143 shielded=218 "
@@ -920,6 +930,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "beams_compare_piercing_cutoffs_absorption_sap_and_pulse_timing",
         ], "CheckBeams", f"OK Beam impacts build={target.build} cases=952")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RECYCLED_FIXTURES", [
+            "reused_projectiles_preserve_trail_beam_and_proximity_cooldowns",
+        ], "CheckReused", f"OK reused bullets build={target.build} reused=319 updates=1277 fragments=7")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "initialized_unit_mounts_track_turns_alternation_charging_and_delayed_rounds",
         ], "CheckMounts", f"OK Weapon clocks and launches build={target.build}")

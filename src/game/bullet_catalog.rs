@@ -148,6 +148,8 @@ pub struct BulletStats {
     pub trail_interval: f32,
     pub trail_spread: f32,
     pub trail_min_velocity: f32,
+    pub artillery_trail_multiplier: f32,
+    pub point_effect_interval: f32,
 }
 
 pub fn bullet_stats(id: i16) -> Option<&'static BulletStats> {

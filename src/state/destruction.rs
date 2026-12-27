@@ -112,8 +112,35 @@ pub(crate) struct CoreLoss {
     pub destroyed: bool,
 }
 
+/// Pooled bullets retain their Arc Interval. Only the first three slots
+/// participate in vanilla attacks. Slots 0 and 1 are also used by trails,
+/// so an incoming beam can observe a timer left by an artillery shell.
+#[derive(Default, Debug)]
+pub(crate) struct BulletTimers {
+    free: Vec<[f32; 3]>,
+    retired: Vec<[f32; 3]>,
+}
+
+impl BulletTimers {
+    // Arc Pools.get defaults to 5,000 free objects per class.
+    const LIMIT: usize = 5000;
+    pub fn release(&mut self, timers: [f32; 3]) {
+        if self.retired.len() < Self::LIMIT {
+            self.retired.push(timers);
+        }
+    }
+    pub fn next_frame(&mut self) {
+        self.free
+            .extend(self.retired.drain(..).take(Self::LIMIT - self.free.len()));
+    }
+    pub fn take(&mut self) -> [f32; 3] {
+        self.free.pop().unwrap_or_default()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Destruction {
+    pub timers: BulletTimers,
     pub wrecks: Vec<Wreck>,
     pub landed: Vec<FallingHitbox>,
     pub effects: Vec<TimedEffect>,
@@ -125,6 +152,7 @@ pub(crate) struct Destruction {
 impl Default for Destruction {
     fn default() -> Self {
         Self {
+            timers: BulletTimers::default(),
             wrecks: Vec::new(),
             landed: Vec::new(),
             effects: Vec::new(),
@@ -133,4 +161,23 @@ impl Default for Destruction {
             next_lightning: 0,
         }
     }
+}
+
+#[test]
+fn retired_bullets_are_reused_in_reverse_order_only_on_the_following_frame() {
+    let mut pool = BulletTimers::default();
+    for i in 1..=5001 {
+        pool.release([i as f32; 3]);
+    }
+    assert_eq!(pool.take(), [0.; 3]);
+    pool.next_frame();
+    assert_eq!(pool.take(), [5000.; 3]);
+    pool.release([5002.; 3]);
+    pool.release([5003.; 3]);
+    pool.next_frame();
+    assert_eq!(pool.take(), [5002.; 3]);
+    for i in (1..5000).rev() {
+        assert_eq!(pool.take(), [i as f32; 3]);
+    }
+    assert_eq!(pool.take(), [0.; 3]);
 }

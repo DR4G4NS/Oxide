@@ -37,6 +37,14 @@ fn sample(world: &DynamicWorld) -> Arc<[nearby::Entry<i32>]> {
 }
 
 pub(crate) fn begin(world: &DynamicWorld) {
+    // Groups.updatePooling runs after Time.run tasks, before physics.
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .timers
+        .next_frame();
     let order = sample(world);
     *world.game_state.extras.bullet_frame.lock() = Some(BulletFrame {
         order,
@@ -96,6 +104,9 @@ pub(super) fn record(world: &DynamicWorld, id: i32, shot: BulletContact) {
 /// fields can charge again for the same object. A projector checks absorbed.
 pub(super) fn intercept(world: &DynamicWorld, id: i32, absorbed: bool) -> Option<Projectile> {
     if let Some(p) = Group::intercept(world, id) {
+        if let Some(m) = p.motion {
+            m.retire(world);
+        }
         record(world, id, view(&p, absorbed));
         Some(p)
     } else {

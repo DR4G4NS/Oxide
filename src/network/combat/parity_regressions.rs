@@ -168,9 +168,22 @@ fn parity_navanax_lasers_keep_independent_mounts_and_live_beam_reload() {
     let mut previous = [None; 4];
     let mut trace = Vec::new();
     for tick in 1..=400 {
+        *world.game_state.simulation_time.write() = tick as f32;
         simulate_projectiles(&world, &out, 1.0);
-        if tick == 8 {
-            assert_eq!(world.enemies.get(&43).unwrap().health, 999_946.0);
+        // Both pairs read the world clock, including a new pair created
+        // after the first damage interval has already elapsed.
+        if tick <= 10 {
+            let health = match tick {
+                1..=4 => 1_000_000.,
+                5..=6 => 999_946.,
+                7..=9 => 999_892.,
+                _ => 999_838.,
+            };
+            assert_eq!(
+                world.enemies.get(&43).unwrap().health,
+                health,
+                "tick {tick}"
+            );
         }
         let shooter = world.enemies.get(&42).unwrap();
         for (mount, state) in shooter.navanax_lasers.iter().enumerate() {

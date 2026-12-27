@@ -116,6 +116,7 @@ fn trace_beams(version: SimulationVersion) {
                 for tick in 0..=duration {
                     if tick > 0 {
                         simulate_projectiles(&world, &NOOP, 1.0);
+                        *world.game_state.simulation_time.write() += 1.;
                     }
                     let p = world.projectiles.get(&id).map(|p| p.clone());
                     data.write_bool(p.is_some()).unwrap();
@@ -176,5 +177,81 @@ fn trace_beams(version: SimulationVersion) {
             data,
         )
         .unwrap();
+    }
+}
+
+#[test]
+fn reused_projectiles_preserve_trail_beam_and_proximity_cooldowns() {
+    let (mut world, _) = tests::test_world();
+    *world.game_state.core_health.write() = 0.;
+    world.floors.fill(33);
+    let mut data = Vec::new();
+    let clock = &world.game_state.simulation_time;
+    *clock.write() = 240.;
+    let deltas = [0.25, 0.75, 1., 1.5, 0.5, 2., 0.5];
+    let mut inherited = [0usize; 3];
+    for (n, kind) in [8, 185, 18, 185, 35, 43, 45, 185, 162, 60]
+        .into_iter()
+        .cycle()
+        .take(320)
+        .enumerate()
+    {
+        // Keep the pool to one instance for 319 transfers, then test
+        // removal of a flak round that creates seven live fragments.
+        let kind = if n == 319 { 56 } else { kind };
+        let steps = 1 + (n * 11) % 7;
+        data.write_s(kind).unwrap();
+        data.write_b(steps as u8).unwrap();
+        let mut id = 0;
+        for step in 0..steps {
+            let delta = deltas[(n + step) % deltas.len()];
+            data.write_f(delta).unwrap();
+            *clock.write() += delta;
+            super::advance_destruction(&world, &NOOP, delta);
+            if step == 0 {
+                id = Shot {
+                    owner: Owner::team(2),
+                    kind,
+                    at: (128., 128.),
+                    angle: 0.,
+                    speed: 1.,
+                    life: 1.,
+                    damage: None,
+                }
+                .create(&world, &NOOP)
+                .unwrap();
+                for (i, t) in world
+                    .projectiles
+                    .get(&id)
+                    .unwrap()
+                    .motion
+                    .unwrap()
+                    .timers
+                    .iter()
+                    .enumerate()
+                {
+                    inherited[i] += usize::from(*t > 0.);
+                }
+            }
+            simulate_projectiles(&world, &NOOP, delta);
+            let p = world.projectiles.get(&id).unwrap().motion.unwrap();
+            data.write_f(p.age).unwrap();
+            for t in p.timers {
+                data.write_f(t).unwrap();
+            }
+        }
+        let shot = super::contacts::intercept(&world, id, false).unwrap();
+        let m = shot.motion.unwrap();
+        super::secondary::on_remove(&world, &NOOP, &shot, (m.x, m.y), false);
+        assert_eq!(world.projectiles.len(), if n == 319 { 7 } else { 0 });
+        data.write_i(world.projectiles.len() as i32).unwrap();
+        for q in world.projectiles.iter() {
+            assert_eq!(q.bullet_id, 57);
+            data.write_s(q.bullet_id).unwrap();
+        }
+    }
+    assert!(inherited.iter().all(|&count| count > 300), "{inherited:?}");
+    if let Some(dir) = std::env::var_os("OXIDE_RECYCLED_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("reused.bin"), data).unwrap();
     }
 }

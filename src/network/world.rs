@@ -1628,8 +1628,7 @@ pub(crate) struct BulletMotion {
     pub age: f32,
     pub weave: f32,
     pub initial_angle: f32,
-    pub launched: f32,
-    pub last_interval: f32,
+    pub timers: [f32; 3],
     /// Distance actually traversed by a ray after piercing and absorption.
     pub beam_length: f32,
     pub detonate: Option<f32>,

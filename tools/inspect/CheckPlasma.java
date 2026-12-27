@@ -27,6 +27,31 @@ public final class CheckPlasma {
         boolean expected=in.readBoolean();
         if(actual!=expected)diff(key,expected,actual);
     }
+    static void opening(){
+        Groups.updatePooling();
+        arc.util.pooling.Pools.set(Bullet.class,null);
+        var u=UnitTypes.navanax.create(Team.sharded);
+        u.set(200,200);u.rotation=90;u.id=42;u.add();
+        var target=UnitTypes.dagger.create(Team.crux);
+        target.set(200,250);target.health=1_000_000f;target.id=43;target.add();
+        Time.clear();Time.time=0;Time.setInternalTime(0);
+        Time.delta=1f;
+        for(int tick=1;tick<=10;tick++){
+            Time.update();
+            Groups.updatePooling();
+            Vars.state.teams.updateTeamStats();
+            Groups.unit.updatePhysics();
+            Groups.bullet.updatePhysics();
+            for(int i=2;i<6;i++){
+                var m=u.mounts[i];
+                m.weapon.update(u,m);
+            }
+            Groups.bullet.update();
+            Groups.bullet.collide();
+            float hp=tick<5?1_000_000f:tick<7?999_946f:tick<10?999_892f:999_838f;
+            if(target.health!=hp)throw new AssertionError("Initial plasma damage at tick "+tick+": "+target.health);
+        }
+    }
     public static void main(String[] args) throws Exception{
         Version.init();
         CheckTerrain.init();
@@ -98,6 +123,7 @@ public final class CheckPlasma {
             }
             if(in.read()!=-1)throw new AssertionError("Trailing plasma records");
         }
+        opening();
         System.out.println("Launched="+shots);
         if(failed!=0)throw new AssertionError("Plasma differences="+failed);
         System.out.println("OK Navanax plasma build="+Version.buildString()+" ticks=1680");

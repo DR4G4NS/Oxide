@@ -31,6 +31,7 @@ enum Engagement {
     Siege,
     Battery,
     Escort,
+    VariableEscort,
 }
 
 fn trace(
@@ -50,7 +51,8 @@ fn trace(
         [0; 3]
     };
     let blocks = loads.map(|n| ORDNANCE[n].block);
-    let escort = mode == Engagement::Escort;
+    let variable = mode == Engagement::VariableEscort;
+    let escort = variable || mode == Engagement::Escort;
     let convoy = [
         27, 31, 5, 0, 3, 21, 5, 31, 27, 6, 0, 24, 31, 1, 6, 20, 27, 1, 21, 3, 5, 0,
     ];
@@ -62,7 +64,7 @@ fn trace(
     };
     let hp = blocks.map(|block| match mode {
         Engagement::Hold => 320.,
-        Engagement::ReturnFire | Engagement::Escort => 50_000.,
+        Engagement::ReturnFire | Engagement::Escort | Engagement::VariableEscort => 50_000.,
         Engagement::Siege | Engagement::Battery => crate::game::content::block_health(block),
     });
     let mut destroyed = [false; 3];
@@ -135,14 +137,29 @@ fn trace(
         ids.push(id);
     }
     w.game_state.extras.destruction.lock().rand.set_seed(1123);
+    let mut elapsed = 1000f64;
+    // A short cycle with a slow frame followed by catch-up frames.
+    // It runs for the same total duration as the fixed-step scenario.
+    let steps = [
+        0.25, 1.75, 0.5, 1.5, 0.75, 1.25, 0.5, 1.5, 2.25, 0.5, 0.25, 1.0,
+    ];
     for tick in 1..=TICKS {
-        *w.game_state.simulation_time.write() = 1000. + tick as f32;
+        let dt = if variable {
+            steps[(tick - 1 + layout * 3) % steps.len()]
+        } else {
+            1.0f32
+        };
+        if variable {
+            data.write_f(dt).unwrap();
+        }
+        elapsed += f64::from(dt);
+        *w.game_state.simulation_time.write() = elapsed as f32;
         w.game_state
             .world_ticks
             .store(tick as u64, Ordering::Relaxed);
-        sample_motion(&w, 1.);
-        crate::network::combat::mounts::advance_scheduled(&w, &NOOP, 1.);
-        crate::network::combat::advance_destruction(&w, &NOOP, 1.);
+        sample_motion(&w, dt);
+        crate::network::combat::mounts::advance_scheduled(&w, &NOOP, dt);
+        crate::network::combat::advance_destruction(&w, &NOOP, dt);
         let before: Vec<_> = ids
             .iter()
             .map(|id| {
@@ -152,18 +169,18 @@ fn trace(
                     .unwrap_or_default()
             })
             .collect();
-        simulate_all_unit_statuses(&w, &NOOP, 1.);
-        simulate_allied_units(&w, &NOOP, 1.);
-        abilities::after_statuses(&w, &NOOP, 1.);
+        simulate_all_unit_statuses(&w, &NOOP, dt);
+        simulate_allied_units(&w, &NOOP, dt);
+        abilities::after_statuses(&w, &NOOP, dt);
         if escort {
-            crate::network::simulation::simulate_enemy_point_defense(&w, &NOOP, 1.);
+            crate::network::simulation::simulate_enemy_point_defense(&w, &NOOP, dt);
         }
         for (i, pos) in guns.into_iter().enumerate() {
             if let Some(mut t) = w.tiles.get_mut(&pos).filter(|t| t.block == blocks[i]) {
                 while store::insert(&mut t, ORDNANCE[loads[i]].item) {}
             }
         }
-        simulate_active_buildings(&w, &NOOP, 1., &power);
+        simulate_active_buildings(&w, &NOOP, dt, &power);
         if siege {
             for (i, pos) in guns.iter().enumerate() {
                 if let Some(t) = w.tiles.get(pos).filter(|t| t.block == blocks[i]) {
@@ -171,7 +188,7 @@ fn trace(
                 }
             }
         }
-        simulate_projectiles(&w, &NOOP, 1.);
+        simulate_projectiles(&w, &NOOP, dt);
         for (index, (&id, (hp, shield, x))) in ids.iter().zip(before).enumerate() {
             let unit = w.enemies.get(&id);
             if battery {
@@ -485,6 +502,39 @@ fn escort_fields_and_naval_fire_follow_a_single_move_order() {
         if let Some(dir) = std::env::var_os("OXIDE_CONVOY_FIXTURES") {
             std::fs::write(
                 std::path::Path::new(&dir).join(format!("convoy-{}.bin", version.name())),
+                data,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn naval_escorts_match_under_variable_steps_and_repeated_short_frames() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let mut data = Vec::new();
+        let mut counts = [0; 12];
+        for layout in 0..4 {
+            trace(
+                &mut data,
+                version,
+                layout,
+                Engagement::VariableEscort,
+                &mut counts,
+            );
+        }
+        let expected = match version {
+            SimulationVersion::Current => [
+                63360, 198, 3155, 258, 62893, 415, 96, 155520, 81472, 2589, 6990, 115147,
+            ],
+            SimulationVersion::Previous => [
+                63360, 198, 3156, 262, 62893, 415, 96, 155520, 81470, 2589, 6993, 114797,
+            ],
+        };
+        assert_eq!(counts, expected, "{}", version.name());
+        if let Some(dir) = std::env::var_os("OXIDE_VARIABLE_ESCORT_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("escort-{}.bin", version.name())),
                 data,
             )
             .unwrap();

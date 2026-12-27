@@ -171,14 +171,22 @@ pub(super) fn pulse(
     p: &mut Projectile,
     stats: &BulletStats,
 ) -> bool {
-    let Some(m) = p.motion else {
+    let Some(m) = p.motion.as_mut() else {
         return false;
     };
-    let now = m.launched + m.age;
-    if now >= p.damage_timer && now - p.damage_timer < stats.continuous_interval {
+    let now = *world.game_state.simulation_time.read();
+    let pulse = m.elapsed(
+        usize::from(stats.continuous_length > 0.),
+        now,
+        stats.continuous_interval,
+    );
+    if stats.point_effect_interval > 0. {
+        m.elapsed(1, now, stats.point_effect_interval);
+    }
+    if !pulse {
         return false;
     }
-    p.damage_timer = now;
+    let m = *m;
     if stats.continuous_length == 0.0 {
         let point = Ray::new(world, p, (p.aim_x, p.aim_y), 0.0, 0.0);
         let mut changed = false;

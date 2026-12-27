@@ -2031,6 +2031,7 @@ fn simulate_ballistic_projectile(
                             && super::liquid_rounds::consumed(world, out, b, to, id, age, delta)
                     },
                 ) {
+                    projectile.motion.unwrap().retire(world);
                     world.projectiles.remove(&id);
                     return true;
                 }
@@ -2141,6 +2142,9 @@ fn simulate_ballistic_projectile(
     }
     if removed {
         changed |= super::secondary::on_remove(world, out, &projectile, to, false);
+        if let Some(motion) = projectile.motion {
+            motion.retire(world);
+        }
         world.projectiles.remove(&id);
     } else {
         world.projectiles.insert(id, projectile);

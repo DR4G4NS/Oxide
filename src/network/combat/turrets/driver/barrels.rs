@@ -213,7 +213,6 @@ impl Gun<'_> {
             m.initial_angle = angle;
             if let Some(time) = age {
                 m.age = time;
-                m.launched = *self.world.game_state.simulation_time.read() - time;
                 m.keep_alive = true;
                 p.remaining_ticks = p.total_ticks - time;
             }

@@ -30,7 +30,10 @@ public final class CheckMarch {
             System.err.println("layout="+layout+" tick="+tick+" "+key+" Rust="+rust+" JAR="+jar);
     }
     static void run(DataInputStream in)throws Exception{
-        boolean battery=layout>=16,attack=layout>=4,siege=(layout>=8 && layout<12) || battery,escort=layout>=12 && layout<16;
+        boolean variable=layout>=20;
+        boolean battery=layout>=16 && layout<20;
+        boolean attack=layout>=4, siege=(layout>=8 && layout<12) || battery;
+        boolean escort=variable || (layout>=12 && layout<16);
         boolean[] fallen=new boolean[3];
         int[] previous=new int[escort?22:12];
         Arrays.fill(previous,-1);
@@ -115,7 +118,7 @@ public final class CheckMarch {
         for(tick=1;tick<=720;tick++){
             arc.Events.fire(mindustry.game.EventType.Trigger.update);
             Vars.state.updateId++;
-            Time.delta=1;
+            Time.delta=variable?in.readFloat():1;
             Vars.state.teams.updateTeamStats();
             Time.update();
             Groups.updatePooling();
@@ -314,7 +317,8 @@ public final class CheckMarch {
         verify(args,escort?"convoy":"march");
     }
     static void verify(String[] args,String label)throws Exception{
-        boolean escort=label.equals("convoy");
+        boolean variable=label.equals("escort");
+        boolean escort=variable || label.equals("convoy");
         boolean battery=label.equals("battery");
         Version.init();
         mindustry.graphics.CacheLayer.init();
@@ -327,8 +331,8 @@ public final class CheckMarch {
         Groups.resize(-250,-250,1400,1400);
         var file=Path.of(args[0],label+"-"+Version.buildString()+".bin");
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
-            int first=battery?16:escort?12:0;
-            int end=battery?20:escort?16:12;
+            int first=variable?20:battery?16:escort?12:0;
+            int end=first==0?12:first+4;
             for(layout=first;layout<end;layout++)run(in);
             if(in.read()!=-1)throw new AssertionError("trailing groups");
         }

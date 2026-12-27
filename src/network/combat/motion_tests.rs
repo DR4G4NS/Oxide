@@ -220,6 +220,7 @@ fn flak_arms_on_interval_and_detonates_after_the_delay() {
                     p.launch_motion(&world, id, 0.0, 1.0, (0.0, 0.0));
                     let mut ticks = 0;
                     while p.remaining_ticks > 0.0 {
+                        *world.game_state.simulation_time.write() = launched + ticks as f32;
                         p.advance_motion(&world, 1.0, None);
                         ticks += 1;
                         assert!(ticks <= 80);

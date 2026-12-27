@@ -2869,6 +2869,8 @@ fn fly_projectiles(
         {
             break;
         }
+        // Flak fuses and continuous hit checks use global Time.time.
+        *world.game_state.simulation_time.write() += 1.;
         changed |= crate::network::combat::force::advance(world, out, 1., &Default::default());
         changed |= simulate_projectiles(world, out, 1.0);
     }
@@ -15702,12 +15704,15 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
     assert!(simulate_projectiles(&world, &connections, 5.0));
     assert_eq!(world.players.get(&2_600_000).unwrap().health, 150.0 - 35.0);
     assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 35.0);
+    *world.game_state.simulation_time.write() += 5.;
     assert!(simulate_projectiles(&world, &connections, 5.0));
     assert_eq!(world.players.get(&2_600_000).unwrap().health, 150.0 - 70.0);
     assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 70.0);
     // The fading beam falls short of the core during its final interval.
+    *world.game_state.simulation_time.write() += 5.;
     for _ in 0..150 {
         simulate_projectiles(&world, &connections, 1.0);
+        *world.game_state.simulation_time.write() += 1.;
     }
     assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 31.0 * 35.0);
     assert!(world.projectiles.is_empty());
