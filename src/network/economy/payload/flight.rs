@@ -115,7 +115,16 @@ fn advance_build(
     let (eff, optional, progress) = if crafting::handles(t.block) {
         let (e, progress) = crafting::in_flight(w, t, dt);
         (e, e, progress)
-    } else if generators::handles(t.block) && !matches!(t.block, 315 | 316) {
+    } else if matches!(t.block, 315 | 316) {
+        let status = t.power_stored;
+        let (changed, overheated) =
+            crate::network::buildings::reactor::advance_module(w, t, dt, status);
+        if overheated {
+            return None;
+        }
+        let efficiency = generators::Run::get(t)?.efficiency;
+        (efficiency, efficiency, changed)
+    } else if generators::handles(t.block) {
         let (s, progress) = generators::in_flight(w, t, dt)?;
         (
             s.efficiency,

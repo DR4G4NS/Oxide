@@ -27,8 +27,20 @@ fn build(block: i16, n: usize, mode: usize) -> CarriedPayload {
         185 => vec![(2, 9), (4, 9)],
         308 => vec![(5, 2)],
         312 => vec![(7, 1)],
+        315 => vec![(7, 6)],
+        316 => vec![(14, 4)],
         _ => vec![],
     };
+    if matches!(block, 315 | 316) {
+        let coolant = if mode == 1 {
+            0.
+        } else if block == 315 {
+            7.
+        } else {
+            65.
+        };
+        crate::network::buildings::base::set_liquid(&mut t, 3, coolant);
+    }
     if block_stats(block).buffered_power {
         read_battery(
             &mut t,
@@ -69,6 +81,12 @@ fn carried_grids_isolate_charge_production_and_consumption_across_sync() {
         &[313, 306, 411],
         &[306, 306, 183, 183, 313],
         &[306, 317, 185, 308],
+        &[315, 306, 183],
+        &[306, 315, 312],
+        &[410, 316, 306],
+        &[316, 307, 306],
+        &[315, 316, 306],
+        &[306, 315, 315, 183],
     ];
     for (scene, &blocks) in layouts.iter().enumerate() {
         for mode in 0..4 {
@@ -91,7 +109,12 @@ fn carried_grids_isolate_charge_production_and_consumption_across_sync() {
                 );
             }
             counts[0] += 1;
-            data.write_b(scene as u8).unwrap();
+            data.write_b(if scene < 10 {
+                scene as u8
+            } else {
+                scene as u8 + 3
+            })
+            .unwrap();
             data.write_b(mode as u8).unwrap();
             data.write_b(blocks.len() as u8).unwrap();
             for &b in blocks {
@@ -107,6 +130,7 @@ fn carried_grids_isolate_charge_production_and_consumption_across_sync() {
                 };
                 w.wave_rules.write().unit_payload_update = update;
                 let dt = [1., 0.5, 1.5, 0.75, 1.25][(tick + mode) % 5];
+                *w.game_state.simulation_time.write() += dt;
                 flight::tick(&w, dt);
                 hold.clone_from(&w.enemies.get(&id).unwrap().payloads);
                 assert_eq!(hold.len(), blocks.len());
@@ -150,7 +174,7 @@ fn carried_grids_isolate_charge_production_and_consumption_across_sync() {
         }
     }
     eprintln!("air power coverage {counts:?}");
-    assert_eq!(counts[0], 40);
+    assert_eq!(counts[0], 64);
     assert!(counts[3] > 1000 && counts[4] > 1000);
     if let Some(dir) = std::env::var_os("OXIDE_AIR_POWER_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("air-power.bin"), data).unwrap();

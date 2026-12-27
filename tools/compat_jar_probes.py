@@ -1049,8 +1049,8 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_AIR_POWER_FIXTURES", [
             "carried_grids_isolate_charge_production_and_consumption_across_sync",
             "core_pickups_power_only_the_pilots_hold_and_keep_charge_after_landing",
-        ], "CheckAirPower", f"OK air power build={target.build} layouts=43 states=115200 "
-            "bodies=1280 charged=13078 discharged=1599")
+        ], "CheckAirPower", f"OK air power build={target.build} layouts=67 states=169920 "
+            "bodies=1888 charged=18411 discharged=2331")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "command_cargo_circuits_move_board_unload_and_repeat",
         ], "CheckCarriers", f"OK carrier routes build={target.build} ticks=24000 loaded=300 released=279 poses=34812")

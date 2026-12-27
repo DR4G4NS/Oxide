@@ -117,6 +117,36 @@ pub(crate) fn advance(
     delta: f32,
     status: f32,
 ) -> (bool, bool) {
+    let (changed, overheated) = advance_module(world, &mut tile, delta, status);
+    let Some(mut live) = world
+        .tiles
+        .get_mut(&tile.position)
+        .filter(|q| q.identity() == tile.identity())
+    else {
+        return (false, false);
+    };
+    live.inventory = tile.inventory;
+    live.liquid_inventory = tile.liquid_inventory;
+    live.stored_item = -1;
+    live.stored_liquid = tile.stored_liquid;
+    live.liquid_amount = tile.liquid_amount;
+    live.production_progress = tile.production_progress;
+    live.output_liquid_amount = tile.output_liquid_amount;
+    live.power_stored = tile.power_stored;
+    live.building_data = tile.building_data;
+    (changed, overheated)
+}
+
+/// A carried reactor has its own fuel clock, heat and coolant. Its packed
+/// position can already belong to another building in the world.
+pub(crate) fn advance_module(
+    world: &DynamicWorld,
+    tile: &mut DynamicTile,
+    delta: f32,
+    status: f32,
+) -> (bool, bool) {
+    let previous_power = tile.power_stored;
+    let previous_liquid = tile.liquid_amount;
     let block = tile.block;
     let spec = reactor(block).unwrap();
     let recipe = recipe(block).unwrap();
@@ -126,9 +156,9 @@ pub(crate) fn advance(
     let dt = delta * scale;
     let now = *world.game_state.simulation_time.read();
     let cheat = world.wave_rules.read().team_rule(tile.team).cheat;
-    let mut run = Run::load(&tile);
+    let mut run = Run::load(tile);
     let before = run;
-    if Run::get(&tile).is_none() && tile.production_progress > 0. {
+    if Run::get(tile).is_none() && tile.production_progress > 0. {
         // Older Oxide saves kept one reserved blast compound outside
         // ItemModule and stored remaining time. Return it exactly once.
         if block == 316 && tile.stored_item == item {
@@ -140,7 +170,7 @@ pub(crate) fn advance(
     }
     let mut timer = elapsed(now, run.last_consumption, tile.production_progress, delta);
     let fuel = inventory_count(&tile.inventory, item);
-    let coolant = stored_liquid_amount(&tile, fluid);
+    let coolant = stored_liquid_amount(tile, fluid);
     let mut consumed = false;
     let mut overheated = false;
     run.efficiency = if !tile.enabled {
@@ -150,7 +180,7 @@ pub(crate) fn advance(
     } else if fuel < 1 || dt <= 0.00000001 {
         0.
     } else {
-        continuous_liquid_efficiency(&tile, fluid, rate, dt)
+        continuous_liquid_efficiency(tile, fluid, rate, dt)
     };
     if block == THORIUM_REACTOR_BLOCK {
         let result = update_core(
@@ -184,7 +214,7 @@ pub(crate) fn advance(
             spec.heat_speed * dt * delta,
         );
         if result.coolant_consumed > 0. {
-            set_liquid(&mut tile, fluid, result.state.coolant);
+            set_liquid(tile, fluid, result.state.coolant);
         }
     } else {
         tile.power_stored = status;
@@ -192,7 +222,7 @@ pub(crate) fn advance(
             run.efficiency = run.efficiency.min(status);
             if run.efficiency > 0. {
                 set_liquid(
-                    &mut tile,
+                    tile,
                     fluid,
                     (coolant - rate * (dt * run.efficiency)).max(0.),
                 );
@@ -217,26 +247,14 @@ pub(crate) fn advance(
         run.last_consumption = now;
         inventory_remove(&mut tile.inventory, item, 1);
     }
-    let Some(mut live) = world
-        .tiles
-        .get_mut(&tile.position)
-        .filter(|q| q.identity() == tile.identity())
-    else {
-        return (false, false);
-    };
     let changed = run != before
         || consumed
-        || live.liquid_amount != tile.liquid_amount
-        || live.power_stored != tile.power_stored;
-    live.inventory = tile.inventory;
-    live.liquid_inventory = tile.liquid_inventory;
-    live.stored_item = -1;
-    live.stored_liquid = tile.stored_liquid;
-    live.liquid_amount = tile.liquid_amount;
-    live.production_progress = timer;
-    live.output_liquid_amount = run.heat;
-    live.power_stored = tile.power_stored;
-    live.building_data = Some(Box::new(BuildingData::LiveGenerator(run)));
+        || tile.liquid_amount != previous_liquid
+        || tile.power_stored != previous_power;
+    tile.stored_item = -1;
+    tile.production_progress = timer;
+    tile.output_liquid_amount = run.heat;
+    tile.building_data = Some(Box::new(BuildingData::LiveGenerator(run)));
     (changed, overheated)
 }
 

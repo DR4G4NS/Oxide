@@ -39,6 +39,10 @@ public final class CheckAirPower {
             }
             case 308 -> b.items.add(Vars.content.item(5),2);
             case 312 -> b.items.add(Vars.content.item(7),1);
+            case 315, 316 -> {
+                b.items.add(Vars.content.item(block == 315 ? 7 : 14),block == 315 ? 6 : 4);
+                if(mode != 1) b.liquids.add(Vars.content.liquid(3),block == 315 ? 7f : 65f);
+            }
         }
         if(b.block.consPower!=null && b.block.consPower.buffered) {
             b.power.status=new float[]{0f,0.0011f,0.013f,0.99975f,0.398f}[(mode+n)%5];
@@ -50,12 +54,14 @@ public final class CheckAirPower {
 
     static void trace(DataInputStream in) throws Exception {
         int layout=in.readUnsignedByte(), mode=in.readUnsignedByte(), count=in.readUnsignedByte();
+        Time.time=0;
         Vars.state=new GameState();
         Groups.init();
         Groups.resize(-250,-250,820,820);
         Vars.unitPhysics=new mindustry.async.PhysicsProcess();
-        var carrier=Vars.content.unit(layout<10?24:58+layout-10).create(Team.sharded);
-        if(layout>=10) {
+        boolean pilot=layout>=10 && layout<13;
+        var carrier=Vars.content.unit(pilot?58+layout-10:24).create(Team.sharded);
+        if(pilot) {
             var player=Player.create();
             player.team(Team.sharded);
             player.unit(carrier);

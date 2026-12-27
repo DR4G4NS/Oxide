@@ -38,6 +38,12 @@ pub(in crate::network::economy) fn ready(w: &DynamicWorld, t: &DynamicTile) -> b
 }
 
 pub(in crate::network::economy) fn active(w: &DynamicWorld, t: &DynamicTile) -> bool {
+    if t.block == 316 {
+        // The carrier's graph runs before the next consumption update.
+        // If the last fraction of coolant was used, this turn still draws
+        // power according to the preceding input check.
+        return t.enabled;
+    }
     if crafting::handles(t.block) {
         return crafting::wants_output(w, t);
     }
