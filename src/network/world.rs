@@ -16,7 +16,9 @@ static NEXT_BUILDING_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// Cheap instance identity of a live building. Position alone is not
 /// enough: a new processor on the same tile is a different `Building`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct BuildingIdentity {
     pub position: i32,
     pub generation: u64,

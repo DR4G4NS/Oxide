@@ -119,3 +119,55 @@ pub(super) fn advance(
     }
     changed
 }
+
+/// The unload point dumps one item per accumulated local tick. Its
+/// stale timeout runs on unscaled time and only while the bin is full.
+pub(super) fn unload_points(w: &DynamicWorld, delta: f32) -> bool {
+    use super::inventory_total;
+    use crate::network::buildings::router;
+    let mut pads = w
+        .tiles
+        .iter()
+        .filter(|t| t.block == 282)
+        .map(|t| t.clone())
+        .collect::<Vec<_>>();
+    pads.sort_by_key(|t| (t.generation, t.position as i16, t.position >> 16));
+    let mut changed = false;
+    for mut pad in pads {
+        let before = inventory_total(&pad.inventory);
+        let cap = crate::game::content::block_stats(pad.block).item_capacity;
+        let mut cursor = match pad.building_data.as_deref() {
+            Some(BuildingData::CargoUnload { cursor }) => *cursor,
+            _ => 0,
+        };
+        let elapsed = pad.production_progress + delta.max(0.) * pad.modifiers.time_scale;
+        let rest = elapsed.fract();
+        router::dump(w, &mut pad, &mut cursor, elapsed.floor() as usize);
+        let sent = before != inventory_total(&pad.inventory);
+        let reset = sent || before < cap;
+        let timer = if reset {
+            0.
+        } else {
+            pad.transport_progress + delta.max(0.)
+        };
+        let stale = f32::from(!reset && (pad.ammo_units > 0.5 || timer >= 360.));
+        if !sent
+            && pad.production_progress == rest
+            && pad.transport_progress == timer
+            && pad.ammo_units == stale
+        {
+            continue;
+        }
+        if let Some(mut live) = w.tiles.get_mut(&pad.position).filter(|t| {
+            t.block == pad.block && t.team == pad.team && t.identity() == pad.identity()
+        }) {
+            live.inventory = pad.inventory;
+            live.production_progress = rest;
+            live.transport_progress = timer;
+            live.ammo_units = stale;
+            live.building_data = Some(Box::new(BuildingData::CargoUnload { cursor }));
+            changed = true;
+        }
+    }
+    changed
+}

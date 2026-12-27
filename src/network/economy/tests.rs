@@ -9099,16 +9099,23 @@ fn cargo_manifold_ferries_loader_items_to_unload_point() {
     world.tiles.insert(unload_pos, unload);
     let mut manifold = ground_unit_on_tile(7, 62, loader_pos, 200.0, 1.0);
     manifold.team = 1;
+    manifold.elevation = 1.;
     manifold.x = 8.0 * 8.0 + 4.0;
     manifold.y = 8.0 * 8.0 + 4.0;
     world.enemies.insert(7, manifold);
     let power = std::collections::HashMap::new();
-    assert!(crate::network::economy::simulate_repair_and_cargo(
-        &world,
-        &crate::network::outbound::NOOP,
-        1.0,
-        &power
-    ));
+    for tick in 1..=41 {
+        *world.game_state.simulation_time.write() = tick as f32;
+        assert!(crate::network::economy::simulate_repair_and_cargo(
+            &world,
+            &crate::network::outbound::NOOP,
+            1.0,
+            &power
+        ));
+        if !world.enemies.get(&7).unwrap().items.is_empty() {
+            break;
+        }
+    }
     let held = world.enemies.get(&7).unwrap().items.clone();
     assert_eq!(held, vec![(0, 40)], "CargoAI picks up from the loader");
     assert_eq!(
@@ -9116,6 +9123,7 @@ fn cargo_manifold_ferries_loader_items_to_unload_point() {
         0
     );
     for _ in 0..80 {
+        *world.game_state.simulation_time.write() += 4.;
         crate::network::economy::simulate_repair_and_cargo(
             &world,
             &crate::network::outbound::NOOP,

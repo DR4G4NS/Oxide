@@ -16,6 +16,18 @@ pub(crate) fn write_abilities(output: &mut Vec<u8>, unit: &EnemyUnit) -> Result<
 
 /// UnitEntity carries one item stack. Its owner stays the same across
 /// controller changes and when the unit becomes a payload.
+/// Empty stacks retain their last item ID in both sync and native saves.
+pub(crate) fn stack_record(unit: &EnemyUnit) -> (i16, i32) {
+    unit_stack(unit).unwrap_or_else(|| {
+        let last = unit
+            .tether
+            .as_ref()
+            .filter(|_| unit.unit_type == 62)
+            .map_or(0, |b| b.last_item);
+        (last, 0)
+    })
+}
+
 pub(crate) fn unit_stack(unit: &EnemyUnit) -> Option<(i16, i32)> {
     let stack = unit.items.iter().copied().find(|&(_, count)| count > 0)?;
     let (item, amount) = super::controller::valid_item_stack(stack.0, stack.1);

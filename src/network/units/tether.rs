@@ -11,13 +11,23 @@ use crate::network::{
 pub(crate) struct Binding {
     position: i32,
     generation: Option<u64>,
+    #[serde(default)]
+    pub(super) flight: Option<super::cargo::Flight>,
+    #[serde(default)]
+    pub(super) last_item: i16,
 }
 impl Binding {
-    pub(crate) fn read(position: i32) -> Option<Box<Self>> {
+    pub(crate) fn read(position: i32, item: i16) -> Option<Box<Self>> {
         (position != -1).then(|| {
             Box::new(Self {
                 position,
                 generation: None,
+                flight: None,
+                last_item: if crate::game::content::item_stats(item).is_some() {
+                    item
+                } else {
+                    0
+                },
             })
         })
     }
@@ -57,7 +67,17 @@ pub(crate) fn claim(w: &DynamicWorld, t: &DynamicTile, id: i32, kind: i16) -> bo
         unit.tether = Some(Box::new(Binding {
             position: t.position,
             generation: Some(t.generation),
+            flight: None,
+            last_item: 0,
         }));
+    }
+    if kind == 62 {
+        if let Some(link) = unit.tether.as_mut().filter(|l| l.flight.is_none()) {
+            link.flight = Some(super::cargo::Flight::new(
+                id,
+                *w.game_state.simulation_time.read(),
+            ));
+        }
     }
     true
 }

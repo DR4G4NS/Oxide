@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering;
 
 /// Resolves a console `spawn` unit argument: a lowercase Mindustry unit name
 /// or a raw numeric content id (0..=34, the unit range used by enemy_spec).
+pub(crate) mod cargo;
 pub(crate) mod tether;
 pub(crate) mod unit_orders;
 pub(crate) use unit_orders::{

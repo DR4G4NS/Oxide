@@ -122,6 +122,10 @@ fn cargo_tether_consumption_and_spawn_records() {
             if new || destroy || step % 31 == 0 {
                 let mut wire = Vec::new();
                 encode_dynamic_tile_sync(&mut wire, &t, &power, Some(&w)).unwrap();
+                assert_eq!(
+                    crate::engine::save_io::write_building_all_body(&t).unwrap(),
+                    wire
+                );
                 blob(&mut out, &wire);
             } else {
                 blob(&mut out, &[]);
@@ -194,4 +198,189 @@ fn cargo_tether_needs_nitrogen_and_rejects_replaced_owners() {
     let t = w.tiles.get(&POS).unwrap();
     assert_eq!(t.stored_amount, -1);
     assert_eq!(t.liquid_amount, 50.);
+}
+
+/// Each case holds three destinations in creation order. Some change
+/// filter during a flight. Others drain to an adjacent container.
+#[test]
+fn cargo_routes_match_air_motion_transfers_and_backpressure() {
+    use crate::network::{
+        buildings::construction::block_footprint,
+        economy::{inventory_add, inventory_count, inventory_total},
+        protocol::{TAKE_ITEMS_PACKET_ID, TRANSFER_ITEM_TO_PACKET_ID},
+        units::{cargo, spawn_unit_world, unit_fields::stack_record},
+    };
+    const PADS: [i32; 3] = [(29 << 16) | 13, (12 << 16) | 29, (7 << 16) | 19];
+    let mut data = Vec::new();
+    let mut flights = 0;
+    let mut deliveries = 0;
+    let mut stored = 0;
+    let mut stale = 0;
+    for case in 0..16 {
+        let w = erekir_test_world();
+        let team = if case % 2 == 0 { 1 } else { 5 };
+        let frames = Frames::default();
+        let mut loader_tile = erekir_tile(POS, 281, 0);
+        loader_tile.health = crate::game::content::block_health(281);
+        loader_tile.team = team;
+        loader_tile.occupied = block_footprint(&w, POS, 281).unwrap();
+        w.next_enemy_id
+            .store(7100 + case, std::sync::atomic::Ordering::Relaxed);
+        let id = spawn_unit_world(&w, 62, team, 96., 96., 90.).unwrap();
+        loader_tile.stored_amount = id;
+        *w.game_state.simulation_time.write() = 60.;
+        assert!(tether::claim(&w, &loader_tile, id, 62));
+        w.tiles.insert(POS, loader_tile);
+        data.write_i(id).unwrap();
+        data.write_b(team).unwrap();
+        let mut sinks = Vec::new();
+        for (index, &p) in PADS.iter().enumerate() {
+            let mut pad = erekir_tile(p, 282, 0);
+            pad.health = crate::game::content::block_health(282);
+            pad.occupied = block_footprint(&w, p, 282).unwrap();
+            pad.team = if case == 15 && index < 2 { 2 } else { team };
+            pad.generation = index as u64 + 3;
+            pad.stored_item = match case {
+                0 | 2 | 3 | 6 | 7 => 4,
+                1 if index == 0 => 4,
+                1 => -1,
+                5 => -1,
+                _ if index == 1 => 1,
+                _ => 4,
+            };
+            let count = match (case, index) {
+                (2, 0) | (3, _) | (6, 0) | (7, _) => 100,
+                (4, 0) | (8, 0) | (14, 1) => 87,
+                _ => 0,
+            };
+            if count > 0 {
+                pad.inventory = vec![(pad.stored_item, count)];
+            }
+            let container = case >= 10 && (case != 11 || index == 1);
+            data.write_i(p).unwrap();
+            data.write_b(pad.team).unwrap();
+            data.write_s(pad.stored_item).unwrap();
+            data.write_i(count).unwrap();
+            data.write_bool(container).unwrap();
+            if container {
+                let q = p + (2 << 16);
+                let mut store = erekir_tile(q, 345, 0);
+                store.occupied = block_footprint(&w, q, 345).unwrap();
+                store.team = pad.team;
+                sinks.push(q);
+                w.tiles.insert(q, store);
+            }
+            w.tiles.insert(p, pad);
+        }
+        for step in 0..1440 {
+            let dt = if (case / 2) % 2 == 0 {
+                1.
+            } else {
+                [0.5, 1., 1.25, 2.][step % 4]
+            };
+            *w.game_state.simulation_time.write() += dt;
+            let feed = if step % 230 == 0 && (!(6..=7).contains(&case) || step >= 460) {
+                if case < 8 {
+                    (0, 87)
+                } else if case % 2 == 0 {
+                    (45, 65)
+                } else {
+                    (100, 100)
+                }
+            } else {
+                (0, 0)
+            };
+            let (first, second) = {
+                let mut t = w.tiles.get_mut(&POS).unwrap();
+                let n = feed.0.min((200 - inventory_total(&t.inventory)).max(0));
+                if n > 0 {
+                    inventory_add(&mut t.inventory, 1, n);
+                }
+                let m = feed.1.min((200 - inventory_total(&t.inventory)).max(0));
+                if m > 0 {
+                    inventory_add(&mut t.inventory, 4, m);
+                }
+                (n, m)
+            };
+            let change = match (case, step) {
+                (9 | 12, 42) | (13, 145) => -1,
+                (9 | 12, 295) => 1,
+                (13, 341) => 4,
+                _ => -2,
+            };
+            if change != -2 {
+                w.tiles.get_mut(&PADS[0]).unwrap().stored_item = change;
+            }
+            let clear = matches!((case, step), (3, 455) | (6, 824) | (7, 809) | (5, 600));
+            if clear {
+                w.tiles.get_mut(&PADS[1]).unwrap().inventory.clear();
+            }
+            data.write_f(dt).unwrap();
+            data.write_i(first).unwrap();
+            data.write_i(second).unwrap();
+            data.write_s(change).unwrap();
+            data.write_bool(clear).unwrap();
+            assert!(cargo::advance(&w, &frames, dt));
+            loader::unload_points(&w, dt);
+            let u = w.enemies.get(&id).unwrap().clone();
+            for value in [u.x, u.y, u.velocity_x, u.velocity_y, u.rotation] {
+                data.write_f(value).unwrap();
+            }
+            let (item, n) = stack_record(&u);
+            data.write_s(item).unwrap();
+            data.write_i(n).unwrap();
+            for p in [POS].iter().chain(PADS.iter()).chain(&sinks) {
+                let t = w.tiles.get(p).unwrap();
+                for item in [1, 4] {
+                    data.write_i(inventory_count(&t.inventory, item)).unwrap();
+                }
+                if t.block == 282 {
+                    data.write_bool(t.ammo_units > 0.5).unwrap();
+                    data.write_f(t.transport_progress).unwrap();
+                    stale += usize::from(t.ammo_units > 0.5);
+                }
+            }
+            let mut queue = frames.0.borrow_mut();
+            assert!(queue.len() <= 1);
+            if let Some(packet) = queue.pop() {
+                match packet[0] {
+                    TAKE_ITEMS_PACKET_ID => flights += 1,
+                    TRANSFER_ITEM_TO_PACKET_ID => deliveries += 1,
+                    id => panic!("unexpected packet {id}"),
+                }
+                blob(&mut data, &packet);
+            } else {
+                blob(&mut data, &[]);
+            }
+            if step % 90 == 0 {
+                let mut sync = Vec::new();
+                write_unit_sync(&mut sync, Some(&w), &u, 0., 0., None, None).unwrap();
+                blob(&mut data, &sync);
+                let native = write_unit_entity_body(&u, 36, Some(&w)).unwrap();
+                let copy = read_unit_write(&mut Cursor::new(&native), 36).unwrap();
+                assert_eq!(stack_record(&copy), stack_record(&u));
+                blob(&mut data, &native);
+                for p in PADS {
+                    let pad = w.tiles.get(&p).unwrap().clone();
+                    let mut sync = Vec::new();
+                    encode_dynamic_tile_sync(&mut sync, &pad, &HashMap::new(), Some(&w)).unwrap();
+                    assert_eq!(
+                        crate::engine::save_io::write_building_all_body(&pad).unwrap(),
+                        sync
+                    );
+                    blob(&mut data, &sync);
+                }
+            }
+        }
+        for sink in sinks {
+            stored += inventory_total(&w.tiles.get(&sink).unwrap().inventory);
+        }
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_CARGO_FLIGHTS") {
+        std::fs::write(std::path::Path::new(&dir).join("flights-cargo.bin"), data).unwrap();
+    }
+    assert!(
+        flights > 30 && deliveries > 25 && stored > 1200 && stale > 1000,
+        "flights {flights} deliveries {deliveries} stored {stored} stale {stale}"
+    );
 }

@@ -1141,7 +1141,7 @@ pub(crate) fn write_unit_entity_body(
     out.extend_from_slice(&unit.shield.to_be_bytes());
     out.write_bool(core.is_some())?;
 
-    let (item, amount) = crate::network::units::unit_fields::unit_stack(unit).unwrap_or((0, 0));
+    let (item, amount) = crate::network::units::unit_fields::stack_record(unit);
     out.write_s(item)?;
     out.write_i(amount)?;
     crate::network::units::unit_fields::write_statuses(
@@ -1399,13 +1399,6 @@ fn write_building_tail(
         251 => out.extend_from_slice(&tile.production_progress.to_be_bytes()),
         384 | 385 => out.extend_from_slice(&tile.mass_driver_rotation.to_be_bytes()),
         252 => write_build_tower_tail(out, tile)?,
-        281 => out.extend_from_slice(&tile.stored_amount.to_be_bytes()),
-        282 => {
-            out.extend_from_slice(
-                &crate::network::buildings::distribution::cargo_filter(tile).to_be_bytes(),
-            );
-            out.push(u8::from(tile.ammo_units > 0.5));
-        }
         377..=383 | 386..=396 => {
             crate::network::buildings::unit_block::write_tail(out, tile, world)?
         }
@@ -1526,7 +1519,7 @@ fn write_building_state(
     let stats = crate::game::content::block_stats(tile.block);
     if !stats.has_building
         || matches!(tile.block,
-        5..=20 | 228 | 229 | 239 | 244 | 251 | 252 | 281 | 282 |
+        5..=20 | 228 | 229 | 239 | 244 | 251 | 252 |
         377..=383 | 386..=396)
         || crate::game::turrets::turret(tile.block).is_some()
         || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
@@ -2124,7 +2117,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         missile_time,
         status_agg: None,
         mech_base_rotation,
-        tether: crate::network::units::tether::Binding::read(owner),
+        tether: crate::network::units::tether::Binding::read(owner, item),
         ability_runtime: None,
         ability_data,
         drown_progress: 0.0,

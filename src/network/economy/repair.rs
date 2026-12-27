@@ -1,7 +1,6 @@
 //! Build-tower construction assist and
 //! Erekir cargo loader/unload-point logistics (audit H3 / M1).
 
-use super::spec::{inventory_add, inventory_count, inventory_remove, inventory_total};
 use crate::network::buildings::construction::building_world_center as tile_center;
 use crate::network::units::spawn_unit_world;
 use crate::network::wire::encode::encode_assembler_drone_spawned_frame;
@@ -9,18 +8,8 @@ use crate::network::world::*;
 use std::collections::HashMap;
 
 const BUILD_TOWER: i16 = 252;
-const CARGO_LOADER: i16 = 281;
-const CARGO_UNLOAD: i16 = 282;
-const MANIFOLD: i16 = 62;
-
 const BUILD_TOWER_RANGE: f32 = 200.0;
 const BUILD_TOWER_SPEED: f32 = 1.5;
-const CARGO_LOADER_CAPACITY: i32 = 200;
-const CARGO_UNLOAD_CAPACITY: i32 = 100;
-const CARGO_TRANSFER_RANGE: f32 = 20.0;
-const CARGO_MOVE_RANGE: f32 = 6.0;
-const CARGO_ITEM_CAPACITY: i32 = 100;
-const CARGO_STALE_TIME: f32 = 60.0 * 6.0;
 const ASSEMBLY_DRONE: i16 = 63;
 const ASSEMBLER_BLOCKS: std::ops::RangeInclusive<i16> = 393..=395;
 const ASSEMBLER_DRONES_CREATED: usize = 4;
@@ -115,161 +104,6 @@ pub(crate) fn simulate_build_towers(
     changed
 }
 
-/// UnitCargoUnloadPoint (282): mark stale when full for `staleTime`.
-pub(crate) fn simulate_cargo_unload_points(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    let keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == CARGO_UNLOAD)
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let total = inventory_total(&snapshot.inventory);
-        if total < CARGO_UNLOAD_CAPACITY {
-            if snapshot.ammo_units > 0.0 || snapshot.transport_progress > 0.0 {
-                if let Some(mut tile) = world.tiles.get_mut(&key) {
-                    tile.ammo_units = 0.0;
-                    tile.transport_progress = 0.0;
-                }
-                changed = true;
-            }
-            continue;
-        }
-        let timer = snapshot.transport_progress + delta_ticks.max(0.0);
-        if let Some(mut tile) = world.tiles.get_mut(&key) {
-            tile.transport_progress = timer;
-            tile.ammo_units = if timer >= CARGO_STALE_TIME { 1.0 } else { 0.0 };
-        }
-        changed = true;
-    }
-    changed
-}
-
-/// CargoAI for manifold units tethered to a cargo loader.
-pub(crate) fn simulate_cargo_units(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    #[allow(clippy::type_complexity)]
-    let loaders: Vec<(i32, u8, f32, f32, Vec<(i16, i32)>)> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == CARGO_LOADER && tile.stored_amount > 0)
-        .map(|tile| {
-            let (x, y) = tile_center(tile.position, tile.block);
-            (tile.stored_amount, tile.team, x, y, tile.inventory.clone())
-        })
-        .collect();
-    let unloads: Vec<(i32, u8, i16, bool, f32, f32, i32)> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == CARGO_UNLOAD)
-        .map(|tile| {
-            let (x, y) = tile_center(tile.position, tile.block);
-            let item = crate::network::buildings::distribution::cargo_filter(&tile);
-            (
-                tile.position,
-                tile.team,
-                item,
-                tile.ammo_units > 0.5,
-                x,
-                y,
-                inventory_total(&tile.inventory),
-            )
-        })
-        .collect();
-    let mut changed = false;
-    for (unit_id, team, lx, ly, loader_items) in loaders {
-        let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
-            continue;
-        };
-        if snapshot.unit_type != MANIFOLD || snapshot.team != team {
-            continue;
-        }
-        let carried = snapshot.items.iter().find(|(_, n)| *n > 0).copied();
-        if let Some((item, amount)) = carried {
-            let target = unloads
-                .iter()
-                .filter(|entry| entry.1 == team && entry.2 == item)
-                .min_by(|a, b| {
-                    let da = (a.4 - snapshot.x).hypot(a.5 - snapshot.y);
-                    let db = (b.4 - snapshot.x).hypot(b.5 - snapshot.y);
-                    match (a.3, b.3) {
-                        (false, true) => std::cmp::Ordering::Less,
-                        (true, false) => std::cmp::Ordering::Greater,
-                        _ => da.total_cmp(&db),
-                    }
-                });
-            let Some(&(pos, _, _, _, tx, ty, stored)) = target else {
-                if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-                    unit.items.clear();
-                    changed = true;
-                }
-                continue;
-            };
-            changed |= move_unit_towards(world, unit_id, tx, ty, delta_ticks);
-            let dist = {
-                let unit = world.enemies.get(&unit_id).unwrap();
-                (unit.x - tx).hypot(unit.y - ty)
-            };
-            if dist <= CARGO_TRANSFER_RANGE {
-                let space = (CARGO_UNLOAD_CAPACITY - stored).max(0);
-                let deposited = amount.min(space);
-                if deposited > 0 {
-                    if let Some(mut tile) = world.tiles.get_mut(&pos) {
-                        inventory_add(&mut tile.inventory, item, deposited);
-                        tile.ammo_units = 0.0;
-                        tile.transport_progress = 0.0;
-                    }
-                    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-                        if deposited >= amount {
-                            unit.items.clear();
-                        } else if let Some((_, held)) =
-                            unit.items.iter_mut().find(|(held, _)| *held == item)
-                        {
-                            *held -= deposited;
-                        }
-                    }
-                    changed = true;
-                }
-            }
-        } else {
-            changed |= move_unit_towards(world, unit_id, lx, ly, delta_ticks);
-            let dist = {
-                let unit = world.enemies.get(&unit_id).unwrap();
-                (unit.x - lx).hypot(unit.y - ly)
-            };
-            if dist <= CARGO_TRANSFER_RANGE {
-                if let Some(&(item, available)) = loader_items.iter().find(|(_, n)| *n > 0) {
-                    let take = available.min(CARGO_ITEM_CAPACITY);
-                    let loader_pos = {
-                        let found = world.tiles.iter().find(|tile| {
-                            tile.block == CARGO_LOADER && tile.stored_amount == unit_id
-                        });
-                        found.map(|tile| tile.position)
-                    };
-                    if let Some(pos) = loader_pos {
-                        if let Some(mut tile) = world.tiles.get_mut(&pos) {
-                            let _ = inventory_remove(&mut tile.inventory, item, take);
-                        }
-                    }
-                    if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-                        unit.items = vec![(item, take)];
-                    }
-                    changed = true;
-                }
-            }
-        }
-        let _ = CARGO_LOADER_CAPACITY;
-    }
-    changed
-}
-
-fn move_unit_towards(world: &DynamicWorld, id: i32, tx: f32, ty: f32, delta_ticks: f32) -> bool {
-    move_unit_to_range(world, id, tx, ty, delta_ticks, CARGO_MOVE_RANGE)
-}
-
 fn fly_assembler_drone(
     world: &DynamicWorld,
     id: i32,
@@ -315,33 +149,6 @@ fn set_unit_elevation(world: &DynamicWorld, id: i32, elevation: f32) {
     if let Some(mut unit) = world.enemies.get_mut(&id) {
         unit.elevation = elevation;
     }
-}
-
-fn move_unit_to_range(
-    world: &DynamicWorld,
-    id: i32,
-    tx: f32,
-    ty: f32,
-    delta_ticks: f32,
-    stop_range: f32,
-) -> bool {
-    let Some(mut unit) = world.enemies.get_mut(&id) else {
-        return false;
-    };
-    let dx = tx - unit.x;
-    let dy = ty - unit.y;
-    let dist = dx.hypot(dy);
-    if dist <= stop_range {
-        return false;
-    }
-    let step = (unit.move_speed * delta_ticks.max(0.0)).min(dist - stop_range);
-    if step <= 0.0 {
-        return false;
-    }
-    unit.x += dx / dist * step;
-    unit.y += dy / dist * step;
-    unit.rotation = dy.atan2(dx).to_degrees();
-    true
 }
 
 fn assembler_spawn_point(tile: &DynamicTile) -> (f32, f32) {
@@ -514,9 +321,9 @@ pub(crate) fn simulate_repair_and_cargo(
     changed |= super::stations::advance(world, delta_ticks, power);
     changed |= simulate_build_towers(world, delta_ticks, power);
     changed |= crate::network::units::tether::prune(world, out);
+    changed |= crate::network::units::cargo::advance(world, out, delta_ticks);
     changed |= super::loader::advance(world, out, delta_ticks, power);
-    changed |= simulate_cargo_unload_points(world, delta_ticks);
-    changed |= simulate_cargo_units(world, delta_ticks);
+    changed |= super::loader::unload_points(world, delta_ticks);
     changed |= simulate_assembler_drones(world, delta_ticks, power);
     changed
 }

@@ -35,6 +35,9 @@ pub enum BuildingData {
     Shockwave(crate::network::combat::shockwave::Cycle),
     Regen(crate::network::economy::regen::Cycle),
     Repair(crate::network::economy::stations::Cycle),
+    CargoUnload {
+        cursor: u8,
+    },
     CargoLoader {
         efficiency: f32,
     },
@@ -236,6 +239,7 @@ impl DynamicTile {
                 Some(BuildingData::Shockwave(c)) => c.valid(self.block),
                 Some(BuildingData::Regen(c)) => c.valid(self.block),
                 Some(BuildingData::Repair(c)) => c.valid(self.block),
+                Some(BuildingData::CargoUnload { .. }) => self.block == 282,
                 Some(BuildingData::CargoLoader { efficiency }) => {
                     self.block == 281 && (0.0..=1.0).contains(efficiency)
                 }
