@@ -199,6 +199,17 @@ impl Projectile {
             (angle, speed, lifetime)
         };
         let (mut vx, mut vy) = polar(angle, speed);
+        if self.bullet_id == crate::network::buildings::puddles::FIRE_BALL_BULLET_ID {
+            // FireBulletType.init replaces the initial speed via Vec2.setLength.
+            let chosen =
+                0.6 + world.game_state.extras.destruction.lock().rand.next_float() * (2.6 - 0.6);
+            let squared = vx * vx + vy * vy;
+            if squared != 0.0 {
+                let scale = (chosen * chosen / squared).sqrt();
+                vx *= scale;
+                vy *= scale;
+            }
+        }
         if stats.keep_velocity {
             let old = length(vx, vy);
             vx += owner.0;

@@ -1045,6 +1045,11 @@ impl DynamicWorld {
 
     /// Swap-remove `id` from `Groups.unit` order (unordered Seq).
     pub fn unregister_unit_group(&self, id: i32) {
+        self.clear_unit_runtime(id);
+        self.release_unit_slot(id);
+    }
+
+    pub(crate) fn clear_unit_runtime(&self, id: i32) {
         self.strategy.units.remove(&id);
         self.game_state.extras.payload_transfers.remove(&id);
         self.game_state.extras.builders.remove(&id);
@@ -1054,6 +1059,9 @@ impl DynamicWorld {
         self.game_state.extras.weapons.remove(&id);
         self.game_state.extras.logic_controls.remove(&id);
         self.game_state.extras.ground_contacts.remove(&id);
+    }
+
+    pub(crate) fn release_unit_slot(&self, id: i32) {
         let mut order = self.unit_group_order.lock();
         if let Some(index) = order.iter().position(|&live| live == id) {
             order.swap_remove(index);

@@ -66,6 +66,7 @@ pub(super) fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32)
         if let Some(body) = hitbox(&w) {
             queue.lock().landed.push(body);
         }
+        let slot = (!w.unit.spawned_by_core).then_some(w.unit.id);
         if landed {
             super::destroy(world, out, w.unit, true);
         } else {
@@ -78,6 +79,9 @@ pub(super) fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32)
             ) {
                 out.broadcast(frame);
             }
+        }
+        if let Some(id) = slot {
+            world.release_unit_slot(id);
         }
         changed = true;
     }

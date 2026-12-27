@@ -121,12 +121,7 @@ impl FireState {
 /// Constants of the official fire model (FireComp.java / Fires.java).
 pub const FIRE_SPREAD_DELAY: f32 = 22.0;
 pub const FIRE_FIREBALL_DELAY: f32 = 40.0;
-/// `Bullets.fireball` (official 159.7 JAR probe): damage 4, speed 1,
-/// lifetime 40.
 pub const FIRE_BALL_BULLET_ID: i16 = 4;
-pub const FIRE_BALL_DAMAGE: f32 = 4.0;
-pub const FIRE_BALL_SPEED: f32 = 1.0;
-pub const FIRE_BALL_LIFETIME_TICKS: f32 = 40.0;
 
 /// P1: puddle service owned by the coordinator; pure domain transitions
 /// (deposit/tick) never touch network or DashMap guards of other maps.

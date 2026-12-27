@@ -2228,11 +2228,16 @@ pub(crate) fn kill_enemy(
             out.broadcast(frame);
         }
     }
-    super::destruction::unit_death(world, out, &removed);
+    let falling = super::destruction::unit_death(world, out, &removed);
     super::mounts::on_death(world, out, &removed);
     super::abilities::spawn_on_death(world, out, &removed);
-    // The last body added by a death ability takes the parent's group slot.
-    world.unregister_unit_group(target_id);
+    // The last body takes the parent's slot at removal. For an aircraft
+    // this can be many ticks after kill. It is already ineligible for
+    // orders and targeting while the wreck is falling.
+    world.clear_unit_runtime(target_id);
+    if !falling {
+        world.release_unit_slot(target_id);
+    }
 }
 
 /// Remove a body without triggering its weapons, explosion or death abilities.

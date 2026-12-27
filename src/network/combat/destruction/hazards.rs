@@ -2,16 +2,14 @@
 
 use super::{DynamicWorld, FrameEmit};
 use crate::engine::arc_rand::ArcRand;
-use crate::game::{arc_cos, arc_sin};
 use crate::network::buildings::{
     effective_block, effective_building_team,
     power::{is_insulated_block, raycast_tiles},
-    puddles::{FIRE_BALL_BULLET_ID, FIRE_BALL_DAMAGE, FIRE_BALL_LIFETIME_TICKS, FIRE_BALL_SPEED},
+    puddles::FIRE_BALL_BULLET_ID,
 };
 use crate::network::combat::{
     lightning::{furthest_chain_enemy, LightningTarget, LIGHTNING_BULLET_ALL},
     navigation_index,
-    projectiles::spawn_directed_projectile,
     secondary::{Owner, Shot},
     world_to_tile,
 };
@@ -23,7 +21,7 @@ pub(super) fn reactor_fireball(world: &DynamicWorld, out: &dyn FrameEmit, x: f32
     launch_fireball(world, out, x, y, true);
 }
 fn launch_fireball(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, scaled: bool) {
-    let (angle, speed) = {
+    let angle = {
         let mut state = world.game_state.extras.destruction.lock();
         let angle = state.rand.next_float() * 360.0;
         // PowerGenerator supplies a random velocity scale. FireBulletType
@@ -31,60 +29,27 @@ fn launch_fireball(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, sc
         if scaled {
             state.rand.next_float();
         }
-        // BulletType.create samples randomAngleOffset even when its width is zero.
-        state.rand.range(0.0);
-        (angle, 0.6 + state.rand.next_float() * (2.6 - 0.6))
+        angle
     };
-    let vx = arc_cos(angle.to_radians()) * FIRE_BALL_SPEED;
-    let vy = arc_sin(angle.to_radians()) * FIRE_BALL_SPEED;
-    let scale = (speed * speed / (vx * vx + vy * vy)).sqrt();
-    spawn_directed_projectile(
-        world,
-        out,
-        None,
-        -1,
-        FIRE_BALL_BULLET_ID,
-        x,
-        y,
-        x + vx * scale * FIRE_BALL_LIFETIME_TICKS,
-        y + vy * scale * FIRE_BALL_LIFETIME_TICKS,
-        FIRE_BALL_DAMAGE,
-        FIRE_BALL_SPEED,
-        FIRE_BALL_SPEED * FIRE_BALL_LIFETIME_TICKS,
-        1.0,
-        0,
-        Some(angle),
-    );
+    Shot {
+        owner: Owner::team(0),
+        kind: FIRE_BALL_BULLET_ID,
+        at: (x, y),
+        angle,
+        speed: 1.,
+        life: 1.,
+        damage: None,
+    }
+    .create(world, out);
 }
 
-/// A fireball is non-colliding. Preserve the current position under drag
-/// using the same time-parametrized segment as the replay encoder.
-pub(in crate::network::combat) fn tick_fireball(world: &DynamicWorld, id: i32, delta: f32) -> bool {
-    let Some(mut p) = world.projectiles.get_mut(&id) else {
-        return false;
-    };
-    let vx = (p.target_x - p.source_x) / p.total_ticks;
-    let vy = (p.target_y - p.source_y) / p.total_ticks;
-    let elapsed = p.total_ticks - p.remaining_ticks + delta;
-    // BulletComp.justSpawned advances the clock but skips the first move.
-    let travel = if p.remaining_ticks == p.total_ticks {
-        0.0
-    } else {
-        delta
-    };
-    let x = p.source_x + vx * (p.total_ticks - p.remaining_ticks + travel);
-    let y = p.source_y + vy * (p.total_ticks - p.remaining_ticks + travel);
-    let scale = (1.0 - travel * 0.03).max(0.0);
-    p.remaining_ticks -= delta;
-    p.source_x = x - vx * scale * elapsed;
-    p.source_y = y - vy * scale * elapsed;
-    p.target_x = x + vx * scale * p.remaining_ticks;
-    p.target_y = y + vy * scale * p.remaining_ticks;
-    let expired = p.remaining_ticks <= 0.0;
-    drop(p);
-    if expired {
-        world.projectiles.remove(&id);
-    }
+/// FireBulletType.update runs after motion, including on the last tick.
+/// Expiration and its sound-pitch draw use the regular bullet path.
+pub(in crate::network::combat) fn tick_fireball(
+    world: &DynamicWorld,
+    (x, y): (f32, f32),
+    delta: f32,
+) -> bool {
     let (tx, ty) = (world_to_tile(x), world_to_tile(y));
     let ignite = world.game_state.extras.destruction.lock().rand.next_float() < 0.04 * delta;
     let created = ignite
@@ -94,7 +59,7 @@ pub(in crate::network::combat) fn tick_fireball(world: &DynamicWorld, id: i32, d
     let mut state = world.game_state.extras.destruction.lock();
     state.rand.next_float();
     state.rand.next_float();
-    expired || created
+    created
 }
 
 pub(super) fn lightning(

@@ -66,53 +66,12 @@ pub(crate) fn spawn_projectile_for_team(
     lifetime_scale: f32,
     team: u8,
 ) -> i32 {
-    spawn_directed_projectile(
-        world,
-        out,
-        source_position,
-        target_id,
-        bullet_id,
-        source_x,
-        source_y,
-        target_x,
-        target_y,
-        damage,
-        speed,
-        distance,
-        lifetime_scale,
-        team,
-        None,
-    )
-}
-
-/// Free bullets created by a world effect have an explicit angle and no
-/// shooter. Their damage is independent of unit and block rule multipliers.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn spawn_directed_projectile(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    source_position: Option<i32>,
-    target_id: i32,
-    bullet_id: i16,
-    source_x: f32,
-    source_y: f32,
-    target_x: f32,
-    target_y: f32,
-    damage: f32,
-    speed: f32,
-    distance: f32,
-    lifetime_scale: f32,
-    team: u8,
-    free_angle: Option<f32>,
-) -> i32 {
     if let Some(owner) = source_position.map(|p| (true, p)) {
         world.weapon_aims.insert(owner, (target_x, target_y));
     }
-    let angle = free_angle.unwrap_or_else(|| {
-        (target_y - source_y)
-            .atan2(target_x - source_x)
-            .to_degrees()
-    });
+    let angle = (target_y - source_y)
+        .atan2(target_x - source_x)
+        .to_degrees();
     if let Some(id) = spawn_launcher_unit(
         world,
         bullet_id,
@@ -130,11 +89,7 @@ pub(super) fn spawn_directed_projectile(
     // C2: uninventoried ids must not silently degrade to plain direct damage.
     // ASTRA R03: freeze Rules.unitDamage / blockDamage at fire, not impact.
     let damage = crate::game::bullet_catalog::inventoried_damage(bullet_id, damage)
-        * if free_angle.is_some() {
-            1.0
-        } else {
-            fire_damage_rule(world, team, source_position.is_some())
-        };
+        * fire_damage_rule(world, team, source_position.is_some());
     world.projectiles.insert(
         projectile_id,
         Projectile {
@@ -2067,6 +2022,9 @@ fn simulate_ballistic_projectile(
                 if projectile.advance_motion(world, delta.max(0.0), aim) {
                     super::secondary::interval(world, out, &projectile, to);
                 }
+                if projectile.bullet_id == crate::network::buildings::puddles::FIRE_BALL_BULLET_ID {
+                    changed |= super::destruction::tick_fireball(world, to, delta);
+                }
                 if crate::game::bullet_catalog::bullet_stats(projectile.bullet_id).is_some_and(
                     |b| {
                         b.liquid >= 0
@@ -2340,14 +2298,6 @@ pub(crate) fn simulate_projectiles(
         let id = slot.id;
         let delta_ticks = newly_launched.get(&id).copied().unwrap_or(delta_ticks);
         if newly_launched.contains_key(&id) && delta_ticks <= 0.0 {
-            continue;
-        }
-        if world
-            .projectiles
-            .get(&id)
-            .is_some_and(|p| p.bullet_id == crate::network::buildings::puddles::FIRE_BALL_BULLET_ID)
-        {
-            world_changed |= super::destruction::tick_fireball(world, id, delta_ticks);
             continue;
         }
         let candidate = world

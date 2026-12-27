@@ -459,3 +459,6 @@ fn steer(
     values(data, &[u.x, u.y, agg.speed, agg.health, agg.reload]);
     w.enemies.insert(id, u);
 }
+
+#[path = "duel.rs"]
+mod duel;

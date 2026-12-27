@@ -111,8 +111,9 @@ fn building_explosion(tile: &DynamicTile) -> CargoExplosion {
     }
 }
 
-pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
-    fall(world, out, unit, false);
+/// True while a falling unit still owns its slot in Groups.unit.
+pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) -> bool {
+    fall(world, out, unit, false)
 }
 
 pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
@@ -121,9 +122,14 @@ pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &Ene
 
 /// Core aircraft still fall and destroy their cargo, but cause neither
 /// inventory explosions nor impact damage of their own.
-fn fall(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit, spawned_by_core: bool) {
+fn fall(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    unit: &EnemyUnit,
+    spawned_by_core: bool,
+) -> bool {
     let Some(stats) = unit_stats(unit.unit_type) else {
-        return;
+        return false;
     };
     let movement = unit_movement(unit.unit_type);
     let remains = Remains {
@@ -181,8 +187,10 @@ fn fall(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit, spawned_by_
             .lock()
             .wrecks
             .push(wreck);
+        true
     } else {
         destroy(world, out, remains, false);
+        false
     }
 }
 
