@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import zipfile
-from functools import partial
+from itertools import cycle
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -22,6 +23,8 @@ PATCH_SAVE13_EMPTY = bytes([0, 0, 0, 2, 0, 0, 0, 0])
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "official-159.7"
 PROBE_SRC = REPO_ROOT / "tools" / "inspect" / "ProbeSave159.java"
 TOOLS_CLASSES = REPO_ROOT / "target" / "tools-classes"
+FIXTURE_SHARDS = ("fixtures-1", "fixtures-2", "fixtures-3", "fixtures-4")
+SHARDS = ("tables", "maps", *FIXTURE_SHARDS)
 
 
 def fail(msg: str) -> None:
@@ -290,6 +293,14 @@ def run_probe(jar: Path, *args: str) -> None:
     print(res.stdout.strip())
 
 
+def fixture_command(test: str) -> list[str]:
+    # Each CI worker receives the same libtest executable from this run.
+    runner = os.environ.get("OXIDE_FIXTURE_RUNNER")
+    if runner:
+        return [runner, test, "--test-threads=1"]
+    return ["cargo", "test", "--lib", test, "--", "--test-threads=1"]
+
+
 def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
                   probe: str, marker: str, *, readback_key: str | None = None,
                   server: Path | None = None) -> None:
@@ -299,7 +310,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
 
     def run_test(test: str) -> None:
         generated = subprocess.run(
-            ["cargo", "test", "--lib", test, "--", "--test-threads=1"],
+            fixture_command(test),
             cwd=REPO_ROOT, env=env, capture_output=True, text=True,
         )
         if generated.returncode or "1 passed; 0 failed" not in generated.stdout:
@@ -335,7 +346,12 @@ def main() -> int:
     parser.add_argument("--previous", action="store_true")
     parser.add_argument("--check-manifest", action="store_true")
     parser.add_argument("--server-jar", type=Path, help="also replay fixture tests on server-release.jar")
+    parser.add_argument("--list-shards", action="store_true", help="print the complete CI matrix as JSON")
+    parser.add_argument("--shard", choices=SHARDS, help="run one part of the suite (default: all)")
     args = parser.parse_args()
+    if args.list_shards:
+        print(json.dumps(SHARDS))
+        return 0
     section = "previous" if args.previous else "target"
     release = REPO_ROOT / "compat/current.toml"
     target = target_from_file(release, section)
@@ -359,8 +375,8 @@ def main() -> int:
         except ReleaseResolutionError as exc:
             fail(str(exc))
         print(f"Server identity OK for {target.build} sha={headless.sha256}", flush=True)
-    fixture_probe = partial(check_fixture, server=server)
-    if args.check_manifest:
+    tables = args.shard in (None, "tables")
+    if tables and args.check_manifest:
         subprocess.run([
             sys.executable, "tools/mindustry_manifest.py",
             "--build", target.build, "--jar", str(jar_path),
@@ -368,6 +384,18 @@ def main() -> int:
             "--check",
         ], cwd=REPO_ROOT, check=True)
     compile_probe(jar_path)
+    if tables:
+        check_tables(jar_path, args.previous)
+    if args.shard != "tables":
+        check_fixtures(jar_path, target, args, server)
+    if tables:
+        check_saves_and_logic(jar_path)
+    scope = f" ({args.shard})" if args.shard else ""
+    print(f"== JAR behavioral probes PASSED for Build {target.build}{scope} ==")
+    return 0
+
+
+def check_tables(jar_path: Path, previous: bool) -> None:
     counts = subprocess.run(
         ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", "ExportContentCounts"],
         capture_output=True, text=True,
@@ -448,7 +476,7 @@ def main() -> int:
             capture_output=True, text=True,
         )
         source = REPO_ROOT / f"src/game/{family.lower()}_stats.tsv"
-        if family == "Transport" and args.previous:
+        if family == "Transport" and previous:
             source = REPO_ROOT / "src/game/transport1605_stats.tsv"
         if stats.returncode or stats.stdout != source.read_text():
             fail(f"{family} statistics differ from initialized target JAR: {stats.stderr}")
@@ -487,7 +515,7 @@ def main() -> int:
     for test in ["export_liquid_crafter_current_jar_fixtures",
                  "export_electrolyzer_prediction_across_snapshot_fixtures"]:
         generated = subprocess.run(
-            ["cargo", "test", "--lib", test, "--", "--test-threads=1"],
+            fixture_command(test),
             cwd=REPO_ROOT, capture_output=True, text=True,
         )
         if generated.returncode or "1 passed; 0 failed" not in generated.stdout:
@@ -509,6 +537,19 @@ def main() -> int:
         if checked.returncode or marker not in checked.stdout:
             fail(f"{probe} failed:\n{checked.stdout}\n{checked.stderr}")
         print(checked.stdout.strip())
+
+
+def check_fixtures(jar_path, target, args, server) -> None:
+    # The full catalog alone replays 114 worlds. Keep it on its own worker.
+    groups = cycle(FIXTURE_SHARDS)
+    selected = 0
+
+    def fixture_probe(jar, directory, key, tests, probe, marker, **kwargs):
+        nonlocal selected
+        group = "maps" if probe == "CheckCatalog" else next(groups)
+        if args.shard is None or args.shard == group:
+            check_fixture(jar, directory, key, tests, probe, marker, server=server, **kwargs)
+            selected += 1
 
     with tempfile.TemporaryDirectory(prefix="jar-probes-") as tmp:
         tmp_path = Path(tmp)
@@ -1186,6 +1227,14 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")
+    if not selected:
+        fail(f"no probes selected for {args.shard}")
+    print(f"OK {selected} Rust fixture probes")
+
+
+def check_saves_and_logic(jar_path: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="jar-probes-") as tmp:
+        tmp_path = Path(tmp)
         save12_patch = tmp_path / "save12-empty.patch"
         save13_patch = tmp_path / "save13-empty.patch"
         save12_patch.write_bytes(PATCH_SAVE12_EMPTY)
@@ -1231,9 +1280,6 @@ def main() -> int:
     if "comparingInt" not in res.stdout and "dst2" not in res.stdout:
         fail("javap PlayerComp.bestCore missing size/distance ranking")
     print("OK javap PlayerComp.bestCore ranking present")
-
-    print(f"== JAR behavioral probes PASSED for Build {target.build} ==")
-    return 0
 
 
 if __name__ == "__main__":
