@@ -1775,6 +1775,8 @@ pub(crate) fn read_carried_payload<R: crate::network::codec::Reads + std::io::Se
 // Nested payload records have no inner length delimiter. A malformed count
 // must fail the enclosing record, never shift its remaining fields.
 const MAX_PAYLOAD_DEPTH: usize = 8;
+/// The same count bounds network-compatible nested units and JSON saves.
+pub(crate) const MAX_CARRIED_PAYLOADS: usize = 256;
 
 pub(crate) fn read_payload_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
@@ -1982,7 +1984,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     let mut payloads = Vec::new();
     if matches!(class_id, 5 | 23 | 26 | 36) {
         let count = input.read_i()?;
-        if !(0..=256).contains(&count) {
+        if count < 0 || count as usize > MAX_CARRIED_PAYLOADS {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "invalid carried payload count",

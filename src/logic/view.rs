@@ -1382,6 +1382,10 @@ impl<'a> WorldView<'a> {
     }
 
     fn set_unit_prop(&self, id: i32, key: &SetPropKey, value: &LVar) {
+        if matches!(key, SetPropKey::Access(LAccess::PayloadType)) && value.isobj {
+            crate::network::economy::payload::set_cargo(self.world, id, &value.objval);
+            return;
+        }
         let Some(mut unit) = self.world.enemies.get_mut(&id) else {
             return;
         };

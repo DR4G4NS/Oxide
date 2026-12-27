@@ -205,6 +205,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckSensors.java"),
          str(REPO_ROOT / "tools/inspect/CheckProperties.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitProperties.java"),
+         str(REPO_ROOT / "tools/inspect/CheckSetCargo.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadDump.java"),
@@ -591,6 +592,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "unit_properties_preserve_dynamic_fields_and_status_durations_in_seconds",
         ], "CheckUnitProperties", f"OK unit properties build={target.build} units=70 dynamic=210 durations=6440 teams=490")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
+            "processor_payload_type_pushes_pops_and_checks_all_items_for_eight_carriers",
+        ], "CheckSetCargo", f"OK set cargo build={target.build} attempts=8272 added=3093 buildings=2648 units=445 removed=5855")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_locations_and_tile_layers_match_bound_units_teams_and_visibility",
         ], "CheckLogicLocations", "OK LExecutor locate and getBlock=720")

@@ -3,7 +3,7 @@
 //! re-exports these through crate::network::listener::*.
 
 use crate::network::codec::Writes;
-use crate::network::combat::unit_combat::unit_hit_size;
+use crate::network::economy::payload::unit_cargo_area;
 use crate::network::world::*;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -861,7 +861,7 @@ pub(crate) fn sanitize_unit_payloads(
     ids: &mut HashSet<i32>,
     depth: u8,
 ) -> bool {
-    if depth >= 4 || unit.payloads.len() > 32 {
+    if depth >= 4 || unit.payloads.len() > crate::engine::save_io::MAX_CARRIED_PAYLOADS {
         return unit.payloads.is_empty();
     }
     if !unit.payloads.is_empty() && payload_capacity(unit.unit_type) <= 0.0 {
@@ -887,7 +887,7 @@ pub(crate) fn sanitize_unit_payloads(
         let Some(spec) = enemy_spec(payload.unit_type) else {
             return false;
         };
-        used += unit_hit_size(payload.unit_type).powi(2);
+        used += unit_cargo_area(payload.unit_type);
         if payload.id <= 0
             || !ids.insert(payload.id)
             || payload.team != unit.team

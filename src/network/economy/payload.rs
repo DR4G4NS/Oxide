@@ -30,20 +30,24 @@ pub(crate) fn payload_capacity(unit_type: i16) -> f32 {
 }
 
 pub(crate) fn payload_used(unit: &EnemyUnit) -> f32 {
+    // Java starts at +0.0. Sum<f32> uses -0.0 for an empty iterator,
+    // which the processor exposes through the sensor's numeric value.
     unit.payloads
         .iter()
-        .map(|payload| match payload {
-            CarriedPayload::Unit(unit) => unit_hit_size(unit.unit_type).powi(2),
-            CarriedPayload::Build(build) => {
-                f32::from(crate::game::content::block_size(build.tile.block) * 8).powi(2)
-            }
-        })
-        .fold(0.0, |total, used| total + used)
+        .fold(0., |area, p| area + payload_used_of(p))
+}
+
+/// TypeIO's two internal block-unit kinds have zero size. They keep their
+/// actual size as cargo, independently of the collision fallback.
+pub(crate) fn unit_cargo_area(kind: i16) -> f32 {
+    crate::game::content::unit_movement(kind).hit_size.powi(2)
 }
 
 pub(crate) fn payload_fits_limit(payload: &CarriedPayload, limit: f32) -> bool {
     match payload {
-        CarriedPayload::Unit(unit) => unit_hit_size(unit.unit_type) / 8.0 <= limit + 0.001,
+        CarriedPayload::Unit(unit) => {
+            crate::game::content::unit_movement(unit.unit_type).hit_size / 8.0 <= limit + 0.001
+        }
         CarriedPayload::Build(build) => {
             f32::from(crate::game::content::block_size(build.tile.block)) <= limit + 0.001
         }
@@ -571,7 +575,7 @@ fn take_building(world: &DynamicWorld, carrier: &EnemyUnit, tile: &DynamicTile) 
 
 pub(crate) fn payload_used_of(payload: &CarriedPayload) -> f32 {
     match payload {
-        CarriedPayload::Unit(unit) => unit_hit_size(unit.unit_type).powi(2),
+        CarriedPayload::Unit(unit) => unit_cargo_area(unit.unit_type),
         CarriedPayload::Build(build) => {
             f32::from(crate::game::content::block_size(build.tile.block) * 8).powi(2)
         }
@@ -600,6 +604,64 @@ fn take_passenger(world: &DynamicWorld, carrier_id: i32, target_id: i32) -> Opti
     // The pickup event consumes one headless sound pitch draw.
     world.game_state.extras.destruction.lock().rand.next_float();
     encode_picked_unit_payload_frame(carrier_id, target_id).ok()
+}
+
+/// Privileged unit property. New contents are created directly in the hold,
+/// without removing an existing building or consuming its construction cost.
+pub(crate) fn set_cargo(world: &DynamicWorld, id: i32, what: &LObject) {
+    let Some((team, kind, used, count)) = world
+        .enemies
+        .get(&id)
+        .map(|u| (u.team, u.unit_type, payload_used(&u), u.payloads.len()))
+    else {
+        return;
+    };
+    let capacity = payload_capacity(kind);
+    if capacity <= 0.
+        || (count >= crate::engine::save_io::MAX_CARRIED_PAYLOADS && !matches!(what, LObject::Null))
+    {
+        return;
+    }
+    let cargo = match *what {
+        LObject::Null => {
+            if let Some(mut u) = world.enemies.get_mut(&id) {
+                u.payloads.pop();
+            }
+            return;
+        }
+        LObject::Block(block) => {
+            let spec = crate::game::content::block_placement(block);
+            if !spec.can_create_payload
+                || used + f32::from(spec.size * 8).powi(2) > capacity + 0.001
+            {
+                return;
+            }
+            crate::network::buildings::payload_production::fresh_build(world, team, block)
+        }
+        LObject::UnitType(unit) => {
+            if !accepts_passenger(kind)
+                || !unit_allowed_in_payloads(unit)
+                || used + unit_cargo_area(unit) > capacity + 0.001
+            {
+                return;
+            }
+            let source = DynamicTile {
+                team,
+                position: -1,
+                ..Default::default()
+            };
+            create_unit_for_block(world, &source, unit).map(CarriedPayload::Unit)
+        }
+        _ => return,
+    };
+    if let Some(load) = cargo {
+        let area = payload_used_of(&load);
+        if let Some(mut u) = world.enemies.get_mut(&id).filter(|u| {
+            u.team == team && u.unit_type == kind && payload_used(u) + area <= capacity + 0.001
+        }) {
+            u.payloads.push(load);
+        }
+    }
 }
 
 fn accepts_passenger(kind: i16) -> bool {
@@ -638,7 +700,7 @@ pub(crate) fn apply_request_unit_payload(
     if (carrier.x - target.x).hypot(carrier.y - target.y) > range {
         return Vec::new();
     }
-    let area = unit_hit_size(target.unit_type).powi(2);
+    let area = unit_cargo_area(target.unit_type);
     if payload_used(&carrier) + area > payload_capacity(carrier.unit_type) + 0.001 {
         return Vec::new();
     }

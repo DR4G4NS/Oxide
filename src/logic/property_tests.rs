@@ -359,3 +359,123 @@ end",
     state.run_tick(Some(&view), 11);
     assert_eq!(state.text_buffer, "34");
 }
+
+#[test]
+fn processor_payload_type_pushes_pops_and_checks_all_items_for_eight_carriers() {
+    use crate::network::{economy::payload_used, units::controller::write_carried_payload};
+    let world = logic_test_world("payload-type");
+    let view = WorldView {
+        world: &world,
+        processor_pos: 0,
+        out: &crate::network::outbound::NOOP,
+    };
+    let target = LVar::new_obj("", LObject::Unit(42));
+    let set = |obj| {
+        view.set_prop(
+            &SetPropKey::Access(LAccess::PayloadType),
+            &target,
+            &LVar::new_obj("", obj),
+        )
+    };
+    let mut data = vec![];
+    let mut count = 0;
+    let mut admitted = 0;
+    for kind in [22, 23, 24, 52, 54, 58, 59, 60] {
+        for occupied in [false, true] {
+            for obj in (0..447i16)
+                .map(LObject::Block)
+                .chain((0..70i16).map(LObject::UnitType))
+            {
+                fresh_unit(&world, kind);
+                if occupied {
+                    set(LObject::Block(216));
+                }
+                set(obj.clone());
+                let read = world.enemies.get(&42).unwrap().clone();
+                let accepted = read.payloads.len() > usize::from(occupied);
+                data.write_bool(accepted).unwrap();
+                data.write_b(read.payloads.len() as u8).unwrap();
+                data.write_f(payload_used(&read)).unwrap();
+                data.write_f(read_number(view.content_sensor(&target.objval, &obj)))
+                    .unwrap();
+                if accepted {
+                    assert_eq!(
+                        view.sensor(&target, LAccess::PayloadType),
+                        SensorValue::Obj(obj)
+                    );
+                    let mut bytes = vec![];
+                    write_carried_payload(&mut bytes, read.payloads.last().unwrap()).unwrap();
+                    data.write_i(bytes.len() as i32).unwrap();
+                    data.extend(bytes);
+                    admitted += 1;
+                }
+                set(LObject::Null);
+                let after = world.enemies.get(&42).unwrap().payloads.len();
+                assert_eq!(after, read.payloads.len().saturating_sub(1));
+                data.write_b(after as u8).unwrap();
+                count += 1;
+            }
+        }
+    }
+    assert_eq!((count, admitted), (8272, 3093));
+    if let Some(path) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&path).join("cargo-properties.bin"),
+            data,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn disrupt_can_keep_thirty_six_walls_in_a_save_without_exceeding_capacity() {
+    assert_eq!(crate::network::economy::payload::payload_used(&crate::network::world::EnemyUnit::default()).to_bits(), 0);
+    use crate::network::{
+        units::controller::write_carried_payload, wire::persistence::sanitize_unit_payloads,
+        world::CarriedPayload,
+    };
+    let world = logic_test_world("full-payload");
+    let view = WorldView {
+        world: &world,
+        processor_pos: 0,
+        out: &crate::network::outbound::NOOP,
+    };
+    let unit =
+        crate::network::economy::create_unit_for_block(&world, &property_tile(0, 339), 54).unwrap();
+    let id = unit.id;
+    let target = LVar::new_obj("", LObject::Unit(id));
+    world.enemies.insert(id, unit);
+    for _ in 0..37 {
+        view.set_prop(
+            &SetPropKey::Access(LAccess::PayloadType),
+            &target,
+            &LVar::new_obj("", LObject::Block(216)),
+        );
+    }
+    let u = world.enemies.get(&id).unwrap().clone();
+    assert_eq!(u.payloads.len(), 36);
+    let json = serde_json::to_vec(&u).unwrap();
+    let mut restored = serde_json::from_slice(&json).unwrap();
+    assert!(sanitize_unit_payloads(
+        &mut restored,
+        &mut Default::default(),
+        0
+    ));
+    assert_eq!(restored.payloads.len(), 36);
+    let mut data = vec![];
+    write_carried_payload(&mut data, &CarriedPayload::Unit(restored.clone())).unwrap();
+    let mut cursor = std::io::Cursor::new(data.as_slice());
+    let Some(CarriedPayload::Unit(again)) =
+        crate::engine::save_io::read_carried_payload(&mut cursor).unwrap()
+    else {
+        panic!("carrier");
+    };
+    assert_eq!(cursor.position() as usize, data.len());
+    assert_eq!(again.payloads.len(), 36);
+    restored.payloads.push(restored.payloads[0].clone());
+    assert!(!sanitize_unit_payloads(
+        &mut restored,
+        &mut Default::default(),
+        0
+    ));
+}

@@ -316,6 +316,8 @@ pub struct BlockPlacement {
     /// Initialized whole-building pickup permission before checking a
     /// live storage link, carrier capacity, reach and team.
     pub can_pick_up: bool,
+    /// Processor payload creation checks synthetic blocks regardless of visibility.
+    pub can_create_payload: bool,
 }
 
 pub fn is_core(block: i16) -> bool {
