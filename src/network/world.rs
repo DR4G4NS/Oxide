@@ -1782,8 +1782,9 @@ impl PendingConnection {
 #[derive(Debug)]
 pub enum RuntimeCommand {
     Save(String),
-    /// Exports the current world as an official .msav save (v11).
+    /// Export a native save using the pinned SaveVersion.
     SaveMsav(String),
+    LoadMsav(String),
     Load(String),
     Kick {
         target: String,

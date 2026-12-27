@@ -295,6 +295,11 @@ jobs:
         run: |
           python3 tools/smoke/smoke_pilot.py
           python3 tools/smoke/smoke_pilot.py 6617 --simulation-version 160.5
+      - name: Resume native saves with both clients connected
+        timeout-minutes: 4
+        run: |
+          python3 tools/smoke/smoke_resume.py 6618
+          python3 tools/smoke/smoke_resume.py 6619 --simulation-version 160.5
       - name: Three-player vote and reconnect with both protocol builds
         timeout-minutes: 3
         run: python3 tools/smoke/smoke_votes.py 6615

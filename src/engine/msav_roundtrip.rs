@@ -5,6 +5,8 @@
 //! expiry, logic processors, puddles, power-link sanitizing, LogicAI leases)
 //! and snapshots observable fields. Byte-identical MSAV is not required.
 
+pub(crate) mod resume;
+
 use crate::engine::save_io::{
     read_unit_write, read_unit_write_preamble, write_msav_complete, MsavWorld,
 };
@@ -13,7 +15,6 @@ use crate::network::simulation::{simulate_logic, simulate_logic_control_leases};
 use crate::network::units::controller::{
     apply_controller_snapshot, finalize_controller_after_load, read_unit_controller,
 };
-use crate::network::wire::fresh_world_from_template;
 use crate::network::world::{DynamicWorld, PendingConnection, UnitAuthority};
 use crate::state::game_state::GameState;
 use byteorder::{BigEndian, ReadBytesExt};
@@ -29,14 +30,18 @@ pub const CAMPAIGN_TICKS: u32 = 300;
 /// Host a compressed MSAV as a live world (map + buildings + units + puddles).
 pub fn load_msav_world(msav: &[u8], save_name: &str) -> std::io::Result<Arc<DynamicWorld>> {
     let template = world_stream::replace_map_from_msav(world_stream::embedded_template(), msav)?;
-    let world = fresh_world_from_template(
+    let world = crate::network::wire::bootstrap::prepare_round(
         &GameState::new(),
         template,
         save_name.to_string(),
         std::env::temp_dir().join(format!("{save_name}.json")),
+        None,
     )?;
     apply_msav_entities(&world, msav)?;
-    crate::network::core_inventory::restore_saved_modules(&world);
+    world.game_state.enemies_count.store(
+        crate::network::combat::enemy::hostile_unit_count(&world),
+        Ordering::Relaxed,
+    );
     crate::network::fog::update(&world, 3.);
     crate::network::buildings::power::normalize_power_links(&world);
     crate::network::simulation::remaining::restore_pending_from_construct(&world);
@@ -77,6 +82,10 @@ fn encode_world(
         world.game_state.wave_time.read().to_string(),
     );
     meta.insert("mapname".into(), world.game_state.map_name.read().clone());
+    meta.insert(
+        "stats".into(),
+        resume::write_stats(&world.game_state.game_stats.read())?,
+    );
     meta.insert(
         "wave".into(),
         world

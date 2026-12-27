@@ -343,6 +343,18 @@ pub(crate) fn fresh_world_from_template_for_mode(
     save_path: PathBuf,
     mode: GameMode,
 ) -> std::io::Result<DynamicWorld> {
+    prepare_round(state, network_template, map_name, save_path, Some(mode))
+}
+
+/// A mode starts a new match with a preset. With no mode the MSAV already
+/// contains the active Rules, clocks and statistics of a running match.
+pub(crate) fn prepare_round(
+    state: &GameState,
+    network_template: Vec<u8>,
+    map_name: String,
+    save_path: PathBuf,
+    mode: Option<GameMode>,
+) -> std::io::Result<DynamicWorld> {
     let base_map = crate::engine::world_stream::inspect_map(&network_template)?;
     let metadata = crate::engine::world_stream::inspect_metadata(&network_template)?;
     let width = i32::from(base_map.width);
@@ -361,7 +373,20 @@ pub(crate) fn fresh_world_from_template_for_mode(
     // waveTeam are map configuration, not fixed sharded/crux IDs.
     // P0-7: unsupported spawn groups warn in normal mode but reject the map
     // in strict mode with the full diagnostic list.
-    let (wave_rules, spawn_diagnostics) = hosted_map_rules(&metadata, mode);
+    let (wave_rules, spawn_diagnostics, mode, saved) = match mode {
+        Some(mode) => {
+            let (rules, warnings) = hosted_map_rules(&metadata, mode);
+            (rules, warnings, mode, None)
+        }
+        None => {
+            let (rules, warnings) = crate::network::units::parse_wave_rules_report(&metadata.rules);
+            if warnings.iter().any(|w| w == "rules JSON does not parse") {
+                return Err(Error::new(ErrorKind::InvalidData, "invalid saved rules"));
+            }
+            let round = crate::engine::msav_roundtrip::resume::Round::read(&metadata, &rules)?;
+            (rules, warnings, round.mode, Some(round))
+        }
+    };
     enforce_strict_spawn_groups(
         &map_name,
         &spawn_diagnostics,
@@ -552,7 +577,11 @@ pub(crate) fn fresh_world_from_template_for_mode(
         crate::network::buildings::unit_block::restore_links(&world, position, links);
     }
     crate::network::buildings::area::loaded(&world);
-    crate::network::core_inventory::initialize_loadout(&world);
+    if let Some(round) = saved {
+        round.apply(&world);
+    } else {
+        crate::network::core_inventory::initialize_loadout(&world);
+    }
     crate::network::simulation::units::builder::prebuild::sort_plans(&world);
     *world.strategy.fog.write() = exploration;
     crate::network::fog::update(&world, 3.);
@@ -656,6 +685,81 @@ pub fn host_map(
         connections.len()
     );
     let (source, map_name) = resolve_host_map(map)?;
+    switch_match(
+        store,
+        connections,
+        source,
+        map_name,
+        Some(GameMode::from_name(mode).unwrap_or(GameMode::Survival)),
+        admin,
+    )
+}
+
+pub(crate) fn resume_match(
+    store: &WorldStore,
+    connections: &DashMap<i32, PendingConnection>,
+    msav: Vec<u8>,
+    fallback_name: &str,
+    admin: Option<&crate::state::administration::Administration>,
+) -> std::io::Result<HostMapResult> {
+    let meta = crate::engine::save_io::SaveIO::read_meta(msav.as_slice())?;
+    let name = if meta.map_name.trim().is_empty() {
+        fallback_name.to_owned()
+    } else {
+        meta.map_name
+    };
+    switch_match(
+        store,
+        connections,
+        HostMapSource::Msav(msav),
+        name,
+        None,
+        admin,
+    )
+}
+
+/// Publish the prepared state through the existing console handles. Each
+/// map owns its caches, timers, objectives and pending outbound messages.
+fn publish_round(world: &mut DynamicWorld, previous: &GameState) {
+    let ready = &world.game_state;
+    *previous.map_name.write() = ready.map_name.read().clone();
+    *previous.mode.write() = *ready.mode.read();
+    *previous.core_health.write() = *ready.core_health.read();
+    *previous.wave_time.write() = *ready.wave_time.read();
+    *previous.simulation_time.write() = *ready.simulation_time.read();
+    *previous.game_stats.write() = ready.game_stats.read().clone();
+    *previous.core_items.write() = ready.core_items.read().clone();
+    previous.team_items.clear();
+    for row in ready.team_items.iter() {
+        previous.team_items.insert(*row.key(), row.value().clone());
+    }
+    previous
+        .wave
+        .store(ready.wave.load(Ordering::Relaxed), Ordering::Relaxed);
+    previous.enemies_count.store(
+        ready.enemies_count.load(Ordering::Relaxed),
+        Ordering::Relaxed,
+    );
+    previous.infinite_resources.store(
+        ready.infinite_resources.load(Ordering::Relaxed),
+        Ordering::Relaxed,
+    );
+    previous.game_over.store(false, Ordering::Relaxed);
+    previous.is_hosting.store(true, Ordering::SeqCst);
+    world.game_state = GameState {
+        extras: ready.extras.clone(),
+        ..previous.clone()
+    };
+}
+
+fn switch_match(
+    store: &WorldStore,
+    connections: &DashMap<i32, PendingConnection>,
+    source: HostMapSource,
+    map_name: String,
+    mode: Option<GameMode>,
+    admin: Option<&crate::state::administration::Administration>,
+) -> std::io::Result<HostMapResult> {
     let template = match &source {
         HostMapSource::Msav(msav) => crate::engine::world_stream::replace_map_from_msav(
             crate::engine::world_stream::embedded_template(),
@@ -677,7 +781,6 @@ pub fn host_map(
         })?,
         HostMapSource::EmbeddedTemplate => crate::engine::world_stream::embedded_map_template()?,
     };
-    let game_mode = GameMode::from_name(mode).unwrap_or(GameMode::Survival);
 
     let old_world = store.load();
     // Snapshot player state before the swap; DashMap entries are cloned so no
@@ -693,20 +796,23 @@ pub fn host_map(
         .map(|entry| entry.value().clone())
         .collect();
 
-    // Server controls and counters follow the host across map changes.
-    // Pending calls, terrain edits, weather and simulation caches belong
-    // to the old map and must remain isolated until its last reader exits.
+    // Keep shared console and tick observers isolated from the candidate
+    // until decoding, entity restoration and network projection succeed.
+    let previous = &old_world.game_state;
     let state = GameState {
-        extras: Default::default(),
-        ..old_world.game_state.clone()
+        simulation_version: previous.simulation_version,
+        base_parts: previous.base_parts.clone(),
+        strict_mode: previous.strict_mode.clone(),
+        ..GameState::new()
     };
-    let world = fresh_world_from_template_for_mode(
+    let mut world = prepare_round(
         &state,
         template,
         map_name.clone(),
         old_world.save_path.clone(),
-        game_mode,
+        mode,
     )?;
+    let game_mode = mode.unwrap_or_else(|| *world.game_state.mode.read());
     if let HostMapSource::Msav(msav) = &source {
         crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
         crate::network::simulation::remaining::restore_pending_from_construct(&world);
@@ -714,21 +820,23 @@ pub fn host_map(
     }
 
     crate::network::fog::update(&world, 3.);
-    // Reset the shared game state: new map identity, mode, waves and loadout.
     let state = &world.game_state;
     *state.map_name.write() = map_name.clone();
     *state.mode.write() = game_mode;
-    state.wave.store(1, Ordering::Relaxed);
-    // First wave uses the new map's initial spacing (official Logic.play()).
-    *state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
+    if mode.is_some() {
+        state.wave.store(1, Ordering::Relaxed);
+        *state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
+        *state.simulation_time.write() = 0.;
+    }
+    state.enemies_count.store(
+        crate::network::combat::enemy::hostile_unit_count(&world),
+        Ordering::Relaxed,
+    );
     state.infinite_resources.store(
         world.wave_rules.read().infinite_resources,
         Ordering::Relaxed,
     );
-    crate::network::core_inventory::initialize_loadout(&world);
     state.game_over.store(false, Ordering::Relaxed);
-    *state.simulation_time.write() = 0.0;
-    state.enemies_count.store(0, Ordering::Relaxed);
     state.is_hosting.store(true, Ordering::SeqCst);
 
     // Players keep their identity; their combat state respawns at the new
@@ -849,6 +957,7 @@ pub fn host_map(
 
     // Atomic swap: the simulation and every connection pick up the new world
     // on their next loop iteration.
+    publish_round(&mut world, previous);
     store.swap(world);
     let world = store.load();
     world

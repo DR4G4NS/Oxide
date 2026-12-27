@@ -146,6 +146,52 @@ public final class SmokeJoin1597 {
     }
 
     /** Read the same per-team modules the original client receives while paused. */
+    private static final class ResumeTrace {
+        final CountDownLatch done=new CountDownLatch(1);
+        volatile Throwable failure;
+        int stage;
+        int[] opening;
+        double tick;
+        float timer;
+
+        void loaded(){
+            try{
+                int[] stock=null;
+                int capacity=0;
+                for(var tile:Vars.world.tiles){
+                    if(tile.build instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild core
+                        && core.team==mindustry.game.Team.sharded && tile==core.tile){
+                        capacity+=core.block.itemCapacity;
+                        stock=new int[Vars.content.items().size];
+                        for(var item:Vars.content.items())stock[item.id]=core.items.get(item);
+                    }
+                }
+                if(stock==null || capacity<=0 || stock.length!=22)throw new AssertionError("missing core");
+                if(stage==0){
+                    tick=Vars.state.tick;
+                    timer=Vars.state.wavetime;
+                    opening=stock;
+                    if(java.util.Arrays.stream(opening).sum()<=0 || opening[0]>=capacity)
+                        throw new AssertionError("expected starting resources, got "+java.util.Arrays.toString(stock));
+                }
+                boolean full=stage==2;
+                if(Vars.state.tick!=tick || Vars.state.wave!=(full?2:1)
+                    || Vars.state.wavetime!=(full?Vars.state.rules.waveSpacing:timer))
+                    throw new AssertionError("stage="+stage+" wave="+Vars.state.wave+" wait="+Vars.state.wavetime+" tick="+Vars.state.tick);
+                if(full){
+                    for(int amount:stock)if(amount!=capacity)throw new AssertionError("incomplete restored stock "+java.util.Arrays.toString(stock));
+                }else if(!java.util.Arrays.equals(opening,stock)){
+                    throw new AssertionError("loadout changed "+java.util.Arrays.toString(stock));
+                }
+                System.out.println("RESUME_MATCH "+stage+" "+Version.buildString()+" wave="+Vars.state.wave+" copper="+stock[0]);
+                if(++stage==4)done.countDown();
+            }catch(Throwable error){
+                failure=error;
+                done.countDown();
+            }
+        }
+    }
+
     private static final class OperatorTrace {
         final CountDownLatch done = new CountDownLatch(1);
         volatile Throwable failure;
@@ -806,6 +852,7 @@ public final class SmokeJoin1597 {
         String role = args.length > 1 ? args[1] : "";
         Cargo cargo=role.equals("cargo")?new Cargo():null;
         boolean returning = role.startsWith("return-");
+        ResumeTrace resume=role.startsWith("resume-")?new ResumeTrace():null;
         if (role.isEmpty()) wallY = 104;
         var pending = new java.util.concurrent.ArrayBlockingQueue<Packets.ConnectPacket>(1);
         boolean cargoJoin = role.equals("cargo-join");
@@ -836,7 +883,7 @@ public final class SmokeJoin1597 {
         RuleTrace trace = args.length > 2 && role.startsWith("rules-")
             ? new RuleTrace(args) : null;
         Version.init();
-        String name = mixed || contest != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
+        String name = resume != null || mixed || contest != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
         Vars.headless = true;
         arc.Core.app = new arc.mock.MockApplication();
         arc.Core.settings = new arc.Settings();
@@ -853,6 +900,7 @@ public final class SmokeJoin1597 {
         Vars.customMapDirectory = new arc.files.Fi("target");
         mindustry.gen.Groups.init();
         Vars.indexer = new mindustry.ai.BlockIndexer();
+        if(resume!=null)Vars.logic=new mindustry.core.Logic();
         if(cargo!=null){
             Vars.fogControl=new mindustry.game.FogControl();
             arc.Core.audio=new arc.mock.MockAudio();
@@ -918,8 +966,13 @@ public final class SmokeJoin1597 {
                     rejected.countDown();
                     return;
                 }
-                if(cargo!=null && object instanceof mindustry.gen.WorldDataBeginCallPacket){
-                    mindustry.gen.Groups.clear();
+                if((cargo!=null || resume!=null) && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                    if(resume!=null){
+                        // NetClient.worldDataBegin recreates TeamData via Logic.reset.
+                        Vars.logic.reset();
+                    }else{
+                        mindustry.gen.Groups.clear();
+                    }
                     confirmed.set(false);
                 } else if(refresh!=null && object instanceof mindustry.gen.WorldDataBeginCallPacket){
                     refresh.begin();
@@ -944,6 +997,10 @@ public final class SmokeJoin1597 {
                         if(cargoJoin)Cargo.checkMap(Integer.parseInt(args[2]),Integer.parseInt(args[3]));
                         connection.sendTCP(new ConnectConfirmCallPacket());
                         if(cargo!=null)return;
+                        if(resume!=null){
+                            resume.loaded();
+                            return;
+                        }
                         if ((possession != null || contest != null || pilot != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
                             mindustry.gen.Groups.player.add(Vars.player);
                         }
@@ -1213,6 +1270,12 @@ public final class SmokeJoin1597 {
                     throw new AssertionError("expected kick and TCP close after fillitems");
                 }
                 System.out.println("SMOKE_OK expelled client=" + Version.buildString() + " reason=kick");
+                return;
+            }
+            if(resume!=null){
+                if(!resume.done.await(70,TimeUnit.SECONDS) || resume.failure!=null || !client.isConnected())
+                    throw new AssertionError("resume stage="+resume.stage,resume.failure);
+                System.out.println("SMOKE_OK resume client="+Version.buildString()+" loads="+resume.stage+" reconnects=0");
                 return;
             }
             if(cargo!=null){

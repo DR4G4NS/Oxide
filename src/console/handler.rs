@@ -100,7 +100,9 @@ impl ConsoleHandler {
         println!("exit / quit        - Flush saves and shutdown server");
         println!("maps               - List available maps");
         println!("save <slot>        - Save game state");
-        println!("load <slot>        - Load game state");
+        println!("load <slot>        - Load an Oxide JSON checkpoint");
+        println!("save-msav <slot>   - Export a native Mindustry save");
+        println!("load-msav <slot>   - Resume a native Mindustry save");
         println!("kick <player>      - Kick player");
         println!("ban <name|uuid|ip> - Ban and immediately kick (ban ip <ip> / ban id <uuid>)");
         println!("unban <uuid|ip>    - Remove a ban");
@@ -183,6 +185,9 @@ impl ConsoleHandler {
             }
             ServerCommand::SaveMsav { slot } => {
                 self.network.send(RuntimeCommand::SaveMsav(slot));
+            }
+            ServerCommand::LoadMsav { slot } => {
+                self.network.send(RuntimeCommand::LoadMsav(slot));
             }
             ServerCommand::Load { slot } => {
                 self.network.send(RuntimeCommand::Load(slot));

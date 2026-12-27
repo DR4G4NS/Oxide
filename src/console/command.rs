@@ -12,8 +12,10 @@ pub enum ServerCommand {
     Save {
         slot: String,
     },
-    /// Exports the current world as an official .msav save (v11) that the
-    /// desktop client can open (SOL-008).
+    /// Restore a native save and its active game clocks.
+    LoadMsav {
+        slot: String,
+    },
     SaveMsav {
         slot: String,
     },
@@ -230,6 +232,7 @@ const COMMANDS: &[&str] = &[
     "mode",
     "time",
     "save-msav",
+    "load-msav",
     "resume",
     "quit",
 ];
@@ -300,6 +303,10 @@ impl ServerCommand {
             "save-msav" => {
                 let slot = args.first().copied().unwrap_or("1").to_string();
                 Some(ServerCommand::SaveMsav { slot })
+            }
+            "load-msav" => {
+                let slot = args.first().copied().unwrap_or("1").to_owned();
+                Some(ServerCommand::LoadMsav { slot })
             }
             "load" => {
                 let slot = args.first().copied().unwrap_or("1").to_string();

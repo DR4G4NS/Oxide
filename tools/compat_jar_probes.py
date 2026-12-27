@@ -39,6 +39,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckBuilderReplay.java"),
          str(REPO_ROOT / "tools/inspect/CheckWorldSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckCanyonSave.java"),
+         str(REPO_ROOT / "tools/inspect/CheckResumeSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckFog.java"),
          str(REPO_ROOT / "tools/inspect/CheckFogSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckFogWire.java"),
@@ -499,6 +500,10 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="jar-probes-") as tmp:
         tmp_path = Path(tmp)
+        fixture_probe(jar_path, tmp_path, "OXIDE_RESUME_FIXTURES", [
+            "native_msav_keeps_clocks_resources_and_named_statistics_through_official_saves",
+        ], "CheckResumeSave", f"OK resume build={target.build} wave=18 tick=1257.25 countdown=76.125 copper=299 counters=11",
+            readback_key="OXIDE_RESUME_READBACK")
         with zipfile.ZipFile(jar_path) as archive:
             (tmp_path / "canyon.msav").write_bytes(archive.read("maps/default/canyon.msav"))
         fixture_probe(jar_path, tmp_path, "OXIDE_CANYON_FIXTURES", [

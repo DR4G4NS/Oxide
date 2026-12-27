@@ -239,6 +239,26 @@ pub fn spawn_runtime_commands(
                         Err(err) => warn!("Could not export .msav slot '{}': {}", slot, err),
                     }
                 }
+                RuntimeCommand::LoadMsav(slot) => {
+                    let result = save_slot_path(&world.save_path, &slot).and_then(|path| {
+                        let path = path.with_extension("msav");
+                        let save = std::fs::read(path)?;
+                        crate::network::wire::bootstrap::resume_match(
+                            &store,
+                            &connections,
+                            save,
+                            &slot,
+                            Some(&admin),
+                        )
+                    });
+                    match result {
+                        Ok(status) => info!(
+                            "Resumed .msav slot '{}' on '{}' for {} players",
+                            slot, status.map_name, status.restreamed
+                        ),
+                        Err(err) => warn!("Could not load .msav slot '{}': {}", slot, err),
+                    }
+                }
                 RuntimeCommand::Load(slot) => {
                     let result = save_slot_path(&world.save_path, &slot).and_then(|path| {
                         let loaded = load_tiles(&path, Some((world.width, world.height)))?;
