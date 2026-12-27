@@ -239,6 +239,9 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
     if crate::game::building::repair_station(tile.block).is_some() {
         return super::stations::requests_power(tile);
     }
+    if tile.block == 281 {
+        return tile.stored_amount <= 0 && super::loader::supplied(world, tile);
+    }
     if tile.block == REGEN_PROJECTOR_BLOCK {
         return super::regen::requests_power(tile);
     }
@@ -634,6 +637,7 @@ pub(crate) fn calculate_power_network(
             // receive if they started drawing power now.
             if (super::drilling::handles(tile.block)
                 && !super::drilling::ready_for_power(tile, delta))
+                || (tile.block == 281 && !super::loader::supplied(world, tile))
                 || (tile.block == REGEN_PROJECTOR_BLOCK && !super::regen::supplied(tile))
                 || (crate::game::building::repair_station(tile.block).is_some()
                     && !super::stations::supplied(tile))

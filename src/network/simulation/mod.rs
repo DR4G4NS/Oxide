@@ -737,7 +737,7 @@ pub fn spawn_world_simulation(
             dirty |= simulate_unit_factories(&world, &connections, delta, &power);
             dirty |= simulate_reconstructors(&world, &connections, delta, &power);
             dirty |= simulate_menders(&world, &connections, delta, &power);
-            dirty |= simulate_repair_and_cargo(&world, delta, &power);
+            dirty |= simulate_repair_and_cargo(&world, &connections, delta, &power);
             dirty |= simulate_radars(&world, delta, &power);
             dirty |= simulate_regen_projectors(&world, &connections, delta, &power);
             dirty |= crate::network::buildings::activity::simulate_active_buildings(

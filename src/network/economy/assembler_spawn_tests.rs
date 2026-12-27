@@ -453,11 +453,26 @@ fn assembler_drone_construction_restarts_each_240_tick_interval() {
         .tiles
         .insert(ASSEMBLER_POSITION, erekir_tile(ASSEMBLER_POSITION, 393, 0));
     let power = HashMap::from([(ASSEMBLER_POSITION, 1.0)]);
-    crate::network::economy::simulate_repair_and_cargo(&world, 240.0, &power);
+    crate::network::economy::simulate_repair_and_cargo(
+        &world,
+        &crate::network::outbound::NOOP,
+        240.0,
+        &power,
+    );
     assert_eq!(world.assembler_drone_ids(ASSEMBLER_POSITION).len(), 1);
-    crate::network::economy::simulate_repair_and_cargo(&world, 239.0, &power);
+    crate::network::economy::simulate_repair_and_cargo(
+        &world,
+        &crate::network::outbound::NOOP,
+        239.0,
+        &power,
+    );
     assert_eq!(world.assembler_drone_ids(ASSEMBLER_POSITION).len(), 1);
-    crate::network::economy::simulate_repair_and_cargo(&world, 1.0, &power);
+    crate::network::economy::simulate_repair_and_cargo(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &power,
+    );
     assert_eq!(world.assembler_drone_ids(ASSEMBLER_POSITION).len(), 2);
 }
 

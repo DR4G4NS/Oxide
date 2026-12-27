@@ -164,7 +164,7 @@ fn fall(
                 .as_deref()
                 .map_or(0., |a| a.radius_scale),
             tether: (unit.unit_type == 62).then(|| {
-                let pos = world.drone_building(unit.id);
+                let pos = crate::network::units::tether::position(Some(world), unit);
                 (pos, world.tiles.get(&pos).map_or(0, |t| t.generation))
             }),
             unit: remains,

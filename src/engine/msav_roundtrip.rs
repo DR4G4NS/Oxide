@@ -1186,6 +1186,7 @@ mod tests {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,

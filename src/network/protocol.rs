@@ -73,6 +73,7 @@ pub(crate) const UNIT_BLOCK_SPAWN_PACKET_ID: u8 = 154;
 pub(crate) const UNIT_BUILDING_CONTROL_SELECT_PACKET_ID: u8 = 155;
 pub(crate) const UNIT_SAFE_DEATH_PACKET_ID: u8 = 164;
 pub(crate) const UNIT_SPAWN_PACKET_ID: u8 = 165;
+pub(crate) const UNIT_TETHER_BLOCK_SPAWNED_PACKET_ID: u8 = 166;
 pub(crate) const UNIT_ENTERED_PAYLOAD_PACKET_ID: u8 = 162;
 pub(crate) const LANDING_PAD_LANDED_PACKET_ID: u8 = 73;
 pub(crate) const PICKED_UNIT_PAYLOAD_PACKET_ID: u8 = 83;

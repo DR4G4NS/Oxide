@@ -379,7 +379,9 @@ fn mech_feet_follow_commanded_walks_without_turning_on_external_displacements() 
             }
             let body = write_unit_entity_body(&u, stats.entity_class, None).unwrap();
             let mut bytes = std::io::Cursor::new(body);
-            let (_, _, base) = read_unit_write_preamble(&mut bytes, stats.entity_class).unwrap();
+            let base = read_unit_write_preamble(&mut bytes, stats.entity_class)
+                .unwrap()
+                .mech_base_rotation;
             assert_eq!(base, u.mech_base_rotation);
             let mut sync = vec![];
             write_unit_sync(&mut sync, None, &u, 8., 10., None, None).unwrap();

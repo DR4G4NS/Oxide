@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering;
 
 /// Resolves a console `spawn` unit argument: a lowercase Mindustry unit name
 /// or a raw numeric content id (0..=34, the unit range used by enemy_spec).
+pub(crate) mod tether;
 pub(crate) mod unit_orders;
 pub(crate) use unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
@@ -189,6 +190,7 @@ mod status_tests {
             missile_time: 0.0,
             status_agg: Default::default(),
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -486,6 +488,7 @@ mod authority_tests {
             missile_time: 0.0,
             status_agg: Default::default(),
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -2489,6 +2492,7 @@ mod p2b1_unit_ai_breadth_tests {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,

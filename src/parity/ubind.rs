@@ -61,6 +61,7 @@ pub(super) fn ubind_probe_unit(id: i32, team: u8, flag: f64) -> crate::network::
         missile_time: 0.0,
         status_agg: Default::default(),
         mech_base_rotation: None,
+        tether: None,
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,

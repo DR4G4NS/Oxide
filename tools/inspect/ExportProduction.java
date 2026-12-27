@@ -20,7 +20,8 @@ public final class ExportProduction {
         Vars.content.init();
         System.out.println("# id\tname\titems\tliquids\toptional\tproducts\tfluids\tdump_extra\tignore_full\twarmup\tdump_time\tseparation\theat_requirement\toverheat_scale\tmax_efficiency\tsplit");
         for(var b:Vars.content.blocks()){
-            if(!(b instanceof Pump || b instanceof GenericCrafter || b instanceof ThermalGenerator
+            if(!(b instanceof mindustry.world.blocks.units.UnitCargoLoader
+                || b instanceof Pump || b instanceof GenericCrafter || b instanceof ThermalGenerator
                 || b instanceof NuclearReactor || b instanceof ImpactReactor || b instanceof VariableReactor
                 || b instanceof Drill || b instanceof BeamDrill || b instanceof WallCrafter
                 || b instanceof Separator || b instanceof HeatConductor || b instanceof ConsumeGenerator))continue;

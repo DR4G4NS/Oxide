@@ -713,6 +713,7 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -1264,6 +1265,7 @@ fn diffuse_fires_fifteen_projectiles_for_one_three_ammo_volley() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -1735,6 +1737,7 @@ fn ground_unit_on_tile(
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        tether: None,
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
@@ -9036,7 +9039,10 @@ fn repair_point_heals_allied_unit_in_range() {
     for tick in 1..=60 {
         *world.game_state.simulation_time.write() = tick as f32;
         assert!(crate::network::economy::simulate_repair_and_cargo(
-            &world, 1., &power
+            &world,
+            &crate::network::outbound::NOOP,
+            1.,
+            &power
         ));
         if tick <= 20 {
             assert_eq!(world.enemies.get(&1).unwrap().health, max_hp * 0.25);
@@ -9057,12 +9063,16 @@ fn cargo_loader_spawns_manifold_after_build_time() {
     let mut loader = erekir_tile(pos, 281, 0);
     loader.team = 1;
     loader.production_progress = 0.99;
+    crate::network::buildings::base::set_liquid(&mut loader, 9, 10.);
     loader.stored_amount = -1;
     loader.inventory = vec![(0, 20)];
     world.tiles.insert(pos, loader);
     let power = std::collections::HashMap::from([(pos, 1.0)]);
     assert!(crate::network::economy::simulate_repair_and_cargo(
-        &world, 20.0, &power
+        &world,
+        &crate::network::outbound::NOOP,
+        20.0,
+        &power
     ));
     let tile = world.tiles.get(&pos).unwrap();
     assert!(
@@ -9094,7 +9104,10 @@ fn cargo_manifold_ferries_loader_items_to_unload_point() {
     world.enemies.insert(7, manifold);
     let power = std::collections::HashMap::new();
     assert!(crate::network::economy::simulate_repair_and_cargo(
-        &world, 1.0, &power
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &power
     ));
     let held = world.enemies.get(&7).unwrap().items.clone();
     assert_eq!(held, vec![(0, 40)], "CargoAI picks up from the loader");
@@ -9103,7 +9116,12 @@ fn cargo_manifold_ferries_loader_items_to_unload_point() {
         0
     );
     for _ in 0..80 {
-        crate::network::economy::simulate_repair_and_cargo(&world, 4.0, &power);
+        crate::network::economy::simulate_repair_and_cargo(
+            &world,
+            &crate::network::outbound::NOOP,
+            4.0,
+            &power,
+        );
         if world
             .enemies
             .get(&7)
@@ -9127,7 +9145,10 @@ fn assembler_ai_spawns_drones_and_flies_them_to_the_perimeter() {
     world.tiles.insert(pos, assembler);
     let power = std::collections::HashMap::from([(pos, 1.0)]);
     assert!(crate::network::economy::simulate_repair_and_cargo(
-        &world, 240.0, &power
+        &world,
+        &crate::network::outbound::NOOP,
+        240.0,
+        &power
     ));
     let ids = world.assembler_drone_ids(pos);
     assert_eq!(
@@ -9147,7 +9168,12 @@ fn assembler_ai_spawns_drones_and_flies_them_to_the_perimeter() {
         "AssemblerAI must fly the drone toward its perimeter slot on the spawn tick, moved {from_center}"
     );
     for _ in 0..3 {
-        crate::network::economy::simulate_repair_and_cargo(&world, 240.0, &power);
+        crate::network::economy::simulate_repair_and_cargo(
+            &world,
+            &crate::network::outbound::NOOP,
+            240.0,
+            &power,
+        );
     }
     assert_eq!(world.assembler_drone_ids(pos).len(), 4);
     let calls = world.game_state.extras.take_calls();
@@ -11716,3 +11742,4 @@ mod weather;
 mod objectives;
 
 mod power_trace;
+mod tethers;

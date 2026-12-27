@@ -238,6 +238,7 @@ fn body(
         },
         status_agg: Default::default(),
         mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
+        tether: None,
         ability_runtime: None,
         ability_data: crate::game::unit_types::unit_stats(spec.unit_type)
             .map_or_else(Vec::new, |stats| {

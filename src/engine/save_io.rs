@@ -1082,7 +1082,7 @@ pub(crate) fn write_unit_entity_body(
     out.extend_from_slice(&revision.to_be_bytes());
     crate::network::units::unit_fields::write_abilities(&mut out, unit)?;
     if matches!(class_id, 36 | 49) {
-        out.write_i(runtime.map_or(-1, |world| world.drone_building(unit.id)))?;
+        out.write_i(crate::network::units::tether::position(runtime, unit))?;
     }
     if matches!(class_id, 4 | 17 | 19 | 32) {
         out.extend_from_slice(
@@ -1875,12 +1875,19 @@ fn read_write_base<R: crate::network::codec::Reads>(
     Ok(())
 }
 
+pub(crate) struct UnitPreamble {
+    revision: i16,
+    ability_data: Vec<f32>,
+    owner: i32,
+    pub(crate) mech_base_rotation: Option<f32>,
+}
+
 /// Revision numbers are local to a generated class. For example, TankUnit
 /// already writes a modern abilities array at revision 2.
 pub(crate) fn read_unit_write_preamble<R: crate::network::codec::Reads>(
     input: &mut R,
     class_id: u8,
-) -> std::io::Result<(i16, Vec<f32>, Option<f32>)> {
+) -> std::io::Result<UnitPreamble> {
     let revision = input.read_s()?;
     let latest = crate::network::units::controller::unit_save_revision(class_id);
     if !(0..=latest).contains(&revision)
@@ -1910,10 +1917,11 @@ pub(crate) fn read_unit_write_preamble<R: crate::network::codec::Reads>(
             input.read_f()?;
         }
     }
-    if matches!(class_id, 36 | 49) {
-        // The owning assembler's links restore its drone IDs after map load.
-        let _ = input.read_i()?;
-    }
+    let owner = if matches!(class_id, 36 | 49) {
+        input.read_i()?
+    } else {
+        -1
+    };
     let mech_base_rotation =
         if (class_id == 4 && revision >= 7) || (current && matches!(class_id, 17 | 19 | 32)) {
             let angle = input.read_f()?;
@@ -1927,7 +1935,12 @@ pub(crate) fn read_unit_write_preamble<R: crate::network::codec::Reads>(
         } else {
             None
         };
-    Ok((revision, ability_data, mech_base_rotation))
+    Ok(UnitPreamble {
+        revision,
+        ability_data,
+        owner,
+        mech_base_rotation,
+    })
 }
 
 pub(crate) fn read_unit_write<R: crate::network::codec::Reads + std::io::Seek>(
@@ -1945,7 +1958,12 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     use crate::network::units::controller::read_unit_controller;
     use crate::network::world::EnemyUnit;
 
-    let (revision, ability_data, mech_base_rotation) = read_unit_write_preamble(input, class_id)?;
+    let UnitPreamble {
+        revision,
+        ability_data,
+        owner,
+        mech_base_rotation,
+    } = read_unit_write_preamble(input, class_id)?;
     let controller = read_unit_controller(input, 0)?;
     let elevation = input.read_f()?;
     let flag = input.read_d()?;
@@ -2106,6 +2124,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         missile_time,
         status_agg: None,
         mech_base_rotation,
+        tether: crate::network::units::tether::Binding::read(owner),
         ability_runtime: None,
         ability_data,
         drown_progress: 0.0,

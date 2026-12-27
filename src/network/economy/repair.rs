@@ -2,7 +2,7 @@
 //! Erekir cargo loader/unload-point logistics (audit H3 / M1).
 
 use super::spec::{inventory_add, inventory_count, inventory_remove, inventory_total};
-use crate::game::content::block_size;
+use crate::network::buildings::construction::building_world_center as tile_center;
 use crate::network::units::spawn_unit_world;
 use crate::network::wire::encode::encode_assembler_drone_spawned_frame;
 use crate::network::world::*;
@@ -15,7 +15,6 @@ const MANIFOLD: i16 = 62;
 
 const BUILD_TOWER_RANGE: f32 = 200.0;
 const BUILD_TOWER_SPEED: f32 = 1.5;
-const CARGO_BUILD_TIME: f32 = 60.0 * 8.0;
 const CARGO_LOADER_CAPACITY: i32 = 200;
 const CARGO_UNLOAD_CAPACITY: i32 = 100;
 const CARGO_TRANSFER_RANGE: f32 = 20.0;
@@ -29,14 +28,6 @@ const ASSEMBLER_DRONE_CONSTRUCT_TIME: f32 = 60.0 * 4.0;
 const ASSEMBLER_AREA_SIZE: f32 = 13.0;
 const ASSEMBLER_AI_MOVE_RANGE: f32 = 1.0;
 const ASSEMBLER_AI_LOOK_RANGE: f32 = 5.0;
-
-fn tile_center(position: i32, block: i16) -> (f32, f32) {
-    let tx = (position >> 16) as i16 as f32;
-    let ty = position as i16 as f32;
-    let size = f32::from(block_size(block));
-    let extra = ((size as i32 + 1) % 2) as f32 * 4.0;
-    (tx * 8.0 + 4.0 + extra, ty * 8.0 + 4.0 + extra)
-}
 
 fn efficiency_at(power: &HashMap<i32, f32>, position: i32) -> f32 {
     power.get(&position).copied().unwrap_or(0.0).clamp(0.0, 1.0)
@@ -120,53 +111,6 @@ pub(crate) fn simulate_build_towers(
                 }
             }
         }
-    }
-    changed
-}
-
-/// UnitCargoLoader (281): construct a tethered manifold after `unitBuildTime`.
-pub(crate) fn simulate_cargo_loaders(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-    power: &HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == CARGO_LOADER && tile.enabled)
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let tethered = snapshot.stored_amount;
-        if tethered > 0 && world.enemies.contains_key(&tethered) {
-            continue;
-        }
-        let efficiency = efficiency_at(power, key);
-        if efficiency <= 0.0 {
-            continue;
-        }
-        let scale = snapshot.modifiers.time_scale;
-        let next = snapshot.production_progress
-            + efficiency * delta_ticks.max(0.0) * scale / CARGO_BUILD_TIME;
-        if next < 1.0 {
-            if let Some(mut tile) = world.tiles.get_mut(&key) {
-                tile.production_progress = next;
-                tile.stored_amount = -1;
-            }
-            changed = true;
-            continue;
-        }
-        let (cx, cy) = tile_center(snapshot.position, snapshot.block);
-        let spawned = spawn_unit_world(world, MANIFOLD, snapshot.team, cx, cy, 90.0);
-        if let Some(mut tile) = world.tiles.get_mut(&key) {
-            tile.production_progress = 0.0;
-            tile.stored_amount = spawned.unwrap_or(-1);
-        }
-        changed = true;
     }
     changed
 }
@@ -562,13 +506,15 @@ fn tick_assembler_drones(
 
 pub(crate) fn simulate_repair_and_cargo(
     world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
     power: &HashMap<i32, f32>,
 ) -> bool {
     let mut changed = false;
     changed |= super::stations::advance(world, delta_ticks, power);
     changed |= simulate_build_towers(world, delta_ticks, power);
-    changed |= simulate_cargo_loaders(world, delta_ticks, power);
+    changed |= crate::network::units::tether::prune(world, out);
+    changed |= super::loader::advance(world, out, delta_ticks, power);
     changed |= simulate_cargo_unload_points(world, delta_ticks);
     changed |= simulate_cargo_units(world, delta_ticks);
     changed |= simulate_assembler_drones(world, delta_ticks, power);

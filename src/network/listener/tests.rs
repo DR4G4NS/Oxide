@@ -158,6 +158,7 @@ fn allied_multi_mount_timers_match_official_volleys() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        tether: None,
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
@@ -1559,6 +1560,7 @@ fn export_desktop_158_post_join_fixtures() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -1607,6 +1609,7 @@ fn export_desktop_158_post_join_fixtures() {
                 missile_time: 0.0,
                 status_agg: None,
                 mech_base_rotation: None,
+                tether: None,
                 ability_runtime: None,
                 ability_data: Vec::new(),
                 drown_progress: 0.0,
@@ -3207,6 +3210,7 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -5522,6 +5526,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -6855,6 +6860,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        tether: None,
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
@@ -8713,6 +8719,7 @@ fn navanax_suppression_blocks_allied_healing() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        tether: None,
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
@@ -9122,6 +9129,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -9550,6 +9558,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -10032,6 +10041,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -10464,6 +10474,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -10561,6 +10572,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -10998,6 +11010,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -11912,6 +11925,7 @@ fn legacy_weapons_make_enemy(id: i32, spec: EnemySpec, x: f32, y: f32, health: f
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        tether: None,
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
@@ -11967,7 +11981,7 @@ fn missile_and_tether_unit_sync_layouts_match_v1597_classes() {
                                         // TimedKillUnit.time starts at zero and grows towards lifetime.
     assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_s().unwrap(), 46); // type id
-    assert!(!r.read_bool().unwrap()); // updateBuilding
+    assert!(r.read_bool().unwrap()); // updateBuilding
     assert_eq!(r.read_f().unwrap(), 0.0); // vel.x
     assert_eq!(r.read_f().unwrap(), 0.0); // vel.y
     assert_eq!(r.read_f().unwrap(), 100.0); // x
@@ -12007,7 +12021,7 @@ fn missile_and_tether_unit_sync_layouts_match_v1597_classes() {
     assert_eq!(r.read_i().unwrap(), 0); // statuses
     assert_eq!(r.read_b().unwrap(), 2);
     assert_eq!(r.read_s().unwrap(), 62); // type id straight after team
-    assert!(!r.read_bool().unwrap());
+    assert!(r.read_bool().unwrap()); // updateBuilding
     assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 100.0);
@@ -12047,7 +12061,7 @@ fn missile_and_tether_unit_sync_layouts_match_v1597_classes() {
         assert_eq!(r.read_i().unwrap(), 0); // statuses
         assert_eq!(r.read_b().unwrap(), 2);
         assert_eq!(r.read_s().unwrap(), unit_type); // no time float
-        assert!(!r.read_bool().unwrap());
+        assert!(r.read_bool().unwrap()); // updateBuilding
         assert_eq!(r.read_f().unwrap(), 0.0);
         assert_eq!(r.read_f().unwrap(), 0.0);
         assert_eq!(r.read_f().unwrap(), 0.0);
@@ -12104,7 +12118,7 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
     assert_eq!(r.read_i().unwrap(), 0); // statuses
     assert_eq!(r.read_b().unwrap(), 2); // team
     assert_eq!(r.read_s().unwrap(), 41); // type id straight after team
-    assert!(!r.read_bool().unwrap()); // updateBuilding
+    assert!(r.read_bool().unwrap()); // updateBuilding
     assert_eq!(r.read_f().unwrap(), 0.0); // vel.x
     assert_eq!(r.read_f().unwrap(), 0.0); // vel.y
     assert_eq!(r.read_f().unwrap(), 100.0); // x
@@ -12153,7 +12167,7 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
         assert_eq!(r.read_i().unwrap(), 0); // statuses
         assert_eq!(r.read_b().unwrap(), 2);
         assert_eq!(r.read_s().unwrap(), unit_type); // no time float
-        assert!(!r.read_bool().unwrap());
+        assert!(r.read_bool().unwrap()); // updateBuilding
         assert_eq!(r.read_f().unwrap(), 0.0);
         assert_eq!(r.read_f().unwrap(), 0.0);
         assert_eq!(r.read_f().unwrap(), 100.0);
@@ -12200,7 +12214,7 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
     assert_eq!(r.read_i().unwrap(), 0); // statuses
     assert_eq!(r.read_b().unwrap(), 2);
     assert_eq!(r.read_s().unwrap(), 49); // type id straight after team
-    assert!(!r.read_bool().unwrap());
+    assert!(r.read_bool().unwrap()); // updateBuilding
     assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 100.0);
@@ -13141,6 +13155,7 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        tether: None,
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
@@ -15359,6 +15374,7 @@ fn legacy_units_allied_volleys_match_official_tables() {
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
+        tether: None,
         ability_runtime: None,
         ability_data: Vec::new(),
         drown_progress: 0.0,
@@ -15588,6 +15604,7 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
+            tether: None,
             ability_runtime: None,
             ability_data: Vec::new(),
             drown_progress: 0.0,
@@ -22745,7 +22762,12 @@ fn assembler_checkpoint_resumes_drone_timer_without_duplicating_the_first_drone(
     world.tiles.insert(position, assembler);
     let power = HashMap::from([(position, 1.0)]);
     let tick = |delta| {
-        crate::network::economy::simulate_repair_and_cargo(&world, delta, &power);
+        crate::network::economy::simulate_repair_and_cargo(
+            &world,
+            &crate::network::outbound::NOOP,
+            delta,
+            &power,
+        );
     };
     tick(240.0);
     let original = world.assembler_drone_ids(position);

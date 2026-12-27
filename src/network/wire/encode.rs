@@ -1049,16 +1049,27 @@ pub(crate) fn encode_info_toast_frame(message: &str, duration: f32) -> std::io::
     frame_generated_packet(INFO_TOAST_PACKET_ID, &payload, false)
 }
 
-/// `AssemblerDroneSpawnedCallPacket` (id 9): TypeIO.writeTile (packed i32) +
-/// int unit id. Official `Call.assemblerDroneSpawned(tile, unit.id)`.
+/// The two building spawn calls use the same TypeIO tile and unit fields
+/// and distinct reliable packet IDs.
+fn building_spawn(packet: u8, position: i32, unit_id: i32) -> std::io::Result<Vec<u8>> {
+    let mut payload = Vec::with_capacity(8);
+    payload.write_i(position)?;
+    payload.write_i(unit_id)?;
+    frame_generated_packet(packet, &payload, false)
+}
+
+pub(crate) fn encode_unit_tether_block_spawned_frame(
+    position: i32,
+    unit_id: i32,
+) -> std::io::Result<Vec<u8>> {
+    building_spawn(UNIT_TETHER_BLOCK_SPAWNED_PACKET_ID, position, unit_id)
+}
+
 pub(crate) fn encode_assembler_drone_spawned_frame(
     position: i32,
     unit_id: i32,
 ) -> std::io::Result<Vec<u8>> {
-    let mut payload = Vec::with_capacity(8);
-    payload.write_i(position)?;
-    payload.write_i(unit_id)?;
-    frame_generated_packet(ASSEMBLER_DRONE_SPAWNED_PACKET_ID, &payload, false)
+    building_spawn(ASSEMBLER_DRONE_SPAWNED_PACKET_ID, position, unit_id)
 }
 
 /// `AutoDoorToggleCallPacket` (id 10): TypeIO.writeTile (packed i32) + bool open.
@@ -1262,7 +1273,7 @@ pub(crate) fn write_unit_sync(
     output.write_f(aim_x)?;
     output.write_f(aim_y)?;
     if matches!(unit.entity_class, 36 | 49) {
-        output.write_i(world.map_or(-1, |world| world.drone_building(unit.id)))?;
+        output.write_i(crate::network::units::tether::position(world, unit))?;
     }
     if matches!(unit.entity_class, 4 | 17 | 19 | 32) {
         output.write_f(unit.mech_base_rotation.unwrap_or(unit.rotation))?; // mech base rotation
@@ -1339,9 +1350,8 @@ pub(crate) fn write_unit_sync(
         ))?;
     }
     output.write_s(unit.unit_type)?;
-    output.write_bool(
-        unit.update_building && (!unit.build_plans.is_empty() || build_plan.is_some()),
-    )?;
+    // BuilderComp syncs the update toggle even when the queue is empty.
+    output.write_bool(unit.update_building)?;
     output.write_f(unit.velocity_x)?;
     output.write_f(unit.velocity_y)?;
     output.write_f(unit.x)?;

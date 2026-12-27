@@ -20,7 +20,7 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
     if super::crafting::handles(block)
         || super::generators::handles(block)
         || super::drilling::handles(block)
-        || matches!(block, 193 | 194)
+        || matches!(block, 193 | 194 | 281)
         || is_pump(block)
         || crate::game::turrets::turret(block).is_some()
     {
@@ -31,7 +31,7 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         return (s.capacity > 0.).then_some(s.capacity);
     }
     match block {
-        252 | 281 => Some(10.0),
+        252 => Some(10.0),
         249 => Some(60.0),
         REGEN_PROJECTOR_BLOCK => Some(crate::game::building::REGEN.capacity),
         SHOCKWAVE_TOWER_BLOCK => Some(crate::game::building::SHOCKWAVE.capacity),
@@ -383,7 +383,7 @@ pub(crate) fn accept_liquid_from(
         || super::drilling::handles(target.block)
         || matches!(
             target.block,
-            193 | 194 | 249 | REGEN_PROJECTOR_BLOCK | SHOCKWAVE_TOWER_BLOCK
+            193 | 194 | 249 | 281 | REGEN_PROJECTOR_BLOCK | SHOCKWAVE_TOWER_BLOCK
         )
     {
         return super::crafting::feed(&mut target, liquid, amount);

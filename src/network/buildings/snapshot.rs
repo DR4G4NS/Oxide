@@ -1132,6 +1132,12 @@ pub fn encode_basic_modules_sync_with_items(
     if has_liquids {
         write_liquid_module(output, tile)?;
     }
+    if let Some(super::data::BuildingData::CargoLoader { efficiency }) =
+        tile.building_data.as_deref()
+    {
+        let active = (*efficiency * 255.) as u8;
+        return super::base::finish(output, tile, active, active);
+    }
     if let Some(c) = cycle {
         return super::base::finish(
             output,
@@ -1430,7 +1436,7 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
 
     if (matches!(
         tile.block,
-        200 | 201 | 249 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
+        200 | 201 | 249 | 281 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
     ) || crate::game::turrets::turret(tile.block).is_some()
         || crate::network::economy::crafting::handles(tile.block)
         || crate::network::economy::generators::handles(tile.block)
