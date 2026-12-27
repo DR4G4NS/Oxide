@@ -76,6 +76,13 @@ impl Round {
         let speed = 1.0 - w.velocity_rnd + random.next_float() * w.velocity_rnd + w.extra_velocity;
         Some(Shot {
             owner: Owner {
+                missile: (unit.entity_class == 39).then(|| crate::network::world::MissileOwner {
+                    velocity: (unit.velocity_x, unit.velocity_y),
+                    multiplier: super::effective_unit_damage_multiplier(unit),
+                    shooter: unit.missile_shooter,
+                    position: unit.missile_source_position,
+                    generation: unit.missile_source_generation,
+                }),
                 team: unit.team,
                 unit: unit.id,
                 building: None,
@@ -111,7 +118,14 @@ pub(super) fn on_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUn
     for weapon in weapon_mounts(unit.unit_type) {
         // The first half of an alternating pair starts loaded.
         if weapon.shoot_on_death && (!weapon.alternate || !weapon.flip_sprite) {
+            // The proximity weapon uses the last AI aim even on a fixed
+            // mount. Its muzzle offset changes the fragment cone.
+            let aim = unit
+                .missile_target
+                .and_then(|t| super::projectiles::weapon_target_position(world, t, unit.team))
+                .unwrap_or_default();
             Round {
+                aim,
                 rotation: weapon.base_rotation,
                 ..Round::default()
             }

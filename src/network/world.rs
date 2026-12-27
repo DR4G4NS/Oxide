@@ -1450,9 +1450,21 @@ pub(crate) struct PendingProjectile {
     pub(crate) pattern: [f32; 3],
 }
 
+/// A death round can outlive its missile. Keep the missile's own velocity
+/// separate from the controller guiding secondary missiles.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MissileOwner {
+    pub velocity: (f32, f32),
+    pub multiplier: f32,
+    pub shooter: Option<i32>,
+    pub position: Option<i32>,
+    pub generation: Option<u64>,
+}
+
 /// Position, velocity and timers for a live bullet, including beam emitters.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BulletMotion {
+    pub missile_owner: Option<MissileOwner>,
     /// Actual displacement across the last movement update, including drag and movers.
     pub delta: (f32, f32),
     /// A reflected bullet can override the multiplier of its content type.

@@ -8,7 +8,7 @@ use super::{frame_generated_packet, CREATE_BULLET_PACKET_ID};
 use crate::game::bullet_catalog::{bullet_collision, bullet_stats, BulletStats};
 use crate::game::{arc_angle, offset_degrees};
 use crate::network::outbound::FrameEmit;
-use crate::network::world::{DynamicWorld, Projectile};
+use crate::network::world::{DynamicWorld, MissileOwner, Projectile};
 use std::sync::atomic::Ordering;
 
 type Point = (f32, f32);
@@ -18,6 +18,7 @@ pub(super) struct Owner {
     pub team: u8,
     pub unit: i32,
     pub building: Option<i32>,
+    pub missile: Option<MissileOwner>,
 }
 
 impl Owner {
@@ -26,6 +27,7 @@ impl Owner {
             team,
             unit: -1,
             building: None,
+            missile: None,
         }
     }
     pub fn of(shot: &Projectile) -> Self {
@@ -33,10 +35,13 @@ impl Owner {
             team: shot.team,
             unit: shot.shooter_id,
             building: shot.source_position,
+            missile: shot.motion.and_then(|m| m.missile_owner),
         }
     }
     pub(super) fn multiplier(self, world: &DynamicWorld) -> f32 {
-        if self.building.is_some() {
+        if let Some(m) = self.missile {
+            m.multiplier * fire_damage_rule(world, self.team, false)
+        } else if self.building.is_some() {
             fire_damage_rule(world, self.team, true)
         } else if self.unit >= 0 {
             let scale = world
@@ -49,6 +54,9 @@ impl Owner {
         }
     }
     fn velocity(self, world: &DynamicWorld) -> Point {
+        if let Some(m) = self.missile {
+            return m.velocity;
+        }
         if self.unit < 0 {
             return (0.0, 0.0);
         }
@@ -118,16 +126,19 @@ impl Shot {
         } = self;
         let b = bullet_stats(kind)?;
         if b.spawn_unit >= 0 {
-            return spawn_launcher_unit(
-                world,
-                kind,
-                owner.team,
-                (owner.unit >= 0).then_some(owner.unit),
-                owner.building,
-                at.0,
-                at.1,
-                angle,
-            );
+            let (shooter, position) = owner
+                .missile
+                .map(|m| (m.shooter, m.position))
+                .unwrap_or(((owner.unit >= 0).then_some(owner.unit), owner.building));
+            let id = spawn_launcher_unit(
+                world, kind, owner.team, shooter, position, at.0, at.1, angle,
+            )?;
+            if let Some(m) = owner.missile {
+                if let Some(mut split) = world.enemies.get_mut(&id) {
+                    split.missile_source_generation = m.generation;
+                }
+            }
+            return Some(id);
         }
         let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
         let scale = unit.map_or_else(
@@ -177,6 +188,9 @@ impl Shot {
             aim_y: aim.1,
         };
         p.initialize_motion(world, id, angle, speed, velocity, b);
+        if let Some(motion) = p.motion.as_mut() {
+            motion.missile_owner = owner.missile;
+        }
         // init() runs before inherited velocity is added to the parent's vector.
         let base = p.motion.map_or(angle, |m| m.initial_angle);
         let heading = if b.speed > 0.001 {

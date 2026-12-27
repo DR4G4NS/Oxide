@@ -1,3 +1,4 @@
+mod scathe;
 use super::*;
 use crate::compat_target::SimulationVersion;
 use crate::game::turrets::{turret, ORDNANCE};

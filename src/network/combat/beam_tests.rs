@@ -94,6 +94,7 @@ fn trace_beams(version: SimulationVersion) {
                 }
                 let id = Shot {
                     owner: Owner {
+                        missile: None,
                         unit: 41,
                         building: None,
                         team: 2,

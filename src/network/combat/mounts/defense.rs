@@ -142,6 +142,7 @@ pub fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
         let can = super::super::unit_can_shoot(&u);
         let speed = u.velocity_x.hypot(u.velocity_y);
         let scale = Owner {
+            missile: None,
             team: u.team,
             unit: id,
             building: None,

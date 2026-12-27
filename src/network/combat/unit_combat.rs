@@ -818,14 +818,19 @@ pub(crate) fn simulate_missile_units(
     out: &dyn crate::network::outbound::FrameEmit,
     delta: f32,
 ) -> bool {
-    let missiles: Vec<_> = world
-        .enemies
-        .iter()
-        .filter(|u| u.entity_class == 39)
-        .map(|u| u.clone())
-        .collect();
-    let changed = !missiles.is_empty();
-    for mut missile in missiles {
+    let mut changed = false;
+    // Simultaneous detonations share the random generator. Observe group
+    // order and re-read each live body after earlier impacts.
+    for id in world.active_unit_ids() {
+        let Some(mut missile) = world
+            .enemies
+            .get(&id)
+            .filter(|u| u.entity_class == 39)
+            .map(|u| u.clone())
+        else {
+            continue;
+        };
+        changed = true;
         let Some(spec) = crate::game::unit_types::unit_missile_spec(missile.unit_type) else {
             continue;
         };

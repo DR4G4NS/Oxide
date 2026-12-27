@@ -73,6 +73,7 @@ impl Gun<'_> {
         }
         let speed = 1.0 - s.velocity_rand + rand.next_float() * s.velocity_rand + s.extra_velocity;
         let owner = Owner {
+            missile: None,
             team: self.tile.team,
             unit: -1,
             building: Some(self.tile.position),

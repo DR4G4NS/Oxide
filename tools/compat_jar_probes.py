@@ -133,6 +133,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTurretStacks.java"),
          str(REPO_ROOT / "tools/inspect/CheckTurretFire.java"),
          str(REPO_ROOT / "tools/inspect/CheckTurretHits.java"),
+         str(REPO_ROOT / "tools/inspect/CheckScathe.java"),
          str(REPO_ROOT / "tools/inspect/CheckSupportTurrets.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectors.java"),
          str(REPO_ROOT / "tools/inspect/CheckBelts.java"),
@@ -601,6 +602,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "autonomous_turrets_match_damage_coolant_and_power_across_live_hits",
         ], "CheckTurretHits", f"OK turret hits build={target.build} ticks=34560 shots=5203 hits=61 bodies=186455")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
+            "scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads",
+        ], "CheckScathe", f"OK Scathe build={target.build} cases=9 ticks=19800 launches=24 missiles=9438 splits=5239 bullets={8123 if target.build == '160.9' else 8334} bodies=225")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "tractor_and_point_defense_track_turns_hits_and_power_over_two_sync_periods",
         ], "CheckSupportTurrets", f"OK support turrets build={target.build} ticks=1440 snapshots=18")
