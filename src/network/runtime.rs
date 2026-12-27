@@ -460,7 +460,14 @@ pub fn spawn_runtime_commands(
                             continue;
                         };
                         let ip = connection.ip.to_string();
-                        if name.to_lowercase() != wanted && ip != target && uuid != target {
+                        let matches = if reason == KickReason::Banned {
+                            // An address ban also applies to previous users of
+                            // that address, even if their current IP differs.
+                            admin.banned_uuids.contains(&uuid) || admin.banned_ips.contains(&ip)
+                        } else {
+                            name.to_lowercase() == wanted || ip == target || uuid == target
+                        };
+                        if !matches {
                             continue;
                         }
                         if !connection.disconnect(reason.clone()) {

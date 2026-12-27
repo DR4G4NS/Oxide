@@ -254,6 +254,45 @@ mod tests {
                 reloaded.player_lookup("Pilot 0", false).is_empty()
                     == (version == SimulationVersion::Current)
             );
+            // Address bans follow every previous holder. Undoing an ID
+            // ban clears the addresses used by that player only.
+            let actions = [
+                (0, "192.0.2.1"),
+                (0, "192.0.2.2"),
+                (1, "pilot"),
+                (2, "trader"),
+                (3, "198.51.100.1"),
+                (3, "192.0.2.1"),
+                (0, "2001:db8::1"),
+                (3, "2001:db8::1"),
+            ];
+            fixture.write_i(actions.len() as i32).unwrap();
+            for (action, target) in actions {
+                fixture.write_b(action).unwrap();
+                fixture.write_utf(target).unwrap();
+                match action {
+                    0 => reloaded.ban_ip(target),
+                    1 => assert!(reloaded.pardon_uuid(target)),
+                    2 => reloaded.ban_uuid(target),
+                    _ => assert!(reloaded.pardon_ip(target)),
+                }
+                let saved = Administration::with_file(path.clone());
+                strings(&mut fixture, &saved.banned_uuids_list());
+                strings(&mut fixture, &saved.banned_ips_list());
+                for ip in ["192.0.2.18", "198.51.100.2", "203.0.113.1", "2001:db8::1"] {
+                    fixture.write_bool(saved.is_banned(ip, "other")).unwrap();
+                }
+            }
+            assert!(
+                reloaded.banned_uuids_list().is_empty() && reloaded.banned_ips_list().is_empty()
+            );
+            let now = std::time::Instant::now();
+            for i in 0..12 {
+                let id = format!("peer-{i}");
+                fixture
+                    .write_bool(reloaded.check_uuid_changes("198.51.100.23", &id, now))
+                    .unwrap();
+            }
             if let Some(dir) = std::env::var_os("OXIDE_ADMIN_FIXTURES") {
                 std::fs::write(
                     std::path::PathBuf::from(dir).join(format!("players-{}.bin", version.name())),

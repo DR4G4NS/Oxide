@@ -8,7 +8,7 @@ pub(crate) use identity::{ClientKey, ClientLogin};
 mod limits;
 mod names;
 pub(crate) use limits::ChatDecision;
-use limits::{LastMessage, Limits};
+use limits::{AddressWindows, LastMessage, Limits};
 pub(crate) mod votes;
 
 fn default_votekick_enabled() -> bool {
@@ -126,6 +126,7 @@ pub struct Administration {
     pub whitelist_enabled: Arc<AtomicBool>,
     votekick_enabled: Arc<AtomicBool>,
     limits: Arc<RwLock<Limits>>,
+    address_windows: Arc<parking_lot::Mutex<AddressWindows>>,
     flood_ips: Arc<DashSet<String>>,
     last_messages: Arc<RwLock<HashMap<String, LastMessage>>>,
     votes: Arc<parking_lot::Mutex<votes::Votes>>,
@@ -226,6 +227,7 @@ impl Administration {
             whitelist_enabled: Arc::new(AtomicBool::new(false)),
             votekick_enabled: Arc::new(AtomicBool::new(true)),
             limits: Arc::default(),
+            address_windows: Arc::default(),
             flood_ips: Arc::default(),
             last_messages: Arc::default(),
             votes: Arc::default(),
@@ -380,16 +382,36 @@ impl Administration {
             || self.banned_uuids.contains(uuid)
             || self.is_dos_blacklisted(ip)
             || self.is_subnet_banned(ip)
+            || (!self.banned_uuids.is_empty()
+                && self
+                    .player_info
+                    .read()
+                    .iter()
+                    .find(|(_, record)| record.ips.iter().any(|addr| addr == ip))
+                    .is_some_and(|(id, _)| self.banned_uuids.contains(id)))
     }
 
     pub fn ban_ip(&self, ip: &str) {
-        self.banned_ips.insert(ip.to_string());
+        if !self.banned_ips.insert(ip.to_string()) {
+            return;
+        }
+        for (id, record) in self.player_info.read().iter() {
+            if record.ips.iter().any(|addr| addr == ip) {
+                self.banned_uuids.insert(id.clone());
+            }
+        }
         self.persist_quiet();
         info!(target: "admin", "Banned IP: {}", ip);
     }
 
     pub fn pardon_ip(&self, ip: &str) -> bool {
-        let removed = self.banned_ips.remove(ip).is_some();
+        let mut removed = self.banned_ips.remove(ip).is_some();
+        for (id, record) in self.player_info.read().iter() {
+            if record.ips.iter().any(|addr| addr == ip) {
+                self.banned_uuids.remove(id);
+                removed = true;
+            }
+        }
         if removed {
             self.persist_quiet();
             info!(target: "admin", "Pardoned IP: {}", ip);
@@ -406,6 +428,11 @@ impl Administration {
     pub fn pardon_uuid(&self, uuid: &str) -> bool {
         let removed = self.banned_uuids.remove(uuid).is_some();
         if removed {
+            if let Some(player) = self.player_record(uuid) {
+                for ip in player.ips {
+                    self.banned_ips.remove(&ip);
+                }
+            }
             self.persist_quiet();
             info!(target: "admin", "Pardoned UUID: {}", uuid);
         }

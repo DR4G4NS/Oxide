@@ -636,8 +636,8 @@ impl ConsoleHandler {
         }
     }
 
-    /// Official `ban` semantics: ban ID + IP, then immediately kick every
-    /// connected player matching the target (ServerControl.java:1007).
+    /// Explicit ID, name and address bans follow ServerControl. Keep the
+    /// combined name + address shorthand supported by earlier Oxide versions.
     fn ban_target(&self, target: &str, kind: BanKind) {
         let resolved = self.resolve_ban_target(target, kind);
         let Some((uuid, ip, kick_name)) = resolved else {
@@ -680,23 +680,34 @@ impl ConsoleHandler {
                 if let Some(player) = self.admin.find_connected_by_name(target) {
                     return Some((Some(player.uuid), Some(player.ip), Some(player.name)));
                 }
-                if target.contains('.') {
-                    return Some((None, Some(target.to_string()), Some(target.to_string())));
-                }
-                Some((Some(target.to_string()), None, None))
-            }
-            BanKind::Ip => Some((None, Some(target.to_string()), Some(target.to_string()))),
-            BanKind::Id => {
-                if let Some(player) = self.admin.find_connected_by_uuid(target) {
-                    Some((Some(player.uuid), Some(player.ip), Some(player.name)))
+                let kind = if target.parse::<std::net::IpAddr>().is_ok() {
+                    BanKind::Ip
                 } else {
-                    Some((Some(target.to_string()), None, None))
-                }
+                    BanKind::Id
+                };
+                self.resolve_ban_target(target, kind)
             }
-            BanKind::Name => self
-                .admin
-                .find_connected_by_name(target)
-                .map(|player| (Some(player.uuid), Some(player.ip), Some(player.name))),
+            BanKind::Ip => {
+                let ip = target
+                    .parse::<std::net::IpAddr>()
+                    .ok()?
+                    .to_canonical()
+                    .to_string();
+                Some((None, Some(ip.clone()), Some(ip)))
+            }
+            BanKind::Id => {
+                let name = self.admin.find_connected_by_uuid(target).map(|p| p.name);
+                Some((Some(target.to_owned()), None, name))
+            }
+            BanKind::Name => self.admin.find_connected_by_name(target).map(|player| {
+                // banPlayer short-circuits on the first successful ID ban.
+                let ip = self
+                    .admin
+                    .banned_uuids
+                    .contains(&player.uuid)
+                    .then_some(player.ip);
+                (Some(player.uuid), ip, Some(player.name))
+            }),
         }
     }
 
@@ -731,8 +742,12 @@ impl ConsoleHandler {
             removed |= self.admin.pardon_uuid(&player.uuid);
             removed |= self.admin.pardon_ip(&player.ip);
         }
-        removed |= self.admin.pardon_uuid(target);
-        removed |= self.admin.pardon_ip(target);
+        if let Ok(ip) = target.parse::<std::net::IpAddr>() {
+            removed |= self.admin.pardon_ip(&ip.to_canonical().to_string());
+        }
+        if !removed {
+            removed = self.admin.pardon_ip(target) || self.admin.pardon_uuid(target);
+        }
         if removed {
             info!("Unbanned player: {}", target);
             println!("Unbanned player: {}", target);
@@ -1258,6 +1273,49 @@ mod tests {
             player_id: 1_000_001,
             unit_id: 2_000_001,
         });
+    }
+
+    #[tokio::test]
+    async fn address_bans_recognize_ipv6_and_preserve_explicit_id_scope() {
+        let (handler, mut rx) = harness("address-bans");
+        let path = handler.admin.file_path();
+        register(&handler.admin, "p", "Player", "192.0.2.7");
+        for (command, ip) in [
+            ("ban 2001:0db8:0:0:0:0:0:1", "2001:db8::1"),
+            ("ban ip ::ffff:192.0.2.8", "192.0.2.8"),
+        ] {
+            handler
+                .handle_command(ServerCommand::parse(command).unwrap())
+                .await;
+            assert_eq!(handler.admin.banned_ips_list(), [ip]);
+            assert!(handler.admin.banned_uuids_list().is_empty());
+            assert!(
+                matches!(rx.try_recv(),Ok(RuntimeCommand::Kick{target,reason: KickReason::Banned}) if target==ip)
+            );
+            handler
+                .handle_command(
+                    ServerCommand::parse(&format!(
+                        "unban {}",
+                        command.split_whitespace().last().unwrap()
+                    ))
+                    .unwrap(),
+                )
+                .await;
+            assert!(handler.admin.banned_ips_list().is_empty());
+        }
+        for command in ["ban id p", "ban not.an.ip", "ban ip bad.address"] {
+            handler
+                .handle_command(ServerCommand::parse(command).unwrap())
+                .await;
+        }
+        let reloaded = Administration::with_file(path.clone());
+        assert_eq!(reloaded.banned_uuids_list(), ["not.an.ip", "p"]);
+        assert!(reloaded.banned_ips_list().is_empty());
+        assert!(
+            matches!(rx.try_recv(),Ok(RuntimeCommand::Kick{target,reason:KickReason::Banned}) if target=="Player")
+        );
+        assert!(rx.is_empty());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]
