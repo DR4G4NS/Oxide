@@ -1474,6 +1474,7 @@ pub(super) fn erekir_test_world() -> DynamicWorld {
         base_blocks: vec![0; 40 * 40],
         base_centers: vec![false; 40 * 40],
         tile_data: Vec::new(),
+        tile_extras: Vec::new(),
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: vec![0; 40 * 40],

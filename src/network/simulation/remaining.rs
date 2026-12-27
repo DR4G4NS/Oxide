@@ -1,7 +1,6 @@
 //! Remaining audit-register simulation: fog, weather, map objectives,
 //! pending construction recovery and ground items.
 
-use crate::game::content::{block_build_time, block_size};
 use crate::network::outbound::FrameEmit;
 #[cfg(test)]
 use crate::network::units::rules::objectives::MapObjectiveKind;
@@ -119,17 +118,6 @@ fn player_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bo
     true
 }
 
-fn ghost_tile(position: i32, block: i16, team: u8) -> DynamicTile {
-    serde_json::from_value(serde_json::json!({
-        "position": position,
-        "block": block,
-        "team": team,
-        "rotation": 0,
-        "config": []
-    }))
-    .expect("DynamicTile serde defaults")
-}
-
 pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
     let constructs: Vec<DynamicTile> = world
         .tiles
@@ -176,34 +164,6 @@ pub(crate) fn restore_pending_from_construct(world: &DynamicWorld) {
                 applied_assist: 0.0,
             },
         );
-    }
-}
-
-pub(crate) fn inject_construct_tiles_from_pending(world: &DynamicWorld) {
-    let pendings: Vec<_> = world
-        .pending_builds
-        .iter()
-        .map(|pending| pending.value().clone())
-        .collect();
-    for pending in pendings {
-        if world.tiles.contains_key(&pending.position) {
-            continue;
-        }
-        let size = block_size(pending.block).max(1);
-        let construct = 4i16 + i16::from(size).clamp(1, 16);
-        let mut tile = ghost_tile(pending.position, construct, pending.team);
-        tile.rotation = pending.rotation;
-        tile.config = pending.config.clone();
-        tile.occupied = pending.occupied.clone();
-        tile.stored_item = pending.previous_block.max(0);
-        tile.stored_amount = i32::from(pending.block);
-        let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-        let build_time = (block_build_time(pending.block) * cost_mult / 0.5).max(1.0);
-        tile.production_progress = (1.0 - pending.remaining_ticks / build_time).clamp(0.0, 1.0);
-        world.tiles.insert(pending.position, tile);
-        for cell in &pending.occupied {
-            world.tile_footprint.insert(*cell, pending.position);
-        }
     }
 }
 

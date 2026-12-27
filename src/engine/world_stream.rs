@@ -47,6 +47,8 @@ pub struct NetworkMap {
     /// Raw `Tile.data` byte persisted by SaveVersion for block-specific state.
     /// Natural cave walls use it as their static-darkness depth.
     pub tile_data: Vec<u8>,
+    /// Additional floor, overlay and block data in map index order.
+    pub tile_extras: Vec<(usize, [u8; 6])>,
     pub buildings: Vec<NetworkBuilding>,
 }
 
@@ -1033,14 +1035,8 @@ fn block_name_fallback(name: &str) -> &str {
         "steam-vent" => "rhyolite-vent",
         "fabricator" => "tank-fabricator",
         "basic-reconstructor" => "refabricator",
-        // Editor-playtesting maps (meta build = -1) store synthetic content
-        // names that are not placeable blocks: multi-tile part fragments and
-        // BuildBlock construction stages. The desktop client resolves them
-        // through internal registered blocks; here they carry no simulation
-        // state, so they degrade to air. NOTE: `spawn` is NOT synthetic — it
-        // is canonical overlay block 1 (the wave spawn marker).
-        "build1" | "build2" | "build3" | "build4" | "build5" | "build6" | "build7" | "build8"
-        | "build9" => "air",
+        // Obsolete editor fragments have no runtime tile. Keep registered
+        // build1 through build16 so partial construction survives loading.
         _ if name.starts_with("part_") => "air",
         _ => name,
     }
@@ -1865,6 +1861,7 @@ fn read_network_map_remapped(
     let mut blocks = vec![0i16; total];
     let mut block_centers = vec![true; total];
     let mut tile_data = vec![0u8; total];
+    let mut tile_extras = Vec::new();
     let mut buildings = Vec::new();
     index = 0;
     while index < total {
@@ -1878,7 +1875,11 @@ fn read_network_map_remapped(
             // extraData. Leg pathfinding consumes the first byte through
             // Tile.staticDarkness()/legSolid().
             tile_data[index] = cursor.read_u8()?;
-            advance(cursor, 6, cursor.get_ref().len())?;
+            let mut extra = [0; 6];
+            cursor.read_exact(&mut extra)?;
+            if extra != [0; 6] {
+                tile_extras.push((index, extra));
+            }
         }
         blocks[index] = block;
         if has_entity {
@@ -2029,7 +2030,7 @@ fn read_network_map_remapped(
                 cursor.set_position(chunk_end as u64);
             }
         } else if has_old_data {
-            advance(cursor, 1, cursor.get_ref().len())?;
+            tile_data[index] = cursor.read_u8()?;
         } else if !has_new_data {
             let run = usize::from(cursor.read_u8()?);
             let end = index
@@ -2049,6 +2050,7 @@ fn read_network_map_remapped(
         floors,
         overlays,
         tile_data,
+        tile_extras,
         buildings,
     })
 }
@@ -2207,13 +2209,16 @@ mod tests {
     use std::io::Read;
 
     #[test]
-    fn editor_playtesting_block_names_degrade_to_air() {
+    fn legacy_editor_fragments_degrade_to_air_but_construction_and_spawn_stay_registered() {
         // Editor maps (meta build = -1) carry synthetic content names such as
         // the ones found in the official canyon.msav playtesting map.
         // `spawn` must stay canonical (overlay block 1 = wave spawn marker).
         assert_eq!(block_name_fallback("spawn"), "spawn");
-        for build in 1..=9 {
-            assert_eq!(block_name_fallback(&format!("build{build}")), "air");
+        let canonical = canonical_block_names().unwrap();
+        for build in 1..=16 {
+            let name = format!("build{build}");
+            assert_eq!(block_name_fallback(&name), name);
+            assert_eq!(canonical[4 + build], name);
         }
         assert_eq!(block_name_fallback("part_-2_-2"), "air");
         assert_eq!(block_name_fallback("part_4_4"), "air");

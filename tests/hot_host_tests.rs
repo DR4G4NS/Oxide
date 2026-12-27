@@ -592,7 +592,21 @@ fn host_map_on_maze_restarts_without_external_file() {
     let (connection, _rx) = test_connection(Some("Tester"));
     connections.insert(CONNECTION_ID, connection);
 
+    let old = store.load();
+    old.game_state().extras.floor_overrides.insert(0, 33);
+    old.game_state().extras.overlay_overrides.insert(0, 1);
     let result = host_map(&store, &connections, "maze", "sandbox", None).unwrap();
+    assert!(store.load().game_state().extras.floor_overrides.is_empty());
+    assert!(store
+        .load()
+        .game_state()
+        .extras
+        .overlay_overrides
+        .is_empty());
+    assert_eq!(
+        *old.game_state().extras.floor_overrides.get(&0).unwrap(),
+        33
+    );
     assert_eq!(result.map_name, "maze");
     assert_eq!(result.restreamed, 1);
     assert_eq!(*state.mode.read(), GameMode::Sandbox);

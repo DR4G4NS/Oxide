@@ -504,6 +504,8 @@ impl GameState {
     }
 
     pub fn start_hosting(&self, map: String, mode: GameMode) {
+        self.extras.floor_overrides.clear();
+        self.extras.overlay_overrides.clear();
         self.extras.logic_transfer_times.clear();
         self.extras.builders.clear();
         self.extras.weapons.clear();

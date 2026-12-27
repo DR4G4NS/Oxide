@@ -133,6 +133,8 @@ pub struct BlockStats {
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));
 
+pub(crate) const BLOCK_COUNT: usize = BLOCK_STATS.len();
+
 pub fn block_stats(id: i16) -> BlockStats {
     BLOCK_STATS.get(id as usize).copied().unwrap_or_default()
 }

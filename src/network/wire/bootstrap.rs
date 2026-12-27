@@ -493,6 +493,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
         base_blocks: base_map.blocks,
         base_centers: base_map.block_centers,
         tile_data: base_map.tile_data,
+        tile_extras: base_map.tile_extras,
         base_building_templates: base_building_templates.clone(),
         base_buildings: {
             let map = DashMap::new();
@@ -702,8 +703,15 @@ pub fn host_map(
         .map(|entry| entry.value().clone())
         .collect();
 
+    // Server controls and counters follow the host across map changes.
+    // Pending calls, terrain edits, weather and simulation caches belong
+    // to the old map and must remain isolated until its last reader exits.
+    let state = GameState {
+        extras: Default::default(),
+        ..old_world.game_state.clone()
+    };
     let world = fresh_world_from_template_for_mode(
-        &old_world.game_state,
+        &state,
         template,
         map_name.clone(),
         old_world.save_path.clone(),

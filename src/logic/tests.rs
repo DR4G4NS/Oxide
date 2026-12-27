@@ -9,6 +9,7 @@ mod memory;
 mod processor;
 mod queries;
 mod radars;
+mod terrain_save;
 use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
 use super::*;
 
@@ -52,6 +53,7 @@ fn logic_test_world(save_name: &str) -> crate::network::world::DynamicWorld {
         base_blocks: vec![0i16; cells],
         base_centers: vec![false; cells],
         tile_data: Vec::new(),
+        tile_extras: Vec::new(),
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: vec![0i16; cells],

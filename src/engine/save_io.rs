@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 mod nested;
+mod terrain;
 
 use byteorder::{BigEndian, ReadBytesExt};
 use flate2::read::ZlibDecoder;
@@ -745,8 +746,8 @@ pub fn write_msav_content_region() -> std::io::Result<Vec<u8>> {
     }
     // blocks (ContentType.block ordinal 1), 447 entries.
     out.push(1);
-    out.extend_from_slice(&447u16.to_be_bytes());
-    for id in 0..447 {
+    out.extend_from_slice(&(crate::game::content::BLOCK_COUNT as u16).to_be_bytes());
+    for id in 0..crate::game::content::BLOCK_COUNT as i16 {
         write_utf8(&mut out, block_name_from_id(id).unwrap_or_default())?;
     }
     // liquids (ContentType.liquid ordinal 4), 11 entries.
@@ -809,11 +810,7 @@ fn write_msav_meta_inner(map: &HashMap<String, String>, _version: i32) -> std::i
     Ok(region)
 }
 
-/// Official `SaveVersion.writeMap`: width/height shorts, floor+overlay RLE
-/// (writeShort floor, writeShort overlay, writeByte run-1), then blocks
-/// (writeShort block id, writeByte packed, optional savedata bytes). The
-/// port serializes the base map without building entities (packed 0); the
-/// official reader reconstructs the terrain.
+/// Encode terrain runs, multi-cell footprints and versioned building bodies.
 pub fn write_msav_map_region(
     width: usize,
     height: usize,
@@ -841,113 +838,7 @@ pub fn write_msav_map_region(
 }
 
 fn write_map_for_world(world: &MsavWorld<'_>, version: i32) -> std::io::Result<Vec<u8>> {
-    let (width, height) = (world.width, world.height);
-    let (floors, overlays, blocks) = (world.floors, world.overlays, world.blocks);
-    let dynamic_tiles = world.dynamic_tiles;
-    let total = checked_map_area(width, height)?;
-    let mut out = Vec::new();
-    out.extend_from_slice(&(width as u16).to_be_bytes());
-    out.extend_from_slice(&(height as u16).to_be_bytes());
-    // floors + overlays with consecutive-run compression.
-    let mut i = 0usize;
-    while i < total {
-        let floor = floors.get(i).copied().unwrap_or(0);
-        let overlay = overlays.get(i).copied().unwrap_or(0);
-        let mut consecutives = 0usize;
-        while i + 1 + consecutives < total && consecutives < 255 {
-            let nf = floors.get(i + 1 + consecutives).copied().unwrap_or(0);
-            let no = overlays.get(i + 1 + consecutives).copied().unwrap_or(0);
-            if nf != floor || no != overlay {
-                break;
-            }
-            consecutives += 1;
-        }
-        out.extend_from_slice(&(floor as u16).to_be_bytes());
-        out.extend_from_slice(&(overlay as u16).to_be_bytes());
-        out.push(consecutives as u8);
-        i += 1 + consecutives;
-    }
-    // Blocks with run compression; built tiles carry their Building entity.
-    // Multiblock footprints must match SaveVersion.writeMap: only the center
-    // writes a building chunk; occupied non-center cells still carry
-    // hadEntity + isCenter=false so a later air run cannot `setBlock(air)`
-    // over the footprint (desktop.jar 158.1 endMapLoad NPEs on null tiles).
-    let occupancy = map_building_occupancy(dynamic_tiles);
-    let mut i = 0usize;
-    while i < total {
-        let x = i as i32 % width as i32;
-        let y = i as i32 / width as i32;
-        let pos = (x << 16) | y;
-        if let Some(cell) = occupancy.get(&pos) {
-            out.extend_from_slice(&(cell.block as u16).to_be_bytes());
-            out.push(1); // hadEntity
-            out.push(u8::from(cell.is_center));
-            if cell.is_center {
-                let chunk = write_building_chunk(&cell.tile, version, world.runtime)?;
-                out.extend_from_slice(&chunk);
-            }
-            i += 1;
-            continue;
-        }
-        let block = blocks.get(i).copied().unwrap_or(0);
-        out.extend_from_slice(&(block as u16).to_be_bytes());
-        out.push(0); // packed: no build, no savedata
-        let mut consecutives = 0usize;
-        while i + 1 + consecutives < total && consecutives < 255 {
-            let next = i + 1 + consecutives;
-            let nx = next as i32 % width as i32;
-            let ny = next as i32 / width as i32;
-            let npos = (nx << 16) | ny;
-            if occupancy.contains_key(&npos) {
-                break;
-            }
-            if blocks.get(next).copied().unwrap_or(0) != block {
-                break;
-            }
-            consecutives += 1;
-        }
-        out.push(consecutives as u8);
-        i += 1 + consecutives;
-    }
-    Ok(out)
-}
-
-struct MapOccupancyCell {
-    is_center: bool,
-    block: i16,
-    tile: crate::network::world::DynamicTile,
-}
-
-fn map_building_occupancy(
-    dynamic_tiles: &dashmap::DashMap<i32, crate::network::world::DynamicTile>,
-) -> HashMap<i32, MapOccupancyCell> {
-    let mut occupancy = HashMap::new();
-    for entry in dynamic_tiles.iter() {
-        let tile = entry.value();
-        if tile.block == 0 {
-            continue;
-        }
-        for cell in building_save_footprint(tile.position, tile.block) {
-            let is_center = cell == tile.position;
-            if is_center {
-                occupancy.insert(
-                    cell,
-                    MapOccupancyCell {
-                        is_center: true,
-                        block: tile.block,
-                        tile: tile.clone(),
-                    },
-                );
-            } else {
-                occupancy.entry(cell).or_insert(MapOccupancyCell {
-                    is_center: false,
-                    block: tile.block,
-                    tile: tile.clone(),
-                });
-            }
-        }
-    }
-    occupancy
+    terrain::encode(world, version, &terrain::tiles(world))
 }
 
 fn building_save_footprint(position: i32, block: i16) -> Vec<i32> {
@@ -1215,11 +1106,7 @@ pub fn write_msav_content_patches_region(version: i32) -> std::io::Result<Vec<u8
     }
 }
 
-/// Complete v11-v13 save with every official region: meta, content, patches,
-/// map, entities, markers, custom. The official reader can load this save
-/// (SaveIO.load): the world is reconstructed with the map terrain and no
-/// live entities or buildings.
-/// World data for `write_msav_complete`.
+/// Map layers, blueprints and live entities for `write_msav_complete`.
 pub struct MsavWorld<'a> {
     pub width: usize,
     pub height: usize,

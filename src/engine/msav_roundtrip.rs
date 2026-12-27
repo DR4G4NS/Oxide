@@ -42,14 +42,39 @@ pub fn load_msav_world(msav: &[u8], save_name: &str) -> std::io::Result<Arc<Dyna
     Ok(Arc::new(world))
 }
 
-/// Persist a live world as the current official writer (Save13 / build 159).
+/// Persist a live world in the current SaveVersion.
 pub fn save_msav_world(world: &DynamicWorld) -> std::io::Result<Vec<u8>> {
     save_msav_world_version(world, crate::compat_target::CURRENT_SAVE_VERSION)
 }
 
 /// Historical fixture helper: persist using an explicit SaveVersion.
 pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::Result<Vec<u8>> {
+    encode_world(world, version, None)
+}
+
+/// Include the wall clock only in operator exports. Deterministic fixtures
+/// have the same save structure without the timestamp.
+pub(crate) fn export_msav_world(world: &DynamicWorld) -> std::io::Result<Vec<u8>> {
+    let saved = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|v| v.as_millis());
+    encode_world(world, crate::compat_target::CURRENT_SAVE_VERSION, saved)
+}
+
+fn encode_world(
+    world: &DynamicWorld,
+    version: i32,
+    saved: Option<u128>,
+) -> std::io::Result<Vec<u8>> {
     let mut meta = HashMap::new();
+    if let Some(saved) = saved {
+        meta.insert("saved".into(), saved.to_string());
+    }
+    meta.insert(
+        "wavetime".into(),
+        world.game_state.wave_time.read().to_string(),
+    );
     meta.insert("mapname".into(), world.game_state.map_name.read().clone());
     meta.insert(
         "wave".into(),
@@ -80,17 +105,6 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
             world_stream::inspect_metadata(&world.network_template)?.locales,
         );
     }
-    let mut blocks = world.base_blocks.clone();
-    for tile in world.tiles.iter() {
-        let x = (tile.position >> 16) as i16 as i32;
-        let y = tile.position as i16 as i32;
-        if (0..world.width).contains(&x) && (0..world.height).contains(&y) {
-            let index = (y * world.width + x) as usize;
-            if index < blocks.len() {
-                blocks[index] = tile.block;
-            }
-        }
-    }
     let enemy_units: Vec<_> = world
         .enemies
         .iter()
@@ -109,7 +123,6 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
             )
         })
         .collect();
-    crate::network::simulation::remaining::inject_construct_tiles_from_pending(world);
     write_msav_complete(
         &meta,
         version,
@@ -118,7 +131,7 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
             height: world.height as usize,
             floors: &world.floors,
             overlays: &world.overlays,
-            blocks: &blocks,
+            blocks: &world.base_blocks,
             team_blocks: Some(&world.team_build_plans.read().clone()),
             dynamic_tiles: &world.tiles,
             enemy_units: &enemy_units,
@@ -913,6 +926,7 @@ mod tests {
             base_blocks: vec![0i16; cells],
             base_centers: vec![false; cells],
             tile_data: Vec::new(),
+            tile_extras: Vec::new(),
             base_building_templates: Vec::new(),
             base_buildings: DashMap::new(),
             floors: vec![crate::game::block_names::block_id_from_name("stone").unwrap(); cells],

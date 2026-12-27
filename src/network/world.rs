@@ -682,6 +682,8 @@ pub struct DynamicWorld {
     pub(crate) base_blocks: Vec<i16>,
     pub(crate) base_centers: Vec<bool>,
     pub(crate) tile_data: Vec<u8>,
+    /// Additional floor, overlay and block data in map index order.
+    pub(crate) tile_extras: Vec<(usize, [u8; 6])>,
     pub(crate) base_building_templates: Vec<BaseBuildingState>,
     pub(crate) base_buildings: DashMap<i32, BaseBuildingState>,
     pub(crate) floors: Vec<i16>,

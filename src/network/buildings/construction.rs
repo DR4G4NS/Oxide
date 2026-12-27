@@ -147,28 +147,44 @@ fn upsert_construct_tile(
     previous: i16,
     progress: f32,
 ) {
-    install_construct(
+    install_construct(world, &work::Site::from(pending), previous, progress);
+}
+
+impl From<&PendingBuild> for work::Site {
+    fn from(p: &PendingBuild) -> Self {
+        Self {
+            position: p.position,
+            block: p.block,
+            rotation: p.rotation,
+            team: p.team,
+            occupied: p.occupied.clone(),
+            config: p.config.clone(),
+        }
+    }
+}
+
+/// Old checkpoints may contain queued requests without materialized sites.
+/// A save or join must not mutate tile state or advance building identities.
+pub(crate) fn pending_tile_snapshot(world: &DynamicWorld, p: &PendingBuild) -> DynamicTile {
+    construct_tile(
         world,
-        &work::Site {
-            position: pending.position,
-            block: pending.block,
-            rotation: pending.rotation,
-            team: pending.team,
-            occupied: pending.occupied.clone(),
-            config: pending.config.clone(),
-        },
-        previous,
-        progress,
+        &work::Site::from(p),
+        p.previous_block,
+        pending_construct_progress(world, p),
     )
 }
 
-fn install_construct(world: &DynamicWorld, pending: &work::Site, previous: i16, progress: f32) {
+fn construct_tile(
+    world: &DynamicWorld,
+    pending: &work::Site,
+    previous: i16,
+    progress: f32,
+) -> DynamicTile {
     let progress = progress.clamp(0.0, 1.0);
     let previous = construct_previous_id(previous, pending.block);
     let construct = construct_block_id(pending.block);
     let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    replacement::clear_covered(world, &pending.occupied);
-    let mut tile = DynamicTile {
+    DynamicTile {
         position: pending.position,
         block: construct,
         rotation: pending.rotation % 4,
@@ -180,10 +196,15 @@ fn install_construct(world: &DynamicWorld, pending: &work::Site, previous: i16, 
         stored_item: previous,
         stored_amount: i32::from(pending.block),
         payload_accum: construct_items_left(pending.block, progress, cost_mult),
-        generation: crate::network::world::next_building_generation(),
         ..DynamicTile::default()
-    };
-    tile.enabled = true;
+    }
+}
+
+fn install_construct(world: &DynamicWorld, pending: &work::Site, previous: i16, progress: f32) {
+    let mut tile = construct_tile(world, pending, previous, progress);
+    replacement::clear_covered(world, &pending.occupied);
+    tile.generation = crate::network::world::next_building_generation();
+    let construct = tile.block;
     world.tiles.insert(pending.position, tile);
     crate::network::units::mining::update_ore_index(world, &pending.occupied, construct);
     for cell in &pending.occupied {

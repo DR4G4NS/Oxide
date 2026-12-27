@@ -334,13 +334,25 @@ pub(crate) fn set_block(
         world.base_buildings.remove(&origin);
     }
     mark_vacant(world, &affected);
-    for &p in &cells {
-        if world.tiles.get(&p).is_some_and(|t| t.block == 0) && block != 0 {
-            world.tiles.remove(&p);
-        }
-    }
     if block == 0 {
         return Some(Default::default());
+    }
+    // Consuming the old center must not uncover its template proxies.
+    // Keep an explicit empty override for each cell outside the new block.
+    for &p in &cells {
+        if let Some((_, empty)) = world.tiles.remove_if(&p, |_, t| t.block == 0) {
+            for old in empty.occupied {
+                if !cells.contains(&old) && base_block(world, old) != 0 {
+                    world.tiles.entry(old).or_insert_with(|| DynamicTile {
+                        position: old,
+                        occupied: vec![old],
+                        config: vec![0],
+                        health: f32::MAX,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
     }
     let generation = assign_new_building_generation(world, pos);
     for &p in &cells {

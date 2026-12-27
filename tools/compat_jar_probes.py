@@ -210,6 +210,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckLogicRounds.java"),
          str(REPO_ROOT / "tools/inspect/CheckMarkers.java"),
          str(REPO_ROOT / "tools/inspect/CheckTileLayers.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMapEdits.java"),
          str(REPO_ROOT / "tools/inspect/CheckSetCargo.java"),
          str(REPO_ROOT / "tools/inspect/CheckAvatarCargo.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
@@ -614,6 +615,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_layer_edits_replace_footprints_and_persist_ore_clearing",
         ], "CheckTileLayers", f"OK layers build={target.build} programs=926 cells=37966 packets=128")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
+            "live_maps_keep_terrain_data_building_modules_and_pending_work_without_mutation",
+        ], "CheckMapEdits", f"OK map edits build={target.build} loads=2 cells=2048")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_payload_type_pushes_pops_and_checks_all_items_for_eight_carriers",
         ], "CheckSetCargo", f"OK set cargo build={target.build} attempts=8272 added=3093 buildings=2648 units=445 removed=5855")

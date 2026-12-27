@@ -226,87 +226,11 @@ pub fn spawn_runtime_commands(
                     Err(err) => warn!("Could not save slot '{}': {}", slot, err),
                 },
                 RuntimeCommand::SaveMsav(slot) => {
-                    // SOL-008: export the current world as an official .msav
-                    // (v11) that the desktop client can open. The map region
-                    // uses the base terrain with built tiles overlaid; live
-                    // building/unit entities are still pending.
                     let path =
                         save_slot_path(&world.save_path, &slot).map(|p| p.with_extension("msav"));
                     let result = path.and_then(|path| {
                         let _guard = world.persistence_lock.lock();
-                        let mut meta = std::collections::HashMap::new();
-                        meta.insert("mapname".into(), world.game_state.map_name.read().clone());
-                        meta.insert(
-                            "wave".into(),
-                            world.game_state.wave.load(Ordering::Relaxed).to_string(),
-                        );
-                        meta.insert(
-                            "tick".into(),
-                            world.game_state.simulation_time.read().to_string(),
-                        );
-                        meta.insert("width".into(), world.width.to_string());
-                        meta.insert("height".into(), world.height.to_string());
-                        meta.insert(
-                            "build".into(),
-                            crate::compat_target::CURRENT_PROTOCOL_BUILD.to_string(),
-                        );
-                        meta.insert(
-                            "rules".into(),
-                            crate::engine::msav_roundtrip::rules_json_from_world(&world),
-                        );
-                        meta.insert(
-                            "saved".into(),
-                            std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_millis().to_string())
-                                .unwrap_or_default(),
-                        );
-                        // Overlay built tiles onto the base block map.
-                        let mut blocks: Vec<i16> = world.base_blocks.clone();
-                        for tile in world.tiles.iter() {
-                            let x = (tile.position >> 16) as i16 as i32;
-                            let y = tile.position as i16 as i32;
-                            if (0..world.width).contains(&x) && (0..world.height).contains(&y) {
-                                let index = (y * world.width + x) as usize;
-                                if index < blocks.len() {
-                                    blocks[index] = tile.block;
-                                }
-                            }
-                        }
-                        let enemy_units: Vec<_> = world
-                            .enemies
-                            .iter()
-                            .map(|entry| entry.value().clone())
-                            .collect();
-                        let puddles: Vec<_> = world
-                            .puddles
-                            .puddles
-                            .iter()
-                            .map(|entry| {
-                                (
-                                    *entry.key(),
-                                    entry.value().amount,
-                                    entry.value().liquid,
-                                    entry.value().entity_id,
-                                )
-                            })
-                            .collect();
-                        let bytes = crate::engine::save_io::write_msav_complete(
-                            &meta,
-                            crate::compat_target::CURRENT_SAVE_VERSION,
-                            &crate::engine::save_io::MsavWorld {
-                                width: world.width as usize,
-                                height: world.height as usize,
-                                floors: &world.floors,
-                                overlays: &world.overlays,
-                                blocks: &blocks,
-                                team_blocks: Some(&world.team_build_plans.read().clone()),
-                                dynamic_tiles: &world.tiles,
-                                enemy_units: &enemy_units,
-                                puddles: &puddles,
-                                runtime: Some(&world),
-                            },
-                        )?;
+                        let bytes = crate::engine::msav_roundtrip::export_msav_world(&world)?;
                         std::fs::write(&path, bytes)?;
                         Ok(path)
                     });
@@ -915,6 +839,7 @@ mod tests {
             base_blocks: vec![0; 40 * 40],
             base_centers: vec![false; 40 * 40],
             tile_data: Vec::new(),
+            tile_extras: Vec::new(),
             base_building_templates: Vec::new(),
             base_buildings: DashMap::new(),
             floors: vec![0; 40 * 40],

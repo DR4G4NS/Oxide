@@ -484,6 +484,7 @@ mod tests {
             base_blocks: vec![0i16; (width * height) as usize],
             base_centers: vec![false; (width * height) as usize],
             tile_data: Vec::new(),
+            tile_extras: Vec::new(),
             base_building_templates: Vec::new(),
             base_buildings: DashMap::new(),
             floors: Vec::new(),
