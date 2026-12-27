@@ -299,7 +299,7 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f
         c.warmup = (c.warmup - r.warmup * delta).max(0.);
     }
     let craft = c.progress >= 1.;
-    let dump = c.clock >= 5. / t.modifiers.time_scale;
+    let dump = c.clock >= r.dump_time / t.modifiers.time_scale;
     let move_items = craft
         || dump
             && r.products

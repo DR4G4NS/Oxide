@@ -17,7 +17,7 @@ public final class ExportProduction {
         Vars.content=new ContentLoader();
         Vars.content.createBaseContent();
         Vars.content.init();
-        System.out.println("# id\tname\titems\tliquids\toptional\tproducts\tfluids\tdump_extra\tignore_full\twarmup");
+        System.out.println("# id\tname\titems\tliquids\toptional\tproducts\tfluids\tdump_extra\tignore_full\twarmup\tdump_time\tseparation");
         for(var b:Vars.content.blocks()){
             if(!(b instanceof Pump || b instanceof GenericCrafter || b instanceof ThermalGenerator
                 || b instanceof Drill || b instanceof BeamDrill || b instanceof WallCrafter
@@ -46,12 +46,17 @@ public final class ExportProduction {
                 ignore=g.ignoreLiquidFullness;
                 warmup=g.warmupSpeed;
             }
+            float separation=0;
+            if(b instanceof Separator s){
+                for(var stack:s.results)products.add(stack.item.id+":"+stack.amount);
+                separation=s.craftTime;
+            }
             if(b instanceof Pump p)warmup=p.warmupSpeed;
             if(b instanceof ThermalGenerator g && g.outputLiquid!=null)
                 outputs.add(g.outputLiquid.liquid.id+":"+g.outputLiquid.amount+":-1");
             if(b instanceof ConsumeGenerator g && g.outputLiquid!=null)
                 outputs.add(g.outputLiquid.liquid.id+":"+g.outputLiquid.amount+":-1");
-            System.out.println(b.id+"\t"+b.name+"\t"+items+"\t"+liquids+"\t"+optional+"\t"+products+"\t"+outputs+"\t"+extra+"\t"+ignore+"\t"+warmup);
+            System.out.println(b.id+"\t"+b.name+"\t"+items+"\t"+liquids+"\t"+optional+"\t"+products+"\t"+outputs+"\t"+extra+"\t"+ignore+"\t"+warmup+"\t"+b.dumpTime+"\t"+separation);
         }
     }
 }

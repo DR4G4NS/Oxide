@@ -41,6 +41,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckFogWire.java"),
          str(REPO_ROOT / "tools/inspect/CheckPumps.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrafters.java"),
+         str(REPO_ROOT / "tools/inspect/CheckSeparators.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
@@ -439,6 +440,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_CRAFT_FIXTURES", [
             "crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapshots",
         ], "CheckCrafters", f"OK crafters build={target.build} cases=57 ticks=41040 snapshots=342 reloads=57")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SEPARATOR_FIXTURES", [
+            "separator_material_sequence_tracks_tile_seed_block_snapshots_and_save_versions",
+        ], "CheckSeparators", f"OK separation build={target.build} cases=20 ticks=21600 snapshots=180 reloads=40 drops=817")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "initialized_buildings_consume_the_complete_sync_and_msav_body",
             "nested_buildings_preserve_unframed_cargo_and_reject_truncation",

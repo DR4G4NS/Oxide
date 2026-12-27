@@ -403,25 +403,15 @@ pub(crate) struct SeparatorSpec {
 }
 
 pub(crate) fn separator_spec(block: i16) -> Option<SeparatorSpec> {
-    match block {
-        // consumeLiquid(slag, 4/60) per tick * 35t craft = 4/60*35 ≈ 2.3333.
-        193 => Some(SeparatorSpec {
-            craft_time: 35.0,
-            results: &[(0, 5), (1, 3), (3, 2), (6, 2)], // copper, lead, graphite, titanium
-            liquid_input: (1, (4.0 / 60.0) * 35.0),     // slag
-            item_input: None,
-            item_capacity: 10,
-        }),
-        // consumeLiquid(slag, 0.12) per tick * 15t craft = 1.8; consumeItem scrap.
-        194 => Some(SeparatorSpec {
-            craft_time: 15.0,
-            results: &[(4, 2), (3, 1), (6, 1), (7, 1)], // sand, graphite, titanium, thorium
-            liquid_input: (1, 0.12 * 15.0),             // slag
-            item_input: Some(8),                        // scrap
-            item_capacity: 20,
-        }),
-        _ => None,
-    }
+    let r = crate::game::production::recipe(block).filter(|r| r.separation > 0.)?;
+    let (liquid, amount) = r.liquids[0];
+    Some(SeparatorSpec {
+        craft_time: r.separation,
+        results: &r.products,
+        liquid_input: (liquid, amount * r.separation),
+        item_input: r.items.first().map(|p| p.0),
+        item_capacity: crate::game::content::block_stats(block).item_capacity,
+    })
 }
 
 pub(crate) fn simulate_separators(
@@ -429,83 +419,7 @@ pub(crate) fn simulate_separators(
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| separator_spec(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(spec) = separator_spec(snapshot.block) else {
-            continue;
-        };
-        let has_liquid = snapshot.liquid_amount + 0.0001 >= spec.liquid_input.1
-            && snapshot.stored_liquid == spec.liquid_input.0;
-        let has_item = spec
-            .item_input
-            .is_none_or(|item| inventory_count(&snapshot.inventory, item) >= 1);
-        if !has_liquid || !has_item {
-            continue;
-        }
-        let efficiency = power.get(&key).copied().unwrap_or(0.0);
-        if efficiency <= 0.0 {
-            continue;
-        }
-        let crafted = if let Some(mut sep) = world.tiles.get_mut(&key) {
-            sep.production_progress += delta_ticks * snapshot.modifiers.time_scale * efficiency;
-            if sep.production_progress >= spec.craft_time {
-                sep.production_progress %= spec.craft_time;
-                // consume slag (and scrap for the disassembler)
-                sep.liquid_amount = (sep.liquid_amount - spec.liquid_input.1).max(0.0);
-                if sep.liquid_amount <= 0.0001 {
-                    sep.liquid_amount = 0.0;
-                    sep.stored_liquid = -1;
-                }
-                if let Some(item) = spec.item_input {
-                    let _ = inventory_remove(&mut sep.inventory, item, 1);
-                }
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        if crafted {
-            // Weighted random pick with the official per-tile seed sequence.
-            let sum: i32 = spec.results.iter().map(|(_, amount)| *amount).sum();
-            let seed = world
-                .tiles
-                .get(&key)
-                .map(|tile| tile.transport_progress as i64)
-                .unwrap_or(0) as u64;
-            let pick =
-                ((seed.wrapping_mul(1103515245).wrapping_add(12345)) >> 16) % sum.max(1) as u64;
-            let mut count = 0i32;
-            let mut chosen: Option<i16> = None;
-            for &(item, amount) in spec.results {
-                if pick >= count as u64 && pick < (count + amount) as u64 {
-                    chosen = Some(item);
-                    break;
-                }
-                count += amount;
-            }
-            if let Some(item) = chosen {
-                if let Some(mut sep) = world.tiles.get_mut(&key) {
-                    sep.transport_progress = ((sep.transport_progress as i32) + 1) as f32;
-                    if inventory_count(&sep.inventory, item) < spec.item_capacity {
-                        inventory_add(&mut sep.inventory, item, 1);
-                    }
-                }
-            }
-            changed = true;
-        }
-    }
-    changed
+    super::separation::run(world, delta_ticks, power)
 }
 
 #[derive(Clone, Copy)]

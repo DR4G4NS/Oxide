@@ -12,6 +12,8 @@ pub struct Recipe {
     pub dump_extra: bool,
     pub ignore_full: bool,
     pub warmup: f32,
+    pub dump_time: f32,
+    pub separation: f32,
 }
 
 fn stacks<T: std::str::FromStr>(column: &str) -> Vec<(i16, T)>
@@ -35,8 +37,7 @@ pub fn recipe(block: i16) -> Option<&'static Recipe> {
             .lines()
             .filter(|s| !s.starts_with('#') && !s.is_empty())
         {
-            let [id, _, items, liquids, optional, products, fluids, extra, ignore, warmup]: [&str;
-                10] = row.split('\t').collect::<Vec<_>>().try_into().unwrap();
+            let [id, _, items, liquids, optional, products, fluids, extra, ignore, warmup,dump_time,separation]: [&str;12] = row.split('\t').collect::<Vec<_>>().try_into().unwrap();
             let id = id.parse::<usize>().unwrap();
             assert!(recipes[id].is_none());
             recipes[id] = Some(Recipe {
@@ -59,6 +60,8 @@ pub fn recipe(block: i16) -> Option<&'static Recipe> {
                 dump_extra: extra.parse().unwrap(),
                 ignore_full: ignore.parse().unwrap(),
                 warmup: warmup.parse().unwrap(),
+                dump_time: dump_time.parse().unwrap(),
+                separation: separation.parse().unwrap(),
             });
         }
         recipes

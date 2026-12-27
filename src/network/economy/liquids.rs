@@ -18,6 +18,7 @@ pub(crate) fn memory_capacity(block: i16) -> Option<usize> {
 
 pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
     if super::crafting::handles(block)
+        || matches!(block, 193 | 194)
         || is_pump(block)
         || crate::game::turrets::turret(block).is_some()
     {
@@ -25,7 +26,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         return spec.has_liquids.then_some(spec.liquid_capacity);
     }
     match block {
-        194 => Some(10.0),
         200 => Some(50.0),
         201 => Some(60.0),
         202 => Some(30.0),
@@ -229,6 +229,7 @@ pub(crate) fn resolve_liquid_destination(
 
 pub(crate) fn same_liquid_amount(tile: &DynamicTile, liquid: i16) -> f32 {
     if super::crafting::handles(tile.block)
+        || matches!(tile.block, 193 | 194)
         || crate::game::turrets::turret(tile.block).is_some()
         || is_pump(tile.block)
     {
@@ -377,7 +378,7 @@ pub(crate) fn accept_liquid_from(
     if is_liquid_junction(target.block) {
         return 0.0;
     }
-    if super::crafting::handles(target.block) {
+    if super::crafting::handles(target.block) || matches!(target.block, 193 | 194) {
         return super::crafting::feed(&mut target, liquid, amount);
     }
     if is_pump(target.block) {
@@ -508,7 +509,7 @@ pub(crate) fn simulate_liquids(
             continue;
         };
         // Generic crafters dump just their products during updateTile.
-        if super::crafting::handles(snapshot.block) {
+        if super::crafting::handles(snapshot.block) || matches!(snapshot.block, 193 | 194) {
             continue;
         }
         if snapshot.block == 298 {

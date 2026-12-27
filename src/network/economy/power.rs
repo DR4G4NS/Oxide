@@ -416,11 +416,8 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
     if super::crafting::handles(tile.block) {
         return super::crafting::requests_power(world, tile);
     }
-    if let Some(recipe) = separator_spec(tile.block) {
-        return recipe
-            .item_input
-            .is_none_or(|item| inventory_count(&tile.inventory, item) > 0)
-            && stored_liquid_amount(tile, recipe.liquid_input.0) > 0.000_001;
+    if matches!(tile.block, 193 | 194) {
+        return super::separation::requests_power(world, tile);
     }
     if let Some(spec) = heat_block_spec(tile.block) {
         if spec.power_demand > 0.0 {

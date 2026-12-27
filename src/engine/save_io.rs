@@ -1682,6 +1682,9 @@ pub(crate) fn apply_msav_building_tail_revision(
     if crate::game::turrets::support(tile.block).is_some() {
         return crate::network::buildings::turret::read_rotation(tile, extra);
     }
+    if matches!(tile.block, 193 | 194) {
+        return crate::network::economy::separation::read_tail(tile, extra, revision);
+    }
     if crate::network::economy::crafting::handles(tile.block) {
         return crate::network::economy::crafting::read_tail(tile, extra);
     }

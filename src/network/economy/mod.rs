@@ -72,6 +72,7 @@ mod attributes;
 pub(crate) mod crafting;
 mod fires;
 pub(crate) mod pumps;
+pub(crate) mod separation;
 pub(crate) use fires::simulate_fires;
 mod liquids;
 pub(crate) use liquids::{

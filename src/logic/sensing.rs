@@ -415,6 +415,12 @@ impl WorldView<'_> {
             Progress if matches!(tile.block, 426 | 427) => {
                 num(crate::network::buildings::landing::progress(tile))
             }
+            Progress if matches!(block, 193 | 194) => {
+                num(economy::separation::Separator::from_tile(tile).progress)
+            }
+            Efficiency if matches!(block, 193 | 194) => {
+                num(economy::separation::Separator::from_tile(tile).efficiency)
+            }
             Progress if economy::crafting::handles(block) => {
                 num(economy::crafting::Craft::get(tile)
                     .map_or(tile.production_progress / stats.craft_time, |c| c.progress)

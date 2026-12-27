@@ -76,6 +76,11 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
         ..Default::default()
     };
     match block {
+        // A constructed payload has not received Building.created on a
+        // world tile. Its separator seed stays zero while carried.
+        193 | 194 => {
+            tile.building_data = Some(Box::new(BuildingData::Separator(Default::default())))
+        }
         244 => tile.shield = s.shield_health,
         249 => crate::network::economy::set_force_broken(&mut tile, true),
         281 => tile.stored_amount = -1,

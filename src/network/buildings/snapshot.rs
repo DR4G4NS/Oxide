@@ -1164,6 +1164,7 @@ pub fn encode_basic_modules_sync_with_items(
     }
     let stats = game_content::block_stats(tile.block);
     let active = match tile.block {
+        193 | 194 => crate::network::economy::separation::Separator::from_tile(tile).efficiency,
         _ if crate::network::economy::is_pump(tile.block) => match tile.building_data.as_deref() {
             Some(super::data::BuildingData::Pump { efficiency, .. }) => *efficiency,
             _ if tile.stored_liquid >= 0 => efficiency,
@@ -1228,9 +1229,10 @@ pub fn encode_separator_sync(
     // SeparatorBuild.write: base (moduleBitmask includes 1<<3 always-on,
     // verified 0xf on the jar) + f progress + f warmup + i seed.
     encode_basic_modules_sync(output, tile, power, true, true, true)?;
-    output.write_f(tile.production_progress.max(0.0))?;
-    output.write_f(tile.transport_progress.clamp(0.0, 1.0))?;
-    output.write_i(0)?; // seed (authoritative; deterministic per tile)
+    let state = crate::network::economy::separation::Separator::from_tile(tile);
+    output.write_f(state.progress)?;
+    output.write_f(state.warmup)?;
+    output.write_i(state.seed)?;
     Ok(())
 }
 

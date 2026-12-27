@@ -275,6 +275,9 @@ pub fn attach_building_to_world(
         return None;
     }
     tile.position = position;
+    if matches!(tile.block, 193 | 194) {
+        crate::network::economy::separation::placed(&mut tile);
+    }
     tile.occupied = occupied.clone();
     tile.power_links.clear();
     // Payload drop keeps the carried Building instance. A brand-new

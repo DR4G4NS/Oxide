@@ -537,20 +537,38 @@ fn drill_snapshots_follow_block_module_flags() {
 
 #[test]
 fn separator_snapshot_appends_progress_warmup_seed() {
-    for block in [193, 194] {
-        let mut input = decode(encode(block, |t| {
-            t.production_progress = 30.0;
-            t.transport_progress = 0.75;
-        }));
-        assert_eq!(input.read_b().unwrap(), 1 | 2 | 4 | 8);
-        read_item_module(&mut input, &[]);
-        read_power_module(&mut input, &[], 0.0);
-        read_liquid_module(&mut input, &[]);
-        read_base_tail_powered(&mut input);
-        assert!((input.read_f().unwrap() - 30.0).abs() < 0.001);
-        assert!((input.read_f().unwrap() - 0.75).abs() < 0.001);
-        assert_eq!(input.read_i().unwrap(), 0, "seed");
-        assert_consumed(&mut input);
+    for (block, duration) in [(193, 35.0f32), (194, 15.0)] {
+        for (progress, warmup, seed, legacy) in [
+            (0.625f32, 0.75f32, 0i32, false),
+            (0.5, 0.125, -180_123, false),
+            // Both JARs initialize position (45,100) with seed 1661148881.
+            (0.5, 0.0, 1_661_148_881 + 7, true),
+        ] {
+            let mut input = decode(encode(block, |t| {
+                if legacy {
+                    t.production_progress = duration * progress;
+                    t.transport_progress = 7.0;
+                } else {
+                    let tail = [
+                        progress.to_be_bytes(),
+                        warmup.to_be_bytes(),
+                        seed.to_be_bytes(),
+                    ]
+                    .concat();
+                    oxide::engine::save_io::apply_msav_building_tail(t, &tail).unwrap();
+                    assert_eq!(t.production_progress, progress * duration);
+                }
+            }));
+            assert_eq!(input.read_b().unwrap(), 1 | 2 | 4 | 8);
+            read_item_module(&mut input, &[]);
+            read_power_module(&mut input, &[], 0.0);
+            read_liquid_module(&mut input, &[]);
+            read_base_tail_powered(&mut input);
+            assert_eq!(input.read_f().unwrap(), progress);
+            assert_eq!(input.read_f().unwrap(), warmup);
+            assert_eq!(input.read_i().unwrap(), seed);
+            assert_consumed(&mut input);
+        }
     }
 }
 
