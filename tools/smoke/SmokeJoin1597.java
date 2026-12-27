@@ -865,9 +865,10 @@ public final class SmokeJoin1597 {
                     mining.transfer(item);
                 } else if(peers!=null && object instanceof SendMessageCallPacket2 chat){
                     peers.accept(chat);
-                } else if(refresh!=null && object instanceof SendMessageCallPacket notice){
+                } else if(refresh!=null && object instanceof SendMessageCallPacket2 notice){
                     notice.handled();
-                    if(notice.message.contains("only /sync every 5 seconds"))refresh.cooldown.countDown();
+                    if (notice.playersender == null && notice.unformatted == null
+                            && notice.message.contains("only /sync every 5 seconds")) refresh.cooldown.countDown();
                 } else if (object instanceof SendMessageCallPacket
                         || object instanceof SendMessageCallPacket2) {
                     if (consoleMode) {

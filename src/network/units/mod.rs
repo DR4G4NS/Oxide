@@ -434,10 +434,6 @@ mod authority_tests {
                     ..Default::default()
                 }
             }),
-            votekick_target: parking_lot::RwLock::new(None),
-            votekick_votes: std::sync::atomic::AtomicI32::new(0),
-            votekick_voters: dashmap::DashMap::new(),
-            votekick_cooldowns: dashmap::DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: dashmap::DashMap::new(),
         }
@@ -2406,10 +2402,6 @@ mod p2b1_unit_ai_breadth_tests {
                     ..Default::default()
                 }
             }),
-            votekick_target: RwLock::new(None),
-            votekick_votes: AtomicI32::new(0),
-            votekick_voters: DashMap::new(),
-            votekick_cooldowns: DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: dashmap::DashMap::new(),
         }

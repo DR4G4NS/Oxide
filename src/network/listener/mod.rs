@@ -1,6 +1,7 @@
 use crate::network::codec::{read_packet, write_tcp_packet, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE};
 use crate::network::packets::{KickReason, Packet};
 use crate::state::administration::Administration;
+mod votes;
 use crate::state::game_state::{GameMode, GameState};
 use dashmap::DashMap;
 use std::cmp::Reverse;
@@ -15,6 +16,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tracing::{debug, error, info, warn};
+pub(crate) use votes::expire_vote;
 
 use crate::network::buildings::{
     config as building_config, placement as building_placement, reactor, sandbox::SandboxSystem,
@@ -909,26 +911,14 @@ pub(crate) fn valid_client_noop_payload(id: u8, payload: &[u8]) -> bool {
     }
 }
 
-/// P1 (SOL-011): sends one generated frame preferring the client's
-/// registered UDP endpoint (the unreliable transport). The UDP datagram
-/// uses the same ArcNet `PacketSerializer` layout as TCP minus the TCP
-/// length prefix: `[b id][s payload_len][b compress][payload]` (verified
-/// against `ArcNetProvider$PacketSerializer.write` and `UdpConnection.send`
-/// in desktop 158.1). Falls back to the TCP writer when the endpoint is not
-/// registered or the send fails, so a UDP-less client or a lost datagram
-/// never loses the frame.
-/// Sends a plain formatted message (SendMessageCallPacket 91) to a single
-/// player's connection (used for command responses like the official
-/// `player.sendMessage(...)`).
+/// Player.sendMessage uses the three-field RPC even for private system
+/// replies, with no unformatted text and a null sender.
 pub(crate) fn send_message_to_player(
     connections: &DashMap<i32, PendingConnection>,
     player_id: i32,
     message: &str,
 ) {
-    let Ok(payload) = encode_typeio_string(message) else {
-        return;
-    };
-    let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) else {
+    let Ok(frame) = player_message_frame(message, None, None) else {
         return;
     };
     if let Some(connection) = connections.get(&connection_for_player(player_id)) {
@@ -936,12 +926,7 @@ pub(crate) fn send_message_to_player(
     }
 }
 
-/// `mindustry.core.NetClient.chat`: rate limit is `chatRate.allow(2000,
-/// Config.chatSpamLimit)` — at most chatSpamLimit(2) messages per 2000 ms.
-/// Official netServer.clientCommands (NetServer.java registerCommands):
-/// `help`, `t` (team chat), `a` (admin chat), `sync`, `votekick`, `vote`.
-/// The port implements team chat, admin chat, help, sync (best-effort) and a
-/// minimal votekick with cooldown and vote counting.
+/// Dispatch commands for a confirmed player.
 /// Returns true when the session must send a fresh world stream.
 pub(crate) fn handle_client_command(
     world: &DynamicWorld,
@@ -1033,212 +1018,15 @@ pub(crate) fn handle_client_command(
                 );
             }
         }
-        "votekick" => {
-            // Official NetServer votekick: >=3 players, target by name or
-            // #id, reason required, 5-minute per-player cooldown, no
-            // self/admin/local/other-team targets, votes start with +1.
-            if connections.len() < 3 {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]At least 3 players are needed to start a votekick.",
-                );
-                return false;
-            }
-            if world.votekick_target.read().is_some() {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]A vote is already in progress.",
-                );
-                return false;
-            }
-            let mut parts = args.split_whitespace();
-            let target = parts.next().unwrap_or("");
-            let reason = parts.collect::<Vec<_>>().join(" ");
-            if target.is_empty() {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[orange]Players to kick: use /votekick <name> <reason>",
-                );
-                return false;
-            }
-            if reason.is_empty() {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[orange]You need a valid reason to kick the player. Add a reason after the player name.",
-                );
-                return false;
-            }
-            // Per-player cooldown (official voteCooldown = 5 minutes).
-            let now = std::time::Instant::now();
-            let on_cooldown = world
-                .votekick_cooldowns
-                .get(&player.uuid)
-                .is_some_and(|last| now.duration_since(*last).as_secs() < 5 * 60);
-            if on_cooldown {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]You must wait 5 minutes between votekicks.",
-                );
-                return false;
-            }
-            // Find the target connection by name.
-            let target_lower = target.to_lowercase();
-            let target_found = connections.iter().any(|entry| {
-                entry
-                    .player_name
-                    .read()
-                    .as_ref()
-                    .is_some_and(|name| name.to_lowercase() == target_lower)
-            });
-            if !target_found {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    &format!("[scarlet]No player [orange]'{}'[scarlet] found.", target),
-                );
-                return false;
-            }
-            world.votekick_target.write().replace(target.to_string());
-            world
-                .votekick_votes
-                .store(1, std::sync::atomic::Ordering::Relaxed);
-            world.votekick_voters.clear();
-            world.votekick_voters.insert(player.uuid.clone(), 1);
-            world.votekick_cooldowns.insert(player.uuid.clone(), now);
-            send_message_to_player(
+        "votekick" | "vote" => {
+            votes::handle(
+                world,
                 connections,
-                player.id,
-                &format!(
-                    "[lightgray]Reason:[orange] {reason}[lightgray]. Vote started for [orange]{}[lightgray]. Type /vote y or /vote n.",
-                    target
-                ),
+                admin,
+                player,
+                command == "votekick",
+                args,
             );
-        }
-        "vote" => {
-            let choice = args.trim().to_ascii_lowercase();
-            let Some(target) = world.votekick_target.read().clone() else {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]Nobody is being voted on.",
-                );
-                return false;
-            };
-            match choice.as_str() {
-                "c" | "cancel" => {
-                    // Admins can cancel the vote (official /vote c).
-                    if admin_flag {
-                        *world.votekick_target.write() = None;
-                        world
-                            .votekick_votes
-                            .store(0, std::sync::atomic::Ordering::Relaxed);
-                        world.votekick_voters.clear();
-                        send_message_to_player(
-                            connections,
-                            player.id,
-                            &format!(
-                                "[lightgray]Vote canceled by admin [orange]{}[lightgray].",
-                                player.name
-                            ),
-                        );
-                    } else {
-                        send_message_to_player(
-                            connections,
-                            player.id,
-                            "[scarlet]Only admins can cancel the vote.",
-                        );
-                    }
-                }
-                "y" | "yes" => {
-                    if world
-                        .votekick_voters
-                        .insert(player.uuid.clone(), 1)
-                        .is_some()
-                    {
-                        send_message_to_player(
-                            connections,
-                            player.id,
-                            "[scarlet]You've already voted. Sit down.",
-                        );
-                        return false;
-                    }
-                    let votes = world
-                        .votekick_votes
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                        + 1;
-                    let required = 2 + if connections.len() > 4 { 1 } else { 0 };
-                    if votes >= required {
-                        *world.votekick_target.write() = None;
-                        world
-                            .votekick_votes
-                            .store(0, std::sync::atomic::Ordering::Relaxed);
-                        world.votekick_voters.clear();
-                        let target_lower = target.to_lowercase();
-                        for entry in connections.iter() {
-                            let name_matches = entry
-                                .player_name
-                                .read()
-                                .as_ref()
-                                .is_some_and(|name| name.to_lowercase() == target_lower);
-                            if name_matches {
-                                if !entry.disconnect(KickReason::Vote) {
-                                    continue;
-                                }
-                                // M4: official VoteSession kicks with
-                                // `Player.kick(KickReason.vote,
-                                // kickDuration*1000)` where kickDuration =
-                                // 3600 s (NetServer bytecode offsets 89-94 +
-                                // VoteSession.lambda$checkPass$2), registering
-                                // a one-hour recentKick cooldown.
-                                let uuid = world
-                                    .player_sessions
-                                    .iter()
-                                    .find(|session| {
-                                        session.value().name.to_lowercase() == target_lower
-                                    })
-                                    .map(|session| session.value().uuid.clone());
-                                if let Some(uuid) = uuid {
-                                    admin.handle_kicked(
-                                        &uuid,
-                                        &entry.value().ip.to_string(),
-                                        std::time::Duration::from_secs(3600),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                "n" | "no" => {
-                    if world
-                        .votekick_voters
-                        .insert(player.uuid.clone(), -1)
-                        .is_some()
-                    {
-                        send_message_to_player(
-                            connections,
-                            player.id,
-                            "[scarlet]You've already voted. Sit down.",
-                        );
-                        return false;
-                    }
-                    world
-                        .votekick_votes
-                        .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-                    send_message_to_player(connections, player.id, "[lightgray]Vote recorded.");
-                }
-                _ => {
-                    send_message_to_player(
-                        connections,
-                        player.id,
-                        "[scarlet]Vote either 'y' (yes) or 'n' (no).",
-                    );
-                }
-            }
         }
         _ => {
             send_message_to_player(
@@ -1282,13 +1070,21 @@ pub(crate) fn encode_chat_message2_frame(
     sender: &SessionPlayer,
     message: &str,
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
     let colored = format!("[#{:08X}]{}", sender.color as u32, sender.name);
     let formatted = format!("[coral][[{colored}[coral]]:[white] {message}");
+    player_message_frame(&formatted, Some(message), Some(sender.id))
+}
+
+fn player_message_frame(
+    formatted: &str,
+    raw: Option<&str>,
+    sender_id: Option<i32>,
+) -> std::io::Result<Vec<u8>> {
+    use crate::network::codec::Writes;
     let mut payload = Vec::new();
-    payload.write_typeio_string(Some(&formatted))?;
-    payload.write_typeio_string(Some(message))?;
-    payload.write_i(sender.id)?;
+    payload.write_typeio_string(Some(formatted))?;
+    payload.write_typeio_string(raw)?;
+    payload.write_i(sender_id.unwrap_or(-1))?;
     frame_generated_packet(SEND_MESSAGE_2_PACKET_ID, &payload, false)
 }
 

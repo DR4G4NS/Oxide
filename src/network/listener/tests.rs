@@ -5338,10 +5338,6 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -6612,10 +6608,6 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -6806,10 +6798,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -8590,10 +8578,6 @@ fn navanax_suppression_blocks_allied_healing() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -8776,10 +8760,6 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -8941,10 +8921,6 @@ fn ground_enemies_damage_and_remove_route_buildings() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -9380,10 +9356,6 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -9806,10 +9778,6 @@ fn logistics_and_alpha_weapon_are_authoritative() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -11796,10 +11764,6 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -16546,10 +16510,6 @@ fn item_bridge_transfers_across_linked_endpoints() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -16730,127 +16690,72 @@ fn world_sync_dispatch_uses_the_player_identity_across_session_copies() {
 }
 
 #[test]
-fn client_command_dispatch_votekick_requires_players() {
-    let map =
-        crate::engine::world_stream::inspect_map(include_bytes!("../../dummy_world.dat")).unwrap();
-    let state = GameState::new();
-    state.start_hosting("client-command-test".into(), GameMode::Survival);
-    let width = i32::from(map.width);
-    let height = i32::from(map.height);
-    let total = (width * height) as usize;
-    let world = DynamicWorld {
-        game_state: state,
-        width,
-        height,
-        sharded_unit_cap: 8,
-        core_position: (i32::from(SPAWN_X) << 16) | i32::from(SPAWN_Y),
-        core_max_health: 6_000.0,
-        cores: DashMap::new(),
-        team_core_lists: DashMap::new(),
-        base_blocks: vec![0; total],
-        base_centers: vec![true; total],
-        tile_data: vec![0; total],
-        base_building_templates: Vec::new(),
-        base_buildings: DashMap::new(),
-        floors: vec![0; total],
-        overlays: vec![0; total],
-        enemy_spawns: parking_lot::RwLock::new(map.enemy_spawns()),
-        enemies: DashMap::new(),
-        players: DashMap::new(),
-        player_sessions: DashMap::new(),
-        player_profiles: DashMap::new(),
-        building_commands: DashMap::new(),
-        unit_orders: DashMap::new(),
-        next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_001),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        strategy: Default::default(),
-        projectiles: DashMap::new(),
-        pending_projectiles: Default::default(),
-        weapon_aims: Default::default(),
-        next_projectile_id: AtomicI32::new(4_000_000),
-        heal_suppression: DashMap::new(),
-        tiles: DashMap::new(),
-        pending_builds: DashMap::new(),
-        pending_breaks: DashMap::new(),
-        mineable_ore: std::sync::OnceLock::new(),
-        mono_mining_targets: DashMap::new(),
-        tile_footprint: DashMap::new(),
-        navigation_revision: AtomicU64::new(0),
-        toward_navigation: Default::default(),
-        ground_navigation: parking_lot::Mutex::new(None),
-        leg_navigation: parking_lot::Mutex::new(None),
-        naval_navigation: parking_lot::Mutex::new(None),
-        hover_navigation: parking_lot::Mutex::new(None),
-        save_path: std::env::temp_dir().join("client-command-test.json"),
-        network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
-        persistence_dirty: AtomicBool::new(false),
-        persistence_lock: parking_lot::Mutex::new(()),
-        logic_flags: DashMap::new(),
-        logic_executors: DashMap::new(),
-        logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
-        team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
-        wave_rules: parking_lot::RwLock::new({
-            crate::network::units::WaveRules {
-                waves_enabled: true,
-                ..Default::default()
-            }
-        }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
-        puddles: crate::network::buildings::puddles::PuddleSystem::new(),
-        building_last_damage: DashMap::new(),
-    };
+fn private_vote_reply_uses_null_chat_metadata_and_reaches_only_the_sender() {
     let connections = DashMap::new();
+    let mut receivers = Vec::new();
+    for i in 1..=2 {
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        connections.insert(
+            i,
+            handshake_pending(
+                &format!("10.0.0.{i}"),
+                tx,
+                tokio::sync::mpsc::unbounded_channel().0,
+            ),
+        );
+        receivers.push(rx);
+    }
+    let message = "[scarlet]At least 3 players are needed to start a votekick.";
+    send_message_to_player(&connections, player_id_for_connection(1), message);
+    let bytes = receivers[0].try_recv().unwrap();
+    assert!(receivers[1].try_recv().is_err());
+    let packet = crate::network::codec::read_tcp_packet(bytes.as_slice()).unwrap();
+    assert_eq!(packet[0], SEND_MESSAGE_2_PACKET_ID);
+    let mut input = &packet[1..];
+    assert_eq!(
+        input.read_typeio_string().unwrap().as_deref(),
+        Some(message)
+    );
+    assert_eq!(input.read_typeio_string().unwrap(), None);
+    assert_eq!(input.read_i().unwrap(), -1);
+    assert!(input.is_empty());
+    if let Some(dir) = std::env::var_os("OXIDE_VOTE_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("vote-reply.bin"), packet).unwrap();
+    }
+}
+
+#[test]
+fn client_command_dispatch_votekick_requires_players() {
+    let (world, connections, _, _) = legacy_weapons_test_world();
+    let admin = test_admin();
     let mut player = player();
+    player.id = player_id_for_connection(1);
     // With <3 players no vote is started.
     handle_client_command(
         &world,
         &connections,
         &mut player,
         "/votekick bob griefing",
-        &test_admin(),
+        &admin,
     );
-    assert!(
-        world.votekick_target.read().is_none(),
-        "no vote with <3 players"
-    );
+    assert!(admin.vote_status().is_none(), "no vote with <3 players");
     // /help and unknown commands never panic.
-    handle_client_command(&world, &connections, &mut player, "/help", &test_admin());
-    handle_client_command(&world, &connections, &mut player, "/bogus x", &test_admin());
-    handle_client_command(&world, &connections, &mut player, "/stop", &test_admin());
+    handle_client_command(&world, &connections, &mut player, "/help", &admin);
+    handle_client_command(&world, &connections, &mut player, "/bogus x", &admin);
+    handle_client_command(&world, &connections, &mut player, "/stop", &admin);
     assert!(
         world.game_state.is_active(),
         "client /stop must not run the server console stop command"
     );
-    // With 3 connections and a target named "bob" the vote starts.
+    // Unconfirmed sockets do not count. Register sessions only after verifying the limit.
     for i in 1..=3 {
-        let name = if i == 2 {
-            Some("bob".to_string())
-        } else {
-            None
-        };
         connections.insert(
             i,
-            PendingConnection {
-                ip: format!("10.0.0.{i}").parse().unwrap(),
-                outbound: tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY).0,
-                udp_inbound: tokio::sync::mpsc::unbounded_channel().0,
-                udp_endpoint: Arc::new(parking_lot::RwLock::new(None)),
-                udp_socket: None,
-                player_name: Arc::new(parking_lot::RwLock::new(name)),
-                outbound_drops: Arc::new(AtomicU64::new(0)),
-                critical_drops: Arc::new(AtomicU64::new(0)),
-                last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
-                last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
-                disconnect: tokio::sync::watch::Sender::new(None),
-                outbound_queued: Arc::new(AtomicU64::new(0)),
-            },
+            handshake_pending(
+                &format!("10.0.0.{i}"),
+                tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY).0,
+                tokio::sync::mpsc::unbounded_channel().0,
+            ),
         );
     }
     handle_client_command(
@@ -16858,31 +16763,46 @@ fn client_command_dispatch_votekick_requires_players() {
         &connections,
         &mut player,
         "/votekick bob griefing",
-        &test_admin(),
+        &admin,
+    );
+    assert!(admin.vote_status().is_none());
+    for i in 1..=3 {
+        let mut session = player.clone();
+        session.id = player_id_for_connection(i);
+        if i > 1 {
+            session.name = if i == 2 { "bob".into() } else { "alice".into() };
+            session.uuid = format!("uuid-{i}");
+            session.unit_id += i;
+        }
+        world.player_sessions.insert(session.unit_id, session);
+    }
+    handle_client_command(
+        &world,
+        &connections,
+        &mut player,
+        "/votekick bob griefing",
+        &admin,
     );
     assert_eq!(
-        world.votekick_target.read().as_deref(),
-        Some("bob"),
+        admin.vote_status(),
+        Some(("bob".to_owned(), 1)),
         "vote target stored with 3 players"
     );
     // The initiator already voted +1; a second /vote y from the same
     // player is rejected as a duplicate.
-    handle_client_command(&world, &connections, &mut player, "/vote y", &test_admin());
+    handle_client_command(&world, &connections, &mut player, "/vote y", &admin);
     assert!(
-        world.votekick_target.read().is_some(),
+        admin.vote_status().is_some(),
         "duplicate vote rejected, vote still open"
     );
-    // A no-vote decrements; then a yes from a second distinct player
-    // reaches the required count (2 with 3 players) and resolves.
-    handle_client_command(&world, &connections, &mut player, "/vote n", &test_admin());
-    // (duplicate no is also rejected)
-    handle_client_command(&world, &connections, &mut player, "/vote n", &test_admin());
-    assert!(world.votekick_target.read().is_some(), "vote still open");
-    // Force resolution by clearing voters and re-voting yes once more is
-    // not possible for the same player; instead cancel as admin.
+    // Changing sides replaces the original +1. Repeating that vote is a no-op.
+    handle_client_command(&world, &connections, &mut player, "/vote n", &admin);
+    assert_eq!(admin.vote_status(), Some(("bob".into(), -1)));
+    handle_client_command(&world, &connections, &mut player, "/vote n", &admin);
+    assert_eq!(admin.vote_status(), Some(("bob".into(), -1)));
     player.admin = true;
-    handle_client_command(&world, &connections, &mut player, "/vote c", &test_admin());
-    assert!(world.votekick_target.read().is_none(), "admin canceled");
+    handle_client_command(&world, &connections, &mut player, "/vote c", &admin);
+    assert!(admin.vote_status().is_none(), "admin canceled");
 }
 // ------------------------------------------------------------------
 // Round 30: per-team cores (PvP/Attack maps carry one core per team).
@@ -21139,10 +21059,6 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };
@@ -21354,10 +21270,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };

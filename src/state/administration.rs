@@ -6,6 +6,11 @@ mod identity;
 use identity::Identities;
 pub(crate) use identity::{ClientKey, ClientLogin};
 mod names;
+pub(crate) mod votes;
+
+fn default_votekick_enabled() -> bool {
+    true
+}
 pub(crate) use history::PlayerRecord;
 
 use dashmap::{DashMap, DashSet};
@@ -46,6 +51,8 @@ struct PersistedAdminData {
     subnet_bans: Vec<String>,
     whitelist: Vec<String>,
     whitelist_enabled: bool,
+    #[serde(default = "default_votekick_enabled")]
+    votekick_enabled: bool,
     admins: Vec<String>,
     identities: Identities,
     player_limit: u32,
@@ -113,6 +120,8 @@ pub struct Administration {
     pub subnet_bans: Arc<DashSet<String>>,
     pub whitelist: Arc<DashSet<String>>,
     pub whitelist_enabled: Arc<AtomicBool>,
+    votekick_enabled: Arc<AtomicBool>,
+    votes: Arc<parking_lot::Mutex<votes::Votes>>,
     pub admins: Arc<DashSet<String>>,
     identities: Arc<RwLock<Identities>>,
     pub player_limit: Arc<AtomicU32>,
@@ -203,6 +212,8 @@ impl Administration {
             subnet_bans: Arc::new(DashSet::new()),
             whitelist: Arc::new(DashSet::new()),
             whitelist_enabled: Arc::new(AtomicBool::new(false)),
+            votekick_enabled: Arc::new(AtomicBool::new(true)),
+            votes: Arc::default(),
             admins: Arc::new(DashSet::new()),
             identities: Default::default(),
             player_limit: Arc::new(AtomicU32::new(0)),
@@ -910,6 +921,8 @@ impl Administration {
         }
         self.whitelist_enabled
             .store(data.whitelist_enabled, Ordering::Relaxed);
+        self.votekick_enabled
+            .store(data.votekick_enabled, Ordering::Relaxed);
         {
             let mut identities = self.identities.write();
             identities.restore(data.identities);
@@ -975,6 +988,7 @@ impl Administration {
             subnet_bans: self.subnet_bans_list(),
             whitelist: self.whitelist_list(),
             whitelist_enabled: self.is_whitelist_enabled(),
+            votekick_enabled: self.votekick_enabled(),
             admins: self.admins_list(),
             identities: self.identities.read().clone(),
             player_limit: self.get_player_limit(),

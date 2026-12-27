@@ -1524,10 +1524,6 @@ pub(super) fn erekir_test_world() -> DynamicWorld {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: std::sync::atomic::AtomicI32::new(0),
-        votekick_voters: dashmap::DashMap::new(),
-        votekick_cooldowns: dashmap::DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     }

@@ -183,7 +183,23 @@ pub fn spawn_runtime_commands(
     admin: crate::state::administration::Administration,
 ) {
     tokio::spawn(async move {
-        while let Some(command) = receiver.recv().await {
+        // Votes expire in real time, including while simulation is paused.
+        let mut timer = tokio::time::interval(std::time::Duration::from_millis(100));
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            let command = tokio::select! {
+                next = receiver.recv() => match next {
+                    Some(c) => c,
+                    None => break,
+                },
+                _ = timer.tick() => {
+                    let now = std::time::Instant::now();
+                    if admin.vote_due(now) {
+                        crate::network::listener::expire_vote(&store.load(), &connections, &admin, now);
+                    }
+                    continue;
+                }
+            };
             let world = store.load();
             match command {
                 RuntimeCommand::Save(slot) => match save_slot_path(&world.save_path, &slot)
@@ -941,10 +957,6 @@ mod tests {
             base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
-            votekick_target: parking_lot::RwLock::new(None),
-            votekick_votes: AtomicI32::new(0),
-            votekick_voters: DashMap::new(),
-            votekick_cooldowns: DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: DashMap::new(),
         }

@@ -740,14 +740,6 @@ pub struct DynamicWorld {
     /// Wave generation rules parsed from the loaded map's rules JSON
     /// (`Rules.spawns`, `waveSpacing`, `initialWaveSpacing`).
     pub(crate) wave_rules: parking_lot::RwLock<crate::network::units::WaveRules>,
-    /// Votekick state (official VoteSession): target name + accumulated votes.
-    pub(crate) votekick_target: parking_lot::RwLock<Option<String>>,
-    pub(crate) votekick_votes: std::sync::atomic::AtomicI32,
-    /// Per-voter votes (uuid -> +1/-1) so nobody votes twice (official
-    /// VoteSession.voted keyed by uuid + lastIP).
-    pub(crate) votekick_voters: dashmap::DashMap<String, i32>,
-    /// Per-player cooldown (uuid -> last votekick time) for voteCooldown.
-    pub(crate) votekick_cooldowns: dashmap::DashMap<String, std::time::Instant>,
     /// P1: authoritative puddle model (liquid leaks; see buildings/puddles.rs).
     pub puddles: crate::network::buildings::puddles::PuddleSystem,
 }

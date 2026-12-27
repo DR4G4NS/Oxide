@@ -543,10 +543,6 @@ pub(crate) fn fresh_world_from_template_for_mode(
         persistence_dirty: AtomicBool::new(false),
         persistence_lock: parking_lot::Mutex::new(()),
         wave_rules: parking_lot::RwLock::new(wave_rules),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
     };

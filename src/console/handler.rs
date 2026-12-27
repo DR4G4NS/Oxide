@@ -868,6 +868,7 @@ impl ConsoleHandler {
             println!("| versionType: {}", self.admin.server_version_type());
             println!("| maxPlayers: {}", self.admin.get_player_limit());
             println!("| strict: {}", self.admin.strict_connections());
+            println!("| enableVotekick: {}", self.admin.votekick_enabled());
         };
         let Some(key) = key else {
             show_all();
@@ -883,6 +884,7 @@ impl ConsoleHandler {
             || matches("versiontype")
             || matches("version_type")
             || matches("maxplayers")
+            || matches("enablevotekick")
             || matches("strict");
         if !known {
             warn!(
@@ -904,6 +906,8 @@ impl ConsoleHandler {
                 self.admin.server_build().to_string()
             } else if matches("versiontype") || matches("version_type") {
                 self.admin.server_version_type()
+            } else if matches("enablevotekick") {
+                self.admin.votekick_enabled().to_string()
             } else if matches("strict") {
                 if self.admin.strict_connections() {
                     "on".to_string()
@@ -935,7 +939,7 @@ impl ConsoleHandler {
             }
         } else if matches("versiontype") || matches("version_type") {
             self.admin.set_server_version_type(value);
-        } else if matches("strict") {
+        } else if matches("strict") || matches("enablevotekick") {
             let enabled = match value.to_ascii_lowercase().as_str() {
                 "on" | "1" | "true" | "yes" => true,
                 "off" | "0" | "false" | "no" => false,
@@ -944,6 +948,11 @@ impl ConsoleHandler {
                     return;
                 }
             };
+            if matches("enablevotekick") {
+                self.admin.set_votekick_enabled(enabled);
+                println!("enableVotekick set to {enabled}.");
+                return;
+            }
             self.admin.set_strict_connections(enabled);
             self.state.strict_mode.store(enabled, Ordering::Relaxed);
             if enabled {
