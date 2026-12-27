@@ -283,6 +283,7 @@ pub struct BlockPathing {
     pub synthetic: bool,
     pub fills_tile: bool,
     pub force_dark: bool,
+    pub is_static: bool,
 }
 
 pub fn block_pathing(block: i16) -> BlockPathing {

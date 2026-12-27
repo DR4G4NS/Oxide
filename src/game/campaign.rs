@@ -1,4 +1,5 @@
 //! Vanilla campaign content shared by map rules, objectives and saves.
+pub(crate) mod damage;
 pub(crate) mod tree;
 use std::{collections::HashMap, sync::LazyLock};
 

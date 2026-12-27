@@ -12,12 +12,19 @@ mod tests;
 pub(crate) const ITEMS: usize = 22;
 pub(crate) type Stock = [i32; ITEMS];
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Origin {
+    pub core: i32,
+    pub preset: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub(crate) struct Base {
     /// Immutable local MSAV generation, relative to the save directory.
     /// Never interpret checkpoint strings as file paths.
     pub archive: Option<u64>,
+    pub origin: Option<Origin>,
     pub has_core: bool,
     pub was_captured: bool,
     pub captures: u32,

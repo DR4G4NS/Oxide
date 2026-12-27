@@ -352,3 +352,99 @@ fn defeated_base_stays_lost_across_restart_and_named_slot_restore() {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn lost_serpulo_sector_preserves_neutral_ruins_and_ghosts_but_erekir_resets() {
+    use crate::network::{
+        buildings::construction::{dynamic_at, effective_block, replacement, work},
+        world::UnitBuildPlan,
+    };
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        for (name, detour) in [("groundZero", false), ("groundZero", true), ("onset", true)] {
+            let dir = PathBuf::from(format!(
+                "target/ruins-{}-{}-{name}-{detour}",
+                std::process::id(),
+                version.name()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            let save = dir.join("world.json");
+            let store = initial(save.clone(), version);
+            let clients = DashMap::new();
+            // Use the same checked-in terrain for each planet. The client
+            // smoke uses Onset itself from the pinned official build.
+            let terrain = (name == "onset").then_some("groundZero");
+            play(&store, &clients, name, terrain).unwrap();
+            let w = store.load();
+            let id = resolve_sector(name).unwrap();
+            let owner = w.wave_rules.read().default_team;
+            let spawn = team_core_snapshot(&w, owner)[0].position;
+            let block = if name == "onset" { 235 } else { 216 };
+            let mut sites = vec![];
+            'outer: for y in (6..w.height - 6).step_by(7) {
+                for x in (6..w.width - 6).step_by(7) {
+                    let p = (x << 16) | y;
+                    let plan = UnitBuildPlan {
+                        position: p,
+                        block,
+                        rotation: 0,
+                        breaking: false,
+                        config: vec![0],
+                    };
+                    if effective_block(&w, p) == 0 && work::ruin_fits(&w, owner, &plan) {
+                        replacement::set_block(&w, p, block, owner, 0).unwrap();
+                        sites.push(p);
+                        if sites.len() == 64 {
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            assert!(sites.len() >= 16);
+            replacement::set_block(&w, spawn, 0, 0, 0).unwrap();
+            assert!(team_core_snapshot(&w, owner).is_empty());
+            outcome::check(&w, &NOOP, Some(0));
+            assert!(!progress::snapshot(&w).bases[&id].has_core);
+            assert!(w.game_state.game_over.load(Ordering::Acquire));
+            if detour {
+                host_map(&store, &clients, "maze", "survival", None).unwrap();
+            }
+            play(&store, &clients, name, terrain).unwrap();
+            let fresh = store.load();
+            let p = progress::snapshot(&fresh);
+            assert_eq!(p.bases[&id].losses, 1);
+            assert!(p.bases[&id].has_core);
+            let plans = fresh.team_build_plans.read();
+            let mut survivors = 0;
+            let mut blueprints = 0;
+            for pos in sites.iter().copied() {
+                if let Some(t) = dynamic_at(&fresh, pos).filter(|t| t.block == block) {
+                    assert_eq!(t.team, 0);
+                    assert!(t.health > 0. && t.health <= crate::game::content::block_health(block));
+                    survivors += 1;
+                }
+                blueprints += plans
+                    .teams
+                    .iter()
+                    .filter(|entry| entry.team == i32::from(owner))
+                    .flat_map(|entry| &entry.plans)
+                    .filter(|b| {
+                        b.block == block && i32::from(b.x) == pos >> 16 && b.y == pos as i16
+                    })
+                    .count();
+            }
+            if name == "onset" {
+                assert_eq!((survivors, blueprints), (0, 0));
+            } else {
+                assert!(survivors > 0);
+                assert_eq!(blueprints, sites.len());
+            }
+            eprintln!(
+                "{version:?} map={name} detour={detour} survivors={survivors} plans={blueprints}"
+            );
+            let loaded = load_tiles(&save, Some((fresh.width, fresh.height))).unwrap();
+            assert_eq!(loaded.team_build_plans, *plans);
+            drop(plans);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

@@ -1,5 +1,6 @@
 //! Host-owned progress is opt-in and scoped to a checkpoint. Ordinary maps
 //! can use Rules.sector or Rules.researched without granting technologies.
+pub(crate) mod ruins;
 use crate::{
     game::campaign::{resolve_sector, tree::Node},
     network::{

@@ -325,6 +325,13 @@ objectives over 1,920 ticks with 16 complete block snapshots. The
 per-tick refund samples across five sets of campaign unlocks, including a
 material discovered while reversing a build. Regenerate the node table with `InspectCampaign research`.
 
+[CheckSectorDamage](tools/inspect/CheckSectorDamage.java) compares the 447
+static flags, 32 routed attacks on 2,920 buildings, 1,889 ordered plans
+and the exact health of 657 damaged survivors. The [loss test](src/network/wire/bootstrap/campaign/tests.rs)
+removes the core, then relaunches immediately or after an intermediate map.
+On each version 39 of the 41 walls survive as ruins with 41 plans. The same
+terrain under Erekir rules restarts without any of these walls or plans.
+
 [CheckShipping](tools/inspect/CheckShipping.java) drives real launch payloads,
 landing pads, SectorInfo and Universe.runTurn. Replay
 `cargo test --locked --lib sector_shipments_redirect -- --test-threads=1`

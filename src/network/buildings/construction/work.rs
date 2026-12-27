@@ -393,3 +393,25 @@ pub(crate) fn contribute(
         occupied,
     })
 }
+
+/// Control.playSector uses both optional Build.validPlace flags set to
+/// false when transplanting a ruin. Footprint and unit checks still run.
+pub(crate) fn ruin_fits(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
+    {
+        let rules = world.wave_rules.read();
+        if rules.is_over_placement_limit(p.block, usize::MAX, team)
+            && rules.is_over_placement_limit(
+                p.block,
+                live_team_building_count(world, team, p.block),
+                team,
+            )
+        {
+            return false;
+        }
+    }
+    block_footprint(world, p.position, p.block).is_some_and(|cells| {
+        sites::terrain(world, team, p.block, p.position, p.rotation, &cells)
+            && replacement::fits(world, team, p.position, p.block, p.rotation, &cells)
+            && !occupied_by_ground_unit(world, p.position, p.block)
+    })
+}

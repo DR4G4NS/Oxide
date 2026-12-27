@@ -45,7 +45,7 @@ fn generate_stats(name: &str, ty: &str) {
     // These two files use the original exporter's human-readable headers.
     let keys: Vec<_> = match name {
         "block_placement" => "size group replaceable always_replace rotate quick_rotate privileged any_replace family kind synthetic allow_repair instant_build breakable overlap can_pick_up can_create_payload",
-        "block_pathing" => "synthetic fills_tile force_dark",
+        "block_pathing" => "synthetic fills_tile force_dark is_static",
         _ => header.strip_prefix("# id").expect("content stats keys"),
     }.split_whitespace().collect();
     let mut rows = String::from("[\n");

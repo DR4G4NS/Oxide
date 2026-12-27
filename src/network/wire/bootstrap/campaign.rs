@@ -11,7 +11,7 @@ use crate::{
         core_inventory::core_item_capacity, economy::items_for_team_mut,
         simulation::campaign as progress, world::team_core_snapshot,
     },
-    state::campaign::{Base, Campaign},
+    state::campaign::{Base, Campaign, Origin},
 };
 use dashmap::DashMap;
 use std::{
@@ -231,6 +231,21 @@ pub(super) fn rules(json: &str, id: &str) -> (WaveRules, Vec<String>) {
     (r, warnings)
 }
 
+/// Read a lost sector as an isolated map. Loading its entities into
+/// the new round would revive its units, player bodies and controllers.
+fn ruins_world(w: &DynamicWorld, id: &str, base: &Base) -> Result<DynamicWorld> {
+    let path = base_path(&w.save_path, id, base)?;
+    let template = crate::engine::world_stream::replace_map_from_msav(
+        crate::engine::world_stream::embedded_template(),
+        &fs::read(&path)?,
+    )?;
+    let state = crate::state::game_state::GameState {
+        simulation_version: w.game_state.simulation_version,
+        ..Default::default()
+    };
+    super::prepare_round(&state, template, id.to_owned(), path, None)
+}
+
 pub(super) fn transition(
     old: &DynamicWorld,
     world: &DynamicWorld,
@@ -238,8 +253,9 @@ pub(super) fn transition(
     pending: &mut PendingArchives,
 ) -> Result<Option<GameMode>> {
     let mut campaign = progress::snapshot(old);
-    if let Some(id) = campaign.active.take() {
-        let base = campaign.bases.get_mut(&id).unwrap();
+    let previous = campaign.active.take();
+    if let Some(id) = previous.as_deref() {
+        let base = campaign.bases.get_mut(id).unwrap();
         if base.has_core {
             let team = old.wave_rules.read().default_team;
             let active_pads = old.tiles.iter().any(|t| {
@@ -248,7 +264,12 @@ pub(super) fn transition(
                     && crate::network::buildings::landing::sample(&t, 0.) > 0.
             });
             base.freight.depart(active_pads);
-            base.archive = Some(pending.archive(old, &id)?);
+            base.archive = Some(pending.archive(old, id)?);
+        } else if id.starts_with("serpulo-")
+            && base.origin.is_some()
+            && launch.as_ref().is_none_or(|next| next.id != id)
+        {
+            base.archive = Some(pending.archive(old, id)?);
         }
     }
     let Some(Launch { id, resume }) = launch else {
@@ -268,6 +289,15 @@ pub(super) fn transition(
     }
     let mode = rules.effective_mode();
     let base = campaign.bases.entry(id.clone()).or_default();
+    let location = Origin {
+        core: team_core_snapshot(world, team)[0].position,
+        preset: preset(&id).map(|p| p.name.to_owned()),
+    };
+    let recover = !resume
+        && id.starts_with("serpulo-")
+        && !base.has_core
+        && base.losses > 0
+        && base.origin.as_ref() == Some(&location);
     base.has_core = true;
     base.attack = rules.attack_mode;
     base.waves = rules.waves_enabled;
@@ -277,6 +307,17 @@ pub(super) fn transition(
         1
     };
     drop(rules);
+    if recover {
+        if previous.as_deref() == Some(&id) {
+            progress::ruins::restore(old, world, location.core);
+        } else {
+            let ruins = ruins_world(world, &id, base)?;
+            progress::ruins::restore(&ruins, world, location.core);
+        }
+    }
+    if !resume || base.origin.is_none() {
+        base.origin = Some(location);
+    }
     let capacity = core_item_capacity(world, team);
     let mut items = items_for_team_mut(world, team);
     if resume {
