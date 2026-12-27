@@ -8448,12 +8448,29 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     );
     let mut shockwave_power = std::collections::HashMap::new();
     shockwave_power.insert(shockwave_position, 1.0);
-    assert!(simulate_shockwave_towers(&world, 6.0, &shockwave_power));
+    use crate::network::combat::shockwave::advance as simulate_shockwave_towers;
+    let previous_time = *world.game_state.simulation_time.read();
+    *world.game_state.simulation_time.write() = 6.;
+    assert!(simulate_shockwave_towers(
+        &world,
+        &connections,
+        6.0,
+        &shockwave_power
+    ));
+    assert!(world.projectiles.contains_key(&4_900_001));
+    *world.game_state.simulation_time.write() = 8.;
+    assert!(simulate_shockwave_towers(
+        &world,
+        &connections,
+        2.,
+        &shockwave_power
+    ));
     assert!(!world.projectiles.contains_key(&4_900_001));
     let shockwave = world.tiles.get(&shockwave_position).unwrap();
     assert_eq!(shockwave.production_progress, 0.0);
     assert!((shockwave.liquid_amount - 14.85).abs() < 0.0001);
     drop(shockwave);
+    *world.game_state.simulation_time.write() = previous_time;
 
     let mine_position = ((i32::from(SPAWN_X) + 40) << 16) | i32::from(SPAWN_Y);
     let mut mine = base_building_tombstone(&BaseBuildingState {

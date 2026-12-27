@@ -369,7 +369,10 @@ impl WorldView<'_> {
     }
 
     fn building_sensor(&self, tile: &DynamicTile, item: LAccess) -> SensorValue {
-        use crate::{game::building::FORCE, network::combat::force};
+        use crate::{
+            game::building::{FORCE, SHOCKWAVE},
+            network::combat::{force, shockwave},
+        };
         use LAccess::*;
         let block = tile.block;
         let stats = content::block_stats(block);
@@ -409,6 +412,13 @@ impl WorldView<'_> {
             X => num(f64::from(tile.position >> 16) + offset),
             Y => num(f64::from(tile.position as i16) + offset),
             Size => num(size),
+            Progress if block == SHOCKWAVE.block => {
+                num(tile.production_progress / SHOCKWAVE.reload)
+            }
+            Heat if block == SHOCKWAVE.block => num(tile.transport_progress),
+            Efficiency if block == SHOCKWAVE.block => num(shockwave::efficiency(tile)),
+            Ammo | Shield if block == SHOCKWAVE.block => NULL,
+            Range if block == SHOCKWAVE.block => num(0.),
             Range if block == FORCE.block => num(force::radius(tile) / 8.),
             Heat if block == FORCE.block => num(tile.production_progress),
             Shield if block == FORCE.block => num(force::remaining(tile)),

@@ -35,6 +35,7 @@ use crate::network::combat::point_segment_distance;
 use crate::network::combat::projectile_direct_heal_percent;
 use crate::network::combat::resolve_manual_aim;
 use crate::network::combat::retusa_mine_shots_between;
+use crate::network::combat::shockwave::advance as simulate_shockwave_towers;
 use crate::network::combat::simulate_base_menders;
 use crate::network::combat::simulate_drowning;
 use crate::network::combat::simulate_player_combat;
@@ -96,7 +97,6 @@ use crate::network::economy::simulate_regen_projectors;
 use crate::network::economy::simulate_repair_and_cargo;
 use crate::network::economy::simulate_separators;
 use crate::network::economy::simulate_shock_mines;
-use crate::network::economy::simulate_shockwave_towers;
 use crate::network::economy::simulate_unit_factories;
 use crate::network::economy::spec::{
     accept_logistics_item_from, angle_near, generator_fuel, inventory_add, inventory_count,
@@ -759,7 +759,7 @@ pub fn spawn_world_simulation(
                 delta,
                 &power,
             );
-            dirty |= simulate_shockwave_towers(&world, delta, &power);
+            dirty |= simulate_shockwave_towers(&world, &connections, delta, &power);
             // P1-B2: Java runs `Groups.bullet.update/collide` after all unit
             // updates; bullet-applied statuses must not affect movement/weapons
             // until the following tick's StatusComp pass.

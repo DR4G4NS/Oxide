@@ -1638,27 +1638,19 @@ pub fn encode_shockwave_tower_sync(
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
-    let has_cyanogen = tile.stored_liquid == CYANOGEN_LIQUID && tile.liquid_amount > 0.0001;
-    let efficiency = power.get(&tile.position).copied().unwrap_or(0.0) * f32::from(has_cyanogen);
+    let efficiency = crate::network::combat::shockwave::efficiency(tile);
     super::base::header(output, tile, 14)?;
-    output.write_s(0)?;
-    output.write_f(efficiency)?;
-    if has_cyanogen {
-        output.write_s(1)?;
-        output.write_s(CYANOGEN_LIQUID)?;
-        output.write_f(tile.liquid_amount)?;
-    } else {
-        output.write_s(0)?;
-    }
-    super::base::finish(
+    write_power_module(
         output,
         tile,
-        (efficiency.clamp(0.0, 1.0) * 255.0) as u8,
-        255,
+        power
+            .get(&tile.position)
+            .copied()
+            .unwrap_or(tile.power_stored),
     )?;
-    Ok(())
+    write_liquid_module(output, tile)?;
+    let quantized = (efficiency * 255.) as u8;
+    super::base::finish(output, tile, quantized, quantized)
 }
 
 pub fn encode_shock_mine_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::Result<()> {

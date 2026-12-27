@@ -266,3 +266,20 @@ pub(crate) struct ForceStats {
 }
 
 pub(crate) const FORCE: ForceStats = include!(concat!(env!("OUT_DIR"), "/force_stats.rs"))[0];
+
+#[derive(Clone, Copy)]
+pub(crate) struct ShockwaveStats {
+    pub block: i16,
+    pub range: f32,
+    pub reload: f32,
+    pub damage: f32,
+    pub falloff: f32,
+    pub interval: f32,
+    pub cooldown: f32,
+    pub power: f32,
+    pub capacity: f32,
+    pub liquid: i16,
+    pub rate: f32,
+}
+pub(crate) const SHOCKWAVE: ShockwaveStats =
+    include!(concat!(env!("OUT_DIR"), "/shockwave_stats.rs"))[0];

@@ -113,6 +113,42 @@ pub(super) fn intercept(world: &DynamicWorld, id: i32, absorbed: bool) -> Option
     }
 }
 
+/// A shockwave and a point-defense round both reduce damage. A lethal
+/// interception runs the normal despawn callback, including child rounds.
+pub(super) fn damage(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    id: i32,
+    amount: f32,
+) {
+    let lethal = world.projectiles.get_mut(&id).is_some_and(|mut p| {
+        if p.damage > amount {
+            p.damage -= amount;
+            false
+        } else {
+            true
+        }
+    });
+    if lethal {
+        if let Some(p) = intercept(world, id, false) {
+            let at = crate::network::economy::projectile_position(&p);
+            super::projectiles::despawn(world, out, &p, at);
+            super::secondary::on_remove(world, out, &p, at, false);
+        }
+    } else if let Some(p) = world
+        .game_state
+        .extras
+        .bullet_frame
+        .lock()
+        .as_mut()
+        .and_then(|q| q.removed.get_mut(&id))
+    {
+        if p.damage > amount {
+            p.damage -= amount;
+        }
+    }
+}
+
 pub(super) fn closest(world: &DynamicWorld, team: u8, at: (f32, f32), range: f32) -> Option<i32> {
     if world.projectiles.is_empty() {
         return None;

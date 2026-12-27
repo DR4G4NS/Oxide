@@ -72,7 +72,7 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
             0.,
         ),
         253 => (0.0, 1.0, 0.0, 0.0),
-        254 => (0.0, 100.0 / 60.0, 0.0, 0.0),
+        SHOCKWAVE_TOWER_BLOCK => (0., crate::game::building::SHOCKWAVE.power, 0., 0.),
         182 => (0.0, 1.8, 0.0, 0.0),
         183 => (0.0, 0.5, 0.0, 0.0),
         184 => (0.0, 4.0, 0.0, 0.0),
@@ -231,6 +231,9 @@ pub(crate) fn output_item_fits(
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     if !tile.enabled {
         return false;
+    }
+    if tile.block == SHOCKWAVE_TOWER_BLOCK {
+        return crate::network::combat::shockwave::requests_power(tile);
     }
     if is_pump(tile.block) {
         return super::pumps::requests_power(world, tile);
@@ -674,10 +677,12 @@ pub(crate) fn calculate_power_network(
         for index in component {
             let tile = &vertices[index].0;
             let mut supplied = status;
-            // An unavailable drill is excluded from demand. Its meter
-            // predicts coverage if it were to start drawing power now.
-            if super::drilling::handles(tile.block)
-                && !super::drilling::ready_for_power(tile, delta)
+            // Unavailable consumers estimate the coverage they would
+            // receive if they started drawing power now.
+            if (super::drilling::handles(tile.block)
+                && !super::drilling::ready_for_power(tile, delta))
+                || (tile.block == SHOCKWAVE_TOWER_BLOCK
+                    && !crate::network::combat::shockwave::supplied(tile))
             {
                 let extra = crate::game::content::block_stats(tile.block).power_usage
                     * (delta * tile.modifiers.time_scale);

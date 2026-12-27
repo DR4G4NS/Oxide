@@ -110,7 +110,7 @@ pub(crate) use support::{
     block_can_emp_boost, block_is_suppressable, building_heal_suppressed, building_time_scale,
     lerp_delta, projectile_building_hit, projectile_position, segment_intersects_circle,
     simulate_auto_doors, simulate_navanax_suppression, simulate_radars, simulate_regen_projectors,
-    simulate_shield_walls, simulate_shock_mines, simulate_shockwave_towers,
+    simulate_shield_walls, simulate_shock_mines,
 };
 pub(crate) use support::{
     CYANOGEN_LIQUID, FORCE_PROJECTOR_BLOCK, HYDROGEN_LIQUID, REGEN_PROJECTOR_BLOCK,

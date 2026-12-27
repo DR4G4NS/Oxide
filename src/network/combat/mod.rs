@@ -72,6 +72,7 @@ mod missile_tests;
 mod motion;
 pub(crate) mod mounts;
 mod projectiles;
+pub(crate) mod shockwave;
 pub(crate) use projectiles::{
     encode_create_bullet_payload, encode_projectile_replay_payload, enemy_projectile_volley,
     naval_weapon_volleys, projectile_armor_multiplier, projectile_building_damage_multiplier,

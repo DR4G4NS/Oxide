@@ -139,6 +139,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
          str(REPO_ROOT / "tools/inspect/CheckMixedDefense.java"),
+         str(REPO_ROOT / "tools/inspect/CheckShockwave.java"),
+         str(REPO_ROOT / "tools/inspect/CheckShockwavePower.java"),
          str(REPO_ROOT / "tools/inspect/CheckSupportTurrets.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectors.java"),
          str(REPO_ROOT / "tools/inspect/CheckBelts.java"),
@@ -730,6 +732,14 @@ def main() -> int:
             "artillery_over_multiple_core_cells_matches_the_shot_and_blast_radius",
             "guiding_and_healing_projectiles_choose_the_versioned_aim_before_weaving",
         ], "CheckProjectileMotion", f"OK Bullet motion and guidance build={target.build} samples=14110")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SHOCKWAVE_FIXTURES", [
+            "shockwaves_gate_ready_scans_on_power_cyanogen_and_hittable_rounds",
+        ], "CheckShockwave",
+            f"OK shockwave build={target.build} cases=12 ticks=17280 shots=183900 removed=776 "
+            "reduced=910 waves=93 large=56 snapshots=144 reloads=12")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SHOCKWAVE_FIXTURES", [
+            "shockwave_demand_keeps_idle_ready_towers_off_the_battery",
+        ], "CheckShockwavePower", f"OK shockwave power build={target.build} graphs=144 active=72")
         fixture_probe(jar_path, tmp_path, "OXIDE_MIXED_DEFENSE_FIXTURES", [
             "unit_fields_share_the_physics_pass_with_projectors_and_point_defense",
         ], "CheckMixedDefense",

@@ -66,6 +66,11 @@ pub fn after_placement(
                 }
             }
         }
+        if block == crate::game::building::SHOCKWAVE.block {
+            if let Some(mut tile) = world.tiles.get_mut(&position) {
+                crate::network::combat::shockwave::initialize(&mut tile, &world.game_state);
+            }
+        }
         if block == crate::game::building::FORCE.block {
             if let Some(mut tile) = world
                 .tiles

@@ -31,7 +31,7 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         252 | 281 => Some(10.0),
         249 => Some(60.0),
         253 => Some(10.0),
-        254 => Some(15.0),
+        SHOCKWAVE_TOWER_BLOCK => Some(crate::game::building::SHOCKWAVE.capacity),
         286 => Some(20.0),
         287 => Some(40.0),
         288 => Some(50.0),
@@ -363,7 +363,7 @@ pub(crate) fn accept_liquid_from(
     if super::crafting::handles(target.block)
         || super::generators::handles(target.block)
         || super::drilling::handles(target.block)
-        || matches!(target.block, 193 | 194 | 249)
+        || matches!(target.block, 193 | 194 | 249 | SHOCKWAVE_TOWER_BLOCK)
     {
         return super::crafting::feed(&mut target, liquid, amount);
     }
@@ -434,9 +434,6 @@ pub(crate) fn accept_liquid_from(
         target.stored_liquid = -1;
     }
     if target.block == REGEN_PROJECTOR_BLOCK && liquid != HYDROGEN_LIQUID {
-        return 0.0;
-    }
-    if target.block == SHOCKWAVE_TOWER_BLOCK && liquid != CYANOGEN_LIQUID {
         return 0.0;
     }
     if matches!(target.block, 315 | 316) && liquid != 3 {

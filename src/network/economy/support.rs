@@ -245,7 +245,7 @@ pub(crate) fn simulate_regen_projectors(
     changed
 }
 
-pub(crate) const SHOCKWAVE_TOWER_BLOCK: i16 = 254;
+pub(crate) const SHOCKWAVE_TOWER_BLOCK: i16 = crate::game::building::SHOCKWAVE.block;
 pub(crate) const CYANOGEN_LIQUID: i16 = 10;
 
 pub(crate) fn projectile_position(projectile: &Projectile) -> (f32, f32) {
@@ -261,87 +261,6 @@ pub(crate) fn projectile_position(projectile: &Projectile) -> (f32, f32) {
         projectile.source_x + (projectile.target_x - projectile.source_x) * progress,
         projectile.source_y + (projectile.target_y - projectile.source_y) * progress,
     )
-}
-
-pub(crate) fn simulate_shockwave_towers(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == SHOCKWAVE_TOWER_BLOCK)
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let has_cyanogen =
-            snapshot.stored_liquid == CYANOGEN_LIQUID && snapshot.liquid_amount > 0.0001;
-        let efficiency =
-            power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0) * f32::from(has_cyanogen);
-        let scaled_delta = delta_ticks * snapshot.modifiers.time_scale;
-        let mut ready = false;
-        if let Some(mut tower) = world.tiles.get_mut(&key) {
-            tower.transport_progress =
-                (tower.transport_progress - scaled_delta / 80.0).clamp(0.0, 1.0);
-            if tower.production_progress < 80.0 && efficiency > 0.0 {
-                tower.production_progress =
-                    (tower.production_progress + scaled_delta * efficiency).min(80.0);
-                let consumed = (1.5 / 60.0 * scaled_delta * efficiency).min(tower.liquid_amount);
-                tower.liquid_amount -= consumed;
-                if tower.liquid_amount <= 0.0001 {
-                    tower.liquid_amount = 0.0;
-                    tower.stored_liquid = -1;
-                }
-                changed = true;
-            }
-            ready = tower.production_progress >= 80.0 && efficiency > 0.0;
-        }
-        if !ready {
-            continue;
-        }
-        let x = (snapshot.position >> 16) as i16 as f32 * 8.0;
-        let y = snapshot.position as i16 as f32 * 8.0;
-        let targets: Vec<_> = world
-            .projectiles
-            .iter()
-            .filter(|projectile| projectile.team != snapshot.team)
-            .filter(|projectile| {
-                let (bullet_x, bullet_y) = projectile_position(projectile);
-                (bullet_x - x).abs() <= 170.0 && (bullet_y - y).abs() <= 170.0
-            })
-            .map(|projectile| *projectile.key())
-            .collect();
-        if targets.is_empty() {
-            continue;
-        }
-        let wave_damage = 160.0f32.min(160.0 * 20.0 / targets.len() as f32);
-        for projectile_id in targets {
-            let remove = if let Some(mut projectile) = world.projectiles.get_mut(&projectile_id) {
-                if projectile.damage > wave_damage {
-                    projectile.damage -= wave_damage;
-                    false
-                } else {
-                    true
-                }
-            } else {
-                false
-            };
-            if remove {
-                world.projectiles.remove(&projectile_id);
-            }
-        }
-        if let Some(mut tower) = world.tiles.get_mut(&key) {
-            tower.production_progress = 0.0;
-            tower.transport_progress = 1.0;
-        }
-        changed = true;
-    }
-    changed
 }
 
 pub(crate) const SHOCK_MINE_BLOCK: i16 = 250;

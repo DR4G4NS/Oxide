@@ -2,7 +2,6 @@
 //! update, so every mount sees the same candidate positions for one tick.
 use super::*;
 use crate::game::within;
-use crate::network::economy::projectile_position;
 
 use super::super::contacts;
 
@@ -60,21 +59,7 @@ pub(in crate::network::combat) fn intercept(
     id: i32,
     damage: f32,
 ) {
-    let destroyed = world.projectiles.get_mut(&id).is_some_and(|mut p| {
-        if p.damage > damage {
-            p.damage -= damage;
-            false
-        } else {
-            true
-        }
-    });
-    if destroyed {
-        if let Some(p) = contacts::intercept(world, id, false) {
-            let at = projectile_position(&p);
-            super::super::projectiles::despawn(world, out, &p, at);
-            super::super::secondary::on_remove(world, out, &p, at, false);
-        }
-    }
+    contacts::damage(world, out, id, damage);
     // The weapon's shot pitch advances Arc's global RNG even when headless.
     world.game_state.extras.destruction.lock().rand.next_float();
 }
