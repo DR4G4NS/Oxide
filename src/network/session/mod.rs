@@ -29,11 +29,9 @@ use crate::network::listener::encode_rotate_block_frame;
 use crate::network::listener::encode_take_items_frame;
 use crate::network::listener::encode_tile_config_frame;
 use crate::network::listener::encode_transfer_item_to_frame;
-use crate::network::listener::handle_client_command;
 use crate::network::listener::player_team;
 use crate::network::listener::request_block_snapshot_target;
 use crate::network::listener::respawn_session_player;
-use crate::network::listener::send_message_to_player;
 use crate::network::listener::unit_control_allowed;
 use crate::network::listener::valid_client_noop_payload;
 use crate::network::listener::withdraw_items_to_player;
@@ -132,6 +130,7 @@ pub async fn handle_tcp(
     store: WorldStore,
     udp_socket: Arc<UdpSocket>,
 ) -> std::io::Result<()> {
+    let opened = std::time::Instant::now();
     socket.set_nodelay(true)?;
     let (mut reader, mut writer) = socket.into_split();
     let mut inbound = replay::FrameReader::default();
@@ -379,13 +378,17 @@ pub async fn handle_tcp(
             }
             continue;
         }
-        if !record_inbound_game_packet(&mut packet_rate, &packet_data) {
+        if !record_inbound_game_packet(
+            &mut packet_rate,
+            &packet_data,
+            admin.limits().packet_spam_limit,
+        ) {
             let ip = peer.ip().to_string();
             warn!(
                 "Blacklisting IP {} as potential DOS attack - packet spam",
                 ip
             );
-            admin.add_dos_ban(&ip);
+            admin.blacklist_flood(&ip);
             return Err(Error::new(
                 ErrorKind::ConnectionAborted,
                 "packet spam limit exceeded",
@@ -1037,11 +1040,9 @@ pub async fn handle_tcp(
                 use crate::network::listener::encode_take_items_frame;
                 use crate::network::listener::encode_tile_config_frame;
                 use crate::network::listener::encode_transfer_item_to_frame;
-                use crate::network::listener::handle_client_command;
                 use crate::network::listener::player_team;
                 use crate::network::listener::request_block_snapshot_target;
                 use crate::network::listener::respawn_session_player;
-                use crate::network::listener::send_message_to_player;
                 use crate::network::listener::unit_control_allowed;
                 use crate::network::listener::valid_client_noop_payload;
                 use crate::network::listener::withdraw_items_to_player;
@@ -1390,58 +1391,41 @@ pub async fn handle_tcp(
             Ok(Packet::Unknown {
                 id: SEND_CHAT_PACKET_ID,
                 payload,
-            }) if joined => {
-                if let Ok(message) = decode_typeio_string(&payload) {
-                    // Official chat (NetClient.chat): rate limit
-                    // `chatRate.allow(2000, chatSpamLimit)`, then commands
-                    // starting with '/' are handled by netServer.clientCommands;
-                    // plain messages broadcast via SendMessageCallPacket2.
-                    let sender = session_player.as_ref().cloned();
-                    if let Some(mut player) = sender {
-                        if !player.chat_rate.allow(2000, 2) {
-                            send_message_to_player(
-                                &connections,
-                                player.id,
-                                "[scarlet]You are sending messages too quickly.",
-                            );
-                            continue;
+            }) if joined && !awaiting_confirm => {
+                let Some(player) = session_player.as_mut() else {
+                    continue;
+                };
+                player.admin = login.as_ref().is_some_and(ClientLogin::is_admin);
+                match receive_chat(
+                    &world,
+                    &connections,
+                    player,
+                    &payload,
+                    &admin,
+                    opened.elapsed(),
+                )? {
+                    ChatAction::Handled => {}
+                    ChatAction::Refresh => {
+                        replay::refresh_world(&mut writer, &world, player, player.admin).await?;
+                        refreshing = true;
+                        awaiting_confirm = true;
+                    }
+                    ChatAction::Disconnect {
+                        reason,
+                        duration,
+                        blacklist,
+                        warning,
+                    } => {
+                        let ip = peer.ip().to_string();
+                        if blacklist {
+                            admin.blacklist_flood(&ip);
                         }
-                        info!("<{}> {}", player.name, message);
-                        if message.starts_with('/') {
-                            if handle_client_command(
-                                &world,
-                                &connections,
-                                &mut player,
-                                &message,
-                                &admin,
-                            ) {
-                                replay::refresh_world(
-                                    &mut writer,
-                                    &world,
-                                    &player,
-                                    login.as_ref().is_some_and(ClientLogin::is_admin),
-                                )
-                                .await?;
-                                refreshing = true;
-                                awaiting_confirm = true;
-                            }
-                            if let Some(updated) = session_player.as_mut() {
-                                *updated = player;
-                            }
-                            continue;
+                        admin.handle_kicked(&player.uuid, &ip, duration);
+                        if let Some(frame) = warning {
+                            writer.write_all(&frame).await?;
                         }
-                        let frame = encode_chat_message2_frame(&player, &message)?;
-                        broadcast(&connections, frame);
-                    } else {
-                        info!("<{}> {}", peer, message);
-                        let response = encode_typeio_string(&format!(
-                            "[accent]<{}>[] {}",
-                            peer.ip(),
-                            message
-                        ))?;
-                        let frame =
-                            frame_generated_packet(SEND_MESSAGE_PACKET_ID, &response, false)?;
-                        broadcast(&connections, frame);
+                        writer.write_all(&kick_reason_frame(&reason)?).await?;
+                        return Ok(());
                     }
                 }
             }

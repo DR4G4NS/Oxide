@@ -16638,7 +16638,7 @@ fn item_bridge_transfers_across_linked_endpoints() {
 
 #[test]
 fn chat_rate_limiter_allows_spam_limit_per_window() {
-    // Official NetClient.chatRate: 2 messages per 2000 ms window.
+    // A custom two-packet window must be shared by all session copies.
     let mut limiter = ChatRateLimiter::new();
     let mut copy = limiter.clone();
     assert!(limiter.allow(2000, 2));
@@ -19922,19 +19922,20 @@ fn p109_arcnet_keepalive_timeout_and_dos_gates() {
     assert!(!admin.is_dos_blacklisted("203.0.113.10"));
 
     let mut rate = ChatRateLimiter::new();
+    let limit = admin.limits().packet_spam_limit;
     let keepalive = vec![FRAMEWORK_MESSAGE_ID as u8, KEEP_ALIVE];
-    for _ in 0..(PACKET_SPAM_LIMIT + 5) {
+    for _ in 0..(limit + 5) {
         assert!(
-            record_inbound_game_packet(&mut rate, &keepalive),
+            record_inbound_game_packet(&mut rate, &keepalive, limit),
             "framework KeepAlive must not count toward packet spam"
         );
     }
     let game = vec![CLIENT_SNAPSHOT_PACKET_ID, 0, 0];
-    for _ in 0..PACKET_SPAM_LIMIT {
-        assert!(record_inbound_game_packet(&mut rate, &game));
+    for _ in 0..limit {
+        assert!(record_inbound_game_packet(&mut rate, &game, limit));
     }
     assert!(
-        !record_inbound_game_packet(&mut rate, &game),
+        !record_inbound_game_packet(&mut rate, &game, limit),
         "burst over packetSpamLimit in 3 s must close"
     );
 }
@@ -22855,6 +22856,8 @@ fn core_only_deposits_do_not_restrict_withdrawals_or_consume_the_deposit_window(
         assert_eq!(deposit(&mut actor, &mut limiter).is_some(), n);
     }
     assert_eq!(actor.carried_amount, 1);
+    // Arc Ratekeeper expires a zero-length window at the next millisecond.
+    limiter.advance_window(std::time::Duration::from_millis(1));
     world.wave_rules.write().item_deposit_cooldown = 0.;
     assert_eq!(deposit(&mut actor, &mut limiter), Some((pos, 0, 1)));
     let target = crate::network::wire::transfer::item_storage_target(&world, pos).unwrap();

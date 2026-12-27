@@ -103,7 +103,7 @@ pub struct SessionPlayer {
     pub weapon_aim: Option<(f32, f32)>,
     /// Whether this player is a registered admin (Player.writeSync admin flag).
     pub admin: bool,
-    /// Official chat spam limit (NetClient.chatRate: 2 msgs / 2 s).
+    /// Chat packet counter shared by session copies, independent of text filters.
     pub chat_rate: crate::network::wire::ChatRateLimiter,
 }
 

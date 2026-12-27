@@ -998,6 +998,19 @@ pub(crate) fn encode_info_message_frame(message: &str) -> std::io::Result<Vec<u8
     frame_generated_packet(INFO_MESSAGE_PACKET_ID, &payload, false)
 }
 
+pub(crate) fn player_message_frame(
+    formatted: &str,
+    raw: Option<&str>,
+    sender_id: Option<i32>,
+) -> std::io::Result<Vec<u8>> {
+    use crate::network::codec::Writes;
+    let mut payload = Vec::new();
+    payload.write_typeio_string(Some(formatted))?;
+    payload.write_typeio_string(raw)?;
+    payload.write_i(sender_id.unwrap_or(-1))?;
+    frame_generated_packet(SEND_MESSAGE_2_PACKET_ID, &payload, false)
+}
+
 pub(crate) fn encode_info_toast_frame(message: &str, duration: f32) -> std::io::Result<Vec<u8>> {
     let mut payload = Vec::new();
     payload.write_typeio_string(Some(message))?;

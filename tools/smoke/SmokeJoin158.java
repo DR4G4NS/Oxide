@@ -209,9 +209,6 @@ public final class SmokeJoin158 {
                         ping.time = 123_456_789L;
                         connection.sendTCP(ping);
 
-                        SendChatMessageCallPacket chat = new SendChatMessageCallPacket();
-                        chat.message = "smoke-chat-158";
-                        connection.sendTCP(chat);
                     }
                 } else if (object instanceof PlayerSpawnCallPacket) {
                     joinedTraffic.countDown();
@@ -358,6 +355,11 @@ public final class SmokeJoin158 {
                     "ok consoleSay=true consoleGameOver=true consoleKick=true");
                 return;
             }
+            // NetClient discards chat received in a connection's first 500 ms.
+            Thread.sleep(550);
+            SendChatMessageCallPacket chat = new SendChatMessageCallPacket();
+            chat.message = "smoke-chat-158";
+            client.sendTCP(chat);
             if (!interactionResponses.await(5, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "missing ping/chat responses=" + interactionResponses.getCount()

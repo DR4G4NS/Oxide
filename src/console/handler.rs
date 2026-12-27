@@ -869,11 +869,31 @@ impl ConsoleHandler {
             println!("| maxPlayers: {}", self.admin.get_player_limit());
             println!("| strict: {}", self.admin.strict_connections());
             println!("| enableVotekick: {}", self.admin.votekick_enabled());
+            for (key, value) in self.admin.limits().entries() {
+                println!("| {key}: {value}");
+            }
         };
         let Some(key) = key else {
             show_all();
             return;
         };
+        if let Some((name, current)) = self
+            .admin
+            .limits()
+            .entries()
+            .into_iter()
+            .find(|(name, _)| key.eq_ignore_ascii_case(name))
+        {
+            if let Some(value) = value {
+                match self.admin.set_limit(name, value) {
+                    Ok(()) => println!("{name} set to {value}."),
+                    Err(message) => warn!("Invalid value for {name}, {message}"),
+                }
+            } else {
+                println!("'{name}' is currently {current}.");
+            }
+            return;
+        }
         let normalized = key.to_lowercase();
         let matches = |name: &str| normalized == name;
         let known = matches("name")

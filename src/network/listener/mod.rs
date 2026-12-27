@@ -3,8 +3,11 @@ use crate::network::packets::{KickReason, Packet};
 use crate::state::administration::Administration;
 mod chat;
 mod votes;
+use crate::network::wire::encode::player_message_frame;
 use crate::state::game_state::{GameMode, GameState};
+#[cfg(test)]
 pub(crate) use chat::handle_client_command;
+pub(crate) use chat::{receive_chat, ChatAction};
 use dashmap::DashMap;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -198,7 +201,6 @@ pub(crate) const UDP_KEEPALIVE: std::time::Duration = std::time::Duration::from_
 /// `Administration.Config.packetSpamLimit` default and `Ratekeeper` window
 /// used by `ArcNetProvider.received` (`allow(3000, packetSpamLimit)`).
 pub(crate) const PACKET_SPAM_WINDOW_MS: u64 = 3000;
-pub(crate) const PACKET_SPAM_LIMIT: u32 = 300;
 
 /// The world stream a joining client receives: the template with the live team
 /// build plans and the live rules spliced in.
@@ -968,19 +970,6 @@ fn chat_message(sender: &SessionPlayer, message: &str, prefix: &str) -> std::io:
     player_message_frame(&formatted, Some(message), Some(sender.id))
 }
 
-fn player_message_frame(
-    formatted: &str,
-    raw: Option<&str>,
-    sender_id: Option<i32>,
-) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-    let mut payload = Vec::new();
-    payload.write_typeio_string(Some(formatted))?;
-    payload.write_typeio_string(raw)?;
-    payload.write_i(sender_id.unwrap_or(-1))?;
-    frame_generated_packet(SEND_MESSAGE_2_PACKET_ID, &payload, false)
-}
-
 pub fn framework_registration(kind: u8, connection_id: i32) -> [u8; 8] {
     let mut frame = [0u8; 8];
     frame[0..2].copy_from_slice(&(FRAMEWORK_PACKET_LEN as u16).to_be_bytes());
@@ -1032,11 +1021,15 @@ pub(crate) fn udp_needs_keepalive(
 
 /// `Ratekeeper.allow(3000, packetSpamLimit)` for game packets. Framework
 /// KeepAlive/Ping do not count (P1-09 adversarial).
-pub(crate) fn record_inbound_game_packet(rate: &mut ChatRateLimiter, packet_data: &[u8]) -> bool {
+pub(crate) fn record_inbound_game_packet(
+    rate: &mut ChatRateLimiter,
+    packet_data: &[u8],
+    limit: u32,
+) -> bool {
     if packet_data.is_empty() || packet_data[0] as i8 == FRAMEWORK_MESSAGE_ID {
         return true;
     }
-    rate.allow(PACKET_SPAM_WINDOW_MS, PACKET_SPAM_LIMIT)
+    limit == 0 || rate.allow(PACKET_SPAM_WINDOW_MS, limit)
 }
 
 /// Framework Ping body after `read_packet`: `[b -2][b 0][i32 id][b isReply]`.

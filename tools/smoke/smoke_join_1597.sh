@@ -42,13 +42,20 @@ elif [[ -n "${OXIDE_SMOKE_MAP_FILE:-}" ]]; then
 else
     cp "$project_dir/tools/smoke/smoke-world-158.json" "$save_file"
     # The lifecycle probe needs a living respawn core. The historical fixture's
-    # 240 HP core can lose the game before the Horizon kills the test player.
+    # 240 HP core can lose the game before the Zenith reaches the test player.
     python3 - "$save_file" <<'PY'
 import json, sys
 from pathlib import Path
 path = Path(sys.argv[1])
 world = json.loads(path.read_text())
 world["core_health"] = 6000
+# Keep the original ground attacker and bomber. A Zenith can also
+# hit the flying core ship, which the Horizon's bombs cannot target.
+world["enemies"].append(dict(
+    world["enemies"][1], id=3000002, unit_type=17, x=1280.0, y=800.0,
+    rotation=180.0, health=700.0, move_speed=1.7, attack_damage=14.0,
+    attack_reload_time=40.0, attack_range=140.0,
+))
 path.write_text(json.dumps(world))
 PY
 fi

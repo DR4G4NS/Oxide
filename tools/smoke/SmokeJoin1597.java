@@ -126,6 +126,25 @@ public final class SmokeJoin1597 {
         }
     }
 
+    private static boolean movedAfterRespawn(EntitySnapshotCallPacket packet, int id) {
+        try {
+            var bytes = (byte[])ENTITY_PACKET_DATA.get(packet);
+            var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+            if (in.readUnsignedShort() != 2 || in.readUnsignedShort() != in.available()
+                    || in.readInt() != id) return false;
+            if (!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Unit unit))
+                return false;
+            unit.id = id;
+            unit.readSync(arc.util.io.Reads.get(in));
+            unit.snapSync();
+            int playerId = in.readInt();
+            if (Boolean.getBoolean("smoke.events")) System.out.println("replacement " + id + " at " + unit.x + "," + unit.y + " player " + playerId + " expected " + Vars.player.id);
+            return playerId == Vars.player.id && unit.x == 328f && unit.y == 800f;
+        } catch (Exception error) {
+            throw new AssertionError("invalid respawn snapshot", error);
+        }
+    }
+
     /** Read the same per-team modules the original client receives while paused. */
     private static final class OperatorTrace {
         final CountDownLatch done = new CountDownLatch(1);
@@ -587,6 +606,10 @@ public final class SmokeJoin1597 {
         }
     }
 
+    // The normal battle test builds off the line between the Dagger and
+    // the core. A hostile shot must not interrupt a successful demolition.
+    static int wallY = 100;
+
     static ClientSnapshotCallPacket snapshot(
             Connection connection, int snapshotId, int planMode) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
@@ -613,11 +636,11 @@ public final class SmokeJoin1597 {
         if (planMode == 1 || planMode == 5) {
             int buildX = planMode == 1 ? 45 : 46;
             snapshot.plans.add(
-                new BuildPlan(buildX, 100, 0, Vars.content.block(216), null));
+                new BuildPlan(buildX, wallY, 0, Vars.content.block(216), null));
         } else if (planMode == 2) {
             BuildPlan breaking = new BuildPlan();
             breaking.x = 45;
-            breaking.y = 100;
+            breaking.y = wallY;
             breaking.breaking = true;
             snapshot.plans.add(breaking);
         } else if (planMode == 3) {
@@ -662,6 +685,7 @@ public final class SmokeJoin1597 {
         Refresh refresh=args.length>1 && args[1].equals("sync")?new Refresh():null;
         String role = args.length > 1 ? args[1] : "";
         boolean returning = role.startsWith("return-");
+        if (role.isEmpty()) wallY = 104;
         var pending = new java.util.concurrent.ArrayBlockingQueue<Packets.ConnectPacket>(1);
         boolean joinOnly = returning || role.equals("join-only");
         boolean consoleMode = args.length > 1 && args[1].equals("console");
@@ -720,13 +744,19 @@ public final class SmokeJoin1597 {
         AtomicBoolean beginBreakSeen = new AtomicBoolean();
         AtomicBoolean deconstructFinishSeen = new AtomicBoolean();
         CountDownLatch combatResponses = new CountDownLatch(2);
+        AtomicBoolean sawCoreBullet = new AtomicBoolean();
+        AtomicInteger coreBullet = new AtomicInteger(-1);
+        AtomicBoolean sawEnemyDeath = new AtomicBoolean();
+        AtomicBoolean sawPlayerDeath = new AtomicBoolean();
         CountDownLatch playerLifecycle = new CountDownLatch(2);
         CountDownLatch consolePackets = new CountDownLatch(4);
         AtomicBoolean confirmed = new AtomicBoolean();
         AtomicBoolean breakingStarted = new AtomicBoolean();
         AtomicBoolean miningStarted = new AtomicBoolean();
         AtomicBoolean deadBuildSent = new AtomicBoolean();
-        AtomicBoolean postRespawnMovementSent = new AtomicBoolean();
+        AtomicBoolean deadBuildAccepted = new AtomicBoolean();
+        AtomicInteger replacementUnit = new AtomicInteger(-1);
+        CountDownLatch respawnMovement = new CountDownLatch(1);
         AtomicInteger playerSpawns = new AtomicInteger();
         AtomicInteger streamId = new AtomicInteger(-1);
         AtomicInteger streamTotal = new AtomicInteger(-1);
@@ -790,6 +820,10 @@ public final class SmokeJoin1597 {
                                 || possession != null || refresh != null || mining != null) {
                             return;
                         }
+                        var core = (mindustry.world.blocks.storage.CoreBlock)Vars.world.tile(40, 100).block();
+                        coreBullet.set(core.unitType.weapons.first().bullet.id);
+                        System.out.println("SMOKE_OK spawn core=" + core.name + " ship=" + core.unitType.name
+                            + " bullet=" + coreBullet.get());
                         connection.sendUDP(snapshot(connection, 1, 1));
                         Thread buildUpdates = new Thread(() -> {
                             try {
@@ -808,16 +842,13 @@ public final class SmokeJoin1597 {
                         ping.time = 123_456_789L;
                         connection.sendTCP(ping);
 
-                        SendChatMessageCallPacket chat = new SendChatMessageCallPacket();
-                        chat.message = "smoke-chat-158";
-                        connection.sendTCP(chat);
                     }
                 } else if (trace != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
                     rpc.handled();
                     trace.check(rpc.rules);
                 } else if (object instanceof PlayerSpawnCallPacket) {
                     joinedTraffic.countDown();
-                    if (playerSpawns.incrementAndGet() >= 2) {
+                    if (playerSpawns.incrementAndGet() == 2) {
                         playerLifecycle.countDown();
                     }
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
@@ -848,13 +879,17 @@ public final class SmokeJoin1597 {
                         return;
                     }
                     Integer id = firstUnitId(entities);
-                    if (id != null && id >= 2_500_000 && id < 3_000_000
-                            && postRespawnMovementSent.compareAndSet(false, true)) {
+                    if (id == null || !sawPlayerDeath.get() || id == 2_000_000 + connection.getID()
+                            || id < 2_500_000 || id >= 3_000_000) return;
+                    if (replacementUnit.compareAndSet(-1, id)) {
                         ClientSnapshotCallPacket moved = snapshot(connection, 500, 0);
                         moved.unitID = id;
                         moved.x = 328f;
                         moved.viewX = 328f;
                         connection.sendUDP(moved);
+                    } else if (replacementUnit.get() == id && respawnMovement.getCount() > 0
+                            && movedAfterRespawn(entities, id)) {
+                        respawnMovement.countDown();
                     }
                 } else if (object instanceof StateSnapshotCallPacket state) {
                     if (operator != null && confirmed.get()) operator.check(state);
@@ -882,11 +917,13 @@ public final class SmokeJoin1597 {
                     consolePackets.countDown();
                 } else if (object instanceof BeginPlaceCallPacket packet) {
                     packet.handled();
-                    if (packet.x != 45 || packet.y != 100 || packet.result.id != 216) return;
+                    if (packet.x == 46 && packet.y == wallY) deadBuildAccepted.set(true);
+                    if (packet.x != 45 || packet.y != wallY || packet.result.id != 216) return;
                     if (beginPlaceSeen.compareAndSet(false, true)) constructionResponses.countDown();
                 } else if (object instanceof ConstructFinishCallPacket packet) {
                     packet.handled();
-                    if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != 100 || packet.block.id != 216) return;
+                    if (packet.tile != null && packet.tile.x == 46 && packet.tile.y == wallY) deadBuildAccepted.set(true);
+                    if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != wallY || packet.block.id != 216) return;
                     if (constructFinishSeen.compareAndSet(false, true)) constructionResponses.countDown();
                     if (mixed) return;
                     if (breakingStarted.compareAndSet(false, true)) {
@@ -905,11 +942,11 @@ public final class SmokeJoin1597 {
                     }
                 } else if (object instanceof BeginBreakCallPacket packet) {
                     packet.handled();
-                    if (packet.x != 45 || packet.y != 100) return;
+                    if (packet.x != 45 || packet.y != wallY) return;
                     if (beginBreakSeen.compareAndSet(false, true)) deconstructionResponses.countDown();
                 } else if (object instanceof DeconstructFinishCallPacket packet) {
                     packet.handled();
-                    if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != 100 || packet.block.id != 216) return;
+                    if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != wallY || packet.block.id != 216) return;
                     if (deconstructFinishSeen.compareAndSet(false, true)) deconstructionResponses.countDown();
                     if (mixed) return;
                     if (miningStarted.compareAndSet(false, true)) {
@@ -923,6 +960,14 @@ public final class SmokeJoin1597 {
                                     connection.sendUDP(snapshot(connection, id, 4));
                                     Thread.sleep(100);
                                 }
+                                // Leave the core's footprint so a surviving anti-air
+                                // attacker has a clear shot at the flying player.
+                                for (int id = 309; id <= 324 && !sawPlayerDeath.get(); id++) {
+                                    var exposed = snapshot(connection, id, 0);
+                                    exposed.x = exposed.viewX = 324f + (id - 308) * 5f;
+                                    connection.sendUDP(exposed);
+                                    Thread.sleep(100);
+                                }
                             } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                             }
@@ -932,14 +977,19 @@ public final class SmokeJoin1597 {
                     }
                 } else if (object instanceof CreateBulletCallPacket bullet) {
                     bullet.handled();
-                    if (bullet.type != null && bullet.type.id == 65) {
+                    if (Boolean.getBoolean("smoke.events"))
+                        System.out.println("bullet " + bullet.type.id + " team " + bullet.team.id + " at " + bullet.x + "," + bullet.y);
+                    if (bullet.type != null && bullet.type.id == coreBullet.get() && bullet.team == mindustry.game.Team.sharded
+                            && sawCoreBullet.compareAndSet(false, true)) {
                         combatResponses.countDown();
                     }
                 } else if (object instanceof UnitDeathCallPacket death) {
                     death.handled();
-                    if (death.uid == 3_000_000) {
+                    if (Boolean.getBoolean("smoke.events"))
+                        System.out.println("death " + death.uid + " player " + (2_000_000 + connection.getID()));
+                    if (death.uid == 3_000_000 && sawEnemyDeath.compareAndSet(false, true)) {
                         combatResponses.countDown();
-                    } else if (death.uid == 2_000_000 + connection.getID()) {
+                    } else if (death.uid == 2_000_000 + connection.getID() && sawPlayerDeath.compareAndSet(false, true)) {
                         playerLifecycle.countDown();
                         if (deadBuildSent.compareAndSet(false, true)) {
                             Thread deadBuild = new Thread(() -> {
@@ -1015,6 +1065,7 @@ public final class SmokeJoin1597 {
                 return;
             }
             if(refresh!=null){
+                Thread.sleep(550);
                 refresh.check(client,playerSpawns);
                 return;
             }
@@ -1043,6 +1094,7 @@ public final class SmokeJoin1597 {
                 return;
             }
             if (mixed) {
+                Thread.sleep(550);
                 if (Vars.state.rules.infiniteResources!=sandbox) throw new AssertionError("unexpected game mode");
                 System.out.println("MIXED_READY " + Version.buildString());
                 if (builder) {
@@ -1112,6 +1164,11 @@ public final class SmokeJoin1597 {
                     "ok consoleSay=true consoleGameOver=true consoleKick=true");
                 return;
             }
+            // NetClient discards chat received in a connection's first 500 ms.
+            Thread.sleep(550);
+            SendChatMessageCallPacket chat = new SendChatMessageCallPacket();
+            chat.message = "smoke-chat-158";
+            client.sendTCP(chat);
             if (!interactionResponses.await(5, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "missing ping/chat responses=" + interactionResponses.getCount()
@@ -1132,14 +1189,22 @@ public final class SmokeJoin1597 {
             if (!combatResponses.await(5, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "missing combat responses=" + combatResponses.getCount()
+                        + " coreBullet=" + sawCoreBullet + " enemyDeath=" + sawEnemyDeath
                         + " protocolError=" + client.getLastProtocolError());
             }
             if (!playerLifecycle.await(10, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "missing player death/respawn=" + playerLifecycle.getCount()
+                        + " playerDeath=" + sawPlayerDeath + " spawns=" + playerSpawns
                         + " protocolError=" + client.getLastProtocolError());
             }
+            if (!respawnMovement.await(4, TimeUnit.SECONDS)) {
+                throw new AssertionError("missing movement for replacement unit=" + replacementUnit);
+            }
             Thread.sleep(1200);
+            if (!deadBuildSent.get() || deadBuildAccepted.get()) {
+                throw new AssertionError("dead build sent=" + deadBuildSent + " accepted=" + deadBuildAccepted);
+            }
             if (!client.isConnected()) {
                 throw new AssertionError(
                     "connection closed after post-join packets: "
@@ -1152,7 +1217,7 @@ public final class SmokeJoin1597 {
                     + " beginPlace=true constructFinish=true"
                     + " beginBreak=true deconstructFinish=true"
                     + " mining=true createBullet=true unitDeath=true"
-                    + " playerDeath=true respawn=true deadBuildBlocked=true");
+                    + " playerDeath=true respawn=true respawnMovement=true deadBuildBlocked=true");
         } finally {
             client.stop();
         }

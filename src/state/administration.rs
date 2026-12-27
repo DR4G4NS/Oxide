@@ -5,7 +5,10 @@ mod history;
 mod identity;
 use identity::Identities;
 pub(crate) use identity::{ClientKey, ClientLogin};
+mod limits;
 mod names;
+pub(crate) use limits::ChatDecision;
+use limits::{LastMessage, Limits};
 pub(crate) mod votes;
 
 fn default_votekick_enabled() -> bool {
@@ -53,6 +56,7 @@ struct PersistedAdminData {
     whitelist_enabled: bool,
     #[serde(default = "default_votekick_enabled")]
     votekick_enabled: bool,
+    limits: Limits,
     admins: Vec<String>,
     identities: Identities,
     player_limit: u32,
@@ -121,6 +125,9 @@ pub struct Administration {
     pub whitelist: Arc<DashSet<String>>,
     pub whitelist_enabled: Arc<AtomicBool>,
     votekick_enabled: Arc<AtomicBool>,
+    limits: Arc<RwLock<Limits>>,
+    flood_ips: Arc<DashSet<String>>,
+    last_messages: Arc<RwLock<HashMap<String, LastMessage>>>,
     votes: Arc<parking_lot::Mutex<votes::Votes>>,
     pub admins: Arc<DashSet<String>>,
     identities: Arc<RwLock<Identities>>,
@@ -213,6 +220,9 @@ impl Administration {
             whitelist: Arc::new(DashSet::new()),
             whitelist_enabled: Arc::new(AtomicBool::new(false)),
             votekick_enabled: Arc::new(AtomicBool::new(true)),
+            limits: Arc::default(),
+            flood_ips: Arc::default(),
+            last_messages: Arc::default(),
             votes: Arc::default(),
             admins: Arc::new(DashSet::new()),
             identities: Default::default(),
@@ -254,10 +264,15 @@ impl Administration {
     /// checks `player.isLocal()`, which is false for every remote player in
     /// headless (including admins).
     fn install_default_action_filters(&self) {
+        let settings = self.limits.clone();
         let rates = self.interact_rates.clone();
         let kicks = self.pending_kicks.clone();
         let warnings = self.pending_warnings.clone();
         self.add_action_filter(Arc::new(move |action: &PlayerAction| {
+            let policy = *settings.read();
+            if !policy.anti_spam {
+                return true;
+            }
             // Official filter: only non-break/place/commandUnits actions are
             // rate-limited; NO admin exemption (isLocal() is false for all
             // remote players, admins included).
@@ -272,7 +287,7 @@ impl Administration {
                 .entry(action.player_uuid.clone())
                 .or_insert_with(InteractRateState::new);
             let elapsed = now.duration_since(state.window_start).as_millis();
-            if elapsed >= INTERACT_RATE_WINDOW_MILLIS {
+            if elapsed > u128::from(policy.interact_rate_window) * 1000 {
                 // New window: reset occurrences (official Ratekeeper window
                 // rollover).
                 state.window_start = now;
@@ -280,15 +295,15 @@ impl Administration {
                 state.kicked = false;
                 state.warned_at = None;
             }
-            state.occurrences += 1;
+            state.occurrences = state.occurrences.saturating_add(1);
             // Official Ratekeeper.allow(window, 25): first 25 allowed.
-            if state.occurrences <= INTERACT_RATE_LIMIT {
+            if state.occurrences <= policy.interact_rate_limit {
                 return true;
             }
             // Over the limit: kick at >60 occurrences for 30 s
             // (`player.kick("You are interacting with too many blocks.",
-            // 30000)`), otherwise warn every 120 s.
-            if state.occurrences > INTERACT_RATE_KICK {
+            // 30000)`), otherwise warn every 2 s.
+            if state.occurrences > policy.interact_rate_kick {
                 if !state.kicked {
                     state.kicked = true;
                     kicks.insert(action.player_uuid.clone(), now + KICK_DURATION);
@@ -359,7 +374,7 @@ impl Administration {
     pub fn is_banned(&self, ip: &str, uuid: &str) -> bool {
         self.banned_ips.contains(ip)
             || self.banned_uuids.contains(uuid)
-            || self.dos_banned_ips.contains(ip)
+            || self.is_dos_blacklisted(ip)
     }
 
     pub fn ban_ip(&self, ip: &str) {
@@ -532,7 +547,7 @@ impl Administration {
     // --- dos bans ---
 
     pub fn is_dos_blacklisted(&self, ip: &str) -> bool {
-        self.dos_banned_ips.contains(ip)
+        self.dos_banned_ips.contains(ip) || self.flood_ips.contains(ip)
     }
 
     pub fn add_dos_ban(&self, ip: &str) {
@@ -542,15 +557,24 @@ impl Administration {
     }
 
     pub fn remove_dos_ban(&self, ip: &str) -> bool {
+        let session = self.flood_ips.remove(ip).is_some();
         let removed = self.dos_banned_ips.remove(ip).is_some();
         if removed {
             self.persist_quiet();
             info!(target: "admin", "Removed DOS ban for IP: {}", ip);
         }
-        removed
+        removed || session
     }
 
     pub fn dos_banned_ips_list(&self) -> Vec<String> {
+        let mut values = self.saved_dos_bans();
+        values.extend(self.flood_ips.iter().map(|v| v.clone()));
+        values.sort();
+        values.dedup();
+        values
+    }
+
+    fn saved_dos_bans(&self) -> Vec<String> {
         let mut values: Vec<_> = self.dos_banned_ips.iter().map(|v| v.clone()).collect();
         values.sort();
         values
@@ -923,6 +947,7 @@ impl Administration {
             .store(data.whitelist_enabled, Ordering::Relaxed);
         self.votekick_enabled
             .store(data.votekick_enabled, Ordering::Relaxed);
+        *self.limits.write() = data.limits;
         {
             let mut identities = self.identities.write();
             identities.restore(data.identities);
@@ -984,11 +1009,12 @@ impl Administration {
             banned_names: self.banned_names_list(),
             name_patterns: self.name_patterns(),
             player_info: self.player_info.read().clone(),
-            dos_banned_ips: self.dos_banned_ips_list(),
+            dos_banned_ips: self.saved_dos_bans(),
             subnet_bans: self.subnet_bans_list(),
             whitelist: self.whitelist_list(),
             whitelist_enabled: self.is_whitelist_enabled(),
             votekick_enabled: self.votekick_enabled(),
+            limits: self.limits(),
             admins: self.admins_list(),
             identities: self.identities.read().clone(),
             player_limit: self.get_player_limit(),
@@ -1199,7 +1225,7 @@ struct InteractRateState {
     occurrences: u32,
     /// Whether the player was already over the kick threshold in this window.
     kicked: bool,
-    /// M11: last warning time (official `PlayerInfo.messageTimer`, 120 s).
+    /// M11: last warning time (official `PlayerInfo.messageTimer`, 2 s).
     warned_at: Option<std::time::Instant>,
 }
 
@@ -1214,16 +1240,10 @@ impl InteractRateState {
     }
 }
 
-/// Official defaults from Administration.java:543-547:
-/// antiSpam=headless(true), interactRateWindow=6s, interactRateLimit=25,
-/// interactRateKick=60.
-const INTERACT_RATE_WINDOW_MILLIS: u128 = 6_000;
-const INTERACT_RATE_LIMIT: u32 = 25;
-const INTERACT_RATE_KICK: u32 = 60;
 /// Official `player.kick(..., 30000)` duration for the anti-spam kick.
 const KICK_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
-/// Official `PlayerInfo.messageTimer.get(120f)` warning interval (seconds).
-const WARNING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
+/// Official `PlayerInfo.messageTimer.get(120f)` warning interval at 60 TPS.
+const WARNING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[cfg(test)]
 mod tests {
@@ -1582,7 +1602,7 @@ mod tests {
                 allowed += 1;
             }
         }
-        assert_eq!(allowed, INTERACT_RATE_LIMIT as usize);
+        assert_eq!(allowed, Limits::default().interact_rate_limit as usize);
         // M11: admins are NOT exempt — the official filter only checks
         // `player.isLocal()`, false for every remote player in headless.
         let mut admin_allowed = 0;
@@ -1592,7 +1612,10 @@ mod tests {
                 admin_allowed += 1;
             }
         }
-        assert_eq!(admin_allowed, INTERACT_RATE_LIMIT as usize);
+        assert_eq!(
+            admin_allowed,
+            Limits::default().interact_rate_limit as usize
+        );
         // Place/break/commandUnits are never rate-limited.
         for _ in 0..40 {
             let action =
@@ -1605,7 +1628,7 @@ mod tests {
     fn anti_spam_kicks_at_sixty_occurrences_and_warns_between() {
         let admin = Administration::new();
         // 25 allowed, 26..60 denied with a pending warning on the first
-        // denial (official messageTimer 120 s).
+        // denial (official messageTimer 2 s).
         for _ in 0..26 {
             let action = PlayerAction::new("uuid-spam".into(), false, ActionType::Configure);
             let _ = admin.allow_action(&action);
@@ -1620,7 +1643,7 @@ mod tests {
         );
         assert!(
             !admin.take_pending_warning("uuid-spam"),
-            "warning is rate-limited to once per 120 s"
+            "warning is rate-limited to once per 2 s"
         );
         // 61st occurrence -> the official kicks for 30 s.
         for _ in 0..35 {

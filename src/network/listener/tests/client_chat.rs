@@ -172,3 +172,169 @@ fn client_commands_route_colored_chat_and_private_usage_to_confirmed_recipients(
         std::fs::write(std::path::Path::new(&path).join("chat.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn chat_limits_separate_transport_commands_and_shared_text_history() {
+    use crate::network::codec::read_tcp_packet;
+    use std::time::Duration;
+    let (world, connections, _, _) = legacy_weapons_test_world();
+    let mut counts = [0usize; 6];
+    let mut data = Vec::new();
+    let mut run = |settings: [u8; 5], early: usize, messages: Vec<String>| {
+        let [role, enabled, limit, seconds, strikes] = settings;
+        let admin = test_admin();
+        admin.set_limit("antiSpam", &enabled.to_string()).unwrap();
+        admin
+            .set_limit("chatSpamLimit", &limit.to_string())
+            .unwrap();
+        admin
+            .set_limit("messageRateLimit", &seconds.to_string())
+            .unwrap();
+        admin
+            .set_limit("messageSpamKick", &strikes.to_string())
+            .unwrap();
+        let mut p = player();
+        p.id = 777;
+        p.color = 0x55cc88ff;
+        p.admin = role != 0;
+        p.uuid = format!("chat-{}", counts[0]);
+        p.name = "Tester".into();
+        if p.admin {
+            admin.add_admin(&p.uuid);
+        }
+        world.player_sessions.insert(p.unit_id, p.clone());
+        world.players.insert(p.unit_id, profile(&p, 1));
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        connections.insert(
+            connection_for_player(p.id),
+            handshake_pending("10.0.0.1", tx, tokio::sync::mpsc::unbounded_channel().0),
+        );
+        data.extend(settings);
+        data.push(early as u8);
+        data.push(messages.len() as u8);
+        counts[0] += 1;
+        let last = messages.len() - 1;
+        for (i, message) in messages.into_iter().enumerate() {
+            put(&mut data, message.as_bytes());
+            let payload = encode_typeio_string(&message).unwrap();
+            let age = Duration::from_millis(if i < early { 499 } else { 500 });
+            let result = receive_chat(&world, &connections, &mut p, &payload, &admin, age).unwrap();
+            let mut frame = rx.try_recv().ok();
+            let mut outcome = String::new();
+            counts[1] += 1;
+            if i < early {
+                assert!(frame.is_none());
+            }
+            match result {
+                ChatAction::Handled => {}
+                ChatAction::Refresh => panic!("unexpected world sync"),
+                ChatAction::Disconnect {
+                    reason,
+                    duration,
+                    blacklist,
+                    warning,
+                } => {
+                    assert_eq!(i, last);
+                    assert!(frame.is_none());
+                    frame = warning;
+                    match reason {
+                        KickReason::Kick => {
+                            assert!(blacklist);
+                            counts[4] += 1;
+                            outcome = format!("kick {} true", duration.as_millis());
+                        }
+                        KickReason::Custom(reason) => {
+                            assert!(!blacklist);
+                            counts[5] += 1;
+                            outcome = format!("{reason} {} false", duration.as_millis());
+                        }
+                        _ => panic!("wrong kick reason"),
+                    }
+                }
+            }
+            let packet = frame
+                .map(|bytes| read_tcp_packet(bytes.as_slice()).unwrap())
+                .unwrap_or_default();
+            if !packet.is_empty() {
+                assert_eq!(packet[0], SEND_MESSAGE_2_PACKET_ID);
+                let mut input = &packet[1..];
+                input.read_typeio_string().unwrap().unwrap();
+                if input.read_typeio_string().unwrap().is_some() {
+                    counts[2] += 1;
+                } else {
+                    counts[3] += 1;
+                }
+            }
+            assert!(rx.try_recv().is_err());
+            put(&mut data, &packet);
+            put(&mut data, outcome.as_bytes());
+        }
+        let _ = std::fs::remove_file(admin.file_path());
+    };
+    let list = |text: &[&str]| text.iter().map(|s| s.to_string()).collect();
+    run(
+        [0, 1, 20, 0, 3],
+        2,
+        (0..23).map(|i| format!("message {i}")).collect(),
+    );
+    run(
+        [0, 1, 20, 0, 3],
+        0,
+        list(&[
+            "hello",
+            "/t hello",
+            "hello",
+            "/t again",
+            "again",
+            "new\nline",
+            "newline",
+            "/help",
+        ]),
+    );
+    run(
+        [0, 1, 20, 5, 3],
+        0,
+        list(&["one", "/t two", "/help", "three", "four"]),
+    );
+    run(
+        [0, 1, 20, 5, 0],
+        0,
+        list(&["one", "two", "/t three", "four", "/vote n", "five"]),
+    );
+    run(
+        [0, 0, 20, 5, 1],
+        0,
+        list(&["one", "one", "/t one", "two", "three", "/help"]),
+    );
+    run(
+        [1, 1, 20, 5, 1],
+        0,
+        list(&["one", "one", "/a one", "/t one", "three", "/help"]),
+    );
+    run(
+        [1, 1, 2, 5, 1],
+        0,
+        list(&["/help", "/a permitted", "/a cap"]),
+    );
+    run([0, 0, 2, 0, 0], 0, list(&["/vote y", "/t test", "/help"]));
+    run([0, 1, 0, 0, 3], 0, list(&["/help"]));
+    run(
+        [0, 1, 20, 0, 3],
+        0,
+        vec![
+            "a".repeat(150),
+            "b".repeat(151),
+            "🌊".repeat(75),
+            "🌊".repeat(76),
+            "a\nb\nc".into(),
+            "/t  one\n two".into(),
+            "/he\nlp".into(),
+        ],
+    );
+    assert_eq!(counts, [10, 68, 41, 19, 4, 1]);
+    if let Some(path) = std::env::var_os("OXIDE_LIMIT_FIXTURES") {
+        let mut bytes = vec![counts[0] as u8];
+        bytes.extend(data);
+        std::fs::write(std::path::Path::new(&path).join("chat-limits.bin"), bytes).unwrap();
+    }
+}

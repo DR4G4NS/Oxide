@@ -196,3 +196,90 @@ pub(crate) fn handle_client_command(
     }
     false
 }
+
+use crate::network::packets::KickReason;
+use crate::state::administration::ChatDecision;
+use std::time::{Duration, Instant};
+
+#[derive(Debug)]
+pub(crate) enum ChatAction {
+    Handled,
+    Refresh,
+    Disconnect {
+        reason: KickReason,
+        duration: Duration,
+        blacklist: bool,
+        warning: Option<Vec<u8>>,
+    },
+}
+
+/// The transport cap includes commands. The text filter applies to public and
+/// team messages, with a shared history across both channels and reconnects.
+pub(crate) fn receive_chat(
+    world: &DynamicWorld,
+    connections: &DashMap<i32, PendingConnection>,
+    player: &mut SessionPlayer,
+    payload: &[u8],
+    admin: &Administration,
+    age: Duration,
+) -> std::io::Result<ChatAction> {
+    use crate::network::codec::Reads;
+    if age < Duration::from_millis(500) {
+        return Ok(ChatAction::Handled);
+    }
+    let limits = admin.limits();
+    if !player.chat_rate.allow(2_000, limits.chat_spam_limit) {
+        return Ok(ChatAction::Disconnect {
+            reason: KickReason::Kick,
+            duration: KickReason::Kick.cooldown(),
+            blacklist: true,
+            warning: None,
+        });
+    }
+    let mut input = payload;
+    let Ok(Some(raw)) = input.read_typeio_string() else {
+        return Ok(ChatAction::Handled);
+    };
+    if !input.is_empty() || raw.encode_utf16().count() > 150 {
+        return Ok(ChatAction::Handled);
+    }
+    let message = raw.replace('\n', "");
+    let command = message.starts_with('/');
+    if command && limits.log_commands {
+        tracing::info!("<{}> {}", player.name, message);
+    }
+    let filtered = if command {
+        message.strip_prefix("/t ").filter(|s| !s.is_empty())
+    } else {
+        Some(message.as_str())
+    };
+    if let Some(text) = filtered {
+        match admin.filter_chat(&player.uuid, player.admin, text, Instant::now()) {
+            ChatDecision::Allow => {}
+            ChatDecision::Suppress(warning) => {
+                send_message_to_player(connections, player.id, &warning);
+                return Ok(ChatAction::Handled);
+            }
+            ChatDecision::Kick(warning) => {
+                return Ok(ChatAction::Disconnect {
+                    reason: KickReason::Custom("You have been kicked for spamming.".to_owned()),
+                    duration: Duration::from_secs(120),
+                    blacklist: false,
+                    warning: Some(super::player_message_frame(&warning, None, None)?),
+                })
+            }
+        }
+    }
+    if command {
+        if handle_client_command(world, connections, player, &message, admin) {
+            return Ok(ChatAction::Refresh);
+        }
+    } else {
+        tracing::info!("<{}> {}", player.name, message);
+        super::broadcast(
+            connections,
+            super::encode_chat_message2_frame(player, &message)?,
+        );
+    }
+    Ok(ChatAction::Handled)
+}
