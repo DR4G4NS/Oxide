@@ -473,7 +473,7 @@ def main() -> int:
         ], "CheckSeparators", f"OK separation build={target.build} cases=20 ticks=21600 snapshots=180 reloads=40 drops=817")
         fixture_probe(jar_path, tmp_path, "OXIDE_REACTOR_FIXTURES", [
             "reactor_trace_checks_temperature_coolant_restart_and_failure_tick",
-        ], "CheckReactors", f"OK reactors build={target.build} cases=16 ticks=12351 snapshots=100 reloads=24 failures=4")
+        ], "CheckReactors", f"OK reactors build={target.build} cases=32 ticks=24866 snapshots=202 reloads=48 failures=8")
         fixture_probe(jar_path, tmp_path, "OXIDE_GENERATOR_FIXTURES", [
             "generator_trace_compares_burn_filters_inputs_solar_and_thermal_state",
         ], "CheckGenerators", f"OK generators build={target.build} cases=60 ticks=57600 snapshots=480 reloads=120")

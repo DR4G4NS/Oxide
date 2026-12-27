@@ -1415,35 +1415,7 @@ fn write_building_tail(
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
         return crate::network::buildings::turret::write_tail(out, tile, stats);
     }
-    // PowerGenerator.GeneratorBuild.write(): productionEfficiency and
-    // generateTime. ConsumeGenerator (combustion/thermal/steam/etc.) and
-    // SolarGenerator inherit this exact tail. DynamicTile does not track
-    // these animation values, so the official defaults (zero) are valid.
-    let generator = matches!(tile.block, 315 | 316);
-    if generator {
-        let production_efficiency = if tile.block == 315 {
-            (tile
-                .inventory
-                .iter()
-                .find(|(item, _)| *item == 7)
-                .map(|(_, amount)| *amount)
-                .unwrap_or(0) as f32
-                / 30.0)
-                .clamp(0.0, 1.0)
-        } else if tile.block == 316 {
-            tile.output_liquid_amount.clamp(0.0, 1.0).powi(5)
-        } else {
-            0.0
-        };
-        let (eff, time) = crate::network::buildings::base::generator_state(tile)
-            .unwrap_or((production_efficiency, 0.));
-        out.extend_from_slice(&eff.to_be_bytes());
-        out.extend_from_slice(&time.to_be_bytes());
-    }
-    // Nuclear/impact reactors append one value to GeneratorBuild; the
-    // variable reactor appends three values (heat, instability, warmup).
     match tile.block {
-        315 | 316 => out.extend_from_slice(&tile.output_liquid_amount.max(0.0).to_be_bytes()),
         228 | 229 | 239 => out.push(u8::from(tile.door_open)),
         5..=20 => write_construct_build_tail(out, tile)?,
         244 => out.extend_from_slice(&tile.shield.to_be_bytes()),
@@ -1582,7 +1554,7 @@ fn write_building_state(
     if !stats.has_building
         || matches!(tile.block,
         5..=20 | 228 | 229 | 239 | 244 | 249 | 251 | 252 | 281 | 282 |
-        315 | 316 | 335 | 336 | 377..=396)
+        335 | 336 | 377..=396)
         || crate::game::turrets::turret(tile.block).is_some()
         || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
     {
@@ -1659,7 +1631,7 @@ pub(crate) fn apply_msav_building_tail_revision(
     extra: &[u8],
     revision: u8,
 ) -> std::io::Result<()> {
-    if extra.is_empty() && !matches!(tile.block, 323 | 324) {
+    if extra.is_empty() && !matches!(tile.block, 315 | 316 | 323 | 324) {
         return Ok(());
     }
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
@@ -1692,7 +1664,9 @@ pub(crate) fn apply_msav_building_tail_revision(
         432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
         426 | 427 if revision >= 1 => crate::network::buildings::landing::read_launch(tile, extra),
         428 if !extra.is_empty() => crate::network::buildings::landing::read(tile, extra, revision),
-        323 | 324 => crate::network::economy::generators::read_thermal(tile, extra, revision),
+        315 | 316 | 323 | 324 => {
+            crate::network::economy::generators::read_thermal(tile, extra, revision)
+        }
         308..=314 | 320..=322 => {
             if extra.len() < if revision == 0 { 4 } else { 8 } {
                 return Err(Error::new(
@@ -1715,18 +1689,6 @@ pub(crate) fn apply_msav_building_tail_revision(
             tile.building_data = Some(Box::new(
                 crate::network::buildings::data::BuildingData::Generation { efficiency, time },
             ));
-            Ok(())
-        }
-        315 | 316 => {
-            // GeneratorBuild writes productionEfficiency + generateTime, then
-            // NuclearReactor/ImpactReactor append heat/warmup.
-            if extra.len() >= 12 {
-                tile.output_liquid_amount =
-                    f32::from_be_bytes(extra[8..12].try_into().unwrap_or([0; 4]));
-            } else if extra.len() >= 4 {
-                tile.output_liquid_amount =
-                    f32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
-            }
             Ok(())
         }
         335 | 336 if !extra.is_empty() => {

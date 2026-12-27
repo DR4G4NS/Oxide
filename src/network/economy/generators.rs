@@ -22,13 +22,15 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub(crate) fn handles(id: i16) -> bool {
-    matches!(id,308..=314|320..=324)
+    matches!(id,308..=316|320..=324)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Run {
     pub heat: f32,
+    pub heat_output: f32,
+    pub last_consumption: f32,
     pub instability: f32,
     pub optional: f32,
     pub production: f32,
@@ -42,6 +44,8 @@ impl Default for Run {
     fn default() -> Self {
         Self {
             heat: 0.,
+            heat_output: 0.,
+            last_consumption: 0.,
             instability: 0.,
             optional: 0.,
             production: 0.,
@@ -58,6 +62,12 @@ impl Run {
         handles(id)
             && self.heat.is_finite()
             && self.heat >= 0.
+            && self.heat_output.is_finite()
+            && self.heat_output >= 0.
+            && self.last_consumption.is_finite()
+            && (self.last_consumption >= 0.
+                || reactor(id).is_some_and(|s| self.last_consumption >= -s.duration - 1.))
+            && (!matches!(id, 315 | 316) || self.heat <= 1.)
             && (0. ..=1.).contains(&self.instability)
             && (0. ..=1.).contains(&self.optional)
             && self.production.is_finite()
@@ -74,7 +84,7 @@ impl Run {
             _ => None,
         }
     }
-    fn load(t: &DynamicTile) -> Self {
+    pub(crate) fn load(t: &DynamicTile) -> Self {
         if let Some(run) = Self::get(t) {
             return run;
         }
@@ -87,6 +97,13 @@ impl Run {
             };
         }
         let mut run = Self::default();
+        if matches!(t.block, 315 | 316) {
+            run.heat = t.output_liquid_amount.clamp(0., 1.);
+            if t.block == 316 {
+                run.warmup = run.heat;
+            }
+            return run;
+        }
         if matches!(t.block, 323 | 324) {
             run.heat = t.output_liquid_amount.max(0.);
             run.warmup = t.transport_progress.clamp(0., 1.);
@@ -173,6 +190,17 @@ fn sample(
 pub(super) fn production(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> f32 {
     if let Some((production, _)) = crate::network::buildings::base::generator_state(t) {
         return production;
+    }
+    if t.block == 315 {
+        return (super::inventory_count(
+            &t.inventory,
+            crate::network::buildings::reactor::THORIUM_ITEM,
+        ) as f32
+            / block_stats(315).item_capacity as f32)
+            .clamp(0., 1.);
+    }
+    if t.block == 316 {
+        return f64::from(t.output_liquid_amount.clamp(0., 1.)).powf(5.) as f32;
     }
     let mut state = Run::load(t);
     let cheat = w.wave_rules.read().team_rule(t.team).cheat;
@@ -359,7 +387,7 @@ pub(crate) fn run(w: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut keys: Vec<_> = w
         .tiles
         .iter()
-        .filter(|t| handles(t.block) && t.block < 323)
+        .filter(|t| matches!(t.block,308..=314|320..=322))
         .map(|t| (t.generation, t.position))
         .collect();
     keys.sort_unstable();
@@ -390,6 +418,9 @@ pub(crate) fn read_thermal(t: &mut DynamicTile, raw: &[u8], revision: u8) -> std
     if t.block == 323 {
         s.instability = r.read_f()?;
         s.warmup = r.read_f()?;
+    }
+    if t.block == 316 {
+        s.warmup = s.heat;
     }
     if !s.valid(t.block) || !(0. ..=1.).contains(&s.warmup) {
         return Err(std::io::Error::new(

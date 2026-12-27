@@ -87,7 +87,7 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
                 time: 0.,
             }))
         }
-        323 | 324 => {
+        315 | 316 | 323 | 324 => {
             tile.building_data = Some(Box::new(BuildingData::LiveGenerator(Default::default())))
         }
         244 => tile.shield = s.shield_health,

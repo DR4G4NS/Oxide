@@ -44,14 +44,10 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         411 => (0.0, f32::MAX, 0.0, 0.0),
         id if super::generators::handles(id) => (
             crate::game::content::block_stats(id).power_production,
-            0.,
+            crate::game::content::block_stats(id).power_usage,
             0.,
             0.,
         ),
-        // Reactors: production depends on fuel (checked in
-        // calculate_power_network); demand for impact is its 25 power draw.
-        315 => (15.0, 0.0, 0.0, 0.0),
-        316 => (130.0, 25.0, 0.0, 0.0),
         284 => (0.0, 0.3, 0.0, 0.0),
         285 => (0.0, 1.3, 0.0, 0.0),
         263 | 279 | 280 | 294 => (
@@ -214,14 +210,6 @@ pub(crate) fn generator_efficiency(
         id if super::generators::handles(id) => {
             super::generators::production(world, tile, scaled_delta)
         }
-        315 => (inventory_count(&tile.inventory, 7).max(0) as f32
-            / crate::network::buildings::reactor::ITEM_CAPACITY as f32)
-            .clamp(0.0, 1.0),
-        316 => {
-            let fuel = active_cycle_item(tile, |item| item == 14).is_some() as u8 as f32;
-            fuel * continuous_liquid_efficiency(tile, 3, 0.25, scaled_delta)
-                * tile.output_liquid_amount.clamp(0.0, 1.0).powi(5)
-        }
         409 => tile.output_liquid_amount.max(0.0),
         410 => 1.0,
         _ => 1.0,
@@ -294,8 +282,12 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
         return tile.payload.is_some();
     }
     if tile.block == 316 {
-        return active_cycle_item(tile, |item| item == 14).is_some()
-            && stored_liquid_amount(tile, 3) > 0.000_001;
+        return world.wave_rules.read().team_rule(tile.team).cheat
+            || ((inventory_count(&tile.inventory, 14) > 0
+                || (tile.stored_item == 14
+                    && tile.production_progress > 0.
+                    && super::generators::Run::get(tile).is_none()))
+                && stored_liquid_amount(tile, 3) > 0.000_000_025);
     }
     if super::crafting::handles(tile.block) {
         return super::crafting::requests_power(world, tile);

@@ -160,26 +160,33 @@ pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &Enemy
 /// Carried and placed buildings go through the same onDestroyed effects.
 /// Deconstruction and schematic replacement do not trigger these events.
 pub(super) fn building_death(world: &DynamicWorld, tile: &DynamicTile) {
-    if matches!(tile.block, 323 | 324) && world.wave_rules.read().reactor_explosions {
-        if let Some(s) = crate::network::economy::generators::Run::get(tile) {
-            let spec = crate::game::reactor::reactor(tile.block).unwrap();
-            if (tile.block == 323 && s.heat > 0.)
-                || (tile.block == 324 && s.warmup >= spec.min_warmup)
-            {
-                let (x, y) = crate::network::economy::building_center(tile.position, tile.block);
-                world
-                    .game_state
-                    .extras
-                    .destruction
-                    .lock()
-                    .effects
-                    .push(TimedEffect {
-                        x,
-                        y,
-                        delay: 0.,
-                        action: DeathEffect::Reactor(tile.block),
-                    });
+    if let Some(spec) = crate::game::reactor::reactor(tile.block) {
+        let s = crate::network::economy::generators::Run::load(tile);
+        let active = match tile.block {
+            315 => {
+                s.heat >= 0.5
+                    || crate::network::economy::inventory_count(
+                        &tile.inventory,
+                        crate::network::buildings::reactor::THORIUM_ITEM,
+                    ) >= 5
             }
+            323 => s.heat > 0.,
+            _ => s.warmup >= spec.min_warmup,
+        };
+        if active && world.wave_rules.read().reactor_explosions {
+            let (x, y) = crate::network::economy::building_center(tile.position, tile.block);
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .effects
+                .push(TimedEffect {
+                    x,
+                    y,
+                    delay: 0.,
+                    action: DeathEffect::Reactor(tile.block),
+                });
         }
     }
     if tile.block == 0 || !world.wave_rules.read().damage_explosions {
@@ -360,6 +367,9 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
     for TimedEffect { x, y, action, .. } in ready {
         match action {
             DeathEffect::Reactor(id) => reactor_blast(world, out, x, y, id),
+            DeathEffect::Ignite(pos) => {
+                crate::network::buildings::puddles::ignite(world, pos);
+            }
             DeathEffect::TileDamage {
                 team,
                 damage,
@@ -439,13 +449,36 @@ fn reactor_blast(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, id: 
             crash: false,
         },
     );
-    if s.break_props {
+    if s.break_props || s.ignition > 0. {
         let (cx, cy) = (super::world_to_tile(x), super::world_to_tile(y));
         let r = s.radius;
         for dx in -r..=r {
             for dy in -r..=r {
+                if dx * dx + dy * dy >= r * r {
+                    continue;
+                }
                 let (tx, ty) = (cx + dx, cy + dy);
-                if dx * dx + dy * dy <= r * r && super::navigation_index(world, tx, ty).is_some() {
+                let valid = super::navigation_index(world, tx, ty).is_some();
+                if s.ignition > 0. {
+                    let distance = ((dx * dx + dy * dy) as f32).sqrt();
+                    let probability = s.ignition
+                        * if s.ignition_scale {
+                            1. - (distance / (r as f32)).sqrt()
+                        } else {
+                            1.
+                        };
+                    // Draw once per circle cell including cells outside the map.
+                    let mut state = world.game_state.extras.destruction.lock();
+                    if state.rand.next_float() < probability && valid {
+                        state.effects.push(TimedEffect {
+                            x,
+                            y,
+                            delay: distance / s.propagation,
+                            action: DeathEffect::Ignite((tx << 16) | ty),
+                        });
+                    }
+                }
+                if valid && s.break_props {
                     crate::network::buildings::construction::break_prop(
                         world,
                         out,
@@ -454,6 +487,18 @@ fn reactor_blast(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, id: 
                     );
                 }
             }
+        }
+    }
+    if s.balls > 0 {
+        let n = 1 + world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .below(s.balls as u32);
+        for _ in 0..n {
+            hazards::reactor_fireball(world, out, x, y);
         }
     }
     if s.puddle < 0 {

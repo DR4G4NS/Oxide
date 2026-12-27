@@ -43,8 +43,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         293 | 294 => Some(crate::game::content::block_stats(block).liquid_capacity),
         300 => Some(1_000.0),
         301 => Some(2_700.0),
-        315 => Some(30.0),
-        316 => Some(80.0),
         414 | 415 => Some(10_000.0),
         // Drill.hasLiquids: liquidCapacity = round(10 * consumeAmount/s).
         // mechanical 0.05/tick → 30; pneumatic 3.5/s → 35.

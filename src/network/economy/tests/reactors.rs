@@ -24,7 +24,7 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
     let mut trace = vec![];
     let mut counts = [0; 5];
     let key = (16 << 16) | 16;
-    for block in [323, 324] {
+    for block in [315, 316, 323, 324] {
         let stats = block_stats(block);
         for n in 0..8 {
             let failure = n >= 6;
@@ -46,7 +46,9 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
             let mut total = 0.;
             for tick in 1..=960 {
                 counts[1] += 1;
-                let dt = if n % 2 == 0 {
+                let dt = if block == 315 && n == 3 && tick == 387 {
+                    830.
+                } else if n % 2 == 0 {
                     1.
                 } else {
                     match tick % 9 {
@@ -69,11 +71,30 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                         _ => 150.,
                     }
                 };
+                let status = if block == 316 {
+                    match tick % 253 {
+                        10..=18 if !failure => 0.5,
+                        75..=91 if !failure => 0.,
+                        130..=138 if !failure => 0.996,
+                        _ => 1.,
+                    }
+                } else {
+                    0.
+                };
+                let boost = block <= 316
+                    && stats.can_overdrive
+                    && !failure
+                    && n >= 2
+                    && (10..=44).contains(&(tick % 133));
+                let shot = block == 316 && failure && tick == if n == 6 { 433 } else { 150 };
                 trace.write_f(dt).unwrap();
                 for value in [enabled, cheat, drain] {
                     trace.write_bool(value).unwrap();
                 }
                 trace.write_f(heat).unwrap();
+                trace.write_f(status).unwrap();
+                trace.write_bool(boost).unwrap();
+                trace.write_bool(shot).unwrap();
                 {
                     let mut rules = w.wave_rules.write();
                     rules.team_rules.entry(1).or_default().cheat = cheat;
@@ -83,24 +104,28 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                 {
                     let mut live = w.tiles.get_mut(&key).unwrap();
                     live.enabled = enabled;
+                    if boost {
+                        live.modifiers.apply_boost(1.75, 4.);
+                    }
+                    live.modifiers.update(dt);
                     if drain {
                         set_liquid(&mut live, 4, 0.);
                     }
                 }
-                let supply = if block == 324 && matches!(tick, 1 | 375 | 680) {
-                    11
+                let supply = if block != 323 && matches!(tick, 1 | 375 | 680) {
+                    recipe(block).unwrap().items[0].0
                 } else {
                     -1
                 };
                 trace.write_s(supply).unwrap();
                 if supply >= 0 {
-                    let number = (0..if n == 4 { 1 } else { 15 })
+                    let number = (0..if n == 4 { 1 } else { 31 })
                         .filter(|_| accept_logistics_item(&w, key, supply))
                         .count();
-                    trace.write_i(if n == 4 { 1 } else { 15 }).unwrap();
+                    trace.write_i(if n == 4 { 1 } else { 31 }).unwrap();
                     trace.write_i(number as i32).unwrap();
                 }
-                let offer = if block == 323 && failure {
+                let offer = if matches!(block, 315 | 323) && failure {
                     0.
                 } else if tick == 1 && !failure {
                     0.025
@@ -120,7 +145,15 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                 *w.game_state.simulation_time.write() += dt;
 
                 let tile = w.tiles.get(&key).unwrap().clone();
-                generators::advance(&w, &NOOP, tile, dt, heat);
+                if block <= 316 {
+                    let (_, melted) =
+                        crate::network::buildings::reactor::advance(&w, tile, dt, status);
+                    if melted || shot {
+                        crate::network::combat::enemy::damage_building(&w, key, f32::MAX);
+                    }
+                } else {
+                    generators::advance(&w, &NOOP, tile, dt, heat);
+                }
                 let destroyed = w.tiles.get(&key).is_none_or(|t| t.block == 0);
                 trace.write_bool(destroyed).unwrap();
                 if destroyed {
@@ -130,7 +163,7 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                         assert_eq!(queue.effects.len(), usize::from(n == 6));
                         queue.rand.set_seed(1111);
                     }
-                    trace.write_bool(true).unwrap();
+                    trace.write_bool(block != 316 || n == 6).unwrap();
                     trace.write_bool(n == 6).unwrap();
                     let victim = (20 << 16) | 16;
                     let mut wall = erekir_tile(victim, 345, 0);
@@ -142,7 +175,7 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                     );
                     assert_eq!(w.tiles.get(&victim).unwrap().block == 0, n == 6);
                     if n == 6 {
-                        assert!(!w.puddles.puddles.is_empty());
+                        assert_eq!(w.puddles.puddles.is_empty(), block <= 316);
                         for x in 8..=24 {
                             for y in 8..=24 {
                                 let pos = (x << 16) | y;
@@ -158,6 +191,26 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                         trace
                             .write_l(w.game_state.extras.destruction.lock().rand.next_long())
                             .unwrap();
+                        if block == 315 {
+                            assert!(!w.projectiles.is_empty());
+                            trace.write_i(w.projectiles.len() as i32).unwrap();
+                            for _ in 0..48 {
+                                crate::network::combat::advance_destruction(&w, &NOOP, 1.);
+                                let positions: Vec<_> = w
+                                    .puddles
+                                    .fire_snapshot()
+                                    .into_iter()
+                                    .filter_map(|(pos, _)| {
+                                        ((pos >> 16) < 32 && (pos & 65535) < 32).then_some(pos)
+                                    })
+                                    .collect();
+                                trace.write_i(positions.len() as i32).unwrap();
+                                for pos in positions {
+                                    trace.write_i(pos).unwrap();
+                                }
+                            }
+                            assert!(!w.puddles.fires.is_empty());
+                        }
                     } else {
                         assert!(w.puddles.puddles.is_empty());
                     }
@@ -165,6 +218,10 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                     assert_eq!(
                         tick,
                         match (block, n) {
+                            (315, 6) => 209,
+                            (315, 7) => 203,
+                            (316, 6) => 433,
+                            (316, 7) => 150,
                             (323, 6) => 181,
                             (323, 7) => 176,
                             (324, 6) => 240,
@@ -188,6 +245,9 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                 );
                 trace.write_f(output).unwrap();
                 trace.write_f(run.warmup).unwrap();
+                if block == 315 {
+                    trace.write_f(run.heat_output).unwrap();
+                }
                 write_production_sensors(&w, key, false, &mut trace);
                 super::write_heat_sensor(&w, key, &mut trace);
                 let mut body = vec![];
@@ -231,7 +291,7 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
             }
         }
     }
-    assert_eq!(counts, [16, 12351, 100, 24, 4]);
+    assert_eq!(counts, [32, 24866, 202, 48, 8]);
     if let Ok(dir) = std::env::var("OXIDE_REACTOR_FIXTURES") {
         std::fs::write(format!("{dir}/reactors.bin"), trace).unwrap();
     }
@@ -277,4 +337,59 @@ fn neoplasia_output_powers_the_flux_reactor_on_the_next_frame() {
         assert_eq!(input.production, previous / 150.);
         previous = input.heat;
     }
+}
+
+#[test]
+fn reserved_impact_fuel_from_previous_json_returns_once_at_its_original_deadline() {
+    use crate::network::{buildings::reactor, economy::inventory_count};
+    let w = erekir_test_world();
+    let key = (9 << 16) | 12;
+    let mut t = erekir_tile(key, 316, 0);
+    t.stored_item = 14;
+    t.production_progress = 5.;
+    t.stored_liquid = 3;
+    t.liquid_amount = 30.;
+    t.output_liquid_amount = 0.2;
+    w.tiles.insert(key, t);
+    for tick in 1..=6 {
+        *w.game_state.simulation_time.write() = tick as f32;
+        let snapshot = w.tiles.get(&key).unwrap().clone();
+        let tile =
+            serde_json::from_slice::<DynamicTile>(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        assert!(tile.valid_building_data());
+        reactor::advance(&w, tile, 1., 1.);
+        let current = w.tiles.get(&key).unwrap();
+        assert_eq!(inventory_count(&current.inventory, 14), i32::from(tick < 5));
+        assert_eq!(current.liquid_amount, 30. - 0.25 * tick.min(5) as f32);
+        assert_eq!(current.stored_item, -1);
+        if tick == 5 {
+            assert_eq!(current.production_progress, 0.);
+            assert_eq!(Run::get(&current).unwrap().efficiency, 1.);
+        }
+    }
+}
+
+#[test]
+fn thorium_transmits_ramped_heat_separately_from_temperature() {
+    use crate::network::{
+        buildings::reactor,
+        economy::heat::{erekir_heat_at, sense},
+    };
+    let w = erekir_test_world();
+    let (hot, cold) = ((10 << 16) | 16, (14 << 16) | 16);
+    let mut tile = erekir_tile(hot, 315, 0);
+    tile.inventory = vec![(7, 30)];
+    tile.output_liquid_amount = 0.6;
+    w.tiles.insert(hot, tile.clone());
+    w.tiles.insert(cold, erekir_tile(cold, 323, 0));
+    reactor::advance(&w, tile, 1., 0.);
+    let hot_tile = w.tiles.get(&hot).unwrap().clone();
+    assert_eq!(sense(&hot_tile), 0.605);
+    assert_eq!(erekir_heat_at(&w, cold), 1.);
+    let mut disabled = hot_tile;
+    disabled.enabled = false;
+    w.tiles.get_mut(&hot).unwrap().enabled = false;
+    reactor::advance(&w, disabled, 1., 0.);
+    assert_eq!(erekir_heat_at(&w, cold), 0.);
+    assert!(sense(&w.tiles.get(&hot).unwrap()) > 0.6);
 }

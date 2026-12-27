@@ -43,6 +43,7 @@ pub(crate) struct Wreck {
 #[derive(Debug)]
 pub(crate) enum DeathEffect {
     Reactor(i16),
+    Ignite(i32),
     TileDamage {
         team: u8,
         damage: f32,

@@ -18,7 +18,7 @@ public final class ExportReactor {
         Vars.content=new ContentLoader();
         Vars.content.createBaseContent();
         Vars.content.init();
-        System.out.println("# block\tname\tduration\twarmup\tcooling\theating\theat_output\theat_speed\theat_cost\tambient_time\theat_required\tinstability\tmin_warmup\tradius\tdamage\tignition\tignition_scale\tbreak_props\tballs\tpuddle\tpuddles\tpuddle_range\tpuddle_amount");
+        System.out.println("# block\tname\tduration\twarmup\tcooling\theating\theat_output\theat_speed\theat_cost\tambient_time\theat_required\tinstability\tmin_warmup\tradius\tdamage\tignition\tignition_scale\tpropagation\tbreak_props\tballs\tpuddle\tpuddles\tpuddle_range\tpuddle_amount");
         for(var b:Vars.content.blocks()){
             if(!(b instanceof PowerGenerator g))continue;
             float duration=0,warmup=0,cooling=0,heating=0,output=0,speed=0,cost=0,ambient=0,heat=0,unstable=0;
@@ -44,7 +44,7 @@ public final class ExportReactor {
                 speed=h.warmupRate;
             }else continue;
             var values=new StringJoiner("\t");
-            for(var v:new Object[]{g.id,g.name,duration,warmup,cooling,heating,output,speed,cost,ambient,heat,unstable,g.explosionMinWarmup,g.explosionRadius,g.explosionDamage,g.explosionIgnitionChance,g.explosionScaleIgnitionChance,g.explosionBreaksProps,g.explosionFireballs,g.explosionPuddleLiquid==null?-1:g.explosionPuddleLiquid.id,g.explosionPuddles,g.explosionPuddleRange,g.explosionPuddleAmount}){
+            for(var v:new Object[]{g.id,g.name,duration,warmup,cooling,heating,output,speed,cost,ambient,heat,unstable,g.explosionMinWarmup,g.explosionRadius,g.explosionDamage,g.explosionIgnitionChance,g.explosionScaleIgnitionChance,g.explosionSpeed,g.explosionBreaksProps,g.explosionFireballs,g.explosionPuddleLiquid==null?-1:g.explosionPuddleLiquid.id,g.explosionPuddles,g.explosionPuddleRange,g.explosionPuddleAmount}){
                 values.add(String.valueOf(v));
             }
             System.out.println(values);

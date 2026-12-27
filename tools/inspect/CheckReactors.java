@@ -12,6 +12,8 @@ import mindustry.entities.Puddles;
 import mindustry.world.Tile;
 import arc.math.Mathf;
 import mindustry.world.blocks.heat.HeatProducer.HeatProducerBuild;
+import mindustry.world.blocks.power.NuclearReactor;
+import mindustry.world.blocks.power.ImpactReactor;
 import mindustry.world.blocks.power.VariableReactor;
 import mindustry.world.blocks.power.HeaterGenerator;
 import mindustry.world.blocks.power.PowerGenerator;
@@ -35,6 +37,14 @@ public final class CheckReactors {
             block.buildType=()->neo.new HeaterGeneratorBuild(){
                 @Override public void kill(){killed=true;explosive=shouldExplode();}
             };
+        }else if(block instanceof NuclearReactor nuclear){
+            block.buildType=()->nuclear.new NuclearReactorBuild(){
+                @Override public void kill(){killed=true;explosive=shouldExplode();}
+            };
+        }else if(block instanceof ImpactReactor impact){
+            block.buildType=()->impact.new ImpactReactorBuild(){
+                @Override public void kill(){killed=true;explosive=shouldExplode();}
+            };
         }else throw new AssertionError(block);
     }
 
@@ -55,6 +65,8 @@ public final class CheckReactors {
     static void test(DataInputStream in)throws Exception{
         var block=(PowerGenerator)Vars.content.block(in.readShort());
         Vars.world.tile(16,16).setAir();
+        Time.time=0;
+        Time.setInternalTime(0);
         observe(block);
         var source=Vars.world.tile(13,16);
         source.setAir();
@@ -75,6 +87,9 @@ public final class CheckReactors {
             }
             var heat=in.readFloat();
             if(source.build instanceof HeatProducerBuild heater)heater.heat=heat;
+            b.power.status=in.readFloat();
+            if(in.readBoolean())b.applyBoost(1.75f,4f);
+            boolean shot=in.readBoolean();
             int item=in.readShort();
             if(item>=0){
                 var input=Vars.content.item(item);
@@ -94,6 +109,7 @@ public final class CheckReactors {
             }
             Vars.state.updateId++;
             b.update();
+            if(shot)b.kill();
             boolean death=in.readBoolean();
             if(death!=killed)difference("failure Rust="+death+" JAR="+killed);
             if(death){
@@ -103,8 +119,13 @@ public final class CheckReactors {
                         var tile=Vars.world.tile(x,y);
                         Vars.world.tiles.setPuddle(tile.array(),null);
                     }
+                    Time.clear();
+                    mindustry.gen.Groups.bullet.clear();
                     Mathf.rand.setSeed(1111);
                     b.onExplosion();
+                    // The failure hook intercepted kill(). Remove the old reactor
+                    // before its delayed area damage can hit the same building again.
+                    Vars.world.tile(16,16).setAir();
                     for(int x=8;x<=24;x++)for(int y=8;y<=24;y++){
                         var p=Puddles.get(Vars.world.tile(x,y));
                         int liquid=in.readShort();
@@ -115,6 +136,21 @@ public final class CheckReactors {
                         }
                     }
                     if(Mathf.rand.nextLong()!=in.readLong())difference("blast RNG");
+                    if(block instanceof NuclearReactor){
+                        same("fireballs",in.readInt(),mindustry.gen.Groups.bullet.size());
+                        Time.delta=1f;
+                        for(int i=0;i<48;i++){
+                            Time.update();
+                            int count=0;
+                            for(var tile:Vars.world.tiles)if(mindustry.entities.Fires.get(tile)!=null)count++;
+                            int expected=in.readInt();
+                            same("fires tick "+i,expected,count);
+                            for(int j=0;j<expected;j++){
+                                int p=in.readInt();
+                                if(mindustry.entities.Fires.get(Vars.world.tile(p))==null)difference("ignition "+p);
+                            }
+                        }
+                    }
                 }
                 ticks++;
                 failures++;
@@ -122,6 +158,7 @@ public final class CheckReactors {
             }
             same("power",in.readFloat(),b.getPowerProduction());
             same("warmup",in.readFloat(),b.warmup());
+            if(b instanceof NuclearReactor.NuclearReactorBuild n)same("delivered heat",in.readFloat(),n.heat());
             same("efficiency",in.readFloat(),(float)b.sense(LAccess.efficiency));
             same("liquids",in.readFloat(),(float)b.sense(LAccess.totalLiquids));
             same("heat",in.readFloat(),(float)b.sense(LAccess.heat));

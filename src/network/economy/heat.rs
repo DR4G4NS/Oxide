@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn handles(id: i16) -> bool {
-    matches!(id,201..=208|210|212..=215|323|324|418)
+    matches!(id,201..=208|210|212..=215|315|323|324|418)
 }
 fn conductor(id: i16) -> bool {
     matches!(id, 206..=208)
@@ -65,7 +65,7 @@ pub(crate) fn sense(t: &DynamicTile) -> f32 {
     Conductor::get(t).map_or_else(|| legacy(t), |c| c.heat)
 }
 
-pub(super) fn approach(x: f32, target: f32, step: f32) -> f32 {
+pub(crate) fn approach(x: f32, target: f32, step: f32) -> f32 {
     x + (target - x).clamp(-step, step)
 }
 
@@ -153,7 +153,7 @@ impl Network {
         }
         let mut links = HashMap::new();
         for (&k, t) in &nodes {
-            if t.block == 324 || block_stats(t.block).heat_output > 0. {
+            if matches!(t.block, 315 | 324) || block_stats(t.block).heat_output > 0. {
                 continue;
             }
             let mut contacts = HashMap::new();
@@ -170,7 +170,9 @@ impl Network {
                 let input = &nodes[&source];
                 let stats = block_stats(input.block);
                 if input.team != t.team
-                    || !conductor(input.block) && input.block != 324 && stats.heat_output <= 0.
+                    || !conductor(input.block)
+                        && !matches!(input.block, 315 | 324)
+                        && stats.heat_output <= 0.
                 {
                     continue;
                 }
@@ -224,7 +226,15 @@ impl Network {
         if self.cycle(l.source, key) {
             return 0.;
         }
-        let q = sense(&self.nodes[&l.source]) / l.width * l.points;
+        let source = &self.nodes[&l.source];
+        // Logic senses the internal temperature. Neighboring buildings
+        // receive the separately ramped heat output.
+        let amount = if source.block == 315 {
+            super::generators::Run::get(source).map_or(0., |r| r.heat_output)
+        } else {
+            sense(source)
+        };
+        let q = amount / l.width * l.points;
         if l.split {
             q / 3.
         } else {
@@ -317,6 +327,9 @@ pub(crate) fn advance(
             continue;
         };
         let b = block_stats(t.block);
+        if t.block == 315 {
+            continue;
+        }
         if t.block == 418 {
             if let Some(mut tile) = w.tiles.get_mut(&k).filter(|q| q.identity() == t.identity()) {
                 update_heat_source(&mut tile, delta);

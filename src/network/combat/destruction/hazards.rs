@@ -17,9 +17,20 @@ use crate::network::combat::{
 };
 
 pub(crate) fn fireball(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32) {
+    launch_fireball(world, out, x, y, false);
+}
+pub(super) fn reactor_fireball(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32) {
+    launch_fireball(world, out, x, y, true);
+}
+fn launch_fireball(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, scaled: bool) {
     let (angle, speed) = {
         let mut state = world.game_state.extras.destruction.lock();
         let angle = state.rand.next_float() * 360.0;
+        // PowerGenerator supplies a random velocity scale. FireBulletType
+        // then chooses a fresh absolute speed during initialization.
+        if scaled {
+            state.rand.next_float();
+        }
         // BulletType.create samples randomAngleOffset even when its width is zero.
         state.rand.range(0.0);
         (angle, 0.6 + state.rand.next_float() * (2.6 - 0.6))

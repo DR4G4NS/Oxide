@@ -1947,7 +1947,11 @@ pub fn encode_power_generator_sync(
             .filter(|(item, amount)| (0..22).contains(item) && *amount > 0)
             .collect();
         items.sort_unstable_by_key(|p| p.0);
-        if tile.block == 316 && tile.stored_item == 14 && tile.production_progress > 0.0 {
+        if tile.block == 316
+            && super::base::generator_state(tile).is_none()
+            && tile.stored_item == 14
+            && tile.production_progress > 0.
+        {
             if let Some((_, amount)) = items.iter_mut().find(|(item, _)| *item == 14) {
                 *amount = (*amount).max(1);
             } else {
@@ -1975,7 +1979,7 @@ pub fn encode_power_generator_sync(
     };
     write_power_module(output, tile, status)?;
     if has_liquids {
-        if matches!(tile.block, 315 | 316) {
+        if matches!(tile.block, 315 | 316) && super::base::generator_state(tile).is_none() {
             write_primary_liquid_module(output, tile)?;
         } else {
             write_liquid_module(output, tile)?;

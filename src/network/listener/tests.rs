@@ -12483,6 +12483,12 @@ fn thorium_reactor_overheat_destroys_reactor_and_applies_official_blast() {
     world.tiles.insert(victim_position, victim);
 
     assert!(simulate_reactors(&world, 1.0));
+    // Radial tile damage runs on the next update of the destruction queue.
+    assert!(crate::network::combat::advance_destruction(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.
+    ));
     assert_eq!(
         world.tiles.get(&reactor_position).unwrap().block,
         0,

@@ -77,9 +77,7 @@ Until subclass-typed state exists:
 | Parallax 356 and Segment 359 | `turret.rotation` / `production_progress` | Beam heading and the Segment reload counter. Only the angle persists in MSAV. Target locks are transient. |
 | Mend and overdrive projectors 245–248 | `building_data` | `Projector` holds heat, phase heat, charge and the item clock. It reads legacy `transport_progress`, `output_liquid_amount`, `production_progress` and `ammo_units` on first use. Only heat and phase heat enter the subclass body. |
 | MemoryCell 435 / MemoryBank 436 / WorldCell 444 | `memory` / `building_data` | The numeric vector accepts older checkpoints. Each sparse `Memory` entry overrides its address with a typed object, including explicit null. |
-| NuclearReactor 315 | `production_progress` | fuel timer |
-| NuclearReactor 315 | `output_liquid_amount` | heat; never cryofluid |
-| ImpactReactor 316 | `output_liquid_amount` | warmup |
+| Reactors 315 and 316 | `building_data` / `production_progress` / `output_liquid_amount` | `LiveGenerator` keeps the last power and efficiency samples. The two legacy slots mirror the fuel clock and the thorium reactor’s temperature or the impact reactor’s warmup. |
 | ItemSource 412 | `transport_progress` / `unloader_offset` | emit counter / round-robin |
 | HeatSource 418 | `production_progress` / `transport_progress` / `output_liquid_amount` | Craft fraction, warmup and heat output. The heat network also reads the output via `mass_driver_rotation`. |
 | Generic and attribute crafters 181–192, 195–197, 199, 211, 330 and 332 | `building_data` / `production_progress` / `liquid_inventory` | `Craft` retains fractional progress, warmup, sampled efficiency, fractional item output and neighbor selection. Elapsed ticks remain available to older checkpoints. The native tail stores progress and warmup, plus the cultivator padding. |

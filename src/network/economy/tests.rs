@@ -5100,14 +5100,24 @@ fn thorium_reactor_uses_inventory_fullness_and_official_fuel_timer() {
     assert_eq!(fuel, 29, "one thorium consumed at tick 360");
     assert!(progress.abs() < 0.001, "timer restarts after consumption");
 
-    // Production is continuously proportional to the live inventory, not a
-    // boolean private fuel slot. Five items yield 15*(5/30)=2.5 power and
-    // therefore half efficiency for a 5-power consumer.
+    // The graph uses the last completed building sample, including the
+    // full tick in which the reactor consumed its first item. The next
+    // update with five items yields 15*(5/30) or half of a 5-power load.
     world.tiles.get_mut(&reactor).unwrap().inventory = vec![(7, 5)];
+    assert_eq!(
+        compute_power_efficiency(&world).get(&consumer).copied(),
+        Some(1.0)
+    );
+    simulate_reactors(&world, 1.);
     let eff = compute_power_efficiency(&world);
     assert_eq!(eff.get(&consumer).copied(), Some(0.5));
 
     world.tiles.get_mut(&reactor).unwrap().inventory.clear();
+    assert_eq!(
+        compute_power_efficiency(&world).get(&consumer).copied(),
+        Some(0.5)
+    );
+    simulate_reactors(&world, 1.);
     let eff = compute_power_efficiency(&world);
     assert_eq!(
         eff.get(&consumer).copied(),
