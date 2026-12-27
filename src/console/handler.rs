@@ -6,10 +6,10 @@ use crate::network::packets::KickReason;
 use crate::network::world::{NetworkControl, RuntimeCommand};
 use crate::state::administration::Administration;
 use crate::state::game_state::{GameMode, GameState};
+use std::io::BufRead;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tracing::{info, warn};
 
 // Keep the handler's established println-style call sites readable while
@@ -47,15 +47,22 @@ impl ConsoleHandler {
 
     pub async fn run_interactive_loop(&self) {
         info!("Mindustry Headless Console Ready. Type 'help' for commands.");
-        let stdin = tokio::io::stdin();
-        let reader = BufReader::new(stdin);
-        let mut lines = reader.lines();
+        // A pending Tokio stdin read cannot be cancelled at runtime shutdown.
+        // A service manager may keep the pipe open while sending SIGTERM.
+        let (tx, mut lines) = tokio::sync::mpsc::channel(32);
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if tx.blocking_send(line).is_err() {
+                    break;
+                }
+            }
+        });
 
         // Rolling UPS sampling state for the extended `status` command.
         let mut last_status_sample = Instant::now();
         let mut last_status_ticks = self.tick_engine.total_ticks.load(Ordering::Relaxed);
 
-        while let Ok(Some(line)) = lines.next_line().await {
+        while let Some(line) = lines.recv().await {
             if let Some(cmd) = ServerCommand::parse(&line) {
                 if matches!(cmd, ServerCommand::Status | ServerCommand::Help) {
                     self.suggested.lock().take();
@@ -81,9 +88,7 @@ impl ConsoleHandler {
         // Services commonly run without an attached stdin. EOF must not tear
         // down the Tokio runtime (and therefore every network listener).
         info!("Console input closed; server will continue until SIGINT/SIGTERM.");
-        if let Err(err) = tokio::signal::ctrl_c().await {
-            warn!("Could not install shutdown signal handler: {}", err);
-        }
+        std::future::pending::<()>().await;
     }
 
     fn print_help(&self) {
@@ -134,10 +139,8 @@ impl ConsoleHandler {
         println!("shuffle [m]        - Show/set shuffle mode (none/all/custom/builtin)");
     }
 
-    /// Synchronous-ish dispatch core shared by the interactive loop and the
-    /// regression tests. Async so `exit` can give the 1 s autosave a final
-    /// flush window before returning a graceful-exit request.
-    /// Returns `true` when the operator requested a graceful process exit.
+    /// Shared command dispatch for the dashboard and the line console.
+    /// Returns `true` when the operator requests a graceful process exit.
     /// The caller owns the event loop, which lets a TUI restore raw mode and
     /// the alternate screen before `main` returns.
     pub async fn handle_command(&self, cmd: ServerCommand) -> bool {
@@ -152,7 +155,6 @@ impl ConsoleHandler {
             },
             cmd => cmd,
         };
-        let exit_requested = matches!(&cmd, ServerCommand::Exit);
         match cmd {
             ServerCommand::Help => self.print_help(),
             ServerCommand::Status => {
@@ -170,9 +172,7 @@ impl ConsoleHandler {
             ServerCommand::Stop => {
                 self.stop_all();
             }
-            ServerCommand::Exit => {
-                self.exit_server().await;
-            }
+            ServerCommand::Exit => return true,
             ServerCommand::Maps(filter) => {
                 println!("Loaded map: {}", self.state.map_name.read());
                 let maps = available_maps(filter);
@@ -485,7 +485,7 @@ impl ConsoleHandler {
                 }
             }
         }
-        exit_requested
+        false
     }
 
     /// `rules [key [value]]` / `rules remove <key>`: inspects or mutates the
@@ -1023,17 +1023,16 @@ impl ConsoleHandler {
         println!("Stopped server; disconnected {} player(s).", names.len());
     }
 
-    /// `exit`: persist admin data, give the 1 s autosave one final window to
-    /// flush the dirty world, then return control to the owning console loop.
-    async fn exit_server(&self) {
-        info!("Shutting down Mindustry Rust Server...");
-        if let Err(err) = self.admin.persist() {
-            warn!("Could not persist admin data on exit: {}", err);
-        } else {
-            info!("Admin data flushed to {}", self.admin.file_path().display());
-        }
-        println!("Flushing world save (1 s autosave window)...");
-        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    /// The dashboard, line console and process signals all finish here.
+    pub async fn shutdown(&self) -> std::io::Result<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.network.send(RuntimeCommand::Shutdown(tx));
+        let saved = rx.await;
+        let admin = self.admin.persist();
+        let bytes = saved.map_err(|_| std::io::Error::other("final save was interrupted"))??;
+        admin?;
+        info!("Shutdown complete, saved {} bytes and admin data", bytes);
+        Ok(())
     }
 }
 

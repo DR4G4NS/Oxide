@@ -600,7 +600,10 @@ mod tests {
             ("maps default", MapFilter::Default),
             ("maps all", MapFilter::All),
         ] {
-            assert_eq!(ServerCommand::parse(line), Some(ServerCommand::Maps(filter)));
+            assert_eq!(
+                ServerCommand::parse(line),
+                Some(ServerCommand::Maps(filter))
+            );
         }
         assert_eq!(
             ServerCommand::parse("nextmap Ice Fields"),

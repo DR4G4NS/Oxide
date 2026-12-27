@@ -120,17 +120,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Launch interactive server console
     let console = ConsoleHandler::new(state, admin, tick_engine, network_control);
-    if let Some(logs) = tui_logs {
-        if let Err(error) = tui::run(&console, logs.clone(), force_tui).await {
-            // Terminal capabilities can differ from TTY detection (notably
-            // under minimal PTY wrappers). Keep the server operable.
-            logs.enable_stderr();
-            warn!("Could not start terminal dashboard: {error}; using classic console");
+    let interactive = async {
+        if let Some(logs) = tui_logs {
+            if let Err(error) = tui::run(&console, logs.clone(), force_tui).await {
+                // Terminal capabilities can differ from TTY detection (notably
+                // under minimal PTY wrappers). Keep the server operable.
+                logs.enable_stderr();
+                warn!("Could not start terminal dashboard: {error}; using classic console");
+                console.run_interactive_loop().await;
+            }
+        } else {
             console.run_interactive_loop().await;
         }
-    } else {
-        console.run_interactive_loop().await;
+    };
+    tokio::select! {
+        biased;
+        result = shutdown_signal() => result?,
+        () = interactive => {}
     }
-
+    console.shutdown().await?;
     Ok(())
+}
+
+async fn shutdown_signal() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
 }

@@ -1225,13 +1225,13 @@ pub fn persist_world_sync(path: &Path, saved: &PersistedWorld) -> std::io::Resul
         TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     );
     let temporary = path.with_file_name(unique);
-    std::fs::write(&temporary, &bytes)?;
-    // Durable atomicity: flush the file contents before the rename...
-    {
-        let file = std::fs::File::open(&temporary)?;
-        file.sync_all()?;
+    let mut file = std::fs::File::create_new(&temporary)?;
+    let result = std::io::Write::write_all(&mut file, &bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(err) = result.and_then(|()| std::fs::rename(&temporary, path)) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(err);
     }
-    std::fs::rename(&temporary, path)?;
     // ...and flush the directory entry after it (Unix). Best-effort on
     // platforms without directory fsync.
     #[cfg(unix)]
@@ -1253,6 +1253,27 @@ pub struct PersistJob {
     pub world: PersistedWorld,
 }
 
+impl PersistJob {
+    pub(crate) fn capture(world: &DynamicWorld, path: PathBuf) -> Self {
+        let _guard = world.persistence_lock.lock();
+        let saved = snapshot_persisted_world(
+            &world.tiles,
+            &world.game_state,
+            &world.enemies,
+            &world.base_buildings,
+            &world.player_profiles,
+            &world.building_commands,
+            &world.unit_orders,
+            &world.team_build_plans.read(),
+            world,
+            &world.logic_flags,
+            &world.puddles,
+            checkpoint_rules_json(world),
+        );
+        Self { path, world: saved }
+    }
+}
+
 /// P0-8: dedicated persistence worker that keeps serialization and file I/O
 /// OFF the world tick. Snapshots are built on the tick (consistent, under
 /// the world lock) and submitted here; the single worker serializes writes
@@ -1260,17 +1281,20 @@ pub struct PersistJob {
 /// written concurrently. The worker is detached: a failed save logs a
 /// warning and the next periodic save retries.
 pub struct PersistenceWorker {
-    sender: std::sync::mpsc::Sender<PersistJob>,
+    sender: std::sync::mpsc::Sender<(PersistJob, Option<ShutdownReply>)>,
 }
 
 impl PersistenceWorker {
     pub fn spawn() -> Self {
-        let (sender, receiver) = std::sync::mpsc::channel::<PersistJob>();
+        let (sender, receiver) = std::sync::mpsc::channel::<(PersistJob, Option<ShutdownReply>)>();
         std::thread::Builder::new()
             .name("persistence-worker".into())
             .spawn(move || {
-                while let Ok(job) = receiver.recv() {
-                    if let Err(err) = persist_world_sync(&job.path, &job.world) {
+                while let Ok((job, completion)) = receiver.recv() {
+                    let result = persist_world_sync(&job.path, &job.world);
+                    if let Some(reply) = completion {
+                        let _ = reply.send(result);
+                    } else if let Err(err) = result {
                         warn!(
                             "Persistence worker could not save {}: {}",
                             job.path.display(),
@@ -1286,7 +1310,13 @@ impl PersistenceWorker {
     /// Submits a snapshot for durable persistence. Returns false when the
     /// worker has stopped (channel closed); the caller logs and retries.
     pub fn submit(&self, job: PersistJob) -> bool {
-        self.sender.send(job).is_ok()
+        self.sender.send((job, None)).is_ok()
+    }
+
+    /// The writer owns the acknowledgement. Older queued saves complete
+    /// first and consuming the worker prevents any later submission.
+    pub(crate) fn finish(self, job: PersistJob, reply: ShutdownReply) {
+        let _ = self.sender.send((job, Some(reply)));
     }
 }
 

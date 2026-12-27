@@ -240,6 +240,10 @@ pub fn spawn_runtime_commands(
             };
             let world = store.load();
             match command {
+                RuntimeCommand::Shutdown(reply) => {
+                    *store.shutdown.lock() = Some(reply);
+                    break;
+                }
                 RuntimeCommand::ListSaves(reply) => {
                     let _ = reply.send(list_save_slots(world.save_path()));
                 }

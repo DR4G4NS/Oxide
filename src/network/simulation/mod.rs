@@ -126,8 +126,7 @@ use crate::network::wire::encode::{
     frame_generated_packet, take_coalesced_build_health,
 };
 use crate::network::wire::persistence::{
-    checkpoint_rules_json, encode_construct_finish_for_unit, snapshot_persisted_world, PersistJob,
-    PersistenceWorker,
+    checkpoint_rules_json, encode_construct_finish_for_unit, PersistJob, PersistenceWorker,
 };
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
 use crate::network::wire::transfer::nearest_opposing_unit;
@@ -559,6 +558,14 @@ pub fn spawn_world_simulation(
         let mut last_step = std::time::Instant::now();
         loop {
             interval.tick().await;
+            // Check before the pause gate. The final checkpoint must include
+            // console edits made while stopped or waiting for other players.
+            if let Some(reply) = store.shutdown.lock().take() {
+                let world = store.load();
+                let job = PersistJob::capture(&world, world.save_path.clone());
+                persistence_worker.finish(job, reply);
+                return;
+            }
             // Reload the shared world each tick so a `host` hot-swap takes
             // effect immediately and the previous world stops simulating.
             let world = store.load();
@@ -767,33 +774,13 @@ pub fn spawn_world_simulation(
                 // a place/break in half. Drop the lock before the worker
                 // submit: this world is large enough that the clone itself
                 // was a ping spike when it wrapped the whole tick.
-                let saved = {
-                    let _save = world.persistence_lock.lock();
-                    let save_build_start = std::time::Instant::now();
-                    let saved = snapshot_persisted_world(
-                        &world.tiles,
-                        &world.game_state,
-                        &world.enemies,
-                        &world.base_buildings,
-                        &world.player_profiles,
-                        &world.building_commands,
-                        &world.unit_orders,
-                        &world.team_build_plans.read(),
-                        world.as_ref(),
-                        &world.logic_flags,
-                        &world.puddles,
-                        checkpoint_rules_json(&world),
-                    );
-                    world.game_state.save_build_us.store(
-                        save_build_start.elapsed().as_micros() as u64,
-                        Ordering::Relaxed,
-                    );
-                    saved
-                };
-                let submitted = persistence_worker.submit(PersistJob {
-                    path: world.save_path.clone(),
-                    world: saved,
-                });
+                let save_build_start = std::time::Instant::now();
+                let job = PersistJob::capture(&world, world.save_path.clone());
+                world.game_state.save_build_us.store(
+                    save_build_start.elapsed().as_micros() as u64,
+                    Ordering::Relaxed,
+                );
+                let submitted = persistence_worker.submit(job);
                 if !submitted {
                     if let Err(err) = persist_tiles(
                         &world.save_path,
@@ -821,25 +808,9 @@ pub fn spawn_world_simulation(
             // live state; the autosave slot is a durable rotation point.
             if admin.autosave_due(last_autosave.elapsed().as_secs_f64()) {
                 if let Ok(path) = save_slot_path(&world.save_path, "autosave1") {
-                    let saved = snapshot_persisted_world(
-                        &world.tiles,
-                        &world.game_state,
-                        &world.enemies,
-                        &world.base_buildings,
-                        &world.player_profiles,
-                        &world.building_commands,
-                        &world.unit_orders,
-                        &world.team_build_plans.read(),
-                        world.as_ref(),
-                        &world.logic_flags,
-                        &world.puddles,
-                        checkpoint_rules_json(&world),
-                    );
-                    if persistence_worker.submit(PersistJob {
-                        path: path.clone(),
-                        world: saved,
-                    }) {
-                        debug!("Autosave written to {}", path.display());
+                    let job = PersistJob::capture(&world, path.clone());
+                    if persistence_worker.submit(job) {
+                        debug!("Autosave queued for {}", path.display());
                     }
                 }
                 last_autosave = std::time::Instant::now();

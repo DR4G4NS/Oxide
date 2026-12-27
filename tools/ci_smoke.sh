@@ -14,6 +14,7 @@ case "${1:-}" in
             bash tools/smoke/smoke_join_1597.sh 6600
         python3 tools/smoke/smoke_rules.py
         python3 tools/smoke/smoke_votes.py 6615
+        python3 tools/smoke/smoke_shutdown.py
         OXIDE_SMOKE_SCENARIO=survival-cycle bash tools/smoke/smoke_unit_payload_1597.sh 6599
         exit 0
         ;;

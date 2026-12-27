@@ -1172,6 +1172,9 @@ pub fn stamp_new_building(world: &DynamicWorld, tile: &mut DynamicTile) {
     tile.generation = assign_new_building_generation(world, tile.position);
 }
 
+/// The persistence thread replies after committing the final snapshot.
+pub type ShutdownReply = tokio::sync::oneshot::Sender<std::io::Result<u64>>;
+
 /// The atomically shared `DynamicWorld` holder. The simulation, every client
 /// connection and the console runtime reload the current world on each loop
 /// iteration; `host` swaps the world in place so connected clients can be
@@ -1179,12 +1182,14 @@ pub fn stamp_new_building(world: &DynamicWorld, tile: &mut DynamicTile) {
 #[derive(Clone)]
 pub struct WorldStore {
     pub(crate) current: Arc<parking_lot::RwLock<Arc<DynamicWorld>>>,
+    pub(crate) shutdown: Arc<parking_lot::Mutex<Option<ShutdownReply>>>,
 }
 
 impl WorldStore {
     pub fn new(world: DynamicWorld) -> Self {
         Self {
             current: Arc::new(parking_lot::RwLock::new(Arc::new(world))),
+            shutdown: Arc::default(),
         }
     }
 
@@ -1785,6 +1790,8 @@ impl PendingConnection {
 
 #[derive(Debug)]
 pub enum RuntimeCommand {
+    /// Finish all prior operator commands before the last simulation snapshot.
+    Shutdown(ShutdownReply),
     /// Read the active world's slot directory after earlier saves finish.
     ListSaves(tokio::sync::oneshot::Sender<std::io::Result<Vec<String>>>),
     Save(String),
