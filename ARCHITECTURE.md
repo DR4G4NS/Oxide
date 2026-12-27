@@ -44,6 +44,14 @@ Delayed unit rounds, turret salvos and laser arcs share `GameState.extras.rounds
 
 The physics pass records unit positions and displacements. Turrets use that displacement to predict interception. Projectile contact queries traverse the team trees in the order set by the positions at the start of the tick. The narrow phase uses both moving hitboxes. A beam performs its own line query. See [sweep.rs](src/network/combat/sweep.rs) and [projectiles.rs](src/network/combat/projectiles.rs).
 
+## Time and persistence
+
+The world loop advances [SimulationClock](src/state/clock.rs) only for active simulation frames. It records gameplay ticks separately from the timer clock. The wall-clock scheduler and the dashboard's counters do not supply either gameplay value. Pauses reset the frame baseline so the next update excludes time spent waiting.
+
+[Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map.
+
+[Native saves](src/engine/msav_roundtrip.rs) use the Mindustry format. Starting from a map applies the game preset and map overrides. Resuming a native match preserves its saved rules and wave state. Before publishing a replacement, [world bootstrap](src/network/wire/bootstrap.rs) prepares the candidate and the client stream. The two-client recovery test checks a truncated input and repeated restores on the existing connections.
+
 ## Protocol contract
 
 1. A packet has a fixed ID, direction, variant, priority, and transport. Do not reuse an S→C layout for C→S.
@@ -158,7 +166,7 @@ Enforced by `tools/dashmap_guard` (DM001–DM005) and `tools/architecture_guard.
 
 - `DynamicTile.config` still shares a physical type with legacy tails.
 - `listener` / `economy` remain large; extraction belongs in an explicit architecture task.
-- StackConveyor: documented quirk on exactly-2-SC chains.
+- A router between existing neighbours can choose a different port than the reference JVM. See [gaps.md](gaps.md).
 - Product gaps (Erekir, units, projectiles, AI): [README.md](README.md).
 
 ## Minimum evidence for a wire change

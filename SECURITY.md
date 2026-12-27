@@ -16,9 +16,15 @@ We will acknowledge the report and work on a fix before any public write-up.
 
 ## Scope
 
-**In scope:** remote crashes, unauthorized admin, wire or world-state corruption a vanilla 160.5 client can trigger, secrets in logs.
+**In scope:** remote crashes, unauthorized admin, wire or world-state corruption a vanilla 160.9 or 160.5 client can trigger, secrets in logs.
 
 **Out of scope:** missing vanilla features already listed in the README, client-side bugs, filling the server with legitimate players up to `--max-players`.
+
+## Administration
+
+Treat `admin-data.json` and save directories as private. Player history may include addresses, names and UUIDs. Omit them from public reports. Oxide stores a fingerprint of the server-specific client identifier for role and whitelist checks.
+
+Review UUID-only permissions when migrating a server. An entry granted before the first connection, including a legacy grant, is bound to the first admitted client's identifier. Verify the owner's identity before granting access and keep the server private during migration. Client-provided identifiers offer limited authentication. Use network access controls when identities matter.
 
 ## Supported versions
 

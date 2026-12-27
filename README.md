@@ -12,7 +12,7 @@
 <p align="center">
   <img alt="version" src="https://img.shields.io/badge/version-0.2.0-orange">
   <img alt="channel" src="https://img.shields.io/badge/channel-alpha-yellow">
-  <img alt="target" src="https://img.shields.io/badge/Mindustry-v8%20160.5-2ea44f">
+  <img alt="target" src="https://img.shields.io/badge/Mindustry-v8%20160.9%20%2B%20160.5-2ea44f">
   <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue">
   <a href="https://discord.gg/AQ6Awkk48w"><img alt="Discord" src="https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white"></a>
   <img alt="lang" src="https://img.shields.io/badge/Rust-2021-dea584">
@@ -27,222 +27,196 @@
 |---|---|
 | **Product** | `0.2.0` |
 | **Crate** (`Cargo.toml`) | `0.2.0` |
-| **Compatibility target** | Mindustry v8 **160.5** (`compat/current.toml`) |
+| **Compatibility target** | Mindustry v8 **160.9** and **160.5** ([release pins](compat/current.toml)) |
 | **Historical smoke baseline** | desktop.jar **158.1** (many harnesses still named `*_158`) |
 | **Original code license** | Apache-2.0 — [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD_PARTY.md](THIRD_PARTY.md) |
 | **Official campaign maps** | GPLv3 (Anuken) — [third_party/mindustry-maps](third_party/mindustry-maps/) |
 
-Find documentation by task:
+## Project guides
 
-- this README — pitch, scope, gaps, how to run
+- [Run the server](#run) · [Verify both clients](#verify) · [Ejecutar el servidor](#ejecutar-el-servidor)
 - [ARCHITECTURE.md](ARCHITECTURE.md) — modules, protocol, building recipe *(English)*
 - [CONTRIBUTING.md](CONTRIBUTING.md) — pull requests *(English + Español)*
 - [AGENTS.md](AGENTS.md) — coding-agent constraints and task-specific reading *(English)*
 - [navigation.md](navigation.md) — locate code, query the target JAR, run client harnesses *(English)*
 - [gaps.md](gaps.md) — open divergences with code anchors and closure evidence *(English)*
 - [SECURITY.md](SECURITY.md) — vulnerability reports *(English)*
-- [benchmark.md](benchmark.md) — Rust vs Java 159.7 under load *(English)*
+- [benchmark.md](benchmark.md) — historical load test with Java 159.7 *(English)*
 - [THIRD_PARTY.md](THIRD_PARTY.md) — provenance *(English)*
 
 ---
 
 # English
 
-**Oxide** is an experimental Mindustry server port: ArcNet handshake, world stream, tick simulation, economy, combat, and console/TUI. **Not the official server** and not affiliated with Anuken.
-
-## What it is (and is not)
-
-**It is** an authoritative server: the client predicts; Rust validates and advances the state that is then replicated (`EntitySnapshot`, `BlockSnapshot`, RPC). This alpha aims to be **experimentally hostable in production** for vanilla Serpulo (survival / sandbox / pvp / attack) with official 160.5 clients. It is not byte-for-byte behavioral parity of all vanilla.
-
-**It is not**
-
-- a 100% drop-in for `server-release.jar` (full Erekir campaign, exact AI behaviour, mods…)
-- compatible with **mods, plugins, scripts, custom packets, or an event bus** — modded clients are rejected. This is an explicit product decision: zip/jar/hjson/scripts require a dedicated product change.
-- a multi-build runtime: one binary, one target (`160.5`)
-
-Wire/save compatibility is checked with the pinned 160.5 manifests, Rust fixtures and target-JAR probes. There is no runtime-SHA certification gate; passing these checks does **not** mean the entire Java game is ported.
-
-## Alpha status
-
-Playable today (Serpulo critical path): TCP+UDP, LAN discovery, join and world stream; movement, timed build/break, mining, chat and ping; survival waves, main Serpulo turrets and authoritative projectiles; transport, power, liquids, factories and reconstructors; Logic `ubind`/`ucontrol`; operator TUI (`--tui` / `--no-tui`, outside vanilla parity). The current compatibility target is **160.5**; older smoke artifacts are historical evidence.
-
-The tables below summarize coverage and remaining product limitations. Concrete behavioural divergences, their code anchors, and required regression evidence live in [gaps.md](gaps.md). Implemented content does not imply exact vanilla parity. The Serpulo audit
-has incomplete closure evidence and remaining behaviour gaps; see
-[gaps.md](gaps.md). It does not certify bug-free sandbox
-or survival.
-
-## Gaps — Serpulo
-
-| Area | Coverage and remaining limits |
-|---|---|
-| **Units and AI** | Vanilla unit IDs have specs and sync layouts; missile lifetime, cargo delivery, and builder repair are simulated. Poly/Mega repair commands aim at damaged allied buildings and heal on projectile impact; idle weapons stop firing. Assembler drones move to perimeter work positions and gate construction progress. Squad/follow behaviour remains simplified; full `BaseBuilderAI` base-plan construction and requirements-driven mining/prioritisation are missing. |
-| **Unit production** | Factories and reconstructors retain payload/progress across snapshots and pauses; consumption follows the actual payload and team costs. Recipes and input capacities use the JAR-checked [production table](src/game/unit_production.tsv), including graphite for the additive reconstructor and metaglass for the multiplicative reconstructor and Risso. Carried units count toward the unit cap. Explicit factory deselection survives sync. Full higher-tier liquid-supply and retained-payload save/rally matrices remain open in [gaps.md](gaps.md). |
-| **Projectiles** | Physical unit bullets follow the emitted spread angle and content lifetime beyond the aim point (except scaled-life bullets); bursts wait for creation, and direct missile carriers spawn at the muzzle with owner identity. Navanax EMP alternation and independent plasma-mount timing are checked against initialized 160.5 weapon traces. Delayed bursts re-evaluate the live shooter position/aim; missile guidance follows the living owner after the content homing delay. Other units’ mount phases/rotation, deterministic spread sampling and nonphysical beam/rail paths still have approximations. Inspect [projectiles.rs](src/network/combat/projectiles.rs) before claiming parity. |
-| **Logic and status** | `ucontrol` commands use a central 600-tick control lease. Status multipliers and reactions are implemented in [status.rs](src/game/status.rs), with values in [status_effects.tsv](src/game/status_effects.tsv). Logic `set` accepts a single value token, matching the parser behaviour recorded by the 159.7 probes; it is not an expression assembler. |
-| **Liquids** | Authoritative puddle and conduit flow is implemented, including reinforced bridge conduit pressure flow. Implementation: [liquids.rs](src/network/economy/liquids.rs). |
-
-## Gaps — Erekir
-
-Erekir is **not** at Serpulo level. `.msav` loading is not planet-specific; loading a map does not establish full campaign support.
-
-| Area | Coverage and remaining limits |
-|---|---|
-| **Ducts, heat, beam drills and crafters** | Domain simulation in [erekir.rs](src/network/economy/erekir.rs). Erekir turret support remains partial. |
-| **Assemblers, fabricators and refabricators** | Production includes resource consumption, unit-cap/output gating and upgrade recipes. Assemblers consume locally delivered unit/block payloads and cyanogen; core items do not substitute for payloads. Positioned drones gate progress. JSON saves retain loaded and in-transit assembler payloads; assembler MSAV export/import does not support this state. |
-| **Units** | Sync layouts cover vanilla IDs, including missile lifetime fields. Follow/formation AI remains simplified despite implemented repair and missile-expiry behaviour. |
-| **Payloads, displays and canvas** | Payload transport and canvas data have sync implementations. Logic-display sync follows the official headless behaviour, which discards draw graphics server-side. These codecs do not establish campaign-wide parity. |
-
-Unit production is implemented, but the remaining simulation and AI limits mean this alpha is still not a replacement for Java on a full Erekir campaign.
-
-## Benchmark vs Java 159.7
-
-From `tools/bench/bench_workload_suite.sh` on **2026-08-21**, maze survival @ 60 TPS, 25 s + 5 s warmup. RSS below is the recorded average. Full numbers and caveats: [benchmark.md](benchmark.md).
-
-| Players | RSS avg Rust / Java | Join avg Rust / Java | Simulation |
-|---:|---|---|---|
-| 10 | **15 MB** / 280 MB | **6.6 ms** / 30 ms | both ~60 UPS/FPS |
-| 100 | **23.4 MB** / 347.4 MB | **4.2 ms** / 12 ms | Rust 60 UPS; Java ~57 FPS |
-| 500 | **65.2 MB** / 430.9 MB | **20 ms** / 120 ms | Rust ~33 UPS; **Java 1 FPS** |
-
-Rust sustains construct/deconstruct traffic and waves (peak ~120–180 enemies). Java accepts the same snapshot TX; this harness **does not** see `ConstructFinish`/`UnitDeath` (`rx = 0`) — an observability gap, not proof the server ignored plans. Enemy pressure is also not identical (`spawn`+`waves` vs `runwave`).
+**Oxide** is an independent Rust server for vanilla Mindustry multiplayer. Run one process and connect unmodified clients from **160.9 and 160.5 to the same match**. Rust owns the simulation, validates player actions and streams authoritative state. The official releases are maintained by [Anuken](https://github.com/Anuken/Mindustry).
 
 ## Run
 
-```bash
-cargo run --release -- --port 6567 --tps 60 --max-players 100 \
-  --save-file world-delta.json
-```
-
-TUI opens automatically on an interactive TTY. `--no-tui` keeps the classic console. Headless when there is no TTY. `--tui` forces the dashboard. The chosen port must be open for **TCP and UDP**.
+Install a current stable Rust toolchain, a C compiler and the zlib development files. From the repository root, start a local survival match.
 
 ```bash
-cargo run --release -- --port 6567 \
-  --map-file path/to/map.msav \
-  --save-file archipelago.json
+cargo run --release --locked -- --no-tui --port 6567 --save-file world-delta.json
 ```
 
-Sandbox preset on a Survival map:
+Wait for `Headless Console Ready`. In either client, open **Play → Join Game → Add Server** and enter `127.0.0.1:6567`. For other machines, use the host's address and allow **TCP and UDP** on the same port. Type `status` and `players` in the server console to confirm the join.
+
+The launcher selects the dashboard for an interactive terminal. Use `--tui` to force it, `--no-tui` for the line console and `--help` to inspect the available options. Unattended runs continue after standard input closes.
+
+### Choosing a simulation
+
+| Server option | World behaviour | Joining clients |
+|---|---|---|
+| `--simulation-version 160.9` (default) | Current patch | 160.9 and 160.5 |
+| `--simulation-version 160.5` | Previous patch | 160.9 and 160.5 |
+
+Both clients send **build 160**. That number contains no patch identifier, so each world has one simulation profile. Keep the advertised build at `160`. The `--build` option controls the listing. To keep the earlier simulation, start the same binary with the previous profile.
 
 ```bash
-cargo run --release -- --port 6567 --tps 60 \
-  --map-file cavesurvival.msav --mode sandbox \
-  --save-file target/cavesurvival-sandbox.json
+cargo run --release --locked -- --simulation-version 160.5 --save-file world-legacy.json
 ```
 
-Each map needs its own `--save-file`. Do not reuse a save with `game_over=true` for a clean trial.
+A gameplay difference appears when one of a team's several cores moves to a team without a core. The 160.5 profile preserves the shared item storage until reload. The 160.9 profile apportions the stock between teams.
+
+### Worlds and recovery
+
+Start a custom map from a local Mindustry file. Keep a separate checkpoint for each base map.
 
 ```bash
-cargo run -- --help
+cargo run --release --locked -- --map-file third_party/mindustry-maps/frontier.msav \
+  --mode survival --save-file world-frontier.json
 ```
+
+The server runs without a JVM. For autonomous base construction, place the selected release's desktop JAR under `.cache/mindustry/` or pass its path with `--base-parts-jar`. Oxide reads the designs as data. The JAR stays outside the binary.
+
+| Console command | Effect |
+|---|---|
+| `help`, `version`, `status`, `players` | Inspect commands and the current match |
+| `maps all`, `maps custom`, `maps default` | List readable maps from the installation, `maps/` or both |
+| `host <map> <mode>`, `nextmap <map>` | Start a fresh match immediately or choose the next round |
+| `mode sandbox`, `mode survival` | Change the active mode. Attack, PvP and editor presets are available too |
+| `pause on`, `pause off`, `runwave` | Pause, resume or start a wave |
+| `save before`, `load before` | Write or restore an Oxide JSON slot |
+| `save-msav before`, `load-msav before` | Export or resume a native Mindustry match |
+| `saves` | List available slots |
+
+Use `reloadmaps` to rebuild the rotation. Bare `nextmap` advances it immediately. Slot names can contain up to 64 ASCII letters, digits, hyphens or underscores. `saves` lists both formats alongside the configured checkpoint.
+
+With `--save-file world-delta.json`, the example slots are `world-delta-before.json` and `world-delta-before.msav`. JSON readers accept existing Oxide revisions 1–15 and write revision 15. Native exports use Mindustry Save13. **Back up the original map, checkpoint and `admin-data.json` before upgrading.** Use `--map-file` to start from a map and `load-msav` to resume a running match with its saved rules and clocks.
+
+Legacy admin and whitelist grants may only contain a UUID. The first admitted connection binds an unbound grant to its server-specific client identifier. Oxide persists a fingerprint. Review existing grants before opening the port to other players. See [SECURITY.md](SECURITY.md).
 
 ## Verify
 
-Use the [validation matrix](CONTRIBUTING.md#validation) for the changed surface. It contains the Rust commands, module/concurrency guards, and fixture requirements. Documentation-only edits have their own checks; CI gates remain mandatory.
-
-For current-target JAR setup and runnable 160.5 join/gameplay scenarios, see [the client harness guide](navigation.md#client-in-the-loop-harness). Historical script names are not proof of compatibility with older targets.
-
-Differential parity using captured fixtures:
+For a reproducible demonstration, use Python 3.11+ and JDK 17. Download the exact desktop releases into the local cache and run the two-client test twice.
 
 ```bash
-cargo test --lib parity -- --test-threads=1
+set -e
+export OXIDE_SMOKE_PROFILE=debug
+python3 tools/fetch_current_mindustry.py --output-dir .cache/mindustry
+python3 tools/fetch_current_mindustry.py --previous --output-dir .cache/mindustry
+python3 tools/smoke/smoke_mixed_clients.py 6602 --mode survival
+python3 tools/smoke/smoke_mixed_clients.py 6603 --mode sandbox --simulation-version 160.5
+python3 tools/smoke/smoke_resume.py 6616
 ```
 
-To remove build artifacts, `bash tools/clean_artifacts.sh` deletes `target/` and compiled Java classes under `tools/`; preserve any diagnostic outputs you need first.
+The first two runs open one server and two real TCP/UDP clients. The 160.9 client builds and the 160.5 client dismantles. Each client must report `SMOKE_OK mixed`, including the placement, idle interval, removal and chat. The recovery test also submits a truncated save and checks that the clients can still receive complete worlds without reconnecting. Inspect the logs under the printed `target/` trial directory.
 
-## Tools
+See [the client harness](navigation.md#client-in-the-loop-harness) for additional scenarios and [the validation matrix](CONTRIBUTING.md#validation) for Rust, architecture, concurrency and the four-JAR comparison.
 
-```
-tools/
-  smoke/         ArcNet smokes + E2E + VerifyProtocol (Java + bash + world JSON)
-  inspect/       JAR manifest extractors (Inspect*.java, export_*.py)
-  parity/        tests/parity/probes runner → fixtures
-  bench/         BenchLoadN + Rust vs Java 159.7 suite
-  archguard/     module dependency guard
-  dashmap_guard/ DashMap analyzer DM001–DM005
-  compatlib/     current-target ledger and manifests
-```
+## Alpha status
 
-CI gates (stay at `tools/` root): `architecture_guard.sh`, `compat_gate.sh`, `compat_jar_gate.sh`, `low_core_test.py`, `mindustry_manifest.py`.
+Oxide runs an authoritative multiplayer world with mining, production, transport, power, building, player and unit control, logic processors, waves, combat, chat, moderation and voting. The tests cover individual mechanics and complete sessions. They cannot prove identical behaviour for every layout, frame sequence or combination of entities.
 
-Content manifests (tabular authority, not markdown): `src/game/*.tsv`.
+### Gaps — Serpulo
+
+Order-sensitive decisions can differ, including a router placed between existing neighbours. See [gaps.md](gaps.md) for specific cases and their regression tests.
+
+### Gaps — Erekir
+
+The server models ducts, heat, drilling, fabricators, assemblers, drones, payloads and combat. [The unit inventory](src/game/unit_inventory.tsv) marks controller and weapon paths with partial coverage. Loading a sector as a multiplayer map exercises one match. Full campaign progression between sectors remains outside this release.
 
 ## Out of scope
 
-Mods, plugins, RequestAssets / asset streams, full interactive Rules editing (`SetRules` inbound), protocol fuzzing, and exact vanilla of every Erekir block.
+The server accepts vanilla clients and rejects incompatible mod lists. Java plugins, custom client packets, a mod event bus and custom asset streaming are outside the supported surface.
 
-Architecture and wire contract: [ARCHITECTURE.md](ARCHITECTURE.md).
+## Tools
+
+- [Compatibility targets](compat/current.toml) and [content tables](src/game/) define builds and game data.
+- [Client tests](tools/smoke/) exercise the running server. [JAR probes](tools/inspect/) read fixtures and execute reference behaviour.
+- The [benchmark](benchmark.md) records a workload against 159.7. Use a fresh measurement for performance claims about 160.x.
 
 ## Contributing
 
-Human PRs: [CONTRIBUTING.md](CONTRIBUTING.md). If you use a coding agent on the change, it must follow [AGENTS.md](AGENTS.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [ARCHITECTURE.md](ARCHITECTURE.md). Keep original assets and JARs local and include reproducible evidence for changes to multiplayer behaviour.
 
 ---
 
 # Español
 
-**Oxide** es un port experimental del servidor de Mindustry: handshake ArcNet, world stream, simulación de tick, economía, combate y consola/TUI. **No es el servidor oficial** y no está afiliado a Anuken.
+**Oxide** es un servidor independiente para el multijugador de Mindustry, escrito en Rust. Los clientes oficiales **160.9 y 160.5 pueden jugar en la misma partida** sin instalar modificaciones. El servidor calcula la simulación, valida las acciones y envía el estado del mundo a cada cliente.
 
-## Qué es (y qué no)
+## Ejecutar el servidor
 
-**Es** un servidor autoritativo: el cliente predice; Rust valida y avanza el estado que luego se replica (`EntitySnapshot`, `BlockSnapshot`, RPC). Objetivo de esta alpha: **hosteable en producción experimental** para partidas vanilla Serpulo (survival / sandbox / pvp / attack) con clientes oficiales 160.5. No es paridad conductual byte-a-byte de todo vanilla.
+Instala Rust estable, un compilador de C y los archivos de desarrollo de zlib. Desde la raíz del repositorio, inicia una partida de supervivencia.
 
-**No es**
+```bash
+cargo run --release --locked -- --no-tui --port 6567 --save-file world-delta.json
+```
 
-- un drop-in 100 % del `server-release.jar` (campaña Erekir completa, IA exacta, mods…)
-- compatible con **mods, plugins, scripts, packets custom o event bus** — los clientes con mods se rechazan. Es una decisión explícita del producto: zip/jar/hjson/scripts requieren un cambio de producto dedicado.
-- un runtime multi-build: un binario, un target (`160.5`)
+Cuando aparezca `Headless Console Ready`, abre **Jugar → Unirse a partida → Añadir servidor** e introduce `127.0.0.1:6567`. Para jugar desde otro equipo, usa la dirección del anfitrión y habilita **TCP y UDP** en el mismo puerto. Comprueba las conexiones con `status` y `players`.
 
-La compatibilidad wire/save se comprueba con los manifiestos 160.5 fijados, fixtures Rust y probes del JAR objetivo. No hay un gate de certificación por SHA del runtime; pasar esas pruebas **no** significa que todo el juego Java esté portado.
+En una terminal interactiva, el panel se abre de forma automática. `--no-tui` selecciona la consola de texto y `--tui` fuerza el panel. Puedes consultar todas las opciones con `--help`. El servidor sigue activo si se cierra la entrada estándar.
 
-## Estado de la alpha
+### Elegir la versión
 
-Jugable hoy (Serpulo): TCP+UDP, LAN, conexión y world stream; movimiento, construcción/deconstrucción temporizada, minería, chat y ping; oleadas, torretas principales y proyectiles autoritativos; transporte, energía, líquidos, fábricas y reconstructores; Logic `ubind`/`ucontrol`; TUI de operador (`--tui` / `--no-tui`, fuera de paridad vanilla). El objetivo actual es **160.5**; los artefactos de smokes anteriores son evidencia histórica.
+Los dos clientes anuncian la compilación **160** sin indicar el parche. Por eso la simulación se elige para todo el mundo al arrancar. El perfil predeterminado es **160.9**. Para conservar el comportamiento de **160.5**, usa el mismo ejecutable con esta opción.
 
-Las tablas resumen cobertura y limitaciones del producto. Las divergencias concretas, sus anclas de código y la evidencia necesaria para cerrarlas están en [gaps.md](gaps.md). Contenido implementado no implica paridad exacta. La auditoría de Serpulo
-conserva contratos pendientes y evidencia de cierre incompleta; consulta
-[gaps.md](gaps.md). No certifica sandbox ni survival sin bugs.
+```bash
+cargo run --release --locked -- --simulation-version 160.5 --save-file world-legacy.json
+```
 
-## Huecos — Serpulo
+Ambos clientes pueden entrar con cualquiera de los dos perfiles. Mantén `--build` en 160 para el anuncio de red. Una diferencia entre perfiles se observa al transferir uno de varios núcleos a un equipo sin núcleo. En 160.5 se comparte el almacén hasta recargar la partida. En 160.9 los recursos se reparten proporcionalmente.
 
-| Área | Cobertura y límites pendientes |
+### Mapas y partidas
+
+Guarda una copia del mapa original, el punto de control y `admin-data.json` antes de actualizar. Usa un archivo de estado distinto por mapa.
+
+```bash
+cargo run --release --locked -- --map-file third_party/mindustry-maps/frontier.msav \
+  --mode survival --save-file world-frontier.json
+```
+
+El servidor funciona sin una JVM. Para que la IA pueda usar los diseños originales de construcción de bases, coloca el JAR de escritorio de la versión elegida en `.cache/mindustry/` o indica su ruta mediante `--base-parts-jar`.
+
+| Comando | Función |
 |---|---|
-| **Unidades e IA** | Los IDs vanilla tienen especificaciones y layouts de sync; se simulan la vida de misiles, entregas de carga y reparación constructora. Las órdenes de reparación de Poly/Mega apuntan a edificios aliados dañados y curan al impactar; las armas en reposo dejan de disparar. Los drones de assembler se colocan en puestos del perímetro y determinan el progreso de construcción. Escuadras y seguimiento siguen simplificados; faltan los planes de base de `BaseBuilderAI` y la minería/priorización según requisitos. |
-| **Producción de unidades** | Fábricas y reconstructores conservan payload/progreso entre snapshots y pausas; el consumo consulta el payload real y los costes del equipo. Las recetas y capacidades de entrada usan la [tabla de producción](src/game/unit_production.tsv) comprobada contra el JAR, incluido grafito para el aditivo y metacristal para el multiplicativo y Risso. Las unidades transportadas cuentan para el límite de unidades. La deselección explícita de fábrica se conserva en sync. Siguen pendientes las matrices completas de líquidos de niveles superiores y guardado/rally con payload retenido en [gaps.md](gaps.md). |
-| **Proyectiles** | Los proyectiles físicos usan barrido de hitboxes, filtros aire/suelo e historial de penetración; el objetivo guardado no causa daño remoto. Existen homing, volleys espejados, explosiones scathe y rayos deterministas, pero siguen aproximados el recorrido más allá del punto apuntado, el homing y las rutas no físicas de haces/rail. Consulta [projectiles.rs](src/network/combat/projectiles.rs) antes de afirmar paridad. |
-| **Logic y estados** | Los comandos `ucontrol` usan una concesión central de control de 600 ticks. Los multiplicadores y reacciones están en [status.rs](src/game/status.rs), con valores en [status_effects.tsv](src/game/status_effects.tsv). `set` acepta un único token de valor, como el parser documentado por los probes 159.7; no interpreta expresiones. |
-| **Líquidos** | Hay simulación autoritativa de charcos y conductos, incluido el flujo por presión del reinforced bridge conduit. Implementación: [liquids.rs](src/network/economy/liquids.rs). |
+| `help`, `version`, `status`, `players` | Consultar los comandos, la versión y los jugadores |
+| `maps all`, `maps custom`, `maps default` | Consultar los mapas disponibles, los de `maps/` o los de la instalación |
+| `host <mapa> <modo>`, `nextmap <mapa>` | Empezar una partida ahora o elegir el mapa de la próxima ronda |
+| `mode sandbox`, `mode survival` | Cambiar de modo. También se admiten `attack`, `pvp` y `editor` |
+| `pause on`, `pause off`, `runwave` | Pausar, reanudar o lanzar una oleada |
+| `save antes`, `load antes` | Guardar o restaurar un punto de control de Oxide |
+| `save-msav antes`, `load-msav antes` | Exportar o reanudar una partida nativa de Mindustry |
+| `saves` | Consultar las partidas disponibles |
 
-## Huecos — Erekir
+Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia de mapa de inmediato. Los nombres de partida admiten hasta 64 letras ASCII, dígitos, guiones o guiones bajos. `saves` incluye ambos formatos junto al archivo de control configurado.
 
-Erekir **no** está al nivel de Serpulo. La carga de `.msav` no depende del planeta; cargar un mapa no demuestra soporte de campaña completa.
+Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json` y `world-delta-antes.msav`. Oxide lee las revisiones JSON 1 a 15 y escribe la 15. La exportación nativa usa Save13. Usa `--map-file` para empezar desde el mapa y `load-msav` para recuperar una partida en marcha, con sus reglas y temporizadores.
 
-| Área | Cobertura y límites pendientes |
-|---|---|
-| **Ductos, calor, beam drills y crafters** | Simulación en [erekir.rs](src/network/economy/erekir.rs). Las torretas Erekir siguen parcialmente soportadas. |
-| **Assemblers, fabricators y refabricators** | La producción incluye consumo de recursos, límite de unidades/salida libre y recetas de mejora. Los assemblers consumen payloads locales de unidades/bloques y cyanogen; los ítems del core no sustituyen los payloads. El progreso depende de los drones posicionados. Los saves JSON conservan los payloads cargados y en tránsito; la exportación/importación MSAV de assemblers no soporta ese estado. |
-| **Unidades** | Los layouts de sync cubren IDs vanilla, incluidos los campos de vida de misiles. La IA de seguimiento/formación sigue simplificada, aunque se simulan reparación y expiración de misiles. |
-| **Payloads, displays y canvas** | El transporte de payloads y los datos de canvas tienen sync. Logic-display sigue el comportamiento headless oficial, que descarta los gráficos de draw en el servidor. Estos codecs no establecen paridad de campaña. |
+Los permisos administrativos y las entradas de la lista blanca de instalaciones anteriores pueden contener solo un UUID. La primera conexión admitida asocia cada permiso pendiente a la huella del identificador que el cliente usa en ese servidor. Revisa los permisos antiguos antes de abrir el acceso a otros jugadores.
 
-La producción de unidades está implementada, pero los límites de simulación e IA hacen que esta alpha todavía no sustituya a Java en una campaña Erekir completa.
+## Verificar los dos clientes
 
-## Benchmark vs Java 159.7
+Con Python 3.11 o posterior y JDK 17, sigue [los comandos de verificación](#verify). Las pruebas descargan los JAR oficiales fijados en [compat/current.toml](compat/current.toml) y validan su identidad. Los dos clientes se conectan por TCP y UDP. El de 160.9 construye y el de 160.5 desmonta. Los dos deben informar `SMOKE_OK mixed`. La prueba de recuperación intenta cargar un archivo truncado y comprueba que se pueden restaurar partidas sin reconectar. Cada ejecución conserva sus registros en la carpeta de prueba indicada bajo `target/`.
 
-Suite `tools/bench/bench_workload_suite.sh` el **2026-08-21**, maze survival @ 60 TPS, 25 s + 5 s warmup. RSS indica el promedio registrado. Detalle en [benchmark.md](benchmark.md) *(inglés)*.
+## Estado de la versión alfa
 
-| Jugadores | RSS avg Rust / Java | Join avg Rust / Java | Simulación |
-|---:|---|---|---|
-| 10 | **15 MB** / 280 MB | **6.6 ms** / 30 ms | ambos ~60 UPS/FPS |
-| 100 | **23.4 MB** / 347.4 MB | **4.2 ms** / 12 ms | Rust 60 UPS; Java ~57 FPS |
-| 500 | **65.2 MB** / 430.9 MB | **20 ms** / 120 ms | Rust ~33 UPS; **Java 1 FPS** |
+La simulación cubre minería, producción, transporte, energía, construcción, control de unidades, procesadores lógicos, oleadas y combate. También hay chat, moderación y votaciones. Las pruebas comparan mecánicas concretas y partidas completas. Pueden quedar diferencias en combinaciones de entidades, órdenes de actualización y tiempos de fotograma.
 
-Rust mantiene construct/deconstruct y oleadas (pico ~120–180 enemigos). Java acepta el mismo TX; el harness **no** ve `ConstructFinish`/`UnitDeath` (`rx = 0`): hueco de observabilidad, no prueba de que ignore los planes. La presión de enemigos tampoco es idéntica (`spawn`+`waves` vs `runwave`).
+Al colocar un enrutador entre vecinos ya existentes, el orden de salida puede diferir del elegido por la JVM. La [tabla de unidades](src/game/unit_inventory.tsv) identifica los casos con cobertura parcial. La carga de un mapa permite jugar una partida independiente. La progresión completa entre sectores de campaña queda fuera de esta versión. Los clientes con listas de mods incompatibles se rechazan. Los plugins Java, los paquetes personalizados y la distribución de recursos de mods quedan fuera del alcance.
 
-## Ejecutar / verificar / tools
-
-Ver la sección [English — Run](#run) más arriba: mismos comandos.
-
-Fuera de alcance: mods, plugins, RequestAssets, `SetRules` inbound completo, fuzz de protocolo, exact vanilla de cada bloque Erekir.
+Consulta [gaps.md](gaps.md) para ver las diferencias localizadas. El [benchmark histórico](benchmark.md) corresponde a Java 159.7.
 
 ## Contribuir
 
-PRs: [CONTRIBUTING.md](CONTRIBUTING.md). Si el cambio lo hace un agente de código, tiene que seguir [AGENTS.md](AGENTS.md).
+Consulta [CONTRIBUTING.md](CONTRIBUTING.md) y [ARCHITECTURE.md](ARCHITECTURE.md). Conserva los recursos originales y los JAR fuera del repositorio e incluye pruebas reproducibles de los cambios.

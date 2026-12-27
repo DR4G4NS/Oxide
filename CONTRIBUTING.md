@@ -10,13 +10,13 @@
 
 Thanks for helping. Oxide is an independently authored Apache-2.0 server. It is **not** the official Mindustry server and is not affiliated with Anuken.
 
-By opening a pull request you offer the change under [Apache-2.0](LICENSE) (see LICENSE §5), subject to [NOTICE](NOTICE) and [THIRD_PARTY.md](THIRD_PARTY.md). Do not paste Mindustry/Arc Java into `src/`. Do not relicense files under `third_party/mindustry-maps/` (those stay GPLv3).
+By opening a pull request you offer the change under [Apache-2.0](LICENSE) (see section 5 of LICENSE), subject to [NOTICE](NOTICE) and [THIRD_PARTY.md](THIRD_PARTY.md). Do not paste Mindustry/Arc Java into `src/`. Do not relicense files under `third_party/mindustry-maps/` (those stay GPLv3).
 
 If a **coding agent** will touch the tree, point it at [AGENTS.md](AGENTS.md) first. Architecture rails: [ARCHITECTURE.md](ARCHITECTURE.md). Security reports: [SECURITY.md](SECURITY.md) (not a public issue).
 
 ## Setup
 
-Rust stable (edition 2021). Wire and client checks also need Java 17 and the official desktop JAR **160.5**. The JAR is an external oracle; never commit it. Historical harness names do not imply that the current binary supports older builds.
+Use stable Rust (edition 2021). Wire and client checks also require Python 3.11+, JDK 17 and the official JARs for **160.9** and **160.5**. Keep these dependencies outside version control. Both clients use build 160. Historical harness names describe when a test was introduced.
 
 ## Validation
 
@@ -49,11 +49,11 @@ bash tools/architecture_guard.sh
 cargo run --quiet --manifest-path tools/dashmap_guard/Cargo.toml -- check . --paths src,tests --deny-warnings
 ```
 
-For JAR setup, smoke commands, and their success markers, use [navigation.md](navigation.md#client-in-the-loop-harness). Report checks as passed, failed, or not run (with the reason); an exit-zero `skip` is not validation. Fix failures caused by the change and rerun the affected checks. Report unrelated failures without broadening the patch or weakening a gate.
+For changes to simulation, saves or the wire protocol, run [the four-JAR comparison](navigation.md#compatibility-evidence) locally in sequence. [The client harness](navigation.md#client-in-the-loop-harness) lists live tests and their success markers. Exercise both simulation profiles for gameplay changes. Report each check as passed, failed or skipped with its reason. Fix failures caused by your change and rerun the affected checks.
 
 ## What we want
 
-- Fixes and small, reviewable features on the **documented 0.1 scope** (playable vanilla Serpulo on 160.5 clients).
+- Fixes and small, reviewable features on the **documented multiplayer scope** (vanilla 160.9 and 160.5 clients).
 - Tests that fail without the change when behaviour is involved.
 - Update README for product limitations and [gaps.md](gaps.md) for located divergences. Remove a closed gap rather than keeping a changelog.
 
@@ -77,7 +77,7 @@ Use the PR template. The useful parts are:
 | **Tests** | Commands and outcomes, including not-run checks. For wire/save work, name the fixture or smoke. |
 | **Notes** | Residual vanilla gap, or “none”. |
 
-CI (`.github/workflows/ci.yml`) must pass: fmt, clippy `-D warnings`, tests, architecture/DashMap guards, and compatibility checks. You do not need to run the JAR job locally if you did not touch wire/compat; reviewers will still see it on GitHub.
+The required [CI](.github/workflows/ci.yml) check is `compatibility-required`. It covers format, Clippy, architecture and DashMap checks, serial Rust tests on two CPUs, comparisons against both desktop and headless releases, and live clients. Changes to compatibility data or tooling also run the pinned upstream JUnit suite.
 
 Maintainers may ask for a smaller diff or a test rather than close the PR.
 
@@ -93,7 +93,7 @@ Si usas un **agente de código**, que lea [AGENTS.md](AGENTS.md). Arquitectura: 
 
 ## Arranque
 
-Rust stable (edición 2021). Para validar protocolo o cliente: Java 17 y JAR oficial **160.5**, externo al repositorio. Los nombres históricos de harness no implican compatibilidad del binario actual con versiones anteriores.
+Usa Rust estable (edición 2021). Para validar el protocolo y los clientes también necesitas Python 3.11 o posterior, JDK 17 y los JAR oficiales de **160.9** y **160.5**. Mantén esas dependencias fuera del control de versiones. Ambos clientes anuncian la compilación 160. Algunos scripts conservan el nombre de la versión en la que se crearon.
 
 La [matriz de validación](#validation) centraliza los comandos y cuándo ejecutarlos: documentación → enlaces, anclas, comandos y coherencia entre idiomas; runtime → fmt, clippy y suite Rust; módulos/concurrencia → guards; protocolo/save/stream → fixtures y JAR; bloques que el cliente predice → más de 360 ticks cruzando un `BlockSnapshot` y escenario con cliente real.
 
@@ -101,7 +101,7 @@ Usa `--test-threads=1` en los tests Rust por las colisiones de shards de DashMap
 
 ## Qué sí / qué no
 
-Sí: arreglos y features pequeños del scope 0.1 (Serpulo vanilla, clientes 160.5), tests que fallen sin el cambio, README para limitaciones del producto y [gaps.md](gaps.md) para divergencias localizadas.
+Se aceptan correcciones y funciones acotadas del multijugador vanilla con 160.9 y 160.5. Incluye una prueba que falle sin el cambio. Documenta las limitaciones generales en el README y las diferencias localizadas en [gaps.md](gaps.md).
 
 No: mods/plugins, refactors de pasada, layouts de paquetes inventados o saltarse CI para poner verde el check.
 
