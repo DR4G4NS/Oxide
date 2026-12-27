@@ -23,6 +23,7 @@ const MAX_TEXT_BUFFER: usize = 400;
 #[derive(Clone, Debug, PartialEq)]
 pub enum LObject {
     Null,
+    Query(super::query::Results),
     /// Building position (packed (x << 16) | y).
     Building(i32),
     /// Unit id (logic-bound units).
@@ -240,6 +241,7 @@ pub enum Instr {
     /// 158.1): `fetch <type> <result> <team> <index> [extra]`, privileged
     /// only (FetchStatement.privileged() == true).
     Fetch(crate::logic::ops::FetchKind, usize, Expr, Expr, Expr),
+    Query(Box<super::query::QuerySpec>),
     /// format value — official FormatI: substitute the LAST `{n}` in the
     /// runtime textBuffer with the formatted value.
     Format(Expr),
@@ -963,6 +965,9 @@ pub fn run_instruction(
             let cell_obj = state.eval(cell);
             let position = state.eval(addr);
             let value = match &cell_obj.objval {
+                LObject::Query(results) => {
+                    Some(SensorValue::Obj(results.at(position.num() as i32)))
+                }
                 LObject::Str(text) => usize::try_from(position.num() as i32)
                     .ok()
                     .and_then(|index| text.encode_utf16().nth(index))
@@ -1017,6 +1022,14 @@ pub fn run_instruction(
         Instr::Sensor(dest, target, item) => {
             let target = state.eval(target);
             let value = match item {
+                LAccess::Size | LAccess::BufferSize
+                    if matches!(target.objval, LObject::Query(_)) =>
+                {
+                    let LObject::Query(results) = &target.objval else {
+                        unreachable!()
+                    };
+                    SensorValue::Num(results.len() as f64)
+                }
                 LAccess::Counter => SensorValue::Num(state.counter as f64),
                 LAccess::Links => SensorValue::Num(state.links.len() as f64),
                 LAccess::Ipt => SensorValue::Num(state.var_num(state.program.ipt_var)),
@@ -1472,6 +1485,27 @@ pub fn run_instruction(
             let object = kind.lookup(state.eval(index).num() as i32);
             state.write_sensor(*result, SensorValue::Obj(object));
         }
+        Instr::Query(spec) => {
+            if state.privileged {
+                if let Some(w) = world {
+                    let team = lvar_team(&state.eval(&spec.team));
+                    let bounds = spec
+                        .bounds
+                        .each_ref()
+                        .map(|v| state.eval(v).num() as f32 * 8.);
+                    let hits = w.query(spec.kind, spec.circle, team, bounds);
+                    let slot = &mut state.vars[spec.result];
+                    let results = if let LObject::Query(existing) = &slot.objval {
+                        existing.clone()
+                    } else {
+                        super::query::Results::default()
+                    };
+                    results.replace(hits);
+                    slot.objval = LObject::Query(results);
+                    slot.isobj = true;
+                }
+            }
+        }
         Instr::Fetch(kind, result, team, index, extra) => {
             // Official FetchI.run (desktop 158.1): `team.team()` null -> the
             // whole instruction no-ops; otherwise index/query the team's
@@ -1488,142 +1522,8 @@ pub fn run_instruction(
                 return !state.yield_flag;
             };
             let index = state.eval(index).num() as i32;
-            let filter = lvar_content_filter(&state.eval(extra));
-            let mut value = LObject::Null;
-            let mut numeric = 0.0f64;
-            match kind {
-                crate::logic::ops::FetchKind::Unit => {
-                    // TeamData.units: AI units + player units, in iteration
-                    // order; optional UnitType filter via `extra`.
-                    let mut seen = 0i32;
-                    let mut found = false;
-                    for unit in w.world.enemies.iter() {
-                        if unit.team == team && unit_matches(filter, unit.unit_type) {
-                            if seen == index {
-                                value = LObject::Unit(unit.id);
-                                found = true;
-                                break;
-                            }
-                            seen += 1;
-                        }
-                    }
-                    if !found && filter.is_none() {
-                        // Filtered queries never match the campaign alpha
-                        // (see UnitCount below).
-                        for player in w.world.players.iter() {
-                            if player.team == team {
-                                if seen == index {
-                                    value = LObject::Unit(player.unit_id);
-                                    break;
-                                }
-                                seen += 1;
-                            }
-                        }
-                    }
-                }
-                crate::logic::ops::FetchKind::UnitCount => {
-                    // Official `unitCount` with a filter uses
-                    // `unitCache(type).size`; the port's player units are
-                    // the campaign alpha (content id 35), which never
-                    // matches a Serpulo unit-type filter (0..=68), so a
-                    // filtered count excludes them like the official cache.
-                    let mut count = 0i32;
-                    for unit in w.world.enemies.iter() {
-                        if unit.team == team && unit_matches(filter, unit.unit_type) {
-                            count += 1;
-                        }
-                    }
-                    if matches!(filter, None | Some(ContentFilter::Block(_))) {
-                        for player in w.world.players.iter() {
-                            if player.team == team {
-                                count += 1;
-                            }
-                        }
-                    }
-                    numeric = f64::from(count);
-                    value = LObject::Null;
-                }
-                crate::logic::ops::FetchKind::Player => {
-                    // Official: teamData.players.get(index).unit() (BlockUnitc
-                    // -> its tile building); the port returns the unit id.
-                    let mut seen = 0i32;
-                    for player in w.world.players.iter() {
-                        if player.team == team {
-                            if seen == index {
-                                value = LObject::Unit(player.unit_id);
-                                break;
-                            }
-                            seen += 1;
-                        }
-                    }
-                }
-                crate::logic::ops::FetchKind::PlayerCount => {
-                    let mut count = 0i32;
-                    for player in w.world.players.iter() {
-                        if player.team == team {
-                            count += 1;
-                        }
-                    }
-                    numeric = f64::from(count);
-                    value = LObject::Null;
-                }
-                crate::logic::ops::FetchKind::Core => {
-                    // TeamData.cores: core buildings of the team.
-                    let mut seen = 0i32;
-                    for tile in w.world.tiles.iter() {
-                        if tile.team == team && (339..=344).contains(&tile.block) {
-                            if seen == index {
-                                value = LObject::Building(tile.position);
-                                break;
-                            }
-                            seen += 1;
-                        }
-                    }
-                }
-                crate::logic::ops::FetchKind::CoreCount => {
-                    let mut count = 0i32;
-                    for tile in w.world.tiles.iter() {
-                        if tile.team == team && (339..=344).contains(&tile.block) {
-                            count += 1;
-                        }
-                    }
-                    numeric = f64::from(count);
-                    value = LObject::Null;
-                }
-                crate::logic::ops::FetchKind::Build => {
-                    // TeamData.buildings (all blocks of the team, cores
-                    // included); optional Block filter via `extra`.
-                    let mut seen = 0i32;
-                    for tile in w.world.tiles.iter() {
-                        if tile.team == team && tile.block != 0 && block_matches(filter, tile.block)
-                        {
-                            if seen == index {
-                                value = LObject::Building(tile.position);
-                                break;
-                            }
-                            seen += 1;
-                        }
-                    }
-                }
-                crate::logic::ops::FetchKind::BuildCount => {
-                    let mut count = 0i32;
-                    for tile in w.world.tiles.iter() {
-                        if tile.team == team && tile.block != 0 && block_matches(filter, tile.block)
-                        {
-                            count += 1;
-                        }
-                    }
-                    numeric = f64::from(count);
-                    value = LObject::Null;
-                }
-            }
-            if let Some(v) = state.vars.get_mut(*result) {
-                if !v.constant {
-                    v.isobj = value != LObject::Null;
-                    v.numval = numeric;
-                    v.objval = value;
-                }
-            }
+            let filter = state.eval(extra);
+            state.write_sensor(*result, w.fetch(*kind, team, index, &filter.objval));
         }
         Instr::Format(value) => {
             // Official FormatI.run (JAR offsets 0-292): scan the runtime
@@ -1990,6 +1890,7 @@ pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
             other => return format!("team#{other}"),
         }
         .to_string(),
+        LObject::Query(_) => "[object]".to_string(),
         LObject::Null => "null".to_string(),
     }
 }
@@ -2046,22 +1947,6 @@ pub fn lvar_team(value: &LVar) -> Option<u8> {
 pub enum ContentFilter {
     Unit(i16),
     Block(i16),
-}
-
-/// Unit query filter semantics (FetchI: only a UnitType extra filters).
-fn unit_matches(filter: Option<ContentFilter>, unit_type: i16) -> bool {
-    match filter {
-        None | Some(ContentFilter::Block(_)) => true,
-        Some(ContentFilter::Unit(id)) => id == unit_type,
-    }
-}
-
-/// Build query filter semantics (FetchI: only a Block extra filters).
-fn block_matches(filter: Option<ContentFilter>, block: i16) -> bool {
-    match filter {
-        None | Some(ContentFilter::Unit(_)) => true,
-        Some(ContentFilter::Block(id)) => id == block,
-    }
 }
 
 #[allow(dead_code)]

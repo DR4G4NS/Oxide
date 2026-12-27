@@ -225,6 +225,9 @@ impl Assembler {
     /// `asm.var(symbol)`: constants, strings, numbers or named variables.
     fn var(&mut self, symbol: &str) -> usize {
         let symbol = symbol.trim();
+        if symbol == "@queries" {
+            return self.put_const_obj(symbol, LObject::Null);
+        }
         // @counter etc are already registered by name.
         if let Some(idx) = self.name_map.get(symbol) {
             return *idx;
@@ -406,7 +409,6 @@ fn is_structural_or_client_noop(name: &str) -> bool {
             | "makemarker"
             | "setmarker"
             | "localeprint"
-            | "query"
             | "clientdata"
     )
 }
@@ -952,6 +954,43 @@ impl Assembler {
                 self.warn_unsupported("lookup");
                 Instr::NoOp
             }
+            "query" => {
+                use super::query::{Kind, QuerySpec};
+                let circle = match args.first().map(String::as_str).unwrap_or("circle") {
+                    "circle" => true,
+                    "rect" => false,
+                    _ => {
+                        self.warn_unsupported("query");
+                        return Instr::NoOp;
+                    }
+                };
+                let kind = match args.get(1).map(String::as_str).unwrap_or("unit") {
+                    "unit" => Kind::Unit,
+                    "building" => Kind::Building,
+                    "bullet" => Kind::Bullet,
+                    _ => {
+                        self.warn_unsupported("query");
+                        return Instr::NoOp;
+                    }
+                };
+                let result = self.var("@queries");
+                let team = args
+                    .get(2)
+                    .map_or(Expr::Content(LObject::Null), |t| self.team_expr(t));
+                let bounds = std::array::from_fn(|i| {
+                    args.get(i + 3)
+                        .map_or(Expr::Num(if i < 2 { 0. } else { 10. }), |v| {
+                            self.expr(std::slice::from_ref(v))
+                        })
+                });
+                Instr::Query(Box::new(QuerySpec {
+                    result,
+                    circle,
+                    kind,
+                    team,
+                    bounds,
+                }))
+            }
             "fetch" => {
                 // JAR 158.1 `LogicIO.read/write` + FetchStatement:
                 // fetch <type> <result> <team> <index> [extra]
@@ -969,16 +1008,17 @@ impl Assembler {
                             .get(3)
                             .map(|token| self.expr(std::slice::from_ref(token)))
                             .unwrap_or(Expr::Num(0.0));
-                        // The extra operand is a CONTENT OBJECT at runtime
-                        // (FetchI checks `extra.obj() instanceof UnitType /
-                        // Block`); keep literal tokens as strings so the
-                        // executor can classify them. Official default:
-                        // FetchStatement.extra = "@conveyor" (a Block, so a
-                        // unit fetch never filters).
-                        let extra = args
-                            .get(4)
-                            .map(|token| self.expr(std::slice::from_ref(token)))
-                            .unwrap_or_else(|| Expr::Str("@conveyor".to_string()));
+                        // FetchStatement defaults its final operand to the
+                        // conveyor block. Quoted names are ordinary strings.
+                        let extra = args.get(4).map_or_else(
+                            || {
+                                Expr::Content(LObject::Block(
+                                    crate::game::block_names::block_id_from_name("conveyor")
+                                        .unwrap(),
+                                ))
+                            },
+                            |t| self.expr(std::slice::from_ref(t)),
+                        );
                         return Instr::Fetch(kind, result, team, index, extra);
                     }
                 }
@@ -1284,7 +1324,7 @@ impl Assembler {
             // Official LStatements that are client-visual or processor-local
             // no-ops on a dedicated server (vanilla headless skips the FX).
             "bullet" | "cutscene" | "effect" | "playsound" | "playmusic" | "makemarker"
-            | "setmarker" | "localeprint" | "query" | "clientdata" => Instr::NoOp,
+            | "setmarker" | "localeprint" | "clientdata" => Instr::NoOp,
             _ => {
                 self.warn_unsupported(name);
                 Instr::NoOp

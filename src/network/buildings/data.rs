@@ -128,7 +128,8 @@ impl Object {
     pub(crate) fn encode(value: &LObject) -> Result<Self> {
         let mut raw = Vec::new();
         match value {
-            LObject::Null => raw.write_b(0)?,
+            // The query sequence belongs to its executor and has no TypeIO tag.
+            LObject::Null | LObject::Query(_) => raw.write_b(0)?,
             LObject::Str(s) => {
                 raw.write_b(4)?;
                 raw.write_typeio_string(Some(s))?;

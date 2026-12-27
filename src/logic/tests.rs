@@ -4,6 +4,7 @@ mod detonations;
 mod io;
 mod memory;
 mod processor;
+mod queries;
 mod radars;
 use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
 use super::*;
@@ -465,7 +466,6 @@ fn vanilla_client_statements_compile_as_silent_noops() {
         "makemarker shape m 0 0",
         "setmarker text m hello",
         "localeprint hello",
-        "query unitCount result @sharded @dagger",
         "clientdata id 0 0",
     ] {
         let (program, diagnostics) = compile_report(source);

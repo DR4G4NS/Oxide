@@ -32,6 +32,7 @@ mod lookup;
 mod ops;
 mod player_properties;
 mod properties;
+mod query;
 mod radar;
 mod sensing;
 mod view;
