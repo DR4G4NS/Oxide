@@ -13,6 +13,10 @@ pub(crate) struct Binding {
     generation: Option<u64>,
     #[serde(default)]
     pub(super) flight: Option<super::cargo::Flight>,
+    // Assigned after the unit pass. A newly added drone has no order until
+    // the assembler assigns its first perimeter slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) assembly: Option<(f32, f32, f32)>,
     #[serde(default)]
     pub(super) last_item: i16,
     #[serde(skip)]
@@ -25,6 +29,7 @@ impl Binding {
                 position,
                 generation: None,
                 flight: None,
+                assembly: None,
                 dummy: None,
                 last_item: if crate::game::content::item_stats(item).is_some() {
                     item
@@ -71,6 +76,7 @@ pub(crate) fn claim(w: &DynamicWorld, t: &DynamicTile, id: i32, kind: i16) -> bo
             position: t.position,
             generation: Some(t.generation),
             flight: None,
+            assembly: None,
             dummy: None,
             last_item: 0,
         }));
@@ -90,7 +96,7 @@ pub(crate) fn prune(w: &DynamicWorld, out: &dyn FrameEmit) -> bool {
     let mut linked = w
         .enemies
         .iter()
-        .filter(|u| matches!(u.unit_type, 62 | 64))
+        .filter(|u| matches!(u.unit_type, 62..=64))
         .filter_map(|u| {
             let link = u.tether.as_deref()?;
             Some((u.id, u.team, u.unit_type, link.position, link.generation))
@@ -99,14 +105,18 @@ pub(crate) fn prune(w: &DynamicWorld, out: &dyn FrameEmit) -> bool {
     linked.sort_unstable_by_key(|q| q.0);
     let mut changed = false;
     for (id, team, kind, position, generation) in linked {
-        if w.tiles.get(&position).is_some_and(|t| {
-            generation.is_none_or(|g| g == t.generation)
-                && match (kind, t.block) {
-                    (62, 281) => t.stored_amount == id && t.team == team,
-                    (64, 419) => crate::network::buildings::dummy::Dummy::get(&t).id == id,
-                    _ => false,
-                }
-        }) {
+        let assigned = kind != 63 || w.assembler_drone_ids(position).contains(&id);
+        if assigned
+            && w.tiles.get(&position).is_some_and(|t| {
+                generation.is_none_or(|g| g == t.generation)
+                    && match (kind, t.block) {
+                        (62, 281) => t.stored_amount == id && t.team == team,
+                        (63, 393..=395) => t.team == team,
+                        (64, 419) => crate::network::buildings::dummy::Dummy::get(&t).id == id,
+                        _ => false,
+                    }
+            })
+        {
             continue;
         }
         if w.enemies

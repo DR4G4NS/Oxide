@@ -1141,6 +1141,7 @@ pub fn encode_basic_modules_sync_with_items(
     }
     let stats = game_content::block_stats(tile.block);
     let active = match tile.block {
+        393..=395 if !tile.enabled || tile.payload_inventory.is_empty() => 0.,
         193 | 194 => crate::network::economy::separation::Separator::from_tile(tile).efficiency,
         _ if crate::network::economy::is_pump(tile.block) => match tile.building_data.as_deref() {
             Some(super::data::BuildingData::Pump { efficiency, .. }) => *efficiency,

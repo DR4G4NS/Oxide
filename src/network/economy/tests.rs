@@ -9167,14 +9167,32 @@ fn assembler_ai_spawns_drones_and_flies_them_to_the_perimeter() {
     let drone = world.enemies.get(&ids[0]).expect("spawned assembly-drone");
     assert_eq!(drone.unit_type, 63);
     assert_eq!(drone.team, 1);
-    let assembler_x = 10.0 * 8.0 + 4.0;
-    let assembler_y = 10.0 * 8.0 + 4.0;
-    let from_center = (drone.x - assembler_x).hypot(drone.y - assembler_y);
+    let center = crate::network::buildings::construction::building_world_center(pos, 393);
+    assert_eq!((drone.x, drone.y), center);
+    assert_eq!((drone.velocity_x, drone.velocity_y), (0., 0.));
+    let mut previous = drone.clone();
     drop(drone);
-    assert!(
-        from_center > 1.0,
-        "AssemblerAI must fly the drone toward its perimeter slot on the spawn tick, moved {from_center}"
-    );
+    for tick in 1..=2 {
+        *world.game_state.simulation_time.write() = tick as f32;
+        crate::network::economy::simulate_repair_and_cargo(
+            &world,
+            &crate::network::outbound::NOOP,
+            1.,
+            &power,
+        );
+        let drone = world.enemies.get(&ids[0]).unwrap();
+        assert!(drone.velocity_x > 0. && drone.velocity_y > 0.);
+        let phase = (tick as f32 + ((drone.id % 10) * 12) as f32) / 25.;
+        assert_eq!(
+            drone.x,
+            previous.x + previous.velocity_x + crate::game::arc_sin(phase) * 0.05
+        );
+        assert_eq!(
+            drone.y,
+            previous.y + previous.velocity_y + crate::game::arc_cos(phase) * 0.05
+        );
+        previous = drone.clone();
+    }
     for _ in 0..3 {
         crate::network::economy::simulate_repair_and_cargo(
             &world,

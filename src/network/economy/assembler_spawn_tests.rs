@@ -425,7 +425,11 @@ fn assembler_positioned_drone_distance_is_strict_and_angle_inclusive() {
         let id = world.assembler_drone_ids(ASSEMBLER_POSITION)[0];
         {
             let mut drone = world.enemies.get_mut(&id).unwrap();
-            drone.x += distance;
+            // Exact first slot from Vec2.trns in a size-five east-facing
+            // assembler at (20,20). Rounding this to (284,212) moves the
+            // origin by more than the boundary offset under test.
+            drone.x = 283.99002 + distance;
+            drone.y = 212.00996;
             drone.rotation += angle;
         }
         let power = HashMap::from([(ASSEMBLER_POSITION, 1.0)]);

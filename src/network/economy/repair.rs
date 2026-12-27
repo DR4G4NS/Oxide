@@ -2,9 +2,12 @@
 //! Erekir cargo loader/unload-point logistics (audit H3 / M1).
 
 use crate::network::buildings::construction::building_world_center as tile_center;
-use crate::network::units::spawn_unit_world;
 use crate::network::wire::encode::encode_assembler_drone_spawned_frame;
 use crate::network::world::*;
+use crate::network::{
+    outbound::FrameEmit,
+    units::{integrate_world_velocity, spawn_unit_world, steering, tether},
+};
 use std::collections::HashMap;
 
 const BUILD_TOWER: i16 = 252;
@@ -104,45 +107,40 @@ pub(crate) fn simulate_build_towers(
     changed
 }
 
-fn fly_assembler_drone(
-    world: &DynamicWorld,
-    id: i32,
-    tx: f32,
-    ty: f32,
-    look: f32,
-    delta_ticks: f32,
-) -> bool {
-    let Some(mut unit) = world.enemies.get_mut(&id) else {
+// The unit group integrates last tick's velocity and follows the previous
+// slot. The building then discards dead units, assigns slots and measures
+// the positioned fraction, including any replacement drones.
+fn fly_assembler_drone(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32) -> bool {
+    let Some(mut u) = world.enemies.get(&id).map(|u| u.clone()) else {
         return false;
     };
-    let dx = tx - unit.x;
-    let dy = ty - unit.y;
-    let dist = dx.hypot(dy);
-    let mut changed = false;
-    if dist > ASSEMBLER_AI_MOVE_RANGE {
-        let step = (unit.move_speed * delta_ticks.max(0.0)).min(dist - ASSEMBLER_AI_MOVE_RANGE);
-        if step > 0.0 {
-            unit.x += dx / dist * step;
-            unit.y += dy / dist * step;
-            unit.rotation = dy.atan2(dx).to_degrees();
-            changed = true;
+    let before = (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation);
+    let drag = crate::network::combat::terrain_drag(world, &u);
+    integrate_world_velocity(world, out, &mut u, dt, drag);
+    steering::visuals(world, &mut u, None, dt);
+    if let Some((x, y, angle)) = u.tether.as_deref().and_then(|b| b.assembly) {
+        if x != 0. || y != 0. {
+            steering::approach(world, &mut u, (x, y), ASSEMBLER_AI_MOVE_RANGE, 3., true, dt);
+        }
+        let dx = u.x - x;
+        let dy = u.y - y;
+        if dx * dx + dy * dy < ASSEMBLER_AI_LOOK_RANGE * ASSEMBLER_AI_LOOK_RANGE {
+            steering::look(&mut u, angle, dt);
         }
     }
-    let dist_after = (tx - unit.x).hypot(ty - unit.y);
-    if dist_after <= ASSEMBLER_AI_LOOK_RANGE {
-        unit.velocity_x = 0.0;
-        unit.velocity_y = 0.0;
-        unit.rotation = look;
-        changed = true;
-    }
-    changed
-}
-
-fn assembly_drone_alive(world: &DynamicWorld, id: i32) -> bool {
-    world
+    let Some(mut live) = world
         .enemies
-        .get(&id)
-        .is_some_and(|unit| unit.unit_type == ASSEMBLY_DRONE)
+        .get_mut(&id)
+        .filter(|a| a.unit_type == ASSEMBLY_DRONE)
+    else {
+        return false;
+    };
+    live.x = u.x;
+    live.y = u.y;
+    live.velocity_x = u.velocity_x;
+    live.velocity_y = u.velocity_y;
+    live.rotation = u.rotation;
+    before != (u.x, u.y, u.velocity_x, u.velocity_y, u.rotation)
 }
 
 fn set_unit_elevation(world: &DynamicWorld, id: i32, elevation: f32) {
@@ -157,13 +155,15 @@ fn assembler_spawn_point(tile: &DynamicTile) -> (f32, f32) {
 
 fn assembler_drone_slot(spawn_x: f32, spawn_y: f32, index: usize) -> (f32, f32, f32) {
     let angle = index as f32 * 90.0 + 45.0;
-    let radians = angle.to_radians();
     let offset = ASSEMBLER_AREA_SIZE / 2.0 * std::f32::consts::SQRT_2 * 8.0;
-    (
-        spawn_x + radians.cos() * offset,
-        spawn_y + radians.sin() * offset,
-        angle + 180.0,
-    )
+    // Vec2.trns converts to radians. In the last two quadrants its
+    // rounded radians select a different table entry from Angles.trnsx.
+    let r = angle.to_radians();
+    let (dx, dy) = (
+        crate::game::arc_cos(r) * offset,
+        crate::game::arc_sin(r) * offset,
+    );
+    (spawn_x + dx, spawn_y + dy, angle + 180.)
 }
 
 /// UnitAssembler progress uses only drones satisfying AssemblerAI.inPosition
@@ -188,8 +188,9 @@ pub(crate) fn assembler_positioned_drone_fraction(
         .enumerate()
         .filter(|(index, unit)| {
             let (x, y, angle) = assembler_drone_slot(spawn_x, spawn_y, *index);
-            (unit.x - x).hypot(unit.y - y) < 10.0
-                && super::spec::angle_near(unit.rotation, angle, 15.0)
+            let dx = unit.x - x;
+            let dy = unit.y - y;
+            dx * dx + dy * dy < 100. && crate::game::angle_distance(unit.rotation, angle) <= 15.
         })
         .count();
     positioned as f32 / ASSEMBLER_DRONES_CREATED as f32
@@ -201,20 +202,22 @@ pub(crate) fn assembler_positioned_drone_fraction(
 /// The factory sibling queries the positioned fraction for production.
 pub(crate) fn simulate_assembler_drones(
     world: &DynamicWorld,
+    out: &dyn FrameEmit,
     delta_ticks: f32,
     power: &HashMap<i32, f32>,
 ) -> bool {
-    let assemblers: Vec<DynamicTile> = world
+    let mut assemblers: Vec<DynamicTile> = world
         .tiles
         .iter()
         .filter(|tile| ASSEMBLER_BLOCKS.contains(&tile.block))
         .map(|tile| tile.value().clone())
         .collect();
     let mut changed = false;
+    assemblers.sort_unstable_by_key(|t| (t.generation, t.position));
     let mut live_positions = std::collections::HashSet::new();
     for assembler in assemblers {
         live_positions.insert(assembler.position);
-        changed |= tick_assembler_drones(world, &assembler, delta_ticks, power);
+        changed |= tick_assembler_drones(world, out, &assembler, delta_ticks, power);
     }
     let stale_keys: Vec<i32> = world
         .game_state
@@ -244,11 +247,12 @@ pub(crate) fn simulate_assembler_drones(
 
 fn tick_assembler_drones(
     world: &DynamicWorld,
+    out: &dyn FrameEmit,
     assembler: &DynamicTile,
     delta_ticks: f32,
     power: &HashMap<i32, f32>,
 ) -> bool {
-    if !assembler.enabled {
+    if assembler.team == 0 {
         let ids = {
             let mut binds = world.game_state.extras.assembler_drones.lock();
             binds
@@ -266,24 +270,34 @@ fn tick_assembler_drones(
         let mut binds = world.game_state.extras.assembler_drones.lock();
         binds.remove(&assembler.position).unwrap_or_default()
     };
-    let live: Vec<i32> = bind
-        .unit_ids
-        .iter()
-        .copied()
-        .filter(|&id| assembly_drone_alive(world, id))
-        .collect();
-    bind.unit_ids = live;
     let mut changed = false;
-    let efficiency = efficiency_at(power, assembler.position);
+    bind.unit_ids.retain(|&id| {
+        if !tether::claim(world, assembler, id, ASSEMBLY_DRONE) {
+            changed = true;
+            return false;
+        }
+        changed |= fly_assembler_drone(world, out, id, delta_ticks);
+        true
+    });
+    let efficiency = if assembler.enabled {
+        efficiency_at(power, assembler.position)
+    } else {
+        0.
+    };
     let build_speed = world.wave_rules.read().unit_build_speed_for(assembler.team);
     if bind.unit_ids.len() < ASSEMBLER_DRONES_CREATED && efficiency > 0.0 {
-        bind.progress += delta_ticks.max(0.0) * build_speed.max(0.0) * efficiency
+        changed = true;
+        bind.progress += delta_ticks.max(0.0)
+            * assembler.modifiers.time_scale
+            * build_speed.max(0.0)
+            * efficiency
             / ASSEMBLER_DRONE_CONSTRUCT_TIME;
         if bind.progress >= 1.0 {
             let (cx, cy) = tile_center(assembler.position, assembler.block);
             if let Some(id) = spawn_unit_world(world, ASSEMBLY_DRONE, assembler.team, cx, cy, 90.0)
             {
                 set_unit_elevation(world, id, 1.0);
+                tether::claim(world, assembler, id, ASSEMBLY_DRONE);
                 bind.unit_ids.push(id);
                 // Call.assemblerDroneSpawned invokes droneSpawned on the
                 // server too, resetting the per-drone construction timer.
@@ -299,8 +313,11 @@ fn tick_assembler_drones(
     }
     let (spawn_x, spawn_y) = assembler_spawn_point(assembler);
     for (index, id) in bind.unit_ids.iter().copied().enumerate() {
-        let (tx, ty, look) = assembler_drone_slot(spawn_x, spawn_y, index);
-        changed |= fly_assembler_drone(world, id, tx, ty, look, delta_ticks);
+        if let Some(mut unit) = world.enemies.get_mut(&id) {
+            if let Some(link) = unit.tether.as_deref_mut() {
+                link.assembly = Some(assembler_drone_slot(spawn_x, spawn_y, index));
+            }
+        }
     }
     world
         .game_state
@@ -325,6 +342,9 @@ pub(crate) fn simulate_repair_and_cargo(
     changed |= crate::network::units::cargo::advance(world, out, delta_ticks);
     changed |= super::loader::advance(world, out, delta_ticks, power);
     changed |= super::loader::unload_points(world, delta_ticks);
-    changed |= simulate_assembler_drones(world, delta_ticks, power);
+    changed |= simulate_assembler_drones(world, out, delta_ticks, power);
     changed
 }
+
+#[cfg(test)]
+mod flight_tests;

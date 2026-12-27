@@ -109,6 +109,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckAirPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckTethers.java"),
          str(REPO_ROOT / "tools/inspect/CheckDummies.java"),
+         str(REPO_ROOT / "tools/inspect/CheckAssemblyFlight.java"),
          str(REPO_ROOT / "tools/inspect/CheckCargoFlights.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitEntry.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrderFlow.java"),
@@ -994,6 +995,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TETHER_FIXTURES", [
             "cargo_tether_consumption_and_spawn_records",
         ], "CheckTethers", f"OK tethers build={target.build} cases=10 ticks=12000 bodies=413 packets=17")
+        fixture_probe(jar_path, tmp_path, "OXIDE_ASSEMBLY_FIXTURES", [
+            "assembly_flight_and_formation_follow_live_tethers_through_power_changes",
+        ], "CheckAssemblyFlight", f"OK assembly build={target.build} cases=12 ticks=25920 units=72260 "
+            "placed=63748 spawns=60 lost=12 disabled=2124 snapshots=780")
         fixture_probe(jar_path, tmp_path, "OXIDE_DUMMY_FIXTURES", [
             "target_dummy_tracks_tethered_unit_hits_boosts_and_resets",
             "target_dummy_projectiles_pass_through_pedestal_and_hit_configured_radius",

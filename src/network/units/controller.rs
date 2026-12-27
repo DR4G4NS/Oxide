@@ -98,7 +98,9 @@ pub(crate) fn write_unit_controller_sync(
         crate::network::world::UnitAuthority::Command
     ) && !unit_uses_command_ai(world, unit)
     {
-        output.write_b(2)?;
+        // TypeIO identifies AssemblerAI explicitly so a restored drone
+        // accepts its perimeter assignment on the first building update.
+        output.write_b(if unit.unit_type == 63 { 5 } else { 2 })?;
         return Ok(());
     }
 
