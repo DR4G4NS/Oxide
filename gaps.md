@@ -26,14 +26,6 @@ building generation or origin instead. The first outlet among pre-existing
 neighbours can therefore differ between two processes, including two JVMs.
 Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 
-### Losing a core while piloting a turret
-
-[SmokePilot](tools/smoke/SmokePilot.java) exercises possession, destruction
-and replacement. The remaining case combines loss of the last core with a
-disconnect while a turret is controlled. Compare `PlayerComp.unit` with the
-[session teardown](src/network/listener/mod.rs). Check the surviving client's
-view, a reconnect and the absence of a second avatar in both profiles.
-
 ### Overlapping aircraft losses
 
 [The moving combat fixture](src/network/combat/destruction/wrecks/duel.rs)

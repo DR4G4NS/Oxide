@@ -1175,19 +1175,27 @@ pub(crate) fn encode_build_destroyed_frame(position: i32) -> std::io::Result<Vec
 
 pub(crate) fn encode_player_disconnect_frames(
     player: &SessionPlayer,
-) -> std::io::Result<[Vec<u8>; 2]> {
-    use crate::network::codec::{write_tcp_packet, Writes};
-    use crate::network::decoders::BuildPlan;
-
-    let mut disconnect = Vec::with_capacity(4);
-    disconnect.write_i(player.id)?;
-    let disconnect = frame_generated_packet(PLAYER_DISCONNECT_PACKET_ID, &disconnect, false)?;
-
-    let mut despawn = Vec::with_capacity(5);
-    despawn.write_b(2)?; // TypeIO standard unit reference
-    despawn.write_i(player.unit_id)?;
-    let despawn = frame_generated_packet(UNIT_DESPAWN_PACKET_ID, &despawn, false)?;
-    Ok([disconnect, despawn])
+    world: &DynamicWorld,
+) -> std::io::Result<Vec<Vec<u8>>> {
+    let mut frames = vec![frame_generated_packet(
+        PLAYER_DISCONNECT_PACKET_ID,
+        &player.id.to_be_bytes(),
+        false,
+    )?];
+    // NetServer.onDisconnect only despawns the live, core-spawned unit.
+    // Possession already retired that unit. The reserved ID can outlive it.
+    if player.controlled_unit == ControlledUnit::Core
+        && world
+            .players
+            .get(&player.unit_id)
+            .is_some_and(|state| state.player_id == player.id && !state.dead && state.health > 0.)
+    {
+        frames.push(super::unit_control::encode_unit_despawn_frame(
+            player,
+            ControlledUnit::Core,
+        )?);
+    }
+    Ok(frames)
 }
 
 /// Official `TypeIO.getMaxPlans`: cap 20, stop early when config bytes > 500.

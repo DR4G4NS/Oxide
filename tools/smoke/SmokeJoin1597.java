@@ -1114,6 +1114,8 @@ public final class SmokeJoin1597 {
                 } else if (trace != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
                     rpc.handled();
                     trace.check(rpc.rules);
+                } else if (pilot != null && pilot.lifecycle(object)) {
+                    return;
                 } else if (object instanceof PlayerSpawnCallPacket spawn) {
                     if (pilot != null) pilot.spawn(spawn);
                     joinedTraffic.countDown();

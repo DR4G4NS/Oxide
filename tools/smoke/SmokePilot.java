@@ -17,7 +17,9 @@ final class SmokePilot {
     private static final int SITE=(45<<16)|100, CORE=(40<<16)|100;
     private final Path folder;
     private final String me,peer,pilot;
-    private final boolean owner,builder;
+    private final boolean owner,builder,loss,returning;
+    private boolean lost,restored,rejoining;
+    private int afterLoss,departed,disconnects,retired;
     private static final int WORK=(51<<16)|100;
     private int placed,broken;
     private int watch,original,replacement,spawns,waiting,post;
@@ -31,6 +33,8 @@ final class SmokePilot {
         peer=me.equals("target")?"previous":"target";
         pilot=args[3];
         owner=me.equals(pilot);
+        returning=args.length>4 && args[4].equals("return");
+        loss=returning || args.length>4 && args[4].equals("loss");
         builder=args.length>4 && args[4].equals("builder");
     }
     private void meet(String stage)throws Exception{
@@ -44,7 +48,42 @@ final class SmokePilot {
             " last="+last+" claimed="+claimed+" removed="+removed+" rebuilt="+rebuilt+
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement,problem);
     }
+    synchronized boolean lifecycle(Object packet) {
+        if(!loss)return false;
+        try {
+            if(packet instanceof SetTileCallPacket set){
+                set.handled();
+                if(set.tile!=null && set.tile.pos()==CORE){
+                    if(set.block==Blocks.air && !rejoining)lost=true;
+                    else if(set.block==Blocks.coreNucleus && rejoining)restored=true;
+                    else throw new AssertionError("unexpected core transition "+set.block);
+                    set.handleClient();
+                }
+            }else if(packet instanceof PlayerDisconnectCallPacket leave){
+                leave.handled();
+                if(owner || leave.playerid!=watch || !lost || ++disconnects!=(restored?2:1))
+                    throw new AssertionError("unexpected disconnect "+leave.playerid);
+                leave.handleClient();
+                if(!restored){
+                    departed=leave.playerid;
+                    System.out.println("PILOT_LEFT "+departed);
+                }
+            }else if(packet instanceof UnitDespawnCallPacket despawn && lost){
+                despawn.handled();
+                if(!restored || disconnects!=2 || despawn.unit==null
+                        || despawn.unit.id!=replacement || ++retired!=1)
+                    throw new AssertionError("unexpected avatar retirement");
+            }else return false;
+        }catch(Throwable e){problem=e;}
+        notifyAll();
+        return true;
+    }
     synchronized void spawn(PlayerSpawnCallPacket packet){
+        if((returning || rejoining) && !restored){
+            problem=new AssertionError("spawn without a core");
+            notifyAll();
+            return;
+        }
         if(!ready||!claimed)return;
         try{
             packet.handled();
@@ -92,7 +131,10 @@ final class SmokePilot {
                 ship.readSync(read);
                 ship.snapSync();
             }
-            if(in.readInt()!=watch||in.readUnsignedByte()!=Vars.player.classId())return;
+            int id=in.readInt();
+            if(rejoining && (id==departed || ship!=null && ship.id==original))
+                throw new AssertionError("retired entity reappeared");
+            if(id!=watch||in.readUnsignedByte()!=Vars.player.classId())return;
             if(ship!=null&&Groups.unit.getByID(ship.id)==null)Groups.unit.add(ship);
             var player=Player.create();
             player.id=watch;
@@ -102,14 +144,17 @@ final class SmokePilot {
             var current=player.unit();
             if(current instanceof BlockUnitc block){
                 if(block.tile()==null||block.tile().pos()!=SITE||ship!=null)throw new AssertionError("unexpected control");
-                if(waiting>0)throw new AssertionError("retained control of replacement");
+                if(lost)afterLoss++;
+                if(rejoining || waiting>0)throw new AssertionError("retained control of replacement");
                 last=builder?"build-tower":"duo";
                 claimed=true;
             }else if(current==null){
+                if(loss && !rejoining && claimed)throw new AssertionError("premature loss of turret");
                 if(ship!=null)throw new AssertionError("phantom core avatar");
                 last="waiting";
                 if(claimed && replacement==0)waiting++;
             }else{
+                if(loss && claimed && !restored)throw new AssertionError("avatar appeared before core returned");
                 if(ship==null||ship.id!=current.id||!ship.spawnedByCore)throw new AssertionError("invalid player reference");
                 last=ship.type.name+" id="+ship.id+" at="+ship.x+","+ship.y;
                 if(!claimed){
@@ -135,7 +180,47 @@ final class SmokePilot {
         old.y=460f;
         client.sendUDP(old);
     }
+    private void recover(Client client)throws Exception{
+        if(owner){
+            if(Vars.world.build(CORE)!=null || Vars.player.unit()!=null)
+                throw new AssertionError("reconnect streamed a ghost core or avatar");
+            Files.writeString(folder.resolve("return.id"),Integer.toString(Vars.player.id));
+            Files.createFile(folder.resolve("return-ready"));
+        }else{
+            until("disconnect",()->disconnects==1);
+            SmokeJoin1597.awaitGate(folder.resolve("return-ready").toString());
+        }
+        synchronized(this){
+            departed=Integer.parseInt(Files.readString(folder.resolve(pilot+".id")));
+            original=Integer.parseInt(Files.readString(folder.resolve("avatar.id")));
+            watch=Integer.parseInt(Files.readString(folder.resolve("return.id")));
+            if(watch==departed)throw new AssertionError("reused player ID");
+            if(!owner){
+                var next=Player.create();
+                next.id=watch;
+                Groups.player.add(next);
+                Groups.sync.add(next);
+            }else if(Groups.sync.getByID(watch)==null)Groups.sync.add(Vars.player);
+            ready=claimed=lost=rejoining=true;
+        }
+        until("no duplicate on rejoin",()->waiting>=8);
+        meet("coreless");
+        if(!owner){
+            var toggle=new TileConfigCallPacket();
+            toggle.build=Vars.world.build((44<<16)|102);
+            toggle.value=false;
+            client.sendTCP(toggle);
+        }
+        until("single restored avatar",()->restored && spawns==1 && post>=8);
+        meet("restored");
+        if(!owner)until("retire restored ship at exit",()->retired==1);
+        if(problem!=null||!client.isConnected()||spawns!=1||(!owner&&disconnects!=2))
+            throw new AssertionError("duplicate or missing avatar",problem);
+        System.out.println("SMOKE_OK core-restored client="+Version.buildString()+" owner="+pilot+
+            " old="+original+" new="+replacement+" waiting="+waiting+" spawn="+spawns);
+    }
     void run(Client client)throws Exception{
+        if(returning){recover(client);return;}
         Files.writeString(folder.resolve(me+".id"),Integer.toString(Vars.player.id));
         meet("joined");
         var other=Player.create();
@@ -161,6 +246,15 @@ final class SmokePilot {
         }
         until("control",()->claimed);
         meet("control");
+        if(loss){
+            until("still controlling after core loss",()->lost && afterLoss>=4);
+            meet("lost");
+            if(owner){
+                Files.writeString(folder.resolve("avatar.id"),Integer.toString(original));
+                System.out.println("SMOKE_OK core-lost client="+Version.buildString()+" controlled="+afterLoss);
+            }else recover(client);
+            return;
+        }
         if(builder){
             if(owner){
                 var create=SmokeJoin1597.snapshot(client,1,1);

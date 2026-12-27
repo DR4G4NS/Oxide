@@ -49,6 +49,7 @@ done
 python3 tools/smoke/smoke_reconnect.py 6630 "${simulation[@]}"
 python3 tools/smoke/smoke_contest.py 6614 "${simulation[@]}"
 python3 tools/smoke/smoke_pilot.py 6616 "${simulation[@]}"
+python3 tools/smoke/smoke_pilot.py 6622 --core-loss "${simulation[@]}"
 python3 tools/smoke/smoke_pilot.py 6620 --builder "${simulation[@]}"
 python3 tools/smoke/smoke_resume.py 6618 "${simulation[@]}"
 python3 tools/smoke/smoke_mixed_clients.py 6605 --mode sandbox "${simulation[@]}"

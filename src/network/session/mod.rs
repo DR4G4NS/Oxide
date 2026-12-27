@@ -81,7 +81,7 @@ pub(crate) fn release_player(
         .remove_if(&unit_id, |_, player| player.id == player_id)
     {
         crate::network::units::formation::disconnected(world, session.id);
-        if let Ok(frames) = encode_player_disconnect_frames(&session) {
+        if let Ok(frames) = encode_player_disconnect_frames(&session, world) {
             for frame in frames {
                 broadcast(connections, frame);
             }
@@ -621,15 +621,16 @@ pub async fn handle_tcp(
                     .unwrap_or(1);
                 let team = assign_team_for_join(&world, &uuid, persisted_team);
                 let origin = core_world_for_team(&world, team);
-                let (spawn_x, spawn_y) =
-                    crate::network::units::respawn::ready_core(&world, team, origin.0, origin.1)
-                        .map(|core| {
-                            crate::network::buildings::construction::building_world_center(
-                                core.position,
-                                core.block,
-                            )
-                        })
-                        .unwrap_or(origin);
+                let spawn_core =
+                    crate::network::units::respawn::ready_core(&world, team, origin.0, origin.1);
+                let (spawn_x, spawn_y) = spawn_core
+                    .map(|core| {
+                        crate::network::buildings::construction::building_world_center(
+                            core.position,
+                            core.block,
+                        )
+                    })
+                    .unwrap_or(origin);
                 let mut combat = world
                     .player_profiles
                     .get(&uuid)
@@ -674,6 +675,9 @@ pub async fn handle_tcp(
                     {
                         combat.payloads.clear();
                     }
+                }
+                if spawn_core.is_none() {
+                    crate::network::units::respawn::join_without_core(&mut combat);
                 }
                 world.players.insert(unit_id, combat.clone());
                 world.player_profiles.insert(uuid.clone(), combat.clone());
@@ -776,6 +780,11 @@ pub async fn handle_tcp(
                     &peer.ip().to_string(),
                     player.unit_id,
                 );
+                // A world transfer can outlive its spawn point. Never clear
+                // an existing pilot when a /sync refreshes the same session.
+                if !refreshed {
+                    crate::network::units::respawn::confirm_join(&world, player);
+                }
                 world.player_sessions.insert(player.unit_id, player.clone());
                 if !refreshed {
                     send_player_spawn(&mut writer, player, &world).await?;

@@ -153,6 +153,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Replace an open or unconfirmed session across patches | `python3 tools/smoke/smoke_reconnect.py` | [Reconnect test](tools/smoke/smoke_reconnect.py) |
 | Paused shutdown, restart, signals and failed writes | `python3 tools/smoke/smoke_shutdown.py` | [Shutdown test](tools/smoke/smoke_shutdown.py) |
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
+| Lose the last core, exit while piloting, rejoin without an avatar, restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
 | Administration, live rule edits and rejoining | `python3 tools/smoke/smoke_rules.py` | [Rules test](tools/smoke/smoke_rules.py) |
 | Three-player voting | `python3 tools/smoke/smoke_votes.py 6615` | [SmokeVotes.java](tools/smoke/SmokeVotes.java) |
 | Join | `bash tools/smoke/smoke_join_1597.sh 6597` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |

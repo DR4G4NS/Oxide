@@ -60,6 +60,46 @@ pub(crate) fn detach(world: &DynamicWorld, lost: ControlledUnit) {
     }
 }
 
+fn retire_avatar(state: &mut PlayerCombatState, delay: f32) {
+    state.health = 0.;
+    state.shield = 0.;
+    state.dead = true;
+    state.respawn_timer = delay;
+    state.payloads.clear();
+    state.flag = 0.;
+    state.clear_statuses();
+}
+
+/// A new connection has no surviving ship of its own. A stored profile
+/// cannot create one on a team that has lost its last viable spawn point.
+pub(crate) fn join_without_core(state: &mut PlayerCombatState) {
+    let delay = if state.dead {
+        state.respawn_timer
+    } else {
+        DELAY
+    };
+    retire_avatar(state, delay);
+}
+
+pub(crate) fn confirm_join(world: &DynamicWorld, player: &SessionPlayer) {
+    let Some(state) = world.players.get(&player.unit_id).map(|s| s.clone()) else {
+        return;
+    };
+    if state.player_id == player.id
+        && !state.dead
+        && player.controlled_unit == ControlledUnit::Core
+        && ready_core(world, state.team, state.x, state.y).is_none()
+    {
+        await_core(
+            world,
+            state.unit_id,
+            state.player_id,
+            (state.x, state.y),
+            DELAY,
+        );
+    }
+}
+
 fn await_core(world: &DynamicWorld, id: i32, owner: i32, (x, y): (f32, f32), delay: f32) {
     detach_player_plans(world, id, owner);
     world.game_state.extras.weapons.remove(&id);
@@ -70,13 +110,7 @@ fn await_core(world: &DynamicWorld, id: i32, owner: i32, (x, y): (f32, f32), del
         .map(|mut state| {
             state.x = x;
             state.y = y;
-            state.health = 0.;
-            state.shield = 0.;
-            state.dead = true;
-            state.respawn_timer = delay;
-            state.payloads.clear();
-            state.flag = 0.;
-            state.clear_statuses();
+            retire_avatar(&mut state, delay);
             state.clone()
         })
     else {

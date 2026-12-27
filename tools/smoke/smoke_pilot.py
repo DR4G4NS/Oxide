@@ -3,6 +3,8 @@
 import argparse
 import json
 import re
+import struct
+import zlib
 import sys
 from contextlib import ExitStack
 
@@ -13,7 +15,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", type=int, default=6616)
     parser.add_argument("--simulation-version")
-    parser.add_argument("--builder", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--builder", action="store_true")
+    mode.add_argument("--core-loss", action="store_true")
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("pilot", args.port)
     save = trial / "world.json"
@@ -31,6 +35,27 @@ def main():
         power = dict(tower, block=410, position=source, occupied=[source], health=40.0, stored_liquid=-1,
                      liquid_amount=0.0, power_links=[pos], power_stored=1.0)
         world["tiles"].append(power)
+    if args.core_loss:
+        # A vanilla world processor waits for confirmed possession before
+        # pulling the last core. The observer controls the return gate.
+        code = b"""getblock building tower 45 100
+sensor pilot tower @controlled
+jump 0 notEqual pilot 2
+wait 0.5
+setblock block @air 40 100 @derelict 0
+getblock building gate 44 102
+sensor on gate @enabled
+jump 5 equal on 1
+setblock block @core-nucleus 40 100 @sharded 0
+stop"""
+        payload = zlib.compress(struct.pack(">Bi", 1, len(code)) + code + bytes(4))
+        processor = (48 << 16) | 102
+        switch = (44 << 16) | 102
+        world["tiles"].extend([
+            dict(tower, block=443, position=processor, occupied=[processor], health=10.0,
+                 config=list(struct.pack(">Bi", 14, len(payload)) + payload)),
+            dict(tower, block=431, position=switch, occupied=[switch], health=10.0, config=[10, 1]),
+        ])
     save.write_text(json.dumps(world))
     command = [binary, "--port", str(args.port), "--no-tui", "--mode", "sandbox", "--save-file", save]
     pilot = "previous" if args.simulation_version else "target"
@@ -46,12 +71,31 @@ def main():
                 cmd.extend([f"pilot-{side}", str(trial), pilot])
                 if args.builder:
                     cmd.append("builder")
+                if args.core_loss:
+                    cmd.append("loss")
                 peers.append((stack.enter_context(running(cmd, log)), log, build))
+            if args.core_loss:
+                owner, witness = sorted(peers, key=lambda v: v[1].stem != pilot)
+                if owner[0].wait(timeout=40) or "SMOKE_OK core-lost " not in owner[1].read_text():
+                    raise RuntimeError("pilot did not leave a controlled turret")
+                wait_ready(witness[0], witness[1], "PILOT_LEFT")
+                print(owner[1].read_text().strip(), flush=True)
+                returning = trial / "return.log"
+                cmd = clients[pilot][0][:-1] + ["return"]
+                peers = [witness, (stack.enter_context(running(cmd, returning)), returning, owner[2])]
             evidence = set()
             for client, log, build in peers:
                 if client.wait(timeout=65):
                     raise RuntimeError(f"client {build} failed")
                 text = log.read_text()
+                if args.core_loss:
+                    m = re.search(rf"SMOKE_OK core-restored client={re.escape(build)} owner={pilot} "
+                                  r"old=(-?\d+) new=(-?\d+) waiting=(\d+) spawn=1", text)
+                    if not m or m[1] == m[2] or int(m[3]) < 8:
+                        raise RuntimeError(f"missing core-loss trace for {build}")
+                    evidence.add((m[1], m[2]))
+                    print(text.strip(), flush=True)
+                    continue
                 if args.builder:
                     expected = (f"SMOKE_OK builder client={build} owner={pilot} tower={pos} "
                                 "placed=1 removed=1 spawns=0")

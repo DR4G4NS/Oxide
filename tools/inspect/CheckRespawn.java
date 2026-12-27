@@ -17,7 +17,7 @@ import mindustry.world.blocks.ControlBlock;
  * Only the pilot updates, so the initial impulse and weapon reload can be
  * compared before the new ship takes a turn in the unit group. */
 public final class CheckRespawn {
-    static int cases,steps,buildings,spawns,dead,second,syncs;
+    static int cases,steps,buildings,spawns,dead,second,syncs,rejoins;
     static String context;
     static void check(String field,double rust,double jar){
         if(rust!=jar)throw new AssertionError(context+" "+field+" Rust="+rust+" JAR="+jar);
@@ -63,7 +63,35 @@ public final class CheckRespawn {
         actor.unit(body);
         actor.update();
         if(actor.dead())throw new AssertionError("control failed");
-        if(fixture<0)body.kill();
+        if(mode>=8){
+            actor.add();
+            actor.shooting=true;
+            Vars.world.tile(8,8).remove();
+            actor.update();
+            if(actor.unit()!=body || actor.dead() || actor.bestCore()!=null || body.spawnedByCore)
+                throw new AssertionError("pilot lost the surviving tower");
+            var expected=in.readNBytes(in.readUnsignedShort());
+            var saved=new ByteArrayOutputStream();
+            actor.writeSync(Writes.get(new DataOutputStream(saved)));
+            if(!Arrays.equals(expected,saved.toByteArray()))throw new AssertionError("tower sync "
+                + Arrays.toString(expected)+" vs "+Arrays.toString(saved.toByteArray()));
+            actor.con=new mindustry.net.NetConnection("127.0.0.1"){
+                public void send(Object data,boolean reliable){}
+                public void close(){}
+            };
+            actor.con.hasConnected=true;
+            mindustry.core.NetServer.onDisconnect(actor,"fixture");
+            if(actor.unit()!=null || body.isPlayer() || actor.isAdded())
+                throw new AssertionError("stale controller after disconnect");
+            actor=Player.create();
+            actor.id=2;
+            actor.name="pilot";
+            actor.color.set(arc.graphics.Color.white);
+            actor.team(team);
+            actor.checkSpawn();
+            if(!actor.dead() || actor.unit()!=null)throw new AssertionError("ghost avatar");
+            rejoins++;
+        }else if(fixture<0)body.kill();
         else{
             if(mode==0||mode==7)tile.remove();
             else{
@@ -78,7 +106,7 @@ public final class CheckRespawn {
         boolean replaced=false;
         for(int tick=1;tick<=420;tick++){
             context="team="+team+" block="+block+" mode="+mode+" tick="+tick;
-            if((mode==1 && tick==76)||(mode==5 && tick==111))core(team,8,8,block);
+            if(((mode==1 || mode>=8) && tick==76)||(mode==5 && tick==111))core(team,8,8,block);
             if(mode==2 && tick==146)rules.env=1;
             if(mode==4 && tick==10)Vars.world.tile(29,28).remove();
             if(mode==5 && tick==17)Vars.world.tile(8,8).remove();
@@ -127,6 +155,7 @@ public final class CheckRespawn {
     }
     public static void main(String[] args)throws Exception{
         Version.init();
+        arc.util.Log.level=arc.util.Log.LogLevel.warn;
         CheckPathfinder.init(40,40);
         Core.graphics=new arc.mock.MockGraphics();
         Core.audio=new arc.mock.MockAudio();
@@ -139,6 +168,6 @@ public final class CheckRespawn {
         }
         if(spawns==0||second==0||dead==0||buildings==0)throw new AssertionError("missing transitions");
         System.out.println("OK respawn build="+Version.buildString()+" cases="+cases+" ticks="+steps+
-            " buildings="+buildings+" spawns="+spawns+" waiting="+dead+" second="+second+" syncs="+syncs);
+            " buildings="+buildings+" spawns="+spawns+" waiting="+dead+" second="+second+" syncs="+syncs+" rejoins="+rejoins);
     }
 }

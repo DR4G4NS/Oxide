@@ -7135,7 +7135,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     }
     assert!(!world.player_sessions.contains_key(&2_000_001));
     let (_, removed_session) = world.player_sessions.remove(&2_500_000).unwrap();
-    let disconnect_frames = encode_player_disconnect_frames(&removed_session).unwrap();
+    let disconnect_frames = encode_player_disconnect_frames(&removed_session, &world).unwrap();
     let disconnect_packet = read_packet(std::io::Cursor::new(&disconnect_frames[0][2..])).unwrap();
     let despawn_packet = read_packet(std::io::Cursor::new(&disconnect_frames[1][2..])).unwrap();
     assert_eq!(disconnect_packet[0], PLAYER_DISCONNECT_PACKET_ID);
