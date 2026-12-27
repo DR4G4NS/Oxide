@@ -128,6 +128,7 @@ fn builder_orders_match_credit_flight_resource_stalls_and_completion() {
 fn command_builders_charge_only_their_own_team_and_continue_partial_work() {
     let world = builder_world();
     *world.game_state.mode.write() = crate::state::game_state::GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     *world.game_state.core_items.write() = vec![116; 22];
     world.game_state.team_items.insert(5, vec![8; 22]);
     let a = destroyed(&world, 1, 70, 57);

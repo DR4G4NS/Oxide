@@ -17663,6 +17663,7 @@ fn state_snapshot_core_data_emits_per_team_items_byte_exact() {
     // (`s present; s itemId; i amount` in ascending item order).
     let (world, _, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     // Team 1 (legacy core_items): copper 100 + lead 25.
     world.game_state.core_items.write()[0] = 100;
     world.game_state.core_items.write()[1] = 25;

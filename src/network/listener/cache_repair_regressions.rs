@@ -19,6 +19,7 @@ fn open_world(width: i32, height: i32) -> DynamicWorld {
 fn repair_world(team: u8, hold_fire: bool, disarmed: bool) -> (DynamicWorld, i32, i32) {
     let world = open_world(20, 20);
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     world
         .game_state
         .extras
