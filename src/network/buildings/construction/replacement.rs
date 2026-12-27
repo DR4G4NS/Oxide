@@ -256,3 +256,112 @@ pub(super) fn mark_vacant(world: &DynamicWorld, cells: &[i32]) {
         });
     }
 }
+
+/// Direct Tile.setBlock from a world processor. A different block or team
+/// creates a fresh building, even when the previous one shares its origin.
+pub(crate) fn set_block(
+    world: &DynamicWorld,
+    pos: i32,
+    block: i16,
+    team: u8,
+    rotation: u8,
+) -> Option<building_placement::PlacementChanges> {
+    let current = effective_block(world, pos);
+    let current_team = if block_stats(current).has_building {
+        effective_building_team(world, pos)
+    } else {
+        0
+    };
+    if current == block && current_team == team {
+        return None;
+    }
+    let stats = block_stats(block);
+    let team = if stats.has_building {
+        crate::game::content::block_navigation(block)
+            .forced_team
+            .unwrap_or(team)
+    } else {
+        0
+    };
+    // World logic may put an even-sized multiblock against a map edge.
+    let cells = block_footprint(world, pos, block).unwrap_or_else(|| {
+        let size = i32::from(block_size(block)).max(1);
+        let offset = -(size - 1) / 2;
+        let mut clipped = Vec::new();
+        for dy in 0..size {
+            for dx in 0..size {
+                let (x, y) = (
+                    (pos >> 16) + offset + dx,
+                    i32::from(pos as i16) + offset + dy,
+                );
+                if (0..world.width).contains(&x) && (0..world.height).contains(&y) {
+                    clipped.push((x << 16) | y);
+                }
+            }
+        }
+        clipped
+    });
+    let mut retired = Vec::new();
+    let mut affected = cells.clone();
+    for &p in &cells {
+        if let Some(tile) = dynamic_at(world, p).filter(|t| t.block != 0) {
+            if retired
+                .iter()
+                .any(|&(position, _, _)| position == tile.position)
+            {
+                continue;
+            }
+            affected.extend_from_slice(&tile.occupied);
+            retired.push((tile.position, tile.team, tile.block));
+        }
+    }
+    for &(origin, owner, old) in &retired {
+        if world.pending_builds.remove(&origin).is_some() {
+            remove_team_plan(world, owner, (origin >> 16) as i16, origin as i16);
+        }
+        world.pending_breaks.remove(&origin);
+        if crate::game::content::is_core(old) {
+            crate::network::core_inventory::storage::core_removed(world, owner, origin);
+        }
+    }
+    clear_covered(world, &cells);
+    for (origin, owner, old) in retired {
+        if crate::game::content::is_core(old) {
+            reregister_team_core(world, owner);
+        } else {
+            crate::network::core_inventory::storage::storage_removed(world, owner, old);
+        }
+        world.base_buildings.remove(&origin);
+    }
+    mark_vacant(world, &affected);
+    for &p in &cells {
+        if world.tiles.get(&p).is_some_and(|t| t.block == 0) && block != 0 {
+            world.tiles.remove(&p);
+        }
+    }
+    if block == 0 {
+        return Some(Default::default());
+    }
+    let generation = assign_new_building_generation(world, pos);
+    for &p in &cells {
+        world.tile_footprint.insert(p, pos);
+    }
+    world.tiles.insert(
+        pos,
+        DynamicTile {
+            position: pos,
+            block,
+            team,
+            rotation,
+            generation,
+            occupied: cells,
+            config: vec![0],
+            health: block_health(block),
+            shield: stats.shield_health,
+            ..Default::default()
+        },
+    );
+    let changes = building_placement::after_placement(world, pos, &[]);
+    cores::register(world, team, pos, block);
+    Some(changes)
+}

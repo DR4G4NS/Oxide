@@ -54,6 +54,17 @@ pub(crate) fn apply_loaded_puddles(world: &DynamicWorld, puddles: &[PersistedPud
 /// Reinstall the complete dynamic map for new snapshots. Legacy saves
 /// only contain changes to the template, including explicit empty cells.
 pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
+    let extras = &world.game_state.extras;
+    extras.floor_overrides.clear();
+    extras.overlay_overrides.clear();
+    for &(pos, floor) in &loaded.terrain.floors {
+        extras.floor_overrides.insert(pos, floor);
+    }
+    for &(pos, ore) in &loaded.terrain.overlays {
+        extras.overlay_overrides.insert(pos, ore);
+    }
+    world.navigation_revision.fetch_add(1, Ordering::Relaxed);
+    world.strategy.near_solid.write().clear();
     world.tile_footprint.clear();
     if loaded.core_team_order.is_some() {
         world.tiles.clear();
@@ -80,6 +91,7 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
     }
     crate::network::combat::enemy::restore_base_buildings(world, &loaded.base_building_health);
     crate::network::buildings::power::normalize_power_links(world);
+    crate::network::units::mining::reload_ores(world);
 }
 
 pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld) {
@@ -209,6 +221,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 rules_json: String::new(),
                 static_fog: None,
                 markers: None,
+                terrain: TerrainEdits::default(),
             })
         }
         Err(err) => return Err(err),
@@ -241,6 +254,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_rules_json,
         static_fog,
         markers,
+        terrain,
     ) = match saved {
         PersistedWorldCompat::Current(mut saved) => {
             let health_limit = (339..=344)
@@ -373,6 +387,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     .as_deref()
                     .map(crate::engine::world_stream::markers::Map::decode)
                     .transpose()?,
+                saved.terrain,
             )
         }
         PersistedWorldCompat::Legacy(tiles) => (
@@ -401,8 +416,29 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             String::new(),
             None,
             None,
+            TerrainEdits::default(),
         ),
     };
+    let within_map = |p: i32| {
+        (0..map_width).contains(&(p >> 16)) && (0..map_height).contains(&i32::from(p as i16))
+    };
+    use crate::game::content::block_navigation;
+    if !terrain.floors.is_sorted_by(|a, b| a.0 < b.0)
+        || !terrain.overlays.is_sorted_by(|a, b| a.0 < b.0)
+        || terrain
+            .floors
+            .iter()
+            .any(|&(pos, floor)| !within_map(pos) || !block_navigation(floor).placeable_floor)
+        || terrain
+            .overlays
+            .iter()
+            .any(|&(pos, ore)| !within_map(pos) || (ore != 0 && !block_navigation(ore).overlay))
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid terrain layer or position",
+        ));
+    }
     let tiles = DashMap::new();
     for mut tile in saved {
         // Empty overrides use no health. Old checkpoints can contain
@@ -862,6 +898,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         rules_json: saved_rules_json,
         static_fog,
         markers,
+        terrain,
     })
 }
 
@@ -1115,6 +1152,11 @@ pub fn snapshot_persisted_world(
         .map(|(pos, bind)| (*pos, bind.clone()))
         .collect();
     assembler_drones.sort_unstable_by_key(|(position, _)| *position);
+    let sorted_layer = |map: &DashMap<i32, i16>| {
+        let mut layer: Vec<_> = map.iter().map(|entry| (*entry.key(), *entry)).collect();
+        layer.sort_unstable_by_key(|entry| entry.0);
+        layer
+    };
     let saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
@@ -1143,6 +1185,10 @@ pub fn snapshot_persisted_world(
         weather: Some(state.extras.weather.read().clone()),
         static_fog: cores.exploration(),
         markers: cores.marker_data(),
+        terrain: TerrainEdits {
+            floors: sorted_layer(&state.extras.floor_overrides),
+            overlays: sorted_layer(&state.extras.overlay_overrides),
+        },
         rules_json,
     };
     saved

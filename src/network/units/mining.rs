@@ -279,6 +279,14 @@ pub(crate) fn ore_index(world: &DynamicWorld) -> parking_lot::RwLockReadGuard<'_
         .read()
 }
 
+/// A console load can replace the entire map behind an existing index.
+pub(crate) fn reload_ores(world: &DynamicWorld) {
+    if let Some(index) = world.mineable_ore.get() {
+        let restored = OreIndex::build(world);
+        *index.write() = restored;
+    }
+}
+
 /// Called after the tile is changed. A world with no miners or ore queries
 /// pays no indexing cost until the first lookup, including during save load.
 pub(crate) fn update_ore_index(world: &DynamicWorld, positions: &[i32], block: i16) {

@@ -268,6 +268,10 @@ pub struct BlockNavigation {
     pub deep: bool,
     pub damages: bool,
     pub liquid: bool,
+    pub overlay: bool,
+    pub placeable_floor: bool,
+    pub save_data: bool,
+    pub forced_team: Option<u8>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -801,6 +805,11 @@ pub fn block_navigation(block: i16) -> BlockNavigation {
                         deep: flag(),
                         damages: flag(),
                         liquid: flag(),
+                        overlay: flag(),
+                        placeable_floor: flag(),
+                        save_data: flag(),
+                        forced_team: u8::try_from(fields.next().unwrap().parse::<i16>().unwrap())
+                            .ok(),
                     }
                 })
                 .collect()

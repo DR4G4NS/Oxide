@@ -290,28 +290,6 @@ impl Assembler {
         self.expr(&[token.to_string()])
     }
 
-    /// Resolve a literal content/team token to its numeric id when known.
-    fn content_literal_num(&self, token: &str) -> Option<f64> {
-        let name = token.trim().trim_start_matches('@').trim_matches('"');
-        if name.is_empty() {
-            return None;
-        }
-        crate::network::units::parse_unit_type(name)
-            .map(f64::from)
-            .or_else(|| crate::game::block_names::block_id_from_name(name).map(f64::from))
-            .or_else(|| crate::logic::ops::team_id_from_token(token))
-    }
-
-    /// Content operand for the `setblock` block field: literal content
-    /// tokens (`@conveyor` or `conveyor`) resolve to their official content
-    /// id as a const number; anything else is a runtime expression.
-    fn content_expr(&mut self, token: &str) -> Expr {
-        if let Some(value) = self.content_literal_num(token) {
-            return Expr::Num(value);
-        }
-        self.expr(&[token.to_string()])
-    }
-
     /// Spawn type operand: resolves literal unit names to UnitType objects.
     fn unit_type_expr(&mut self, token: &str) -> Expr {
         let token = token.trim();
@@ -1101,10 +1079,10 @@ impl Assembler {
                 // privileged-only.
                 if args.len() >= 6 {
                     if let Some(layer) = TileLayer::parse(&args[0]) {
-                        let block = self.content_expr(&args[1]);
+                        let block = self.expr(&args[1..2]);
                         let x = self.expr(&args[2..3]);
                         let y = self.expr(&args[3..4]);
-                        let team = self.team_expr(&args[4]);
+                        let team = self.expr(&args[4..5]);
                         let rotation = self.expr(&args[5..6]);
                         return Instr::SetBlock(layer, block, x, y, team, rotation);
                     }

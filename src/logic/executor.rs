@@ -1631,19 +1631,13 @@ pub fn run_instruction(
             }
         }
         Instr::SetBlock(layer, block, x, y, team, rotation) => {
-            // Official SetBlockI.run (JAR offsets 0-242): server only,
-            // privileged only, tile = world.tile(x.numi(), y.numi()); the
-            // layer switch covers floor/ore/block (settable; building is
-            // never settable).
-            if !state.privileged {
-                log::debug!("setblock ignored: processor is not privileged");
-                return !state.yield_flag;
-            }
-            if let Some(w) = world {
-                let block = state.eval(block).num() as i16;
+            if let Some(w) = world.filter(|_| state.privileged) {
+                let LObject::Block(block) = state.eval(block).objval else {
+                    return !state.yield_flag;
+                };
                 let x = state.eval(x).num();
                 let y = state.eval(y).num();
-                let team = state.eval(team).num() as u8;
+                let team = lvar_team(&state.eval(team)).unwrap_or(0);
                 let rotation = state.eval(rotation).num();
                 w.setblock(*layer, block, x, y, team, rotation);
             }

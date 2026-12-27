@@ -3,6 +3,7 @@ mod bullet;
 mod control;
 mod detonations;
 mod io;
+mod layers;
 mod markers;
 mod memory;
 mod processor;
@@ -879,13 +880,26 @@ fn getblock_and_setblock_compile_and_execute() {
     assert!(matches!(program.instructions[0], Instr::Set(_, _)));
     assert!(matches!(program.instructions[1], Instr::NoOp));
     assert!(matches!(program.instructions[2], Instr::NoOp));
-    // The bare-name official form (`setblock block conveyor ...`) also
-    // resolves to the conveyor content id.
-    let program = compile("setblock block conveyor 12 13 @sharded 0").unwrap();
+    // Bare names refer to variables. The official processor requires a
+    // Block object and never treats a number or an unbound variable as one.
+    let program =
+        compile("setblock block conveyor 12 13 @sharded 0\nsetblock floor 22 14 14 @sharded 0")
+            .unwrap();
     let mut state = ExecutorState::new(program, vec![]);
     state.privileged = true;
     state.run_tick(Some(&view), 8);
     let placed = (12 << 16) | 13;
+    assert!(!world.tiles.contains_key(&placed));
+    assert!(!world
+        .game_state
+        .extras
+        .floor_overrides
+        .contains_key(&((14 << 16) | 14)));
+    let program =
+        compile("set conveyor @conveyor\nsetblock block conveyor 12 13 @sharded 0").unwrap();
+    let mut state = ExecutorState::new(program, vec![]);
+    state.privileged = true;
+    state.run_tick(Some(&view), 8);
     assert_eq!(world.tiles.get(&placed).unwrap().block, 257);
     // Rotation is clamped 0..3 (SetBlockI.run 206-242).
     let program = compile("setblock block @conveyor 13 13 @sharded 9").unwrap();
@@ -897,7 +911,7 @@ fn getblock_and_setblock_compile_and_execute() {
         let tile = world.tiles.get(&placed).unwrap();
         assert_eq!(tile.rotation, 3, "rotation clamped to 3");
     }
-    let program = compile("setblock floor 22 14 14 @sharded 0").unwrap();
+    let program = compile("setblock floor @shallow-water 14 14 @sharded 0").unwrap();
     let mut state = ExecutorState::new(program, vec![]);
     state.privileged = true;
     state.run_tick(Some(&view), 8);

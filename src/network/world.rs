@@ -439,6 +439,22 @@ pub struct PersistedWorld {
     pub(crate) static_fog: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) markers: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "TerrainEdits::empty")]
+    pub(crate) terrain: TerrainEdits,
+}
+
+/// Sparse overrides relative to the map file. An explicit zero overlay
+/// removes any ore at the original location.
+#[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct TerrainEdits {
+    pub floors: Vec<(i32, i16)>,
+    pub overlays: Vec<(i32, i16)>,
+}
+
+impl TerrainEdits {
+    fn empty(&self) -> bool {
+        self.floors.is_empty() && self.overlays.is_empty()
+    }
 }
 
 /// One puddle in the JSON checkpoint (round 73, revision 14).
@@ -646,6 +662,7 @@ pub struct LoadedWorld {
     pub(crate) rules_json: String,
     pub(crate) static_fog: Option<crate::game::fog::Fog>,
     pub(crate) markers: Option<crate::engine::world_stream::markers::Map>,
+    pub(crate) terrain: TerrainEdits,
 }
 
 pub struct DynamicWorld {
