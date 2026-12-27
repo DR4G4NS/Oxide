@@ -139,6 +139,8 @@ pub async fn handle_tcp(
         .write_all(&framework_registration(REGISTER_TCP, connection_id))
         .await?;
     let mut joined = false;
+    let mut refreshing = false;
+    let mut awaiting_confirm = false;
     let mut session_player: Option<SessionPlayer> = None;
     // P1 anticheat: wall-clock baseline of the last accepted ClientSnapshot
     // (official NetConnection.lastReceivedClientTime).
@@ -190,6 +192,8 @@ pub async fn handle_tcp(
         let host_maps = world.game_state.host_map_events.load(Ordering::Relaxed);
         if host_maps != last_host_maps {
             last_host_maps = host_maps;
+            refreshing = false;
+            awaiting_confirm = joined;
             if let Some(player) = session_player.as_mut() {
                 if let Some(fresh) = world.player_sessions.get(&player.unit_id) {
                     player.x = fresh.x;
@@ -615,14 +619,22 @@ pub async fn handle_tcp(
                     unit_id: session_player.as_ref().unwrap().unit_id,
                 });
                 send_world_stream(&mut writer, &world_stream).await?;
+                awaiting_confirm = true;
             }
             Ok(Packet::Unknown {
                 id: CONNECT_CONFIRM_PACKET_ID,
                 ..
             }) => {
+                if joined && !awaiting_confirm {
+                    continue;
+                }
                 joined = true;
+                awaiting_confirm = false;
+                let refreshed = std::mem::take(&mut refreshing);
                 info!("Client {} finished loading the world", peer);
-                if let Some(player) = session_player.as_mut() {
+                // A /sync clears the client's world without resetting its
+                // outgoing sequence, possession, unit or active builder.
+                if let Some(player) = session_player.as_mut().filter(|_| !refreshed) {
                     // WorldDataBegin (host hot-swap) reloads the client. Accept
                     // the next ClientSnapshot even if lastSent restarted at 0.
                     player.last_snapshot = -1;
@@ -640,7 +652,9 @@ pub async fn handle_tcp(
                     )
                 })?;
                 world.player_sessions.insert(player.unit_id, player.clone());
-                send_player_spawn(&mut writer, player, &world).await?;
+                if !refreshed {
+                    send_player_spawn(&mut writer, player, &world).await?;
+                }
                 send_all_player_snapshots(&mut writer, &world, player_team(&world, player)).await?;
                 replay_dynamic_tiles(&mut writer, &world).await?;
                 let mut damaged_buildings: Vec<_> = world
@@ -1343,7 +1357,7 @@ pub async fn handle_tcp(
             Ok(Packet::Unknown {
                 id: SEND_CHAT_PACKET_ID,
                 payload,
-            }) => {
+            }) if joined => {
                 if let Ok(message) = decode_typeio_string(&payload) {
                     // Official chat (NetClient.chat): rate limit
                     // `chatRate.allow(2000, chatSpamLimit)`, then commands
@@ -1361,13 +1375,23 @@ pub async fn handle_tcp(
                         }
                         info!("<{}> {}", player.name, message);
                         if message.starts_with('/') {
-                            handle_client_command(
+                            if handle_client_command(
                                 &world,
                                 &connections,
                                 &mut player,
                                 &message,
                                 &admin,
-                            );
+                            ) {
+                                replay::refresh_world(
+                                    &mut writer,
+                                    &world,
+                                    &player,
+                                    admin.is_admin(&player.uuid),
+                                )
+                                .await?;
+                                refreshing = true;
+                                awaiting_confirm = true;
+                            }
                             if let Some(updated) = session_player.as_mut() {
                                 *updated = player;
                             }
@@ -1959,33 +1983,12 @@ pub async fn handle_tcp(
                     packet_type, peer
                 );
             }
+            // RequestWorld finishes the pre-join asset handshake. Connected
+            // clients already have a world and use the rate-limited /sync.
             Ok(Packet::Unknown {
                 id: REQUEST_WORLD_PACKET_ID,
                 ..
-            }) if joined => {
-                let template = network_template_with_plans(&world)?;
-                let player = session_player.as_ref().ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "RequestWorld before ConnectPacket")
-                })?;
-                let world_stream = crate::engine::world_stream::personalize_for_session(
-                    &template,
-                    crate::engine::world_stream::StreamPlayer {
-                        id: player.id,
-                        name: &player.name,
-                        color: player.color,
-                        position: Some((player.x, player.y)),
-                        team: player_team(&world, player),
-                        admin: admin.is_admin(&player.uuid),
-                    },
-                    (
-                        world.game_state.wave.load(Ordering::Relaxed),
-                        *world.game_state.wave_time.read(),
-                        f64::from(*world.game_state.simulation_time.read()),
-                    ),
-                    world.game_state.extras.rand_seeds(),
-                )?;
-                send_world_stream(&mut writer, &world_stream).await?;
-            }
+            }) if joined => {}
             Ok(Packet::Unknown {
                 id: REQUEST_ASSETS_PACKET_ID,
                 ..

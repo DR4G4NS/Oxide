@@ -82,6 +82,36 @@ pub fn world_stream_frames(world: &[u8]) -> std::io::Result<Vec<Vec<u8>>> {
     Ok(frames)
 }
 
+/// Prepare the complete personalized stream before resetting the client. Write
+/// the control packet and its chunks through the same reliable connection.
+pub(super) async fn refresh_world(
+    writer: &mut OwnedWriteHalf,
+    world: &DynamicWorld,
+    player: &SessionPlayer,
+    admin: bool,
+) -> std::io::Result<()> {
+    let template = network_template_with_plans(world)?;
+    let stream = crate::engine::world_stream::personalize_for_session(
+        &template,
+        crate::engine::world_stream::StreamPlayer {
+            id: player.id,
+            name: &player.name,
+            color: player.color,
+            position: Some((player.x, player.y)),
+            team: player_team(world, player),
+            admin,
+        },
+        (
+            world.game_state.wave.load(Ordering::Relaxed),
+            *world.game_state.wave_time.read(),
+            f64::from(*world.game_state.simulation_time.read()),
+        ),
+        world.game_state.extras.rand_seeds(),
+    )?;
+    send_generated_packet(writer, WORLD_DATA_BEGIN_PACKET_ID, &[], false).await?;
+    send_world_stream(writer, &stream).await
+}
+
 pub async fn send_world_stream(socket: &mut OwnedWriteHalf, world: &[u8]) -> std::io::Result<()> {
     for frame in world_stream_frames(world)? {
         socket.write_all(&frame).await?;

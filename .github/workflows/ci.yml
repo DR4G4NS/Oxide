@@ -256,6 +256,11 @@ jobs:
           bash tools/smoke/smoke_join_1597.sh 6597
           MINDUSTRY_CURRENT_JAR="$MINDUSTRY_PREVIOUS_JAR" bash tools/smoke/smoke_join_1597.sh 6598
           OXIDE_SMOKE_MAP_FILE=third_party/mindustry-maps/frontier.msav bash tools/smoke/smoke_join_1597.sh 6600
+      - name: Reload the live world twice per client and check the sync cooldown
+        timeout-minutes: 3
+        run: |
+          OXIDE_SMOKE_SCENARIO=sync bash tools/smoke/smoke_join_1597.sh 6606
+          OXIDE_SMOKE_SCENARIO=sync MINDUSTRY_CURRENT_JAR="$MINDUSTRY_PREVIOUS_JAR" bash tools/smoke/smoke_join_1597.sh 6607
       - name: Take a logic-controlled unit from a restored checkpoint
         timeout-minutes: 3
         run: |

@@ -24,7 +24,11 @@ server_log="$run_dir/server.log"
 save_file="$run_dir/world.json"
 server_args=(--no-tui)
 client_args=()
-if [[ "${OXIDE_SMOKE_SCENARIO:-}" == possession ]]; then
+if [[ "${OXIDE_SMOKE_SCENARIO:-}" == sync ]]; then
+    client_args+=(sync)
+    server_args+=(--mode sandbox)
+    cp "$project_dir/tools/smoke/smoke-sandbox-build-world-1597.json" "$save_file"
+elif [[ "${OXIDE_SMOKE_SCENARIO:-}" == possession ]]; then
     client_args+=(possession)
     python3 - "$project_dir/tools/smoke/smoke-unit-payload-world-1597.json" "$save_file" <<'PYTHON'
 import json, struct, sys, zlib

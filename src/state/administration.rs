@@ -137,6 +137,9 @@ pub struct Administration {
     /// consulted together with `kicked_ips` by `kick_time(uuid, ip)`.
     kicked_ips: Arc<DashMap<String, std::time::Instant>>,
     last_kicked: Arc<DashMap<String, std::time::Instant>>,
+    /// NetServer limits world refreshes per UUID, including reconnects.
+    /// These short, monotonic deadlines are local to this server process.
+    last_sync: Arc<RwLock<HashMap<String, std::time::Instant>>>,
     /// Map shuffle mode (official `shuffle` command: none/all/custom/
     /// builtin). `all` picks a random next map; custom/builtin are stored
     /// but behave like none (no custom/builtin pools in this port).
@@ -161,6 +164,16 @@ impl Default for Administration {
 }
 
 impl Administration {
+    pub(crate) fn allow_world_sync(&self, uuid: &str, now: std::time::Instant) -> bool {
+        let mut recent = self.last_sync.write();
+        recent.retain(|_, last| now.saturating_duration_since(*last).as_secs() < 5);
+        if recent.contains_key(uuid) {
+            return false;
+        }
+        recent.insert(uuid.to_owned(), now);
+        true
+    }
+
     pub fn new() -> Self {
         Self::with_file(PathBuf::from("admin-data.json"))
     }
@@ -194,6 +207,7 @@ impl Administration {
             interact_rates: Arc::new(DashMap::new()),
             kicked_ips: Arc::new(DashMap::new()),
             last_kicked: Arc::new(DashMap::new()),
+            last_sync: Arc::default(),
             pending_kicks: Arc::new(DashMap::new()),
             pending_warnings: Arc::new(DashMap::new()),
             shuffle_mode: Arc::new(RwLock::new("none".to_string())),
@@ -1428,6 +1442,21 @@ mod tests {
         assert_eq!(admin.connected_players_list().len(), 1);
         admin.clear_connections();
         assert!(admin.connected_players_list().is_empty());
+    }
+
+    #[test]
+    fn world_sync_limit_is_shared_per_uuid_and_expires_at_five_seconds() {
+        let service =
+            Administration::with_file(std::path::PathBuf::from("target/test-sync-rate/admin.json"));
+        let now = std::time::Instant::now();
+        let elapsed = |ms| now + std::time::Duration::from_millis(ms);
+        assert!(service.allow_world_sync("one", now));
+        let rejoined = service.clone();
+        assert!(rejoined.allow_world_sync("two", elapsed(1)));
+        assert!(!rejoined.allow_world_sync("one", elapsed(4999)));
+        assert!(rejoined.allow_world_sync("one", elapsed(5000)));
+        assert!(!service.allow_world_sync("two", elapsed(5000)));
+        assert!(service.allow_world_sync("two", elapsed(5001)));
     }
 
     #[test]

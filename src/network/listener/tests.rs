@@ -16648,10 +16648,55 @@ fn item_bridge_transfers_across_linked_endpoints() {
 fn chat_rate_limiter_allows_spam_limit_per_window() {
     // Official NetClient.chatRate: 2 messages per 2000 ms window.
     let mut limiter = ChatRateLimiter::new();
+    let mut copy = limiter.clone();
     assert!(limiter.allow(2000, 2));
-    assert!(limiter.allow(2000, 2));
+    assert!(copy.allow(2000, 2));
     assert!(!limiter.allow(2000, 2), "third message in window rejected");
     assert!(!limiter.allow(2000, 2));
+}
+
+#[test]
+fn world_sync_dispatch_uses_the_player_identity_across_session_copies() {
+    let (world, connections, _, _) = legacy_weapons_test_world();
+    let admin = test_admin();
+    let mut client = player();
+    let mut reconnected = client.clone();
+    assert!(!handle_client_command(
+        &world,
+        &connections,
+        &mut client,
+        "/sync extra",
+        &admin
+    ));
+    assert!(handle_client_command(
+        &world,
+        &connections,
+        &mut client,
+        "/sync",
+        &admin
+    ));
+    assert!(!handle_client_command(
+        &world,
+        &connections,
+        &mut reconnected,
+        "/sync",
+        &admin
+    ));
+    reconnected.uuid.push('2');
+    assert!(handle_client_command(
+        &world,
+        &connections,
+        &mut reconnected,
+        "/SyNc",
+        &admin
+    ));
+    assert!(!handle_client_command(
+        &world,
+        &connections,
+        &mut client,
+        "/help",
+        &admin
+    ));
 }
 
 #[test]

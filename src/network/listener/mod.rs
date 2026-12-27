@@ -941,13 +941,14 @@ pub(crate) fn send_message_to_player(
 /// `help`, `t` (team chat), `a` (admin chat), `sync`, `votekick`, `vote`.
 /// The port implements team chat, admin chat, help, sync (best-effort) and a
 /// minimal votekick with cooldown and vote counting.
+/// Returns true when the session must send a fresh world stream.
 pub(crate) fn handle_client_command(
     world: &DynamicWorld,
     connections: &DashMap<i32, PendingConnection>,
     player: &mut SessionPlayer,
     message: &str,
     admin: &crate::state::administration::Administration,
-) {
+) -> bool {
     let mut parts = message[1..].splitn(2, ' ');
     let command = parts.next().unwrap_or("").to_ascii_lowercase();
     let args = parts.next().unwrap_or("");
@@ -965,10 +966,10 @@ pub(crate) fn handle_client_command(
                 player.name, args
             );
             let Ok(payload) = encode_typeio_string(&raw) else {
-                return;
+                return false;
             };
             let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) else {
-                return;
+                return false;
             };
             for entry in connections.iter() {
                 let player_id = 1_000_000 + *entry.key();
@@ -988,17 +989,17 @@ pub(crate) fn handle_client_command(
                     player.id,
                     "[scarlet]You must be an admin to use this command.",
                 );
-                return;
+                return false;
             }
             let raw = format!(
                 "[#ffd37e]<A> [coral][[{}[coral]]:[white] {}",
                 player.name, args
             );
             let Ok(payload) = encode_typeio_string(&raw) else {
-                return;
+                return false;
             };
             let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) else {
-                return;
+                return false;
             };
             for entry in connections.iter() {
                 let player_id = 1_000_000 + *entry.key();
@@ -1019,21 +1020,17 @@ pub(crate) fn handle_client_command(
             );
         }
         "sync" => {
-            let now = std::time::Instant::now();
-            if now.duration_since(player.last_shot).as_secs() < 5 {
+            if !args.trim().is_empty() {
+                send_message_to_player(connections, player.id, "[scarlet]Usage: /sync");
+            } else if admin.allow_world_sync(&player.uuid, std::time::Instant::now()) {
+                return true;
+            } else {
                 send_message_to_player(
                     connections,
                     player.id,
                     "[scarlet]You may only /sync every 5 seconds.",
                 );
-                return;
             }
-            player.last_shot = now;
-            send_message_to_player(
-                connections,
-                player.id,
-                "[lightgray]World synchronization requested.",
-            );
         }
         "votekick" => {
             // Official NetServer votekick: >=3 players, target by name or
@@ -1045,7 +1042,7 @@ pub(crate) fn handle_client_command(
                     player.id,
                     "[scarlet]At least 3 players are needed to start a votekick.",
                 );
-                return;
+                return false;
             }
             if world.votekick_target.read().is_some() {
                 send_message_to_player(
@@ -1053,7 +1050,7 @@ pub(crate) fn handle_client_command(
                     player.id,
                     "[scarlet]A vote is already in progress.",
                 );
-                return;
+                return false;
             }
             let mut parts = args.split_whitespace();
             let target = parts.next().unwrap_or("");
@@ -1064,7 +1061,7 @@ pub(crate) fn handle_client_command(
                     player.id,
                     "[orange]Players to kick: use /votekick <name> <reason>",
                 );
-                return;
+                return false;
             }
             if reason.is_empty() {
                 send_message_to_player(
@@ -1072,7 +1069,7 @@ pub(crate) fn handle_client_command(
                     player.id,
                     "[orange]You need a valid reason to kick the player. Add a reason after the player name.",
                 );
-                return;
+                return false;
             }
             // Per-player cooldown (official voteCooldown = 5 minutes).
             let now = std::time::Instant::now();
@@ -1086,7 +1083,7 @@ pub(crate) fn handle_client_command(
                     player.id,
                     "[scarlet]You must wait 5 minutes between votekicks.",
                 );
-                return;
+                return false;
             }
             // Find the target connection by name.
             let target_lower = target.to_lowercase();
@@ -1103,7 +1100,7 @@ pub(crate) fn handle_client_command(
                     player.id,
                     &format!("[scarlet]No player [orange]'{}'[scarlet] found.", target),
                 );
-                return;
+                return false;
             }
             world.votekick_target.write().replace(target.to_string());
             world
@@ -1129,7 +1126,7 @@ pub(crate) fn handle_client_command(
                     player.id,
                     "[scarlet]Nobody is being voted on.",
                 );
-                return;
+                return false;
             };
             match choice.as_str() {
                 "c" | "cancel" => {
@@ -1167,7 +1164,7 @@ pub(crate) fn handle_client_command(
                             player.id,
                             "[scarlet]You've already voted. Sit down.",
                         );
-                        return;
+                        return false;
                     }
                     let votes = world
                         .votekick_votes
@@ -1227,7 +1224,7 @@ pub(crate) fn handle_client_command(
                             player.id,
                             "[scarlet]You've already voted. Sit down.",
                         );
-                        return;
+                        return false;
                     }
                     world
                         .votekick_votes
@@ -1251,6 +1248,7 @@ pub(crate) fn handle_client_command(
             );
         }
     }
+    false
 }
 
 /// KickCallPacket2 (ID 59): TypeIO.writeKick = b reason ordinal. The official

@@ -232,6 +232,49 @@ public final class SmokeJoin1597 {
         }
     }
 
+    /** Two world resets on the same connection, with a rejected request
+     * between them. The server must keep the existing unit and sequence. */
+    private static final class Refresh {
+        int playerID=-1,starts;
+        volatile int loads;
+        final CountDownLatch cooldown=new CountDownLatch(1);
+        final CountDownLatch[] traffic={new CountDownLatch(1),new CountDownLatch(1)};
+        void begin(){
+            if(starts>=2||++starts!=loads)throw new AssertionError("unexpected world reset "+starts);
+            mindustry.gen.Groups.clear();
+        }
+        void loaded(){
+            if(starts!=loads)throw new AssertionError("unsolicited world stream");
+            if(loads==0)playerID=Vars.player.id;
+            if(Vars.player.id!=playerID)throw new AssertionError("player changed during sync");
+            if(loads>0 && (Vars.player.x!=324f||Vars.player.y!=800f))
+                throw new AssertionError("lost position "+Vars.player.x+","+Vars.player.y);
+            loads++;
+        }
+        void entity(Connection connection,EntitySnapshotCallPacket packet){
+            Integer unit=firstUnitId(packet);
+            if(loads>1 && unit!=null && unit==2_000_000+connection.getID())traffic[loads-2].countDown();
+        }
+        void request(Connection connection,int id){
+            connection.sendTCP(snapshot(connection,id,0));
+            var chat=new SendChatMessageCallPacket();
+            chat.message="/sync";
+            connection.sendTCP(chat);
+        }
+        void check(Connection connection,AtomicInteger spawns)throws Exception{
+            request(connection,60);
+            if(!traffic[0].await(10,TimeUnit.SECONDS))throw new AssertionError("first world did not resume");
+            request(connection,61);
+            if(!cooldown.await(4,TimeUnit.SECONDS)||loads!=2)throw new AssertionError("missing sync cooldown");
+            Thread.sleep(5100);
+            request(connection,62);
+            if(!traffic[1].await(10,TimeUnit.SECONDS)||!connection.isConnected()||loads!=3||spawns.get()!=1)
+                throw new AssertionError("second world did not resume, loads="+loads+" spawns="+spawns);
+            System.out.println("SMOKE_OK sync client="+Version.buildString()+" worlds="+loads+
+                " cooldown=true reconnect=false spawns="+spawns);
+        }
+    }
+
     private static ClientSnapshotCallPacket snapshot(
             Connection connection, int snapshotId, int planMode) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
@@ -294,6 +337,7 @@ public final class SmokeJoin1597 {
 
     public static void main(String[] args) throws Exception {
         int port = args.length == 0 ? 6567 : Integer.parseInt(args[0]);
+        Refresh refresh=args.length>1 && args[1].equals("sync")?new Refresh():null;
         boolean joinOnly = args.length > 1 && args[1].equals("join-only");
         boolean consoleMode = args.length > 1 && args[1].equals("console");
         boolean builder = args.length > 1 && args[1].equals("mixed-builder");
@@ -364,7 +408,10 @@ public final class SmokeJoin1597 {
 
             @Override
             public synchronized void received(Connection connection, Object object) {
-                if (object instanceof Packets.StreamBegin begin) {
+                if(refresh!=null && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                    refresh.begin();
+                    confirmed.set(false);
+                } else if (object instanceof Packets.StreamBegin begin) {
                     streamId.set(begin.id);
                     streamTotal.set(begin.total);
                     world.reset();
@@ -374,6 +421,7 @@ public final class SmokeJoin1597 {
                     if (world.size() == streamTotal.get()
                             && confirmed.compareAndSet(false, true)) {
                         loadWorld(world.toByteArray(), name);
+                        if(refresh!=null)refresh.loaded();
                         connection.sendTCP(new ConnectConfirmCallPacket());
                         if (possession != null && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
                             mindustry.gen.Groups.player.add(Vars.player);
@@ -382,7 +430,7 @@ public final class SmokeJoin1597 {
                             trace.check(Vars.state.rules);
                             return;
                         }
-                        if (joinOnly || consoleMode || mixed || possession != null) {
+                        if (joinOnly || consoleMode || mixed || possession != null || refresh != null) {
                             return;
                         }
                         connection.sendUDP(snapshot(connection, 1, 1));
@@ -418,6 +466,10 @@ public final class SmokeJoin1597 {
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
                     joinedTraffic.countDown();
                     if (trace != null) return;
+                    if(refresh!=null){
+                        refresh.entity(connection,entities);
+                        return;
+                    }
                     if (possession != null) {
                         possession.accept(connection, entities);
                         return;
@@ -435,6 +487,9 @@ public final class SmokeJoin1597 {
                     joinedTraffic.countDown();
                 } else if (object instanceof PingResponseCallPacket) {
                     interactionResponses.countDown();
+                } else if(refresh!=null && object instanceof SendMessageCallPacket notice){
+                    notice.handled();
+                    if(notice.message.contains("only /sync every 5 seconds"))refresh.cooldown.countDown();
                 } else if (object instanceof SendMessageCallPacket
                         || object instanceof SendMessageCallPacket2) {
                     if (consoleMode) {
@@ -544,6 +599,10 @@ public final class SmokeJoin1597 {
                         + " confirmed=" + confirmed.get()
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
+            }
+            if(refresh!=null){
+                refresh.check(client,playerSpawns);
+                return;
             }
             if (trace != null) {
                 if (trace.failure != null) throw new AssertionError("initial rules", trace.failure);

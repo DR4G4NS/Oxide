@@ -9,18 +9,23 @@ pub(crate) const HEALTH_SYNC_INTERVAL: std::time::Duration = std::time::Duration
 pub(crate) const MAX_SNAPSHOT_SIZE: usize = 800;
 pub(crate) const SLOW_CONSUMER_DROP_LIMIT: u64 = 4096;
 
+/// Session snapshots are cloned on every packet. All copies for one
+/// connection share a single chat window.
 #[derive(Clone, Debug)]
-pub struct ChatRateLimiter {
+pub struct ChatRateLimiter(std::sync::Arc<parking_lot::Mutex<Window>>);
+
+#[derive(Debug)]
+struct Window {
     last: std::time::Instant,
     count: u32,
 }
 
 impl Default for ChatRateLimiter {
     fn default() -> Self {
-        ChatRateLimiter {
+        Self(std::sync::Arc::new(parking_lot::Mutex::new(Window {
             last: std::time::Instant::now(),
             count: 0,
-        }
+        })))
     }
 }
 
@@ -30,15 +35,16 @@ impl ChatRateLimiter {
     }
 
     pub fn allow(&mut self, window_ms: u64, limit: u32) -> bool {
+        let mut window = self.0.lock();
         let now = std::time::Instant::now();
-        if now.duration_since(self.last).as_millis() as u64 >= window_ms {
-            self.last = now;
-            self.count = 0;
+        if now.duration_since(window.last).as_millis() as u64 >= window_ms {
+            window.last = now;
+            window.count = 0;
         }
-        if self.count >= limit {
+        if window.count >= limit {
             return false;
         }
-        self.count += 1;
+        window.count += 1;
         true
     }
 }
