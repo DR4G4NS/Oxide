@@ -97,13 +97,16 @@ impl Drop for ClientLogin {
             count.fetch_sub(1, Ordering::Relaxed);
         }
         self.admin.identities.write().online.remove(&self.id);
-        self.admin
-            .connected_players
-            .remove_if(&self.uuid, |_, player| player.player_id == self.id);
+        self.admin.unregister_session(&self.uuid, self.id);
     }
 }
 
 impl Administration {
+    pub(crate) fn unregister_session(&self, uuid: &str, id: i32) {
+        self.connected_players
+            .remove_if(uuid, |_, player| player.player_id == id);
+    }
+
     pub fn strict_connections(&self) -> bool {
         !self.identities.read().relaxed
     }
@@ -227,6 +230,27 @@ mod tests {
         drop(a);
         assert_eq!(count.load(Ordering::Relaxed), 0);
         assert!(admin.connected_players_list().is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn delayed_logout_cannot_unregister_the_replacement_client() {
+        let path = temp_file("rejoin");
+        let admin = Administration::with_file(path.clone());
+        admin.set_strict_connections(false);
+        let count = Arc::new(AtomicU32::new(0));
+        let key = ClientKey::new("device");
+        let mut old = admin.begin_login(12, "A", key).unwrap();
+        old.confirm(&count, "Old", "127.0.0.1", 7);
+        let mut new = admin.begin_login(34, "A", key).unwrap();
+        new.confirm(&count, "New", "127.0.0.1", 9);
+        admin.unregister_session("A", 12);
+        drop(old);
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        assert_eq!(admin.find_connected_by_uuid("A").unwrap().player_id, 34);
+        drop(new);
+        assert!(admin.connected_players_list().is_empty());
+        assert_eq!(count.load(Ordering::Relaxed), 0);
         let _ = std::fs::remove_file(path);
     }
 

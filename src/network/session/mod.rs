@@ -67,35 +67,26 @@ pub(crate) use replay::{framework_ping, framework_ping_reply, packet_id_label};
 
 use crate::network::buildings::construction::{dynamic_at, effective_building_team, project_world};
 
-/// Drop a live session that already owns `uuid` on a different connection.
-/// Vanilla only rejects this under `admins.isStrict()` (`idInUse`); without
-/// that, a reconnect during the 12 s ArcNet TCP timeout leaves a ghost
-/// player entity and a second `players_count` slot.
-pub(crate) fn replace_stale_uuid_session(
+/// A socket can finish after its replacement has already joined. Only the
+/// task that removed the matching session may release control or notify peers.
+pub(crate) fn release_player(
     world: &DynamicWorld,
     connections: &DashMap<i32, PendingConnection>,
     admin: &Administration,
-    uuid: &str,
-    incoming_connection_id: i32,
+    player_id: i32,
+    unit_id: i32,
 ) {
-    let stale: Vec<(i32, SessionPlayer)> = world
+    if let Some((_, mut session)) = world
         .player_sessions
-        .iter()
-        .filter(|session| session.uuid == uuid)
-        .map(|session| (*session.key(), session.value().clone()))
-        .collect();
-    for (unit_id, mut session) in stale {
-        let old_connection = connection_for_player(session.id);
-        if old_connection == incoming_connection_id {
-            continue;
-        }
-        world.player_sessions.remove(&unit_id);
+        .remove_if(&unit_id, |_, player| player.id == player_id)
+    {
         crate::network::units::formation::disconnected(world, session.id);
         if let Ok(frames) = encode_player_disconnect_frames(&session) {
             for frame in frames {
                 broadcast(connections, frame);
             }
         }
+        admin.unregister_session(&session.uuid, player_id);
         crate::network::buildings::plans::pause_player_build_queue(world, &session);
         if matches!(
             session.controlled_unit,
@@ -103,15 +94,48 @@ pub(crate) fn replace_stale_uuid_session(
         ) {
             crate::network::units::switch_player_unit(world, &mut session, None);
         }
+    }
+    // A client can disconnect during the world stream, before ConnectConfirm.
+    if world
+        .players
+        .remove_if(&unit_id, |_, player| player.player_id == player_id)
+        .is_some()
+    {
         world.game_state.extras.weapons.remove(&unit_id);
-        world.players.remove(&unit_id);
-        connections.remove(&old_connection);
-        if admin
-            .find_connected_by_uuid(&session.uuid)
-            .is_some_and(|connected| connected.player_id == session.id)
-        {
-            admin.unregister_connection(&session.uuid);
+        world.persistence_dirty.store(true, Ordering::Relaxed);
+    }
+}
+
+/// In relaxed mode a returning client may arrive before the old socket times
+/// out. The TCP task owns a channel handle, so removing the map entry alone
+/// leaves it able to submit commands and confirm the old world.
+pub(crate) fn replace_stale_uuid_session(
+    world: &DynamicWorld,
+    connections: &DashMap<i32, PendingConnection>,
+    admin: &Administration,
+    uuid: &str,
+    incoming_connection_id: i32,
+) {
+    let mut stale = HashSet::new();
+    for session in &world.player_sessions {
+        if session.uuid == uuid {
+            stale.insert((*session.key(), session.id));
         }
+    }
+    for player in &world.players {
+        if player.uuid == uuid {
+            stale.insert((*player.key(), player.player_id));
+        }
+    }
+    for (unit_id, player_id) in stale {
+        let old_connection = connection_for_player(player_id);
+        if old_connection == incoming_connection_id {
+            continue;
+        }
+        if let Some((_, old)) = connections.remove(&old_connection) {
+            old.disconnect(KickReason::IdInUse);
+        }
+        release_player(world, connections, admin, player_id, unit_id);
     }
 }
 
@@ -341,6 +365,10 @@ pub async fn handle_tcp(
                 continue;
             }
         };
+        // A queued packet and a disconnect may become ready together.
+        if close.borrow().is_some() {
+            continue;
+        }
         let received_at = std::time::Instant::now();
         if let Some(connection) = &connection_state {
             connection.last_packet_epoch_ms.store(

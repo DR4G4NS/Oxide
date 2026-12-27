@@ -859,7 +859,12 @@ public final class SmokeJoin1597 {
         if (role.isEmpty()) wallY = 104;
         var pending = new java.util.concurrent.ArrayBlockingQueue<Packets.ConnectPacket>(1);
         boolean cargoJoin = role.equals("cargo-join");
-        boolean joinOnly = returning || role.equals("join-only") || cargoJoin;
+        boolean loading = role.equals("hold-stream");
+        boolean replaced = loading || role.equals("hold-session");
+        boolean takeover = role.equals("takeover");
+        boolean duplicate = role.equals("duplicate");
+        CountDownLatch loaded = new CountDownLatch(1);
+        boolean joinOnly = returning || role.equals("join-only") || cargoJoin || replaced || takeover;
         boolean consoleMode = args.length > 1 && args[1].equals("console");
         boolean builder = args.length > 1 && args[1].equals("mixed-builder");
         boolean breaker = args.length > 1 && args[1].equals("mixed-breaker");
@@ -875,8 +880,9 @@ public final class SmokeJoin1597 {
             ? new Possession(delayed) : null;
         OperatorTrace operator = args.length > 1 && args[1].startsWith("operator-") ? new OperatorTrace() : null;
         boolean foreign = role.startsWith("foreign-");
-        boolean blocked = foreign || role.startsWith("banned-") || role.startsWith("recent-");
-        Packets.KickReason expectedKick = foreign ? Packets.KickReason.whitelist
+        boolean blocked = duplicate || foreign || role.startsWith("banned-") || role.startsWith("recent-");
+        Packets.KickReason expectedKick = replaced || duplicate ? Packets.KickReason.idInUse
+            : foreign ? Packets.KickReason.whitelist
             : role.startsWith("recent-") ? Packets.KickReason.recentKick
             : blocked ? Packets.KickReason.banned : Packets.KickReason.kick;
         boolean oldClient = role.endsWith("-previous");
@@ -990,6 +996,10 @@ public final class SmokeJoin1597 {
                     if (world.size() == streamTotal.get()
                             && confirmed.compareAndSet(false, true)) {
                         loadWorld(world.toByteArray(), name);
+                        if (loading) {
+                            loaded.countDown();
+                            return;
+                        }
                         if (returning) {
                             if (!Vars.player.admin) throw new AssertionError("missing admin after reconnect");
                             checkPlayers(port,Integer.parseInt(args[4]),"loaded");
@@ -1227,7 +1237,7 @@ public final class SmokeJoin1597 {
             @Override
             public void disconnected(Connection connection, DcReason reason) {
                 disconnected.countDown();
-                if (!blocked && joinedTraffic.getCount() != 0) {
+                if (!blocked && !loading && joinedTraffic.getCount() != 0) {
                     System.err.println(
                         "disconnected before post-join traffic: " + reason
                             + " protocolError=" + connection.getLastProtocolError());
@@ -1252,6 +1262,16 @@ public final class SmokeJoin1597 {
                     throw new AssertionError("expected " + expectedKick + " before the world stream and disconnect");
                 }
                 System.out.println("SMOKE_OK rejected client=" + Version.buildString() + " reason=" + expectedKick.name());
+                return;
+            }
+            if (replaced) {
+                if (!(loading ? loaded : joinedTraffic).await(12, TimeUnit.SECONDS))
+                    throw new AssertionError("old client did not reach " + role);
+                System.out.println("HOLDING " + role + " id=" + Vars.player.id);
+                if (!rejected.await(40, TimeUnit.SECONDS) || !correctReason.get()
+                        || !disconnected.await(5, TimeUnit.SECONDS))
+                    throw new AssertionError("old connection remained live or got wrong kick reason");
+                System.out.println("SMOKE_OK displaced client=" + Version.buildString() + " reason=idInUse");
                 return;
             }
             if (!joinedTraffic.await(10, TimeUnit.SECONDS)) {
@@ -1374,6 +1394,12 @@ public final class SmokeJoin1597 {
                 return;
             }
             if (joinOnly) {
+                if (takeover) {
+                    System.out.println("REPLACEMENT id=" + Vars.player.id);
+                    awaitGate(args[2]);
+                    checkPlayers(port, 1, "replaced");
+                    if (playerSpawns.get() != 1) throw new AssertionError("unexpected avatar count");
+                }
                 if(cargoJoin)System.out.println("SMOKE_OK cargo reconnect from="+args[2]+" to="+args[3]);
                 if (returning) {
                     System.out.println("REJOINED " + Version.buildString() + " admin=true");

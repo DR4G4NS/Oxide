@@ -754,46 +754,13 @@ impl NetworkListener {
                         .iter()
                         .find_map(|session| (session.id == player_id).then_some(*session.key()))
                         .unwrap_or(initial_unit_for_connection(id));
-                    if let Some((_, mut session)) = task_world.player_sessions.remove(&unit_id) {
-                        crate::network::units::formation::disconnected(&task_world, session.id);
-                        if let Ok(frames) = encode_player_disconnect_frames(&session) {
-                            for frame in frames {
-                                broadcast(&task_connections, frame);
-                            }
-                        }
-                        // Forget this session's console row only. A reconnect
-                        // with the same UUID already replaced the registry
-                        // entry; unregistering blindly would drop the new
-                        // player when this TCP task finally times out.
-                        if teardown_admin
-                            .find_connected_by_uuid(&session.uuid)
-                            .is_some_and(|connected| connected.player_id == session.id)
-                        {
-                            teardown_admin.unregister_connection(&session.uuid);
-                        }
-                        // PlayerComp.remove() calls clearUnit(), including the
-                        // exact incoming-save/old-restore transition.
-                        if matches!(session.controlled_unit, ControlledUnit::Standard(_)) {
-                            crate::network::buildings::plans::pause_player_build_queue(
-                                &task_world,
-                                &session,
-                            );
-                            crate::network::units::switch_player_unit(
-                                &task_world,
-                                &mut session,
-                                None,
-                            );
-                        } else {
-                            crate::network::buildings::plans::pause_player_build_queue(
-                                &task_world,
-                                &session,
-                            );
-                        }
-                    }
-                    task_world.game_state.extras.weapons.remove(&unit_id);
-                    if task_world.players.remove(&unit_id).is_some() {
-                        task_world.persistence_dirty.store(true, Ordering::Relaxed);
-                    }
+                    crate::network::session::release_player(
+                        &task_world,
+                        &task_connections,
+                        &teardown_admin,
+                        player_id,
+                        unit_id,
+                    );
                 });
             }
         });
