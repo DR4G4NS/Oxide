@@ -70,6 +70,8 @@ pub(crate) struct Support {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WaveGuidance {
     pub leader: Option<i32>,
+    /// Ally position and hit radius retained until the next escort scan.
+    pub last_ally: Option<(i32, (f32, f32), f32)>,
     pub follow_scan: f32,
     pub anchor: Option<(f32, f32)>,
     pub stuck: f32,

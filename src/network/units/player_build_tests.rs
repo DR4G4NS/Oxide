@@ -17,7 +17,7 @@ use std::sync::{atomic::Ordering, Arc};
 
 const CELL: i32 = (72 << 16) | 59;
 const CORE: i32 = (20 << 16) | 20;
-const KINDS: [i16; 14] = [35, 36, 37, 58, 59, 60, 5, 6, 7, 8, 21, 22, 23, 24];
+const KINDS: [i16; 15] = [35, 36, 37, 58, 59, 60, 5, 6, 7, 8, 21, 22, 23, 24, 30];
 
 #[test]
 fn signed_avatar_ids_keep_paused_plans_and_builder_references() {
@@ -244,12 +244,12 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
             }
         }
         if !breaking {
-            assert_eq!((ticks, started, finished), (87360, 140, 171));
+            assert_eq!((ticks, started, finished), (93600, 150, 184));
         }
     }
     assert_eq!(
         (ticks, started, finished, snapshots),
-        (174720, 294, 345, 236)
+        (187200, 315, 371, 244)
     );
     if let Ok(dir) = std::env::var("OXIDE_PLACEMENT_FIXTURES") {
         std::fs::write(format!("{dir}/player-sites.bin"), data).unwrap();

@@ -143,6 +143,8 @@ pub(crate) struct Destruction {
     pub timers: BulletTimers,
     pub wrecks: Vec<Wreck>,
     pub landed: Vec<FallingHitbox>,
+    /// Deaths after an escort updated remain observable on its next turn.
+    pub final_positions: [std::collections::HashMap<i32, (f32, f32)>; 2],
     pub effects: Vec<TimedEffect>,
     pub lost_cores: Vec<CoreLoss>,
     pub rand: ArcRand,
@@ -155,6 +157,7 @@ impl Default for Destruction {
             timers: BulletTimers::default(),
             wrecks: Vec::new(),
             landed: Vec::new(),
+            final_positions: Default::default(),
             effects: Vec::new(),
             lost_cores: Vec::new(),
             rand: ArcRand::new(rand::random()),

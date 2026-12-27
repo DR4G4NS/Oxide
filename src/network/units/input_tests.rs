@@ -109,9 +109,19 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
     let admin = Administration::with_file("target/test-builder-input/admin.json".into());
     let mut data = vec![];
     let mut counts = [0usize; 8];
-    for kind in [35, 36, 37, 5, 6, 7, 8, 21, 22, 23, 24, 58, 59, 60] {
+    for kind in [35, 36, 37, 5, 6, 7, 8, 21, 22, 23, 24, 58, 59, 60, 30] {
         for breaking in [false, true] {
-            let w = Arc::new(builder_world());
+            let mut world = builder_world();
+            // A naval pilot needs room to move on water. The construction
+            // site and the core remain on the adjacent dry ground.
+            if kind == 30 {
+                for y in 53..=59 {
+                    for x in 57..=63 {
+                        world.floors[y * 144 + x] = 22;
+                    }
+                }
+            }
+            let w = Arc::new(world);
             let mut player = session(7);
             let erekir = matches!(kind, 58..=60);
             let core = if erekir { kind - 58 + 342 } else { 339 };
@@ -248,5 +258,5 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
     }
     // Ticks, accepted inputs, duplicate IDs, ignored movement, shots,
     // shots during active work, shots with no new packet, completed orders.
-    assert_eq!(counts, [13440, 8288, 252, 672, 472, 88, 102, 28]);
+    assert_eq!(counts, [14400, 8880, 270, 720, 550, 102, 130, 30]);
 }

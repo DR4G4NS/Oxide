@@ -8,6 +8,32 @@ use crate::network::world::{team_core_snapshot, DynamicWorld, Projectile, Projec
 
 type Point = (f32, f32);
 
+/// A floor-sensitive round (Retusa's mine) despawns on the first dry
+/// surface or occupied tile, even an allied block. No direct hit is dealt.
+pub(super) fn terrain_contact(
+    world: &DynamicWorld,
+    from: Point,
+    to: Point,
+    collision: crate::game::bullet_catalog::BulletCollision,
+) -> bool {
+    use crate::game::{content::block_navigation, environment::environment};
+    use crate::network::buildings::construction::effective_block;
+    let packed = |(x, y): Point| (world_to_tile(x) << 16) | i32::from(world_to_tile(y) as u16);
+    let mut contact = false;
+    raycast_tiles(packed(from), packed(to), |cell| {
+        let (x, y) = (cell >> 16, i32::from(cell as i16));
+        if !(0..world.width).contains(&x) || !(0..world.height).contains(&y) {
+            return true;
+        }
+        let block = effective_block(world, cell);
+        let floor = block_navigation(super::enemy::floor_at_tile(world, x, y));
+        contact = collision.collide_floor && (block != 0 || !floor.liquid && !floor.solid)
+            || collision.collide_terrain && environment(block).static_wall;
+        contact
+    });
+    contact
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct BuildingContact {
     pub block: i16,

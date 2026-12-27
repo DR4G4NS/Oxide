@@ -167,6 +167,8 @@ pub struct BulletCollision {
     pub hit_size: f32,
     pub scale_life: bool,
     pub despawn_hit: bool,
+    pub collide_floor: bool,
+    pub collide_terrain: bool,
 }
 
 pub fn bullet_collision(id: i16) -> BulletCollision {
@@ -188,6 +190,8 @@ pub fn bullet_collision(id: i16) -> BulletCollision {
                     hit_size: fields.next().unwrap().parse().unwrap(),
                     scale_life: fields.next().unwrap().parse().unwrap(),
                     despawn_hit: fields.next().unwrap().parse().unwrap(),
+                    collide_floor: fields.next().unwrap().parse().unwrap(),
+                    collide_terrain: fields.next().unwrap().parse().unwrap(),
                 }
             })
             .collect()
@@ -205,6 +209,8 @@ pub fn bullet_collision(id: i16) -> BulletCollision {
             hit_size: 0.0,
             scale_life: false,
             despawn_hit: false,
+            collide_floor: false,
+            collide_terrain: false,
         })
 }
 

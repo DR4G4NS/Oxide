@@ -2179,6 +2179,8 @@ pub(super) fn safe_death(
 
 fn detach(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
     let (_, removed) = world.enemies.remove(&target_id)?;
+    world.game_state.extras.destruction.lock().final_positions[0]
+        .insert(target_id, (removed.x, removed.y));
     world.weapon_aims.remove(&(false, target_id));
     world.mono_mining_targets.remove(&target_id);
     world

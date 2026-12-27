@@ -520,3 +520,5 @@ fn wave_controller_replacement_discards_escort_but_keeps_gun_state() {
     assert!(state.tracking.main.is_none());
     assert_eq!(state.mounts[0].reload, 21.);
 }
+
+mod formation;

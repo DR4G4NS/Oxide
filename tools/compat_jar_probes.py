@@ -933,7 +933,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_INPUT_FIXTURES", [
             "building_while_firing_respects_trigger_and_plans_when_motion_is_ignored",
             "p110_send_message2_uses_player_name_not_ip",
-        ], "CheckInputs", f"OK inputs build={target.build} cases=28 ticks=13440 accepted=8288 equal=252 ignored=672 shots=472 during=88 quiet=102 finished=28")
+        ], "CheckInputs", f"OK inputs build={target.build} cases=30 ticks=14400 accepted=8880 equal=270 ignored=720 shots=550 during=102 quiet=130 finished=30")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "miner_flight_to_distant_and_nearby_ore_matches_entire_pickup_and_return_cycles",
         ], "CheckMinerFlight", f"OK miner flight build={target.build} ticks=46080 delivered=2390")
@@ -1001,13 +1001,17 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPlacementUnits", f"OK placement units build={target.build} cases=30687 blocked=3380")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "player_build_speeds_material_stalls_and_ranges_use_the_live_builder",
-        ], "CheckPlayerSites", f"OK player sites build={target.build} cases=364 ticks=174720 started=294 finished=345 snapshots=236")
+        ], "CheckPlayerSites", f"OK player sites build={target.build} cases=390 ticks=187200 started=315 finished=371 snapshots=244")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "ordered_player_plans_share_one_beam_and_revisit_starved_out_of_range_and_obstructed_sites",
         ], "CheckPlayerQueue", f"OK player queues build={target.build} cases=80 ticks=24000 completed=76")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "assistants_share_one_construction_and_follow_a_moving_core_player",
         ], "CheckAssistOrders", f"OK assist orders build={target.build} ticks=15840 finishes=22 copper=528")
+        fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
+            "wave_formations_retarget_heal_unload_and_guide_live_salvos",
+        ], "CheckWaveSquad", f"OK formations build={target.build} routes=18 ticks=7470 "
+            "missiles=3566 damage=155 heals=138 unloaded=270 shoreline=84")
     if not selected:
         fail(f"no probes selected for {args.shard}")
     print(f"OK {selected} Rust fixture probes")

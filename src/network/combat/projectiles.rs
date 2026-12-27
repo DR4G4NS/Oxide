@@ -2042,6 +2042,15 @@ fn simulate_ballistic_projectile(
         Vec::new()
     } else if let Step::Units(_, bodies) = step {
         bodies.contacts(projectile.team, from, to, collision)
+    } else if collision.ground
+        && collision.tiles
+        && (collision.collide_floor || collision.collide_terrain)
+        && super::contact::terrain_contact(world, from, to, collision)
+    {
+        // Removal precedes the hit flag. Reuse expiry so splash, pitch
+        // and secondary effects run once at the end of the movement step.
+        projectile.remaining_ticks = 0.;
+        Vec::new()
     } else {
         let mut targets =
             super::damage::projectile_line_targets(world, projectile.team, from, to, collision);

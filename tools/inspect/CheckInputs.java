@@ -71,6 +71,8 @@ public final class CheckInputs {
         Vars.state.rules.env=Vars.state.rules.planet.defaultEnv;
         Vars.indexer=new BlockIndexer();
         for(int y=0;y<144;y++)for(int x=0;x<144;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+        if(kind==30)for(int y=53;y<=59;y++)for(int x=57;x<=63;x++)
+            Vars.world.tiles.set(x,y,new Tile(x,y,22,0,0));
         var team=Team.sharded;
         var cell=Vars.world.tile(72,59);
         var base=Vars.world.tile(20,20);
@@ -111,6 +113,7 @@ public final class CheckInputs {
             p.x=unit.x;
             p.y=unit.y;
             unit.update();
+            if(unit.dead)throw new AssertionError(CheckForce.label+" unexpectedly lost pilot");
             var site=cell.build instanceof ConstructBuild b?b:null;
             CheckForce.same("sequence",in.readInt(),p.con.lastReceivedClientSnapshot);
             CheckForce.same("x",in.readFloat(),unit.x);

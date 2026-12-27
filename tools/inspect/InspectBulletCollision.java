@@ -13,11 +13,12 @@ public final class InspectBulletCollision {
         Vars.content = new ContentLoader();
         Vars.content.createBaseContent();
         Vars.content.init();
-        System.out.println("# bullet_id\tcollides\tcollides_air\tcollides_ground\tcollides_tiles\tcollides_team\thit_size\tscale_life\tdespawn_hit");
+        System.out.println("# bullet_id\tcollides\tcollides_air\tcollides_ground\tcollides_tiles\tcollides_team\thit_size\tscale_life\tdespawn_hit\tcollide_floor\tcollide_terrain");
         for (BulletType bullet : Vars.content.bullets()) {
-            System.out.printf("%d\t%b\t%b\t%b\t%b\t%b\t%s\t%b\t%b%n",
+            System.out.printf("%d\t%b\t%b\t%b\t%b\t%b\t%s\t%b\t%b\t%b\t%b%n",
                 bullet.id, bullet.collides, bullet.collidesAir, bullet.collidesGround,
-                bullet.collidesTiles, bullet.collidesTeam, bullet.hitSize, bullet.scaleLife, bullet.despawnHit);
+                bullet.collidesTiles, bullet.collidesTeam, bullet.hitSize, bullet.scaleLife, bullet.despawnHit,
+                bullet.collideFloor, bullet.collideTerrain);
         }
     }
 }

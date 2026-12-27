@@ -382,6 +382,8 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     {
         let mut state = world.game_state.extras.destruction.lock();
         state.landed.clear();
+        state.final_positions.swap(0, 1);
+        state.final_positions[0].clear();
         if state.effects.is_empty() {
             return false;
         }

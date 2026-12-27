@@ -202,7 +202,7 @@ pub(crate) fn drive(
         WaveAI::Flying => flight::fly(world, lanes, &mut u, stats, main, &mut away, dt),
         WaveAI::FlyingFollow => flight::follow(world, &mut u, stats, main, &mut guidance, now, dt),
         WaveAI::Defender => {
-            unload = flight::defend(world, lanes, &mut u, &mut tracking, now, dt);
+            unload = flight::defend(world, lanes, &mut u, &mut tracking, &mut guidance, now, dt);
         }
         WaveAI::Suicide => {
             detonate = ground::suicide(&search, lanes, &mut u, stats, &mut tracking, now);
@@ -217,7 +217,9 @@ pub(crate) fn drive(
     }
     waypoint::commit(world, &u);
     if matches!(ai, WaveAI::Flying | WaveAI::Defender | WaveAI::FlyingFollow) {
-        flight::drop_passenger(world, out, &u, stats, unload);
+        // Unload at the new location but with the heading from before
+        // updateMovement turns the carrier towards its target.
+        flight::drop_passenger(world, out, &view, stats, unload);
     }
     if !matches!(ai, WaveAI::Suicide | WaveAI::Defender) {
         search.fire(out, &u, scan, main, false, tracking.idle);
