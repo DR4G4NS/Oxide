@@ -594,19 +594,7 @@ pub fn spawn_world_simulation(
             // made client ping equal world_tick_us (debug + a busy map =
             // hundreds of ms). Tile DashMaps are already concurrent. Serialize
             // only against player place/break (below) and the 1 s save clone.
-            // Round 74d: rebuild the tile footprint index once per tick
-            // (O(tiles)) so dynamic_at/effective_block stay O(1) in the
-            // hot logistics path. The index covers every occupied position
-            // of every live building.
-            world.tile_footprint.clear();
-            for tile in world.tiles.iter() {
-                if tile.block == 0 {
-                    continue;
-                }
-                for position in &tile.occupied {
-                    world.tile_footprint.insert(*position, tile.position);
-                }
-            }
+            crate::network::buildings::construction::rebuild_footprints(&world);
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
             *world.game_state.simulation_time.write() += delta;
             dirty |= simulate_unit_collisions(&world);

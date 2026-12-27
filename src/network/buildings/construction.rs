@@ -1068,23 +1068,67 @@ pub(crate) fn block_footprint_in(
     Some(positions)
 }
 
-pub(crate) fn dynamic_at(world: &DynamicWorld, position: i32) -> Option<DynamicTile> {
-    // Round 74d: O(1) path — exact origin first, then the per-tick
-    // footprint index. The linear scan only remains as a fallback for
-    // worlds that were never ticked (unit tests) or for tiles placed since
-    // the last index rebuild. The legacy version scanned every live tile
-    // per lookup, which made the logistics tick 20-32 ms with ~360 tiles.
-    if let Some(tile) = world.tiles.get(&position) {
-        // Exact origin match (pass 1 and pass 2 of the legacy scan both
-        // returned it, live or destroyed).
-        return Some(tile.clone());
-    }
-    if let Some(origin) = world.tile_footprint.get(&position) {
-        if let Some(tile) = world.tiles.get(&origin) {
-            if tile.block != 0 {
-                return Some(tile.clone());
+/// Publish a complete origin index before simulating any building. Keep
+/// deletions separate since they hide the original map but do not occupy
+/// a placement site. A checkpoint load can temporarily leave the index
+/// incomplete while the new tiles are installed.
+pub(crate) fn rebuild_footprints(world: &DynamicWorld) {
+    *world.strategy.indexed_deletions.write() = None;
+    world.tile_footprint.clear();
+    let mut removed = std::collections::HashMap::new();
+    for tile in world.tiles.iter() {
+        if tile.block == 0 {
+            for &cell in &tile.occupied {
+                if cell != tile.position {
+                    removed.insert(cell, tile.position);
+                }
+            }
+        } else {
+            for &cell in &tile.occupied {
+                world.tile_footprint.insert(cell, tile.position);
             }
         }
+    }
+    *world.strategy.indexed_deletions.write() = Some(removed);
+}
+
+pub(super) fn index_deletion(world: &DynamicWorld, origin: i32, cells: &[i32]) {
+    if cells.len() <= 1 {
+        return;
+    }
+    if let Some(removed) = world.strategy.indexed_deletions.write().as_mut() {
+        for &cell in cells {
+            if cell != origin {
+                removed.insert(cell, origin);
+            }
+        }
+    }
+}
+
+pub(crate) fn dynamic_at(world: &DynamicWorld, position: i32) -> Option<DynamicTile> {
+    if let Some(tile) = world.tiles.get(&position) {
+        return Some(tile.clone());
+    }
+    let origin = world.tile_footprint.get(&position).map(|p| *p);
+    if let Some(origin) = origin {
+        if let Some(tile) = world.tiles.get(&origin).filter(|t| t.block != 0) {
+            return Some(tile.clone());
+        }
+    }
+    // After publication an absent cell is a genuine miss. Resolve a
+    // removed proxy only if its tombstone still covers the queried cell.
+    let indexed = world
+        .strategy
+        .indexed_deletions
+        .read()
+        .as_ref()
+        .map(|m| m.get(&position).copied());
+    if let Some(deleted) = indexed {
+        return world
+            .tiles
+            .get(&deleted?)
+            .filter(|t| t.block == 0 && t.occupied.contains(&position))
+            .map(|t| t.clone());
     }
     world.tiles.iter().find_map(|tile| {
         (tile.position == position || tile.occupied.contains(&position))
@@ -1801,6 +1845,7 @@ fn finish_removal(
     }
     replacement::mark_vacant(world, &pending.occupied);
     if !pending.dynamic && base_block(world, pending.position) == 0 {
+        index_deletion(world, pending.position, &pending.occupied);
         world.tiles.insert(
             pending.position,
             DynamicTile {

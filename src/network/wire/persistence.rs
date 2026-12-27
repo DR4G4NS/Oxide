@@ -65,6 +65,7 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
     }
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
     world.strategy.near_solid.write().clear();
+    *world.strategy.indexed_deletions.write() = None;
     world.tile_footprint.clear();
     if loaded.core_team_order.is_some() {
         world.tiles.clear();

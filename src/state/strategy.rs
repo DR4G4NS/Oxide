@@ -8,6 +8,9 @@ pub(crate) struct Strategy {
     /// Pathfinder's nearSolid flags for the neighbors of retired walls.
     /// A full map load or repacking that cell clears the stale bit.
     pub near_solid: parking_lot::RwLock<HashSet<usize>>,
+    /// A complete footprint index includes cleared multiblocks. None
+    /// indicates a map which has not been indexed since its last load.
+    pub indexed_deletions: parking_lot::RwLock<Option<HashMap<i32, i32>>>,
     pub core_order: CoreOrder,
     /// Shared across sessions rejoining after a hot map change.
     pub host_map: std::sync::OnceLock<std::sync::Arc<crate::network::world::StreamMap>>,

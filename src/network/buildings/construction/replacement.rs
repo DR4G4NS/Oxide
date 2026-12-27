@@ -247,6 +247,7 @@ pub(super) fn mark_vacant(world: &DynamicWorld, cells: &[i32]) {
             continue;
         }
         let occupied = block_footprint(world, origin, original).unwrap_or_else(|| vec![origin]);
+        super::index_deletion(world, origin, &occupied);
         world.tiles.entry(origin).or_insert_with(|| DynamicTile {
             position: origin,
             occupied,

@@ -261,7 +261,10 @@ fn load_base_turrets(world: &DynamicWorld) {
                 insert(&mut t, a.item);
             }
         }
-        world.tiles.entry(key).or_insert(t);
+        let occupied = world.tiles.entry(key).or_insert(t).occupied.clone();
+        for cell in occupied {
+            world.tile_footprint.insert(cell, key);
+        }
     }
 }
 

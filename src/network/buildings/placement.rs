@@ -60,6 +60,11 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
         .get(&position)
         .map(|t| (occupied_cells(position, &t), t.block, t.generation, t.team))
     {
+        if block != 0 {
+            for &cell in &cells {
+                world.tile_footprint.insert(cell, position);
+            }
+        }
         refresh_neighbors(world, &cells, false);
         if crate::game::content::block_stats(block).update {
             world
@@ -555,6 +560,61 @@ mod tests {
             world.tile_footprint.insert(cell, origin);
         }
         origin
+    }
+
+    #[test]
+    fn footprint_misses_and_retired_proxies_follow_placement_and_checkpoint_reload() {
+        use crate::network::buildings::construction::{
+            dynamic_at, effective_block, rebuild_footprints,
+        };
+        use crate::network::wire::persistence::{apply_loaded_tiles, load_tiles};
+        let mut w = test_world();
+        let at = pos(18, 19);
+        let other = pos(19, 20);
+        let air = pos(20, 20);
+        let block = 217;
+        w.base_centers[(19 * w.width + 18) as usize] = true;
+        let occupied = footprint(&w, at, block).unwrap();
+        assert_eq!(occupied.len(), 4);
+        for &p in &occupied {
+            let cell = ((p as i16 as i32) * w.width + (p >> 16)) as usize;
+            w.base_blocks[cell] = block;
+        }
+        let tile = |block| DynamicTile {
+            position: at,
+            occupied: occupied.clone(),
+            team: 1,
+            health: 100.,
+            block,
+            ..Default::default()
+        };
+        w.tiles.insert(at, tile(0));
+        for _ in 0..3 {
+            rebuild_footprints(&w);
+            assert!(w.tile_footprint.is_empty());
+            assert_eq!(dynamic_at(&w, other).unwrap().position, at);
+            assert_eq!(effective_block(&w, other), 0);
+            assert!(dynamic_at(&w, air).is_none());
+            w.tiles.insert(at, tile(block));
+            after_placement(&w, at, &[]);
+            assert_eq!(effective_block(&w, other), block);
+            assert_eq!(dynamic_at(&w, other).unwrap().block, block);
+            assert!(remove_building_from_world(&w, at).is_some());
+            assert!(dynamic_at(&w, other).is_none());
+            w.tiles.insert(at, tile(0));
+            super::super::construction::index_deletion(&w, at, &occupied);
+            assert_eq!(effective_block(&w, other), 0);
+        }
+        let path = std::path::PathBuf::from(format!(
+            "target/footprint-empty-{}.json",
+            std::process::id()
+        ));
+        let loaded = load_tiles(&path, Some((w.width, w.height))).unwrap();
+        loaded.tiles.insert(at, tile(block));
+        apply_loaded_tiles(&w, &loaded);
+        assert_eq!(dynamic_at(&w, other).unwrap().block, block);
+        rebuild_footprints(&w);
+        assert_eq!(dynamic_at(&w, other).unwrap().block, block);
     }
 
     fn mega(id: i32, x: f32, y: f32) -> EnemyUnit {
