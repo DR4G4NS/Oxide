@@ -6900,6 +6900,14 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         1
     );
     simulate_projectiles(&world, &connections, 1.0);
+    // Crawler splash reaches units immediately. Damage.tileDamage queues
+    // the building hit for the next Time.update.
+    assert_eq!(*world.game_state.core_health.read(), 6000.0);
+    assert!(crate::network::combat::advance_destruction(
+        &world,
+        &connections,
+        1.0
+    ));
     assert_eq!(*world.game_state.core_health.read(), 5880.32);
     assert_eq!(world.enemies.get(&4).unwrap().health, 70.0);
     assert_eq!(world.enemies.get(&5).unwrap().shield, 2.4);
@@ -7000,6 +7008,12 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert_eq!(encode_all_player_snapshots(&world).unwrap().len(), 1);
     assert!(fly_projectiles(&world, &connections, 31));
     assert!(world.projectiles.is_empty());
+    assert_eq!(*world.game_state.core_health.read(), 6000.0);
+    assert!(crate::network::combat::advance_destruction(
+        &world,
+        &connections,
+        1.0
+    ));
     // A centered blast is absorbed by the multi-tile core.
     assert_eq!(*world.game_state.core_health.read(), 6000.0 - 27.0 * 1.25);
     assert!(world
@@ -7119,6 +7133,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert_eq!(&despawn_packet[2..], &2_500_000i32.to_be_bytes());
     assert!(encode_all_player_snapshots(&world).unwrap().is_empty());
 
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     world.enemies.clear();
     world.base_buildings.clear();
     world.projectiles.clear();
@@ -7255,6 +7270,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         }
         let mut hit = false;
         for _ in 0..200 {
+            crate::network::combat::advance_destruction(&world, &connections, 1.0);
             hit |= simulate_projectiles(&world, &connections, 1.0);
             if world.projectiles.iter().all(|p| p.bullet_id != bullet_id) {
                 break;
@@ -7299,6 +7315,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         // Both mirrored mounts carry their damage into the core — except for
         // the reign, whose in-range player target (audit H12) now absorbs the
         // launcher volleys; only pierced-building segments still reach it.
+        crate::network::combat::advance_destruction(&world, &connections, 1.0);
         let core_after = *world.game_state.core_health.read();
         if spec.unit_type == MACE.unit_type {
             // Piercing flames continue beyond the player to collide with the core.
@@ -7439,6 +7456,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.players.get_mut(&2_600_001).unwrap().y = core_y + 10.0;
     assert!(fly_projectiles(&world, &connections, 200));
     assert!(world.projectiles.is_empty());
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     assert_eq!(*world.game_state.core_health.read(), 6000.0 - 220.0);
     {
         let player = world.players.get(&2_600_001).unwrap();
@@ -7649,8 +7667,10 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             aim_y: -1.0,
         },
     );
+    crate::network::combat::contacts::begin(&world);
     assert!(simulate_enemy_point_defense(&world, &connections, 9.0));
     assert_eq!(world.projectiles.get(&4_990_001).unwrap().damage, 13.0);
+    crate::network::combat::contacts::begin(&world);
     assert!(simulate_enemy_point_defense(&world, &connections, 9.0));
     assert!(!world.projectiles.contains_key(&4_990_001));
     world.enemies.get_mut(&61).unwrap().rotation = 180.0;
@@ -7879,6 +7899,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.enemies.clear();
     world.projectiles.clear();
 
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     let navanax = enemy_spec(34).unwrap();
     world.enemies.insert(
         69,
@@ -7929,6 +7950,12 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     // interval damage are exercised in combat::parity_regressions.
     world.enemies.remove(&69);
     assert!(fly_projectiles(&world, &connections, 25));
+    assert_eq!(*world.game_state.core_health.read(), 5890.0);
+    assert!(crate::network::combat::advance_destruction(
+        &world,
+        &connections,
+        1.0
+    ));
     assert_eq!(*world.game_state.core_health.read(), 5560.0);
     let emp_target = world.players.get(&2_700_200).unwrap();
     // Direct impact and the independent EMP pulse are checked by CheckProjectileMotion.
@@ -7964,6 +7991,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         0,
     );
     assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     let cyerce_health = [70, 71].map(|id| world.enemies.get(&id).unwrap().health);
     // The flak fuse triggers before the direct hit. Both targets take
     // radial damage according to their distances from the missile.
@@ -7994,6 +8022,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         0,
     );
     assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     let burning = world.enemies.get(&70).unwrap();
     assert_eq!(burning.health, 77.0);
     assert_eq!(burning.status_effect, 1);
@@ -8070,6 +8099,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         100.0
     );
     assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     assert_eq!(
         world
             .base_buildings
@@ -8099,6 +8129,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     // The weave clears a single tile at this distance. Cyerce still
     // bursts into seven fragments at the end of its 80-tick flight.
     fly_projectiles(&world, &connections, 100);
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     assert_eq!(
         world
             .projectiles
@@ -8138,6 +8169,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         0,
     );
     assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     assert_eq!(
         world
             .base_buildings
@@ -8210,6 +8242,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         2
     );
     assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     let healed = world
         .base_buildings
         .get(&projectile_building_position)
@@ -8357,6 +8390,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     );
     world.base_buildings.remove(&original_target);
     assert!(fly_projectiles(&world, &connections, 200));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     assert_eq!(
         world.base_buildings.get(&homing_target).unwrap().health,
         320.0 - 14.0 - 15.0

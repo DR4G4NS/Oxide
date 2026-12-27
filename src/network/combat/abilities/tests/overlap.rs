@@ -7,6 +7,12 @@ const KINDS: [i16; N] = [
     5, 0, 3, 21, 5, 31, 27, 6, 0, 24, 31, 1, 6, 20, 27, 1, 21, 3, 5, 0, 31, 0,
 ];
 
+impl Runtime {
+    pub(in crate::network::combat) fn repair_clocks(&self) -> [f32; 3] {
+        [self.unchanged, self.missing, self.previous]
+    }
+}
+
 fn shift(tick: i32, cycle: i32) -> f32 {
     ((tick.rem_euclid(4 * cycle) - 2 * cycle).abs() - cycle) as f32
 }
@@ -115,7 +121,7 @@ fn overlapping_fields_apply_in_unit_order_while_injured_targets_cross_ranges() {
                         data.write_f(clock.timer).unwrap();
                         counts[5] += 1;
                         if field.kind == REPAIR {
-                            for f in [clock.unchanged, clock.missing, clock.previous] {
+                            for f in clock.repair_clocks() {
                                 data.write_f(f).unwrap();
                             }
                             counts[6] += 1;

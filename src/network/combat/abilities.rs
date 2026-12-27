@@ -410,7 +410,23 @@ pub(crate) fn prepare_pulse(unit: &mut EnemyUnit) {
     }
 }
 
-pub(super) fn before_mounts(world: &DynamicWorld, unit: &EnemyUnit, dt: f32) {
+pub(super) fn before_mounts(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit, dt: f32) {
+    // Removing a shell replaces its group slot with the last live shot.
+    // An Oct between two gunners therefore acts before the second shot
+    // is launched. The fallback pass covers units without a controller.
+    if let Some(s) = crate::game::abilities::barrier(unit.unit_type) {
+        let first = world
+            .game_state
+            .extras
+            .bullet_frame
+            .lock()
+            .as_mut()
+            .is_some_and(|frame| frame.barriers.insert(unit.id));
+        if first {
+            let ids = super::contacts::order(world);
+            barriers::update(world, out, unit.id, s, &ids, dt);
+        }
+    }
     let Some(runtime) = unit.ability_runtime.as_deref() else {
         return;
     };
@@ -460,8 +476,17 @@ fn update(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32, include_status: bo
             continue;
         }
         if let Some(s) = crate::game::abilities::barrier(kind) {
-            let ids = shots.get_or_insert_with(|| super::contacts::order(world));
-            barriers::update(world, out, id, s, ids, dt);
+            let first = world
+                .game_state
+                .extras
+                .bullet_frame
+                .lock()
+                .as_mut()
+                .is_none_or(|frame| frame.barriers.insert(id));
+            if first {
+                let ids = shots.get_or_insert_with(|| super::contacts::order(world));
+                barriers::update(world, out, id, s, ids, dt);
+            }
         }
         for s in fields(kind) {
             if s.kind != STATUS || include_status {

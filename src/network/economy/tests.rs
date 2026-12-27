@@ -6190,6 +6190,18 @@ fn scathe_missile_deaths_apply_death_explosion_splash() {
         kill_enemy(&world, &connections, 1);
         assert_eq!(world.projectiles.len(), 1);
         simulate_projectiles(&world, &connections, 1.0);
+        // Lightning contacts precede the delayed splash.
+        let immediate = match unit_type {
+            67 => 4955.,
+            68 => 4975.,
+            _ => 5000.,
+        };
+        assert_eq!(
+            world.tiles.get(&near).unwrap().health,
+            immediate,
+            "{unit_type}"
+        );
+        crate::network::combat::advance_destruction(&world, &connections, 1.);
         assert!(
             (world.tiles.get(&near).unwrap().health - expected_near).abs() < 0.001,
             "unit {unit_type} wall health {}",
@@ -6267,7 +6279,10 @@ fn surge_missile_death_applies_explosion_and_keeps_split_fan() {
         .filter(|entry| entry.unit_type == 68)
         .count();
     assert_eq!(splits, 5);
+    let at_impact = world.tiles.get(&near).unwrap().health;
+    crate::network::combat::advance_destruction(&world, &connections, 1.);
     let expected_near = 4779.5;
+    assert!(at_impact > expected_near);
     assert!((world.tiles.get(&near).unwrap().health - expected_near).abs() < 0.001);
 }
 
@@ -6381,6 +6396,7 @@ fn scathe_artillery_frag_applies_building_damage_multiplier() {
     }
     for _ in 0..24 {
         simulate_projectiles(&world, &connections, 1.0);
+        crate::network::combat::advance_destruction(&world, &connections, 1.);
     }
     let health = world
         .tiles

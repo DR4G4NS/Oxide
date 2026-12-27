@@ -1433,7 +1433,7 @@ pub(crate) fn apply_allied_splash_damage_for_team(
         building_damage_multiplier,
         true,
         true,
-        false,
+        None,
     )
 }
 
@@ -1452,7 +1452,7 @@ pub(crate) fn apply_splash_damage_filtered(
     building_damage_multiplier: f32,
     air: bool,
     ground: bool,
-    scaled_splash: bool,
+    bullet: Option<&crate::game::bullet_catalog::BulletStats>,
 ) -> bool {
     let hit = AreaDamage {
         ignore: Some(team),
@@ -1468,20 +1468,24 @@ pub(crate) fn apply_splash_damage_filtered(
         out,
         unit_damage_scale,
         (status_effect, status_duration),
-        scaled_splash,
+        bullet.is_some_and(|b| b.scaled_splash_damage),
     );
-    if !ground {
+    let amount = damage * building_damage_multiplier;
+    if !ground || amount <= 0. || radius <= 0. {
         return changed;
     }
-    super::destruction::splash_structures(
+    // Unit impacts are immediate. Tile damage from ordinary explosives
+    // runs on the next Time.update, even for a direct hit on a building.
+    super::destruction::explosion_structures(
         world,
         out,
-        Some(team),
-        x,
-        y,
-        damage * building_damage_multiplier,
-        radius,
-    ) || changed
+        AreaDamage {
+            damage: amount,
+            ..hit
+        },
+        bullet.is_some_and(|b| b.splash_damage_pierce),
+    );
+    true
 }
 
 #[derive(Clone, Copy)]
@@ -1496,6 +1500,17 @@ pub(crate) struct AreaDamage {
 }
 
 impl AreaDamage {
+    /// Spawn shockwaves use the complete, unscaled overload of Damage.damage.
+    /// Every hostile floor cell in range is hit before the first unit spawns.
+    pub(super) fn spawn_zone(
+        self,
+        world: &DynamicWorld,
+        out: &dyn crate::network::outbound::FrameEmit,
+    ) {
+        self.units(world, out, 1., (-1, 0.), false);
+        super::destruction::explosion_structures(world, out, self, true);
+    }
+
     /// LExecutor's explosion is scaled by hit size. Piercing changes only
     /// the building damage algorithm. Unit armor and shields still apply.
     pub(crate) fn explode(

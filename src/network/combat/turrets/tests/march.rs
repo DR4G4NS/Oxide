@@ -9,7 +9,7 @@ use crate::{
         codec::Writes,
         combat::{abilities, tests::insert_wall_at_team},
         simulation::{simulate_all_unit_statuses, simulate_allied_units},
-        units::{collision::sample_motion, fresh_command_order, spawn_unit_world},
+        units::{collision::sample_motion, fresh_command_order, spawn_unit_world, StatusContainer},
     },
 };
 use std::{collections::HashMap, sync::atomic::Ordering};
@@ -29,6 +29,7 @@ enum Engagement {
     Hold,
     ReturnFire,
     Siege,
+    Escort,
 }
 
 fn trace(
@@ -40,6 +41,11 @@ fn trace(
 ) -> usize {
     let attack = mode != Engagement::Hold;
     let siege = mode == Engagement::Siege;
+    let escort = mode == Engagement::Escort;
+    let convoy = [
+        27, 31, 5, 0, 3, 21, 5, 31, 27, 6, 0, 24, 31, 1, 6, 20, 27, 1, 21, 3, 5, 0,
+    ];
+    let n = if escort { convoy.len() } else { N };
     let guns = if siege && layout >= 2 {
         [(46 << 16) | 39, (54 << 16) | 42, (62 << 16) | 45]
     } else {
@@ -47,18 +53,18 @@ fn trace(
     };
     let hp = match mode {
         Engagement::Hold => 320.,
-        Engagement::ReturnFire => 50_000.,
+        Engagement::ReturnFire | Engagement::Escort => 50_000.,
         Engagement::Siege => crate::game::content::block_health(349),
     };
     let mut destroyed = [false; 3];
     let mut shots = [0; 3];
-    let mut previous = [None; N];
+    let mut previous = vec![None; n];
     let mut switches = 0;
     let (mut w, _) = test_world();
     w.game_state.simulation_version = version;
     w.width = 112;
     w.height = 112;
-    w.floors = vec![33; 112 * 112];
+    w.floors = vec![if escort { 26 } else { 33 }; 112 * 112];
     w.overlays = vec![0; 112 * 112];
     w.base_blocks = vec![0; 112 * 112];
     w.base_centers = vec![false; 112 * 112];
@@ -70,11 +76,20 @@ fn trace(
         data.write_i(pos).unwrap();
     }
     let mut ids = Vec::new();
-    for i in 0..N {
-        let j = (i * [1, 11, 5, 7][layout] + layout * 5) % N;
-        let kind = [0, 5, 3, 1, 6, 5, 1, 3, 5, 0, 6, 1][j];
+    for i in 0..n {
+        let stride = if escort { [1, 21, 7, 9] } else { [1, 11, 5, 7] };
+        let j = (i * stride[layout] + layout * 5) % n;
+        let kind = if escort {
+            convoy[j]
+        } else {
+            [0, 5, 3, 1, 6, 5, 1, 3, 5, 0, 6, 1][j]
+        };
         let x = 185. + ((j * 31 + 13 * layout) % 63) as f32;
-        let y = 268. + (j / 4) as f32 * 120. + (j % 4) as f32 * 24.;
+        let y = if escort {
+            188. + (j / 11) as f32 * 320. + (j % 11) as f32 * 17.
+        } else {
+            268. + (j / 4) as f32 * 120. + (j % 4) as f32 * 24.
+        };
         let id = spawn_unit_world(&w, kind, 1, x, y, 137.).unwrap();
         let hp = unit_stats(kind).unwrap().health - 50.;
         {
@@ -90,6 +105,14 @@ fn trace(
         data.write_i(id).unwrap();
         data.write_s(kind).unwrap();
         floats(data, &[x, y, hp]);
+        if escort {
+            data.write_s(
+                crate::game::abilities::fields(kind)
+                    .first()
+                    .map_or(-1, |s| i16::from(s.slot)),
+            )
+            .unwrap();
+        }
         ids.push(id);
     }
     w.game_state.extras.destruction.lock().rand.set_seed(1123);
@@ -100,6 +123,7 @@ fn trace(
             .store(tick as u64, Ordering::Relaxed);
         sample_motion(&w, 1.);
         crate::network::combat::mounts::advance_scheduled(&w, &NOOP, 1.);
+        crate::network::combat::advance_destruction(&w, &NOOP, 1.);
         let before: Vec<_> = ids
             .iter()
             .map(|id| {
@@ -110,6 +134,9 @@ fn trace(
         simulate_all_unit_statuses(&w, &NOOP, 1.);
         simulate_allied_units(&w, &NOOP, 1.);
         abilities::after_statuses(&w, &NOOP, 1.);
+        if escort {
+            crate::network::simulation::simulate_enemy_point_defense(&w, &NOOP, 1.);
+        }
         for pos in guns {
             if let Some(mut t) = w.tiles.get_mut(&pos).filter(|t| t.block == 349) {
                 while store::insert(&mut t, 0) {}
@@ -141,6 +168,22 @@ fn trace(
                     u.shield,
                 ],
             );
+            if escort {
+                let state = u.status_aggregate();
+                let over = u
+                    .statuses
+                    .iter()
+                    .find(|e| e.effect == 14)
+                    .map_or(0., |e| e.time);
+                floats(data, &[over, state.speed, state.reload, state.damage]);
+                if let Some(field) = crate::game::abilities::fields(u.unit_type).first() {
+                    let clock = u.ability_runtime.as_ref().unwrap();
+                    data.write_f(clock.timer).unwrap();
+                    if field.kind == crate::game::abilities::REPAIR {
+                        floats(data, &clock.repair_clocks());
+                    }
+                }
+            }
             counts[0] += 1;
             counts[1] += usize::from(u.health > hp);
             counts[2] += usize::from(u.shield > shield);
@@ -338,6 +381,47 @@ fn marching_squads_keep_formation_and_field_pulses_under_turret_fire() {
         if let Some(dir) = std::env::var_os("OXIDE_MARCH_FIXTURES") {
             std::fs::write(
                 std::path::Path::new(&dir).join(format!("march-{}.bin", version.name())),
+                data,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn escort_fields_and_naval_fire_follow_a_single_move_order() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let mut data = Vec::new();
+        let mut counts = [0; 12];
+        for layout in 0..4 {
+            trace(&mut data, version, layout, Engagement::Escort, &mut counts);
+        }
+        let (hits, triggered, damage, projectiles) = match version {
+            SimulationVersion::Current => (271, 81598, 7001, 113398),
+            SimulationVersion::Previous => (270, 81599, 7000, 113624),
+        };
+        assert_eq!(
+            counts,
+            [
+                63360,
+                198,
+                3152,
+                hits,
+                62998,
+                418,
+                96,
+                155520,
+                triggered,
+                2661,
+                damage,
+                projectiles
+            ],
+            "{}",
+            version.name()
+        );
+        if let Some(dir) = std::env::var_os("OXIDE_CONVOY_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("convoy-{}.bin", version.name())),
                 data,
             )
             .unwrap();

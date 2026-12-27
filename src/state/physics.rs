@@ -50,6 +50,10 @@ pub(crate) struct BulletContact {
 pub(crate) struct BulletFrame {
     pub order: std::sync::Arc<[Entry<i32>]>,
     pub removed: std::collections::HashMap<i32, BulletContact>,
+    /// Autonomous mounts share the unit weapon pass with primary guns.
+    /// Units without an active controller use the fallback pass.
+    pub point_defense: std::collections::HashSet<i32>,
+    pub barriers: std::collections::HashSet<i32>,
 }
 
 /// Active building instances in Groups.build order. On removal the final

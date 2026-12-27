@@ -265,7 +265,7 @@ fn projector_absorption_recovery_logic_and_reload_follow_live_consumers() {
         let id = crate::network::units::spawn_unit_world(&w, 15, 1, 96., 160., 0.).unwrap();
         let damage = 5. + n as f32;
         assert!(super::super::damage::apply_splash_damage_filtered(
-            &w, &NOOP, 2, 96., 160., damage, 8., 1., -1, 0., 1., true, false, false
+            &w, &NOOP, 2, 96., 160., damage, 8., 1., -1, 0., 1., true, false, None
         ));
         trace.write_f(damage).unwrap();
         trace.write_f(w.enemies.get(&id).unwrap().health).unwrap();

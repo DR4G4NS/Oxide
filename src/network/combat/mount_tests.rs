@@ -60,6 +60,8 @@ fn death_weapons_use_the_actual_muzzle_and_wait_for_projectile_update() {
                 for tick in 0..=26 {
                     if tick > 0 {
                         simulate_projectiles(&world, &NOOP, 1.0);
+                        // Time.update flushes tile damage after bullet collisions.
+                        super::advance_destruction(&world, &NOOP, 1.);
                         *world.game_state.simulation_time.write() += 1.0;
                     }
                     let unit = world.enemies.get(&42);

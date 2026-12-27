@@ -10,7 +10,7 @@ use crate::{
     },
     network::{
         buildings::construction::building_world_center,
-        combat::{apply_allied_splash_damage_for_team, world_to_tile},
+        combat::{world_to_tile, AreaDamage},
         outbound::FrameEmit,
         units::{
             carried_body, initial_official_wave_groups, map_wave_spawns, new_body, StatusContainer,
@@ -118,19 +118,16 @@ fn origins(world: &DynamicWorld, out: Option<&dyn FrameEmit>) -> (Vec<Origin>, V
             ground.push(Origin { key, point });
             // Shockwaves belong to overlays and execute before any unit adds.
             let Some(out) = out else { continue };
-            apply_allied_splash_damage_for_team(
-                world,
-                out,
-                wave_team,
-                point.0,
-                point.1,
-                99_999_999.,
+            AreaDamage {
+                ignore: Some(wave_team),
+                x: point.0,
+                y: point.1,
+                damage: 99_999_999.,
                 radius,
-                1.,
-                -1,
-                0.,
-                1.,
-            );
+                air: true,
+                ground: true,
+            }
+            .spawn_zone(world, out);
         }
     }
     if cores {

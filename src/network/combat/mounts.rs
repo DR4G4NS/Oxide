@@ -462,7 +462,7 @@ pub(super) fn update_with(
     mut command_for: impl FnMut(&MountStats, &mut Mount) -> Command,
 ) -> bool {
     use crate::network::units::StatusContainer;
-    super::abilities::before_mounts(world, unit, delta);
+    super::abilities::before_mounts(world, out, unit, delta);
     let weapons = weapon_mounts(unit.unit_type);
     if weapons.is_empty() {
         return false;
@@ -474,7 +474,17 @@ pub(super) fn update_with(
         .map(|s| s.clone())
         .unwrap_or_else(|| Armament::new(unit.unit_type));
     let mut changed = false;
-    for w in weapons.iter().filter(|w| controlled(w)) {
+    for w in weapons {
+        if w.point_defense {
+            if let Some(frame) = world.game_state.extras.bullet_frame.lock().as_mut() {
+                frame.point_defense.insert(unit.id);
+            }
+            changed |= defense::advance_mount(world, out, unit, &mut state, w, delta.max(0.));
+            continue;
+        }
+        if !controlled(w) {
+            continue;
+        }
         let i = usize::from(w.index);
         let m = &mut state.mounts[i];
         let command = command_for(w, m);

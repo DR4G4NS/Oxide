@@ -214,6 +214,39 @@ public final class CheckDeployment {
         return count;
     }
 
+    static int checkShockwaves(Path dir) throws Exception {
+        int cleared=0;
+        Vars.world.resize(128,112);
+        try(var data=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("wave-shock.bin"))))) {
+            while(data.available()>0) {
+                Groups.clear();
+                Time.clear();
+                Vars.state=new GameState();
+                Vars.indexer=new BlockIndexer();
+                Vars.state.rules.waveTeam=Team.crux;
+                float radius=data.readFloat();
+                Vars.state.rules.dropZoneRadius=radius;
+                for(int y=0;y<112;y++) for(int x=0;x<128;x++)
+                    Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+                var tiles=new Tile[data.readUnsignedByte()];
+                for(int i=0;i<tiles.length;i++) {
+                    var t=tiles[i]=Vars.world.tile(data.readInt());
+                    var block=Vars.content.block(data.readShort());
+                    t.setBlock(block,Team.get(data.readUnsignedByte()),0);
+                }
+                Vars.spawner.doShockwave(32f,32f);
+                for(var t:tiles) {
+                    boolean gone=t.build==null || t.build.dead;
+                    if(gone!=data.readBoolean()) {
+                        throw new AssertionError("spawn radius "+radius+" at "+t.x+","+t.y+" removed="+gone);
+                    }
+                    if(gone)cleared++;
+                }
+            }
+        }
+        return cleared;
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         CheckPathfinder.init(128,112);
@@ -236,6 +269,6 @@ public final class CheckDeployment {
             spawned=children(data);
         }
         if(errors>0)throw new AssertionError(errors+" wave deployment errors");
-        System.out.println("OK wave deployment build="+Version.buildString()+" cases="+cases+" units="+units+" children="+spawned+" puddles="+spills);
+        System.out.println("OK wave deployment build="+Version.buildString()+" cases="+cases+" units="+units+" children="+spawned+" puddles="+spills+" cleared="+checkShockwaves(Path.of(args[0])));
     }
 }

@@ -22,6 +22,16 @@ public final class CheckFields {
         return f;
     }
 
+    static Field[] timers(Ability field)throws Exception{
+        String[] keys=field==null?new String[0]:field instanceof RepairFieldAbility?
+            new String[]{"healTimer","downTimer","healthMissing","healthChange"}:new String[]{"timer"};
+        Field[] timers=new Field[keys.length];
+        for(int i=0;i<keys.length;i++)timers[i]=CheckFields.clock(
+            field instanceof RepairFieldAbility?RepairFieldAbility.class:
+            field instanceof ShieldRegenFieldAbility?ShieldRegenFieldAbility.class:StatusFieldAbility.class,keys[i]);
+        return timers;
+    }
+
     static void group(DataInputStream in)throws Exception{
         int type=in.readShort(),index=in.readUnsignedByte();
         var units=new Unit[in.readUnsignedByte()];

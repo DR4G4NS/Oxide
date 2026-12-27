@@ -176,7 +176,7 @@ fn falling_aircraft_take_direct_and_splash_damage_until_the_wreck_limit() {
                         trace.write_bool(true).unwrap();
                         values(&mut trace, &[sx, y, damage]);
                         apply_splash_damage_filtered(
-                            &w, &sink, 2, sx, y, damage, 24., 1., -1, 0., 1., true, false, false,
+                            &w, &sink, 2, sx, y, damage, 24., 1., -1, 0., 1., true, false, None,
                         );
                         counts[4] += 1;
                     } else {

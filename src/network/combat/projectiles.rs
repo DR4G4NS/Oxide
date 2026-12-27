@@ -2238,7 +2238,24 @@ fn impact(
         }
     }
     if !matches!(kind, Impact::Absorbed) {
-        if p.splash_damage > 0.0 && p.splash_radius > 0.0 {
+        // Direct damage is fixed on launch. An explosive samples the
+        // shooter's damage multiplier again on impact, including any
+        // overclock pulse received or lost while the shell was in flight.
+        // Detached owners retain the launch value.
+        let owner = super::secondary::Owner::of(p);
+        let splash = stats
+            .filter(|b| {
+                p.motion.is_some()
+                    && b.splash_damage > 0.
+                    && crate::game::bullet_catalog::bullet_is_inventoried(p.bullet_id)
+                    && (owner.building.is_some()
+                        || owner.missile.is_some()
+                        || world.enemies.contains_key(&owner.unit))
+            })
+            .map_or(p.splash_damage, |b| {
+                b.splash_damage * owner.multiplier(world)
+            });
+        if splash > 0.0 && p.splash_radius > 0.0 {
             let collision = crate::game::bullet_catalog::bullet_collision(p.bullet_id);
             changed |= super::damage::apply_splash_damage_filtered(
                 world,
@@ -2246,7 +2263,7 @@ fn impact(
                 p.team,
                 x,
                 y,
-                p.splash_damage,
+                splash,
                 p.splash_radius,
                 p.armor_multiplier,
                 p.status_effect,
@@ -2254,8 +2271,7 @@ fn impact(
                 p.building_multiplier(),
                 collision.air && p.collides_air,
                 collision.ground && p.collides_ground,
-                crate::game::bullet_catalog::bullet_stats(p.bullet_id)
-                    .is_some_and(|b| b.scaled_splash_damage),
+                stats,
             );
         }
         if let Some(percent) = projectile_splash_heal_percent(p.bullet_id) {

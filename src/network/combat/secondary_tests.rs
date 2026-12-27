@@ -231,6 +231,9 @@ fn reign_fragments_do_not_repeat_when_a_piercing_round_expires() {
     let mut data = Vec::new();
     for _ in 0..38 {
         simulate_projectiles(&world, &NOOP, 1.0);
+        // CheckBurst samples the core after Time.update, including the
+        // deferred tile damage from the fragments that hit this frame.
+        super::advance_destruction(&world, &NOOP, 1.);
         let hp = world.enemies.get(&43).unwrap().health;
         data.write_f(hp).unwrap();
         data.write_f(*world.game_state.core_health.read()).unwrap();

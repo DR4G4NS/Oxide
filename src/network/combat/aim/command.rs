@@ -270,9 +270,9 @@ impl Search<'_> {
                 } else {
                     let rotate = idle >= 300. && angle_distance(m.rotation, w.base_rotation) > 0.01;
                     let aim = if rotate {
-                        let (dx, dy) =
-                            crate::game::offset_degrees(view.rotation + w.base_rotation, 5.);
-                        (axis.0 + dx, axis.1 + dy)
+                        // Vec2.trns rotates in radians. Angles.trnsx's
+                        // degree lookup can select a different sine bin.
+                        mounts::translate(axis, view.rotation + w.base_rotation, 5., 0.)
                     } else {
                         m.command.aim
                     };

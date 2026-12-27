@@ -278,3 +278,81 @@ fn latum_death_places_renale_with_independent_heading_and_controller_clocks() {
         std::fs::write(std::path::Path::new(&path).join("wave-children.bin"), bytes).unwrap();
     }
 }
+
+#[test]
+fn wave_shockwave_clears_every_hostile_cell_before_the_next_tick() {
+    let mut bytes = Vec::new();
+    let mut removed = 0;
+    let targets = [
+        (4, 4, 216, 1),
+        (5, 4, 216, 1),
+        (4, 5, 216, 2),
+        (7, 8, 216, 1),
+        (1, 1, 217, 1),
+        (8, 7, 216, 2),
+        (4, 9, 216, 1),
+        (4, 10, 216, 1),
+        (11, 11, 217, 1),
+        (103, 4, 216, 1),
+        (104, 4, 216, 1),
+        (105, 4, 216, 1),
+        (107, 4, 217, 1),
+        (109, 4, 216, 2),
+        (4, 111, 216, 1),
+        (113, 6, 217, 1),
+        (120, 91, 216, 1),
+    ];
+    for radius in [
+        0., 1., 7.99, 8., 15.99, 16., 24., 32., 39.75, 40., 799.99, 800., 808.5, 824., 865.,
+    ] {
+        let mut w = authority_world();
+        w.width = 128;
+        w.height = 112;
+        w.floors = vec![33; 128 * 112];
+        w.overlays = vec![0; 128 * 112];
+        w.base_blocks = vec![0; 128 * 112];
+        w.base_centers = vec![false; 128 * 112];
+        w.core_position = (120 << 16) | 101;
+        *w.enemy_spawns.write() = vec![(4, 4)];
+        {
+            let mut r = w.wave_rules.write();
+            r.waves_enabled = true;
+            r.wave_team = 2;
+            r.default_team = 1;
+            r.drop_zone_radius = radius;
+        }
+        bytes.write_f(radius).unwrap();
+        bytes.write_b(targets.len() as u8).unwrap();
+        for (x, y, b, team) in targets {
+            let pos = (x << 16) | y;
+            place(&w, pos, b, team);
+            bytes.write_i(pos).unwrap();
+            bytes.write_s(b).unwrap();
+            bytes.write_b(team).unwrap();
+        }
+        spawn_wave(&w, &Effects::default());
+        for (x, y, b, team) in targets {
+            // Destroyed buildings retain an empty tile with a rebuild plan.
+            let pos = (x << 16) | y;
+            let lost = crate::network::buildings::construction::effective_block(&w, pos) == 0;
+            if lost {
+                assert!(w
+                    .tiles
+                    .get(&pos)
+                    .is_none_or(|t| t.block == 0 && t.health <= 0.));
+            }
+            let extent = (radius / 8.) as i32;
+            let side = i32::from(crate::game::content::block_size(b));
+            let inside = (0..side).any(|i| {
+                (0..side).any(|j| (x + i - 4).pow(2) + (y + j - 4).pow(2) <= extent * extent)
+            });
+            assert_eq!(lost, team != 2 && inside, "radius={radius}, cell ({x},{y})");
+            bytes.write_bool(lost).unwrap();
+            removed += usize::from(lost);
+        }
+    }
+    eprintln!("immediate shockwave hits {removed}");
+    if let Some(dir) = std::env::var_os("OXIDE_WAVE_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("wave-shock.bin"), bytes).unwrap();
+    }
+}

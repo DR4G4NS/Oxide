@@ -185,7 +185,13 @@ fn obstacles(world: &DynamicWorld, hit: Impact) -> HashMap<(i32, i32), Obstacle>
         world_to_tile(hit.x).clamp(-101, world.width + 101),
         world_to_tile(hit.y).clamp(-101, world.height + 101),
     );
-    let extent = (hit.radius / 8.0).min(100.0).ceil() as i32;
+    let extent = if hit.crash {
+        // Complete damage has no 100-tile ray limit. Bound the broad phase
+        // by the map, including a possible origin just outside the border.
+        (hit.radius / 8.).min(world.width.max(world.height) as f32 + 102.) as i32
+    } else {
+        (hit.radius / 8.0).min(100.0).ceil() as i32
+    };
     let mut add = |pos: i32, block, team, health| {
         if Some(team) == hit.ignore || block == 0 || health <= 0.0 {
             return;
@@ -357,17 +363,17 @@ fn structures(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) -> bool {
     let mut changed = false;
     let radius = (hit.radius / 8.0).min(100.0);
     if hit.crash {
-        let extent = radius as i32;
-        for x in -extent..=extent {
-            for y in -extent..=extent {
-                if x * x + y * y > extent * extent {
-                    continue;
-                }
-                if let Some(&tile) = cells.get(&(x, y)) {
-                    changed = true;
-                    damage_structure(world, out, tile, hit.damage);
-                }
-            }
+        let extent = i64::from((hit.radius / 8.) as i32);
+        let mut positions: Vec<_> = cells
+            .into_iter()
+            .filter(|&((x, y), _)| i64::from(x).pow(2) + i64::from(y).pow(2) <= extent * extent)
+            .collect();
+        // Complete damage visits x first, then y, including each occupied
+        // cell of a multiblock. Never scan a radius-sized empty square.
+        positions.sort_unstable_by_key(|&(key, _)| key);
+        for (_, tile) in positions {
+            changed = true;
+            damage_structure(world, out, tile, hit.damage);
         }
         return changed;
     }

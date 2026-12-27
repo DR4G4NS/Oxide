@@ -180,6 +180,9 @@ fn artillery_over_multiple_core_cells_matches_the_shot_and_blast_radius() {
                     assert!(ticks < 120);
                     simulate_projectiles(&world, &NOOP, 1.0);
                 }
+                // The reference samples after the first Time.update
+                // following detonation. Resolve its tile damage first.
+                crate::network::combat::advance_destruction(&world, &NOOP, 1.);
                 data.write_i(ticks).unwrap();
                 data.write_f(*world.game_state.core_health.read()).unwrap();
                 let target = world.enemies.get(&11).unwrap();

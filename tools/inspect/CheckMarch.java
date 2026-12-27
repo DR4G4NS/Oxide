@@ -21,7 +21,7 @@ import mindustry.world.blocks.defense.turrets.Turret.TurretBuild;
  * support abilities and three live guns interact for twelve seconds. */
 public final class CheckMarch {
     static int layout,tick,bodies,healed,shielded,hurt,moving,shots,records;
-    static int destroyed,switches;
+    static int destroyed,switches,clocks,overclock;
     static int mounts,triggered,launched,damaged,projectiles;
     static final Set<String> failures=new LinkedHashSet<>();
     static void same(String key,float rust,float jar){
@@ -30,11 +30,30 @@ public final class CheckMarch {
             System.err.println("layout="+layout+" tick="+tick+" "+key+" Rust="+rust+" JAR="+jar);
     }
     static void run(DataInputStream in)throws Exception{
-        boolean attack=layout>=4,siege=layout>=8;
+        boolean attack=layout>=4,siege=layout>=8 && layout<12,escort=layout>=12;
         boolean[] fallen=new boolean[3];
-        int[] previous=new int[12];
+        int[] previous=new int[escort?22:12];
         Arrays.fill(previous,-1);
         Groups.clear();
+        Groups.updatePooling();
+        // A new world has its own clock. A pooled bullet retains its
+        // Interval across resets, so layouts must start with a fresh
+        // pool as well. Keep regular pooling within each layout.
+        arc.util.pooling.Pools.set(Bullet.class,null);
+        if(escort){
+            // Random weave is seeded by bullet ID. Both worlds number
+            // projectiles in insertion order, independently of pooled
+            // visual effects and unrelated entities created in this JVM.
+            Groups.bullet=new mindustry.entities.EntityGroup<Bullet>(Bullet.class,true,false,
+                (value,index)->((Bullet)value).setIndex__bullet(index)){
+                int next=4_000_000;
+                @Override public int addIndex(Bullet b){
+                    b.id=next++;
+                    return super.addIndex(b);
+                }
+            };
+            Groups.bullet.resize(-250,-250,1400,1400);
+        }
         Vars.world.setGenerating(true);
         Time.clear();
         // Each layout is a new Rust world. Reset the static branch
@@ -48,7 +67,7 @@ public final class CheckMarch {
         Vars.indexer=new BlockIndexer();
         Vars.controlPath=new ControlPathfinder();
         for(int y=0;y<112;y++)for(int x=0;x<112;x++)
-            Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+            Vars.world.tiles.set(x,y,new Tile(x,y,escort?26:33,0,0));
         var guns=new TurretBuild[3];
         for(int i=0;i<guns.length;i++){
             var cell=Vars.world.tile(in.readInt());
@@ -59,7 +78,9 @@ public final class CheckMarch {
             if(!siege)guns[i].health=attack?50000:320;
             Vars.indexer.addIndex(cell);
         }
-        var units=new Unit[12];
+        var units=new Unit[previous.length];
+        var fields=new mindustry.entities.abilities.Ability[units.length];
+        var timers=new java.lang.reflect.Field[units.length][];
         for(int i=0;i<units.length;i++){
             int id=in.readInt();
             var unit=Vars.content.unit(in.readShort()).create(Team.sharded);
@@ -70,6 +91,11 @@ public final class CheckMarch {
             unit.updateLastPosition();
             unit.health=in.readFloat();
             unit.shield=15;
+            if(escort){
+                int slot=in.readShort();
+                fields[i]=slot<0?null:unit.abilities[slot];
+                timers[i]=CheckFields.timers(fields[i]);
+            }
             var ai=unit.command();
             ai.command(UnitCommand.moveCommand);
             if(!attack)ai.setStance(UnitStance.holdFire);
@@ -85,8 +111,9 @@ public final class CheckMarch {
             arc.Events.fire(mindustry.game.EventType.Trigger.update);
             Vars.state.updateId++;
             Time.delta=1;
-            Time.update();
             Vars.state.teams.updateTeamStats();
+            Time.update();
+            Groups.updatePooling();
             Groups.bullet.updatePhysics();
             Groups.unit.updatePhysics();
             float[][] prev=new float[units.length][];
@@ -111,6 +138,16 @@ public final class CheckMarch {
                 same(k+"rotation",in.readFloat(),u.rotation);
                 same(k+"health",in.readFloat(),u.health);
                 same(k+"shield",in.readFloat(),u.shield);
+                if(escort){
+                    float duration=u.getDuration(mindustry.content.StatusEffects.overclock);
+                    same(k+"overclock",in.readFloat(),duration);
+                    if(duration>0)overclock++;
+                    if(fields[i]!=null)clocks++;
+                    same(k+"speed",in.readFloat(),u.speedMultiplier);
+                    same(k+"reload",in.readFloat(),u.reloadMultiplier);
+                    same(k+"damage",in.readFloat(),u.damageMultiplier);
+                    for(var f:timers[i])same(k+f.getName(),in.readFloat(),f.getFloat(fields[i]));
+                }
                 bodies++;
                 if(u.health>prev[i][0])healed++;
                 if(u.shield>prev[i][1])shielded++;
@@ -226,6 +263,10 @@ public final class CheckMarch {
         }
     }
     public static void main(String[] args)throws Exception{
+        verify(args,false);
+    }
+    static void verify(String[] args,boolean escort)throws Exception{
+        String label=escort?"convoy":"march";
         Version.init();
         mindustry.graphics.CacheLayer.init();
         CheckPathfinder.init(112,112);
@@ -235,15 +276,16 @@ public final class CheckMarch {
         Core.camera=new arc.graphics.Camera();
         Core.graphics=new arc.mock.MockGraphics();
         Groups.resize(-250,-250,1400,1400);
-        var file=Path.of(args[0],"march-"+Version.buildString()+".bin");
+        var file=Path.of(args[0],label+"-"+Version.buildString()+".bin");
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
-            for(layout=0;layout<12;layout++)run(in);
+            for(layout=escort?12:0;layout<(escort?16:12);layout++)run(in);
             if(in.read()!=-1)throw new AssertionError("trailing groups");
         }
-        checkProximity();
+        if(!escort)checkProximity();
         if(!failures.isEmpty())throw new AssertionError(failures.size()+" divergent properties");
-        System.out.println("OK march build="+Version.buildString()+" bodies="+bodies+" healed="+healed
+        System.out.println("OK "+label+" build="+Version.buildString()+" bodies="+bodies+" healed="+healed
             +" shielded="+shielded+" hurt="+hurt+" moving="+moving+" shots="+shots+" snapshots="+records
-            +" mounts="+mounts+" triggered="+triggered+" launched="+launched+" damaged="+damaged+" projectiles="+projectiles+" destroyed="+destroyed+" switches="+switches);
+            +" mounts="+mounts+" triggered="+triggered+" launched="+launched+" damaged="+damaged+" projectiles="+projectiles+" destroyed="+destroyed+" switches="+switches
+            +(escort?" clocks="+clocks+" overclock="+overclock:""));
     }
 }

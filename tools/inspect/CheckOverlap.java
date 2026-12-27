@@ -34,12 +34,7 @@ public final class CheckOverlap {
             unit.add();
             int slot=in.readShort();
             field=slot<0?null:unit.abilities[slot];
-            String[] keys=field==null?new String[0]:field instanceof RepairFieldAbility?
-                new String[]{"healTimer","downTimer","healthMissing","healthChange"}:new String[]{"timer"};
-            timers=new Field[keys.length];
-            for(int i=0;i<keys.length;i++)timers[i]=CheckFields.clock(
-                field instanceof RepairFieldAbility?RepairFieldAbility.class:
-                field instanceof ShieldRegenFieldAbility?ShieldRegenFieldAbility.class:StatusFieldAbility.class,keys[i]);
+            timers=CheckFields.timers(field);
         }
         void move(DataInputStream in)throws Exception{
             unit.set(in.readFloat(),in.readFloat());

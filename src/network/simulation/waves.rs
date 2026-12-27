@@ -128,7 +128,6 @@ pub fn simulate_waves_and_enemies(
     abilities::after_statuses(world, out, delta_ticks);
     simulate_aegires_energy_fields(world, out, delta_ticks);
     simulate_navanax_suppression(world, delta_ticks);
-    simulate_enemy_point_defense(world, out, delta_ticks);
     let mut exploded = Vec::new();
     let mut lanes = aim::command::wave::Lanes::new(world);
     // A beam may destroy another unit immediately. Re-read each body
@@ -163,6 +162,9 @@ pub fn simulate_waves_and_enemies(
             exploded.push(id);
         }
     }
+    // Autonomous guns normally run in mount order. Controllers that
+    // skipped weapon updates still need their point defense turn.
+    simulate_enemy_point_defense(world, out, delta_ticks);
     // A missile created by a weapon joins the tail of the current
     // entity group. Both immediate and delayed shots move in this tick.
     crate::network::combat::unit_combat::simulate_missile_units(world, out, delta_ticks);

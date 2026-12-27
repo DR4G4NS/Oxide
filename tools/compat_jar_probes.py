@@ -156,6 +156,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTurretHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckSkirmish.java"),
          str(REPO_ROOT / "tools/inspect/CheckMarch.java"),
+         str(REPO_ROOT / "tools/inspect/CheckConvoy.java"),
          str(REPO_ROOT / "tools/inspect/CheckScathe.java"),
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
@@ -678,8 +679,9 @@ def main() -> int:
         ], "CheckWaveLive", f"OK mobile volleys build={target.build} routes=45 ticks=16200 launches={1219 if target.build == '160.9' else 1216} missiles=6")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets",
+            "wave_shockwave_clears_every_hostile_cell_before_the_next_tick",
             "latum_death_places_renale_with_independent_heading_and_controller_clocks",
-        ], "CheckDeployment", f"OK wave deployment build={target.build} cases=22 units=2612 children=160 puddles=882")
+        ], "CheckDeployment", f"OK wave deployment build={target.build} cases=22 units=2612 children=160 puddles=882 cleared=73")
         fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [
             "base_designs_sort_anchors_rotate_multiblocks_and_transform_relative_links",
         ], "CheckBaseParts", f"OK base designs build={target.build} parts=168 tiles=50680")
@@ -748,6 +750,14 @@ def main() -> int:
             "moving=103532 shots=864 snapshots=204 mounts=184320 triggered=71163 launched=2090 "
             f"damaged={7550 if target.build == '160.9' else 7573} "
             f"projectiles={94445 if target.build == '160.9' else 95041} destroyed=12 switches=16")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CONVOY_FIXTURES", [
+            "escort_fields_and_naval_fire_follow_a_single_move_order",
+        ], "CheckConvoy", f"OK convoy build={target.build} bodies=63360 healed=198 shielded=3152 "
+            f"hurt={271 if target.build == '160.9' else 270} moving=62998 shots=418 snapshots=96 "
+            f"mounts=155520 triggered={81598 if target.build == '160.9' else 81599} launched=2661 "
+            f"damaged={7001 if target.build == '160.9' else 7000} "
+            f"projectiles={113398 if target.build == '160.9' else 113624} "
+            "destroyed=0 switches=0 clocks=46080 overclock=8669")
         fixture_probe(jar_path, tmp_path, "OXIDE_SKIRMISH_FIXTURES", [
             "automatic_turrets_predict_moving_groups_across_status_transitions_and_live_impacts",
             "queued_barrels_follow_team_changes_and_expire_with_their_building_instance",
