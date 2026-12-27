@@ -181,3 +181,11 @@ pub(crate) fn order<T: Copy>(world: &DynamicWorld, units: Vec<Entry<T>>) -> Vec<
     Index::build(world, &units, Mode::Team).collect(&units, &mut result);
     result
 }
+
+/// Groups.bullet builds its tree in one physics pass. Incremental insertion
+/// can reverse the first few shots when a cell splits.
+pub(crate) fn physics_order<T: Copy>(world: &DynamicWorld, units: Vec<Entry<T>>) -> Vec<Entry<T>> {
+    let mut result = Vec::with_capacity(units.len());
+    Index::physics(world, &units).collect(&units, &mut result);
+    result
+}

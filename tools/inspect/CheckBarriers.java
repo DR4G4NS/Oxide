@@ -59,8 +59,8 @@ public final class CheckBarriers {
                 b.lifetime=85f;
                 b.time=12f;
                 Groups.bullet.add(b);
-                Groups.bullet.tree().insert(b);
             }
+            Groups.bullet.tree().fill(Groups.bullet.rawSeq());
             boolean active=arc && shield.data+((ShieldArcAbility)shield).regen*Time.delta>0f;
             shield.update(owner);
             check("shield",owner.shield);

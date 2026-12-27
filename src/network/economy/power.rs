@@ -56,7 +56,7 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         ),
         284 => (0.0, 0.3, 0.0, 0.0),
         285 => (0.0, 1.3, 0.0, 0.0),
-        263 | 279 | 280 | 294 => (
+        249 | 263 | 279 | 280 | 294 => (
             0.0,
             crate::game::content::block_stats(block).power_usage,
             0.0,
@@ -71,7 +71,6 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
             0.,
             0.,
         ),
-        249 => (0.0, 4.0, 0.0, 0.0),
         253 => (0.0, 1.0, 0.0, 0.0),
         254 => (0.0, 100.0 / 60.0, 0.0, 0.0),
         182 => (0.0, 1.8, 0.0, 0.0),

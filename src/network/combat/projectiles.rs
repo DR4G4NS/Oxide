@@ -2136,7 +2136,7 @@ fn simulate_ballistic_projectile(
             |c| c.point,
         );
         if units {
-            changed |= projectile_impact_effects(world, out, &projectile, x, y, true);
+            changed |= projectile_impact_effects(world, out, &projectile, x, y);
         }
         changed |= super::damage::damage_projectile_target(world, out, target, &projectile);
         if let Some(c) = contact {
@@ -2152,7 +2152,7 @@ fn simulate_ballistic_projectile(
             {
                 changed |= crate::network::buildings::puddles::ignite(world, c.pos);
             }
-            changed |= projectile_impact_effects(world, out, &projectile, x, y, true);
+            changed |= projectile_impact_effects(world, out, &projectile, x, y);
         }
         projectile.collided.push(target);
         let pierce = match target {
@@ -2189,7 +2189,7 @@ pub(super) fn despawn(
     at: (f32, f32),
 ) -> bool {
     let changed = crate::game::bullet_catalog::bullet_collision(p.bullet_id).despawn_hit
-        && projectile_impact_effects(world, out, p, at.0, at.1, false);
+        && impact(world, out, p, at, Impact::Despawn);
     world.game_state.extras.destruction.lock().rand.next_float(); // despawn pitch
     changed
 }
@@ -2200,9 +2200,41 @@ pub(super) fn projectile_impact_effects(
     p: &Projectile,
     x: f32,
     y: f32,
-    direct: bool,
 ) -> bool {
-    let at = (x, y);
+    impact(world, out, p, (x, y), Impact::Collision)
+}
+
+enum Impact {
+    Collision,
+    Despawn,
+    Absorbed,
+}
+
+/// Bullet.absorb still runs the despawn callback and its pitch draw, then
+/// removal. The absorbed flag suppresses splash and EMP effects, while
+/// incendiaries and lightning still use the impact point.
+pub(super) fn absorb(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    p: &Projectile,
+    at: (f32, f32),
+) {
+    if crate::game::bullet_catalog::bullet_collision(p.bullet_id).despawn_hit {
+        impact(world, out, p, at, Impact::Absorbed);
+    }
+    world.game_state.extras.destruction.lock().rand.next_float();
+    super::secondary::on_remove(world, out, p, at, true);
+}
+
+fn impact(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    p: &Projectile,
+    at: (f32, f32),
+    kind: Impact,
+) -> bool {
+    let (x, y) = at;
+    let direct = matches!(kind, Impact::Collision);
     let angle = super::secondary::heading(p);
     let stats = crate::game::bullet_catalog::bullet_stats(p.bullet_id);
     if let Some(b) = stats.filter(|b| b.liquid >= 0) {
@@ -2237,34 +2269,44 @@ pub(super) fn projectile_impact_effects(
             }
         }
     }
-    if p.splash_damage > 0.0 && p.splash_radius > 0.0 {
-        let collision = crate::game::bullet_catalog::bullet_collision(p.bullet_id);
-        changed |= super::damage::apply_splash_damage_filtered(
-            world,
-            out,
-            p.team,
-            x,
-            y,
-            p.splash_damage,
-            p.splash_radius,
-            p.armor_multiplier,
-            p.status_effect,
-            p.status_duration,
-            p.building_multiplier(),
-            collision.air && p.collides_air,
-            collision.ground && p.collides_ground,
-            crate::game::bullet_catalog::bullet_stats(p.bullet_id)
-                .is_some_and(|b| b.scaled_splash_damage),
-        );
-    }
-    if let Some(percent) = projectile_splash_heal_percent(p.bullet_id) {
-        changed |=
-            apply_splash_building_heal_for_team(world, out, p.team, x, y, p.splash_radius, percent);
-    }
-    if let Some(emp) =
-        crate::game::bullet_catalog::bullet_stats(p.bullet_id).filter(|b| b.emp_radius > 0.0)
-    {
-        changed |= apply_emp_bullet_effects(world, out, p.team, x, y, emp.emp_radius, emp.damage);
+    if !matches!(kind, Impact::Absorbed) {
+        if p.splash_damage > 0.0 && p.splash_radius > 0.0 {
+            let collision = crate::game::bullet_catalog::bullet_collision(p.bullet_id);
+            changed |= super::damage::apply_splash_damage_filtered(
+                world,
+                out,
+                p.team,
+                x,
+                y,
+                p.splash_damage,
+                p.splash_radius,
+                p.armor_multiplier,
+                p.status_effect,
+                p.status_duration,
+                p.building_multiplier(),
+                collision.air && p.collides_air,
+                collision.ground && p.collides_ground,
+                crate::game::bullet_catalog::bullet_stats(p.bullet_id)
+                    .is_some_and(|b| b.scaled_splash_damage),
+            );
+        }
+        if let Some(percent) = projectile_splash_heal_percent(p.bullet_id) {
+            changed |= apply_splash_building_heal_for_team(
+                world,
+                out,
+                p.team,
+                x,
+                y,
+                p.splash_radius,
+                percent,
+            );
+        }
+        if let Some(emp) =
+            crate::game::bullet_catalog::bullet_stats(p.bullet_id).filter(|b| b.emp_radius > 0.0)
+        {
+            changed |=
+                apply_emp_bullet_effects(world, out, p.team, x, y, emp.emp_radius, emp.damage);
+        }
     }
     if let Some(b) = stats.filter(|b| b.lightning > 0) {
         let center = p.motion.map_or(at, |m| (m.x, m.y));
@@ -2295,17 +2337,6 @@ pub(crate) fn simulate_projectiles(
             .is_some_and(|p| p.bullet_id == crate::network::buildings::puddles::FIRE_BALL_BULLET_ID)
         {
             world_changed |= super::destruction::tick_fireball(world, id, delta_ticks);
-            continue;
-        }
-        let absorbed = world
-            .projectiles
-            .get(&id)
-            .is_some_and(|projectile| absorb_enemy_projectile(world, &projectile, delta_ticks));
-        if absorbed {
-            if let Some((_, p)) = world.projectiles.remove(&id) {
-                super::secondary::on_remove(world, out, &p, p.segment(delta_ticks).1, true);
-            }
-            world_changed = true;
             continue;
         }
         let candidate = world

@@ -369,6 +369,7 @@ impl WorldView<'_> {
     }
 
     fn building_sensor(&self, tile: &DynamicTile, item: LAccess) -> SensorValue {
+        use crate::{game::building::FORCE, network::combat::force};
         use LAccess::*;
         let block = tile.block;
         let stats = content::block_stats(block);
@@ -408,6 +409,11 @@ impl WorldView<'_> {
             X => num(f64::from(tile.position >> 16) + offset),
             Y => num(f64::from(tile.position as i16) + offset),
             Size => num(size),
+            Range if block == FORCE.block => num(force::radius(tile) / 8.),
+            Heat if block == FORCE.block => num(tile.production_progress),
+            Shield if block == FORCE.block => num(force::remaining(tile)),
+            Efficiency if block == FORCE.block => num(force::sample(tile, tile.power_stored).0),
+            Progress | Ammo if block == FORCE.block => NULL,
             Range => num(stats.range / 8.0),
             PowerCapacity => num(stats.power_capacity),
             Dead => num(0),
@@ -520,7 +526,7 @@ impl WorldView<'_> {
                     0
                 },
             ),
-            Timescale => num(1),
+            Timescale => num(tile.modifiers.time_scale),
             _ => NULL,
         }
     }

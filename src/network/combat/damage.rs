@@ -1512,11 +1512,9 @@ pub(crate) fn apply_splash_damage_filtered(
             Some((unit.id, amount, size))
         })
         .collect();
-    if crate::network::simulation::remaining::force_projector_absorbs_explosion(
-        world, team, x, y, damage,
-    ) {
-        return true;
-    }
+    // ExplosionShield is queried by dynamic explosion waves and aircraft
+    // crashes. Bullet splash runs after interception and can reach a body
+    // inside an active shield.
     let mut dead = Vec::new();
     let mut changed = false;
     for (id, amount, size) in ids {

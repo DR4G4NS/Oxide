@@ -363,7 +363,7 @@ pub(crate) fn accept_liquid_from(
     if super::crafting::handles(target.block)
         || super::generators::handles(target.block)
         || super::drilling::handles(target.block)
-        || matches!(target.block, 193 | 194)
+        || matches!(target.block, 193 | 194 | 249)
     {
         return super::crafting::feed(&mut target, liquid, amount);
     }

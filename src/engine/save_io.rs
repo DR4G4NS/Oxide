@@ -1425,7 +1425,6 @@ fn write_building_tail(
         228 | 229 | 239 => out.push(u8::from(tile.door_open)),
         5..=20 => write_construct_build_tail(out, tile)?,
         244 => out.extend_from_slice(&tile.shield.to_be_bytes()),
-        249 => write_force_projector_tail(out, tile)?,
         251 => out.extend_from_slice(&tile.production_progress.to_be_bytes()),
         384 | 385 => out.extend_from_slice(&tile.mass_driver_rotation.to_be_bytes()),
         252 => write_build_tower_tail(out, tile)?,
@@ -1496,31 +1495,32 @@ fn apply_construct_build_tail(
     Ok(())
 }
 
-fn write_force_projector_tail(
-    out: &mut Vec<u8>,
-    tile: &crate::network::world::DynamicTile,
-) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    out.write_bool(crate::network::economy::force_broken(tile))?;
-    out.write_f(tile.production_progress)?;
-    out.write_f(tile.transport_progress)?;
-    out.write_f(tile.ammo_units)?;
-    out.write_f(tile.output_liquid_amount)?;
-    Ok(())
-}
-
 fn apply_force_projector_tail(
     tile: &mut crate::network::world::DynamicTile,
     extra: &[u8],
 ) -> std::io::Result<()> {
     use crate::network::codec::Reads;
     let mut cursor = std::io::Cursor::new(extra);
-    let broken = cursor.read_bool().unwrap_or(false);
-    crate::network::economy::set_force_broken(tile, broken);
-    tile.production_progress = cursor.read_f().unwrap_or(0.0);
-    tile.transport_progress = cursor.read_f().unwrap_or(0.0);
-    tile.ammo_units = cursor.read_f().unwrap_or(0.0);
-    tile.output_liquid_amount = cursor.read_f().unwrap_or(0.0);
+    let broken = cursor.read_b()?;
+    let buildup = cursor.read_f()?;
+    let [radius, warmup, phase] = [cursor.read_f()?, cursor.read_f()?, cursor.read_f()?];
+    if broken > 1
+        || !buildup.is_finite()
+        || [radius, warmup, phase]
+            .into_iter()
+            .any(|x| !(0. ..=1.).contains(&x))
+        || cursor.position() != extra.len() as u64
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid force projector state",
+        ));
+    }
+    crate::network::combat::force::set_force_broken(tile, broken == 1);
+    tile.production_progress = buildup;
+    tile.transport_progress = radius;
+    tile.ammo_units = warmup;
+    tile.output_liquid_amount = phase;
     Ok(())
 }
 
@@ -1555,7 +1555,7 @@ fn write_building_state(
     let stats = crate::game::content::block_stats(tile.block);
     if !stats.has_building
         || matches!(tile.block,
-        5..=20 | 228 | 229 | 239 | 244 | 249 | 251 | 252 | 281 | 282 |
+        5..=20 | 228 | 229 | 239 | 244 | 251 | 252 | 281 | 282 |
         377..=396)
         || crate::game::turrets::turret(tile.block).is_some()
         || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
@@ -1636,7 +1636,7 @@ pub(crate) fn apply_msav_building_tail_revision(
     if matches!(tile.block,325..=328|335..=338) {
         return crate::network::economy::drilling::read_tail(tile, extra, revision);
     }
-    if extra.is_empty() && !matches!(tile.block, 315 | 316 | 323 | 324) {
+    if extra.is_empty() && !matches!(tile.block, 249 | 315 | 316 | 323 | 324) {
         return Ok(());
     }
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
@@ -1864,11 +1864,8 @@ fn read_write_base<R: crate::network::codec::Reads>(
                 tile.liquid_inventory.push((liquid, amount));
             }
         }
-        if let Some((id, amount)) = tile
-            .liquid_inventory
-            .iter()
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .copied()
+        if let Some((id, amount)) =
+            crate::network::buildings::base::read_current_liquid(&tile.liquid_inventory)
         {
             tile.stored_liquid = id;
             tile.liquid_amount = amount;

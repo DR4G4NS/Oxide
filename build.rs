@@ -10,6 +10,7 @@ fn main() {
     generate_stats("liquid", "LiquidStats");
     generate_stats("bullet", "BulletStats");
     generate_stats("projector", "ProjectorStats");
+    generate_stats("force", "ForceStats");
     generate_stats("pad", "PadStats");
     generate_stats("field", "FieldStats");
     generate_stats("barrier", "BarrierStats");

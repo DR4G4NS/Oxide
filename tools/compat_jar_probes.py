@@ -134,6 +134,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTurretFire.java"),
          str(REPO_ROOT / "tools/inspect/CheckTurretHits.java"),
          str(REPO_ROOT / "tools/inspect/CheckScathe.java"),
+         str(REPO_ROOT / "tools/inspect/CheckForce.java"),
+         str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
          str(REPO_ROOT / "tools/inspect/CheckSupportTurrets.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectors.java"),
          str(REPO_ROOT / "tools/inspect/CheckBelts.java"),
@@ -493,6 +495,12 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_WEATHER_FIXTURES", [
             "weather_schedule_logic_sensors_wind_opacity_and_native_bodies",
         ], "CheckWeather", f"OK weather build={target.build} cases=42 ticks=21840 calls=42 snapshots=14432 reloads=233 hits=156")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FORCE_FIXTURES", [
+            "projector_absorption_recovery_logic_and_reload_follow_live_consumers",
+        ], "CheckForce", f"OK force build={target.build} cases=16 ticks=38400 absorbed=4978 blasts=183 broken=27064 residual=21090 snapshots=480 reloads=24")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FORCE_FIXTURES", [
+            "crossfire_reaches_overlapping_projectors_before_physical_bullets_move",
+        ], "CheckCrossfire", f"OK crossfire build={target.build} cases=8 ticks=5760 shots=3428 absorbed=1677 frames=67906 broken=1830")
         fixture_probe(jar_path, tmp_path, "OXIDE_DRILL_FIXTURES", [
             "drill_power_matches_idle_empty_boosted_disabled_and_battery_graphs",
         ], "CheckDrillPower", f"OK drill power build={target.build} graphs=240")
@@ -640,7 +648,7 @@ def main() -> int:
         ], "CheckUnloader", f"OK unloader build={target.build} ticks=3840")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unit_barriers_regenerate_intercept_reflect_push_and_remove_missiles",
-        ], "CheckBarriers", f"OK barriers build={target.build} shots=61440 bodies=960 absorbed={11088 if args.previous else 10816} reflected=2382 pushed=200 safe=270")
+        ], "CheckBarriers", f"OK barriers build={target.build} shots=61440 bodies=960 absorbed={10416 if args.previous else 10499} reflected=2384 pushed=200 safe=270")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "offensive_fields_follow_offsets_suppression_boundaries_and_energy_interception",
         ], "CheckArea", f"OK area fields build={target.build} suppressed=10770 pulses=69 targets=105840 buildings=51840")

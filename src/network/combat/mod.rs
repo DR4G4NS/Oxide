@@ -64,6 +64,7 @@ pub(crate) mod avatar;
 mod beams;
 mod contact;
 mod flight_order;
+pub(crate) mod force;
 mod homing;
 #[cfg(test)]
 mod missile_tests;

@@ -246,3 +246,23 @@ static PADS: &[PadStats] = &include!(concat!(env!("OUT_DIR"), "/pad_stats.rs"));
 pub fn pad(block: i16) -> Option<&'static PadStats> {
     PADS.iter().find(|s| s.block == block)
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct ForceStats {
+    pub block: i16,
+    pub sides: u8,
+    pub rotation: f32,
+    pub radius: f32,
+    pub health: f32,
+    pub phase_radius: f32,
+    pub phase_health: f32,
+    pub phase_period: f32,
+    pub phase_item: i16,
+    pub cooldown: f32,
+    pub broken_cooldown: f32,
+    pub coolant_boost: f32,
+    pub coolant_rate: f32,
+    pub crash_multiplier: f32,
+}
+
+pub(crate) const FORCE: ForceStats = include!(concat!(env!("OUT_DIR"), "/force_stats.rs"))[0];

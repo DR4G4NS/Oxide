@@ -66,6 +66,15 @@ pub fn after_placement(
                 }
             }
         }
+        if block == crate::game::building::FORCE.block {
+            if let Some(mut tile) = world
+                .tiles
+                .get_mut(&position)
+                .filter(|t| t.block == block && t.building_data.is_none())
+            {
+                crate::network::combat::force::set_force_broken(&mut tile, true);
+            }
+        }
         if crate::game::building::projector(block).is_some() {
             if let Some(mut tile) = world.tiles.get_mut(&position) {
                 super::projector::initialize(&mut tile, &world.game_state);

@@ -89,7 +89,7 @@ pub(in crate::network::combat) fn intercept(
         }
     });
     if destroyed {
-        if let Some((_, p)) = world.projectiles.remove(&id) {
+        if let Some(p) = super::super::flight_order::Group::intercept(world, id) {
             let at = projectile_position(&p);
             super::super::projectiles::despawn(world, out, &p, at);
             super::super::secondary::on_remove(world, out, &p, at, false);

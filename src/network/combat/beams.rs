@@ -37,7 +37,7 @@ fn hit(world: &DynamicWorld, out: &dyn FrameEmit, p: &mut Projectile, c: Contact
                 if world.game_state.simulation_version == SimulationVersion::Previous {
                     // 160.5 invokes hit(b) even for an indirect heal.
                     let muzzle = p.segment(0.0).0;
-                    projectile_impact_effects(world, out, p, muzzle.0, muzzle.1, true);
+                    projectile_impact_effects(world, out, p, muzzle.0, muzzle.1);
                 }
             }
             return false;
@@ -50,9 +50,9 @@ fn hit(world: &DynamicWorld, out: &dyn FrameEmit, p: &mut Projectile, c: Contact
             point: c.point,
         }
         .react(world, out, p);
-        projectile_impact_effects(world, out, p, x, y, true);
+        projectile_impact_effects(world, out, p, x, y);
     } else {
-        projectile_impact_effects(world, out, p, x, y, true);
+        projectile_impact_effects(world, out, p, x, y);
         p.collided.push(c.target);
         damage_projectile_target(world, out, c.target, p);
     }

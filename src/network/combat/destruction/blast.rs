@@ -78,9 +78,7 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact, ground_only: 
         return;
     }
     if let Some(team) = hit.ignore.filter(|_| !ground_only) {
-        if crate::network::simulation::remaining::force_projector_absorbs_explosion(
-            world, team, hit.x, hit.y, hit.damage,
-        ) {
+        if crate::network::combat::force::absorb_explosion(world, team, hit.x, hit.y, hit.damage) {
             return;
         }
     }

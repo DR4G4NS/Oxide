@@ -12,7 +12,10 @@ use crate::{
     },
     network::{
         combat::{
-            damage, flight_order::Group, projectiles::fire_damage_rule, secondary, unit_health_rule,
+            damage,
+            flight_order::Group,
+            projectiles::{absorb, fire_damage_rule},
+            unit_health_rule,
         },
         economy::lerp_delta,
         units::collision,
@@ -22,7 +25,7 @@ use crate::{
 };
 type Point = (f32, f32);
 
-pub(super) fn projectiles(world: &DynamicWorld) -> Vec<nearby::Entry<i32>> {
+pub(in crate::network::combat) fn projectiles(world: &DynamicWorld) -> Vec<nearby::Entry<i32>> {
     let ids = Group::ordered(
         world,
         world.game_state.extras.projectile_order.lock().clone(),
@@ -40,7 +43,7 @@ pub(super) fn projectiles(world: &DynamicWorld) -> Vec<nearby::Entry<i32>> {
             })
         })
         .collect();
-    nearby::order(world, shots)
+    nearby::physics_order(world, shots)
 }
 
 struct Shield {
@@ -113,27 +116,14 @@ impl Shield {
         }
     }
 
-    fn polygon(&self, (x, y): Point) -> bool {
-        let sides = self.stats.sides;
-        let vertex = |i: u8| {
-            let a = (f32::from(i) * 360. / f32::from(sides) + self.angle).to_radians();
-            (
-                self.origin.0 + self.radius * arc_cos(a),
-                self.origin.1 + self.radius * arc_sin(a),
-            )
-        };
-        // Half-open horizontal ray. The vertex convention matters at the seam.
-        let mut prior = vertex(sides - 1);
-        let mut inside = false;
-        for i in 0..sides {
-            let v = vertex(i);
-            if (v.1 < y) != (prior.1 < y) && v.0 + (y - v.1) / (prior.1 - v.1) * (prior.0 - v.0) < x
-            {
-                inside = !inside;
-            }
-            prior = v;
-        }
-        inside
+    fn polygon(&self, point: Point) -> bool {
+        crate::game::inside_regular_polygon(
+            self.origin,
+            self.radius,
+            self.stats.sides,
+            self.angle,
+            point,
+        )
     }
 
     fn intersects(&self, (x, y): Point, (dx, dy): Point, size: f32) -> bool {
@@ -216,8 +206,8 @@ impl Shield {
         let reflected = s.deflect >= 1. && stats.reflectable && self.reflect(&mut p);
         drop(p);
         if !reflected {
-            if let Some((_, p)) = world.projectiles.remove(&id) {
-                secondary::on_remove(world, out, &p, point, true);
+            if let Some(p) = Group::intercept(world, id) {
+                absorb(world, out, &p, point);
             }
         }
         // Both hit and deflection choose a random pitch, including headless runs.

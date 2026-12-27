@@ -1432,7 +1432,7 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
 
     if (matches!(
         tile.block,
-        200 | 201 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
+        200 | 201 | 249 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
     ) || crate::game::turrets::turret(tile.block).is_some()
         || crate::network::economy::crafting::handles(tile.block)
         || crate::network::economy::generators::handles(tile.block)
@@ -1551,7 +1551,10 @@ pub fn encode_force_projector_sync(
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    let efficiency = power.get(&tile.position).copied().unwrap_or(0.0);
+    let (efficiency, optional) = crate::network::combat::force::sample(
+        tile,
+        power.get(&tile.position).copied().unwrap_or(0.),
+    );
     super::base::header(output, tile, 15)?;
     let items: Vec<_> = tile
         .inventory
@@ -1577,14 +1580,10 @@ pub fn encode_force_projector_sync(
         output,
         tile,
         (efficiency.clamp(0.0, 1.0) * 255.0) as u8,
-        if inventory_count(&tile.inventory, 11) > 0 {
-            255
-        } else {
-            0
-        },
+        (optional * 255.) as u8,
     )?;
-    output.write_bool(force_broken(tile))?;
-    output.write_f(tile.production_progress.max(0.0))?; // buildup
+    output.write_bool(crate::network::combat::force::force_broken(tile))?;
+    output.write_f(tile.production_progress)?; // buildup
     output.write_f(tile.transport_progress.clamp(0.0, 1.0))?; // radscl
     output.write_f(tile.ammo_units.clamp(0.0, 1.0))?; // warmup
     output.write_f(tile.output_liquid_amount.clamp(0.0, 1.0))?; // phaseHeat

@@ -2860,6 +2860,7 @@ fn fly_projectiles(
         {
             break;
         }
+        changed |= crate::network::combat::force::advance(world, out, 1., &Default::default());
         changed |= simulate_projectiles(world, out, 1.0);
     }
     changed

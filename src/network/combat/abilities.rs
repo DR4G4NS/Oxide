@@ -16,7 +16,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-mod barriers;
+pub(super) mod barriers;
 
 /// Creation runs before SpawnGroup can overwrite the resulting shield.
 pub(crate) fn initial_shield(world: &DynamicWorld, kind: i16, team: u8) -> f32 {

@@ -36,6 +36,24 @@ impl Group {
         Self::from_ids(world, ids)
     }
 
+    /// Shields and point defense run outside the bullet pass. A new round
+    /// may already be the group's last member when a shield intercepts one.
+    /// Move that tail now, before the next hit or trail draws from the RNG.
+    pub(super) fn intercept(
+        world: &DynamicWorld,
+        id: i32,
+    ) -> Option<crate::network::world::Projectile> {
+        let mut ids = world.game_state.extras.projectile_order.lock();
+        if ids.len() != world.projectiles.len() {
+            *ids = Self::ordered(world, std::mem::take(&mut ids));
+        }
+        let (_, shot) = world.projectiles.remove(&id)?;
+        if let Some(i) = ids.iter().position(|&q| q == id) {
+            ids.swap_remove(i);
+        }
+        Some(shot)
+    }
+
     pub(super) fn ordered(world: &DynamicWorld, mut ids: Vec<i32>) -> Vec<i32> {
         // Shield and defense updates can remove projectiles between passes.
         let mut i = 0;

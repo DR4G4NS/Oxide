@@ -76,12 +76,9 @@ fn network_building_state(
     DynamicTile,
     Option<crate::network::buildings::unit_block::UnitBlockLinks>,
 ) {
-    let (stored_liquid, liquid_amount) = building
-        .liquids
-        .iter()
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .copied()
-        .unwrap_or((-1, 0.0));
+    let (stored_liquid, liquid_amount) =
+        crate::network::buildings::base::read_current_liquid(&building.liquids)
+            .unwrap_or((-1, 0.0));
     let mut tile = DynamicTile {
         logic_control: None,
         payload_inventory: Vec::new(),

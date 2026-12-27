@@ -55,6 +55,7 @@ fn rounds(
             output.write_f(v).unwrap();
         }
         world.projectiles.clear();
+        world.game_state.extras.projectile_order.lock().clear();
         let ids = [6, 14, 17, 21, 131, 130, 6, 6];
         for (i, &bullet) in ids.iter().enumerate() {
             let id = 1100 + i as i32;

@@ -1542,14 +1542,6 @@ pub(crate) fn finish_pending_build(
     }
     let generation = crate::network::world::assign_new_building_generation(world, pending.position);
     replacement::clear_covered(world, &pending.occupied);
-    let mut initial_config = pending.config.clone();
-    if pending.block == FORCE_PROJECTOR_BLOCK {
-        if initial_config.is_empty() {
-            initial_config.push(1);
-        } else {
-            initial_config[0] = 1;
-        }
-    }
     world.tiles.insert(
         pending.position,
         DynamicTile {
@@ -1559,7 +1551,7 @@ pub(crate) fn finish_pending_build(
             block: pending.block,
             rotation: pending.rotation,
             team: pending.team,
-            config: initial_config,
+            config: pending.config.clone(),
             enabled: true,
             message: None,
             occupied: pending.occupied,

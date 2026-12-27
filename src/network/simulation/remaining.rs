@@ -1,5 +1,5 @@
 //! Remaining audit-register simulation: fog, weather, map objectives,
-//! ForceProjector explosion absorb.
+//! pending construction recovery and ground items.
 
 use crate::game::content::{block_build_time, block_size};
 use crate::network::outbound::FrameEmit;
@@ -8,62 +8,6 @@ use crate::network::units::rules::objectives::MapObjectiveKind;
 use crate::network::world::{
     ControlledUnit, DynamicTile, DynamicWorld, PendingBuild, SessionPlayer,
 };
-
-pub(crate) const FORCE_PROJECTOR_BLOCK: i16 = 249;
-
-/// Regular hexagon occupancy (ForceProjector.sides = 6).
-pub(crate) fn in_regular_hexagon(
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    rotation_deg: f32,
-    px: f32,
-    py: f32,
-) -> bool {
-    if radius <= 0.0 {
-        return false;
-    }
-    let rot = rotation_deg.to_radians();
-    let dx = px - cx;
-    let dy = py - cy;
-    let x = dx * rot.cos() + dy * rot.sin();
-    let y = -dx * rot.sin() + dy * rot.cos();
-    let qx = x.abs();
-    let qy = y.abs();
-    qx * 0.866_025_4 + qy * 0.5 <= radius && qy <= radius * 0.866_025_4 + 1e-3
-}
-
-pub(crate) fn force_projector_absorbs_explosion(
-    world: &DynamicWorld,
-    source_team: u8,
-    x: f32,
-    y: f32,
-    damage: f32,
-) -> bool {
-    let mut hit = None;
-    for tile in world.tiles.iter() {
-        if tile.block != FORCE_PROJECTOR_BLOCK || tile.team == source_team {
-            continue;
-        }
-        if crate::network::economy::force_broken(&tile) {
-            continue;
-        }
-        let cx = (tile.position >> 16) as i16 as f32 * 8.0;
-        let cy = tile.position as i16 as f32 * 8.0;
-        let radius = 101.7 + tile.output_liquid_amount * 80.0;
-        if in_regular_hexagon(cx, cy, radius, 0.0, x, y) {
-            hit = Some(tile.position);
-            break;
-        }
-    }
-    let Some(position) = hit else {
-        return false;
-    };
-    if let Some(mut projector) = world.tiles.get_mut(&position) {
-        projector.production_progress += damage * 2.0;
-    }
-    true
-}
 
 pub(crate) fn simulate_remaining(
     world: &DynamicWorld,
@@ -304,9 +248,27 @@ mod tests {
 
     #[test]
     fn hexagon_contains_center_and_rejects_corner() {
-        assert!(in_regular_hexagon(0.0, 0.0, 100.0, 0.0, 0.0, 0.0));
-        assert!(in_regular_hexagon(0.0, 0.0, 100.0, 0.0, 50.0, 0.0));
-        assert!(!in_regular_hexagon(0.0, 0.0, 100.0, 0.0, 200.0, 0.0));
+        assert!(crate::game::inside_regular_polygon(
+            (0., 0.),
+            100.,
+            6,
+            0.,
+            (0.0, 0.)
+        ));
+        assert!(crate::game::inside_regular_polygon(
+            (0., 0.),
+            100.,
+            6,
+            0.,
+            (50.0, 0.)
+        ));
+        assert!(!crate::game::inside_regular_polygon(
+            (0., 0.),
+            100.,
+            6,
+            0.,
+            (200.0, 0.)
+        ));
     }
 
     #[test]

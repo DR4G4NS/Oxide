@@ -91,7 +91,7 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
             tile.building_data = Some(Box::new(BuildingData::LiveGenerator(Default::default())))
         }
         244 => tile.shield = s.shield_health,
-        249 => crate::network::economy::set_force_broken(&mut tile, true),
+        249 => crate::network::combat::force::set_force_broken(&mut tile, true),
         281 => tile.stored_amount = -1,
         377..=379 | 386..=388 => {
             tile.config = crate::network::wire::tile_config::factory_plan_config(-1)
@@ -121,7 +121,7 @@ pub(crate) fn update_empty(world: &DynamicWorld, b: &mut CarriedBuildPayload, dt
     let t = &mut b.tile;
     match t.block {
         418 => crate::network::economy::update_heat_source(t, dt),
-        249 => crate::network::economy::set_force_broken(t, false),
+        249 => crate::network::combat::force::set_force_broken(t, false),
         308..=314 | 320..=322 => {
             let duration = block_stats(t.block).fuel_duration;
             let mut time = super::base::generator_state(t).map_or(0., |q| q.1);

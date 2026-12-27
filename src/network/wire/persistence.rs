@@ -402,6 +402,10 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             tile.health = 0.;
         }
         crate::network::buildings::logic_io::restore_canvas(&mut tile);
+        crate::network::combat::force::restore_legacy(
+            &mut tile,
+            saved_simulation_time.unwrap_or_default(),
+        );
         if !tile.modifiers.valid()
             || !tile.valid_building_data()
             || !crate::network::buildings::turret::restore(&mut tile)

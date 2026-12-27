@@ -27,6 +27,7 @@ use crate::network::combat::enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone, damage_building,
     enemy_max_health, hostile_unit_count, navigation_index, spawn_wave,
 };
+use crate::network::combat::force::advance as simulate_force_projectors;
 use crate::network::combat::kill_enemy;
 use crate::network::combat::naval_weapon_volleys;
 use crate::network::combat::point_hits_segment;
@@ -81,7 +82,6 @@ use crate::network::economy::simulate_erekir_crafters;
 use crate::network::economy::simulate_erekir_drills;
 use crate::network::economy::simulate_erekir_ducts;
 use crate::network::economy::simulate_factories;
-use crate::network::economy::simulate_force_projectors;
 use crate::network::economy::simulate_heat_network;
 use crate::network::economy::simulate_liquid_factories;
 use crate::network::economy::simulate_liquids;
@@ -691,7 +691,7 @@ pub fn spawn_world_simulation(
                 }
             }
             dirty |= simulate_overdrives(&world, delta, &power);
-            dirty |= simulate_force_projectors(&world, delta, &power);
+            dirty |= simulate_force_projectors(&world, &connections, delta, &power);
             dirty |= crate::network::economy::simulate_shield_walls(&world, delta, &power);
             dirty |= simulate_liquids(&world, &connections, delta, &power);
             // P1: authoritative puddles (evaporation/spread/reactions) —

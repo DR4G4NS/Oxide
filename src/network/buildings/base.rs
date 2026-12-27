@@ -107,6 +107,16 @@ pub(crate) fn generator_state(tile: &DynamicTile) -> Option<(f32, f32)> {
     }
 }
 
+/// LiquidModule.read changes the current liquid only for a strictly
+/// larger amount. An equal second entry leaves the first one selected.
+pub(crate) fn read_current_liquid(liquids: &[(i16, f32)]) -> Option<(i16, f32)> {
+    liquids
+        .iter()
+        .rev()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .copied()
+}
+
 pub(crate) fn set_liquid(tile: &mut DynamicTile, id: i16, amount: f32) {
     if tile.stored_liquid >= 0
         && tile.stored_liquid != id

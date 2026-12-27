@@ -125,3 +125,34 @@ pub(crate) fn turn(from: f32, to: f32, step: f32) -> f32 {
         a + step
     }
 }
+
+/// Arc uses a half-open ray crossing test for regular polygon shields.
+pub(crate) fn inside_regular_polygon(
+    origin: (f32, f32),
+    radius: f32,
+    sides: u8,
+    angle: f32,
+    (x, y): (f32, f32),
+) -> bool {
+    if sides < 3 || radius <= 0. {
+        return false;
+    }
+    let vertex = |i: u8| {
+        let a = (f32::from(i) * 360. / f32::from(sides) + angle).to_radians();
+        (
+            origin.0 + radius * arc_cos(a),
+            origin.1 + radius * arc_sin(a),
+        )
+    };
+    // Half-open horizontal ray. The vertex convention matters at the seam.
+    let mut prior = vertex(sides - 1);
+    let mut inside = false;
+    for i in 0..sides {
+        let v = vertex(i);
+        if (v.1 < y) != (prior.1 < y) && v.0 + (y - v.1) / (prior.1 - v.1) * (prior.0 - v.0) < x {
+            inside = !inside;
+        }
+        prior = v;
+    }
+    inside
+}

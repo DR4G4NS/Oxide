@@ -449,24 +449,7 @@ pub(crate) fn building_heal_suppressed(world: &DynamicWorld, position: i32, bloc
 
 pub(crate) use crate::network::combat::abilities::suppress as simulate_navanax_suppression;
 
-pub(crate) const FORCE_PROJECTOR_BLOCK: i16 = 249;
-pub(crate) const FORCE_RADIUS: f32 = 101.7;
-pub(crate) const FORCE_PHASE_RADIUS_BOOST: f32 = 80.0;
-pub(crate) const FORCE_SHIELD_HEALTH: f32 = 750.0;
-pub(crate) const FORCE_PHASE_SHIELD_BOOST: f32 = 400.0;
-pub(crate) const FORCE_PHASE_USE_TIME: f32 = 350.0;
-
-pub(crate) fn force_broken(tile: &DynamicTile) -> bool {
-    tile.config.first() == Some(&1)
-}
-
-pub(crate) fn set_force_broken(tile: &mut DynamicTile, broken: bool) {
-    if tile.config.is_empty() {
-        tile.config.push(u8::from(broken));
-    } else {
-        tile.config[0] = u8::from(broken);
-    }
-}
+pub(crate) const FORCE_PROJECTOR_BLOCK: i16 = crate::game::building::FORCE.block;
 
 pub(crate) fn simulate_shield_walls(
     world: &DynamicWorld,
@@ -512,87 +495,6 @@ pub(crate) fn simulate_shield_walls(
                 wall.production_progress,
                 wall.transport_progress,
             );
-    }
-    changed
-}
-
-pub(crate) fn simulate_force_projectors(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == FORCE_PROJECTOR_BLOCK)
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let efficiency = power.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-        let phase_valid = inventory_count(&snapshot.inventory, 11) > 0;
-        let scaled_delta = delta_ticks * snapshot.modifiers.time_scale;
-        if let Some(mut projector) = world.tiles.get_mut(&key) {
-            let mut broken = force_broken(&projector);
-            projector.output_liquid_amount = lerp_delta(
-                projector.output_liquid_amount,
-                f32::from(phase_valid),
-                0.1,
-                scaled_delta,
-            )
-            .clamp(0.0, 1.0);
-            projector.ammo_units =
-                lerp_delta(projector.ammo_units, efficiency, 0.1, scaled_delta).clamp(0.0, 1.0);
-            projector.transport_progress = lerp_delta(
-                projector.transport_progress,
-                if broken { 0.0 } else { projector.ammo_units },
-                0.05,
-                scaled_delta,
-            )
-            .clamp(0.0, 1.0);
-
-            if phase_valid && !broken && efficiency > 0.0 {
-                projector.mass_driver_rotation += scaled_delta;
-                if projector.mass_driver_rotation >= FORCE_PHASE_USE_TIME {
-                    projector.mass_driver_rotation %= FORCE_PHASE_USE_TIME;
-                    let _ = inventory_remove(&mut projector.inventory, 11, 1);
-                }
-            }
-
-            if projector.production_progress > 0.0 {
-                let mut cooldown = if broken { 0.35 } else { 1.5 };
-                if matches!(projector.stored_liquid, 0 | 3) && projector.liquid_amount > 0.0001 {
-                    let heat_capacity = if projector.stored_liquid == 3 {
-                        0.9
-                    } else {
-                        0.4
-                    };
-                    cooldown *= 1.2 * (1.0 + (heat_capacity - 0.4) * 0.9);
-                    projector.liquid_amount =
-                        (projector.liquid_amount - 0.1 * scaled_delta).max(0.0);
-                    if projector.liquid_amount <= 0.0001 {
-                        projector.stored_liquid = -1;
-                        projector.liquid_amount = 0.0;
-                    }
-                }
-                projector.production_progress =
-                    (projector.production_progress - scaled_delta * cooldown).max(0.0);
-            }
-            if broken && projector.production_progress <= 0.0 {
-                broken = false;
-                set_force_broken(&mut projector, false);
-            }
-            let maximum =
-                FORCE_SHIELD_HEALTH + FORCE_PHASE_SHIELD_BOOST * projector.output_liquid_amount;
-            if !broken && projector.production_progress >= maximum {
-                set_force_broken(&mut projector, true);
-                projector.production_progress = FORCE_SHIELD_HEALTH;
-            }
-            changed = true;
-        }
     }
     changed
 }
@@ -710,56 +612,6 @@ pub(crate) fn projectile_building_hit(
         }
     }
     best.map(|(pos, _, x, y)| (pos, x, y))
-}
-
-pub(crate) fn absorb_enemy_projectile(
-    world: &DynamicWorld,
-    projectile: &Projectile,
-    delta_ticks: f32,
-) -> bool {
-    if projectile.damage_interval.is_some()
-        || crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
-            .is_some_and(|b| !b.absorbable)
-    {
-        return false;
-    }
-    let ((start_x, start_y), (end_x, end_y)) = projectile.segment(delta_ticks);
-    let candidates: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| {
-            tile.block == FORCE_PROJECTOR_BLOCK
-                && tile.team != projectile.team
-                && !force_broken(tile)
-        })
-        .filter_map(|tile| {
-            let x = (tile.position >> 16) as i16 as f32 * 8.0;
-            let y = tile.position as i16 as f32 * 8.0;
-            let radius = (FORCE_RADIUS + tile.output_liquid_amount * FORCE_PHASE_RADIUS_BOOST)
-                * tile.transport_progress;
-            (radius > 0.001
-                && segment_intersects_circle(start_x, start_y, end_x, end_y, x, y, radius))
-            .then_some((tile.position, (start_x - x).hypot(start_y - y)))
-        })
-        .collect();
-    let Some((position, _)) = candidates
-        .into_iter()
-        .min_by(|left, right| left.1.total_cmp(&right.1))
-    else {
-        return false;
-    };
-    if let Some(mut projector) = world.tiles.get_mut(&position) {
-        projector.production_progress += projectile.damage.max(0.0)
-            * crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
-                .map_or(1.0, |b| b.shield_damage_multiplier);
-        let maximum =
-            FORCE_SHIELD_HEALTH + FORCE_PHASE_SHIELD_BOOST * projector.output_liquid_amount;
-        if projector.production_progress >= maximum {
-            set_force_broken(&mut projector, true);
-            projector.production_progress = FORCE_SHIELD_HEALTH;
-        }
-    }
-    true
 }
 
 const AUTO_DOOR_BLOCK: i16 = 239;
