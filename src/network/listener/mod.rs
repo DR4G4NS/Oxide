@@ -1,8 +1,10 @@
 use crate::network::codec::{read_packet, write_tcp_packet, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE};
 use crate::network::packets::{KickReason, Packet};
 use crate::state::administration::Administration;
+mod chat;
 mod votes;
 use crate::state::game_state::{GameMode, GameState};
+pub(crate) use chat::handle_client_command;
 use dashmap::DashMap;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -926,119 +928,6 @@ pub(crate) fn send_message_to_player(
     }
 }
 
-/// Dispatch commands for a confirmed player.
-/// Returns true when the session must send a fresh world stream.
-pub(crate) fn handle_client_command(
-    world: &DynamicWorld,
-    connections: &DashMap<i32, PendingConnection>,
-    player: &mut SessionPlayer,
-    message: &str,
-    admin: &crate::state::administration::Administration,
-) -> bool {
-    let mut parts = message[1..].splitn(2, ' ');
-    let command = parts.next().unwrap_or("").to_ascii_lowercase();
-    let args = parts.next().unwrap_or("");
-    let admin_flag = player.admin;
-    let team = world
-        .player_profiles
-        .get(&player.uuid)
-        .map(|profile| profile.team)
-        .unwrap_or(1);
-    match command.as_str() {
-        "t" | "teamchat" => {
-            // Send to players on the same team (PvP).
-            let raw = format!(
-                "[#2ad4d6]<T> [coral][[{}[coral]]:[white] {}",
-                player.name, args
-            );
-            let Ok(payload) = encode_typeio_string(&raw) else {
-                return false;
-            };
-            let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) else {
-                return false;
-            };
-            for entry in connections.iter() {
-                let player_id = player_id_for_connection(*entry.key());
-                let same_team = world
-                    .players
-                    .iter()
-                    .any(|profile| profile.player_id == player_id && profile.team == team);
-                if same_team {
-                    enqueue_outbound(entry.value(), frame.clone(), false);
-                }
-            }
-        }
-        "a" | "adminchat" => {
-            if !admin_flag {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]You must be an admin to use this command.",
-                );
-                return false;
-            }
-            let raw = format!(
-                "[#ffd37e]<A> [coral][[{}[coral]]:[white] {}",
-                player.name, args
-            );
-            let Ok(payload) = encode_typeio_string(&raw) else {
-                return false;
-            };
-            let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) else {
-                return false;
-            };
-            for entry in connections.iter() {
-                let player_id = player_id_for_connection(*entry.key());
-                let session_admin = world
-                    .player_sessions
-                    .iter()
-                    .any(|session| session.id == player_id && session.admin);
-                if session_admin {
-                    enqueue_outbound(entry.value(), frame.clone(), false);
-                }
-            }
-        }
-        "help" => {
-            send_message_to_player(
-                connections,
-                player.id,
-                "[orange]-- Commands --\n[orange] /t <msg>[white] - team chat\n[orange] /a <msg>[white] - admin chat\n[orange] /votekick <player> <reason>[white] - vote to kick\n[orange] /vote <y/n>[white] - vote\n[orange] /sync[white] - re-sync world\n[orange] /help[white] - this list",
-            );
-        }
-        "sync" => {
-            if !args.trim().is_empty() {
-                send_message_to_player(connections, player.id, "[scarlet]Usage: /sync");
-            } else if admin.allow_world_sync(&player.uuid, std::time::Instant::now()) {
-                return true;
-            } else {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]You may only /sync every 5 seconds.",
-                );
-            }
-        }
-        "votekick" | "vote" => {
-            votes::handle(
-                world,
-                connections,
-                admin,
-                player,
-                command == "votekick",
-                args,
-            );
-        }
-        _ => {
-            send_message_to_player(
-                connections,
-                player.id,
-                &format!("[scarlet]Unknown command '/{}'. Use /help.", command),
-            );
-        }
-    }
-    false
-}
-
 /// KickCallPacket2 (ID 59): TypeIO.writeKick = b reason ordinal. The official
 /// server uses this typed variant for protocol validations (clientOutdated,
 /// serverOutdated, typeMismatch, customClient, nameEmpty, ...). Ordinals match
@@ -1070,8 +959,12 @@ pub(crate) fn encode_chat_message2_frame(
     sender: &SessionPlayer,
     message: &str,
 ) -> std::io::Result<Vec<u8>> {
+    chat_message(sender, message, "")
+}
+
+fn chat_message(sender: &SessionPlayer, message: &str, prefix: &str) -> std::io::Result<Vec<u8>> {
     let colored = format!("[#{:08X}]{}", sender.color as u32, sender.name);
-    let formatted = format!("[coral][[{colored}[coral]]:[white] {message}");
+    let formatted = format!("{prefix}[coral][[{colored}[coral]]:[white] {message}");
     player_message_frame(&formatted, Some(message), Some(sender.id))
 }
 

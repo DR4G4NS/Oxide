@@ -118,6 +118,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckMembership.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHistory.java"),
          str(REPO_ROOT / "tools/inspect/CheckVotes.java"),
+         str(REPO_ROOT / "tools/inspect/CheckChat.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerNames.java"),
          str(REPO_ROOT / "tools/inspect/CheckNameBans.java"),
          str(REPO_ROOT / "tools/inspect/CheckBeltMotion.java"),
@@ -644,6 +645,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
             "membership_changes_bind_to_the_admitted_client_after_reload",
         ], "CheckMembership", f"OK membership build={target.build} checks=288 granted=18 allowed=62")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CHAT_FIXTURES", [
+            "client_commands_route_colored_chat_and_private_usage_to_confirmed_recipients",
+        ], "CheckChat", f"OK chat build={target.build} commands=568 recipients=1096 team=1024 admin=32 private=40")
         fixture_probe(jar_path, tmp_path, "OXIDE_VOTE_FIXTURES", [
             "client_votes_match_command_feedback_and_results_through_timeout",
             "private_vote_reply_uses_null_chat_metadata_and_reaches_only_the_sender",

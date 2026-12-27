@@ -15,14 +15,7 @@ use crate::{
 };
 use std::sync::atomic::Ordering;
 
-struct ColorStats {
-    block: u32,
-    item: u32,
-    liquid: u32,
-    team: u32,
-}
-
-static COLORS: &[ColorStats] = &include!(concat!(env!("OUT_DIR"), "/color_stats.rs"));
+use crate::game::content::COLORS;
 
 pub(super) fn color(kind: LookupKind, id: i16) -> Option<f64> {
     let row = COLORS.get(id as usize)?;

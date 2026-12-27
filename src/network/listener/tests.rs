@@ -1,5 +1,7 @@
 //! Adapter integration tests.
 
+mod client_chat;
+
 use crate::network::buildings::plans::{assist_visual_plan, rebuild_plan};
 
 use super::*;
@@ -16673,11 +16675,18 @@ fn world_sync_dispatch_uses_the_player_identity_across_session_copies() {
         &admin
     ));
     reconnected.uuid.push('2');
-    assert!(handle_client_command(
+    assert!(!handle_client_command(
         &world,
         &connections,
         &mut reconnected,
         "/SyNc",
+        &admin
+    ));
+    assert!(handle_client_command(
+        &world,
+        &connections,
+        &mut reconnected,
+        "/sync",
         &admin
     ));
     assert!(!handle_client_command(

@@ -3,6 +3,16 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+/// The same packed RGBA values drive Logic sensing and team chat.
+pub(crate) struct ColorStats {
+    pub block: u32,
+    pub item: u32,
+    pub liquid: u32,
+    pub team: u32,
+}
+
+pub(crate) static COLORS: &[ColorStats] = &include!(concat!(env!("OUT_DIR"), "/color_stats.rs"));
+
 static BLOCK_REQUIREMENTS: OnceLock<HashMap<i16, Vec<(usize, i32)>>> = OnceLock::new();
 static BLOCK_SIZES: OnceLock<HashMap<i16, u8>> = OnceLock::new();
 static BLOCK_BUILD_TIMES: OnceLock<HashMap<i16, f32>> = OnceLock::new();
