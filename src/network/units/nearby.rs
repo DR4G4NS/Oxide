@@ -184,6 +184,15 @@ impl Index {
         }
     }
 
+    /// QuadTree.getObjects visits the residents before descending.
+    /// Rectangular intersection visits them after the children.
+    pub(crate) fn get_objects<T: Copy>(&self, units: &[Entry<T>], out: &mut Vec<Entry<T>>) {
+        out.extend(self.residents.iter().map(|&i| units[i]));
+        for branch in &self.children {
+            branch.get_objects(units, out);
+        }
+    }
+
     fn collect<T: Copy>(&self, units: &[Entry<T>], out: &mut Vec<Entry<T>>) {
         for branch in &self.children {
             branch.collect(units, out);
@@ -212,6 +221,59 @@ impl Index {
                 .filter(|&i| query.overlaps(&units[i])),
         );
     }
+}
+
+/// Shared, stable input order for each team's building index. Both
+/// regeneration and core retirement depend on its spatial traversal.
+pub(crate) fn building_entries(w: &DynamicWorld, team: u8) -> Vec<Entry<(i32, i16)>> {
+    use crate::{
+        game::content::block_size,
+        network::{buildings::construction::building_world_center, world::team_core_snapshot},
+    };
+    use std::collections::HashMap;
+    // Maps may mirror the same origin in both building registries.
+    let mut found: HashMap<_, _> = w
+        .tiles
+        .iter()
+        .filter(|t| t.team == team && t.block > 0)
+        .map(|t| (t.position, (t.generation, t.block)))
+        .collect();
+    let base: Vec<_> = w
+        .base_buildings
+        .iter()
+        .filter(|b| b.team == team && b.block > 0)
+        .map(|b| (b.position, b.block))
+        .collect();
+    for (pos, block) in base {
+        if !w.tiles.contains_key(&pos) {
+            found.insert(pos, (0, block));
+        }
+    }
+    let cores = team_core_snapshot(w, team);
+    if cores.is_empty() && team == 1 && *w.game_state.core_health.read() > 0. {
+        found.entry(w.core_position).or_insert((0, 339));
+    }
+    for c in cores {
+        found.entry(c.position).or_insert((0, c.block));
+    }
+    let mut buildings: Vec<_> = found
+        .into_iter()
+        .map(|(pos, (generation, block))| (generation, pos, block))
+        .collect();
+    buildings.sort_unstable();
+    let entries: Vec<_> = buildings
+        .into_iter()
+        .map(|(_, pos, block)| {
+            let (x, y) = building_world_center(pos, block);
+            Entry {
+                x,
+                y,
+                size: f32::from(block_size(block)) * 8.,
+                value: (pos, block),
+            }
+        })
+        .collect();
+    entries
 }
 
 pub(crate) fn order<T: Copy>(world: &DynamicWorld, units: Vec<Entry<T>>) -> Vec<Entry<T>> {

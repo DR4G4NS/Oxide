@@ -1,5 +1,5 @@
-//! Official 159.7 generated Call packet bodies (audit M13–M16).
-//! Layouts come from `compat/159.7/rpc.json` (TypeIO field order).
+//! Generated Call packet bodies using the field order from the two
+//! pinned TypeIO manifests in compat/.
 
 use crate::network::codec::Writes;
 use crate::network::protocol::*;
@@ -117,6 +117,22 @@ pub(crate) fn encode_set_overlay_frame(tile: i32, overlay: i16) -> std::io::Resu
     payload.write_i(tile)?;
     payload.write_s(overlay)?;
     frame_generated_packet(SET_OVERLAY_PACKET_ID, &payload, false)
+}
+
+pub(crate) fn encode_set_teams_frame(positions: &[i32], team: u8) -> std::io::Result<Vec<u8>> {
+    let n = i16::try_from(positions.len())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "too many positions"))?;
+    let mut payload = Vec::with_capacity(positions.len() * 4 + 3);
+    payload.write_s(n)?;
+    for &p in positions {
+        payload.write_i(p)?;
+    }
+    payload.write_b(team)?;
+    frame_generated_packet(SET_TEAMS_PACKET_ID, &payload, false)
+}
+
+pub(crate) fn encode_destroy_payload_frame(position: i32) -> std::io::Result<Vec<u8>> {
+    frame_generated_packet(DESTROY_PAYLOAD_PACKET_ID, &position.to_be_bytes(), false)
 }
 
 pub(crate) fn encode_set_team_frame(build: i32, team: u8) -> std::io::Result<Vec<u8>> {

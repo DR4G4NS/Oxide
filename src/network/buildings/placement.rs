@@ -435,6 +435,56 @@ pub fn attach_building_to_world(
     Some(changes)
 }
 
+/// SetTeams changes all owners before the graph is split. Retain both
+/// ends of a link inside the batch. A one-at-a-time change would drop
+/// those links and could also run placement logic on an existing factory.
+pub(crate) fn neutralize_batch(world: &DynamicWorld, team: u8, batch: &[i32]) {
+    let mut powered = Vec::new();
+    let mut changed = Vec::new();
+    for &pos in batch {
+        if let Some(mut b) = world
+            .base_buildings
+            .get_mut(&pos)
+            .filter(|b| b.team == team)
+        {
+            b.team = 0;
+        }
+        let Some(mut t) = world
+            .tiles
+            .get_mut(&pos)
+            .filter(|t| t.team == team && t.block != 0)
+        else {
+            continue;
+        };
+        t.team = 0;
+        if !t.power_links.is_empty() {
+            powered.push((pos, t.power_links.clone()));
+        }
+        changed.push((pos, t.block));
+    }
+    for (pos, links) in powered {
+        for other in links {
+            let external = world.tiles.get(&other).is_none_or(|t| t.team != 0);
+            if external {
+                if let Some(mut t) = world.tiles.get_mut(&pos) {
+                    t.power_links.retain(|&p| p != other);
+                }
+                if let Some(mut t) = world.tiles.get_mut(&other) {
+                    t.power_links.retain(|&p| p != pos);
+                }
+            }
+        }
+    }
+    for (pos, block) in changed {
+        crate::network::core_inventory::storage::storage_removed(world, team, block);
+        super::activity::neighbors(world, pos, block, Some(team));
+        super::activity::neighbors(world, pos, block, Some(0));
+    }
+    world
+        .persistence_dirty
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// P1-07: `Building.changeTeam` — drop old power edges, then rebuild
 /// proximity on the new team so graphs split/join immediately.
 pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bool {

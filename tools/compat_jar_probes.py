@@ -157,6 +157,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckSkirmish.java"),
          str(REPO_ROOT / "tools/inspect/CheckMarch.java"),
          str(REPO_ROOT / "tools/inspect/CheckConvoy.java"),
+         str(REPO_ROOT / "tools/inspect/CheckDefeat.java"),
          str(REPO_ROOT / "tools/inspect/CheckScathe.java"),
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
@@ -750,6 +751,11 @@ def main() -> int:
             "moving=103532 shots=864 snapshots=204 mounts=184320 triggered=71163 launched=2090 "
             f"damaged={7550 if target.build == '160.9' else 7573} "
             f"projectiles={94445 if target.build == '160.9' else 95041} destroyed=12 switches=16")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DEFEAT_FIXTURES", [
+            "core_loss_converts_the_right_buildings_and_schedules_only_eligible_units",
+            "eliminated_conveyors_destroy_passengers_but_keep_carried_buildings",
+        ], "CheckDefeat", f"OK defeat build={target.build} layouts=12 plans=330 wallTicks=10996 "
+            "unitTicks=14936 wallsLost=58 unitsLost=72 cargos=8")
         fixture_probe(jar_path, tmp_path, "OXIDE_CONVOY_FIXTURES", [
             "escort_fields_and_naval_fire_follow_a_single_move_order",
         ], "CheckConvoy", f"OK convoy build={target.build} bodies=63360 healed=198 shielded=3152 "

@@ -64,6 +64,14 @@ pub(crate) struct Wreck {
 
 #[derive(Debug)]
 pub(crate) enum DeathEffect {
+    RetireBuilding {
+        position: i32,
+        generation: u64,
+    },
+    RetireUnit {
+        team: u8,
+        id: i32,
+    },
     Reactor(i16),
     Ignite(i32),
     TileDamage {
@@ -96,11 +104,20 @@ pub(crate) struct TimedEffect {
     pub action: DeathEffect,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CoreLoss {
+    pub team: u8,
+    pub position: i32,
+    pub block: i16,
+    pub destroyed: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct Destruction {
     pub wrecks: Vec<Wreck>,
     pub landed: Vec<FallingHitbox>,
     pub effects: Vec<TimedEffect>,
+    pub lost_cores: Vec<CoreLoss>,
     pub rand: ArcRand,
     pub next_lightning: i32,
 }
@@ -111,6 +128,7 @@ impl Default for Destruction {
             wrecks: Vec::new(),
             landed: Vec::new(),
             effects: Vec::new(),
+            lost_cores: Vec::new(),
             rand: ArcRand::new(rand::random()),
             next_lightning: 0,
         }

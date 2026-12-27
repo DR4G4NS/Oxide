@@ -3,6 +3,7 @@
 //! advance on the simulation thread, outside the live-unit map.
 
 mod blast;
+mod defeat;
 pub(super) use blast::explosion_structures;
 pub(crate) use blast::{crush, footfall};
 mod hazards;
@@ -353,7 +354,10 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
     if !delta.is_finite() || delta <= 0.0 {
         return false;
     }
-    let changed = resolve(world, out, delta);
+    // Core change callbacks observe the final topology after placement
+    // or teardown. Their timers are eligible in this clock update.
+    let retired = defeat::apply_losses(world, out);
+    let changed = resolve(world, out, delta) || retired;
     // Time.run can create lightning. Capture those segments in the physics
     // tree before even a falling force-field carrier gets its unit turn.
     super::contacts::begin(world);
@@ -385,6 +389,11 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let changed = !ready.is_empty();
     for TimedEffect { x, y, action, .. } in ready {
         match action {
+            DeathEffect::RetireBuilding {
+                position,
+                generation,
+            } => defeat::retire_building(world, out, position, generation),
+            DeathEffect::RetireUnit { team, id } => defeat::retire_unit(world, out, team, id),
             DeathEffect::Reactor(id) => reactor_blast(world, out, x, y, id),
             DeathEffect::Ignite(pos) => {
                 crate::network::buildings::puddles::ignite(world, pos);

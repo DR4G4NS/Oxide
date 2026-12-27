@@ -92,6 +92,7 @@ pub(crate) const SET_MAP_AREA_PACKET_ID: u8 = 121;
 pub(crate) const SET_OBJECTIVES_PACKET_ID: u8 = 122;
 pub(crate) const SET_OVERLAY_PACKET_ID: u8 = 123;
 pub(crate) const SET_TEAM_PACKET_ID: u8 = 128;
+pub(crate) const DESTROY_PAYLOAD_PACKET_ID: u8 = 44;
 pub(crate) const SET_TEAMS_PACKET_ID: u8 = 129;
 pub(crate) const SET_TILE_PACKET_ID: u8 = 130;
 pub(crate) const SYNC_VARIABLE_PACKET_ID: u8 = 142;

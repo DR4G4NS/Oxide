@@ -741,7 +741,7 @@ pub(super) fn damage_structure(
             // same team survives, it becomes the team's core; otherwise the
             // team is left coreless (game-over path via damage_team_core).
             if matches!(building.block, 339..=344) {
-                crate::network::core_inventory::storage::core_removed(
+                crate::network::core_inventory::storage::core_destroyed(
                     world,
                     building.team,
                     position,
@@ -790,7 +790,7 @@ pub(super) fn damage_structure(
         crate::network::buildings::plans::destroyed(world, base_building_tombstone(&building));
         invalidate_navigation_for_block(world, building.block);
         if matches!(building.block, 339..=344) {
-            crate::network::core_inventory::storage::core_removed(world, building.team, position);
+            crate::network::core_inventory::storage::core_destroyed(world, building.team, position);
         } else {
             crate::network::core_inventory::storage::storage_removed(
                 world,

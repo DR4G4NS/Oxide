@@ -1169,8 +1169,7 @@ pub(crate) fn damage_core_at(
     }
     world.persistence_dirty.store(true, Ordering::Relaxed);
     if destroyed {
-        crate::network::core_inventory::storage::core_removed(world, team, target_position);
-        apply_core_destroy_clear(world, team, target_position);
+        crate::network::core_inventory::storage::core_destroyed(world, team, target_position);
     }
     if !destroyed {
         return false;
@@ -1272,49 +1271,6 @@ fn core_world_xy(position: i32) -> (f32, f32) {
     let tx = (position >> 16) as i16 as f32;
     let ty = position as i16 as f32;
     (tx * 8.0, ty * 8.0)
-}
-
-/// Official `Teams.timeDestroy` (Teams.java:362): when an AI core dies with
-/// `Rules.coreDestroyClear`, same-team buildings inside `enemyCoreBuildRadius`
-/// become derelict unless another remaining core still covers them.
-pub(crate) fn apply_core_destroy_clear(world: &DynamicWorld, team: u8, core_position: i32) {
-    let (range, ai) = {
-        let rules = world.wave_rules.read();
-        (rules.enemy_core_build_radius, rules.is_ai_team(team))
-    };
-    if !world.wave_rules.read().core_destroy_clear || !ai || range <= 0.0 {
-        return;
-    }
-    let remaining = crate::network::world::team_core_snapshot(world, team);
-    let (cx, cy) = core_world_xy(core_position);
-    let keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| {
-            tile.team == team && !crate::network::buildings::snapshot::is_core_block(tile.block)
-        })
-        .map(|tile| *tile.key())
-        .collect();
-    for key in keys {
-        let Some(tile) = world.tiles.get(&key) else {
-            continue;
-        };
-        let (x, y) = core_world_xy(tile.position);
-        if (x - cx).hypot(y - cy) > range {
-            continue;
-        }
-        let covered = remaining.iter().any(|core| {
-            let (ox, oy) = core_world_xy(core.position);
-            (ox - x).hypot(oy - y) <= range
-        });
-        drop(tile);
-        if covered {
-            continue;
-        }
-        if let Some(mut live) = world.tiles.get_mut(&key) {
-            live.team = 0;
-        }
-    }
 }
 
 /// Logic.checkGameState uses TeamData.isAlive (a core), independent of

@@ -244,6 +244,8 @@ pub(crate) struct WaveRules {
     pub(crate) allow_core_unloaders: bool,
     /// Per-player deposit cooldown in seconds, including live Rules updates.
     pub(crate) item_deposit_cooldown: f32,
+    /// Neutralize the eliminated team after it loses the last PvP core.
+    pub(crate) cleanup_dead_teams: bool,
     /// Rules.coreDestroyClear (Rules.java:137, default false).
     pub(crate) core_destroy_clear: bool,
     pub(crate) core_capture: bool,
@@ -357,6 +359,7 @@ impl Default for WaveRules {
             only_deposit_core: false,
             allow_core_unloaders: true,
             item_deposit_cooldown: 0.5,
+            cleanup_dead_teams: true,
             core_destroy_clear: false,
             core_capture: false,
             damage_explosions: true,
@@ -853,6 +856,7 @@ impl WaveRules {
             "itemDepositCooldown" => {
                 self.item_deposit_cooldown = number().ok_or("expected a finite number")?
             }
+            "cleanupDeadTeams" => self.cleanup_dead_teams = flag()?,
             "coreDestroyClear" => self.core_destroy_clear = flag()?,
             "coreCapture" => self.core_capture = flag()?,
             "damageExplosions" => self.damage_explosions = flag()?,
@@ -1300,6 +1304,7 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
         "itemDepositCooldown",
         rules.item_deposit_cooldown,
     );
+    insert_bool(&mut root, "cleanupDeadTeams", rules.cleanup_dead_teams);
     insert_bool(&mut root, "coreDestroyClear", rules.core_destroy_clear);
     insert_bool(&mut root, "coreCapture", rules.core_capture);
     insert_bool(&mut root, "damageExplosions", rules.damage_explosions);
@@ -2019,6 +2024,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             only_deposit_core: flag("onlyDepositCore", false),
             allow_core_unloaders: flag("allowCoreUnloaders", defaults.allow_core_unloaders),
             item_deposit_cooldown: mult("itemDepositCooldown", defaults.item_deposit_cooldown),
+            cleanup_dead_teams: flag("cleanupDeadTeams", true),
             core_destroy_clear: flag("coreDestroyClear", false),
             core_capture: flag("coreCapture", false),
             damage_explosions: flag("damageExplosions", true),

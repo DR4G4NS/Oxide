@@ -5,7 +5,7 @@ use super::{building_heal_suppressed, inventory_count, inventory_remove, stored_
 use crate::{
     game::{
         building::REGEN as SPEC,
-        content::{block_health, block_placement, block_size},
+        content::{block_health, block_placement},
     },
     network::{
         buildings::{
@@ -116,48 +116,7 @@ struct Targets {
 
 impl Targets {
     fn new(w: &DynamicWorld, team: u8) -> Self {
-        // Maps may mirror the same origin in both building registries.
-        let mut found: HashMap<_, _> = w
-            .tiles
-            .iter()
-            .filter(|t| t.team == team && t.block > 0)
-            .map(|t| (t.position, (t.generation, t.block)))
-            .collect();
-        let base: Vec<_> = w
-            .base_buildings
-            .iter()
-            .filter(|b| b.team == team && b.block > 0)
-            .map(|b| (b.position, b.block))
-            .collect();
-        for (pos, block) in base {
-            if !w.tiles.contains_key(&pos) {
-                found.insert(pos, (0, block));
-            }
-        }
-        let cores = team_core_snapshot(w, team);
-        if cores.is_empty() && team == 1 && *w.game_state.core_health.read() > 0. {
-            found.entry(w.core_position).or_insert((0, 339));
-        }
-        for c in cores {
-            found.entry(c.position).or_insert((0, c.block));
-        }
-        let mut buildings: Vec<_> = found
-            .into_iter()
-            .map(|(pos, (generation, block))| (generation, pos, block))
-            .collect();
-        buildings.sort_unstable();
-        let entries: Vec<_> = buildings
-            .into_iter()
-            .map(|(_, pos, block)| {
-                let (x, y) = building_world_center(pos, block);
-                Entry {
-                    x,
-                    y,
-                    size: f32::from(block_size(block)) * 8.,
-                    value: (pos, block),
-                }
-            })
-            .collect();
+        let entries = crate::network::units::nearby::building_entries(w, team);
         let index = Index::buildings(w, &entries);
         Self { entries, index }
     }

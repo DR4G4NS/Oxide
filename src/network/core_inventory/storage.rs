@@ -249,7 +249,28 @@ fn unbind(world: &DynamicWorld, team: u8, position: i32, moving: bool) -> Option
 }
 
 pub(crate) fn core_removed(world: &DynamicWorld, team: u8, position: i32) {
-    unbind(world, team, position, false);
+    removed(world, team, position, false);
+}
+
+pub(crate) fn core_destroyed(world: &DynamicWorld, team: u8, position: i32) {
+    removed(world, team, position, true);
+}
+
+fn removed(world: &DynamicWorld, team: u8, position: i32, destroyed: bool) {
+    let Some(transfer) = unbind(world, team, position, false) else {
+        return;
+    };
+    if team != 0 {
+        let block = transfer.core.block;
+        world.game_state.extras.destruction.lock().lost_cores.push(
+            crate::state::destruction::CoreLoss {
+                team,
+                position,
+                block,
+                destroyed,
+            },
+        );
+    }
 }
 
 pub(crate) fn change_owner(
