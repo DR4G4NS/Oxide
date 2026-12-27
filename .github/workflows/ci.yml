@@ -129,8 +129,9 @@ jobs:
       - name: Compare the same fixtures with the desktop and server JARs
         shell: bash
         env:
-          # Hundreds of short-lived JVMs start from a clean world for isolation.
-          JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1
+          # Each short probe starts a fresh JVM. The full catalog benefits from the JIT.
+          JAVA_TOOL_OPTIONS: ${{ matrix.shard != 'maps' && '-XX:TieredStopAtLevel=1' || '' }}
+          PYTHONUNBUFFERED: '1'
           OXIDE_FIXTURE_RUNNER: ./target/oxide-tests
           MINDUSTRY_GITHUB_TOKEN: ${{ github.token }}
           PROFILE: ${{ matrix.profile }}
