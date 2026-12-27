@@ -2508,11 +2508,10 @@ mod p2b1_unit_ai_breadth_tests {
     fn p2b1_unit_inventory_tsv_is_well_formed() {
         const SPAWNABLE: &[&str] = &["YES", "CHILD", "NO", "INTERNAL"];
         const CONTROLLERS: &[&str] = &[
-            "GroundAI",
             "CommandAI",
+            "BuilderAI",
             "MissileAI",
-            "NeoplasmAI",
-            "InternalAI",
+            "NoAI",
             "CargoAI",
             "AssemblerAI",
         ];
@@ -2521,17 +2520,21 @@ mod p2b1_unit_ai_breadth_tests {
             "core_buildings",
             "core_direct",
             "nearest_building",
-            "command",
+            "follow",
+            "defend",
+            "guidance",
+            "build",
             "none",
         ];
-        const WEAPONS: &[&str] = &["FULL", "PARTIAL", "REPAIR", "PD", "NONE"];
+        const WEAPONS: &[&str] = &["FULL", "DEATH", "REPAIR", "PD", "NONE"];
         const PAYLOAD: &[&str] = &["YES", "NO"];
-        const MINE_BUILD: &[&str] = &["mine", "build", "repair", "none"];
+        const MINE_BUILD: &[&str] = &["mine", "build", "mine_build", "none"];
         const PATH: &[&str] = &[
             "flow_field",
             "flow_field_legs",
             "direct",
-            "command_astar",
+            "flow_field_naval",
+            "flow_field_hover",
             "none",
         ];
         const STATUS: &[&str] = &["FULL", "PARTIAL", "REJECTED", "INTERNAL"];
@@ -2570,6 +2573,79 @@ mod p2b1_unit_ai_breadth_tests {
     }
 
     #[test]
+    fn inventory_follows_initialized_unit_controllers_mounts_and_capacities() {
+        use crate::game::{
+            content::unit_movement,
+            mounts::weapon_mounts,
+            unit_types::{unit_stats, WaveAI, UNIT_NAMES},
+        };
+        for &(id, name) in UNIT_NAMES {
+            let row = unit_inventory(id).unwrap();
+            let stats = unit_stats(id).unwrap();
+            let movement = unit_movement(id);
+            let ai = stats.wave_ai;
+            let default = if stats.command_ai {
+                "CommandAI".to_string()
+            } else {
+                format!("{ai:?}AI")
+            };
+            assert_eq!(row.default_controller, default, "{name}");
+            assert_eq!(row.rust_status == "INTERNAL", stats.internal, "{name}");
+            assert_eq!(row.spawnable == "INTERNAL", stats.internal, "{name}");
+            assert_eq!(row.spawnable == "CHILD", ai == WaveAI::Missile, "{name}");
+            assert_eq!(
+                row.spawnable == "NO",
+                matches!(ai, WaveAI::Cargo | WaveAI::Assembler),
+                "{name}"
+            );
+            assert_eq!(row.payload == "YES", stats.payload_capacity > 0., "{name}");
+            assert_eq!(
+                row.mine_build.contains("mine"),
+                stats.mine_tier >= 0,
+                "{name}"
+            );
+            assert_eq!(
+                row.mine_build.contains("build"),
+                stats.build_speed > 0.,
+                "{name}"
+            );
+            assert_eq!(row.movement == "naval", movement.naval, "{name}");
+            assert_eq!(
+                matches!(row.movement, "flying" | "missile"),
+                movement.flying,
+                "{name}"
+            );
+            assert_eq!(row.movement == "legs", stats.leg_count > 0, "{name}");
+            let mounts = weapon_mounts(id);
+            let weapons = if mounts.is_empty() {
+                "NONE"
+            } else if mounts.iter().all(|w| w.shoot_on_death) {
+                "DEATH"
+            } else if mounts.iter().any(|w| w.repair_beam) {
+                "REPAIR"
+            } else if mounts.iter().any(|w| w.point_defense) {
+                "PD"
+            } else {
+                "FULL"
+            };
+            assert_eq!(row.weapons, weapons, "{name}");
+            let flow = if stats.internal {
+                "none"
+            } else {
+                match stats.flowfield_path_type {
+                    0 => "flow_field",
+                    1 => "flow_field_legs",
+                    2 => "flow_field_naval",
+                    4 => "direct",
+                    5 => "flow_field_hover",
+                    other => panic!("unclassified path {other} for {name}"),
+                }
+            };
+            assert_eq!(row.path_cost, flow, "{name}");
+        }
+    }
+
+    #[test]
     fn p2b1_inventory_status_matches_enemy_spec() {
         for (id, name) in crate::game::unit_types::UNIT_NAMES {
             let entry = unit_inventory(*id).unwrap();
@@ -2585,8 +2661,8 @@ mod p2b1_unit_ai_breadth_tests {
                     "{name} ({id}) marked REJECTED but has enemy_spec"
                 ),
                 "INTERNAL" => assert!(
-                    matches!(*id, 64 | 69),
-                    "only dummy and build-tower are INTERNAL"
+                    crate::game::unit_types::unit_type_internal(*id),
+                    "{name} must have the internal flag"
                 ),
                 other => panic!("unknown rust_status '{other}' for {name}"),
             }
