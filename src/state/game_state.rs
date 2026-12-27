@@ -110,8 +110,7 @@ pub struct WorldExtras {
     pub(crate) bullet_frame: Mutex<Option<super::physics::BulletFrame>>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
-    pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledRound>>,
-    pub(crate) laser_arcs: Mutex<Vec<super::weapons::LaserArc>>,
+    pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledShot>>,
     pub(crate) weather: RwLock<super::weather::WeatherState>,
     pub markers_json: RwLock<String>,
     pub pending_calls: Mutex<Vec<Vec<u8>>>,
@@ -261,7 +260,6 @@ impl Default for WorldExtras {
             formation_slots: DashMap::new(),
             weapons: DashMap::new(),
             rounds: Mutex::default(),
-            laser_arcs: Mutex::default(),
             floor_overrides: DashMap::new(),
             overlay_overrides: DashMap::new(),
             ground_contacts: DashMap::new(),
@@ -499,7 +497,6 @@ impl GameState {
         self.extras.projectile_order.lock().clear();
         *self.extras.buildings.lock() = Default::default();
         self.extras.rounds.lock().clear();
-        self.extras.laser_arcs.lock().clear();
         self.extras.pending_mined_items.lock().clear();
         *self.map_name.write() = map;
         *self.mode.write() = mode;

@@ -1,4 +1,4 @@
-//! Runtime state for unit weapons. The wire format only carries firing,
+//! Runtime state for unit and turret weapons. The wire format only carries firing,
 //! aiming and rotation requests. Cooldown and burst timing stay local.
 use crate::game::mounts::weapon_mounts;
 
@@ -115,6 +115,23 @@ pub(crate) struct ScheduledRound {
     pub offset: f32,
     pub spread: f32,
     pub helix: i8,
+}
+
+/// Delayed unit and building callbacks share submission order, including
+/// multiple salvos that become due on the same tick.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ScheduledShot {
+    Unit(ScheduledRound),
+    Turret(ScheduledBarrel),
+    Arc(LaserArc),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScheduledBarrel {
+    pub position: i32,
+    pub generation: u64,
+    pub barrel: crate::game::turrets::BarrelStats,
+    pub ammo: &'static crate::game::turrets::OrdnanceStats,
 }
 
 #[derive(Clone, Copy, Debug)]

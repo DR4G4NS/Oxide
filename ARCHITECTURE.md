@@ -1,8 +1,8 @@
 # Architecture
 
-Where gameplay changes belong, and which invariants are non-negotiable. The **compatibility target** is Mindustry desktop **160.5** (`compat/current.toml`). Older smoke/codec artifacts are historical evidence; a 160.5 layout is never inferred from earlier source order.
+Oxide targets **160.9** and retains **160.5** compatibility. Both releases advertise build 160 in the connection packet. They share a wire format and can join the same world. A server runs one set of gameplay rules for everyone. The default is 160.9. Use `--simulation-version 160.5` to select the previous behavior for the whole server.
 
-Read the sections relevant to the changed behaviour. For finding code or probing the target JAR, use [navigation.md](navigation.md); for local checks, use [CONTRIBUTING.md](CONTRIBUTING.md#validation).
+[compat/current.toml](compat/current.toml) pins the reference releases. For packet order and data widths, use the manifests and the matching JAR. See [navigation.md](navigation.md) for tracing a behavior and [CONTRIBUTING.md](CONTRIBUTING.md#validation) for local checks.
 
 ## Authoritative flow
 
@@ -37,6 +37,12 @@ The Mindustry client predicts buildings between snapshots. Every resource, link,
 Domains must not import listener, runtime, console, or TUI (**ARCH001–ARCH002**). Emit through `&dyn FrameEmit`, not connection maps or outbound helpers (**ARCH003–ARCH006**).
 
 Valid handler: decode with limits → authenticate → delegate **without** holding a `DashMap::Ref` → persist/broadcast after a valid mutation.
+
+### Combat timing
+
+Delayed unit rounds, turret salvos and laser arcs share `GameState.extras.rounds`. The simulation drains due shots in submission order before the next movement pass. A turret callback retains the position and generation of the building. Its current team, angle and aim determine the outgoing shot.
+
+The physics pass records unit positions and displacements. Turrets use that displacement to predict interception. Projectile contact queries traverse the team trees in the order set by the positions at the start of the tick. The narrow phase uses both moving hitboxes. A beam performs its own line query. See [sweep.rs](src/network/combat/sweep.rs) and [projectiles.rs](src/network/combat/projectiles.rs).
 
 ## Protocol contract
 

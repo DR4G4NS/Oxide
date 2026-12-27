@@ -142,6 +142,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTurretStacks.java"),
          str(REPO_ROOT / "tools/inspect/CheckTurretFire.java"),
          str(REPO_ROOT / "tools/inspect/CheckTurretHits.java"),
+         str(REPO_ROOT / "tools/inspect/CheckSkirmish.java"),
          str(REPO_ROOT / "tools/inspect/CheckScathe.java"),
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
@@ -631,6 +632,11 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "all_initialized_turrets_track_live_reload_barrels_consumption_and_launches",
         ], "CheckTurretFire", f"OK turret firing build={target.build} ticks=56280")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SKIRMISH_FIXTURES", [
+            "automatic_turrets_predict_moving_groups_across_status_transitions_and_live_impacts",
+            "queued_barrels_follow_team_changes_and_expire_with_their_building_instance",
+        ], "CheckSkirmish", f"OK skirmish build={target.build} shots=1822 states=51840 "
+            "stacked=20789 multiple=20829 projectiles=50367 snapshots=162")
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "autonomous_turrets_match_damage_coolant_and_power_across_live_hits",
         ], "CheckTurretHits", f"OK turret hits build={target.build} ticks=34560 shots=5203 hits=61 bodies=186455")

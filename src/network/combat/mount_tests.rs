@@ -461,7 +461,6 @@ fn mount_lead_and_range_under_logic_control_match_moving_and_point_targets() {
                 world.enemies.insert(u.id, u.clone());
                 world.projectiles.clear();
                 world.game_state.extras.rounds.lock().clear();
-                world.game_state.extras.laser_arcs.lock().clear();
                 let shoot = i % 5 != 0;
                 for f in [
                     u.rotation,

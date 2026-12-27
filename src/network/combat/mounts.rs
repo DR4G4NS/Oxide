@@ -13,7 +13,7 @@ use crate::network::{
     world::{DynamicWorld, EnemyUnit},
 };
 
-use crate::state::weapons::{Armament, Command, Mount, ScheduledRound};
+use crate::state::weapons::{Armament, Command, Mount, ScheduledRound, ScheduledShot};
 
 type Point = (f32, f32);
 
@@ -332,45 +332,73 @@ fn fire(
 /// Time.run executes in submission order at the start of a later frame.
 /// The barrel is fixed at submission. Coordinates, aim and velocity are live.
 pub(crate) fn advance_scheduled(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
-    let mut due = Vec::new();
-    world.game_state.extras.rounds.lock().retain_mut(|r| {
-        r.delay -= delta.max(0.0);
-        if r.delay <= 0.0 {
-            due.push(*r);
-            false
-        } else {
-            true
-        }
-    });
-    let mut changed = false;
-    for r in due {
-        let Some(unit) = world
-            .enemies
-            .get(&r.unit)
-            .map(|u| u.clone())
-            .or_else(|| super::avatar::body(world, r.unit))
-            .filter(|u| u.unit_type == r.kind)
-        else {
-            continue;
-        };
-        let idx = usize::from(r.mount);
-        let Some(w) = weapon_mounts(r.kind).get(idx) else {
-            continue;
-        };
-        let states = &world.game_state.extras.weapons;
-        let Some(mut m) = states
-            .get(&r.unit)
-            .filter(|s| s.kind == r.kind)
-            .and_then(|s| s.mounts.get(idx).copied())
-        else {
-            continue;
-        };
-        changed |= fire(world, out, &unit, &mut m, w, r);
-        if let Some(mut s) = states.get_mut(&r.unit).filter(|s| s.kind == r.kind) {
-            s.mounts[idx] = m;
-        }
+    // A callback can queue a laser arc. Time.update visits these new
+    // callbacks in the same pass, after all earlier submissions. Each
+    // pending delay must advance exactly once and firing must run unlocked.
+    let queue = &world.game_state.extras.rounds;
+    let mut batch = std::mem::take(&mut *queue.lock());
+    if batch.is_empty() {
+        return false;
     }
-    changed | super::lightning::advance_laser_arcs(world, out, delta.max(0.0))
+    let mut waiting = Vec::new();
+    let mut changed = false;
+    loop {
+        for mut shot in batch.drain(..) {
+            let remaining = match &mut shot {
+                ScheduledShot::Unit(r) => &mut r.delay,
+                ScheduledShot::Turret(r) => &mut r.barrel.delay,
+                ScheduledShot::Arc(r) => &mut r.delay,
+            };
+            *remaining -= delta.max(0.);
+            if *remaining > 0. {
+                waiting.push(shot);
+                continue;
+            }
+            let r = match shot {
+                ScheduledShot::Unit(r) => r,
+                ScheduledShot::Arc(a) => {
+                    changed |= super::lightning::fire_scheduled(world, out, a);
+                    continue;
+                }
+                ScheduledShot::Turret(r) => {
+                    changed |= super::turrets::fire_scheduled(world, out, delta, r);
+                    continue;
+                }
+            };
+            let Some(unit) = world
+                .enemies
+                .get(&r.unit)
+                .map(|u| u.clone())
+                .or_else(|| super::avatar::body(world, r.unit))
+                .filter(|u| u.unit_type == r.kind)
+            else {
+                continue;
+            };
+            let idx = usize::from(r.mount);
+            let Some(w) = weapon_mounts(r.kind).get(idx) else {
+                continue;
+            };
+            let states = &world.game_state.extras.weapons;
+            let Some(mut m) = states
+                .get(&r.unit)
+                .filter(|s| s.kind == r.kind)
+                .and_then(|s| s.mounts.get(idx).copied())
+            else {
+                continue;
+            };
+            changed |= fire(world, out, &unit, &mut m, w, r);
+            if let Some(mut s) = states.get_mut(&r.unit).filter(|s| s.kind == r.kind) {
+                s.mounts[idx] = m;
+            }
+        }
+        let mut fresh = queue.lock();
+        if fresh.is_empty() {
+            *fresh = waiting;
+            break;
+        }
+        std::mem::swap(&mut *fresh, &mut batch);
+    }
+    changed
 }
 
 pub(crate) fn controlled(w: &MountStats) -> bool {
@@ -478,7 +506,12 @@ pub(super) fn update_with(
         rounds(unit.id, m, w, |r| queued.push(r));
         for r in queued {
             if r.delay > 0.0 {
-                world.game_state.extras.rounds.lock().push(r);
+                world
+                    .game_state
+                    .extras
+                    .rounds
+                    .lock()
+                    .push(ScheduledShot::Unit(r));
                 changed = true;
             } else {
                 changed |= fire(world, out, unit, m, w, r);

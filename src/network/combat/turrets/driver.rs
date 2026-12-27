@@ -49,7 +49,7 @@ struct Gun<'a> {
 }
 
 pub(super) enum Phase {
-    Delayed,
+    Delayed(crate::state::weapons::ScheduledBarrel),
     Building(f32),
 }
 
@@ -89,7 +89,7 @@ pub(super) fn step(
         cheat,
     };
     match phase {
-        Phase::Delayed => gun.delayed(),
+        Phase::Delayed(r) => gun.delayed(r),
         Phase::Building(power) => gun.update(power),
     }
     gun.control.potential = gun.potential;
@@ -137,14 +137,14 @@ impl Gun<'_> {
     }
 
     fn charging(&self) -> bool {
-        self.stats.charge > 0.0 && !self.control.pending.is_empty()
+        self.stats.charge > 0.0 && self.control.pending > 0
     }
 
     fn warm_up(&mut self, manual: Option<Manual>) {
         let c = &mut self.control;
         let s = self.stats;
         c.shooting = manual.map_or(c.target.is_some(), |m| m.shoot);
-        let charging = s.charge > 0.0 && !c.pending.is_empty();
+        let charging = s.charge > 0.0 && c.pending > 0;
         let heat =
             (c.shooting && self.potential > 0.0 && (s.heat <= 0.0 || c.heat > 0.0)) || charging;
         if heat && !manual.is_some_and(|m| m.player) {

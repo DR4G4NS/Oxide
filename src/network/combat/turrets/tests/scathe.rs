@@ -63,7 +63,7 @@ fn scathe_live_ammunition_tracks_guidance_impact_fragments_and_reloads() {
                     trace
                         .write_i(w.next_enemy_id.load(Ordering::Relaxed))
                         .unwrap();
-                    advance_turret_rounds(&w, &NOOP, 1.);
+                    crate::network::combat::mounts::advance_scheduled(&w, &NOOP, 1.);
                     let mut tile = w.tiles.get(&pos).unwrap().clone();
                     while store::insert(&mut tile, a.item) {}
                     driver::step(&w, &NOOP, tile, 1., driver::Phase::Building(1.));

@@ -54,9 +54,8 @@ pub(crate) mod rts;
 mod targeting;
 mod turrets;
 pub(crate) use turrets::{
-    advance_turret_rounds, damaged_allied_building_on_ray, projectile_direct_heal_percent,
-    projectile_splash_heal_percent, resolve_manual_aim, simulate_base_menders, simulate_defenses,
-    simulate_turrets, ManualAim,
+    damaged_allied_building_on_ray, projectile_direct_heal_percent, projectile_splash_heal_percent,
+    resolve_manual_aim, simulate_base_menders, simulate_defenses, simulate_turrets, ManualAim,
 };
 pub(crate) mod abilities;
 pub(crate) mod aim;

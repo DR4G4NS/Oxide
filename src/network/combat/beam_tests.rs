@@ -45,7 +45,7 @@ fn trace_beams(version: SimulationVersion) {
                 world.enemies.clear();
                 world.tiles.clear();
                 world.puddles.clear();
-                world.game_state.extras.laser_arcs.lock().clear();
+                world.game_state.extras.rounds.lock().clear();
                 world
                     .game_state
                     .extras

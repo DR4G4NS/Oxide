@@ -48,7 +48,7 @@ pub(crate) struct FireControl {
     pub efficiency: f32,
     pub optional_efficiency: f32,
     pub logic_time: f32,
-    pub pending: Vec<PendingRound>,
+    pub pending: usize,
     pub beam: Option<Beam>,
 }
 
@@ -56,12 +56,6 @@ pub(crate) struct FireControl {
 pub(crate) enum TurretTarget {
     Body(crate::network::world::ProjectileHit),
     Fire(i32),
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PendingRound {
-    pub barrel: crate::game::turrets::BarrelStats,
-    pub ammo: &'static OrdnanceStats,
 }
 
 #[derive(Clone, Copy, Debug)]

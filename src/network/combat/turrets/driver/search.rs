@@ -18,9 +18,24 @@ fn cluster(unit: &EnemyUnit) -> (u8, i32, i32) {
 }
 
 impl Gun<'_> {
+    // Predict uses the displacement captured by Groups.unit.updatePhysics.
+    // The unit may have changed its velocity since the previous movement.
+    fn moving_target(&self, mut target: Target, id: i32) -> Target {
+        target.velocity = crate::network::units::collision::displacement(self.world, id);
+        target
+    }
+
     pub(super) fn resolve(&self, id: TurretTarget) -> Option<Target> {
         match id {
-            TurretTarget::Body(hit) => targeting::locked(self.world, self.tile.team, hit),
+            TurretTarget::Body(hit) => {
+                let target = targeting::locked(self.world, self.tile.team, hit)?;
+                Some(match hit {
+                    ProjectileHit::Unit(id) | ProjectileHit::Player(id) => {
+                        self.moving_target(target, id)
+                    }
+                    _ => target,
+                })
+            }
             TurretTarget::Fire(pos) => self.world.puddles.has_fire(pos).then(|| fire_target(pos)),
         }
     }
@@ -162,7 +177,10 @@ impl Gun<'_> {
                 return (m.point.0.is_finite() && m.point.1.is_finite())
                     .then_some((m.point, m.shoot));
             }
-            (Target::lookup(self.world, m.unit)?, m.shoot)
+            (
+                self.moving_target(Target::lookup(self.world, m.unit)?, m.unit),
+                m.shoot,
+            )
         } else {
             let target = target?;
             let x = target.point.0 - self.origin.0;

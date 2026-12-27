@@ -1,21 +1,14 @@
 use super::*;
 use crate::game::turrets::BarrelStats;
-use store::{Beam, PendingRound};
+use crate::state::weapons::{ScheduledBarrel, ScheduledShot};
+use store::Beam;
 
 impl Gun<'_> {
     /// Time.run delays count simulation time, independent of overdrive.
     /// A queued round uses the live angle and aim at the moment of launch.
-    pub(super) fn delayed(&mut self) {
-        let mut pending = std::mem::take(&mut self.control.pending);
-        pending.retain_mut(|r| {
-            r.barrel.delay -= self.delta;
-            if r.barrel.delay > 0.0 {
-                return true;
-            }
-            self.emit(r.ammo, r.barrel);
-            false
-        });
-        self.control.pending = pending;
+    pub(super) fn delayed(&mut self, r: ScheduledBarrel) {
+        self.control.pending -= 1;
+        self.emit(r.ammo, r.barrel);
     }
 
     pub(super) fn volley(&mut self, a: Ammo) {
@@ -39,7 +32,18 @@ impl Gun<'_> {
                 barrel.angle += rand.range(s.summon_spread);
             }
             if barrel.delay > 0.0 {
-                self.control.pending.push(PendingRound { ammo: a, barrel });
+                self.control.pending += 1;
+                self.world
+                    .game_state
+                    .extras
+                    .rounds
+                    .lock()
+                    .push(ScheduledShot::Turret(ScheduledBarrel {
+                        position: self.tile.position,
+                        generation: self.tile.generation,
+                        ammo: a,
+                        barrel,
+                    }));
             } else {
                 self.emit(a, barrel);
             }

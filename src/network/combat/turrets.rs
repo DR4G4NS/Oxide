@@ -265,31 +265,27 @@ fn load_base_turrets(world: &DynamicWorld) {
     }
 }
 
-/// Delayed turret callbacks run before resource deliveries and aiming.
-pub(crate) fn advance_turret_rounds(
+/// A queued round uses the live team and aim of the same building instance.
+/// Demolition or replacement invalidates the original emitter.
+pub(super) fn fire_scheduled(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     delta: f32,
+    r: crate::state::weapons::ScheduledBarrel,
 ) -> bool {
-    let mut keys: Vec<_> = world
+    let Some(tile) = world
         .tiles
-        .iter()
+        .get(&r.position)
         .filter(|t| {
-            t.turret
-                .as_ref()
-                .is_some_and(|s| !s.control.pending.is_empty())
+            t.generation == r.generation
+                && t.block == r.ammo.block
+                && t.turret.as_ref().is_some_and(|s| s.control.pending > 0)
         })
-        .map(|t| *t.key())
-        .collect();
-    keys.sort_unstable();
-    let mut changed = false;
-    for key in keys {
-        let Some(tile) = world.tiles.get(&key).map(|t| t.clone()) else {
-            continue;
-        };
-        changed |= driver::step(world, out, tile, delta, driver::Phase::Delayed);
-    }
-    changed
+        .map(|t| t.clone())
+    else {
+        return false;
+    };
+    driver::step(world, out, tile, delta, driver::Phase::Delayed(r))
 }
 
 /// Single-domain fixtures can drive the projector pass separately.

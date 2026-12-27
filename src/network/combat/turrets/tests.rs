@@ -1,4 +1,5 @@
 mod scathe;
+mod skirmish;
 use super::*;
 use crate::compat_target::SimulationVersion;
 use crate::game::turrets::{turret, ORDNANCE};
@@ -32,10 +33,10 @@ fn trace(version: SimulationVersion) {
     for a in ORDNANCE {
         let s = turret(a.block).unwrap();
         world.tiles.clear();
+        world.game_state.extras.rounds.lock().clear();
         world.enemies.clear();
         world.projectiles.clear();
         world.game_state.extras.projectile_order.lock().clear();
-        world.game_state.extras.laser_arcs.lock().clear();
         world
             .game_state
             .extras
@@ -63,7 +64,7 @@ fn trace(version: SimulationVersion) {
         data.write_s(a.bullet).unwrap();
         for tick in 1..=840 {
             *world.game_state.simulation_time.write() = (240 + tick) as f32;
-            advance_turret_rounds(&world, &NOOP, 1.0);
+            crate::network::combat::mounts::advance_scheduled(&world, &NOOP, 1.0);
             let aim = match tick {
                 90..=160 => (x + 101.0, y + 43.0),
                 161..=218 => (x - 121.0, y + 46.0),
@@ -121,7 +122,7 @@ fn trace(version: SimulationVersion) {
             data.write_bool(c.shooting).unwrap();
             data.write_bool(c.fired).unwrap();
             data.write_i(c.shots).unwrap();
-            data.write_i(c.pending.len() as i32).unwrap();
+            data.write_i(c.pending as i32).unwrap();
             data.write_s(tile.ammo_units as i16).unwrap();
             for l in 0..11 {
                 data.write_f(stored_liquid_amount(&tile, l)).unwrap();
@@ -196,11 +197,11 @@ fn hits(version: SimulationVersion) {
         let s = turret(a.block).unwrap();
         let (x, y) = building_world_center(position, s.block);
         world.tiles.clear();
+        world.game_state.extras.rounds.lock().clear();
         world.enemies.clear();
         world.projectiles.clear();
         world.puddles.clear();
         world.game_state.extras.projectile_order.lock().clear();
-        world.game_state.extras.laser_arcs.lock().clear();
         world
             .game_state
             .extras
@@ -242,7 +243,7 @@ fn hits(version: SimulationVersion) {
         let mut shots = 0;
         for tick in 1..=540 {
             *world.game_state.simulation_time.write() = (240 + tick) as f32;
-            advance_turret_rounds(&world, &NOOP, 1.0);
+            crate::network::combat::mounts::advance_scheduled(&world, &NOOP, 1.0);
             let mut tile = world.tiles.get(&position).unwrap().clone();
             if a.item >= 0 {
                 while store::insert(&mut tile, a.item) {}

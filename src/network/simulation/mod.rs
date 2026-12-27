@@ -612,7 +612,6 @@ pub fn spawn_world_simulation(
             dirty |= simulate_unit_collisions(&world);
             crate::network::units::collision::sample_motion(&world, delta);
             dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);
-            dirty |= crate::network::combat::advance_turret_rounds(&world, &connections, delta);
             // The cut-off for spatial bullet queries comes between delayed
             // damage and the first shield update on a falling aircraft.
             dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);
