@@ -637,6 +637,9 @@ impl NetworkListener {
                                     );
                                 }
                                 RegisterUdpOutcome::AlreadyBound => {}
+                                RegisterUdpOutcome::QueueUnavailable => {
+                                    warn!("Could not enqueue UDP confirmation for {}", id);
+                                }
                                 RegisterUdpOutcome::UnknownId | RegisterUdpOutcome::IpMismatch => {
                                     warn!(
                                         "Rejected invalid UDP registration {} from {}",
@@ -681,7 +684,8 @@ impl NetworkListener {
                 };
 
                 let ip = peer.ip().to_string();
-                if admin.is_dos_blacklisted(&ip) || admin.banned_ips.contains(&ip) {
+                // Ordinary bans receive a typed kick after ArcNet registration.
+                if admin.is_dos_blacklisted(&ip) {
                     warn!("Rejected banned client {}", peer);
                     continue;
                 }
@@ -817,6 +821,7 @@ pub(crate) fn allocate_connection_id(connections: &DashMap<i32, PendingConnectio
 pub(crate) enum RegisterUdpOutcome {
     Bound,
     AlreadyBound,
+    QueueUnavailable,
     UnknownId,
     /// Kept so the match at the RegisterUDP dispatch site documents the
     /// historical NAT-rejection path; vanilla ArcNet never emits this.
@@ -838,18 +843,17 @@ pub(crate) fn apply_register_udp(
     // ArcNet Server.RegisterUDP binds whatever address presents the matching
     // connection id (Server.java 293-312). Checking TCP IP here rejected
     // NAT/symmetric-NAT clients vanilla accepts.
-    {
-        let mut endpoint = connection.udp_endpoint.write();
-        if endpoint.is_some() {
-            return RegisterUdpOutcome::AlreadyBound;
-        }
-        *endpoint = Some(source);
+    let mut endpoint = connection.udp_endpoint.write();
+    if endpoint.is_some() {
+        return RegisterUdpOutcome::AlreadyBound;
     }
-    enqueue_outbound(
-        &connection,
-        framework_registration(REGISTER_UDP, 0).to_vec(),
-        true,
-    );
+    // Make the confirmation the first queued TCP frame. Concurrent
+    // broadcasts can only observe the endpoint once that frame is queued.
+    let ack = framework_registration(REGISTER_UDP, 0).to_vec();
+    if !crate::network::outbound::queue_tcp(&connection, ack, true) {
+        return RegisterUdpOutcome::QueueUnavailable;
+    }
+    *endpoint = Some(source);
     RegisterUdpOutcome::Bound
 }
 

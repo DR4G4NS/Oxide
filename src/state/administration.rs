@@ -375,6 +375,7 @@ impl Administration {
         self.banned_ips.contains(ip)
             || self.banned_uuids.contains(uuid)
             || self.is_dos_blacklisted(ip)
+            || self.is_subnet_banned(ip)
     }
 
     pub fn ban_ip(&self, ip: &str) {
@@ -1344,11 +1345,15 @@ mod tests {
         let path = temp_file("subnet");
         let admin = Administration::with_file(path.clone());
         admin.add_subnet_ban("192.168.");
+        let admin = Administration::with_file(path.clone());
+        assert!(admin.is_banned("192.168.1.44", "new-player"));
+        assert!(!admin.is_banned("10.0.0.1", "new-player"));
         assert!(admin.is_subnet_banned("192.168.1.44"));
         assert!(admin.is_subnet_banned("192.168.0.1"));
         assert!(!admin.is_subnet_banned("10.0.0.1"));
         assert!(admin.remove_subnet_ban("192.168."));
         assert!(!admin.is_subnet_banned("192.168.1.44"));
+        assert!(!admin.is_banned("192.168.1.44", "new-player"));
         let _ = std::fs::remove_file(&path);
     }
 

@@ -27,6 +27,46 @@ fn profile(p: &SessionPlayer, team: u8) -> PlayerCombatState {
 }
 
 #[test]
+fn game_messages_cannot_precede_udp_registration() {
+    let connections = DashMap::new();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+    let (udp, _) = tokio::sync::mpsc::unbounded_channel();
+    let mut peer = handshake_pending("127.0.0.1", tx, udp);
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    peer.udp_socket = Some(Arc::new(socket));
+    connections.insert(42, peer.clone());
+    let notice = player_message_frame("Welcome", None, None).unwrap();
+    for _ in 0..256 {
+        broadcast(&connections, notice.clone());
+        send_message_to_player(&connections, player_id_for_connection(42), "Waiting");
+    }
+    assert_eq!(peer.outbound_drops.load(Ordering::Relaxed), 0);
+    assert_eq!(peer.outbound_queued.load(Ordering::Relaxed), 0);
+
+    let source = "127.0.0.1:40000".parse().unwrap();
+    let status = apply_register_udp(&connections, 42, source);
+    assert_eq!(status, RegisterUdpOutcome::Bound);
+    broadcast(&connections, notice.clone());
+    assert_eq!(peer.outbound_queued.load(Ordering::Relaxed), 2);
+    let ack = framework_registration(REGISTER_UDP, 0);
+    assert_eq!(rx.try_recv().unwrap(), ack);
+    assert_eq!(rx.try_recv().unwrap(), notice);
+}
+
+#[test]
+fn registration_requires_a_live_tcp_writer() {
+    let connections = DashMap::new();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let (udp, _) = tokio::sync::mpsc::unbounded_channel();
+    connections.insert(42, handshake_pending("127.0.0.1", tx, udp));
+    drop(rx);
+    let source = "127.0.0.1:40000".parse().unwrap();
+    let status = apply_register_udp(&connections, 42, source);
+    assert_eq!(status, RegisterUdpOutcome::QueueUnavailable);
+    assert!(!udp_handshake_complete(&connections, 42));
+}
+
+#[test]
 fn client_commands_route_colored_chat_and_private_usage_to_confirmed_recipients() {
     let (world, connections, _, _) = legacy_weapons_test_world();
     let admin = test_admin();

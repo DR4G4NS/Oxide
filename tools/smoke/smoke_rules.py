@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+import time
 from contextlib import ExitStack
 
 from client_smoke import prepare_clients, running, wait_ready
@@ -65,7 +66,11 @@ def check_operator_commands(binary, trial, clients, port):
                     wait_ready(process, output, f"REGISTERED {build}")
                 send("playerlimit 1")
                 wait_ready(server, log, "Player limit is now 1.")
+                # Each JVM discovers once on startup, twice during admission
+                # and once after confirmation. Both share a five-replies-per-
+                # second address quota. Start each admission in a fresh window.
                 for process, output, build in attempts:
+                    time.sleep(1.05)
                     (folder / build).touch()
                     wait_ready(process, output, f"REJOINED {build} admin=true")
                 (folder / "live").touch()
@@ -120,6 +125,16 @@ def check_operator_commands(binary, trial, clients, port):
         reconnect("banned", "SMOKE_OK rejected client={build} reason=banned")
         send(f"name-ban remove {name_pattern}")
         wait_ready(server, log, "Removed name ban")
+        send("subnet-ban add 127.0.0.")
+        wait_ready(server, log, "Banned subnet 127.0.0.")
+        reconnect("banned-subnet", "SMOKE_OK rejected client={build} reason=banned")
+        send("subnet-ban remove 127.0.0.")
+        wait_ready(server, log, "Unbanned subnet 127.0.0.")
+        send("ban ip 127.0.0.1")
+        wait_ready(server, log, "Banned IP: 127.0.0.1")
+        reconnect("banned-ip", "SMOKE_OK rejected client={build} reason=banned")
+        send("unban 127.0.0.1")
+        wait_ready(server, log, "Unbanned player: 127.0.0.1")
 
 
 def operator_changes():
@@ -199,7 +214,7 @@ def main():
                     wait_ready(server, log, "Headless Console Ready")
                     check_clients(server, clients, restart, actions[-1][1], [])
     except Exception:
-        for path in run_dir.rglob("*.log"):
+        for path in trial.rglob("*.log"):
             print(path, path.read_text()[-4100:], file=sys.stderr)
         raise
 
