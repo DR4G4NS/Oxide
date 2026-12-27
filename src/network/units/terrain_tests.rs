@@ -1008,33 +1008,46 @@ fn impossible_tiles_kill_grounded_units_or_force_a_boost() {
     use crate::network::{outbound::NOOP, simulation::simulate_waves_and_enemies};
     let mut data = Vec::new();
     let mut totals = [0; 3];
-    for kind in [
-        0, 5, 6, 7, 9, 15, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 38, 45, 49, 56, 57,
-    ] {
-        for (floor, block) in [(33, 0), (22, 0), (33, 218), (32, 0), (22, 218)] {
-            let mut w = authority_world();
-            w.floors.fill(floor);
-            *w.game_state.wave_time.write() = 9999.;
-            if block != 0 {
-                super::wave_tests::place(&w, (16 << 16) | 16, block, 1);
+    for team in [1, 2] {
+        for kind in [
+            0, 5, 6, 7, 9, 15, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 38, 45, 49, 56, 57,
+        ] {
+            if team == 2 && !matches!(kind, 0 | 5 | 6 | 7 | 30) {
+                continue;
             }
-            let id = spawn_unit_world(&w, kind, 1, 128., 128., 0.).unwrap();
-            w.enemies.get_mut(&id).unwrap().authority = UnitAuthority::Player { player_id: 7 };
-            assert!(simulate_waves_and_enemies(&w, &NOOP, 1.).0);
-            let height = w.enemies.get(&id).map_or(-1., |u| u.elevation);
-            data.write_s(kind).unwrap();
-            data.write_s(floor).unwrap();
-            data.write_s(block).unwrap();
-            data.write_f(height).unwrap();
-            totals[if height < 0. {
-                0
-            } else if height > 0. {
-                1
-            } else {
-                2
-            }] += 1;
+            for (floor, block) in [(33, 0), (22, 0), (33, 218), (32, 0), (22, 218)] {
+                if team == 2 && block == 0 {
+                    continue;
+                }
+                let mut w = authority_world();
+                w.wave_rules.write().waves_enabled = true;
+                w.floors.fill(floor);
+                *w.game_state.wave_time.write() = 9999.;
+                if block != 0 {
+                    super::wave_tests::place(&w, (16 << 16) | 16, block, 1);
+                }
+                let id = spawn_unit_world(&w, kind, team, 128., 128., 0.).unwrap();
+                if team == 1 {
+                    w.enemies.get_mut(&id).unwrap().authority =
+                        UnitAuthority::Player { player_id: 7 };
+                }
+                data.write_b(team).unwrap();
+                assert!(simulate_waves_and_enemies(&w, &NOOP, 1.).0);
+                let height = w.enemies.get(&id).map_or(-1., |u| u.elevation);
+                data.write_s(kind).unwrap();
+                data.write_s(floor).unwrap();
+                data.write_s(block).unwrap();
+                data.write_f(height).unwrap();
+                totals[if height < 0. {
+                    0
+                } else if height > 0. {
+                    1
+                } else {
+                    2
+                }] += 1;
+            }
         }
     }
     save("unit-terrain.bin", data);
-    assert_eq!(totals, [53, 14, 38]);
+    assert_eq!(totals, [57, 20, 38]);
 }

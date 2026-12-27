@@ -538,7 +538,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckWaveAI", f"OK wave AI build={target.build} routes=162 ticks=77347 shots=103277 triggers=2 crawler-steps=1920 consumed-pool-samples=4975")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "mobile_wave_attackers_launch_after_steering_and_apply_instant_damage",
-        ], "CheckWaveLive", f"OK mobile volleys build={target.build} routes=45 ticks=16200 launches={1219 if target.build == '160.9' else 1216} missiles=6")
+            "naval_emp_crosses_the_shoreline_and_damages_core_and_late_arrival",
+        ], "CheckWaveLive", f"OK mobile volleys build={target.build} routes=45 ticks=16200 launches={1219 if target.build == '160.9' else 1216} missiles=6 emp=24")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "wave_origins_group_loadouts_controller_timers_and_spawn_effect_packets",
             "wave_shockwave_clears_every_hostile_cell_before_the_next_tick",

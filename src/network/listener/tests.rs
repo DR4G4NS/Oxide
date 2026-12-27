@@ -6758,7 +6758,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     *state.wave_time.write() = 10_000.0;
     *state.simulation_time.write() = 240.0;
     let enemy_spawns = map.enemy_spawns();
-    let world = DynamicWorld {
+    let mut world = DynamicWorld {
         game_state: state,
         width: i32::from(map.width),
         height: i32::from(map.height),
@@ -7483,6 +7483,16 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.enemies.clear();
     world.projectiles.clear();
 
+    // The naval volleys need a channel. A boat spawned on the dry fixture
+    // would die before its first controller update.
+    for y in SPAWN_Y - 3..=SPAWN_Y + 3 {
+        for x in SPAWN_X + 4..=SPAWN_X + 54 {
+            let index = y as usize * world.width as usize + x as usize;
+            world.floors[index] = 22;
+            world.base_blocks[index] = 0;
+            world.base_centers[index] = false;
+        }
+    }
     world.enemies.insert(
         24,
         make_enemy(24, RISSO, core_x + 100.0, core_y, RISSO.health),
@@ -7970,9 +7980,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     ));
     assert_eq!(*world.game_state.core_health.read(), 5560.0);
     let emp_target = world.players.get(&2_700_200).unwrap();
-    // Direct impact and the independent EMP pulse are checked by CheckProjectileMotion.
+    // CheckWaveLive replays this shot in water against a three-tile core.
     assert!(
-        (emp_target.health - 159.09326).abs() < 0.001,
+        (emp_target.health - 157.4425).abs() < 0.001,
         "health={}",
         emp_target.health
     );
@@ -8019,6 +8029,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         7
     );
     world.projectiles.clear();
+    // Beach the target before testing the unmodified burning duration.
+    world.floors[SPAWN_Y as usize * world.width as usize + SPAWN_X as usize + 6] = 33;
     world.enemies.get_mut(&70).unwrap().health = 100.0;
     spawn_allied_unit_projectile(
         &world,
@@ -10010,7 +10022,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             unit_type: 0,
             entity_class: 4,
             team: 2,
-            x: SPAWN_X as f32 * 8.0,
+            x: SPAWN_X as f32 * 8.0 - 24.,
             y: SPAWN_Y as f32 * 8.0,
             rotation: 0.0,
             health: 150.0,
@@ -10056,7 +10068,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     );
     wave_launches(&world, &DashMap::new(), 26);
     assert_eq!(world.projectiles.len(), 2);
-    simulate_projectiles(&world, &DashMap::new(), 0.0);
+    assert!(fly_projectiles(&world, &DashMap::new(), 10));
     assert!(state.game_over.load(Ordering::Relaxed));
     world.enemies.remove(&3_000_001);
 
@@ -12345,7 +12357,7 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
     *world.game_state.core_health.write() = 9.0;
     world.enemies.insert(
         3_000_200,
-        legacy_weapons_make_enemy(3_000_200, DAGGER, core_x, core_y, DAGGER.health),
+        legacy_weapons_make_enemy(3_000_200, DAGGER, core_x - 24., core_y, DAGGER.health),
     );
     assert!(!world.game_state.game_over.load(Ordering::Relaxed));
 
@@ -12353,7 +12365,7 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
     // Both sides of the alternating pair fire over a full reload cycle.
     wave_launches(&world, &connections, 26);
     assert_eq!(world.projectiles.len(), 2);
-    assert!(simulate_projectiles(&world, &connections, 0.0));
+    assert!(fly_projectiles(&world, &connections, 10));
 
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
     assert!(world.persistence_dirty.load(Ordering::Relaxed));
@@ -14973,14 +14985,14 @@ fn attack_mode_waves_destroy_player_core_and_game_over() {
     *world.game_state.core_health.write() = 9.0;
     world.enemies.insert(
         3_000_300,
-        legacy_weapons_make_enemy(3_000_300, DAGGER, core_x, core_y, DAGGER.health),
+        legacy_weapons_make_enemy(3_000_300, DAGGER, core_x - 24., core_y, DAGGER.health),
     );
     assert!(!world.game_state.game_over.load(Ordering::Relaxed));
     // Waves are active in attack mode: the dagger fires its bolt at the
     // core (core_world target) and the impact destroys it.
     wave_launches(&world, &connections, 26);
     assert_eq!(world.projectiles.len(), 2);
-    assert!(simulate_projectiles(&world, &connections, 0.0));
+    assert!(fly_projectiles(&world, &connections, 10));
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
     assert!(world.persistence_dirty.load(Ordering::Relaxed));
     // GameOverCallPacket (48) with winner = waveTeam (crux, 2): the last

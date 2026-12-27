@@ -290,14 +290,11 @@ pub(crate) fn damage_projectile_target(
             {
                 super::rts::attacked(world, site.team, position, site.block);
             }
-            let armor_multiplier = projectile.armor_multiplier
-                * crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
-                    .map_or(1.0, |b| b.block_armor_multiplier);
             if let Some((destroyed, health)) = super::enemy::damage_structure(
                 world,
                 position,
                 damage * projectile.building_multiplier(),
-                armor_multiplier,
+                projectile.block_armor_multiplier(),
             ) {
                 let frame = if destroyed {
                     encode_build_destroyed_frame(position)
@@ -330,18 +327,17 @@ pub(crate) fn damage_projectile_target(
             false
         }
         ProjectileHit::Core(team, position) => {
+            // Only a direct Building.collision passes through armor. Splash,
+            // terrain damage and energy fields call Building.damage directly.
+            let mut amount = damage * projectile.building_multiplier();
             if let Some(site) =
                 super::targeting::structure(world, ProjectileHit::Core(team, position))
             {
                 super::rts::attacked(world, team, position, site.block);
+                let armor = crate::game::content::block_armor(site.block);
+                amount = apply_unit_armor(amount, armor * projectile.block_armor_multiplier());
             }
-            damage_core_at(
-                world,
-                out,
-                team,
-                position,
-                damage * projectile.building_multiplier(),
-            );
+            damage_core_at(world, out, team, position, amount);
             true
         }
     }
@@ -1095,13 +1091,13 @@ pub(crate) fn damage_core_at(
         let rules = world.wave_rules.read();
         rules.block_health_multiplier * rules.team_rule(team).block_health_multiplier
     };
-    let effective = if health_multiplier.abs() <= 0.0001 {
+    world
+        .building_last_damage
+        .insert(target_position, *world.game_state.simulation_time.read());
+    let effective = if health_multiplier.abs() <= 0.000001 {
         previous + 1.0
     } else {
-        apply_unit_armor(
-            damage / health_multiplier,
-            crate::game::content::block_armor(block),
-        )
+        damage / health_multiplier
     };
     let health = (previous - effective).max(0.0);
     if let Some(mut list) = world.team_core_lists.get_mut(&team) {

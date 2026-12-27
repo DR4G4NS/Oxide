@@ -162,26 +162,31 @@ public final class CheckTerrain {
 
     static void occupied(Path dir) throws IOException {
         int deaths=0, flight=0, ground=0, errors=0;
+        Vars.spawner=new mindustry.ai.WaveSpawner();
         Vars.unitPhysics=new mindustry.async.PhysicsProcess();
         Groups.resize(-200,-200,800,800);
         try(var in=new DataInputStream(Files.newInputStream(dir.resolve("unit-terrain.bin")))){
             while(in.available()>0){
+                var team=Team.get(in.readUnsignedByte());
                 int kind=in.readShort(),floor=in.readShort(),block=in.readShort();
                 float height=in.readFloat();
                 Groups.clear();
                 Time.clear();
                 Vars.state=new mindustry.core.GameState();
                 Vars.state.rules.unitCap=1000;
+                Vars.state.rules.waves=true;
                 Vars.indexer=new mindustry.ai.BlockIndexer();
                 for(int y=0;y<32;y++)for(int x=0;x<32;x++)
                     Vars.world.tiles.set(x,y,new Tile(x,y,floor,0,0));
                 if(block!=0)Vars.world.tile(16,16).setBlock(Vars.content.block(block),Team.sharded);
-                var u=Vars.content.unit(kind).create(Team.sharded);
+                var u=Vars.content.unit(kind).create(team);
                 u.set(128,128);
                 u.add();
-                var pilot=mindustry.gen.Player.create();
-                pilot.team(Team.sharded);
-                pilot.unit(u);
+                if(team==Team.sharded){
+                    var pilot=mindustry.gen.Player.create();
+                    pilot.team(team);
+                    pilot.unit(u);
+                }
                 u.updateLastPosition();
                 Time.delta=1;
                 Time.update();
@@ -190,7 +195,7 @@ public final class CheckTerrain {
                 u.update();
                 float actual=u.dead?-1:u.elevation;
                 if(actual!=height){
-                    if(errors++<15)System.err.println(u.type+" floor="+floor+" block="+block+
+                    if(errors++<15)System.err.println(team+" "+u.type+" floor="+floor+" block="+block+
                         " Rust="+height+" JAR="+actual);
                 }
                 if(u.dead)deaths++;

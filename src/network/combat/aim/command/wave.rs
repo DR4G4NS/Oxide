@@ -173,7 +173,7 @@ pub(crate) fn drive(
     let drag = terrain_drag(world, &u);
     integrate_world_velocity(world, out, &mut u, dt, drag);
     crate::network::units::terrain::resolve_footfalls(world, out, u.id, u.team, stats);
-    if !crate::network::units::terrain::ensure_passable(world, out, &u) {
+    if !crate::network::units::terrain::ensure_passable(world, out, &mut u) {
         return false;
     }
     if ai == WaveAI::FlyingFollow

@@ -132,7 +132,7 @@ pub fn simulate_waves_and_enemies(
     // A beam may destroy another unit immediately. Re-read each body
     // when its turn arrives so an earlier kill is never undone by a stale copy.
     for id in world.active_unit_ids() {
-        let Some(enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
+        let Some(mut enemy) = world.enemies.get(&id).map(|u| u.clone()) else {
             continue;
         };
         // Allied, player and logic movement already ran. Only the autonomous
@@ -146,7 +146,7 @@ pub fn simulate_waves_and_enemies(
             )
             || crate::network::units::controller::unit_is_player_controlled(world, enemy.id)
             || crate::network::units::unit_uses_command_ai(Some(world), &enemy);
-        if controlled && !crate::network::units::terrain::ensure_passable(world, out, &enemy) {
+        if controlled && !crate::network::units::terrain::ensure_passable(world, out, &mut enemy) {
             continue;
         }
         if !controlled

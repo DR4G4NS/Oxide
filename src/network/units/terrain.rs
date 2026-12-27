@@ -55,7 +55,11 @@ pub(crate) fn solid_tile(world: &DynamicWorld, x: i32, y: i32) -> bool {
 /// Movement collisions cannot separate a stationary body from a tile
 /// replaced underneath it. Boost-capable units lift off immediately.
 /// The bounds check owns positions outside the map.
-pub(crate) fn ensure_passable(world: &DynamicWorld, out: &dyn FrameEmit, body: &EnemyUnit) -> bool {
+pub(crate) fn ensure_passable(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    body: &mut EnemyUnit,
+) -> bool {
     use crate::network::combat::collision_position_passable;
     if collision_position_passable(world, body, body.x, body.y)
         || navigation_index(world, world_to_tile(body.x), world_to_tile(body.y)).is_none()
@@ -63,6 +67,8 @@ pub(crate) fn ensure_passable(world: &DynamicWorld, out: &dyn FrameEmit, body: &
         return true;
     }
     if unit_stats(body.unit_type).is_some_and(|s| s.can_boost) {
+        // Autonomous steering commits the local copy at the end of the tick.
+        body.elevation = 1.;
         if let Some(mut live) = world.enemies.get_mut(&body.id) {
             live.elevation = 1.;
         }

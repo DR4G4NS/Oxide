@@ -522,3 +522,4 @@ fn wave_controller_replacement_discards_escort_but_keeps_gun_state() {
 }
 
 mod formation;
+mod naval;

@@ -129,6 +129,11 @@ impl BulletMotion {
 }
 
 impl Projectile {
+    pub(super) fn block_armor_multiplier(&self) -> f32 {
+        self.armor_multiplier
+            * bullet_stats(self.bullet_id).map_or(1., |b| b.block_armor_multiplier)
+    }
+
     pub(super) fn building_multiplier(&self) -> f32 {
         self.motion
             .and_then(|m| m.building_multiplier)

@@ -21,8 +21,7 @@ public final class CheckWaveLive {
         if(!(Math.abs(actual-expected)<=0.0005f) && mismatch==null)
             mismatch=name+" Oxide="+actual+" JAR="+expected;
     }
-    static void trace(DataInputStream in)throws Exception{
-        int kind=in.readShort(),id=in.readInt(),floor=in.readShort(),duration=in.readInt();
+    static CoreBuild scene(int floor,int tx,int ty,int block)throws Exception{
         Vars.state=new GameState();
         Vars.state.rules.unitCap=1000;
         Vars.state.rules.waves=true;
@@ -38,18 +37,16 @@ public final class CheckWaveLive {
         seed.setInt(null,0);
         for(int j=0;j<128;j++)for(int i=0;i<128;i++)
             Vars.world.tiles.set(i,j,new Tile(i,j,floor,0,0));
-        var tile=Vars.world.tile(64,64);
-        tile.setBlock(mindustry.content.Blocks.coreShard,Team.sharded,0);
+        var tile=Vars.world.tile(tx,ty);
+        tile.setBlock(Vars.content.block(block),Team.sharded,0);
         var core=(CoreBuild)tile.build;
-        core.maxHealth=core.health=50000f;
         Vars.state.teams.registerCore(core);
         Vars.indexer.addIndex(tile);
         CheckPathfinder.pack();
-        arc.math.Mathf.rand.setSeed(9000+kind);
-        var u=Vars.content.unit(kind).create(Team.crux);
-        u.set(632f,522f);
-        u.id=id;
-        u.rotation=157f;
+        return core;
+    }
+
+    static void prepare(Unit u)throws Exception{
         u.add();
         u.updateLastPosition();
         var field=Vars.pathfinder.getField(u.team,u.type.flowfieldPathType,Pathfinder.fieldCore);
@@ -59,6 +56,76 @@ public final class CheckWaveLive {
         if(!field.hasTargets() || !field.hasCompleteWeights())throw new AssertionError("incomplete field");
         Time.setInternalTime(240);
         Time.time=240;
+    }
+
+    static int naval;
+
+    static void emp(DataInputStream in)throws Exception{
+        Groups.clear();
+        int block=in.readShort(),seed=in.readInt(),id=in.readInt();
+        var core=scene(22,40,100,block);
+        Vars.state.rules.blockHealthMultiplier=in.readFloat();
+        Vars.state.rules.teams.get(Team.sharded).blockHealthMultiplier=in.readFloat();
+        var u=mindustry.content.UnitTypes.navanax.create(Team.crux);
+        u.id=id;
+        u.set(core.x+80,core.y);
+        u.rotation=180;
+        prepare(u);
+        Mathf.rand.setSeed(seed);
+        mismatch=null;
+        Bullet shot=null;
+        int t=0;
+        while(shot==null && t++<12){
+            Time.delta=1f;
+            Time.update();
+            Groups.unit.updatePhysics();
+            Vars.state.teams.updateTeamStats();
+            u.update();
+            shot=Groups.bullet.find(b->b.type.id==60);
+        }
+        if(shot==null)throw new AssertionError("no EMP");
+        check("trigger",in.readUnsignedByte(),t);
+        check("x",in.readFloat(),shot.x);
+        check("y",in.readFloat(),shot.y);
+        check("vx",in.readFloat(),shot.vel.x);
+        check("vy",in.readFloat(),shot.vel.y);
+        check("aimX",in.readFloat(),shot.aimX);
+        check("aimY",in.readFloat(),shot.aimY);
+        u.remove();
+        var pilot=mindustry.content.UnitTypes.alpha.create(Team.sharded);
+        pilot.set(core.x,core.y+10);
+        pilot.health=350;
+        pilot.add();
+        pilot.updateLastPosition();
+        Groups.unit.updatePhysics();
+        Vars.state.teams.updateTeamStats();
+        int flight=0;
+        while(shot.isAdded() && flight++<40){
+            shot.updateLastPosition();
+            shot.update();
+            Time.update();
+        }
+        Time.update();
+        check("flight",in.readUnsignedByte(),flight);
+        check("pilot",in.readFloat(),pilot.health);
+        check("core",in.readFloat(),core.health);
+        if(mismatch!=null){
+            errors++;
+            System.err.println(core.block+" seed="+seed+" "+mismatch);
+        }
+        naval++;
+    }
+
+    static void trace(DataInputStream in)throws Exception{
+        int kind=in.readShort(),id=in.readInt(),floor=in.readShort(),duration=in.readInt();
+        var core=scene(floor,64,64,339);
+        core.maxHealth=core.health=50000f;
+        arc.math.Mathf.rand.setSeed(9000+kind);
+        var u=Vars.content.unit(kind).create(Team.crux);
+        u.set(632f,522f);
+        u.id=id;
+        u.rotation=157f;
+        prepare(u);
         routes++;
         mismatch=null;
         boolean failed=false;
@@ -143,7 +210,10 @@ public final class CheckWaveLive {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
             while(in.available()>0)trace(in);
         }
+        try(var in=new DataInputStream(Files.newInputStream(Path.of(args[0],"naval-emp.bin")))){
+            while(in.available()>0)emp(in);
+        }
         if(errors!=0)throw new AssertionError(errors+" routes differ out of "+routes);
-        System.out.println("OK mobile volleys build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" launches="+launches+" missiles="+missiles);
+        System.out.println("OK mobile volleys build="+Version.buildString()+" routes="+routes+" ticks="+ticks+" launches="+launches+" missiles="+missiles+" emp="+naval);
     }
 }

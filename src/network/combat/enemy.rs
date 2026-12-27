@@ -727,7 +727,7 @@ pub(super) fn damage_structure(
             }
         }
         if damage > 0.0 {
-            tile.health -= if health_mult.abs() < 0.000001 {
+            tile.health -= if health_mult.abs() <= 0.000001 {
                 tile.health + 1.0
             } else {
                 damage / health_mult
@@ -772,7 +772,7 @@ pub(super) fn damage_structure(
     drop(rules);
     let armor = crate::game::content::block_armor(building.block) * armor_multiplier;
     let damage = apply_unit_armor(damage, armor);
-    building.health -= if health_mult.abs() < 0.000001 {
+    building.health -= if health_mult.abs() <= 0.000001 {
         building.health + 1.0
     } else {
         damage / health_mult
