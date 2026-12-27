@@ -150,6 +150,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckRegen.java"),
          str(REPO_ROOT / "tools/inspect/CheckRepairStations.java"),
          str(REPO_ROOT / "tools/inspect/CheckDoors.java"),
+         str(REPO_ROOT / "tools/inspect/CheckLift.java"),
          str(REPO_ROOT / "tools/inspect/CheckStationPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwave.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwavePower.java"),
@@ -759,6 +760,10 @@ def main() -> int:
             "overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan",
         ], "CheckRegen", f"OK regen build={target.build} cases=12 ticks=17280 "
             "repairs=46757 active=19414 healing=13696 boosted=12003 partial=3514 snapshots=288 reloads=24")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LIFT_FIXTURES", [
+            "elevation_gap_separates_turret_scan_from_radar_homing_beams_and_contacts",
+        ], "CheckLift", f"OK flight masks build={target.build} heights=700 "
+            "transitions=280 eligible=840 scans=480 checks=7180")
         fixture_probe(jar_path, tmp_path, "OXIDE_DOOR_FIXTURES", [
             "auto_door_toggles_follow_hitbox_edges_liftoff_and_elapsed_disabled_time",
         ], "CheckDoors", f"OK automatic doors build={target.build} cases=8 ticks=7680 "

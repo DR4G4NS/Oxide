@@ -1063,8 +1063,12 @@ impl<'a> WorldView<'a> {
                         ok &= unit.team == 1 && self.world.players.contains_key(&unit.id)
                     }
                     RadarTarget::Attacker => ok &= unit.team != 1,
-                    RadarTarget::Flying => ok &= unit.elevation > 0.0,
-                    RadarTarget::Ground => ok &= unit.elevation <= 0.0,
+                    RadarTarget::Flying => {
+                        ok &= crate::network::units::unit_is_flying(unit.elevation)
+                    }
+                    RadarTarget::Ground => {
+                        ok &= crate::network::units::unit_is_grounded(unit.elevation)
+                    }
                     RadarTarget::Boss => ok &= unit.entity_class == 2,
                 }
             }
@@ -1408,8 +1412,7 @@ impl<'a> WorldView<'a> {
             if unit.team == team || unit.health <= 0.0 {
                 continue;
             }
-            let flying = unit.elevation > 0.0;
-            if flying && !air || !flying && !ground {
+            if !crate::network::units::unit_check_target(unit.elevation, air, ground) {
                 continue;
             }
             let dist = (unit.x - x).hypot(unit.y - y);

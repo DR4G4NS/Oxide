@@ -333,11 +333,13 @@ fn in_flak_range(world: &DynamicWorld, team: u8, id: i16, x: f32, y: f32, range:
         crate::game::within(x, y, tx, ty, range + size * 0.5)
     };
     if world.enemies.iter().any(|unit| {
-        let air =
-            crate::game::content::unit_movement(unit.unit_type).flying || unit.elevation >= 0.09;
         unit.team != team
             && unit.health > 0.0
-            && ((collision.air && air) || (collision.ground && !air && unit.elevation < 0.001))
+            && crate::network::units::unit_check_target(
+                unit.elevation,
+                collision.air,
+                collision.ground,
+            )
             && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
                 s.targetable || (s.vulnerable_with_payloads && !unit.payloads.is_empty())
             })

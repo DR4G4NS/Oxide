@@ -99,7 +99,7 @@ impl Tower<'_> {
         };
         if self.state.control.efficiency <= 0.02
             || !target.within(self.at, s.range)
-            || !(if target.flying { s.air } else { s.ground })
+            || !target.matches(s.air, s.ground)
             || !self.aim(target.point)
         {
             return;

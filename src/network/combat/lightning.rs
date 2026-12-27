@@ -134,15 +134,13 @@ pub(super) fn furthest_chain_enemy(
         if unit.team == team || unit.health <= 0.0 {
             continue;
         }
-        let air =
-            crate::game::content::unit_movement(unit.unit_type).flying || unit.elevation >= 0.09;
         consider(
             unit.id,
             unit.unit_type,
             unit.x,
             unit.y,
-            air,
-            !air && unit.elevation < 0.001,
+            crate::network::units::unit_is_flying(unit.elevation),
+            crate::network::units::unit_is_grounded(unit.elevation),
         );
     }
     // Dead aircraft disappear from command lists before they leave the

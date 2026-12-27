@@ -126,8 +126,8 @@ pub(super) fn aim(world: &DynamicWorld, p: &Projectile, delta: f32) -> Option<Po
         if !(stats.targetable || (stats.vulnerable_with_payloads && !u.payloads.is_empty())) {
             continue;
         }
-        let air = u.elevation >= 0.09 || unit_movement(u.unit_type).flying;
-        if (air && p.collides_air) || (!air && p.collides_ground) {
+        if crate::network::units::unit_check_target(u.elevation, p.collides_air, p.collides_ground)
+        {
             consider(ProjectileHit::Unit(u.id), u.unit_type, u.x, u.y);
         }
     }

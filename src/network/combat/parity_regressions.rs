@@ -450,6 +450,7 @@ fn parity_missile_proximity_detonation_matches_official_acquisition_and_layers()
                     .unwrap();
             let mut target = tests::enemy_unit(42);
             target.unit_type = target_type;
+            target.elevation = if target_type == 15 { 1. } else { 0. };
             target.team = team;
             target.x = 100.0 + distance;
             target.y = 100.0;

@@ -168,13 +168,13 @@ pub(super) fn unit_line_targets(
             continue;
         }
         let movement = crate::game::content::unit_movement(unit.unit_type);
-        let flying = movement.flying || unit.elevation >= 0.09;
-        if (flying && !collision.air)
-            || (!flying && (!collision.ground || unit.elevation >= 0.001))
-            || crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
-                !(s.hittable || (s.vulnerable_with_payloads && !unit.payloads.is_empty()))
-            })
-        {
+        if !crate::network::units::unit_check_target(
+            unit.elevation,
+            collision.air,
+            collision.ground,
+        ) || crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
+            !(s.hittable || (s.vulnerable_with_payloads && !unit.payloads.is_empty()))
+        }) {
             continue;
         }
         if let Some(t) = intersect(
@@ -1498,15 +1498,9 @@ pub(crate) fn apply_splash_damage_filtered(
         .enemies
         .iter()
         .filter(|unit| {
-            let flying = unit.elevation >= 0.09
-                || crate::game::content::unit_movement(unit.unit_type).flying;
             unit.team != team
                 && unit.health > 0.0
-                && if flying {
-                    air
-                } else {
-                    ground && unit.elevation < 0.001
-                }
+                && crate::network::units::unit_check_target(unit.elevation, air, ground)
                 && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
                     s.hittable || (s.vulnerable_with_payloads && !unit.payloads.is_empty())
                 })

@@ -216,6 +216,16 @@ pub(crate) fn unit_is_grounded(elevation: f32) -> bool {
     elevation < 0.001
 }
 
+pub(crate) fn unit_is_flying(elevation: f32) -> bool {
+    elevation >= 0.09
+}
+
+/// Unit.checkTarget uses two separate tests. During part of a boost,
+/// neither ground nor air projectiles can hit the body.
+pub(crate) fn unit_check_target(elevation: f32, air: bool, ground: bool) -> bool {
+    (ground && unit_is_grounded(elevation)) || (air && unit_is_flying(elevation))
+}
+
 /// Official `StatusComp.update` floor gate: grounded and not hovering.
 pub(crate) fn unit_receives_floor_status(unit_type: i16, elevation: f32) -> bool {
     if !unit_is_grounded(elevation) {

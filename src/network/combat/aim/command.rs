@@ -116,7 +116,7 @@ struct Search<'a> {
 impl Search<'_> {
     fn choose(&self, at: Point, range: f32, air: bool, ground: bool) -> Option<Sight> {
         if let Some(t) = self.attack.filter(|t| t.target.within(at, range + 3.)) {
-            return (if t.target.flying { air } else { ground }).then_some(t);
+            return t.target.matches(air, ground).then_some(t);
         }
         let u = self.unit;
         let hit = self.choose_unit(at, range, air, ground);
@@ -297,7 +297,7 @@ pub(super) fn attack_circle(
     let distance = (dx * dx + dy * dy).sqrt();
     let speed = terrain_speed(world, u);
     let mut vector = (dx, dy);
-    let same = target.flying && u.elevation >= 0.09;
+    let same = target.flying() && crate::network::units::unit_is_flying(u.elevation);
     if same && *away {
         let (x, y) = steering::scale(vector, speed);
         steering::apply(world, u, (-x, -y), dt);

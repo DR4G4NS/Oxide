@@ -68,6 +68,8 @@ mod flight_order;
 pub(crate) mod force;
 mod homing;
 #[cfg(test)]
+mod lift_tests;
+#[cfg(test)]
 mod missile_tests;
 mod motion;
 pub(crate) mod mounts;
@@ -419,6 +421,7 @@ mod tests {
         world.enemies.insert(1, ground);
         let mut air = enemy_unit(2);
         air.unit_type = 15;
+        air.elevation = 1.0;
         air.x = 60.0;
         world.enemies.insert(2, air);
         let mut volley = enemy_projectile_volley(0).unwrap();
@@ -2030,11 +2033,12 @@ mod tests {
             ..spec_ground
         };
 
-        // Unit type 15 is flying in unit_movement.tsv; type 0 is grounded.
+        // A newly spawned Flare starts airborne. The Dagger starts on the ground.
         let (world, _) = test_world();
         let (connections, mut rx) = recording_connections();
         let mut flyer = enemy_unit(1);
         flyer.unit_type = 15;
+        flyer.elevation = 1.0;
         flyer.x = 110.0;
         flyer.y = 0.0;
         world.enemies.insert(1, flyer);

@@ -125,6 +125,40 @@ pub(super) fn enemy_unit(
     team: u8,
     air: bool,
     ground: bool,
+    cost: impl FnMut(&EnemyUnit, &crate::game::unit_types::UnitStats, Target) -> Option<f32>,
+) -> Option<ProjectileHit> {
+    best_unit(world, team, air, |t| t.matches(air, ground), cost)
+}
+
+/// TurretBuild searches for grounded and non-grounded bodies. A tractor
+/// beam or an individual projectile still applies Unit.checkTarget.
+pub(super) fn turret_unit(
+    world: &DynamicWorld,
+    team: u8,
+    air: bool,
+    ground: bool,
+    cost: impl FnMut(&EnemyUnit, &crate::game::unit_types::UnitStats, Target) -> Option<f32>,
+) -> Option<ProjectileHit> {
+    best_unit(
+        world,
+        team,
+        air,
+        |t| {
+            if crate::network::units::unit_is_grounded(t.elevation) {
+                ground
+            } else {
+                air
+            }
+        },
+        cost,
+    )
+}
+
+fn best_unit(
+    world: &DynamicWorld,
+    team: u8,
+    air: bool,
+    accepts: impl Fn(Target) -> bool,
     mut cost: impl FnMut(&EnemyUnit, &crate::game::unit_types::UnitStats, Target) -> Option<f32>,
 ) -> Option<ProjectileHit> {
     use crate::game::unit_types::{unit_stats, unit_target_priority};
@@ -148,7 +182,7 @@ pub(super) fn enemy_unit(
             return;
         }
         let target = Target::unit(u);
-        if !(if target.flying { air } else { ground }) {
+        if !accepts(target) {
             return;
         }
         let Some(score) = cost(u, body, target) else {

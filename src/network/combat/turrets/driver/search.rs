@@ -62,12 +62,12 @@ impl Gun<'_> {
         let mut counts = HashMap::<_, i32>::new();
         if rank == 2 {
             for u in self.world.enemies.iter() {
-                if !Target::unit(&u).flying && u.health > 0.0 {
+                if !Target::unit(&u).flying() && u.health > 0.0 {
                     *counts.entry(cluster(&u)).or_default() += 1;
                 }
             }
         }
-        targeting::enemy_unit(
+        targeting::turret_unit(
             self.world,
             self.tile.team,
             s.air,

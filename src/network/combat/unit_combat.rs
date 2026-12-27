@@ -964,13 +964,11 @@ pub(crate) fn missile_proximity_target(
     let mut candidates = Vec::new();
     for unit in world.enemies.iter() {
         let movement = crate::game::content::unit_movement(unit.unit_type);
-        let air = movement.flying || unit.elevation >= 0.09;
         if unit.team == 0
             || unit.team == missile.team
             || unit.health <= 0.0
             || unit.entity_class == 39
-            || (air && !spec.target_air)
-            || (!air && !spec.target_ground)
+            || !unit_check_target(unit.elevation, spec.target_air, spec.target_ground)
         {
             continue;
         }

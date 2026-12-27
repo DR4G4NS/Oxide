@@ -22,16 +22,22 @@ pub(crate) struct Target {
     pub point: Point,
     pub velocity: Point,
     pub radius: f32,
-    pub flying: bool,
+    pub elevation: f32,
 }
 
 impl Target {
+    pub fn flying(self) -> bool {
+        crate::network::units::unit_is_flying(self.elevation)
+    }
+    pub fn matches(self, air: bool, ground: bool) -> bool {
+        crate::network::units::unit_check_target(self.elevation, air, ground)
+    }
     pub fn position(x: f32, y: f32) -> Self {
         Self {
             point: (x, y),
             velocity: (0.0, 0.0),
             radius: 0.0,
-            flying: false,
+            elevation: 0.,
         }
     }
     pub fn building(world: &DynamicWorld, pos: i32, x: f32, y: f32) -> Self {
@@ -54,7 +60,7 @@ impl Target {
             point: (u.x, u.y),
             velocity: (u.velocity_x, u.velocity_y),
             radius: body.hit_size * 0.5,
-            flying: body.flying || u.elevation >= 0.09,
+            elevation: u.elevation,
         }
     }
     pub fn lookup(world: &DynamicWorld, id: i32) -> Option<Self> {
@@ -150,20 +156,13 @@ impl Orders {
             return None;
         }
         let collision = bullet_collision(w.bullet);
-        if !self.logic
-            && !stats.single_target
-            && !(if target.flying {
-                collision.air
-            } else {
-                collision.ground
-            })
-        {
+        if !self.logic && !stats.single_target && !target.matches(collision.air, collision.ground) {
             return None;
         }
         let at = mounts::axis(unit, w);
         let in_range = target.within(at, w.range);
         let bombing = stats.auto_drop_bombs
-            && !target.flying
+            && !target.flying()
             && target.within((unit.x, unit.y), super::unit_hit_size(unit.unit_type) * 0.5);
         let rotate = self.shoot && (in_range || bombing);
         Some(Command {
@@ -323,7 +322,7 @@ pub(super) fn acquire_at(
             return;
         }
         let t = Target::unit(other);
-        if !(if t.flying { air } else { ground }) {
+        if !t.matches(air, ground) {
             return;
         }
         let (dx, dy) = (other.x - at.0, other.y - at.1);
