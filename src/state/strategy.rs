@@ -12,6 +12,7 @@ pub(crate) struct Strategy {
     /// indicates a map which has not been indexed since its last load.
     pub indexed_deletions: parking_lot::RwLock<Option<HashMap<i32, i32>>>,
     pub core_order: CoreOrder,
+    pub player_order: parking_lot::Mutex<Vec<i32>>,
     /// Shared across sessions rejoining after a hot map change.
     pub host_map: std::sync::OnceLock<std::sync::Arc<crate::network::world::StreamMap>>,
     /// None retains the original marker bytes. An empty live map means

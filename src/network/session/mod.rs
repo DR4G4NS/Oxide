@@ -40,8 +40,8 @@ use crate::network::listener::*;
 use crate::network::packets::{KickReason, Packet};
 use crate::network::protocol::*;
 use crate::network::world::{
-    core_world_for_team, DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection,
-    PlayerCombatState, Projectile, SessionPlayer, StreamMap, WorldStore,
+    DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection, Projectile,
+    SessionPlayer, StreamMap, WorldStore,
 };
 use crate::state::administration::{Administration, ClientKey, ClientLogin};
 use dashmap::DashMap;
@@ -80,6 +80,7 @@ pub(crate) fn release_player(
         .player_sessions
         .remove_if(&unit_id, |_, player| player.id == player_id)
     {
+        crate::network::simulation::teams::assignment::disconnected(world, session.id);
         crate::network::units::formation::disconnected(world, session.id);
         if let Ok(frames) = encode_player_disconnect_frames(&session, world) {
             for frame in frames {
@@ -224,17 +225,8 @@ pub async fn handle_tcp(
             awaiting_confirm = joined;
             transferred = world.strategy.host_map.get().cloned();
             if let Some(player) = session_player.as_mut() {
-                if let Some(fresh) = world.player_sessions.get(&player.unit_id) {
-                    player.x = fresh.x;
-                    player.y = fresh.y;
-                    player.mouse_x = fresh.mouse_x;
-                    player.mouse_y = fresh.mouse_y;
-                    player.active_plans.clear();
-                    player.last_snapshot = -1;
-                    player.mining_position = None;
-                    player.mining_progress = 0.0;
-                    player.carried_item = -1;
-                    player.carried_amount = 0;
+                if let Some(fresh) = world.player_sessions.iter().find(|p| p.id == player.id) {
+                    *player = fresh.clone();
                 }
             }
         }
@@ -340,7 +332,13 @@ pub async fn handle_tcp(
                 }
                 continue;
             }
-            _ = snapshot_interval.tick(), if joined => {
+            _ = snapshot_interval.tick(), if joined && !awaiting_confirm => {
+                // The selected world can have changed while waiting for a
+                // socket event. Never interleave old UDP entity frames with
+                // the new world stream.
+                if host_maps != world.game_state.host_map_events.load(Ordering::Relaxed) {
+                    continue;
+                }
                 // P1: the 50 ms state/entity snapshots prefer the client's
                 // registered UDP endpoint (unreliable transport) with a TCP
                 // fallback, so a slow or UDP-less client still gets them.
@@ -420,6 +418,14 @@ pub async fn handle_tcp(
                 ErrorKind::ConnectionAborted,
                 "packet spam limit exceeded",
             ));
+        }
+        if joined
+            && ((awaiting_confirm && packet_data[0] != CONNECT_CONFIRM_PACKET_ID)
+                || host_maps != world.game_state.host_map_events.load(Ordering::Relaxed))
+        {
+            // A delayed input from a discarded world must never configure a
+            // building at the same coordinates on the replacement map.
+            continue;
         }
         if joined {
             if let Some(local) = session_player.as_mut() {
@@ -620,48 +626,23 @@ pub async fn handle_tcp(
                     .map(|profile| profile.team)
                     .unwrap_or(1);
                 let team = assign_team_for_join(&world, &uuid, persisted_team);
-                let origin = core_world_for_team(&world, team);
-                let spawn_core =
-                    crate::network::units::respawn::ready_core(&world, team, origin.0, origin.1);
-                let (spawn_x, spawn_y) = spawn_core
-                    .map(|core| {
-                        crate::network::buildings::construction::building_world_center(
-                            core.position,
-                            core.block,
-                        )
-                    })
-                    .unwrap_or(origin);
+                let fresh = crate::network::units::respawn::fresh_profile(
+                    &world,
+                    team,
+                    player_id,
+                    unit_id,
+                    uuid.clone(),
+                );
+                let (spawn_x, spawn_y) = (fresh.x, fresh.y);
+                let no_spawn = fresh.dead;
                 let mut combat = world
                     .player_profiles
                     .get(&uuid)
+                    .filter(|p| p.team == team)
                     .map(|profile| profile.clone())
-                    .unwrap_or(PlayerCombatState {
-                        core_kind: None,
-                        flag: 0.,
-                        payloads: Vec::new(),
-                        uuid: uuid.clone(),
-                        player_id,
-                        unit_id,
-                        x: spawn_x,
-                        y: spawn_y,
-                        health: crate::network::combat::avatar::spawn_health(
-                            &world, team, spawn_x, spawn_y,
-                        ),
-                        shield: 0.0,
-                        status_effect: -1,
-                        status_duration: 0.0,
-                        statuses: Vec::new(),
-                        dead: false,
-                        respawn_timer: 0.0,
-                        team,
-                    });
+                    .unwrap_or(fresh);
                 combat.player_id = player_id;
                 combat.unit_id = unit_id;
-                if combat.team != team {
-                    combat.core_kind = None;
-                    combat.payloads.clear();
-                }
-                combat.team = team;
                 let kind = crate::network::combat::avatar::core_ship_type(&world, &combat);
                 combat.core_kind = Some(kind);
                 if !combat.payloads.is_empty() {
@@ -676,7 +657,7 @@ pub async fn handle_tcp(
                         combat.payloads.clear();
                     }
                 }
-                if spawn_core.is_none() {
+                if no_spawn {
                     crate::network::units::respawn::join_without_core(&mut combat);
                 }
                 world.players.insert(unit_id, combat.clone());
@@ -786,6 +767,7 @@ pub async fn handle_tcp(
                     crate::network::units::respawn::confirm_join(&world, player);
                 }
                 world.player_sessions.insert(player.unit_id, player.clone());
+                crate::network::simulation::teams::assignment::confirmed(&world, player.id);
                 if !refreshed {
                     send_player_spawn(&mut writer, player, &world).await?;
                 }

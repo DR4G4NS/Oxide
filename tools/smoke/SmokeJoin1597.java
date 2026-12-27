@@ -980,7 +980,7 @@ public final class SmokeJoin1597 {
         Vars.customMapDirectory = new arc.files.Fi("target");
         mindustry.gen.Groups.init();
         Vars.indexer = new mindustry.ai.BlockIndexer();
-        if(resume!=null)Vars.logic=new mindustry.core.Logic();
+        if(resume!=null || pilot!=null && pilot.rounds)Vars.logic=new mindustry.core.Logic();
         if(cargo!=null){
             Vars.fogControl=new mindustry.game.FogControl();
             arc.Core.audio=new arc.mock.MockAudio();
@@ -1054,7 +1054,11 @@ public final class SmokeJoin1597 {
                     rejected.countDown();
                     return;
                 }
-                if((cargo!=null || resume!=null) && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                if(pilot!=null && pilot.rounds && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                    pilot.reset();
+                    Vars.logic.reset();
+                    confirmed.set(false);
+                } else if((cargo!=null || resume!=null) && object instanceof mindustry.gen.WorldDataBeginCallPacket){
                     if(resume!=null){
                         // NetClient.worldDataBegin recreates TeamData via Logic.reset.
                         Vars.logic.reset();
@@ -1096,6 +1100,7 @@ public final class SmokeJoin1597 {
                         if ((possession != null || contest != null || pilot != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
                             mindustry.gen.Groups.player.add(Vars.player);
                         }
+                        if (pilot != null) pilot.worldLoaded();
                         if (trace != null) {
                             trace.check(Vars.state.rules);
                             return;

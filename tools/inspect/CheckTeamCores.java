@@ -115,6 +115,55 @@ public final class CheckTeamCores {
         }
         cases++;
     }
+    static int joins,reloads;
+    static void assignment(DataInputStream input)throws Exception{
+        Groups.clear();
+        Time.clear();
+        Vars.state=new GameState();
+        Vars.indexer=new BlockIndexer();
+        var rules=Vars.state.rules;
+        int seed=input.readInt();
+        rules.pvp=input.readBoolean();
+        rules.waves=input.readBoolean();
+        rules.defaultTeam=Team.get(input.readUnsignedByte());
+        rules.waveTeam=Team.get(input.readUnsignedByte());
+        for(int y=0;y<40;y++)for(int x=0;x<40;x++)
+            Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+        int n=input.readUnsignedByte();
+        for(int i=0;i<n;i++){
+            var team=Team.get(input.readUnsignedByte());
+            team.rules().protectCores=input.readBoolean();
+            var tile=Vars.world.tile(i*8+5,8);
+            tile.setBlock(Vars.content.block(339),team);
+            tile.build.onProximityUpdate();
+            Vars.indexer.addIndex(tile);
+        }
+        context="assignment seed="+seed+" case="+joins/12;
+        Mathf.rand.setSeed(seed);
+        for(int i=1;i<=12;i++){
+            var player=Player.create();
+            player.id=i;
+            player.team(Vars.netServer.assignTeam(player));
+            check("joining "+i,input.readUnsignedByte(),player.team().id);
+            player.add();
+            joins++;
+        }
+        Groups.player.getByID(2).remove();
+        Groups.player.getByID(6).remove();
+        rules.pvp=input.readBoolean();
+        rules.defaultTeam=Team.get(7);
+        rules.waves=!rules.waves;
+        var list=Groups.player.copy();
+        for(var player:list){
+            check("group slot",input.readUnsignedByte(),player.id);
+            player.reset();
+            if(rules.pvp)player.team(Vars.netServer.assignTeam(player,list));
+            check("reload "+player.id,input.readUnsignedByte(),player.team().id);
+            reloads++;
+        }
+        if(input.readLong()!=Mathf.rand.getState(0)||input.readLong()!=Mathf.rand.getState(1))
+            throw new AssertionError(context+" RNG state after team choices");
+    }
     public static void main(String[] args)throws Exception{
         Version.init();
         CheckPathfinder.init(40,40);
@@ -133,7 +182,11 @@ public final class CheckTeamCores {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"team-cores.bin"))))){
             while(in.available()>0)run(in);
         }
+        Vars.netServer=new NetServer();
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"assignment.bin"))))){
+            while(in.available()>0)assignment(in);
+        }
         if(cases==0 || checked==0 || stocks==0)throw new AssertionError("empty trace");
-        System.out.println("OK team rules build="+Version.buildString()+" cases="+cases+" ticks="+ticks+" units="+checked+" stocks="+stocks+" packets="+packets);
+        System.out.println("OK team rules build="+Version.buildString()+" cases="+cases+" ticks="+ticks+" units="+checked+" stocks="+stocks+" packets="+packets+" joins="+joins+" reloads="+reloads);
     }
 }

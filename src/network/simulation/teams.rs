@@ -1,5 +1,6 @@
 //! Global rules for active teams run before individual controllers.
 //! Keep the ordering intact when multiple providers can create core ships.
+pub(crate) mod assignment;
 mod growth;
 use crate::{
     game::{content::item_stats, unit_types::core_block_unit_type},

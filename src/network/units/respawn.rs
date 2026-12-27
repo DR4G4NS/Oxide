@@ -81,6 +81,60 @@ pub(crate) fn join_without_core(state: &mut PlayerCombatState) {
     retire_avatar(state, delay);
 }
 
+/// A profile is tied to one world and team. A change of either must not
+/// carry the retired ship's payload, statuses, position or death timer.
+pub(crate) fn fresh_profile(
+    world: &DynamicWorld,
+    team: u8,
+    player_id: i32,
+    unit_id: i32,
+    uuid: String,
+) -> PlayerCombatState {
+    let origin = crate::network::world::core_world_for_team(world, team);
+    let core = ready_core(world, team, origin.0, origin.1);
+    let (x, y) = core
+        .map(|c| building_world_center(c.position, c.block))
+        .unwrap_or(origin);
+    let mut profile = PlayerCombatState {
+        core_kind: core.and_then(|c| core_block_unit_type(c.block)),
+        flag: 0.,
+        payloads: Vec::new(),
+        uuid,
+        player_id,
+        unit_id,
+        x,
+        y,
+        health: crate::network::combat::avatar::spawn_health(world, team, x, y),
+        shield: 0.,
+        status_effect: -1,
+        status_duration: 0.,
+        statuses: Vec::new(),
+        dead: false,
+        respawn_timer: 0.,
+        team,
+    };
+    if core.is_none() {
+        join_without_core(&mut profile);
+    }
+    profile
+}
+
+pub(crate) fn reset_for_round(player: &mut SessionPlayer, profile: &PlayerCombatState) {
+    clear_input(player);
+    player.controlled_unit = ControlledUnit::Core;
+    player.x = profile.x;
+    player.y = profile.y;
+    player.mouse_x = profile.x;
+    player.mouse_y = profile.y;
+    player.rotation = 90.;
+    player.building = true;
+    player.last_snapshot = -1;
+    player.last_command = None;
+    player.preview_plan_group = -1;
+    player.preview_plans.clear();
+    player.selection = Default::default();
+}
+
 pub(crate) fn confirm_join(world: &DynamicWorld, player: &SessionPlayer) {
     let Some(state) = world.players.get(&player.unit_id).map(|s| s.clone()) else {
         return;
@@ -129,7 +183,7 @@ pub(crate) fn ready_core(world: &DynamicWorld, team: u8, x: f32, y: f32) -> Opti
     best_team_core(world, team, x, y).filter(|&core| spawn_kind(world, core).is_some())
 }
 
-fn next_id(world: &DynamicWorld) -> i32 {
+pub(crate) fn next_id(world: &DynamicWorld) -> i32 {
     const FIRST: i32 = 2_500_000;
     let counter = &world.next_player_unit_id;
     loop {

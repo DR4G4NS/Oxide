@@ -2,7 +2,7 @@
 //! listener adapter re-exports these through crate::network::listener::*.
 
 use crate::network::world::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::{Cursor, Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -30,7 +30,6 @@ use crate::network::outbound::enqueue_outbound;
 use crate::network::session::world_stream_frames;
 use crate::network::wire::encode::frame_generated_packet;
 use crate::network::wire::persistence::{encode_typeio_string, persist_tiles};
-use crate::network::world::core_world_for_team;
 
 use crate::network::buildings::construction::{block_footprint_in, project_world};
 pub(crate) fn extend_attack_spawns(
@@ -784,11 +783,9 @@ fn switch_match(
     let old_world = store.load();
     // Snapshot player state before the swap; DashMap entries are cloned so no
     // guard is held while the new world is built.
-    let sessions: Vec<SessionPlayer> = old_world
-        .player_sessions
-        .iter()
-        .map(|entry| entry.value().clone())
-        .collect();
+    use crate::network::{simulation::teams::assignment, units::respawn};
+    let mut sessions = assignment::ordered_sessions(&old_world);
+    sessions.retain(|p| connections.contains_key(&connection_for_player(p.id)));
     let profiles: Vec<PlayerCombatState> = old_world
         .player_profiles
         .iter()
@@ -835,112 +832,73 @@ fn switch_match(
     state.game_over.store(false, Ordering::Relaxed);
     state.is_hosting.store(true, Ordering::SeqCst);
 
-    // Players keep their identity; their combat state respawns at the new
-    // map's core of their own team (PvP maps carry one core per team).
-    let mut restreamed = 0usize;
-    let mut kicked = 0usize;
-    let mut next_player_unit_id = world.next_player_unit_id.load(Ordering::Relaxed);
-    for connection in connections.iter() {
-        let player_id = player_id_for_connection(*connection.key());
-        let Some(session) = sessions
-            .iter()
-            .find(|session| session.id == player_id)
-            .cloned()
-        else {
-            if connection.player_name.read().is_some() {
-                let payload = encode_typeio_string(
-                    "[scarlet]Server switched maps; reconnect to load the new world.",
-                )?;
-                let frame = frame_generated_packet(KICK_PACKET_ID, &payload, false)?;
-                enqueue_outbound(&connection, frame, true);
-                kicked += 1;
-            }
-            continue;
-        };
-        restreamed += 1;
-        next_player_unit_id = next_player_unit_id.max(session.unit_id.saturating_add(1));
-        // Preserve the player's assigned team (PvP) across the map swap.
-        let kept_team = profiles
-            .iter()
-            .find(|profile| profile.uuid == session.uuid)
-            .map(|profile| profile.team)
-            .unwrap_or(1);
-        let (team_spawn_x, team_spawn_y) = core_world_for_team(&world, kept_team);
-        let combat = PlayerCombatState {
-            core_kind: Some(
-                crate::network::wire::unit_control::player_core_unit_content_id(
-                    &world,
-                    kept_team,
-                    team_spawn_x,
-                    team_spawn_y,
-                ),
-            ),
-            flag: 0.,
-            payloads: Vec::new(),
-            uuid: session.uuid.clone(),
-            player_id,
-            unit_id: session.unit_id,
-            x: team_spawn_x,
-            y: team_spawn_y,
-            health: crate::network::combat::avatar::spawn_health(
-                &world,
-                kept_team,
-                team_spawn_x,
-                team_spawn_y,
-            ),
-            shield: 0.0,
-            status_effect: -1,
-            status_duration: 0.0,
-            statuses: Vec::new(),
-            dead: false,
-            respawn_timer: 0.0,
-            team: kept_team,
-        };
-        world.players.insert(session.unit_id, combat.clone());
-        world
-            .player_profiles
-            .insert(session.uuid.clone(), combat.clone());
-        let mut fresh = session.clone();
-        fresh.x = team_spawn_x;
-        fresh.y = team_spawn_y;
-        fresh.mouse_x = team_spawn_x;
-        fresh.mouse_y = team_spawn_y;
-        fresh.rotation = 90.0;
-        fresh.active_plans.clear();
-        fresh.last_snapshot = -1;
-        fresh.mining_position = None;
-        fresh.mining_progress = 0.0;
-        fresh.carried_item = -1;
-        fresh.carried_amount = 0;
-        world.player_sessions.insert(session.unit_id, fresh);
-    }
-    world
-        .next_player_unit_id
-        .store(next_player_unit_id, Ordering::Relaxed);
-    for mut profile in profiles {
-        let (profile_x, profile_y) = core_world_for_team(&world, profile.team);
-        profile.x = profile_x;
-        profile.y = profile_y;
-        profile.health = crate::network::combat::avatar::spawn_health(
-            &world,
-            profile.team,
-            profile_x,
-            profile_y,
-        );
-        profile.shield = 0.0;
-        profile.status_effect = -1;
-        profile.statuses.clear();
-        crate::network::units::StatusContainer::clear_statuses(&mut profile);
-        profile.status_duration = 0.0;
-        profile.dead = false;
-        profile.respawn_timer = 0.0;
-        world.player_profiles.insert(profile.uuid.clone(), profile);
-    }
-
-    // P2: global rules overrides (official `rules` command) apply after the
-    // map rules + mode preset, before the world is published.
+    // Global overrides participate in team selection and spawn eligibility.
     if let Some(admin) = admin.as_ref() {
         apply_wave_rules_overrides(&world, admin);
+    }
+    let rules = world.wave_rules.read().clone();
+    let teams = assignment::reload(&old_world, &world, &rules, &sessions);
+    let restreamed = sessions.len();
+    let mut kicked = 0usize;
+    for connection in connections.iter() {
+        let id = player_id_for_connection(*connection.key());
+        if connection.player_name.read().is_some() && !sessions.iter().any(|s| s.id == id) {
+            let payload = encode_typeio_string(
+                "[scarlet]Server switched maps; reconnect to load the new world.",
+            )?;
+            let frame = frame_generated_packet(KICK_PACKET_ID, &payload, false)?;
+            enqueue_outbound(&connection, frame, true);
+            kicked += 1;
+        }
+    }
+
+    // The old world's control target, preview queue and hull no longer
+    // exist. Publish a single replacement to both the stream and the TCP task.
+    world.next_player_unit_id.fetch_max(
+        old_world.next_player_unit_id.load(Ordering::Relaxed),
+        Ordering::Relaxed,
+    );
+    for (session, team) in sessions.iter_mut().zip(teams) {
+        // UDP packets from the previous map can still be in flight. They
+        // must not refer to any of the replacement bodies.
+        session.unit_id = loop {
+            let next = respawn::next_id(&world);
+            if !old_world.players.contains_key(&next) && !old_world.enemies.contains_key(&next) {
+                break next;
+            }
+        };
+        let combat = respawn::fresh_profile(
+            &world,
+            team,
+            session.id,
+            session.unit_id,
+            session.uuid.clone(),
+        );
+        respawn::reset_for_round(session, &combat);
+        world.players.insert(session.unit_id, combat.clone());
+        world.player_profiles.insert(session.uuid.clone(), combat);
+        world
+            .player_sessions
+            .insert(session.unit_id, session.clone());
+        assignment::confirmed(&world, session.id);
+    }
+    for profile in profiles {
+        if world.player_profiles.contains_key(&profile.uuid) {
+            continue;
+        }
+        let team = if rules.pvp {
+            profile.team
+        } else {
+            rules.default_team
+        };
+        let fresh = respawn::fresh_profile(
+            &world,
+            team,
+            profile.player_id,
+            profile.unit_id,
+            profile.uuid,
+        );
+        world.player_profiles.insert(fresh.uuid.clone(), fresh);
     }
 
     // Build the shared map once, before sessions can observe its identity.
@@ -999,7 +957,7 @@ fn switch_match(
                 id: player_id,
                 name: &session.name,
                 color: session.color,
-                position: Some(core_world_for_team(&world, team)),
+                position: Some((session.x, session.y)),
                 team,
                 admin: session.admin,
             },
@@ -1063,49 +1021,7 @@ pub(crate) fn emit_game_over_packet(
     emit_game_over_packet_with_winner(world, out, world.wave_rules.read().wave_team);
 }
 
-/// Official `NetServer.assignTeam` / default `TeamAssigner` (158.1): in PvP
-/// the joiner lands on the active team with the fewest connected players.
-/// Java skips waveTeam when `rules.waves` is set, derelict, teams without a
-/// living core, and teams with `protectCores == false`. Tie-break is the
-/// lowest team id (Java adds a tiny random jitter). Other modes keep
-/// `rules.defaultTeam` (sharded = 1).
-pub(crate) fn assign_team_for_join(world: &DynamicWorld, _uuid: &str, current_team: u8) -> u8 {
-    let rules = world.wave_rules.read();
-    if *world.game_state.mode.read() != GameMode::Pvp {
-        return rules.default_team;
-    }
-    let wave_team = rules.wave_team;
-    let waves = rules.waves_enabled;
-    let mut counts: HashMap<u8, usize> = HashMap::new();
-    for entry in world.players.iter() {
-        let team = entry.value().team;
-        if team != 0 {
-            *counts.entry(team).or_insert(0) += 1;
-        }
-    }
-    let mut pool: Vec<u8> = crate::network::world::registered_core_teams(world)
-        .into_iter()
-        .filter(|team| {
-            if *team == 0 {
-                return false;
-            }
-            if waves && *team == wave_team {
-                return false;
-            }
-            if !rules.team_rule(*team).protect_cores {
-                return false;
-            }
-            crate::network::world::team_core_snapshot(world, *team)
-                .iter()
-                .any(|core| core.health > 0.0)
-        })
-        .collect();
-    drop(rules);
-    pool.sort_unstable();
-    pool.into_iter()
-        .min_by_key(|team| (counts.get(team).copied().unwrap_or(0), *team))
-        .unwrap_or(current_team)
-}
+pub(crate) use crate::network::simulation::teams::assignment::join as assign_team_for_join;
 
 /// Maps the official team names (Team.java) and numeric ids to a team id.
 /// Returns None for unknown names; `0..=255` numeric ids are accepted like

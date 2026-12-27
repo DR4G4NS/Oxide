@@ -19,6 +19,7 @@ def main():
     mode.add_argument("--builder", action="store_true")
     mode.add_argument("--core-loss", action="store_true")
     mode.add_argument("--dock", action="store_true")
+    mode.add_argument("--rounds", action="store_true")
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("pilot", args.port)
     save = trial / "world.json"
@@ -29,6 +30,14 @@ def main():
     tower.update(position=pos, occupied=[pos], block=349, health=250.0, team=1,
                  inventory=[], power_links=[], config=[0], enabled=True)
     world.update(tiles=[tower], version=15, wave_time=10000)
+    if args.rounds:
+        cores = []
+        for team, x, block, health in [(1, 40, 341, 6000.0), (5, 75, 343, 16000.0)]:
+            core = dict(team=team, position=(x << 16) | 100, block=block, health=health)
+            footprint = [(i << 16) | y for i in range(x-2, x+3) for y in range(98, 103)]
+            world["tiles"].append(dict(tower, **core, occupied=footprint))
+            cores.append(dict(core, max_health=health))
+        world.update(core_health=6000.0, core_team_order=[1, 5], team_cores=cores)
     if args.dock:
         center = (40 << 16) | 100
         core = dict(team=1, position=center, block=343, health=16000.0)
@@ -71,11 +80,17 @@ stop"""
     try:
         with ExitStack() as stack:
             log = trial / "server.log"
-            server = stack.enter_context(running(command, log))
+            server = stack.enter_context(running(command, log, console=args.rounds))
             wait_ready(server, log, "Headless Console Ready")
+            if args.rounds:
+                server.stdin.write(b"save-msav teams\n")
+                server.stdin.flush()
+                wait_ready(server, log, "Exported .msav world to ")
             peers = []
             for side, (cmd, log, build) in clients.items():
                 cmd.extend([f"pilot-{side}", str(trial), pilot])
+                if args.rounds:
+                    cmd.append("rounds")
                 if args.dock:
                     cmd.append("dock")
                 if args.builder:
@@ -92,6 +107,15 @@ stop"""
                 returning = trial / "return.log"
                 cmd = clients[pilot][0][:-1] + ["return"]
                 peers = [witness, (stack.enter_context(running(cmd, returning)), returning, owner[2])]
+            if args.rounds:
+                # Saved maps contain an explicit pvp=false which overrides a
+                # preset. A server rule wins even on the sandbox preset.
+                for step, line in enumerate(("rules add pvp true\nhost world-teams sandbox",
+                                             "rules remove pvp\nhost maze survival")):
+                    for client, output, build in peers:
+                        wait_ready(client, output, f"ROUND_READY {step} {build}")
+                    server.stdin.write((line+"\n").encode())
+                    server.stdin.flush()
             evidence = set()
             for client, log, build in peers:
                 if client.wait(timeout=65):
@@ -103,6 +127,13 @@ stop"""
                     if not m or m[1] == m[2] or int(m[3]) < 8:
                         raise RuntimeError(f"missing core-loss trace for {build}")
                     evidence.add((m[1], m[2]))
+                    print(text.strip(), flush=True)
+                    continue
+                if args.rounds:
+                    m = re.search(rf"SMOKE_OK rounds client={re.escape(build)} pvp=(1|5) survival=1 resets=2", text)
+                    if not m or text.count("SMOKE_OK load-world ") != 3:
+                        raise RuntimeError(f"missing round trace for {build}")
+                    evidence.add(int(m[1]))
                     print(text.strip(), flush=True)
                     continue
                 if args.dock:
@@ -129,7 +160,9 @@ stop"""
                     raise RuntimeError(f"incomplete pilot trace for {build}")
                 evidence.add((m[1], m[2]))
                 print(text.strip(), flush=True)
-            if len(evidence) != 1 or server.poll() is not None:
+            if args.rounds and evidence != {1, 5}:
+                raise RuntimeError(f"PvP allocation {evidence}")
+            if len(evidence) != (2 if args.rounds else 1) or server.poll() is not None:
                 raise RuntimeError("server exited or clients disagreed about the replacement")
     except Exception:
         for path in trial.glob("*.log"):

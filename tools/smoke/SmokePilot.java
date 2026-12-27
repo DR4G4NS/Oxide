@@ -18,6 +18,8 @@ final class SmokePilot {
     private final Path folder;
     private final String me,peer,pilot;
     private final boolean owner,builder,loss,returning,dock;
+    final boolean rounds;
+    private int round,seen,pvpTeam,expected,previousHull,liveHull;
     private int blocks;
     private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
@@ -36,6 +38,7 @@ final class SmokePilot {
         pilot=args[3];
         owner=me.equals(pilot);
         returning=args.length>4 && args[4].equals("return");
+        rounds=args.length>4 && args[4].equals("rounds");
         dock=args.length>4 && args[4].equals("dock");
         loss=returning || args.length>4 && args[4].equals("loss");
         builder=args.length>4 && args[4].equals("builder");
@@ -116,8 +119,9 @@ final class SmokePilot {
         if(!ready||!claimed)return;
         try{
             packet.handled();
-            if(packet.player==null||packet.player.id!=watch||packet.tile==null||packet.tile.pos()!=CORE)
-                throw new AssertionError("wrong core or player in respawn packet");
+            int spawnSite=rounds && expected==5?(75<<16)|100:CORE;
+            if(packet.player==null||packet.player.id!=watch||packet.tile==null||packet.tile.pos()!=spawnSite)
+                throw new AssertionError("wrong core or player in respawn packet at "+packet.tile+" for "+packet.player);
             spawns++;
         }catch(Throwable e){problem=e;}
         notifyAll();
@@ -141,6 +145,24 @@ final class SmokePilot {
             placed++;
         }
         if(removed && packet.tile!=null && packet.tile.pos()==SITE && packet.block==Blocks.duo)rebuilt=true;
+        notifyAll();
+    }
+    synchronized void reset(){
+        ready=false;
+        seen=0;
+        previousHull=liveHull;
+        liveHull=0;
+        round++;
+    }
+    synchronized void worldLoaded(){
+        if(!rounds || round==0)return;
+        watch=Vars.player.id;
+        if(Groups.sync.getByID(watch)==null)Groups.sync.add(Vars.player);
+        expected=Vars.player.team().id;
+        if(Vars.state.rules.pvp!=(round==1) || expected!=1 && (round!=1 || expected!=5))
+            problem=new AssertionError("round="+round+" rules/stream team="+expected);
+        if(round==1)pvpTeam=expected;
+        ready=true;
         notifyAll();
     }
     synchronized void entity(EntitySnapshotCallPacket packet){
@@ -171,7 +193,17 @@ final class SmokePilot {
             player.snapSync();
             if(in.available()!=0)throw new AssertionError("trailing player snapshot bytes");
             var current=player.unit();
-            if(current instanceof BlockUnitc block){
+            if(rounds && round>0){
+                var core=Vars.world.tile(expected==5?75:40,100).build;
+                if(ship==null||current==null||current.id!=ship.id||!ship.spawnedByCore||
+                   ship.id==previousHull||ship.id==original||liveHull!=0 && ship.id!=liveHull||
+                   player.team().id!=expected || ship.team.id!=expected || core.team.id!=expected ||
+                   ship.type!=((CoreBlock)core.block).unitType||!ship.within(core,8f)||
+                   ship.stack.amount!=0||ship.health!=ship.type.health)
+                    throw new AssertionError("round="+round+" team="+expected+" ship="+ship+" control="+current);
+                liveHull=ship.id;
+                seen++;
+            }else if(current instanceof BlockUnitc block){
                 if(block.tile()==null||block.tile().pos()!=SITE||ship!=null)throw new AssertionError("unexpected control");
                 if(lost)afterLoss++;
                 if(rejoining || waiting>0)throw new AssertionError("retained control of replacement");
@@ -277,6 +309,17 @@ final class SmokePilot {
         }
         until("control",()->claimed);
         meet("control");
+        if(rounds){
+            for(int step=0;step<2;step++){
+                final int next=step+1;
+                System.out.println("ROUND_READY "+step+" "+Version.buildString());
+                until("new map "+next,()->round==next && seen>=3 && spawns==next);
+                meet("after-"+step);
+            }
+            if(problem!=null||!client.isConnected())throw new AssertionError("failed to reload",problem);
+            System.out.println("SMOKE_OK rounds client="+Version.buildString()+" pvp="+pvpTeam+" survival="+expected+" resets="+round);
+            return;
+        }
         if(dock){
             if(owner)client.sendTCP(new UnitClearCallPacket());
             until("undocked",()->replacement!=0);

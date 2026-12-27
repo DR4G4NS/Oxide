@@ -14361,7 +14361,7 @@ fn simulation_delta_from_elapsed_matches_official_frame_delta() {
 }
 
 #[test]
-fn pvp_assign_team_alternates_sharded_blue() {
+fn pvp_assign_team_balances_confirmed_players_on_live_cores() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     // Register the teams the map actually owns (SOL-004): sharded (1),
     // blue (5) and a third core team (7) for the dynamic pool.
@@ -14401,29 +14401,30 @@ fn pvp_assign_team_alternates_sharded_blue() {
     // Non-PvP modes always use the rules default team (sharded).
     assert_eq!(assign_team_for_join(&world, "p1", 1), 1);
 
-    *world.game_state.mode.write() = GameMode::Pvp;
-    // With three registered cores the pool is [1, 5, 7]: players
-    // round-robin to the least populated team (ties -> lowest id).
-    assert_eq!(assign_team_for_join(&world, "p1", 1), 1);
-    world.players.insert(2_000_001, player(1, 1));
-    assert_eq!(assign_team_for_join(&world, "p2", 1), 5);
-    world.players.insert(2_000_002, player(2, 5));
-    assert_eq!(assign_team_for_join(&world, "p3", 1), 7);
-    world.players.insert(2_000_003, player(3, 7));
-    // All at count 1: the tie-break picks the lowest team id (sharded).
-    assert_eq!(assign_team_for_join(&world, "p4", 1), 1);
-    world.players.insert(2_000_004, player(4, 1));
-    // Counts 1:2, 5:1, 7:1 -> blue.
-    assert_eq!(assign_team_for_join(&world, "p5", 1), 5);
-    world.players.insert(2_000_005, player(5, 5));
-    // Counts 1:2, 5:2, 7:1 -> team 7.
-    assert_eq!(assign_team_for_join(&world, "p6", 1), 7);
-    // A dead core team leaves the pool: destroying team 5's core shrinks
-    // it to [1, 7]; the next player goes to the least populated (7:2,
-    // 1:2 -> tie -> lowest id 1).
-    world.cores.get_mut(&5).unwrap().health = 0.0;
-    world.players.insert(2_000_006, player(6, 7));
-    assert_eq!(assign_team_for_join(&world, "p7", 1), 1);
+    world.wave_rules.write().pvp = true;
+    let confirm = |id, team| {
+        let profile = player(id, team);
+        let mut session = self::player();
+        session.unit_id = profile.unit_id;
+        session.id = profile.player_id;
+        session.uuid = profile.uuid.clone();
+        world.players.insert(profile.unit_id, profile);
+        world.player_sessions.insert(session.unit_id, session);
+    };
+    for round in 0..2 {
+        let mut seen = std::collections::HashSet::new();
+        for slot in 1..=3 {
+            let team = assign_team_for_join(&world, "next", 1);
+            assert!(matches!(team, 1 | 5 | 7) && seen.insert(team));
+            confirm(round * 3 + slot, team);
+        }
+        assert_eq!(seen.len(), 3);
+    }
+    // A dead core leaves the pool. One more player on sharded makes
+    // team 7 the unique least populated team.
+    world.cores.get_mut(&5).unwrap().health = 0.;
+    confirm(7, 1);
+    assert_eq!(assign_team_for_join(&world, "next", 1), 7);
     // Team names parse like Team.get(id) in the official server.
     assert_eq!(parse_team_id("blue"), Some(5));
     assert_eq!(parse_team_id("sharded"), Some(1));
@@ -14435,6 +14436,7 @@ fn pvp_assign_team_alternates_sharded_blue() {
 fn pvp_two_joins_get_distinct_teams_when_two_cores() {
     let (world, _, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     for (team, pos) in [(1u8, (30 << 16) | 30), (5u8, (40 << 16) | 40)] {
         world.cores.insert(
             team,
@@ -14468,6 +14470,11 @@ fn pvp_two_joins_get_distinct_teams_when_two_cores() {
             team: first,
         },
     );
+    let mut active = player();
+    active.unit_id = 2_000_100;
+    active.id = 1_000_100;
+    active.uuid = "join-a".into();
+    world.player_sessions.insert(active.unit_id, active);
     let second = assign_team_for_join(&world, "join-b", 1);
     assert_ne!(
         first, second,
@@ -17909,6 +17916,7 @@ fn sol002_runtime_core_raises_cap_and_last_core_eliminates_team() {
 fn sol002_join_assignment_uses_only_active_core_teams() {
     let (world, _, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     crate::network::world::register_team_core(
         &world,
         5,

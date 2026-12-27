@@ -332,6 +332,7 @@ pub fn spawn_runtime_commands(
                         }
                         world.players.clear();
                         world.player_sessions.clear();
+                        world.strategy.player_order.lock().clear();
                         world.player_profiles.clear();
                         for player in loaded.players {
                             world.player_profiles.insert(player.uuid.clone(), player);
@@ -750,27 +751,6 @@ pub fn spawn_runtime_commands(
                             continue;
                         }
                     };
-                    let sessions: Vec<SessionPlayer> = world
-                        .player_sessions
-                        .iter()
-                        .map(|entry| entry.value().clone())
-                        .collect();
-                    // Pre-compute team reassignments (reads current state).
-                    let mut reassignments: Vec<(SessionPlayer, u8, (f32, f32))> = Vec::new();
-                    for session in &sessions {
-                        let current_team = world
-                            .players
-                            .get(&session.unit_id)
-                            .map(|combat| combat.team)
-                            .unwrap_or(1);
-                        let team = if game_mode == GameMode::Pvp {
-                            assign_team_for_join(&world, &session.uuid, current_team)
-                        } else {
-                            1
-                        };
-                        let (spawn_x, spawn_y) = core_world_for_team(&world, team);
-                        reassignments.push((session.clone(), team, (spawn_x, spawn_y)));
-                    }
                     // Vanilla `Call.setRules` (id 119). WorldDataBegin plus a
                     // full world restream is the host-map path. ConstructBlock
                     // re-reads `infiniteResources` every update, so pending
@@ -809,6 +789,10 @@ pub fn spawn_runtime_commands(
                     // rules, and cancelling left the client's ghost with no
                     // BeginPlace (tile.build is already ConstructBuild).
                     let transition_guard = world.persistence_lock.lock();
+                    use crate::network::simulation::teams::assignment;
+                    let sessions = assignment::ordered_sessions(&world);
+                    let teams = assignment::reload(&world, &world, &next_rules, &sessions);
+                    let pvp = next_rules.pvp;
 
                     // Commit: mode, live rules, spawn set, authority flags,
                     // teams (see apply_mode_switch_world_state for the full
@@ -820,7 +804,8 @@ pub fn spawn_runtime_commands(
                         next_enemy_spawns,
                     );
                     let mut player_snapshots = Vec::new();
-                    for (session, team, (spawn_x, spawn_y)) in reassignments {
+                    for (mut session, team) in sessions.into_iter().zip(teams) {
+                        let (spawn_x, spawn_y) = core_world_for_team(&world, team);
                         let Some(mut combat) = world.players.get_mut(&session.unit_id) else {
                             continue;
                         };
@@ -838,10 +823,15 @@ pub fn spawn_runtime_commands(
                             .player_profiles
                             .insert(session.uuid.clone(), profile.clone());
                         if team_changed {
+                            session.x = spawn_x;
+                            session.y = spawn_y;
+                            world
+                                .player_sessions
+                                .insert(session.unit_id, session.clone());
                             player_snapshots.push(session);
                         }
                     }
-                    if game_mode == GameMode::Pvp {
+                    if pvp {
                         // Entering PvP: release any manual pause; the
                         // auto-pause (waiting for both teams) takes over.
                         world.game_state.is_paused.store(false, Ordering::Relaxed);
