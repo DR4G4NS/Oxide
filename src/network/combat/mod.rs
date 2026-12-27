@@ -93,7 +93,7 @@ pub(crate) use projectiles::{
 };
 mod lightning;
 mod liquid_rounds;
-mod secondary;
+pub(crate) mod secondary;
 pub(crate) use lightning::{
     lightning_spec, shock_mine_lightning, spawn_impact_lightning, DetRand, LightningSpec,
     LightningTarget, LIGHTNING_BULLET_AIR, LIGHTNING_BULLET_ALL, LIGHTNING_BULLET_GROUND,

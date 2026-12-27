@@ -1,28 +1,13 @@
-//! Mindustry logic execution — phase 1 subset of the official LExecutor.
+//! Processors store compressed source. Compilation preserves instruction
+//! indices so jumps, waits and invalid statements share the same program
+//! counter. Runtime values distinguish numbers, content, references into
+//! the live world and the processor's reusable query results.
 //!
-//! The official client ships the processor program as SOURCE CODE inside the
-//! compressed config container (`LogicBlock.compress`, verified in
-//! target/audit/logic_bytecode_158.md); the server compiles it locally with
-//! `LAssembler` + `LParser` and runs `LExecutor` every tick. This module ports
-//! that pipeline for the statements that matter most in real factories and
-//! defenses:
-//!
-//!   set, op, read, write, jump, wait, getlink, sensor, print, printchar,
-//!   draw/drawflush, printflush, control(enabled), setrate, end, stop,
-//!   packcolor, unpackcolor,
-//!   label
-//!
-//! Every other statement compiles to a `NoOp` that preserves instruction
-//! indices (so jump targets stay aligned) and warns once. Object values are
-//! buildings and units: `ubind` binds units round-robin from the processor
-//! team's candidates (P0-02, official UnitBindI semantics), and unit objects
-//! flow through radar/fetch/sensor/ucontrol.
-//!
-//! Numeric semantics mirror LogicOp.java / ConditionOp.java exactly (verified
-//! against the v158.1 source): double math, `equal` with 0.000001 epsilon,
-//! strictEqual on object identity, unary ops, degrees for trig.
+//! World processors can inspect and edit authoritative state. Permission
+//! checks run before resolving a target or mutating the world.
 
 mod builder;
+mod bullet;
 mod compiler;
 mod container;
 mod control;

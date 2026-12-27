@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 type Point = (f32, f32);
 
 #[derive(Clone, Copy)]
-pub(super) struct Owner {
+pub(crate) struct Owner {
     pub team: u8,
     pub unit: i32,
     pub building: Option<i32>,
@@ -85,7 +85,13 @@ fn cap(pierce: bool, stats: &BulletStats) -> u8 {
     }
 }
 
-pub(super) struct Shot {
+#[derive(Clone, Copy)]
+enum Creation {
+    Replicated,
+    Processor { parent_velocity: Option<Point> },
+}
+
+pub(crate) struct Shot {
     pub owner: Owner,
     pub kind: i16,
     pub at: Point,
@@ -114,6 +120,36 @@ impl Shot {
         out: &dyn FrameEmit,
         unit: Option<&crate::network::world::EnemyUnit>,
         aim: Point,
+    ) -> Option<i32> {
+        self.launch_as(world, out, unit, aim, Creation::Replicated)
+    }
+
+    /// A processor executes on both peers. A second createBullet RPC
+    /// would duplicate the round and each child on the client.
+    pub(crate) fn launch_scripted(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        unit: Option<&crate::network::world::EnemyUnit>,
+        aim: Point,
+        parent_velocity: Option<Point>,
+    ) -> Option<i32> {
+        self.launch_as(
+            world,
+            out,
+            unit,
+            aim,
+            Creation::Processor { parent_velocity },
+        )
+    }
+
+    fn launch_as(
+        self,
+        world: &DynamicWorld,
+        out: &dyn FrameEmit,
+        unit: Option<&crate::network::world::EnemyUnit>,
+        aim: Point,
+        creation: Creation,
     ) -> Option<i32> {
         let Self {
             owner,
@@ -148,7 +184,12 @@ impl Shot {
                     * fire_damage_rule(world, owner.team, false)
             },
         );
-        let velocity = unit.map_or_else(|| owner.velocity(world), |u| (u.velocity_x, u.velocity_y));
+        let velocity = match creation {
+            Creation::Processor {
+                parent_velocity: Some(v),
+            } => v,
+            _ => unit.map_or_else(|| owner.velocity(world), |u| (u.velocity_x, u.velocity_y)),
+        };
         let collision = bullet_collision(kind);
         let mut p = Projectile {
             target_id: -1,
@@ -209,18 +250,21 @@ impl Shot {
             p.target_y = at.1 + y;
         }
         let (angle, speed) = p.emission().unwrap_or((angle, speed));
-        if let Ok(payload) = encode_create_bullet_payload(
-            kind,
-            owner.team,
-            at.0,
-            at.1,
-            angle,
-            p.damage,
-            speed,
-            p.lifetime_scale,
-        ) {
-            if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
+        if matches!(creation, Creation::Replicated) {
+            if let Ok(payload) = encode_create_bullet_payload(
+                kind,
+                owner.team,
+                at.0,
+                at.1,
+                angle,
+                p.damage,
+                speed,
+                p.lifetime_scale,
+            ) {
+                if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false)
+                {
+                    out.broadcast(frame);
+                }
             }
         }
         world.projectiles.insert(id, p);
@@ -242,7 +286,7 @@ impl Shot {
                 life: 1.0,
                 damage: None,
             }
-            .launch(world, out, unit, (-1.0, -1.0));
+            .launch_as(world, out, unit, (-1.0, -1.0), creation);
         }
         super::beams::fire(world, out, id, b, heading);
         if b.lightning_bullet {

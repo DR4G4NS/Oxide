@@ -1375,6 +1375,7 @@ impl<'a> WorldView<'a> {
             }
         }
         match of.objval {
+            LObject::Bullet(id) => self.set_bullet_prop(id, key, value),
             LObject::Unit(id) => self.set_unit_prop(id, key, value),
             LObject::Building(pos) => self.set_building_prop(pos, key, value),
             _ => {}

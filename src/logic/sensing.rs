@@ -220,6 +220,7 @@ impl WorldView<'_> {
 
     pub fn content_sensor(&self, target: &LObject, content: &LObject) -> SensorValue {
         match *target {
+            LObject::Bullet(_) => num(0.),
             LObject::Unit(id) => {
                 let standard = self.world.enemies.get(&id);
                 let core;
@@ -343,6 +344,7 @@ impl WorldView<'_> {
             _ => {}
         }
         match &target.objval {
+            LObject::Bullet(id) => self.bullet_sensor(*id, item),
             LObject::Unit(id) => self.unit_sensor(*id, item),
             LObject::Building(pos) => self
                 .sensed_building(*pos)

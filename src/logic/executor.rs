@@ -19,11 +19,12 @@ pub(crate) const MAX_DISPLAY_BUFFER: usize = 1024;
 /// append past it.
 const MAX_TEXT_BUFFER: usize = 400;
 
-/// Object value carried by a variable. Phase 1 knows buildings and strings.
+/// Object value carried by a logic variable.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LObject {
     Null,
     Query(super::query::Results),
+    Bullet(i32),
     /// Building position (packed (x << 16) | y).
     Building(i32),
     /// Unit id (logic-bound units).
@@ -242,6 +243,7 @@ pub enum Instr {
     /// only (FetchStatement.privileged() == true).
     Fetch(crate::logic::ops::FetchKind, usize, Expr, Expr, Expr),
     Query(Box<super::query::QuerySpec>),
+    Bullet(Box<super::bullet::Spec>),
     /// format value — official FormatI: substitute the LAST `{n}` in the
     /// runtime textBuffer with the formatted value.
     Format(Expr),
@@ -1485,6 +1487,14 @@ pub fn run_instruction(
             let object = kind.lookup(state.eval(index).num() as i32);
             state.write_sensor(*result, SensorValue::Obj(object));
         }
+        Instr::Bullet(spec) => {
+            if let Some(view) = world.filter(|_| state.privileged) {
+                let args = std::array::from_fn(|i| state.eval(&spec.operands[i]));
+                if let Some(obj) = view.spawn_bullet(&args) {
+                    state.write_sensor(spec.result, SensorValue::Obj(obj));
+                }
+            }
+        }
         Instr::Query(spec) => {
             if state.privileged {
                 if let Some(w) = world {
@@ -1890,7 +1900,7 @@ pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
             other => return format!("team#{other}"),
         }
         .to_string(),
-        LObject::Query(_) => "[object]".to_string(),
+        LObject::Query(_) | LObject::Bullet(_) => "[object]".to_string(),
         LObject::Null => "null".to_string(),
     }
 }

@@ -401,7 +401,6 @@ fn is_structural_or_client_noop(name: &str) -> bool {
             | "end"
             | "noop"
             | "sync"
-            | "bullet"
             | "cutscene"
             | "effect"
             | "playsound"
@@ -954,6 +953,20 @@ impl Assembler {
                 self.warn_unsupported("lookup");
                 Instr::NoOp
             }
+            "bullet" => {
+                let result = self.var(args.first().map_or("result", String::as_str));
+                let defaults = [
+                    "@dagger", "0", "x", "y", "angle", "null", "null", "-1", "1", "1", "-1", "-1",
+                ];
+                let operands = std::array::from_fn(|i| {
+                    let token = args
+                        .get(i + 1)
+                        .cloned()
+                        .unwrap_or_else(|| defaults[i].to_owned());
+                    self.expr(std::slice::from_ref(&token))
+                });
+                Instr::Bullet(Box::new(super::bullet::Spec { result, operands }))
+            }
             "query" => {
                 use super::query::{Kind, QuerySpec};
                 let circle = match args.first().map(String::as_str).unwrap_or("circle") {
@@ -1323,8 +1336,8 @@ impl Assembler {
             "label" | "noop" => Instr::NoOp,
             // Official LStatements that are client-visual or processor-local
             // no-ops on a dedicated server (vanilla headless skips the FX).
-            "bullet" | "cutscene" | "effect" | "playsound" | "playmusic" | "makemarker"
-            | "setmarker" | "localeprint" | "clientdata" => Instr::NoOp,
+            "cutscene" | "effect" | "playsound" | "playmusic" | "makemarker" | "setmarker"
+            | "localeprint" | "clientdata" => Instr::NoOp,
             _ => {
                 self.warn_unsupported(name);
                 Instr::NoOp

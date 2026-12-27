@@ -226,7 +226,9 @@ impl Projectile {
             vx,
             vy,
             age: if stats.instant_disappear {
-                lifetime + 1.0
+                // BulletType.init uses the type's lifetime, even when the
+                // caller supplied a separate scale to the new instance.
+                stats.lifetime + 1.0
             } else {
                 0.0
             },

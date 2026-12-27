@@ -18,6 +18,7 @@ fn encoded(value: SensorValue) -> String {
             LObject::Unit(_) => "self".to_owned(),
             LObject::Building(pos) => format!("building {pos}"),
             LObject::Str(s) => format!("string {s}"),
+            LObject::Bullet(id) => format!("bullet {id}"),
             LObject::Query(seq) => format!("sequence {}", seq.len()),
         },
     }

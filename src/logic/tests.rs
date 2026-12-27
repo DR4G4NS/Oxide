@@ -1,4 +1,5 @@
 mod area;
+mod bullet;
 mod control;
 mod detonations;
 mod io;
@@ -458,7 +459,6 @@ fn noop_compiles_silently() {
 fn vanilla_client_statements_compile_as_silent_noops() {
     for source in [
         "sync 1",
-        "bullet @flare 0 0 0 0 0 0 0",
         "cutscene pan 0 0 0 0",
         "effect warn 0 0 0 @copper",
         "playsound shoot 0 0 1 1 0",
