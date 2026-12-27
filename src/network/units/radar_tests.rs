@@ -15,6 +15,8 @@ fn player_radar_sensors_follow_the_active_body_and_hide_an_abandoned_core() {
     w.players.insert(
         core,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: s.uuid.clone(),
             player_id: s.id,

@@ -10,7 +10,6 @@ use crate::{
     game::{arc_cos, arc_sin, content::unit_movement},
     network::{
         combat::unit_collision_layer,
-        wire::unit_control::player_core_unit_content_id,
         world::{ControlledUnit, DynamicWorld},
     },
     state::physics::{Layer, Physics},
@@ -56,10 +55,17 @@ fn roster(world: &DynamicWorld) -> Vec<Body> {
         .players
         .iter()
         .filter(|p| !p.dead)
-        .map(|p| (p.unit_id, p.team, p.x, p.y))
+        .map(|p| {
+            (
+                p.unit_id,
+                crate::network::combat::avatar::core_ship_type(world, &p),
+                p.x,
+                p.y,
+            )
+        })
         .collect::<Vec<_>>();
     avatars.sort_unstable_by_key(|p| p.0);
-    for (id, team, x, y) in avatars {
+    for (id, kind, x, y) in avatars {
         if world
             .player_sessions
             .get(&id)
@@ -67,7 +73,7 @@ fn roster(world: &DynamicWorld) -> Vec<Body> {
         {
             continue;
         }
-        let kind = player_core_unit_content_id(world, team, x, y);
+
         add(
             id,
             kind,

@@ -32,6 +32,8 @@ fn pilot(core: i16) -> (DynamicWorld, SessionPlayer) {
         },
     );
     let state = PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         uuid: player.uuid.clone(),
         unit_id: player.unit_id,
         player_id: player.id,
@@ -59,7 +61,7 @@ fn capture(world: &DynamicWorld, player: &SessionPlayer, n: usize, records: &mut
     let id = player.unit_id;
     let state = world.players.get(&id).unwrap().clone();
     let kind = payload_carrier(world, player).unwrap().unit_type;
-    let hit = avatar::hittable_size(world, 1, 80., 80., !state.payloads.is_empty());
+    let hit = avatar::hittable_size(kind, !state.payloads.is_empty());
     assert_eq!(hit.is_some(), n > 0);
     assert_eq!(state.payloads.len(), n);
     assert_eq!(
@@ -291,4 +293,170 @@ fn avatar_checkpoint_rejects_oversize_or_enemy_cargo_and_preserves_dynamic_statu
         assert_eq!(loaded.statuses[0].time, f32::MAX);
     }
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn privileged_writes_keep_the_pilot_and_each_controlled_body_in_sync() {
+    use crate::{
+        game::unit_types::{unit_player_controllable, unit_stats},
+        logic::{LVar, SetPropKey},
+        network::{codec::Writes, units::unit_fields::write_statuses},
+    };
+    let mut records = Vec::new();
+    let mut count = 0;
+    let kinds = (339..=344).map(|b| (b, None)).chain(
+        (0..70)
+            .filter(|&k| unit_player_controllable(k))
+            .map(|k| (339, Some(k))),
+    );
+    for (block, kind) in kinds {
+        let (world, mut actor) = pilot(block);
+        let id = if let Some(kind) = kind {
+            let stats = unit_stats(kind).unwrap();
+            world.enemies.insert(
+                10,
+                EnemyUnit {
+                    id: 10,
+                    unit_type: kind,
+                    entity_class: stats.entity_class,
+                    team: 1,
+                    health: stats.health,
+                    x: 80.,
+                    y: 80.,
+                    move_speed: stats.speed,
+                    status_effect: -1,
+                    authority: UnitAuthority::Command,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                apply_unit_control(&world, &mut actor, 2, 10),
+                Some(ControlledUnit::Core)
+            );
+            10
+        } else {
+            actor.unit_id
+        };
+        let kind = payload_carrier(&world, &actor).unwrap().unit_type;
+        records.write_s(kind).unwrap();
+        records.write_bool(id == actor.unit_id).unwrap();
+        let view = WorldView {
+            world: &world,
+            processor_pos: pos(4, 5),
+            out: &NOOP,
+        };
+        let obj = LVar::new_obj("", LObject::Unit(id));
+        let set = |access, value| {
+            view.set_prop(&SetPropKey::Access(access), &obj, &LVar::new_num("", value))
+        };
+        for team in [
+            LVar::new_num("", 260.),
+            LVar::new_obj("", LObject::Team(3)),
+            LVar::new_num("", -1.),
+            LVar::new_obj("", LObject::Item(0)),
+        ] {
+            view.set_prop(&SetPropKey::Access(LAccess::Team), &obj, &team);
+            let body = payload_carrier(&world, &actor).unwrap();
+            let pilot = world.players.get(&actor.unit_id).unwrap().clone();
+            assert_eq!(pilot.team, body.team);
+            assert_eq!(
+                world.player_profiles.get(&actor.uuid).unwrap().team,
+                pilot.team
+            );
+            assert_eq!(body.unit_type, kind);
+            records.write_b(body.team).unwrap();
+            records.write_b(pilot.team).unwrap();
+        }
+        for (access, value) in [
+            (LAccess::Health, 175.25),
+            (LAccess::Shield, 50.),
+            (LAccess::X, 13.25),
+            (LAccess::Y, 16.5),
+            (LAccess::VelocityX, -1.25),
+            (LAccess::VelocityY, 2.75),
+            (LAccess::Rotation, 254.),
+            (LAccess::Flag, -1234.875),
+            (LAccess::Speed, 28.5),
+            (LAccess::Armor, 3.75),
+        ] {
+            set(access, value);
+        }
+        view.set_prop(&SetPropKey::Item(1), &obj, &LVar::new_num("", 33.5));
+        let body = payload_carrier(&world, &actor).unwrap();
+        let active = world.player_sessions.get(&actor.unit_id).unwrap().clone();
+        assert_eq!(
+            (active.x, active.y, active.rotation),
+            (body.x, body.y, body.rotation)
+        );
+        assert_eq!(
+            (active.velocity_x, active.velocity_y),
+            (body.velocity_x, body.velocity_y)
+        );
+        assert_eq!(active.carried_amount, body.items.first().map_or(0, |p| p.1));
+        assert_eq!(
+            view.unit_sensor(id, LAccess::Type),
+            SensorValue::Obj(LObject::UnitType(kind))
+        );
+        assert_eq!(
+            view.unit_sensor(id, LAccess::Controlled),
+            SensorValue::Num(if body.entity_class == 2 { 0. } else { 2. })
+        );
+        assert_eq!(
+            view.unit_sensor(id, LAccess::Flag),
+            SensorValue::Num(-1234.875)
+        );
+        for v in [
+            body.health,
+            body.shield,
+            body.x,
+            body.y,
+            body.velocity_x,
+            body.velocity_y,
+            body.rotation,
+        ] {
+            records.write_f(v).unwrap();
+        }
+        records.write_d(body.flag).unwrap();
+        records.write_i(active.carried_amount).unwrap();
+        records.write_s(active.carried_item).unwrap();
+        let mut status = vec![];
+        write_statuses(
+            &mut status,
+            &body.statuses,
+            body.status_effect,
+            body.status_duration,
+        )
+        .unwrap();
+        records.write_i(status.len() as i32).unwrap();
+        records.extend(status);
+        for seconds in [2.5, 1.25, 0.] {
+            view.set_prop(&SetPropKey::Status(1), &obj, &LVar::new_num("", seconds));
+            let SensorValue::Num(s) = view.content_sensor(&obj.objval, &LObject::Status(1)) else {
+                panic!()
+            };
+            records.write_f(s as f32).unwrap();
+        }
+        if id == actor.unit_id {
+            let state = world.players.get(&id).unwrap().clone();
+            let packet =
+                encode_initial_entity_snapshot_in(&active, Some(&state), Some(&world)).unwrap();
+            records.extend(packet);
+            set(LAccess::Health, 0.);
+            assert!(world.players.get(&id).unwrap().dead);
+            assert!(world.player_profiles.get(&actor.uuid).unwrap().dead);
+        } else {
+            let state = world.players.get(&actor.unit_id).unwrap();
+            assert_eq!((state.health, state.shield, state.flag), (150., 0., 0.));
+            assert!(state.statuses.is_empty());
+        }
+        count += 1;
+    }
+    assert_eq!(count, 66);
+    if let Some(dir) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
+        std::fs::write(
+            std::path::PathBuf::from(dir).join("pilot-properties.bin"),
+            records,
+        )
+        .unwrap();
+    }
 }

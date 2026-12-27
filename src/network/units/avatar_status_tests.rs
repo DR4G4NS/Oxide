@@ -16,6 +16,8 @@ fn joined() -> (DynamicWorld, i32) {
     world.players.insert(
         id,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: actor.uuid.clone(),
             player_id: actor.id,

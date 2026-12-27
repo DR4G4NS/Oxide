@@ -254,6 +254,7 @@ pub(super) fn compare_status_fixture(fixture: &Value) -> Result<(), String> {
     apply(&mut u, STATUS_DYNAMIC, f32::INFINITY);
     if let Some(entry) = u.statuses.first_mut() {
         entry.dynamic = Some(DynamicStatus {
+            stationary_speed: None,
             speed: 2.0,
             health: 0.5,
             damage: 3.0,

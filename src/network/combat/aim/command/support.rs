@@ -57,9 +57,7 @@ pub(crate) fn threatened_site(world: &DynamicWorld, u: &EnemyUnit, at: Point) ->
     }
     if world.players.iter().any(|p| {
         p.team != 0 && p.team != u.team && !p.dead && {
-            let kind = crate::network::wire::unit_control::player_core_unit_content_id(
-                world, p.team, p.x, p.y,
-            );
+            let kind = crate::network::combat::avatar::core_ship_type(world, &p);
             overlaps(p.x, p.y, crate::network::combat::unit_hit_size(kind) / 2.)
         }
     }) {

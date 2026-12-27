@@ -157,14 +157,23 @@ impl Frame {
             .players
             .iter()
             .filter(|p| !p.dead)
-            .map(|p| (p.unit_id, p.team, p.x, p.y, !p.payloads.is_empty()))
+            .map(|p| {
+                (
+                    p.unit_id,
+                    p.team,
+                    crate::network::combat::avatar::core_ship_type(w, &p),
+                    p.x,
+                    p.y,
+                    !p.payloads.is_empty(),
+                )
+            })
             .collect();
         players.sort_unstable_by_key(|p| p.0);
-        for (id, team, x, y, loaded) in players {
+        for (id, team, kind, x, y, loaded) in players {
             if possessed_unit_id(w, id).is_some() {
                 continue;
             }
-            if let Some(size) = avatar::hittable_size(w, team, x, y, loaded) {
+            if let Some(size) = avatar::hittable_size(kind, loaded) {
                 insert(
                     team,
                     size,

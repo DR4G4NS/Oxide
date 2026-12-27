@@ -118,13 +118,21 @@ pub(super) fn unit_line_targets(
             .players
             .iter()
             .filter(|p| !p.dead && p.team != team)
-            .map(|p| (p.unit_id, p.team, p.x, p.y, !p.payloads.is_empty()))
+            .map(|p| {
+                (
+                    p.unit_id,
+                    crate::network::combat::avatar::core_ship_type(world, &p),
+                    p.x,
+                    p.y,
+                    !p.payloads.is_empty(),
+                )
+            })
             .collect();
-        for (id, side, x, y, loaded) in players {
+        for (id, kind, x, y, loaded) in players {
             if possessed_unit_id(world, id).is_some() {
                 continue;
             }
-            let Some(size) = super::avatar::hittable_size(world, side, x, y, loaded) else {
+            let Some(size) = super::avatar::hittable_size(kind, loaded) else {
                 continue;
             };
             if let Some(t) = intersect(from, to, (x, y), (size + collision.hit_size) * 0.5) {
@@ -1620,14 +1628,22 @@ impl AreaDamage {
                 .players
                 .iter()
                 .filter(|p| !p.dead && Some(p.team) != ignore)
-                .map(|p| (p.unit_id, p.team, p.x, p.y, !p.payloads.is_empty()))
+                .map(|p| {
+                    (
+                        p.unit_id,
+                        crate::network::combat::avatar::core_ship_type(world, &p),
+                        p.x,
+                        p.y,
+                        !p.payloads.is_empty(),
+                    )
+                })
                 .collect();
-            for (id, side, px, py, loaded) in players {
+            for (id, kind, px, py, loaded) in players {
                 if possessed_unit_id(world, id).is_some() {
                     continue;
                 }
-                let Some(amount) = super::avatar::hittable_size(world, side, px, py, loaded)
-                    .and_then(|size| scale(px, py, size))
+                let Some(amount) =
+                    super::avatar::hittable_size(kind, loaded).and_then(|size| scale(px, py, size))
                 else {
                     continue;
                 };
@@ -1897,15 +1913,20 @@ pub(crate) fn apply_emp_bullet_effects(
         .players
         .iter()
         .filter(|p| !p.dead && p.team != team)
-        .map(|p| (p.unit_id, p.x, p.y, p.team))
+        .map(|p| {
+            (
+                p.unit_id,
+                p.x,
+                p.y,
+                crate::network::combat::avatar::core_ship_type(world, &p),
+                !p.payloads.is_empty(),
+            )
+        })
         .collect();
-    for (id, px, py, player_team) in players {
-        let kind = crate::network::wire::unit_control::player_core_unit_content_id(
-            world,
-            player_team,
-            px,
-            py,
-        );
+    for (id, px, py, kind, loaded) in players {
+        if super::avatar::hittable_size(kind, loaded).is_none() {
+            continue;
+        }
         if possessed_unit_id(world, id).is_none()
             && unshielded(px, py, crate::game::content::unit_movement(kind).hit_size)
         {
@@ -2059,6 +2080,15 @@ pub(crate) fn simulate_player_combat(
                 // Respawn on the player's OWN team core (PvP/Attack maps
                 // carry one core per team; fallback: the sharded core).
                 let (core_x, core_y) = core_world_for_team(world, player.team);
+                player.core_kind = Some(
+                    crate::network::wire::unit_control::player_core_unit_content_id(
+                        world,
+                        player.team,
+                        core_x,
+                        core_y,
+                    ),
+                );
+                player.flag = 0.;
                 player.health = super::avatar::spawn_health(world, player.team, core_x, core_y);
                 player.x = core_x;
                 player.y = core_y;

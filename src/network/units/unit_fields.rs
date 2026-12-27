@@ -1,5 +1,5 @@
 //! Unit fields shared by the save and entity sync encoders.
-use crate::game::status::{ActiveStatus, DynamicStatus, STATUS_DYNAMIC};
+use crate::game::status::{ActiveStatus, DynamicStatus, StationarySpeed, STATUS_DYNAMIC};
 use crate::network::codec::{Reads, Writes};
 use crate::network::world::EnemyUnit;
 use std::io::{Error, ErrorKind, Result};
@@ -57,7 +57,11 @@ pub(crate) fn write_statuses(
         let values = [
             data.damage,
             data.health,
-            data.speed,
+            match data.stationary_speed {
+                Some(StationarySpeed::Infinite) => f32::INFINITY,
+                Some(StationarySpeed::Undefined) => f32::NAN,
+                None => data.speed,
+            },
             data.reload,
             data.build_speed,
             data.drag,
@@ -102,11 +106,22 @@ pub(crate) fn read_statuses(input: &mut impl Reads) -> Result<Vec<ActiveStatus>>
                     "unknown dynamic status field",
                 ));
             }
+            let mut stationary_speed = None;
             let mut value = |bit: u8| -> Result<f32> {
                 if flags & (1 << bit) == 0 {
                     return Ok(1.0);
                 }
                 let value = input.read_f()?;
+                // The save reader checks the unit type immediately after
+                // the status list, when its content ID becomes available.
+                if bit == 2 && (value == f32::INFINITY || value.to_bits() == f32::NAN.to_bits()) {
+                    stationary_speed = Some(if value.is_nan() {
+                        StationarySpeed::Undefined
+                    } else {
+                        StationarySpeed::Infinite
+                    });
+                    return Ok(1.);
+                }
                 if !value.is_finite() {
                     return Err(Error::new(
                         ErrorKind::InvalidData,
@@ -123,6 +138,7 @@ pub(crate) fn read_statuses(input: &mut impl Reads) -> Result<Vec<ActiveStatus>>
                 build_speed: value(4)?,
                 drag: value(5)?,
                 armor_override: (flags & 64 != 0).then(|| value(6)).transpose()?,
+                stationary_speed,
             });
         }
         entries.push(status);

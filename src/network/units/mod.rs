@@ -1596,6 +1596,8 @@ mod possession_tests {
 
     fn combat(session: &crate::network::world::SessionPlayer, team: u8) -> PlayerCombatState {
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,

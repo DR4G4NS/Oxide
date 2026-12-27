@@ -211,12 +211,9 @@ pub(crate) fn withdraw_items_to_player(
         return None;
     }
     let content = match player.controlled_unit {
-        ControlledUnit::Core => crate::network::wire::unit_control::player_core_unit_content_id(
-            world,
-            player_team(world, player),
-            player.x,
-            player.y,
-        ),
+        ControlledUnit::Core => {
+            crate::network::combat::avatar::session_kind(world, player, player_team(world, player))
+        }
         ControlledUnit::Standard(id) => world.enemies.get(&id)?.unit_type,
         ControlledUnit::Building(_) => return None,
     };
@@ -328,11 +325,9 @@ pub(crate) fn unit_clear_session_player(
         .map(|combat| combat.team)
         .unwrap_or(1);
     let possessing = matches!(player.controlled_unit, ControlledUnit::Standard(_));
-    let docked = player.docked_type.unwrap_or_else(|| {
-        crate::network::wire::unit_control::player_core_unit_content_id(
-            world, team, player.x, player.y,
-        )
-    });
+    let docked = player
+        .docked_type
+        .unwrap_or_else(|| crate::network::combat::avatar::session_kind(world, player, team));
     if possessing && crate::game::unit_types::core_unit_dock(docked) {
         let (x, y, rotation) = match player.controlled_unit {
             ControlledUnit::Standard(id) => world
@@ -351,6 +346,11 @@ pub(crate) fn unit_clear_session_player(
         if let Some(mut combat) = world.players.get_mut(&player.unit_id) {
             combat.x = x;
             combat.y = y;
+            combat.flag = 0.;
+            combat.core_kind = Some(docked);
+            combat.payloads.clear();
+            combat.shield = 0.;
+            crate::network::units::StatusContainer::clear_statuses(&mut *combat);
             combat.health = enemy_spec(docked)
                 .map(|spec| spec.health)
                 .unwrap_or(combat.health);
@@ -375,6 +375,15 @@ pub(crate) fn respawn_session_player(
         .max(2_500_000);
     let (core_x, core_y) = core_world_for_team(world, combat.team);
     combat.unit_id = new_unit_id;
+    combat.core_kind = Some(
+        crate::network::wire::unit_control::player_core_unit_content_id(
+            world,
+            combat.team,
+            core_x,
+            core_y,
+        ),
+    );
+    combat.flag = 0.;
     combat.x = core_x;
     combat.y = core_y;
     world.game_state.extras.weapons.remove(&old_unit_id);

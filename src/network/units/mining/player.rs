@@ -6,10 +6,7 @@ use crate::{
     network::{
         buildings::plans::active_build_target,
         outbound::FrameEmit,
-        wire::{
-            auth::player_team, encode_transfer_item_to_frame,
-            unit_control::player_core_unit_content_id,
-        },
+        wire::{auth::player_team, encode_transfer_item_to_frame},
         world::{ControlledUnit, DynamicWorld, EnemyUnit, SessionPlayer, UnitAuthority},
     },
     state::game_state::MinedItem,
@@ -40,7 +37,7 @@ fn body(world: &DynamicWorld, actor: &SessionPlayer) -> Option<EnemyUnit> {
             let team = player_team(world, actor);
             let mut unit = EnemyUnit {
                 id: actor.unit_id,
-                unit_type: player_core_unit_content_id(world, team, actor.x, actor.y),
+                unit_type: crate::network::combat::avatar::session_kind(world, actor, team),
                 x: actor.x,
                 y: actor.y,
                 team,

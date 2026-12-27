@@ -704,6 +704,10 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && player.y.is_finite()
             && (-128.0..=(map_width as f32 * 8.0 + 128.0)).contains(&player.x)
             && (-128.0..=(map_height as f32 * 8.0 + 128.0)).contains(&player.y)
+            && player.flag.is_finite()
+            && player.core_kind.is_none_or(|kind| {
+                (339..=344).any(|b| crate::game::unit_types::core_block_unit_type(b) == Some(kind))
+            })
             && player.health.is_finite()
             && (0.0..=max_core_health).contains(&player.health)
             && player.shield.is_finite()
@@ -727,6 +731,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         if player.health <= 0.0 {
             player.dead = true;
         }
+        let capacity = player.core_kind.map_or(max_hold, payload_capacity);
         // Keep a valid login profile even when an old save holds invalid cargo.
         if player.dead
             || player.payloads.len() > crate::engine::save_io::MAX_CARRIED_PAYLOADS
@@ -739,7 +744,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 .iter()
                 .map(crate::network::economy::payload::payload_used_of)
                 .sum::<f32>()
-                > max_hold + 0.001
+                > capacity + 0.001
         {
             player.payloads.clear();
         }

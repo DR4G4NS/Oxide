@@ -7,7 +7,6 @@ use crate::network::world::{ControlledUnit, DynamicWorld, SessionPlayer};
 use crate::network::buildings::construction::{dynamic_at, effective_block};
 use crate::network::units::StatusContainer;
 use crate::network::wire::auth::player_team;
-use crate::network::wire::unit_control::player_core_unit_content_id;
 
 /// NetServer accepts a retransmission of the current sequence. Only an
 /// older sequence drops the entire packet, including the manual controls.
@@ -179,11 +178,10 @@ pub(crate) fn apply_controlled_client_snapshot(
                 apply_client_snapshot_with_speed(player, snapshot, strict, elapsed_ms, speed, false)
             } else {
                 let floor = crate::network::combat::floor_at(world, player.x, player.y);
-                let content = player_core_unit_content_id(
+                let content = crate::network::combat::avatar::session_kind(
                     world,
+                    player,
                     player_team(world, player),
-                    player.x,
-                    player.y,
                 );
                 player.weapon_aim = Some(aim::player_pointer(content, player.x, player.y, cursor));
                 let stats = crate::game::unit_types::unit_stats(content)?;
@@ -197,7 +195,18 @@ pub(crate) fn apply_controlled_client_snapshot(
                 } else {
                     stats.speed * crate::game::content::floor_speed_multiplier(floor)
                 };
-                apply_client_snapshot_with_speed(player, snapshot, strict, elapsed_ms, speed, false)
+                let status = world
+                    .players
+                    .get(&player.unit_id)
+                    .map_or(1., |p| p.status_aggregate().speed);
+                apply_client_snapshot_with_speed(
+                    player,
+                    snapshot,
+                    strict,
+                    elapsed_ms,
+                    speed * status,
+                    false,
+                )
             }
         }
         ControlledUnit::Standard(unit_id) => {

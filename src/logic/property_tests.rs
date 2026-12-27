@@ -252,13 +252,10 @@ fn unit_properties_preserve_dynamic_fields_and_status_durations_in_seconds() {
         |key, value| view.set_prop(&SetPropKey::Access(key), &target, &LVar::new_num("", value));
     let mut frames = 0;
     for kind in 0..70 {
-        let spec = crate::game::unit_types::unit_stats(kind).unwrap();
         data.write_s(kind).unwrap();
         fresh_unit(&world, kind);
         for amount in [12.25, -1.25, 1400.] {
-            if spec.speed > 0. {
-                set(LAccess::Speed, amount);
-            }
+            set(LAccess::Speed, amount);
             set(LAccess::Armor, amount * 2.);
             let unit = world.enemies.get(&42).unwrap().clone();
             let encoded = serde_json::to_vec(&unit).unwrap();

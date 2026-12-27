@@ -143,13 +143,19 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact, ground_only: 
             .iter()
             .filter(|p| !p.dead && hit.ignore != Some(p.team))
             .filter_map(|p| {
-                hit.force(p.x, p.y)
-                    .map(|(d, _)| (p.unit_id, p.team, p.x, p.y, !p.payloads.is_empty(), d))
+                hit.force(p.x, p.y).map(|(d, _)| {
+                    (
+                        p.unit_id,
+                        crate::network::combat::avatar::core_ship_type(world, &p),
+                        !p.payloads.is_empty(),
+                        d,
+                    )
+                })
             })
             .collect();
-        for (id, team, x, y, loaded, damage) in players {
+        for (id, kind, loaded, damage) in players {
             if possessed_unit_id(world, id).is_none()
-                && super::super::avatar::hittable_size(world, team, x, y, loaded).is_some()
+                && super::super::avatar::hittable_size(kind, loaded).is_some()
             {
                 super::super::avatar::damage_avatar(world, out, id, damage, 1., -1, 0.);
             }

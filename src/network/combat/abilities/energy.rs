@@ -16,7 +16,7 @@ use crate::{
             unit_hit_size,
         },
         units::mining::heal_direct,
-        wire::{encode_build_health_update_frame, unit_control::player_core_unit_content_id},
+        wire::encode_build_health_update_frame,
         world::{ControlledUnit, ProjectileHit},
     },
 };
@@ -84,10 +84,20 @@ fn targets(world: &DynamicWorld, u: &EnemyUnit, s: &FieldStats, at: (f32, f32)) 
         .players
         .iter()
         .filter(|t| !t.dead)
-        .map(|t| (t.unit_id, t.team, t.x, t.y, t.health))
+        .map(|t| {
+            (
+                t.unit_id,
+                t.team,
+                crate::network::combat::avatar::core_ship_type(world, &t),
+                t.x,
+                t.y,
+                t.health,
+                !t.payloads.is_empty(),
+            )
+        })
         .collect();
     players.sort_by_key(|p| p.0);
-    for (id, team, x, y, hp) in players {
+    for (id, team, kind, x, y, hp, cargo) in players {
         if world
             .player_sessions
             .get(&id)
@@ -95,8 +105,8 @@ fn targets(world: &DynamicWorld, u: &EnemyUnit, s: &FieldStats, at: (f32, f32)) 
         {
             continue;
         }
-        let kind = player_core_unit_content_id(world, team, x, y);
-        record(ProjectileHit::Player(id), team, kind, (x, y), hp, false);
+
+        record(ProjectileHit::Player(id), team, kind, (x, y), hp, cargo);
     }
     let mut targets: Vec<_> = nearby::order(world, units)
         .into_iter()

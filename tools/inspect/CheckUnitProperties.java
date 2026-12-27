@@ -44,7 +44,7 @@ public final class CheckUnitProperties {
         if(in.readShort()!=type.id)throw new AssertionError("order "+type);
         fresh(type);
         for(double amount:new double[]{12.25,-1.25,1400}){
-            if(type.speed>0f)set(LAccess.speed,amount);
+            set(LAccess.speed,amount);
             set(LAccess.armor,amount*2.);
             dynamic(in);
         }

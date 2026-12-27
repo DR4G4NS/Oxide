@@ -352,13 +352,13 @@ fn in_flak_range(world: &DynamicWorld, team: u8, id: i16, x: f32, y: f32, range:
             !player.dead
                 && player.team != team
                 && crate::network::world::possessed_unit_id(world, player.unit_id).is_none()
+                && super::avatar::hittable_size(
+                    crate::network::combat::avatar::core_ship_type(world, &player),
+                    !player.payloads.is_empty(),
+                )
+                .is_some()
                 && hit(
-                    crate::network::wire::unit_control::player_core_unit_content_id(
-                        world,
-                        player.team,
-                        player.x,
-                        player.y,
-                    ),
+                    crate::network::combat::avatar::core_ship_type(world, &player),
                     player.x,
                     player.y,
                 )

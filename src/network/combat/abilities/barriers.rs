@@ -18,7 +18,6 @@ use crate::{
         },
         economy::lerp_delta,
         units::collision,
-        wire::unit_control::player_core_unit_content_id,
     },
 };
 type Point = (f32, f32);
@@ -240,10 +239,18 @@ impl Shield {
             .players
             .iter()
             .filter(|u| !u.dead && u.team != self.team && u.health > 0.)
-            .map(|u| (u.unit_id, u.x, u.y, u.team))
+            .map(|u| {
+                (
+                    u.unit_id,
+                    u.x,
+                    u.y,
+                    u.team,
+                    crate::network::combat::avatar::core_ship_type(world, &u),
+                )
+            })
             .collect();
         players.sort_by_key(|p| p.0);
-        for (id, x, y, team) in players {
+        for (id, x, y, team, kind) in players {
             if world
                 .player_sessions
                 .get(&id)
@@ -251,7 +258,7 @@ impl Shield {
             {
                 continue;
             }
-            let size = unit_hit_size(player_core_unit_content_id(world, team, x, y));
+            let size = unit_hit_size(kind);
             teams.entry(team).or_default().push(nearby::Entry {
                 x,
                 y,

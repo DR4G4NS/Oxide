@@ -596,6 +596,8 @@ pub async fn handle_tcp(
                     .get(&uuid)
                     .map(|profile| profile.clone())
                     .unwrap_or(PlayerCombatState {
+                        core_kind: None,
+                        flag: 0.,
                         payloads: Vec::new(),
                         uuid: uuid.clone(),
                         player_id,
@@ -615,23 +617,25 @@ pub async fn handle_tcp(
                     });
                 combat.player_id = player_id;
                 combat.unit_id = unit_id;
+                if combat.team != team {
+                    combat.core_kind = None;
+                    combat.payloads.clear();
+                }
+                combat.team = team;
+                let kind = crate::network::combat::avatar::core_ship_type(&world, &combat);
+                combat.core_kind = Some(kind);
                 if !combat.payloads.is_empty() {
-                    let kind = crate::network::wire::unit_control::player_core_unit_content_id(
-                        &world, team, combat.x, combat.y,
-                    );
                     let used: f32 = combat
                         .payloads
                         .iter()
                         .map(crate::network::economy::payload::payload_used_of)
                         .sum();
-                    if combat.team != team
-                        || combat.dead
+                    if combat.dead
                         || used > crate::network::economy::payload::payload_capacity(kind) + 0.001
                     {
                         combat.payloads.clear();
                     }
                 }
-                combat.team = team;
                 world.players.insert(unit_id, combat.clone());
                 world.player_profiles.insert(uuid.clone(), combat.clone());
                 world.persistence_dirty.store(true, Ordering::Relaxed);

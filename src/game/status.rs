@@ -38,8 +38,19 @@ impl From<(i16, f32)> for ActiveStatus {
     }
 }
 
+/// The Java multiplier divides by base speed. Two internal BlockUnit types
+/// have zero speed. Preserve the result for TypeIO without introducing
+/// non-finite values into movement, status aggregation or JSON.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum StationarySpeed {
+    Infinite,
+    Undefined,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DynamicStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stationary_speed: Option<StationarySpeed>,
     pub speed: f32,
     pub health: f32,
     pub damage: f32,
@@ -52,6 +63,7 @@ pub struct DynamicStatus {
 impl Default for DynamicStatus {
     fn default() -> Self {
         Self {
+            stationary_speed: None,
             speed: 1.0,
             health: 1.0,
             damage: 1.0,

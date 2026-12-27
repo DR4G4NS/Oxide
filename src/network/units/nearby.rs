@@ -242,10 +242,7 @@ pub(crate) struct Health {
 pub(crate) fn allied_health(world: &DynamicWorld, team: u8) -> Vec<Entry<Health>> {
     use crate::{
         game::unit_types::unit_stats,
-        network::{
-            combat::unit_hit_size, wire::unit_control::player_core_unit_content_id,
-            world::ControlledUnit,
-        },
+        network::{combat::unit_hit_size, world::ControlledUnit},
     };
     let mut entries = Vec::new();
     let mut push = |id: i32, core: bool, kind: i16, x: f32, y: f32, hp: f32| {
@@ -279,10 +276,18 @@ pub(crate) fn allied_health(world: &DynamicWorld, team: u8) -> Vec<Entry<Health>
         .players
         .iter()
         .filter(|p| p.team == team && !p.dead && p.health > 0.)
-        .map(|p| (p.unit_id, p.x, p.y, p.health))
+        .map(|p| {
+            (
+                p.unit_id,
+                p.x,
+                p.y,
+                p.health,
+                crate::network::combat::avatar::core_ship_type(world, &p),
+            )
+        })
         .collect();
     players.sort_by_key(|p| p.0);
-    for (id, x, y, hp) in players {
+    for (id, x, y, hp, kind) in players {
         if world
             .player_sessions
             .get(&id)
@@ -290,14 +295,7 @@ pub(crate) fn allied_health(world: &DynamicWorld, team: u8) -> Vec<Entry<Health>
         {
             continue;
         }
-        push(
-            id,
-            true,
-            player_core_unit_content_id(world, team, x, y),
-            x,
-            y,
-            hp,
-        );
+        push(id, true, kind, x, y, hp);
     }
 
     entries

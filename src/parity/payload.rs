@@ -587,6 +587,8 @@ fn run_payload_scenario(name: &str) -> PayloadScenarioOut {
             world.players.insert(
                 player.unit_id,
                 PlayerCombatState {
+                    core_kind: None,
+                    flag: 0.,
                     payloads: Vec::new(),
                     uuid: player.uuid.clone(),
                     player_id: player.id,

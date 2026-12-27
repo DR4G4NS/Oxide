@@ -804,7 +804,7 @@ impl crate::network::units::StatusContainer for PlayerCombatState {
         &self.statuses
     }
     fn unit_type_id(&self) -> i16 {
-        35 // core Alpha; player-specific immunities follow the possessed unit
+        self.core_kind.unwrap_or(35)
     }
     fn status_team(&self) -> u8 {
         self.team
@@ -813,7 +813,7 @@ impl crate::network::units::StatusContainer for PlayerCombatState {
         (&mut self.health, &mut self.shield)
     }
     fn avatar_position(&self) -> Option<(f32, f32)> {
-        Some((self.x, self.y))
+        self.core_kind.is_none().then_some((self.x, self.y))
     }
 }
 
@@ -1088,6 +1088,12 @@ impl WorldStore {
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct PlayerCombatState {
+    /// Core selection runs at spawn. Changing team, moving between cores or
+    /// upgrading a core must not turn an existing ship into a different type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_kind: Option<i16>,
+    #[serde(default)]
+    pub flag: f64,
     /// The separately synchronized core unit owns this hold. A possessed
     /// unit keeps its payloads in the ordinary entity table.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

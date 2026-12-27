@@ -305,17 +305,21 @@ fn nearest_player(world: &DynamicWorld, u: &EnemyUnit) -> Option<i32> {
 }
 
 fn follow_player(world: &DynamicWorld, u: &mut EnemyUnit, id: i32, dt: f32) {
-    let Some((x, y)) = world
+    let Some((x, y, kind)) = world
         .players
         .iter()
         .find(|p| p.unit_id == id && !p.dead && p.team == u.team)
-        .map(|p| (p.x, p.y))
+        .map(|p| {
+            (
+                p.x,
+                p.y,
+                crate::network::combat::avatar::core_ship_type(world, &p),
+            )
+        })
     else {
         return;
     };
-    let size = unit_hit_size(
-        crate::network::wire::unit_control::player_core_unit_content_id(world, u.team, x, y),
-    );
+    let size = unit_hit_size(kind);
     let d = size + unit_hit_size(u.unit_type) / 2. + 60.;
     steering::approach(world, u, (x, y), d, 100., u.elevation >= 0.09, dt);
 }

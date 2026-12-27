@@ -522,8 +522,13 @@ pub(super) fn player_for_view(
     let team = combat.map_or(1, |state| state.team);
     let (core_class_id, core_content_id) = world
         .map(|world| {
-            let content = crate::network::wire::unit_control::player_core_unit_content_id(
-                world, team, world_x, world_y,
+            let content = combat.map_or_else(
+                || {
+                    crate::network::wire::unit_control::player_core_unit_content_id(
+                        world, team, world_x, world_y,
+                    )
+                },
+                |c| crate::network::combat::avatar::core_ship_type(world, c),
             );
             core_unit_sync_ids(content)
         })
@@ -560,7 +565,7 @@ pub(super) fn player_for_view(
         entities.write_b(0)?; // player controller
         entities.write_i(player.id)?;
         entities.write_f(1.0)?; // elevation
-        entities.write_l(0)?; // flag (double 0 has the same wire representation)
+        entities.write_l(combat.map_or(0, |c| c.flag.to_bits() as i64))?;
         entities.write_f(health)?;
         entities.write_bool(player.shooting && health > 0.0)?;
         entities.write_i(player.mining_position.unwrap_or(-1))?;

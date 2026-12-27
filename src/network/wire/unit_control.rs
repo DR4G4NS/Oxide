@@ -141,8 +141,9 @@ pub(crate) fn apply_unit_control(
                 snapshot
             };
             if previous == ControlledUnit::Core {
-                player.docked_type =
-                    Some(player_core_unit_content_id(world, team, player.x, player.y));
+                player.docked_type = Some(crate::network::combat::avatar::session_kind(
+                    world, player, team,
+                ));
             }
             player.x = incoming.x;
             player.y = incoming.y;

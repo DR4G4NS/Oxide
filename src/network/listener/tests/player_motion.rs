@@ -135,6 +135,8 @@ fn map_area_restricts_the_possessed_body_and_avatar_before_firing() {
         world.players.insert(
             id,
             PlayerCombatState {
+                core_kind: None,
+                flag: 0.,
                 payloads: Vec::new(),
                 player_id: session.id,
                 unit_id: id,

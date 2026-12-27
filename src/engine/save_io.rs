@@ -2044,6 +2044,18 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         0.0
     };
     let unit_type = input.read_s()?;
+    if statuses.iter().any(|s| {
+        s.dynamic
+            .as_ref()
+            .is_some_and(|d| d.stationary_speed.is_some())
+    }) && !crate::game::unit_types::unit_stats(unit_type)
+        .is_some_and(|s| s.speed == 0. && s.entity_class == class_id)
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "non-finite speed for mobile unit",
+        ));
+    }
     let current = revision == crate::network::units::controller::unit_save_revision(class_id);
     let update_building = if current || revision >= 3 {
         input.read_bool()?

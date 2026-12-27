@@ -3230,6 +3230,8 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
     player_profiles.insert(
         "saved-player".into(),
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "saved-player".into(),
             player_id: 100,
@@ -6969,6 +6971,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.players.insert(
         2_000_001,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "horizon-target".into(),
             player_id: 1_000_001,
@@ -7119,6 +7123,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             world.players.insert(
                 2_599_999,
                 PlayerCombatState {
+                    core_kind: None,
+                    flag: 0.,
                     payloads: Vec::new(),
                     uuid: "mace-pierce".into(),
                     player_id: 1_599_999,
@@ -7140,6 +7146,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             world.players.insert(
                 2_600_000,
                 PlayerCombatState {
+                    core_kind: None,
+                    flag: 0.,
                     payloads: Vec::new(),
                     uuid: "reign-pierce".into(),
                     player_id: 1_600_000,
@@ -7308,6 +7316,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         world.players.insert(
             id,
             PlayerCombatState {
+                core_kind: None,
+                flag: 0.,
                 payloads: Vec::new(),
                 uuid: format!("shared-pierce-{id}"),
                 player_id: id - 1_000_000,
@@ -7350,6 +7360,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.players.insert(
         2_600_001,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "antumbra-splash".into(),
             player_id: 1_600_001,
@@ -7539,6 +7551,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         world.players.insert(
             id,
             PlayerCombatState {
+                core_kind: None,
+                flag: 0.,
                 payloads: Vec::new(),
                 uuid: format!("omura-rail-{id}"),
                 player_id: id - 1_000_000,
@@ -7704,6 +7718,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.players.insert(
         2_700_100,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "aegires-field-target".into(),
             player_id: 1_700_100,
@@ -7857,6 +7873,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.players.insert(
         2_700_200,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "navanax-emp-target".into(),
             player_id: 1_700_200,
@@ -9277,6 +9295,8 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     world.players.insert(
         99,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "collision-player".into(),
             player_id: 99,
@@ -10500,6 +10520,8 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     world.players.insert(
         shooter.unit_id,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             player_id: shooter.id,
             unit_id: shooter.unit_id,
@@ -12603,6 +12625,8 @@ fn canvas_config_stores_packed_pixels_and_rejects_wrong_lengths() {
     world.players.insert(
         2_000_006,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "painter".into(),
             player_id: 1_000_006,
@@ -12710,6 +12734,8 @@ fn pvp_ownership_blocks_cross_team_config_and_break() {
     world.players.insert(
         2_000_005,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "team5".into(),
             player_id: 1_000_005,
@@ -13000,6 +13026,8 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
     world.players.insert(
         2_000_005,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "team5".into(),
             player_id: 1_000_005,
@@ -13073,6 +13101,8 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
     world.players.insert(
         2,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "team1".into(),
             player_id: 1,
@@ -13681,6 +13711,8 @@ fn pvp_command_authority_is_scoped_to_authenticated_actor_team() {
     *world.game_state.mode.write() = GameMode::Pvp;
 
     let combat = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         payloads: Vec::new(),
         uuid: format!("command-authority-{id}"),
         player_id: 1_100_000 + id,
@@ -14263,6 +14295,8 @@ fn pvp_assign_team_alternates_sharded_blue() {
         );
     }
     let player = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         payloads: Vec::new(),
         uuid: format!("pvp-{id}"),
         player_id: 1_000_000 + id,
@@ -14330,6 +14364,8 @@ fn pvp_two_joins_get_distinct_teams_when_two_cores() {
     world.players.insert(
         2_000_100,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "join-a".into(),
             player_id: 1_000_100,
@@ -14554,6 +14590,8 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
     let player = |id: i32, team: u8, x: f32| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         payloads: Vec::new(),
         uuid: format!("pvp-target-{id}"),
         player_id: 1_000_000 + id,
@@ -14682,6 +14720,8 @@ fn pvp_auto_pause_waits_for_two_teams() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
     let player = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         payloads: Vec::new(),
         uuid: format!("pause-{id}"),
         player_id: 1_000_000 + id,
@@ -14849,6 +14889,8 @@ fn pvp_snapshots_carry_real_teams_not_fixed_sharded() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
     let pcs = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         payloads: Vec::new(),
         uuid: format!("snapshot-{id}"),
         player_id: 1_000_000 + id,
@@ -15002,6 +15044,8 @@ fn client_plan_snapshot_forward_is_scoped_to_actor_team() {
         world.players.insert(
             unit,
             PlayerCombatState {
+                core_kind: None,
+                flag: 0.,
                 payloads: Vec::new(),
                 uuid: format!("plan-{id}"),
                 player_id: player_id_for_connection(id),
@@ -15186,6 +15230,8 @@ fn spiroct_hits_only_the_nearest_target_and_heals_once() {
     world.players.insert(
         2_600_001,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "sap-target".into(),
             player_id: 1_600_001,
@@ -15544,6 +15590,8 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
     world.players.insert(
         2_600_000,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "vela-beam-target".into(),
             player_id: 1_600_000,
@@ -15806,6 +15854,8 @@ fn oct_repair_field_heals_allies_every_120_ticks() {
     world.players.insert(
         2_600_000,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "oct-player".into(),
             player_id: 1_600_000,
@@ -15959,6 +16009,8 @@ fn sap_lifesteal_skips_dead_players_and_caps_heal_by_target_health() {
     world.players.insert(
         2_013_000,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "sap-dead-target".into(),
             player_id: 1_013_000,
@@ -16935,6 +16987,8 @@ fn player_spawn_resolves_to_own_team_core() {
     world.players.insert(
         session.unit_id,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
@@ -17012,6 +17066,8 @@ fn pvp_game_over_is_per_team_elimination() {
     // it in sync with the registered 100 HP (as map load does).
     *world.game_state.core_health.write() = 100.0;
     let player = |id: i32, team: u8, x: f32| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         payloads: Vec::new(),
         uuid: format!("pvp-core-{id}"),
         player_id: 1_000_000 + id,
@@ -17122,6 +17178,8 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
         },
     );
     let player = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         payloads: Vec::new(),
         uuid: format!("pvp-core-bullet-{id}"),
         player_id: 1_000_000 + id,
@@ -17260,6 +17318,8 @@ fn maps_without_cores_fall_back_to_the_single_core() {
     world2.players.insert(
         2_000_010,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "shared-1".into(),
             player_id: 1_000_010,
@@ -17279,6 +17339,8 @@ fn maps_without_cores_fall_back_to_the_single_core() {
     world2.players.insert(
         2_000_011,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "shared-5".into(),
             player_id: 1_000_011,
@@ -17376,6 +17438,8 @@ fn construction_consumes_the_placing_players_team() {
     world.players.insert(
         session.unit_id,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
@@ -17450,6 +17514,8 @@ fn state_snapshot_core_data_emits_per_team_items_byte_exact() {
         team5[6] = 7;
     }
     let pcs = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         payloads: Vec::new(),
         uuid: format!("core-data-{id}"),
         player_id: 1_000_000 + id,
@@ -18300,6 +18366,8 @@ fn c06_possession_does_not_collide_with_core_avatar() {
     world.players.insert(
         session.unit_id,
         crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
@@ -18343,6 +18411,8 @@ fn c06_damage_hits_possessed_body_not_core_avatar() {
     world.players.insert(
         session.unit_id,
         crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
@@ -18400,6 +18470,8 @@ fn c06_possessed_session(
     world.players.insert(
         session.unit_id,
         crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
@@ -18441,6 +18513,8 @@ fn c06_splash_beam_status_observers_and_disconnect() {
     world.players.insert(
         observer.unit_id,
         crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: observer.uuid.clone(),
             player_id: observer.id,
@@ -18554,6 +18628,8 @@ fn c07_erekir_core_write_sync_emits_payload_unit_class() {
     session.y = core_y;
     session.controlled_unit = ControlledUnit::Core;
     let combat = crate::network::world::PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
         payloads: Vec::new(),
         uuid: session.uuid.clone(),
         player_id: session.id,
@@ -18613,6 +18689,8 @@ fn reconnect_replaces_stale_uuid_session() {
     world.players.insert(
         stale.unit_id,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: stale.uuid.clone(),
             player_id: stale.id,
@@ -19144,6 +19222,8 @@ fn p010_factory_command_is_typed_metadata_not_config_suffix() {
     world.players.insert(
         2,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "p010".into(),
             player_id: 1,

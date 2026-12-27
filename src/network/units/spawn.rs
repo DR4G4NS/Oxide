@@ -108,7 +108,7 @@ pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bo
         game::unit_types::core_block_unit_type,
         network::{
             buildings::construction::building_world_center, economy::count_unit_type_with_payloads,
-            wire::unit_control::player_core_unit_content_id, world::team_core_snapshot,
+            world::team_core_snapshot,
         },
     };
     let cores = team_core_snapshot(world, team);
@@ -130,7 +130,7 @@ pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bo
             !p.dead
                 && p.team == team
                 && !world.enemies.contains_key(&p.unit_id)
-                && player_core_unit_content_id(world, team, p.x, p.y) == kind
+                && crate::network::combat::avatar::core_ship_type(world, p) == kind
         })
         .count();
     if count + players >= cores.len() * multiplier {

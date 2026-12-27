@@ -4,7 +4,7 @@ use crate::compat_target::SimulationVersion;
 use crate::game::content::{block_health, block_stats, unit_movement};
 use crate::game::unit_types::unit_stats;
 use crate::network::buildings::construction::{building_world_center, dynamic_at};
-use crate::network::wire::unit_control::player_core_unit_content_id;
+
 use crate::network::world::{possessed_unit_id, DynamicWorld, Projectile, ProjectileHit};
 
 type Point = (f32, f32);
@@ -107,7 +107,10 @@ pub(super) fn aim(world: &DynamicWorld, p: &Projectile, delta: f32) -> Option<Po
             {
                 continue;
             }
-            let kind = player_core_unit_content_id(world, player.team, player.x, player.y);
+            let kind = crate::network::combat::avatar::core_ship_type(world, &player);
+            if !super::avatar::targetable(kind, !player.payloads.is_empty()) {
+                continue;
+            }
             consider(
                 ProjectileHit::Player(player.unit_id),
                 kind,

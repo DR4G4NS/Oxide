@@ -17,9 +17,7 @@ impl Builder {
         let (x, y, kind, boost) = match player.controlled_unit {
             ControlledUnit::Core => {
                 let kind = player.docked_type.unwrap_or_else(|| {
-                    crate::network::wire::unit_control::player_core_unit_content_id(
-                        world, team, player.x, player.y,
-                    )
+                    crate::network::combat::avatar::session_kind(world, player, team)
                 });
                 let boost = world
                     .players

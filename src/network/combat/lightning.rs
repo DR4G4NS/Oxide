@@ -181,12 +181,7 @@ pub(super) fn furthest_chain_enemy(
             {
                 continue;
             }
-            let kind = crate::network::wire::unit_control::player_core_unit_content_id(
-                world,
-                player.team,
-                player.x,
-                player.y,
-            );
+            let kind = crate::network::combat::avatar::core_ship_type(world, &player);
             consider(player.unit_id, kind, player.x, player.y, true, false);
         }
     }

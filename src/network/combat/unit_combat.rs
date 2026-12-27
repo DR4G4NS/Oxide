@@ -912,18 +912,12 @@ pub(crate) fn simulate_missile_units(
                         .enemies
                         .get(&id)
                         .map(|u| crate::game::content::unit_movement(u.unit_type).hit_size),
-                    ProjectileHit::Player(id) => world
-                        .players
-                        .get(&id)
-                        .map(|p| (p.team, p.x, p.y))
-                        .map(|(team, x, y)| {
-                            crate::game::content::unit_movement(
-                                crate::network::wire::unit_control::player_core_unit_content_id(
-                                    world, team, x, y,
-                                ),
-                            )
-                            .hit_size
-                        }),
+                    ProjectileHit::Player(id) => world.players.get(&id).map(|p| {
+                        crate::game::content::unit_movement(
+                            crate::network::combat::avatar::core_ship_type(world, &p),
+                        )
+                        .hit_size
+                    }),
                     ProjectileHit::Building(p) | ProjectileHit::Core(_, p) => dynamic_at(world, p)
                         .map(|b| f32::from(crate::game::content::block_size(b.block)) * 8.0)
                         .or_else(|| {
@@ -968,6 +962,7 @@ pub(crate) fn missile_proximity_target(
             || unit.team == missile.team
             || unit.health <= 0.0
             || unit.entity_class == 39
+            || !super::avatar::targetable(unit.unit_type, !unit.payloads.is_empty())
             || !unit_check_target(unit.elevation, spec.target_air, spec.target_ground)
         {
             continue;
@@ -997,12 +992,10 @@ pub(crate) fn missile_proximity_target(
             {
                 continue;
             }
-            let unit_type = crate::network::wire::unit_control::player_core_unit_content_id(
-                world,
-                player.team,
-                player.x,
-                player.y,
-            );
+            let unit_type = crate::network::combat::avatar::core_ship_type(world, &player);
+            if !super::avatar::targetable(unit_type, !player.payloads.is_empty()) {
+                continue;
+            }
             let size = crate::game::content::unit_movement(unit_type).hit_size;
             let dx = player.x - missile.x;
             let dy = player.y - missile.y;

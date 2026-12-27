@@ -543,6 +543,8 @@ fn parity_missile_player_target_uses_current_core_body_size_and_priority() {
     world.players.insert(
         42,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
             payloads: Vec::new(),
             uuid: "missile-target".into(),
             player_id: 1,
@@ -564,6 +566,29 @@ fn parity_missile_player_target_uses_current_core_body_size_and_priority() {
     missile.x = 100.0;
     missile.y = 100.0;
     let spec = crate::game::unit_types::unit_missile_spec(46).unwrap();
+    assert_eq!(
+        unit_combat::missile_proximity_target(&world, &missile, spec, None),
+        None,
+        "An empty Emanate is immune to acquisition"
+    );
+    // A loaded ship becomes targetable. Keep the range and priority
+    // checks on the same body so its size remains the only variable.
+    use crate::network::world::{CarriedBuildPayload, CarriedPayload};
+    world
+        .players
+        .get_mut(&42)
+        .unwrap()
+        .payloads
+        .push(CarriedPayload::Build(CarriedBuildPayload {
+            tile: crate::network::world::DynamicTile {
+                team: 2,
+                block: 216,
+                health: 320.,
+                ..Default::default()
+            },
+            version: 0,
+            sync: Vec::new(),
+        }));
     assert_eq!(
         unit_combat::missile_proximity_target(&world, &missile, spec, None),
         Some(ProjectileHit::Player(42)),

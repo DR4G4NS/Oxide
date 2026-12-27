@@ -765,6 +765,15 @@ pub fn host_map(
             .unwrap_or(1);
         let (team_spawn_x, team_spawn_y) = core_world_for_team(&world, kept_team);
         let combat = PlayerCombatState {
+            core_kind: Some(
+                crate::network::wire::unit_control::player_core_unit_content_id(
+                    &world,
+                    kept_team,
+                    team_spawn_x,
+                    team_spawn_y,
+                ),
+            ),
+            flag: 0.,
             payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id,
