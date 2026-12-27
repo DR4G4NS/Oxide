@@ -124,6 +124,53 @@ pub(crate) fn integrate_world_velocity(
     }
 }
 
+/// Client snapshots supply the transforms for possessed bodies. They skip
+/// the AI integration path, including its border check.
+pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer, dt: f32) -> bool {
+    if !world.wave_rules.read().limit_map_area {
+        return false;
+    }
+    let mut unit = match session.controlled_unit {
+        ControlledUnit::Building(_) => return false,
+        ControlledUnit::Core => crate::network::combat::avatar::body(world, session.unit_id),
+        ControlledUnit::Standard(id) => world.enemies.get(&id).map(|u| u.clone()),
+    };
+    let Some(unit) = unit.as_mut().filter(|u| {
+        u.health > 0. && crate::game::unit_types::unit_stats(u.unit_type).is_some_and(|s| s.bounded)
+    }) else {
+        return false;
+    };
+    let before = (unit.x, unit.y);
+    bounds(world, unit, dt);
+    if before == (unit.x, unit.y) {
+        return false;
+    }
+    // A new network snapshot wins over this detached tick.
+    if let Some(mut live) = world.player_sessions.get_mut(&session.unit_id).filter(|s| {
+        s.controlled_unit == session.controlled_unit && s.last_snapshot == session.last_snapshot
+    }) {
+        (live.x, live.y) = (unit.x, unit.y);
+        (live.velocity_x, live.velocity_y) = (unit.velocity_x, unit.velocity_y);
+        *session = live.clone();
+    } else {
+        return false;
+    }
+    if let Some(id) = session.controlled_unit.standard_id() {
+        if let Some(mut body) = world.enemies.get_mut(&id).filter(|u| (u.x, u.y) == before) {
+            (body.x, body.y) = (unit.x, unit.y);
+            (body.velocity_x, body.velocity_y) = (unit.velocity_x, unit.velocity_y);
+        }
+    }
+    if let Some(mut combat) = world
+        .players
+        .get_mut(&session.unit_id)
+        .filter(|p| !p.dead && (p.x, p.y) == before)
+    {
+        (combat.x, combat.y) = (unit.x, unit.y);
+    }
+    true
+}
+
 /// Units may fly one tile past the border. Apply the inward push before
 /// the controller chooses a new course and keep ground bodies on the map.
 fn bounds(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
@@ -143,15 +190,15 @@ fn bounds(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
     drop(rules);
     let grounded = super::unit_is_grounded(unit.elevation);
     let push = |position: &mut f32, velocity: &mut f32, start: i32, extent: i32| {
-        let min = start as f32 * 8.;
-        let max = min + (extent.max(1) - 1) as f32 * 8.;
-        let correction = position.clamp(min, max) - *position;
-        if correction != 0. {
-            let cap = 10. / dt.max(1.);
-            *velocity += (correction / 8. * dt).clamp(-cap, cap);
-            let margin = if grounded { 0. } else { 8. };
-            *position = position.clamp(min - margin, max + margin);
-        }
+        let min = start.wrapping_mul(8) as f32;
+        let max = min + extent.wrapping_mul(8) as f32 - 8.;
+        // Zero and negative extents are valid mlog inputs. Both edges can
+        // push in the same tick. Arc clamps to the lower edge if inverted.
+        let correction = (min - *position).max(0.) - (*position - max).max(0.);
+        let cap = 10. / dt.max(1.);
+        *velocity += (correction / 8. * dt).clamp(-cap, cap);
+        let margin = if grounded { 0. } else { 8. };
+        *position = position.min(max + margin).max(min - margin);
     };
     push(&mut unit.x, &mut unit.velocity_x, left, width);
     push(&mut unit.y, &mut unit.velocity_y, bottom, height);

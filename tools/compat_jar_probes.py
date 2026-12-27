@@ -50,6 +50,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckDrillPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckWeather.java"),
          str(REPO_ROOT / "tools/inspect/CheckObjectives.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMapArea.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
@@ -478,6 +479,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_SEPARATOR_FIXTURES", [
             "separator_material_sequence_tracks_tile_seed_block_snapshots_and_save_versions",
         ], "CheckSeparators", f"OK separation build={target.build} cases=20 ticks=21600 snapshots=180 reloads=40 drops=817")
+        fixture_probe(jar_path, tmp_path, "OXIDE_AREA_FIXTURES", [
+            "map_area_traces_rules_packets_block_resets_and_bounded_unit_motion",
+        ], "CheckMapArea", f"OK map area build={target.build} cases=8 steps=112 packets=72 buildings=1120 motions=4032")
         fixture_probe(jar_path, tmp_path, "OXIDE_OBJECTIVE_FIXTURES", [
             "objective_graph_tracks_live_statistics_flags_scripts_dependencies_and_reload",
         ], "CheckObjectives", f"OK objectives build={target.build} cases=16 ticks=1728 completions=320 flags=34 states=43200 reloads=80")

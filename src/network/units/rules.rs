@@ -382,6 +382,7 @@ pub(crate) struct WaveRules {
     pub(crate) air_use_spawns: bool,
     pub(crate) random_wave_ai: bool,
     pub(crate) limit_map_area: bool,
+    pub(crate) disable_outside_area: bool,
     pub(crate) border_darkness: bool,
     pub(crate) limit_x: i32,
     pub(crate) limit_y: i32,
@@ -498,6 +499,7 @@ impl Default for WaveRules {
             air_use_spawns: false,
             random_wave_ai: false,
             limit_map_area: false,
+            disable_outside_area: true,
             border_darkness: true,
             limit_x: 0,
             limit_y: 0,
@@ -998,6 +1000,7 @@ impl WaveRules {
             "randomWaveAI" => self.random_wave_ai = flag()?,
             "borderDarkness" => self.border_darkness = flag()?,
             "limitMapArea" => self.limit_map_area = flag()?,
+            "disableOutsideArea" => self.disable_outside_area = flag()?,
             "limitX" => self.limit_x = integer()?,
             "limitY" => self.limit_y = integer()?,
             "limitWidth" => self.limit_width = integer()?,
@@ -1423,6 +1426,7 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     insert_bool(&mut root, "randomWaveAI", rules.random_wave_ai);
     insert_bool(&mut root, "borderDarkness", rules.border_darkness);
     insert_bool(&mut root, "limitMapArea", rules.limit_map_area);
+    insert_bool(&mut root, "disableOutsideArea", rules.disable_outside_area);
     insert_i64(&mut root, "limitX", i64::from(rules.limit_x));
     insert_i64(&mut root, "limitY", i64::from(rules.limit_y));
     insert_i64(&mut root, "limitWidth", i64::from(rules.limit_width));
@@ -2130,6 +2134,7 @@ pub(crate) fn parse_wave_rules_with_defaults(
             random_wave_ai: flag("randomWaveAI", false),
             border_darkness: flag("borderDarkness", true),
             limit_map_area: flag("limitMapArea", false),
+            disable_outside_area: flag("disableOutsideArea", true),
             limit_x: value
                 .get("limitX")
                 .and_then(serde_json::Value::as_i64)

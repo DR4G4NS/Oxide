@@ -23,6 +23,7 @@ pub fn after_placement(
     position: i32,
     initial_config: &[u8],
 ) -> PlacementChanges {
+    super::area::placed(world, position);
     if let Some((cells, block)) = world
         .tiles
         .get(&position)

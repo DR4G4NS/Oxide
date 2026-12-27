@@ -209,11 +209,15 @@ pub(crate) fn apply_wave_rules_overrides(
     admin: &crate::state::administration::Administration,
 ) {
     let mut rules = world.wave_rules.write();
+    let previous = crate::network::buildings::area::Area::from(&*rules);
     apply_global_rules(&mut rules, admin);
     world
         .game_state
         .infinite_resources
         .store(rules.infinite_resources, Ordering::Relaxed);
+    let next = crate::network::buildings::area::Area::from(&*rules);
+    drop(rules);
+    crate::network::buildings::area::changed(world, previous, next);
 }
 
 /// P0-7: strict-mode gate for unsupported map spawn groups. In strict mode
@@ -551,6 +555,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
     for (position, links) in unit_links {
         crate::network::buildings::unit_block::restore_links(&world, position, links);
     }
+    crate::network::buildings::area::loaded(&world);
     crate::network::core_inventory::initialize_loadout(&world);
     crate::network::simulation::units::builder::prebuild::sort_plans(&world);
     *world.strategy.fog.write() = exploration;

@@ -1,3 +1,4 @@
+mod area;
 mod control;
 mod io;
 mod memory;

@@ -267,7 +267,8 @@ pub fn simulate_controlled_unit_weapons(
         .collect();
     controllers.sort_by_key(|s| s.unit_id);
     let mut changed = false;
-    for controller in controllers {
+    for mut controller in controllers {
+        changed |= crate::network::units::bound_controlled(world, &mut controller, delta_ticks);
         let Some(unit_id) = controller.controlled_unit.standard_id() else {
             changed |= crate::network::combat::avatar::update(world, out, &controller, delta_ticks);
             continue;

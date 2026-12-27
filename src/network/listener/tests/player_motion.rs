@@ -111,3 +111,70 @@ fn controlled_snapshots_limit_velocity_slide_against_walls_and_keep_mech_heading
         std::fs::write(std::path::Path::new(&dir).join("controlled.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn map_area_restricts_the_possessed_body_and_avatar_before_firing() {
+    let (world, _, _, _) = legacy_weapons_test_world();
+    {
+        let mut rules = world.wave_rules.write();
+        rules.limit_map_area = true;
+        rules.limit_x = 8;
+        rules.limit_y = 9;
+        rules.limit_width = 12;
+        rules.limit_height = 10;
+    }
+    let mut session = player();
+    let id = session.unit_id;
+    for (control, expected) in [
+        (ControlledUnit::Core, (56., 152.)),
+        (ControlledUnit::Standard(251), (64., 144.)),
+    ] {
+        session.controlled_unit = control;
+        (session.x, session.y) = (12., 213.);
+        world.player_sessions.insert(id, session.clone());
+        world.players.insert(
+            id,
+            PlayerCombatState {
+                player_id: session.id,
+                unit_id: id,
+                team: 1,
+                uuid: session.uuid.clone(),
+                health: 150.,
+                shield: 0.,
+                x: session.x,
+                y: session.y,
+                status_effect: -1,
+                status_duration: 0.,
+                statuses: Vec::new(),
+                dead: false,
+                respawn_timer: 0.,
+            },
+        );
+        if let Some(unit_id) = control.standard_id() {
+            let mut u = legacy_weapons_make_enemy(
+                unit_id,
+                enemy_spec(0).unwrap(),
+                session.x,
+                session.y,
+                150.,
+            );
+            u.team = 1;
+            world.enemies.insert(unit_id, u);
+        }
+        crate::network::simulation::simulate_controlled_unit_weapons(
+            &world,
+            &crate::network::outbound::NOOP,
+            1.,
+        );
+        let live = world.player_sessions.get(&id).unwrap().clone();
+        let combat = world.players.get(&id).unwrap().clone();
+        assert_eq!((live.x, live.y), expected);
+        assert_eq!((combat.x, combat.y), expected);
+        assert_eq!((live.velocity_x, live.velocity_y), (6.5, -8.625));
+        if let Some(unit_id) = control.standard_id() {
+            let u = world.enemies.get(&unit_id).unwrap();
+            assert_eq!((u.x, u.y), expected);
+            assert_eq!((u.velocity_x, u.velocity_y), (6.5, -8.625));
+        }
+    }
+}

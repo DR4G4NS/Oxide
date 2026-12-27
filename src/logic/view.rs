@@ -992,6 +992,7 @@ impl<'a> WorldView<'a> {
                         tile.rotation = rotation;
                         tile.health = (maximum * health_ratio).max(1.0);
                     }
+                    crate::network::buildings::area::placed(self.world, pos);
                     self.broadcast_set_tile(pos, block, team, rotation);
                 } else {
                     let maximum = crate::game::content::block_health(block);
@@ -1244,10 +1245,6 @@ impl<'a> WorldView<'a> {
         p4: &LVar,
     ) {
         use crate::logic::executor::lvar_bool;
-        self.world
-            .game_state
-            .rules_dirty
-            .store(true, std::sync::atomic::Ordering::Relaxed);
         match rule {
             LogicRule::WaveTimer => self.world.wave_rules.write().wave_timer = lvar_bool(value),
             LogicRule::Wave => {
@@ -1346,7 +1343,12 @@ impl<'a> WorldView<'a> {
                 }
             }
             LogicRule::MapArea => {
-                let _ = (p1, p2, p3, p4);
+                crate::network::buildings::area::set(
+                    self.world,
+                    self.out,
+                    [p1, p2, p3, p4].map(|n| n.num() as i32),
+                );
+                return;
             }
             LogicRule::AttackMode => self.world.wave_rules.write().attack_mode = lvar_bool(value),
             LogicRule::DropZoneRadius => {
@@ -1374,6 +1376,10 @@ impl<'a> WorldView<'a> {
                 self.world.wave_rules.write().music_volume = (value.num() as f32).clamp(0., 1.)
             }
         }
+        self.world
+            .game_state
+            .rules_dirty
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Official logicExplosion damage path (no FX). Coords and radius are

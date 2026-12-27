@@ -165,6 +165,7 @@ pub(crate) fn apply_loaded_wave_rules(world: &DynamicWorld, loaded: &LoadedWorld
             .store(parsed.infinite_resources, Ordering::Relaxed);
         *world.wave_rules.write() = parsed;
     }
+    crate::network::buildings::area::loaded(world);
     crate::network::simulation::objectives::restore_flags(world, &loaded.logic_flags);
 }
 

@@ -1,5 +1,4 @@
 //! Remaining audit-register simulation: fog, weather, map objectives,
-//! map-area clamp,
 //! ForceProjector explosion absorb.
 
 use crate::game::content::{block_build_time, block_size};
@@ -75,7 +74,6 @@ pub(crate) fn simulate_remaining(
     let mut changed = false;
     changed |= super::weather::advance(world, delta);
     changed |= crate::network::fog::update(world, delta);
-    changed |= clamp_map_area(world);
     changed |= crate::network::buildings::landing::advance(world, out, delta, power);
     for id in world.game_state.extras.take_unit_kills() {
         crate::network::combat::kill_enemy(world, out, id);
@@ -175,29 +173,6 @@ fn player_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bo
     session.carried_item = item;
     session.carried_amount = session.carried_amount.saturating_add(amount);
     true
-}
-
-fn clamp_map_area(world: &DynamicWorld) -> bool {
-    let rules = world.wave_rules.read();
-    if !rules.limit_map_area || rules.limit_width <= 0 || rules.limit_height <= 0 {
-        return false;
-    }
-    let min_x = rules.limit_x as f32 * 8.0;
-    let min_y = rules.limit_y as f32 * 8.0;
-    let max_x = (rules.limit_x + rules.limit_width) as f32 * 8.0;
-    let max_y = (rules.limit_y + rules.limit_height) as f32 * 8.0;
-    drop(rules);
-    let mut changed = false;
-    for mut unit in world.enemies.iter_mut() {
-        let nx = unit.x.clamp(min_x, max_x);
-        let ny = unit.y.clamp(min_y, max_y);
-        if (nx - unit.x).abs() + (ny - unit.y).abs() > 0.01 {
-            unit.x = nx;
-            unit.y = ny;
-            changed = true;
-        }
-    }
-    changed
 }
 
 fn ghost_tile(position: i32, block: i16, team: u8) -> DynamicTile {

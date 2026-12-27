@@ -92,8 +92,11 @@ pub(crate) fn apply_mode_switch_world_state(
     next_enemy_spawns: Vec<(i16, i16)>,
 ) -> usize {
     let previous_wave_team = world.wave_rules.read().wave_team;
+    let previous = crate::network::buildings::area::Area::from(&*world.wave_rules.read());
+    let next = crate::network::buildings::area::Area::from(&next_rules);
     *world.game_state.mode.write() = game_mode;
     *world.wave_rules.write() = next_rules;
+    crate::network::buildings::area::changed(world, previous, next);
     world.game_state.infinite_resources.store(
         world.wave_rules.read().infinite_resources,
         Ordering::Relaxed,
@@ -599,7 +602,7 @@ pub fn spawn_runtime_commands(
                 RuntimeCommand::SetRule { key, value } => {
                     // Encode first. An invalid rule or an oversized snapshot
                     // must leave both the live world and the override file intact.
-                    let frame = {
+                    let (frame, previous_area, next_area) = {
                         let mut current = world.wave_rules.write();
                         let mut next = current.clone();
                         if let Some(value) = value.as_ref() {
@@ -652,10 +655,13 @@ pub fn spawn_runtime_commands(
                         {
                             world.navigation_revision.fetch_add(1, Ordering::Relaxed);
                         }
+                        let previous_area = crate::network::buildings::area::Area::from(&*current);
+                        let next_area = crate::network::buildings::area::Area::from(&next);
                         *current = next;
                         world.persistence_dirty.store(true, Ordering::Relaxed);
-                        frame
+                        (frame, previous_area, next_area)
                     };
+                    crate::network::buildings::area::changed(&world, previous_area, next_area);
                     for connection in connections.iter() {
                         enqueue_outbound(&connection, frame.clone(), true);
                     }
