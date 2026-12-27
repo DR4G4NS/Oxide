@@ -632,7 +632,7 @@ pub fn replace_team_blocks(
     compressed_template: &[u8],
     plans: &crate::engine::typeio::TeamBlocks,
 ) -> std::io::Result<Vec<u8>> {
-    replace_team_state(compressed_template, plans, None, |s| Ok(s.to_vec()))
+    replace_team_state(compressed_template, plans, None, None, |s| Ok(s.to_vec()))
 }
 
 /// Late joiners receive the current explored terrain together with the
@@ -641,10 +641,11 @@ pub(crate) fn replace_team_state(
     compressed_template: &[u8],
     plans: &crate::engine::typeio::TeamBlocks,
     markers: Option<Vec<u8>>,
+    map: Option<Vec<u8>>,
     custom: impl FnOnce(&[u8]) -> std::io::Result<Vec<u8>>,
 ) -> std::io::Result<Vec<u8>> {
     let mut template = decompress_limited(compressed_template, "world stream")?;
-    let (_, map_end) = locate_network_map_range(&template)?;
+    let (map_start, map_end) = locate_network_map_range(&template)?;
     let tail = locate_trailing_sections(&template, map_end)?;
     let chunks = custom(&template[tail.custom_start..])?;
     template.truncate(tail.custom_start);
@@ -655,6 +656,13 @@ pub(crate) fn replace_team_state(
         template.splice(tail.markers_start..tail.custom_start, bytes);
     }
     template.splice(tail.plans, encoded);
+    if let Some(bytes) = map {
+        // Re-encoded blocks and modules use the initialized registry. The
+        // source map can have a historical or reordered content header.
+        let (start, end) = locate_network_content_range(&template)?;
+        template.splice(map_start..map_end, bytes);
+        template.splice(start..end, super::save_io::write_msav_content_region()?);
+    }
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     encoder.write_all(&template)?;
     let compressed = encoder.finish()?;

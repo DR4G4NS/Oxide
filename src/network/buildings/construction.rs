@@ -240,28 +240,36 @@ fn remove_construct_tile(world: &DynamicWorld, position: i32, occupied: &[i32]) 
     }
 }
 
-/// Returns the network template with the CURRENT live team build plans
-/// spliced into the team-blocks section. The official server writes the
-/// current `TeamData.plans` of every active team on each connection, so a
-/// late joiner must see ghost builds that appeared after hosting, not just
-/// the plans baked into the template at host time.
-///
-/// NOTE: must NOT take `persistence_lock` — `host_map` re-streams while
-/// already holding it (parking_lot mutexes are not reentrant). The plans are
-pub fn network_template_with_plans(world: &DynamicWorld) -> std::io::Result<Arc<Vec<u8>>> {
-    let rules = world.wave_rules.read().clone();
-    network_template_with_plans_and_rules(world, &rules)
+/// A map and the tile identities it contains. The stream can be reused
+/// when changing maps for all connected players.
+pub(crate) struct WorldProjection {
+    pub template: Arc<Vec<u8>>,
+    pub map: Arc<StreamMap>,
 }
 
-/// Like `network_template_with_plans`, but projects `rules` instead of the
-/// live `world.wave_rules`. Host-map restreams use this so a failure can
-/// abort before the first mutation without sending the old mode's Rules
-/// JSON. Live `SetMode` sends `Call.setRules` instead of rebuilding the
-/// world stream.
+pub fn network_template_with_plans(world: &DynamicWorld) -> std::io::Result<Arc<Vec<u8>>> {
+    Ok(project_world(world)?.template)
+}
+
+pub(crate) fn project_world(world: &DynamicWorld) -> std::io::Result<WorldProjection> {
+    let rules = world.wave_rules.read().clone();
+    project_with_rules(world, &rules)
+}
+
 pub(crate) fn network_template_with_plans_and_rules(
     world: &DynamicWorld,
     rules: &crate::network::units::WaveRules,
 ) -> std::io::Result<Arc<Vec<u8>>> {
+    Ok(project_with_rules(world, rules)?.template)
+}
+
+/// Read-only projection. Host changes can already hold the persistence
+/// mutex and block codecs can access other buildings.
+fn project_with_rules(
+    world: &DynamicWorld,
+    rules: &crate::network::units::WaveRules,
+) -> std::io::Result<WorldProjection> {
+    let (map, baseline) = crate::engine::save_io::network_map(world)?;
     let plans = world.team_build_plans.read().clone();
     let discovery = crate::network::fog::capture(world, rules)?;
     let markers = world.strategy.markers.read().as_ref().map(|m| m.encode());
@@ -269,18 +277,17 @@ pub(crate) fn network_template_with_plans_and_rules(
         &world.network_template,
         &plans,
         markers,
+        Some(map),
         |raw| crate::engine::world_stream::exploration::replace(raw, discovery.as_deref()),
     )?;
-    // The Gamemode preset and the `rules` overrides only ever reached the
-    // authority's own WaveRules; the streamed template still carried the map
-    // file's rules, so a sandbox client kept `infiniteResources = false` and
-    // never predicted instant construction (ConstructBlock.construct only
-    // short-circuits under that flag).
-    let patched = crate::engine::world_stream::replace_rules(
+    let template = crate::engine::world_stream::replace_rules(
         &patched,
         &crate::network::wire::bootstrap::client_visible_rules_json(world, rules)?,
     )?;
-    Ok(Arc::new(patched))
+    Ok(WorldProjection {
+        template: Arc::new(template),
+        map: Arc::new(baseline),
+    })
 }
 
 /// Mirrors the official `TeamData.plans.addFirst` when a construction begins

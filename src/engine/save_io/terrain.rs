@@ -46,21 +46,21 @@ pub(super) fn encode(
     world: &MsavWorld<'_>,
     version: i32,
     tiles: &[DynamicTile],
+    layers: &crate::network::world::TerrainEdits,
 ) -> Result<Vec<u8>> {
     let (width, height) = (world.width, world.height);
     let area = checked_map_area(width, height)?;
     let mut floors = layer(world.floors, area);
     let mut overlays = layer(world.overlays, area);
     let mut blocks = layer(world.blocks, area);
-    if let Some(live) = world.runtime {
-        let extras = &live.game_state.extras;
+    if world.runtime.is_some() {
         for (dst, edits) in [
-            (&mut floors, &extras.floor_overrides),
-            (&mut overlays, &extras.overlay_overrides),
+            (&mut floors, &layers.floors),
+            (&mut overlays, &layers.overlays),
         ] {
-            for edit in edits.iter() {
-                if let Some(i) = cell(width, height, *edit.key()) {
-                    dst[i] = *edit;
+            for &(position, value) in edits {
+                if let Some(i) = cell(width, height, position) {
+                    dst[i] = value;
                 }
             }
         }

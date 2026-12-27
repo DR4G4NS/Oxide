@@ -617,7 +617,9 @@ def main() -> int:
         ], "CheckTileLayers", f"OK layers build={target.build} programs=926 cells=37966 packets=128")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "live_maps_keep_terrain_data_building_modules_and_pending_work_without_mutation",
-        ], "CheckMapEdits", f"OK map edits build={target.build} loads=2 cells=2048")
+            "bundled_maps_stream_with_current_ids_and_one_body_per_center",
+        ], "CheckMapEdits", f"OK map edits build={target.build} loads=3 cells=3072 "
+           "maps=5 mapCells=547936 centers=2562")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_payload_type_pushes_pops_and_checks_all_items_for_eight_carriers",
         ], "CheckSetCargo", f"OK set cargo build={target.build} attempts=8272 added=3093 buildings=2648 units=445 removed=5855")

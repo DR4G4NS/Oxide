@@ -32,7 +32,7 @@ use crate::network::wire::encode::frame_generated_packet;
 use crate::network::wire::persistence::{encode_typeio_string, persist_tiles};
 use crate::network::world::core_world_for_team;
 
-use crate::network::buildings::construction::{block_footprint_in, network_template_with_plans};
+use crate::network::buildings::construction::{block_footprint_in, project_world};
 pub(crate) fn extend_attack_spawns(
     spawns: &mut Vec<(i16, i16)>,
     buildings: &[crate::engine::world_stream::NetworkBuilding],
@@ -849,6 +849,14 @@ pub fn host_map(
         apply_wave_rules_overrides(&world, admin);
     }
 
+    // Build the shared map once, before sessions can observe its identity.
+    let projection = project_world(&world)?;
+    world
+        .strategy
+        .host_map
+        .set(projection.map)
+        .expect("fresh map was already streamed");
+
     // Atomic swap: the simulation and every connection pick up the new world
     // on their next loop iteration.
     store.swap(world);
@@ -891,7 +899,7 @@ pub fn host_map(
         };
         let team = crate::network::wire::auth::player_team(&world, session);
         let stream = crate::engine::world_stream::personalize_for_session(
-            &network_template_with_plans(&world)?,
+            &projection.template,
             crate::engine::world_stream::StreamPlayer {
                 id: player_id,
                 name: &session.name,

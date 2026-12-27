@@ -164,6 +164,9 @@ fn live_maps_keep_terrain_data_building_modules_and_pending_work_without_mutatio
         );
     }
     let size = w.tiles.len();
+    let projection = crate::network::buildings::construction::project_world(&w).unwrap();
+    let stream = personalize(&projection.template);
+    verify(&world_stream::inspect_map(&stream).unwrap());
     let bytes = save::export_msav_world(&w).unwrap();
     let fresh = save::load_msav_world(&bytes, "fresh-save").unwrap();
     verify(&world_stream::inspect_map(&fresh.network_template).unwrap());
@@ -181,7 +184,89 @@ fn live_maps_keep_terrain_data_building_modules_and_pending_work_without_mutatio
     if let Some(path) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
         let dir = std::path::PathBuf::from(path);
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("edited.net"), stream).unwrap();
         std::fs::write(dir.join("edited.msav"), bytes).unwrap();
         std::fs::write(dir.join("edited-reload.msav"), second).unwrap();
     }
+}
+
+#[test]
+fn bundled_maps_stream_with_current_ids_and_one_body_per_center() {
+    use crate::network::{
+        buildings::construction::project_world, wire::bootstrap::fresh_world_from_template,
+    };
+    let save_dir = std::env::var_os("OXIDE_LOGIC_FIXTURES").map(std::path::PathBuf::from);
+    for name in [
+        "maze",
+        "archipelago",
+        "frontier",
+        "frozenForest",
+        "groundZero",
+    ] {
+        let original = if name == "maze" {
+            world_stream::embedded_map_template().unwrap()
+        } else {
+            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("third_party/mindustry-maps")
+                .join(format!("{name}.msav"));
+            world_stream::replace_map_from_msav(
+                world_stream::embedded_template(),
+                &std::fs::read(file).unwrap(),
+            )
+            .unwrap()
+        };
+        let base = world_stream::inspect_map(&original).unwrap();
+        let w = fresh_world_from_template(
+            &crate::state::game_state::GameState::new(),
+            original,
+            name.to_owned(),
+            std::env::temp_dir().join(format!("map-{name}.json")),
+        )
+        .unwrap();
+        let projection = project_world(&w).unwrap();
+        let stream = personalize(&projection.template);
+        let decoded = world_stream::inspect_map(&stream).unwrap();
+        assert_eq!(base.floors, decoded.floors, "{name} floors");
+        assert_eq!(base.overlays, decoded.overlays, "{name} overlays");
+        assert_eq!(
+            decoded.buildings.len(),
+            base.buildings.len(),
+            "{name} missing centers"
+        );
+        for t in &base.buildings {
+            assert_eq!(
+                projection.map.buildings.get(&t.position).unwrap().block,
+                t.block
+            );
+        }
+        if let Some(dir) = &save_dir {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(format!("projection-{name}.net")), stream).unwrap();
+            let mut cells = Vec::new();
+            use crate::network::codec::Writes;
+            cells.write_s(decoded.width as i16).unwrap();
+            cells.write_s(decoded.height as i16).unwrap();
+            cells.write_i(decoded.buildings.len() as i32).unwrap();
+            for i in 0..decoded.blocks.len() {
+                cells.write_s(decoded.floors[i]).unwrap();
+                cells.write_s(decoded.overlays[i]).unwrap();
+                cells.write_s(decoded.blocks[i]).unwrap();
+            }
+            std::fs::write(dir.join(format!("projection-{name}.bin")), cells).unwrap();
+        }
+    }
+}
+
+fn personalize(template: &[u8]) -> Vec<u8> {
+    world_stream::personalize_current_with_state_mode(
+        template,
+        1_000_001,
+        "Explorer",
+        -1,
+        (80., 80.),
+        11,
+        77.,
+        913.,
+    )
+    .unwrap()
 }

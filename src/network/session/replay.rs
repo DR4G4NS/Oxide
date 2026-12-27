@@ -121,8 +121,9 @@ pub(super) async fn refresh_world(
     world: &DynamicWorld,
     player: &SessionPlayer,
     admin: bool,
-) -> std::io::Result<()> {
-    let template = network_template_with_plans(world)?;
+) -> std::io::Result<Arc<StreamMap>> {
+    let projection = project_world(world)?;
+    let template = projection.template;
     let stream = crate::engine::world_stream::personalize_for_session(
         &template,
         crate::engine::world_stream::StreamPlayer {
@@ -141,7 +142,8 @@ pub(super) async fn refresh_world(
         world.game_state.extras.rand_seeds(),
     )?;
     send_generated_packet(writer, WORLD_DATA_BEGIN_PACKET_ID, &[], false).await?;
-    send_world_stream(writer, &stream).await
+    send_world_stream(writer, &stream).await?;
+    Ok(projection.map)
 }
 
 pub async fn send_world_stream(socket: &mut OwnedWriteHalf, world: &[u8]) -> std::io::Result<()> {
@@ -306,58 +308,158 @@ pub(crate) async fn replay_active_projectiles(
     Ok(())
 }
 
-pub async fn replay_dynamic_tiles(
-    writer: &mut OwnedWriteHalf,
-    world: &DynamicWorld,
-) -> std::io::Result<()> {
+/// Replay only mutations since this connection's map was serialized. In
+/// particular, a second ConstructFinish on an unchanged building discards
+/// the inventory, progress and custom data already read from the map.
+fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Result<Vec<Vec<u8>>> {
+    use crate::network::buildings::construction::is_construct_block;
+    use crate::network::wire::calls;
+    let mut frames = Vec::new();
     let mut snapshot: Vec<_> = world
         .tiles
         .iter()
         .map(|tile| tile.value().clone())
         .collect();
-    // Clear the original map buildings before installing their replacements.
-    snapshot.sort_unstable_by_key(|tile| (tile.block != 0, tile.position));
-    for tile in snapshot {
-        if tile.block == 0 {
-            let mut payload = Vec::new();
-            crate::network::codec::Writes::write_i(&mut payload, tile.position)?;
-            send_generated_packet(writer, REMOVE_TILE_PACKET_ID, &payload, false).await?;
-            continue;
+    snapshot.sort_unstable_by_key(|tile| tile.position);
+    let mut removed = std::collections::BTreeSet::new();
+    if let Some(before) = before {
+        for (&pos, old) in &before.buildings {
+            let current = snapshot
+                .binary_search_by_key(&pos, |t| t.position)
+                .ok()
+                .map(|i| &snapshot[i]);
+            if !current.is_some_and(|t| old.matches(t))
+                && !world
+                    .pending_builds
+                    .get(&pos)
+                    .is_some_and(|p| old.target == Some(p.block))
+            {
+                removed.insert(pos);
+            }
         }
-        if crate::network::buildings::construction::is_construct_block(tile.block) {
-            // Player requests have a matching BeginPlace below. Autonomous
-            // work and partially dismantled sites may exist solely as tiles.
-            // Instantiate the correct class before the first BlockSnapshot.
-            if !world.pending_builds.contains_key(&tile.position) {
-                let frame = crate::network::wire::calls::encode_set_tile_frame(
-                    tile.position,
-                    tile.block,
-                    tile.team,
-                    i32::from(tile.rotation),
-                )?;
-                writer.write_all(&frame).await?;
+        // Reconcile edits in either direction, including a checkpoint
+        // restored while the client was reading its stream.
+        let now = TerrainEdits::capture(&world.game_state);
+        let mut changed = std::collections::BTreeSet::new();
+        for (prior, current) in [
+            (&before.terrain.floors, &now.floors),
+            (&before.terrain.overlays, &now.overlays),
+        ] {
+            for (a, b) in [(prior, current), (current, prior)] {
+                for &(pos, value) in a {
+                    if b.binary_search_by_key(&pos, |e| e.0).ok().map(|i| b[i].1) != Some(value) {
+                        changed.insert(pos);
+                    }
+                }
+            }
+        }
+        for pos in changed {
+            let (x, y) = (pos >> 16, i32::from(pos as i16));
+            frames.push(calls::encode_set_floor_frame(
+                pos,
+                crate::network::combat::floor_at_tile(world, x, y),
+                crate::network::combat::overlay_at_tile(world, x, y),
+            )?);
+        }
+    } else {
+        removed.extend(snapshot.iter().filter(|t| t.block == 0).map(|t| t.position));
+    }
+    for pos in removed {
+        frames.push(frame_generated_packet(
+            REMOVE_TILE_PACKET_ID,
+            &pos.to_be_bytes(),
+            false,
+        )?);
+    }
+    let mut health = Vec::new();
+    for t in snapshot.into_iter().filter(|t| t.block != 0) {
+        let prior = before.and_then(|b| b.buildings.get(&t.position));
+        let same = prior.filter(|s| s.matches(&t));
+        let actual = dynamic_tile_health(&t);
+        if before.is_some()
+            && crate::game::content::block_stats(t.block).has_building
+            && same.map_or_else(|| crate::game::content::block_health(t.block), |s| s.health)
+                != actual
+        {
+            health.push((t.position, actual));
+        }
+        if let Some(old) = same {
+            if old.config != t.config && !t.config.is_empty() && !is_construct_block(t.block) {
+                frames.push(crate::network::wire::encode_tile_config_broadcast(
+                    -1, t.position, &t.config,
+                )?);
             }
             continue;
         }
-        let payload = crate::network::wire::encode_construct_finish_for_unit(
-            -1,
-            tile.position,
-            tile.block,
-            tile.rotation,
-            tile.team,
-            &tile.config,
-        )?;
-        send_generated_packet(writer, CONSTRUCT_FINISH_PACKET_ID, &payload, false).await?;
+        if is_construct_block(t.block) && world.pending_builds.contains_key(&t.position) {
+            continue;
+        }
+        if is_construct_block(t.block) || !crate::game::content::block_stats(t.block).has_building {
+            frames.push(calls::encode_set_tile_frame(
+                t.position,
+                t.block,
+                t.team,
+                i32::from(t.rotation),
+            )?);
+        } else {
+            let payload = crate::network::wire::encode_construct_finish_for_unit(
+                -1, t.position, t.block, t.rotation, t.team, &t.config,
+            )?;
+            frames.push(frame_generated_packet(
+                CONSTRUCT_FINISH_PACKET_ID,
+                &payload,
+                false,
+            )?);
+        }
+    }
+    for chunk in health.chunks(1024) {
+        frames.push(encode_build_health_update_frame(chunk)?);
+    }
+    Ok(frames)
+}
+
+pub async fn replay_dynamic_tiles(
+    writer: &mut OwnedWriteHalf,
+    world: &DynamicWorld,
+) -> std::io::Result<()> {
+    for frame in tile_frames(world, None)? {
+        writer.write_all(&frame).await?;
     }
     Ok(())
+}
+
+pub(super) async fn reconcile_tiles(
+    writer: &mut OwnedWriteHalf,
+    world: &DynamicWorld,
+    before: Option<&StreamMap>,
+) -> std::io::Result<()> {
+    for frame in tile_frames(world, before)? {
+        writer.write_all(&frame).await?;
+    }
+    pending_since(writer, &world.pending_builds, before).await
 }
 
 pub async fn replay_pending_builds(
     writer: &mut OwnedWriteHalf,
     pending_builds: &DashMap<i32, PendingBuild>,
 ) -> std::io::Result<()> {
+    pending_since(writer, pending_builds, None).await
+}
+
+async fn pending_since(
+    writer: &mut OwnedWriteHalf,
+    pending_builds: &DashMap<i32, PendingBuild>,
+    before: Option<&StreamMap>,
+) -> std::io::Result<()> {
     let mut snapshot: Vec<_> = pending_builds
         .iter()
+        .filter(|p| {
+            !before
+                .and_then(|b| b.buildings.get(&p.position))
+                .is_some_and(|old| {
+                    old.target == Some(p.block) && old.team == p.team && old.rotation == p.rotation
+                })
+        })
         .map(|build| build.value().clone())
         .collect();
     snapshot.sort_unstable_by_key(|build| build.position);
@@ -415,6 +517,67 @@ pub(crate) fn packet_id_label(packet: &Packet) -> (String, usize) {
 #[cfg(test)]
 mod stream_tests {
     use super::*;
+
+    #[test]
+    fn connect_confirmation_reconciles_only_changes_since_the_map_was_sent() {
+        use crate::network::buildings::construction::replacement;
+        let world = crate::network::wire::bootstrap::fresh_world_from_template(
+            &crate::state::game_state::GameState::new(),
+            crate::engine::world_stream::embedded_map_template().unwrap(),
+            "drop".to_owned(),
+            std::env::temp_dir().join("stream-delta.json"),
+        )
+        .unwrap();
+        let pos = (17 << 16) | 19;
+        let vault = crate::game::block_names::block_id_from_name("vault").unwrap();
+        replacement::set_block(&world, pos, vault, 1, 0);
+        {
+            let mut b = world.tiles.get_mut(&pos).unwrap();
+            b.health = 110.;
+            b.inventory = vec![(0, 15)];
+        }
+        let sent = project_world(&world).unwrap();
+        let expected = crate::engine::world_stream::inspect_map(&sent.template).unwrap();
+        let store = expected
+            .buildings
+            .iter()
+            .find(|b| b.position == pos)
+            .unwrap();
+        assert_eq!(store.inventory, [(0, 15)]);
+        assert_eq!(store.health, 110.);
+        let frames = || tile_frames(&world, Some(&sent.map)).unwrap();
+        let ids = || frames().iter().map(|frame| frame[2]).collect::<Vec<_>>();
+        assert!(frames().is_empty());
+        world.tiles.get_mut(&pos).unwrap().inventory.push((1, 20));
+        assert!(
+            frames().is_empty(),
+            "modules are refreshed by BlockSnapshot"
+        );
+        world.tiles.get_mut(&pos).unwrap().health = 75.;
+        assert_eq!(ids(), [BUILD_HEALTH_UPDATE_PACKET_ID]);
+        world.tiles.get_mut(&pos).unwrap().health = 110.;
+        world.game_state.extras.floor_overrides.insert(0, 33);
+        world.game_state.extras.overlay_overrides.insert(0, 0);
+        assert_eq!(ids(), [SET_FLOOR_PACKET_ID]);
+        replacement::set_block(&world, pos, 0, 0, 0);
+        assert_eq!(ids(), [SET_FLOOR_PACKET_ID, REMOVE_TILE_PACKET_ID]);
+        replacement::set_block(&world, pos, vault, 1, 0);
+        assert_eq!(
+            ids(),
+            [
+                SET_FLOOR_PACKET_ID,
+                REMOVE_TILE_PACKET_ID,
+                CONSTRUCT_FINISH_PACKET_ID
+            ]
+        );
+        let resync = project_world(&world).unwrap();
+        assert!(tile_frames(&world, Some(&resync.map)).unwrap().is_empty());
+        world.game_state.extras.floor_overrides.clear();
+        world.game_state.extras.overlay_overrides.clear();
+        let rollback = tile_frames(&world, Some(&resync.map)).unwrap();
+        assert_eq!(rollback.len(), 1);
+        assert_eq!(rollback[0][2], SET_FLOOR_PACKET_ID);
+    }
 
     #[tokio::test]
     async fn snapshots_between_every_byte_do_not_lose_tcp_frame_boundaries() {

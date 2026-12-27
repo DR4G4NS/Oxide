@@ -42,7 +42,7 @@ use crate::network::protocol::*;
 use crate::network::world::core_position_for_team;
 use crate::network::world::{
     core_world_for_team, DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection,
-    PlayerCombatState, Projectile, SessionPlayer, WorldStore,
+    PlayerCombatState, Projectile, SessionPlayer, StreamMap, WorldStore,
 };
 use crate::state::administration::{Administration, ClientKey, ClientLogin};
 use dashmap::DashMap;
@@ -66,9 +66,7 @@ pub use replay::{
 };
 pub(crate) use replay::{framework_ping, framework_ping_reply, packet_id_label};
 
-use crate::network::buildings::construction::{
-    dynamic_at, effective_building_team, network_template_with_plans,
-};
+use crate::network::buildings::construction::{dynamic_at, effective_building_team, project_world};
 
 /// Drop a live session that already owns `uuid` on a different connection.
 /// Vanilla only rejects this under `admins.isStrict()` (`idInUse`); without
@@ -140,6 +138,7 @@ pub async fn handle_tcp(
     let mut joined = false;
     let mut refreshing = false;
     let mut awaiting_confirm = false;
+    let mut transferred: Option<Arc<StreamMap>> = None;
     let mut session_player: Option<SessionPlayer> = None;
     let mut login: Option<ClientLogin> = None;
     // P1 anticheat: wall-clock baseline of the last accepted ClientSnapshot
@@ -200,6 +199,7 @@ pub async fn handle_tcp(
             last_host_maps = host_maps;
             refreshing = false;
             awaiting_confirm = joined;
+            transferred = world.strategy.host_map.get().cloned();
             if let Some(player) = session_player.as_mut() {
                 if let Some(fresh) = world.player_sessions.get(&player.unit_id) {
                     player.x = fresh.x;
@@ -639,7 +639,9 @@ pub async fn handle_tcp(
                 world.players.insert(unit_id, combat.clone());
                 world.player_profiles.insert(uuid.clone(), combat.clone());
                 world.persistence_dirty.store(true, Ordering::Relaxed);
-                let template = network_template_with_plans(&world)?;
+                let projection = project_world(&world)?;
+                transferred = Some(projection.map);
+                let template = projection.template;
 
                 let world_stream = crate::engine::world_stream::personalize_for_session(
                     &template,
@@ -739,27 +741,9 @@ pub async fn handle_tcp(
                     send_player_spawn(&mut writer, player, &world).await?;
                 }
                 send_all_player_snapshots(&mut writer, &world, player_team(&world, player)).await?;
-                replay_dynamic_tiles(&mut writer, &world).await?;
-                let mut damaged_buildings: Vec<_> = world
-                    .tiles
-                    .iter()
-                    .filter(|tile| tile.block != 0)
-                    .filter_map(|tile| {
-                        let health = dynamic_tile_health(&tile);
-                        (health < crate::game::content::block_health(tile.block))
-                            .then_some((tile.position, health))
-                    })
-                    .collect();
-                damaged_buildings.extend(world.base_buildings.iter().filter_map(|building| {
-                    let maximum = crate::game::content::block_health(building.block);
-                    (building.health < maximum).then_some((building.position, building.health))
-                }));
-                if !damaged_buildings.is_empty() {
-                    writer
-                        .write_all(&encode_build_health_update_frame(&damaged_buildings)?)
-                        .await?;
-                }
-                replay_pending_builds(&mut writer, &world.pending_builds).await?;
+                let baseline = transferred.take();
+                replay::reconcile_tiles(&mut writer, &world, baseline.as_deref()).await?;
+                drop(baseline);
                 replay_pending_breaks(&mut writer, &world).await?;
                 send_state_snapshot(&mut writer, &world.game_state, &world).await?;
                 let power = compute_power_efficiency(&world);
@@ -1427,7 +1411,10 @@ pub async fn handle_tcp(
                 )? {
                     ChatAction::Handled => {}
                     ChatAction::Refresh => {
-                        replay::refresh_world(&mut writer, &world, player, player.admin).await?;
+                        transferred = Some(
+                            replay::refresh_world(&mut writer, &world, player, player.admin)
+                                .await?,
+                        );
                         refreshing = true;
                         awaiting_confirm = true;
                     }

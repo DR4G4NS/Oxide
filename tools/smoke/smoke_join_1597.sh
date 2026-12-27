@@ -25,7 +25,7 @@ save_file="$run_dir/world.json"
 server_args=(--no-tui)
 client_args=()
 if [[ "${OXIDE_SMOKE_SCENARIO:-}" == cargo ]]; then
-    client_args+=(cargo)
+    client_args+=(cargo "$run_dir/cargo-sites")
     python3 - "$desktop_jar" "$run_dir/onset.msav" <<'PYTHON'
 from pathlib import Path
 from sys import argv
@@ -85,13 +85,29 @@ cleanup() {
 }
 trap cleanup EXIT
 
-sleep 0.5
+# Binding the sockets precedes map and checkpoint restoration. Start the
+# discovery timer only after the listener has installed the live world.
+for ((attempt=0; attempt<450; ++attempt)); do
+    if grep -q 'Headless Console Ready' "$server_log"; then break; fi
+    if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+    sleep 0.1
+done
+if ! grep -q 'Headless Console Ready' "$server_log"; then
+    tail -30 "$server_log" >&2
+    echo "Server failed to start. Log: $server_log" >&2
+    exit 1
+fi
 link=()
 if [[ "${OXIDE_SMOKE_SCENARIO:-}" == handoff ]]; then
     link=(python3 tools/smoke/smoke_link.py "$smoke_port")
 fi
 "${link[@]}" java -cp "$desktop_jar:$class_dir" SmokeJoin1597 "$smoke_port" "${client_args[@]}"
-java -cp "$desktop_jar:$class_dir" SmokeJoin1597 "$smoke_port" join-only
+join_args=(join-only)
+if [[ "${OXIDE_SMOKE_SCENARIO:-}" == cargo ]]; then
+    read -r source_pos target_pos < "$run_dir/cargo-sites"
+    join_args=(cargo-join "$source_pos" "$target_pos")
+fi
+java -cp "$desktop_jar:$class_dir" SmokeJoin1597 "$smoke_port" "${join_args[@]}"
 
 if ! grep -q "finished loading the world" "$server_log"; then
     echo "Server did not confirm the joined state. Log: $server_log" >&2

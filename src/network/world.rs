@@ -451,7 +451,74 @@ pub(crate) struct TerrainEdits {
     pub overlays: Vec<(i32, i16)>,
 }
 
+/// Identity and configuration actually sent to a joining player. Health,
+/// modules and progress can change every tick and arrive in the normal
+/// block snapshots. Replacing their buildings would discard that state.
+#[derive(Debug)]
+pub(crate) struct StreamBuilding {
+    pub block: i16,
+    pub generation: u64,
+    pub health: f32,
+    pub target: Option<i16>,
+    pub team: u8,
+    pub rotation: u8,
+    pub config: Vec<u8>,
+}
+
+impl StreamBuilding {
+    pub fn matches(&self, t: &DynamicTile) -> bool {
+        self.block == t.block
+            && self.generation == t.generation
+            && self.team == t.team
+            && self.rotation == t.rotation
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct StreamMap {
+    pub buildings: std::collections::BTreeMap<i32, StreamBuilding>,
+    pub terrain: TerrainEdits,
+}
+
+impl StreamMap {
+    pub(crate) fn from_tiles(tiles: Vec<DynamicTile>, terrain: TerrainEdits) -> Self {
+        let buildings = tiles
+            .into_iter()
+            .filter(|t| t.block > 0)
+            .map(|t| {
+                (
+                    t.position,
+                    StreamBuilding {
+                        block: t.block,
+                        generation: t.generation,
+                        health: crate::network::buildings::snapshot::dynamic_tile_health(&t),
+                        target: crate::network::buildings::construction::is_construct_block(
+                            t.block,
+                        )
+                        .then_some(t.stored_amount as i16),
+                        team: t.team,
+                        rotation: t.rotation,
+                        config: t.config,
+                    },
+                )
+            })
+            .collect();
+        Self { buildings, terrain }
+    }
+}
+
 impl TerrainEdits {
+    pub(crate) fn capture(state: &GameState) -> Self {
+        let sorted_layer = |map: &DashMap<i32, i16>| {
+            let mut layer: Vec<_> = map.iter().map(|entry| (*entry.key(), *entry)).collect();
+            layer.sort_unstable_by_key(|entry| entry.0);
+            layer
+        };
+        Self {
+            floors: sorted_layer(&state.extras.floor_overrides),
+            overlays: sorted_layer(&state.extras.overlay_overrides),
+        }
+    }
     fn empty(&self) -> bool {
         self.floors.is_empty() && self.overlays.is_empty()
     }

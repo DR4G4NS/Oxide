@@ -838,7 +838,40 @@ pub fn write_msav_map_region(
 }
 
 fn write_map_for_world(world: &MsavWorld<'_>, version: i32) -> std::io::Result<Vec<u8>> {
-    terrain::encode(world, version, &terrain::tiles(world))
+    let layers = world
+        .runtime
+        .map(|live| crate::network::world::TerrainEdits::capture(&live.game_state))
+        .unwrap_or_default();
+    terrain::encode(world, version, &terrain::tiles(world), &layers)
+}
+
+/// Build the map and its connection-time baseline from the same owned
+/// tiles. The source can continue ticking while network chunks are in flight.
+pub(crate) fn network_map(
+    live: &crate::network::world::DynamicWorld,
+) -> std::io::Result<(Vec<u8>, crate::network::world::StreamMap)> {
+    use crate::network::world::{StreamMap, TerrainEdits};
+    let world = MsavWorld {
+        width: live.width as usize,
+        height: live.height as usize,
+        floors: &live.floors,
+        overlays: &live.overlays,
+        blocks: &live.base_blocks,
+        dynamic_tiles: &live.tiles,
+        runtime: Some(live),
+        team_blocks: None,
+        enemy_units: &[],
+        puddles: &[],
+    };
+    let tiles = terrain::tiles(&world);
+    let layers = TerrainEdits::capture(&live.game_state);
+    let bytes = terrain::encode(
+        &world,
+        crate::compat_target::CURRENT_SAVE_VERSION,
+        &tiles,
+        &layers,
+    )?;
+    Ok((bytes, StreamMap::from_tiles(tiles, layers)))
 }
 
 fn building_save_footprint(position: i32, block: i16) -> Vec<i32> {

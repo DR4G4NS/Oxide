@@ -1,4 +1,7 @@
 import arc.Core;
+import java.io.*;
+import java.util.zip.InflaterInputStream;
+import mindustry.net.NetworkIO;
 import java.nio.file.*;
 import mindustry.Vars;
 import mindustry.content.Items;
@@ -53,15 +56,56 @@ public final class CheckMapEdits {
         require(world.build(23,16) instanceof ConstructBuild b && b.current.name.equals("copper-wall-large")
                 && b.progress==0.375f && b.rotation==3,"construction progress");
     }
+    static int maps,mapCells,centers;
+    static void join(Path file)throws IOException{
+        byte[] bytes;
+        try(var zipped=new InflaterInputStream(Files.newInputStream(file))){
+            bytes=zipped.readAllBytes();
+        }
+        // NetworkIO closes the provided stream. A byte-array input still
+        // exposes the number of unread bytes after that close.
+        var input=new ByteArrayInputStream(bytes);
+        NetworkIO.loadWorld(input);
+        if(input.available()!=0)throw new AssertionError(file+" trailing world bytes");
+        require(Vars.player.id==1_000_001 && "Explorer".equals(Vars.player.name),"local player identity");
+        require(Vars.state.wave==11 && Vars.state.wavetime==77f && Vars.state.tick==913d,"round clock");
+    }
+    static void bundled(Path dir,String name)throws IOException{
+        join(dir.resolve("projection-"+name+".net"));
+        try(var data=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("projection-"+name+".bin"))))){
+            int width=data.readUnsignedShort(),height=data.readUnsignedShort(),expected=data.readInt();
+            require(width==world.width()&&height==world.height(),name+" dimensions");
+            int count=0;
+            for(int y=0;y<height;y++)for(int x=0;x<width;x++){
+                var tile=world.tile(x,y);
+                int floor=data.readShort(),overlay=data.readShort(),block=data.readShort();
+                if(floor!=tile.floorID()||overlay!=tile.overlayID()||block!=tile.blockID()){
+                    throw new AssertionError(name+" at "+x+","+y+" Rust="+floor+"/"+overlay+"/"+block+
+                        " client="+tile.floorID()+"/"+tile.overlayID()+"/"+tile.blockID());
+                }
+                if(tile.build!=null&&tile.isCenter())count++;
+                mapCells++;
+            }
+            require(data.read()==-1,name+" trailing cells");
+            require(count==expected,name+" expected "+expected+" buildings, got "+count);
+            centers+=count;
+            maps++;
+        }
+    }
     public static void main(String[] args)throws Exception{
         Version.init();
         Path dir=Path.of(args[0]);
         CheckWorldSave.setup(dir);
+        Vars.netClient=new NetClient();
         Core.files=new arc.mock.MockFiles();
         for(String file:new String[]{"edited.msav","edited-reload.msav"}){
             CheckWorldSave.load(dir.resolve(file));
             check();
         }
-        System.out.println("OK map edits build="+Version.buildString()+" loads="+loads+" cells="+cells);
+        join(dir.resolve("edited.net"));
+        check();
+        for(String map:new String[]{"maze","archipelago","frontier","frozenForest","groundZero"})bundled(dir,map);
+        System.out.println("OK map edits build="+Version.buildString()+" loads="+loads+" cells="+cells+
+            " maps="+maps+" mapCells="+mapCells+" centers="+centers);
     }
 }

@@ -453,7 +453,6 @@ public final class SmokeJoin1597 {
         }
     }
 
-    /** Hold each mining order without sending more movement snapshots. */
     /** Move one real Erekir wall and then ask the server for a fresh map. */
     private static final class Cargo {
         final CountDownLatch built=new CountDownLatch(1), picked=new CountDownLatch(1),
@@ -550,16 +549,23 @@ public final class SmokeJoin1597 {
                 +" from="+from.pos()+" to="+to.pos()+" frames="+frames+" replay=verified");
         }
 
+        static void checkMap(int from,int to){
+            var source=Vars.world.tile(from);
+            var target=Vars.world.tile(to);
+            if(source.block()!=mindustry.content.Blocks.air || source.build!=null
+                || target.block()!=mindustry.content.Blocks.berylliumWall
+                || target.build==null || target.build.team!=Vars.player.team())
+                throw new AssertionError("transferred "+source+" -> "+target);
+        }
         void replay(){
             if(!refresh)return;
-            var source=Vars.world.tile(from.pos());
-            var target=Vars.world.tile(to.pos());
-            if(source.block()!=mindustry.content.Blocks.air || target.block()!=mindustry.content.Blocks.berylliumWall
-                || target.build==null || target.build.team!=Vars.player.team())failed=new AssertionError("replayed "+source+" -> "+target);
+            try{checkMap(from.pos(),to.pos());}
+            catch(Throwable e){failed=e;}
             verified.countDown();
         }
     }
 
+    /** Hold each mining order without sending more movement snapshots. */
     private static final class Mining {
         final CountDownLatch cargo=new CountDownLatch(1), deposits=new CountDownLatch(3);
         volatile Tile far, near;
@@ -802,7 +808,8 @@ public final class SmokeJoin1597 {
         boolean returning = role.startsWith("return-");
         if (role.isEmpty()) wallY = 104;
         var pending = new java.util.concurrent.ArrayBlockingQueue<Packets.ConnectPacket>(1);
-        boolean joinOnly = returning || role.equals("join-only");
+        boolean cargoJoin = role.equals("cargo-join");
+        boolean joinOnly = returning || role.equals("join-only") || cargoJoin;
         boolean consoleMode = args.length > 1 && args[1].equals("console");
         boolean builder = args.length > 1 && args[1].equals("mixed-builder");
         boolean breaker = args.length > 1 && args[1].equals("mixed-breaker");
@@ -931,6 +938,9 @@ public final class SmokeJoin1597 {
                             checkPlayers(port,Integer.parseInt(args[4]),"loaded");
                         }
                         if(refresh!=null)refresh.loaded();
+                        // Inspect the map as loaded, before any post-confirm RPCs.
+                        if(cargo!=null)cargo.replay();
+                        if(cargoJoin)Cargo.checkMap(Integer.parseInt(args[2]),Integer.parseInt(args[3]));
                         connection.sendTCP(new ConnectConfirmCallPacket());
                         if(cargo!=null)return;
                         if ((possession != null || contest != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
@@ -1056,12 +1066,7 @@ public final class SmokeJoin1597 {
                 } else if (object instanceof ConstructFinishCallPacket packet) {
                     packet.handled();
                     if(cargo!=null){
-                        // The map arrives first. Dynamic buildings are replayed over
-                        // TCP in tile order after ConnectConfirm. Source precedes target.
-                        if(cargo.refresh && packet.tile!=null && (packet.tile.pos()==cargo.from.pos() || packet.tile.pos()==cargo.to.pos())){
-                            packet.handleClient();
-                            if(packet.tile.pos()==cargo.to.pos())cargo.replay();
-                        }else if(packet.tile==cargo.from && packet.block==mindustry.content.Blocks.berylliumWall){
+                        if(!cargo.refresh && packet.tile==cargo.from && packet.block==mindustry.content.Blocks.berylliumWall){
                             packet.handleClient();
                             cargo.built.countDown();
                         }
@@ -1207,6 +1212,7 @@ public final class SmokeJoin1597 {
             }
             if(cargo!=null){
                 cargo.check(client);
+                java.nio.file.Files.writeString(java.nio.file.Path.of(args[2]),cargo.from.pos()+" "+cargo.to.pos()+"\n");
                 return;
             }
             if(mining!=null){
@@ -1293,6 +1299,7 @@ public final class SmokeJoin1597 {
                 return;
             }
             if (joinOnly) {
+                if(cargoJoin)System.out.println("SMOKE_OK cargo reconnect from="+args[2]+" to="+args[3]);
                 if (returning) {
                     System.out.println("REJOINED " + Version.buildString() + " admin=true");
                     awaitGate(args[3]);

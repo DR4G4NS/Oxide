@@ -1152,11 +1152,6 @@ pub fn snapshot_persisted_world(
         .map(|(pos, bind)| (*pos, bind.clone()))
         .collect();
     assembler_drones.sort_unstable_by_key(|(position, _)| *position);
-    let sorted_layer = |map: &DashMap<i32, i16>| {
-        let mut layer: Vec<_> = map.iter().map(|entry| (*entry.key(), *entry)).collect();
-        layer.sort_unstable_by_key(|entry| entry.0);
-        layer
-    };
     let saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
@@ -1185,10 +1180,7 @@ pub fn snapshot_persisted_world(
         weather: Some(state.extras.weather.read().clone()),
         static_fog: cores.exploration(),
         markers: cores.marker_data(),
-        terrain: TerrainEdits {
-            floors: sorted_layer(&state.extras.floor_overrides),
-            overlays: sorted_layer(&state.extras.overlay_overrides),
-        },
+        terrain: TerrainEdits::capture(state),
         rules_json,
     };
     saved
