@@ -129,6 +129,8 @@ pub struct BlockStats {
     pub core_merge: bool,
     pub incinerate_non_buildable: bool,
     pub unbuffered_consumer: bool,
+    /// consumesPower with neither outputsPower nor conductivePower.
+    pub power_consumer_only: bool,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));

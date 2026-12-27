@@ -16,6 +16,7 @@ use dashmap::DashMap;
 
 use super::*;
 mod batteries;
+mod graph;
 use batteries::Bank;
 
 pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
@@ -386,24 +387,10 @@ pub(crate) fn power_graph_components(
     vertices: &[(DynamicTile, PowerRole)],
 ) -> Vec<usize> {
     let mut components = vec![usize::MAX; vertices.len()];
-    let mut next_component = 0usize;
-    for start in 0..vertices.len() {
-        if components[start] != usize::MAX {
-            continue;
+    for (id, group) in graph::components(world, vertices).into_iter().enumerate() {
+        for member in group {
+            components[member] = id;
         }
-        components[start] = next_component;
-        let mut stack = vec![start];
-        while let Some(index) = stack.pop() {
-            for candidate in 0..vertices.len() {
-                if components[candidate] == usize::MAX
-                    && power_connected(world, &vertices[index], &vertices[candidate])
-                {
-                    components[candidate] = next_component;
-                    stack.push(candidate);
-                }
-            }
-        }
-        next_component += 1;
     }
     components
 }
@@ -567,24 +554,8 @@ pub(crate) fn calculate_power_network(
         })
         .collect();
     let mut efficiency = std::collections::HashMap::new();
-    let mut visited = HashSet::new();
-    for start in 0..vertices.len() {
-        if !visited.insert(start) {
-            continue;
-        }
-        let mut stack = vec![start];
-        let mut component = Vec::new();
-        while let Some(index) = stack.pop() {
-            component.push(index);
-            for candidate in 0..vertices.len() {
-                if !visited.contains(&candidate)
-                    && power_connected(world, &vertices[index], &vertices[candidate])
-                {
-                    visited.insert(candidate);
-                    stack.push(candidate);
-                }
-            }
-        }
+    for mut component in graph::components(world, &vertices) {
+        let start = component[0];
         let delta = delta_ticks.unwrap_or(1.);
         if world
             .wave_rules
@@ -879,26 +850,11 @@ pub(crate) fn power_connected(
     if beam_nodes_connected(world, &left.0, &right.0) {
         return true;
     }
-    // BuildingComp.getPowerConnections rejects an adjacent consumer-consumer
-    // pair when neither endpoint outputs nor conducts power. Without this gate
-    // two idle factories/turrets can become an unintended wire that merges
-    // otherwise separate graphs. Explicit PowerNode links above remain valid.
-    let connection_flags = |block: i16, role: PowerRole| {
-        let consumes = role.demand > 0.0 || matches!(block, 306 | 307 | 316 | 317 | 318 | 409);
-        let outputs = matches!(block, 306..=318 | 320..=324 | 409 | 410);
-        let conductive = matches!(block, 244 | 279 | 280);
-        (consumes, outputs, conductive)
-    };
-    let (left_consumes, left_outputs, left_conductive) = connection_flags(left.0.block, left.1);
-    let (right_consumes, right_outputs, right_conductive) =
-        connection_flags(right.0.block, right.1);
-    if left_consumes
-        && right_consumes
-        && !left_outputs
-        && !right_outputs
-        && !left_conductive
-        && !right_conductive
-    {
+    // Eligibility depends on the block definitions, even when disabled
+    // buildings have no demand this tick. Direct links bypass proximity.
+    let a = crate::game::content::block_stats(left.0.block);
+    let b = crate::game::content::block_stats(right.0.block);
+    if a.insulated || b.insulated || (a.power_consumer_only && b.power_consumer_only) {
         return false;
     }
     // Generic proximity edge after the output/conduction gate, including

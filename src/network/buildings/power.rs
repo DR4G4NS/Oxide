@@ -5,7 +5,7 @@
 //! create them. Keeping this lifecycle out of packet handling lets player,
 //! logic-unit and future plugin placement paths share the same invariant.
 
-use crate::network::economy::{power_connected, power_role, PowerRole};
+use crate::network::economy::{power_graph_components, power_role, PowerRole};
 use crate::network::world::{DynamicTile, DynamicWorld};
 
 pub fn node_spec(block: i16) -> Option<(f32, usize)> {
@@ -364,30 +364,6 @@ pub fn sync_node_config_with_links(world: &DynamicWorld, position: i32) -> bool 
     }
 }
 
-fn graph_components(world: &DynamicWorld, vertices: &[(DynamicTile, PowerRole)]) -> Vec<usize> {
-    let mut components = vec![usize::MAX; vertices.len()];
-    let mut component = 0;
-    for start in 0..vertices.len() {
-        if components[start] != usize::MAX {
-            continue;
-        }
-        components[start] = component;
-        let mut stack = vec![start];
-        while let Some(index) = stack.pop() {
-            for candidate in 0..vertices.len() {
-                if components[candidate] == usize::MAX
-                    && power_connected(world, &vertices[index], &vertices[candidate])
-                {
-                    components[candidate] = component;
-                    stack.push(candidate);
-                }
-            }
-        }
-        component += 1;
-    }
-    components
-}
-
 fn add_bidirectional(world: &DynamicWorld, left: i32, right: i32) {
     if let Some(mut tile) = world.tiles.get_mut(&left) {
         if !tile.power_links.contains(&right) {
@@ -726,7 +702,7 @@ fn autolink_candidates(world: &DynamicWorld, placed: &DynamicTile) -> bool {
     else {
         return false;
     };
-    let components = graph_components(world, &vertices);
+    let components = power_graph_components(world, &vertices);
     let placed_component = components[placed_index];
     let mut candidates: Vec<usize> = vertices
         .iter()
