@@ -2,8 +2,8 @@
 
 use crate::network::{
     combat::{
-        aim, attack_elimination_winner,
-        enemy::{apply_enemy_support_abilities, hostile_unit_count, spawn_wave},
+        abilities, aim, attack_elimination_winner,
+        enemy::{hostile_unit_count, spawn_wave},
         kill_enemy,
     },
     economy::simulate_navanax_suppression,
@@ -23,12 +23,20 @@ pub fn simulate_enemy_statuses(
 ) -> bool {
     let mut dead = Vec::new();
     let mut changed = false;
-    for mut unit in world.enemies.iter_mut() {
+    for id in world.active_unit_ids() {
+        let Some(mut unit) = world.enemies.get_mut(&id) else {
+            continue;
+        };
+
         changed |=
             crate::network::units::tick_unit_statuses_with_floor(&mut unit, world, delta_ticks);
         if unit.health <= 0.0 {
-            dead.push(unit.id);
+            dead.push(id);
+            continue;
         }
+        let kind = unit.unit_type;
+        drop(unit);
+        abilities::status_field(world, id, kind, delta_ticks);
     }
     for id in dead {
         kill_enemy(world, out, id);
@@ -116,7 +124,7 @@ pub fn simulate_waves_and_enemies(
         }
     }
 
-    apply_enemy_support_abilities(world, out, delta_ticks);
+    abilities::after_statuses(world, out, delta_ticks);
     simulate_aegires_energy_fields(world, out, delta_ticks);
     simulate_navanax_suppression(world, delta_ticks);
     simulate_enemy_point_defense(world, out, delta_ticks);

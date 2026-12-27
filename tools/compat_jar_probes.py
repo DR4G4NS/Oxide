@@ -162,6 +162,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckArea.java"),
          str(REPO_ROOT / "tools/inspect/CheckBarriers.java"),
          str(REPO_ROOT / "tools/inspect/CheckFields.java"),
+         str(REPO_ROOT / "tools/inspect/CheckOverlap.java"),
          str(REPO_ROOT / "tools/inspect/CheckPads.java"),
          str(REPO_ROOT / "tools/inspect/CheckDrivers.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadDrivers.java"),
@@ -670,6 +671,9 @@ def main() -> int:
             "unit_fields_track_individual_reload_attachment_range_and_smart_healing",
             "team_tree_retains_traversal_order_after_subdivision_and_boundary_crossings",
         ], "CheckFields", f"OK unit fields build={target.build} ticks=22080 targets=191520 puddles=13440 layouts=128")
+        fixture_probe(jar_path, tmp_path, "OXIDE_OVERLAP_FIXTURES", [
+            "overlapping_fields_apply_in_unit_order_while_injured_targets_cross_ranges",
+        ], "CheckOverlap", f"OK overlapping fields build={target.build} layouts=4 ticks=5760 bodies=126720 healed=1044 shielded=7182 boosted=72482 reloads=72388 clocks=86400 repairs=34560")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "launch_pads_and_landing_pads_run_independent_supply_and_cooldown_cycles",
         ], "CheckPads", f"OK transit pads build={target.build} ticks=8640 bodies=25920 launches=10 arrivals=28 delivered=2616")

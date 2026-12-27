@@ -372,7 +372,51 @@ fn restore(world: &DynamicWorld, u: &mut EnemyUnit, s: &FieldStats, dt: f32) {
     }
 }
 
+fn advance_field(world: &DynamicWorld, id: i32, s: &FieldStats, dt: f32) {
+    let kind = s.unit;
+    let Some(mut u) = world
+        .enemies
+        .get_mut(&id)
+        .filter(|t| t.health > 0. && t.unit_type == kind)
+    else {
+        return;
+    };
+    match s.kind {
+        REGEN | LIQUID_REGEN => restore(world, &mut u, s, dt),
+        REPAIR | SHIELD | STATUS => {
+            let state = u.ability_runtime.get_or_insert_with(Default::default);
+            if !state.ready(s, dt) {
+                return;
+            }
+            let mut state = **state;
+            let owner = u.clone();
+            drop(u);
+            state.pulse(world, &owner, s);
+            if let Some(mut u) = world.enemies.get_mut(&id).filter(|t| t.unit_type == kind) {
+                u.ability_runtime = Some(Box::new(state));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A pulse is visible to units whose StatusComp has yet to run. Its owner
+/// and earlier allies keep their cached multipliers until the next tick.
+pub(crate) fn status_field(world: &DynamicWorld, id: i32, kind: i16, dt: f32) {
+    if let Some(s) = crate::game::abilities::field(kind, STATUS) {
+        advance_field(world, id, s, dt);
+    }
+}
+
+pub(crate) fn after_statuses(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
+    update(world, out, dt, false);
+}
+
 pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
+    update(world, out, dt, true);
+}
+
+fn update(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32, include_status: bool) {
     let mut shots = None;
     for id in world.active_unit_ids() {
         let Some(kind) = world
@@ -395,30 +439,8 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
             barriers::update(world, out, id, s, ids, dt);
         }
         for s in fields(kind) {
-            let Some(mut u) = world
-                .enemies
-                .get_mut(&id)
-                .filter(|t| t.health > 0. && t.unit_type == kind)
-            else {
-                break;
-            };
-            match s.kind {
-                REGEN | LIQUID_REGEN => restore(world, &mut u, s, dt),
-                REPAIR | SHIELD | STATUS => {
-                    let state = u.ability_runtime.get_or_insert_with(Default::default);
-                    if !state.ready(s, dt) {
-                        continue;
-                    }
-                    let mut state = **state;
-                    let owner = u.clone();
-                    drop(u);
-                    state.pulse(world, &owner, s);
-                    if let Some(mut u) = world.enemies.get_mut(&id).filter(|t| t.unit_type == kind)
-                    {
-                        u.ability_runtime = Some(Box::new(state));
-                    }
-                }
-                _ => {}
+            if s.kind != STATUS || include_status {
+                advance_field(world, id, s, dt);
             }
         }
     }
