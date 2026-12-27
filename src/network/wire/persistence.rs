@@ -144,6 +144,7 @@ pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld
 /// legacy field), so only the OTHER teams are inserted into
 /// `GameState.team_items` (a fresh save from a v<=10 file has none).
 pub(crate) fn apply_loaded_team_items(world: &DynamicWorld, loaded: &LoadedWorld) {
+    world.game_state.extras.legacy_core_links.write().clear();
     world.game_state.team_items.clear();
     for entry in &loaded.team_items {
         world
@@ -1030,13 +1031,13 @@ pub fn snapshot_persisted_world(
     // Per-team item inventories (revision 11): team 1 stays in the legacy
     // `core_items` field above; every other team is snapshotted here. Sorted
     // snapshot first, no DashMap guards held on the serialized data.
-    let mut team_items: Vec<PersistedTeamItems> = state
-        .team_items
-        .iter()
-        .filter(|entry| *entry.key() != 1)
-        .map(|entry| PersistedTeamItems {
-            team: *entry.key(),
-            items: entry.value().clone(),
+    let owners: Vec<_> = state.team_items.iter().map(|entry| *entry.key()).collect();
+    let mut team_items: Vec<PersistedTeamItems> = owners
+        .into_iter()
+        .filter(|&team| team != 1)
+        .map(|team| PersistedTeamItems {
+            team,
+            items: crate::network::economy::inventory::items_for_owner(state, team),
         })
         .collect();
     team_items.sort_unstable_by_key(|entry| entry.team);

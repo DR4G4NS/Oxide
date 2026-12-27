@@ -107,6 +107,9 @@ pub struct WorldExtras {
     /// update of the next frame, scoped to one world.
     pub(crate) pending_regen: Mutex<HashMap<i32, f32>>,
     pub(crate) buildings: Mutex<super::physics::BuildingGroup>,
+    /// Only 160.5 can retain one live ItemModule across a core team change.
+    /// Serialized cores each receive a copy, so aliases end on map load.
+    pub(crate) legacy_core_links: RwLock<HashMap<u8, u8>>,
     pub(crate) bullet_frame: Mutex<Option<super::physics::BulletFrame>>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
@@ -248,6 +251,7 @@ impl Default for WorldExtras {
             destruction: Mutex::default(),
             pending_regen: Mutex::default(),
             buildings: Mutex::default(),
+            legacy_core_links: RwLock::default(),
             bullet_frame: Mutex::default(),
             projectile_order: Mutex::default(),
             builders: DashMap::new(),
@@ -446,6 +450,19 @@ impl Default for GameState {
 }
 
 impl GameState {
+    pub(crate) fn core_item_owner(&self, team: u8) -> u8 {
+        if self.simulation_version == crate::compat_target::SimulationVersion::Previous {
+            self.extras
+                .legacy_core_links
+                .read()
+                .get(&team)
+                .copied()
+                .unwrap_or(team)
+        } else {
+            team
+        }
+    }
+
     pub fn initial_core_items() -> Vec<i32> {
         let mut items = vec![0; 22];
         items[0] = 100; // Rules.loadout: copper x100 in desktop 158.1.
@@ -496,6 +513,7 @@ impl GameState {
         self.extras.bullet_frame.lock().take();
         self.extras.projectile_order.lock().clear();
         *self.extras.buildings.lock() = Default::default();
+        self.extras.legacy_core_links.write().clear();
         self.extras.rounds.lock().clear();
         self.extras.pending_mined_items.lock().clear();
         *self.map_name.write() = map;

@@ -367,15 +367,7 @@ pub(crate) fn encode_state_snapshot_for(
     core_data.write_b(u8::try_from(active_teams.len()).map_err(Error::other)?)?;
     for team in active_teams {
         core_data.write_b(team)?;
-        let team_items: Vec<i32> = if team == 1 {
-            state.core_items.read().clone()
-        } else {
-            state
-                .team_items
-                .get(&team)
-                .map(|items| items.clone())
-                .unwrap_or_else(|| vec![0; 22])
-        };
+        let team_items = crate::network::economy::inventory::items_for_owner(state, team);
         let team_present = team_items.iter().filter(|amount| **amount > 0).count();
         core_data.write_s(i16::try_from(team_present).map_err(Error::other)?)?;
         for (id, amount) in team_items

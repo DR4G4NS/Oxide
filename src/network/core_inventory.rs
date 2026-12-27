@@ -10,6 +10,8 @@ use crate::network::economy::items_for_team_mut;
 use crate::network::world::{team_core_snapshot, DynamicWorld, TeamCore};
 use std::collections::HashSet;
 
+pub(crate) mod storage;
+
 pub(crate) const ITEM_COUNT: usize = 22;
 
 /// Logic.play: clear previous inventories and add the map loadout, capped
@@ -20,6 +22,7 @@ pub(crate) fn initialize_loadout(world: &DynamicWorld) {
     teams.push(1); // legacy core-position worlds use the sharded inventory
     teams.sort_unstable();
     teams.dedup();
+    world.game_state.extras.legacy_core_links.write().clear();
     world.game_state.team_items.clear();
     for team in teams {
         let capacity = core_item_capacity(world, team);
@@ -92,16 +95,8 @@ pub(crate) fn fill_core_items(world: &DynamicWorld, team: u8) -> bool {
     if capacity == 0 {
         return false;
     }
-    if team == 0 {
-        // Neutral tiles deposit to sharded in normal play. An explicit team
-        // name must never redirect a console write to another team's core.
-        world
-            .game_state
-            .team_items
-            .insert(team, vec![capacity; ITEM_COUNT]);
-    } else {
-        *items_for_team_mut(world, team) = vec![capacity; ITEM_COUNT];
-    }
+    *crate::network::economy::inventory::items_for_owner_mut(world, team) =
+        vec![capacity; ITEM_COUNT];
     true
 }
 

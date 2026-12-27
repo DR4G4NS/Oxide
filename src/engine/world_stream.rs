@@ -1989,7 +1989,10 @@ fn read_network_map_remapped(
                         advance(cursor, 1, chunk_end)?;
                     }
                     if version >= 3 {
-                        advance(cursor, 2, chunk_end)?;
+                        let efficiency = [cursor.read_u8()?, cursor.read_u8()?];
+                        if matches!(block, 345..=348) {
+                            modifiers.storage_efficiency = efficiency;
+                        }
                     }
                     if version == 4 {
                         modifiers.visible_flags = cursor.read_u64::<BigEndian>()?;

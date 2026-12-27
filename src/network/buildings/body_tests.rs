@@ -27,7 +27,13 @@ fn initialized_buildings_consume_the_complete_sync_and_msav_body() {
                     remaining_ticks: 17.25,
                     disabled_by: Some((2 << 16) | 2),
                     visible_flags: (1 << 63) | 0x402,
+                    ..Default::default()
                 };
+            }
+            // This probe explicitly invokes Building.updateConsumption,
+            // including on each storage block as a held BuildPayload.
+            if matches!(block, 345..=348) {
+                super::payload_production::sample_storage(&mut tile);
             }
             data.write_s(block).unwrap();
             data.write_bool(super::snapshot::is_batch_snapshot_supported(block))
@@ -39,6 +45,10 @@ fn initialized_buildings_consume_the_complete_sync_and_msav_body() {
             }
             let chunk = write_msav_building_chunk_for_version(&tile, 13).unwrap();
             let loaded = assert_nested(block, &chunk);
+            assert_eq!(
+                loaded.modifiers.storage_efficiency,
+                tile.modifiers.storage_efficiency
+            );
             assert_eq!(loaded.modifiers.visible_flags, tile.modifiers.visible_flags);
             assert_eq!(loaded.modifiers.disabled_by, tile.modifiers.disabled_by);
             assert_eq!(loaded.modifiers.time_scale, tile.modifiers.time_scale);

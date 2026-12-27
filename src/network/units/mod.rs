@@ -2784,6 +2784,8 @@ mod site_tests;
 
 #[cfg(test)]
 mod replacement_tests;
+#[cfg(test)]
+mod storage_tests;
 
 #[cfg(test)]
 mod fog_tests;

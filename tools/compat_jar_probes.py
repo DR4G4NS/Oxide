@@ -218,6 +218,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckPlacement.java"),
          str(REPO_ROOT / "tools/inspect/CheckReplacement.java"),
          str(REPO_ROOT / "tools/inspect/CheckCoreUpgrades.java"),
+         str(REPO_ROOT / "tools/inspect/CheckCoreStorage.java"),
          str(REPO_ROOT / "tools/inspect/CheckCoreRegions.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlacementUnits.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerSites.java"),
@@ -983,6 +984,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "core_upgrades_finish_at_begin_place_and_remove_exactly_one_price",
         ], "CheckCoreUpgrades", f"OK core upgrades build={target.build} cases=132 upgraded=94 removable=12")
+        fixture_probe(jar_path, tmp_path, "OXIDE_STORAGE_FIXTURES", [
+            "attached_storage_joins_and_splits_when_cores_leave_or_switch_teams",
+        ], "CheckCoreStorage", f"OK core storage build={target.build} cases=384 moved=192 items=42240 bodies=2880")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [
             "no_build_regions_use_actual_turret_range_team_flags_and_nearest_protected_core",
         ], "CheckCoreRegions", f"OK core regions build={target.build} cases=33264 allowed=20216")

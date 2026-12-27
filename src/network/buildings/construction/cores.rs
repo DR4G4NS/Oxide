@@ -21,6 +21,7 @@ pub(crate) fn register(world: &DynamicWorld, team: u8, position: i32, block: i16
             max_health: health,
         },
     );
+    crate::network::core_inventory::storage::core_added(world, team, position);
     if team == 1 && core_position_for_team(world, team) == position {
         *world.game_state.core_health.write() = health;
     }
@@ -53,6 +54,9 @@ pub(super) fn upgrade(
             }
         }
     }
+    // CoreBlock.beforePlaceBegan snapshots the paid inventory. Replacing
+    // the core may attach new storage, then placeBegan restores that snapshot.
+    let paid = crate::network::economy::items_for_team(world, team);
     let generation = crate::network::world::assign_new_building_generation(world, position);
     replacement::clear_covered(world, &occupied);
     // The old CoreBuild leaves the ordered list before the new one joins.
@@ -84,6 +88,7 @@ pub(super) fn upgrade(
     );
     register(world, team, position, block);
     building_placement::after_placement(world, position, &[]);
+    *items_for_team_mut(world, team) = paid;
     super::super::plans::placed(world, team, position, block);
     invalidate_navigation_for_block(world, block);
     {

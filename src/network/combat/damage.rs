@@ -1149,19 +1149,8 @@ pub(crate) fn damage_core_at(
         out.broadcast(frame);
     }
     world.persistence_dirty.store(true, Ordering::Relaxed);
-    // A destroyed core is removed from the ordered topology. Remaining cores
-    // keep the team active and retain the shared team inventory.
     if destroyed {
-        {
-            crate::network::world::unregister_team_core(world, team, target_position);
-            if team == 1 {
-                *world.game_state.core_health.write() =
-                    crate::network::world::team_core_snapshot(world, 1)
-                        .first()
-                        .map(|core| core.health)
-                        .unwrap_or(0.0);
-            }
-        }
+        crate::network::core_inventory::storage::core_removed(world, team, target_position);
         apply_core_destroy_clear(world, team, target_position);
     }
     if !destroyed {

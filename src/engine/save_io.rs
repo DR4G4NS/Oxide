@@ -1884,8 +1884,10 @@ fn read_write_base<R: crate::network::codec::Reads>(
         let _ = input.read_b()?;
     }
     if version >= 3 {
-        let _ = input.read_b()?;
-        let _ = input.read_b()?;
+        let efficiency = [input.read_b()?, input.read_b()?];
+        if matches!(tile.block, 345..=348) {
+            tile.modifiers.storage_efficiency = efficiency;
+        }
     }
     if version == 4 {
         tile.modifiers.visible_flags = input.read_l()? as u64;

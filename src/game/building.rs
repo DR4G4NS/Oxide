@@ -9,6 +9,9 @@ pub struct BuildingModifiers {
     pub remaining_ticks: f32,
     pub disabled_by: Option<i32>,
     pub visible_flags: u64,
+    /// A stationary storage block has no update loop. Its base module
+    /// retains the last efficiency sampled while inside a transporter.
+    pub storage_efficiency: [u8; 2],
 }
 
 impl Default for BuildingModifiers {
@@ -18,6 +21,7 @@ impl Default for BuildingModifiers {
             remaining_ticks: 0.0,
             disabled_by: None,
             visible_flags: 0,
+            storage_efficiency: [0; 2],
         }
     }
 }

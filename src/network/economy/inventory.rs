@@ -12,12 +12,15 @@ use crate::state::game_state::{GameMode, GameState};
 /// are held on return.
 pub(crate) fn items_for_team(world: &DynamicWorld, team: u8) -> Vec<i32> {
     // Team 0 (neutral tiles) routes to the sharded default.
-    let team = if team == 0 { 1 } else { team };
+    items_for_owner(&world.game_state, if team == 0 { 1 } else { team })
+}
+
+pub(crate) fn items_for_owner(state: &GameState, team: u8) -> Vec<i32> {
+    let team = state.core_item_owner(team);
     if team == 1 {
-        world.game_state.core_items.read().clone()
+        state.core_items.read().clone()
     } else {
-        world
-            .game_state
+        state
             .team_items
             .get(&team)
             .map(|items| items.clone())
@@ -61,17 +64,21 @@ impl std::ops::DerefMut for TeamItemsMut<'_> {
 /// Team-neutral (0) tiles route to team 1 (the sharded default).
 pub(crate) fn items_for_team_mut(world: &DynamicWorld, team: u8) -> TeamItemsMut<'_> {
     // Team 0 (neutral tiles) routes to the sharded default.
-    let team = if team == 0 { 1 } else { team };
+    items_for_owner_mut(world, if team == 0 { 1 } else { team })
+}
+
+/// An explicit core owner may be derelict. Changing that core's team
+/// must never move resources out of the default team's module.
+pub(crate) fn items_for_owner_mut(world: &DynamicWorld, team: u8) -> TeamItemsMut<'_> {
+    owner_items_mut(&world.game_state, team)
+}
+
+pub(crate) fn owner_items_mut(state: &GameState, team: u8) -> TeamItemsMut<'_> {
+    let team = state.core_item_owner(team);
     if team == 1 {
-        TeamItemsMut::Legacy(world.game_state.core_items.write())
+        TeamItemsMut::Legacy(state.core_items.write())
     } else {
-        TeamItemsMut::Team(
-            world
-                .game_state
-                .team_items
-                .entry(team)
-                .or_insert_with(|| vec![0; 22]),
-        )
+        TeamItemsMut::Team(state.team_items.entry(team).or_insert_with(|| vec![0; 22]))
     }
 }
 

@@ -209,6 +209,7 @@ pub(crate) fn advance(
         else {
             continue;
         };
+        super::payload_production::update_storage_payload(&mut t);
         let mut state = Motion::get(&t).launcher.unwrap_or_default();
         let output = state.tick(
             world,

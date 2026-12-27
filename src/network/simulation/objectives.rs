@@ -201,6 +201,7 @@ pub(crate) fn advance(w: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool
 }
 
 fn team_item_count(world: &DynamicWorld, team: u8, item: i16) -> i32 {
+    let team = world.game_state.core_item_owner(team);
     if team == 1 {
         world
             .game_state

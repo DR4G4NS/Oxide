@@ -299,6 +299,12 @@ fn sample(out: &mut Vec<u8>, id: i16, item: i16, mode: i32, steps: i32) {
             simulate_payload_deconstructors(&world, &NOOP, dt, &power);
         }
         let live = world.tiles.get(&AT).unwrap().clone();
+        if id < 406 && item == 347 && tick == 1 {
+            let Some(CarriedPayload::Build(b)) = live.payload.as_deref() else {
+                panic!("missing incoming container");
+            };
+            assert_eq!(b.tile.modifiers.storage_efficiency, [255; 2]);
+        }
         completed |= live.payload.is_some() == (id >= 406);
         record(out, &world, AT, tick);
         if tick % 113 == 0 {

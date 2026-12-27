@@ -68,6 +68,9 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
                 .lock()
                 .placed(position, generation);
         }
+        crate::network::core_inventory::storage::storage_added(
+            world, team, position, block, &cells,
+        );
         super::activity::neighbors(world, position, block, Some(team));
         // A replacement has a fresh BuildingComp.healSuppressionTime.
         world.heal_suppression.remove(&position);
@@ -367,7 +370,8 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
     let Some(origin) = building_origin(world, position) else {
         return false;
     };
-    let Some(current) = world.tiles.get(&origin).map(|tile| tile.team) else {
+    let Some((current, block)) = world.tiles.get(&origin).map(|tile| (tile.team, tile.block))
+    else {
         return false;
     };
     if current == team {
@@ -378,6 +382,14 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
         tile.team = team;
         tile.power_links.clear();
     }
+    if let Some(mut b) = world
+        .base_buildings
+        .get_mut(&origin)
+        .filter(|b| b.block == block)
+    {
+        b.team = team;
+    }
+    crate::network::core_inventory::storage::change_owner(world, origin, block, current, team);
     attach(world, origin, &[]);
     world
         .persistence_dirty

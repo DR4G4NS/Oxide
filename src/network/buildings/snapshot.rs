@@ -2040,7 +2040,8 @@ pub fn encode_storage_sync(
         output.write_s(item)?;
         output.write_i(amount)?;
     }
-    super::base::finish(output, tile, 255, 255)?;
+    let [efficiency, optional] = tile.modifiers.storage_efficiency;
+    super::base::finish(output, tile, efficiency, optional)?;
     Ok(())
 }
 

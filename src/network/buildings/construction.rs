@@ -30,7 +30,7 @@ use crate::network::buildings::placement as building_placement;
 use crate::network::buildings::plans::sync_unit_build_plans;
 use crate::network::combat::enemy::reregister_team_core;
 use crate::network::combat::unit_combat::invalidate_navigation_for_block;
-use crate::network::economy::TeamItemsMut;
+use crate::network::economy::inventory::owner_items_mut;
 use crate::network::units::unit_orders::unit_has_place_plan;
 use crate::network::units::unit_orders::{unit_construction_work, unit_within_build_range};
 use crate::network::wire::auth::{actor_action_allowed, player_team};
@@ -901,11 +901,7 @@ pub(crate) fn consume_requirements_impl(
             )
         })
         .collect();
-    let mut items = if team == 1 {
-        TeamItemsMut::Legacy(state.core_items.write())
-    } else {
-        TeamItemsMut::Team(state.team_items.entry(team).or_insert_with(|| vec![0; 22]))
-    };
+    let mut items = owner_items_mut(state, team);
     if scaled
         .iter()
         .any(|(item, amount)| items.get(*item).is_none_or(|stored| stored < amount))
@@ -961,11 +957,7 @@ pub(crate) fn refund_requirements_impl(
     {
         return;
     }
-    let mut items = if team == 1 {
-        TeamItemsMut::Legacy(state.core_items.write())
-    } else {
-        TeamItemsMut::Team(state.team_items.entry(team).or_insert_with(|| vec![0; 22]))
-    };
+    let mut items = owner_items_mut(state, team);
     for (item, amount) in crate::game::content::block_requirements(block) {
         if let Some(stored) = items.get_mut(*item) {
             let refund_multiplier = rules
@@ -1790,10 +1782,15 @@ fn finish_removal(
         );
     }
     if let Some(Some(team)) = removed_core {
-        crate::network::world::unregister_team_core(world, team, pending.position);
+        crate::network::core_inventory::storage::core_removed(world, team, pending.position);
         reregister_team_core(world, team);
+    } else {
+        crate::network::core_inventory::storage::storage_removed(
+            world,
+            pending.team,
+            pending.block,
+        );
     }
-    crate::network::core_inventory::clamp_core_inventories(world);
     if pending.refund {
         refund_requirements_for(world, pending.team, pending.block);
     }

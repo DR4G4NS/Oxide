@@ -61,6 +61,21 @@ pub(crate) fn recipe(
         .then_some((construction(t.block, block)?, cost))
 }
 
+/// Payload.update runs even on a stationary conveyor. Storage that
+/// normally has no Building.update pass samples both base efficiencies.
+pub(crate) fn update_storage_payload(tile: &mut DynamicTile) {
+    if let Some(CarriedPayload::Build(b)) = tile.payload.as_deref_mut() {
+        if matches!(b.tile.block, 345..=348) {
+            sample_storage(&mut b.tile);
+            b.sync.clear();
+        }
+    }
+}
+
+pub(super) fn sample_storage(tile: &mut DynamicTile) {
+    tile.modifiers.storage_efficiency = if tile.enabled { [255; 2] } else { [0; 2] };
+}
+
 /// A fresh payload has not yet run Building.updateConsumption. Its empty
 /// modules are followed by two zero efficiency bytes until the next tick.
 pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<CarriedPayload> {
@@ -123,6 +138,7 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
 pub(crate) fn update_empty(world: &DynamicWorld, b: &mut CarriedBuildPayload, dt: f32) {
     let t = &mut b.tile;
     match t.block {
+        345..=348 => sample_storage(t),
         418 => crate::network::economy::update_heat_source(t, dt),
         249 => crate::network::combat::force::set_force_broken(t, false),
         308..=314 | 320..=322 => {
@@ -401,6 +417,11 @@ pub(crate) fn deconstruct(
             }
         }
         t.payload_rotation = turn(t.payload_rotation, 90., spec.rotate_speed * work);
+        // PayloadBlock updates the incoming build until the deconstructor
+        // moves it into its separate work slot.
+        if state.inbound {
+            update_storage_payload(&mut t);
+        }
         if state.inbound || t.payload.is_none() {
             t.payload_progress = 0.;
             t.payload_accum.clear();
