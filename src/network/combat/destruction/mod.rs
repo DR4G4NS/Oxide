@@ -1,11 +1,12 @@
 //! Unit death and destruction occur at different times for aircraft.
-//! Keep only inert remains after UnitDeath. The fall and scheduled effects
+//! A falling aircraft can still intercept shots. Its body and scheduled effects
 //! advance on the simulation thread, outside the live-unit map.
 
 mod blast;
 pub(super) use blast::splash_structures;
 pub(crate) use blast::{crush, footfall};
 mod hazards;
+pub(super) mod wrecks;
 
 use crate::game::content::{block_stats, item_stats, liquid_stats, unit_movement};
 use crate::game::unit_types::unit_stats;
@@ -135,12 +136,25 @@ pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &Enemy
     };
     if movement.flying && stats.create_wreck {
         let wreck = Wreck {
+            field_active: unit.ability_runtime.as_deref().is_some_and(|a| a.active),
+            field_scale: unit
+                .ability_runtime
+                .as_deref()
+                .map_or(0., |a| a.radius_scale),
+            tether: (unit.unit_type == 62).then(|| {
+                let pos = world.drone_building(unit.id);
+                (pos, world.tiles.get(&pos).map_or(0, |t| t.generation))
+            }),
             unit: remains,
-            elevation: if unit.health <= -stats.health * stats.wreck_health_multiplier {
-                0.0
-            } else {
-                unit.elevation
-            },
+            previous: (unit.x, unit.y),
+            health: unit.health.min(0.),
+            shield: unit.shield,
+            armor: super::damage::unit_effective_armor(unit),
+            health_multiplier: crate::network::units::StatusContainer::status_aggregate(unit)
+                .health,
+            hittable: stats.hittable
+                || (stats.vulnerable_with_payloads && !unit.payloads.is_empty()),
+            elevation: unit.elevation,
             vx: unit.velocity_x,
             vy: unit.velocity_y,
             drag: stats.drag * terrain_drag(world, unit),
@@ -314,10 +328,10 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
     if !delta.is_finite() || delta <= 0.0 {
         return false;
     }
-    let mut landed = Vec::new();
     let mut ready = Vec::new();
     {
         let mut state = world.game_state.extras.destruction.lock();
+        state.landed.clear();
         if state.effects.is_empty() && state.wrecks.is_empty() {
             return false;
         }
@@ -334,36 +348,8 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
                 state.effects.push(event);
             }
         }
-        for mut wreck in std::mem::take(&mut state.wrecks) {
-            let Some(stats) = unit_stats(wreck.unit.kind) else {
-                continue;
-            };
-            wreck.unit.x += wreck.vx * delta;
-            wreck.unit.y += wreck.vy * delta;
-            let slow = (1.0 - wreck.drag * delta).max(0.0);
-            wreck.vx *= slow;
-            wreck.vy *= slow;
-            wreck.drag = 0.01;
-            // Smoke and engine particle draws precede the landing. They also
-            // influence which tiles will be ignited by the payload.
-            if state.rand.next_float() < 0.1 * delta {
-                state.rand.next_float();
-                state.rand.next_float();
-            }
-            if state.rand.next_float() < 0.2 * delta {
-                for _ in 0..4 {
-                    state.rand.next_float();
-                }
-            }
-            wreck.elevation -= stats.fall_speed * delta;
-            if wreck.elevation < 0.001 {
-                landed.push(wreck.unit);
-            } else {
-                state.wrecks.push(wreck);
-            }
-        }
     }
-    let changed = !landed.is_empty() || !ready.is_empty();
+    let changed = !ready.is_empty();
     for TimedEffect { x, y, action, .. } in ready {
         match action {
             DeathEffect::Reactor(id) => reactor_blast(world, out, x, y, id),
@@ -427,10 +413,9 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
             }
         }
     }
-    for unit in landed {
-        destroy(world, out, unit, true);
-    }
-    changed
+    // Time.run tasks resolve before the unit phase and can bring down
+    // another aircraft on this frame.
+    wrecks::advance(world, out, delta) || changed
 }
 
 fn reactor_blast(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, id: i16) {

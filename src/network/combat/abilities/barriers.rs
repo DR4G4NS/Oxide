@@ -363,6 +363,26 @@ pub(super) fn update(
         return;
     }
     let initial = shield.hp;
+    scan(world, out, &mut shield, shots, dt);
+    if initial != shield.hp {
+        if let Some(mut u) = world.enemies.get_mut(&id).filter(|u| u.unit_type == s.unit) {
+            if s.sides > 0 {
+                u.shield = shield.hp;
+            } else if let Some(data) = u.ability_data.get_mut(s.slot as usize) {
+                *data = shield.hp;
+            }
+        }
+    }
+}
+
+fn scan(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    shield: &mut Shield,
+    shots: &[nearby::Entry<i32>],
+    dt: f32,
+) {
+    let s = shield.stats;
     for shot in shots {
         if shield.hp <= 0. {
             break;
@@ -375,13 +395,45 @@ pub(super) fn update(
     if s.sides == 0 && shield.hp > 0. {
         shield.repel(world, out, dt);
     }
-    if initial != shield.hp {
-        if let Some(mut u) = world.enemies.get_mut(&id).filter(|u| u.unit_type == s.unit) {
-            if s.sides > 0 {
-                u.shield = shield.hp;
-            } else if let Some(data) = u.ability_data.get_mut(s.slot as usize) {
-                *data = shield.hp;
-            }
-        }
+}
+
+/// The force field ability updates before the altitude check on a dying Oct.
+pub(in crate::network::combat) fn falling(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    w: &mut crate::state::destruction::Wreck,
+    dt: f32,
+) {
+    let Some(stats) = crate::game::abilities::barrier(w.unit.kind).filter(|s| s.sides > 0) else {
+        return;
+    };
+    let mut body = EnemyUnit {
+        id: w.unit.id,
+        team: w.unit.team,
+        unit_type: w.unit.kind,
+        x: w.unit.x,
+        y: w.unit.y,
+        shield: w.shield,
+        ability_runtime: Some(Box::new(super::Runtime {
+            active: w.field_active,
+            radius_scale: w.field_scale,
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let mut field = Shield::tick(
+        &mut body,
+        stats,
+        unit_health_rule(world, w.unit.team),
+        dt,
+        world.game_state.simulation_version == crate::compat_target::SimulationVersion::Previous,
+    );
+    if field.hp > 0. && !world.projectiles.is_empty() {
+        scan(world, out, &mut field, &projectiles(world), dt);
+    }
+    w.shield = field.hp;
+    if let Some(state) = body.ability_runtime {
+        w.field_active = state.active;
+        w.field_scale = state.radius_scale;
     }
 }

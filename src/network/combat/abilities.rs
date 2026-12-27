@@ -124,8 +124,8 @@ pub(crate) struct Runtime {
     unchanged: f32,
     missing: f32,
     previous: f32,
-    active: bool,
-    radius_scale: f32,
+    pub(super) active: bool,
+    pub(super) radius_scale: f32,
 }
 
 #[derive(Clone, Copy)]

@@ -143,7 +143,7 @@ impl Chain {
             bullet: LIGHTNING_BULLET_ALL,
             damage,
             length,
-            target: LightningTarget::All,
+            target: LightningTarget::Unrestricted,
             pierce_cap: -1,
         }
     }

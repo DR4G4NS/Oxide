@@ -108,7 +108,7 @@ pub(crate) fn projectile_line_targets(
 /// swept box at non-zero relative velocity. With one stationary axis the
 /// entry and exit quotients are reversed infinities on the JVM. Contact is
 /// therefore made on the next frame if the bodies still overlap then.
-fn moving_body_entry(
+pub(super) fn moving_body_entry(
     from: (f32, f32),
     to: (f32, f32),
     center: (f32, f32),
@@ -186,6 +186,7 @@ pub(super) fn unit_line_targets(
             targets.push((t, ProjectileHit::Unit(unit.id)));
         }
     }
+    super::destruction::wrecks::contacts(world, team, from, to, collision, physical, &mut targets);
     targets.sort_by(|a, b| a.0.total_cmp(&b.0));
     targets
 }
@@ -240,6 +241,8 @@ fn apply_bullet_impulse(world: &DynamicWorld, target: ProjectileHit, p: &Project
                     u.velocity_x += x;
                     u.velocity_y += y;
                 }
+            } else {
+                super::destruction::wrecks::impulse(world, id, impulse);
             }
         }
         ProjectileHit::Player(id) => {
@@ -393,7 +396,7 @@ pub(crate) fn damage_player(
             }
             let absorbed = unit.shield.max(0.).min(dealt);
             unit.shield -= absorbed;
-            unit.health = (unit.health - (dealt - absorbed)).max(0.0);
+            unit.health -= dealt - absorbed;
             unit.health <= 0.0
         };
         if died {
@@ -561,6 +564,8 @@ pub(super) fn damage_armored_unit(
     status_duration: f32,
 ) -> f32 {
     let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
+        // Wrecks still receive damage but cannot grant lifesteal or die twice.
+        super::destruction::wrecks::damage(world, unit_id, damage, armor_multiplier);
         return 0.0;
     };
     if snapshot.health <= 0.0 {
@@ -575,7 +580,7 @@ pub(super) fn damage_armored_unit(
         let absorbed = unit.shield.max(0.0).min(dealt);
         unit.shield -= absorbed;
         if crate::game::unit_types::unit_stats(unit.unit_type).is_none_or(|s| s.killable) {
-            unit.health = (unit.health - (dealt - absorbed)).max(0.0);
+            unit.health -= dealt - absorbed;
         }
         if status_effect >= 0
             && status_duration > 0.0
@@ -719,7 +724,7 @@ pub(crate) fn apply_allied_pierce_damage_for_team(
                     let dealt = apply_incoming_unit_damage_in_world(world, &unit, damage, 1.0);
                     let absorbed = unit.shield.max(0.).min(dealt);
                     unit.shield -= absorbed;
-                    unit.health = (unit.health - (dealt - absorbed)).max(0.0);
+                    unit.health -= dealt - absorbed;
                     if status_effect >= 0
                         && status_duration > 0.0
                         && !unit_immune_to_status(unit.unit_type, status_effect)
@@ -1516,7 +1521,15 @@ pub(crate) fn apply_splash_damage_filtered(
     // crashes. Bullet splash runs after interception and can reach a body
     // inside an active shield.
     let mut dead = Vec::new();
-    let mut changed = false;
+    let mut changed = air
+        && super::destruction::wrecks::splash(
+            world,
+            Some(team),
+            (x, y),
+            radius,
+            unit_damage_scale,
+            scale,
+        );
     for (id, amount, size) in ids {
         if let Some(mut unit) = world.enemies.get_mut(&id) {
             let dealt =
@@ -1532,7 +1545,7 @@ pub(crate) fn apply_splash_damage_filtered(
             }
             let absorbed = unit.shield.max(0.).min(dealt);
             unit.shield -= absorbed;
-            unit.health = (unit.health - (dealt - absorbed)).max(0.0);
+            unit.health -= dealt - absorbed;
             if status_effect >= 0
                 && status_duration > 0.0
                 && !unit_immune_to_status(unit.unit_type, status_effect)

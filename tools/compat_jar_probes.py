@@ -110,6 +110,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTracks.java"),
          str(REPO_ROOT / "tools/inspect/CheckStatusTicks.java"),
          str(REPO_ROOT / "tools/inspect/CheckDeath.java"),
+         str(REPO_ROOT / "tools/inspect/CheckWrecks.java"),
+         str(REPO_ROOT / "tools/inspect/CheckFallingCargo.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectileMotion.java"),
          str(REPO_ROOT / "tools/inspect/CheckWallContact.java"),
          str(REPO_ROOT / "tools/inspect/CheckSecondary.java"),
@@ -727,6 +729,12 @@ def main() -> int:
             "artillery_over_multiple_core_cells_matches_the_shot_and_blast_radius",
             "guiding_and_healing_projectiles_choose_the_versioned_aim_before_weaving",
         ], "CheckProjectileMotion", f"OK Bullet motion and guidance build={target.build} samples=14110")
+        fixture_probe(jar_path, tmp_path, "OXIDE_WRECK_FIXTURES", [
+            "falling_aircraft_take_direct_and_splash_damage_until_the_wreck_limit",
+        ], "CheckWrecks", f"OK wrecks build={target.build} types=21 cases=168 ticks=3702 shots=256 blasts=84 early=110")
+        fixture_probe(jar_path, tmp_path, "OXIDE_WRECK_FIXTURES", [
+            "overlapping_crashes_separate_carried_charge_item_waves_and_enemy_shields",
+        ], "CheckFallingCargo", f"OK falling cargo build={target.build} cases=32 ticks=3072 bodies=1120 hurt=1097 blocked=692 shots=362")
         fixture_probe(jar_path, tmp_path, "OXIDE_DEATH_FIXTURES", [
             "unit_inventory_destruction_matches_every_item_and_damage_rules",
             "aircraft_fall_before_impact_and_only_carried_buildings_detonate",

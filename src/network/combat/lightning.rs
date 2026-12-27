@@ -17,6 +17,9 @@ const MAX_CHAIN_UNITS: usize = 8;
 /// Which units a lightning chain may visit (official collidesAir/collidesGround).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LightningTarget {
+    /// A discharge without a source bullet can chain through the short
+    /// transition between flying and grounded, even if no shot can hit.
+    Unrestricted,
     All,
     Ground,
     Air,
@@ -86,7 +89,7 @@ impl DetRand {
 
 fn chain_bullet_id(target: LightningTarget) -> i16 {
     match target {
-        LightningTarget::All => LIGHTNING_BULLET_ALL,
+        LightningTarget::All | LightningTarget::Unrestricted => LIGHTNING_BULLET_ALL,
         LightningTarget::Ground => LIGHTNING_BULLET_GROUND,
         LightningTarget::Air => LIGHTNING_BULLET_AIR,
     }
@@ -108,6 +111,7 @@ pub(super) fn furthest_chain_enemy(
     let mut best: Option<(i32, f32, f32, f32)> = None;
     let mut consider = |id, kind, ux: f32, uy: f32, air: bool, ground: bool| {
         if hit.contains(&id)
+            || (target == LightningTarget::All && !air && !ground)
             || (target == LightningTarget::Air && !air)
             || (target == LightningTarget::Ground && !ground)
         {
@@ -140,6 +144,36 @@ pub(super) fn furthest_chain_enemy(
             air,
             !air && unit.elevation < 0.001,
         );
+    }
+    // Dead aircraft disappear from command lists before they leave the
+    // team spatial index. A battery discharge can still branch to them.
+    {
+        let state = world.game_state.extras.destruction.lock();
+        for w in &state.wrecks {
+            let u = &w.unit;
+            if u.team != team {
+                consider(
+                    u.id,
+                    u.kind,
+                    u.x,
+                    u.y,
+                    w.elevation >= 0.09,
+                    w.elevation < 0.001,
+                );
+            }
+        }
+        for w in &state.landed {
+            if w.team != team {
+                consider(
+                    w.id,
+                    w.kind,
+                    w.position.0,
+                    w.position.1,
+                    w.elevation >= 0.09,
+                    w.elevation < 0.001,
+                );
+            }
+        }
     }
     if target != LightningTarget::Ground {
         for player in world.players.iter() {

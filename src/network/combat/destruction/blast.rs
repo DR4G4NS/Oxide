@@ -82,6 +82,16 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact, ground_only: 
             return;
         }
     }
+    if !hit.crash && !ground_only {
+        super::wrecks::splash(
+            world,
+            hit.ignore,
+            (hit.x, hit.y),
+            hit.radius,
+            1.,
+            |x, y, _| hit.force(x, y).map(|r| r.0),
+        );
+    }
     let targets: Vec<_> = world
         .enemies
         .iter()

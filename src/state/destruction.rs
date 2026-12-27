@@ -31,9 +31,30 @@ pub(crate) struct Remains {
     pub cargo: Vec<CargoExplosion>,
 }
 
+/// The unit index is rebuilt before movement. A landing can therefore
+/// consume a physical projectile in the final collision pass of this tick.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FallingHitbox {
+    pub id: i32,
+    pub team: u8,
+    pub kind: i16,
+    pub previous: (f32, f32),
+    pub position: (f32, f32),
+    pub elevation: f32,
+}
+
 #[derive(Debug)]
 pub(crate) struct Wreck {
+    pub field_active: bool,
+    pub field_scale: f32,
+    pub tether: Option<(i32, u64)>,
     pub unit: Remains,
+    pub previous: (f32, f32),
+    pub health: f32,
+    pub shield: f32,
+    pub armor: f32,
+    pub health_multiplier: f32,
+    pub hittable: bool,
     pub elevation: f32,
     pub vx: f32,
     pub vy: f32,
@@ -77,6 +98,7 @@ pub(crate) struct TimedEffect {
 #[derive(Debug)]
 pub(crate) struct Destruction {
     pub wrecks: Vec<Wreck>,
+    pub landed: Vec<FallingHitbox>,
     pub effects: Vec<TimedEffect>,
     pub rand: ArcRand,
     pub next_lightning: i32,
@@ -86,6 +108,7 @@ impl Default for Destruction {
     fn default() -> Self {
         Self {
             wrecks: Vec::new(),
+            landed: Vec::new(),
             effects: Vec::new(),
             rand: ArcRand::new(rand::random()),
             next_lightning: 0,
