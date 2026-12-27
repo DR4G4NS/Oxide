@@ -4,6 +4,7 @@ import mindustry.Vars;
 import mindustry.core.ContentLoader;
 import mindustry.type.*;
 import mindustry.world.blocks.power.*;
+import mindustry.world.blocks.heat.HeatConductor;
 import mindustry.world.blocks.production.*;
 import mindustry.world.consumers.*;
 
@@ -17,11 +18,11 @@ public final class ExportProduction {
         Vars.content=new ContentLoader();
         Vars.content.createBaseContent();
         Vars.content.init();
-        System.out.println("# id\tname\titems\tliquids\toptional\tproducts\tfluids\tdump_extra\tignore_full\twarmup\tdump_time\tseparation");
+        System.out.println("# id\tname\titems\tliquids\toptional\tproducts\tfluids\tdump_extra\tignore_full\twarmup\tdump_time\tseparation\theat_requirement\toverheat_scale\tmax_efficiency\tsplit");
         for(var b:Vars.content.blocks()){
             if(!(b instanceof Pump || b instanceof GenericCrafter || b instanceof ThermalGenerator
                 || b instanceof Drill || b instanceof BeamDrill || b instanceof WallCrafter
-                || b instanceof Separator || b instanceof ConsumeGenerator))continue;
+                || b instanceof Separator || b instanceof HeatConductor || b instanceof ConsumeGenerator))continue;
             var items=new StringJoiner(",");
             var liquids=new StringJoiner(",");
             var optional=new StringJoiner(",");
@@ -56,7 +57,14 @@ public final class ExportProduction {
                 outputs.add(g.outputLiquid.liquid.id+":"+g.outputLiquid.amount+":-1");
             if(b instanceof ConsumeGenerator g && g.outputLiquid!=null)
                 outputs.add(g.outputLiquid.liquid.id+":"+g.outputLiquid.amount+":-1");
-            System.out.println(b.id+"\t"+b.name+"\t"+items+"\t"+liquids+"\t"+optional+"\t"+products+"\t"+outputs+"\t"+extra+"\t"+ignore+"\t"+warmup+"\t"+b.dumpTime+"\t"+separation);
+            float heat=0,over=0,maximum=1;
+            if(b instanceof HeatCrafter h){
+                heat=h.heatRequirement;
+                over=h.overheatScale;
+                maximum=h.maxEfficiency;
+            }
+            boolean split=b instanceof HeatConductor h && h.splitHeat;
+            System.out.println(b.id+"\t"+b.name+"\t"+items+"\t"+liquids+"\t"+optional+"\t"+products+"\t"+outputs+"\t"+extra+"\t"+ignore+"\t"+warmup+"\t"+b.dumpTime+"\t"+separation+"\t"+heat+"\t"+over+"\t"+maximum+"\t"+split);
         }
     }
 }

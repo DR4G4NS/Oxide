@@ -29,6 +29,8 @@ pub struct Craft {
     pub progress: f32,
     pub warmup: f32,
     pub efficiency: f32,
+    #[serde(default)]
+    pub heat: f32,
     residual: f32,
     clock: f32,
     cursor: usize,
@@ -38,6 +40,8 @@ impl Craft {
         handles(id)
             && self.progress.is_finite()
             && (0. ..=1.).contains(&self.warmup)
+            && self.heat.is_finite()
+            && self.heat >= 0.
             && self.efficiency.is_finite()
             && self.efficiency >= 0.
             && self.residual.is_finite()
@@ -54,28 +58,38 @@ impl Craft {
     }
     fn store(self, t: &mut DynamicTile) {
         t.production_progress = self.progress * block_stats(t.block).craft_time;
+        if block_stats(t.block).heat_output > 0. {
+            t.output_liquid_amount = self.heat;
+            t.mass_driver_rotation = self.heat;
+        }
         t.building_data = Some(Box::new(BuildingData::Craft(self)));
     }
 }
 
-/// Oxide's old heater saves used an 80-tick counter for both phase
-/// heaters and heat reactors. The native tail already uses fractions.
+/// Old checkpoints used 80 ticks for phase heaters, cyanogen synthesizers
+/// and heat reactors. Native tails already use fractions.
 pub(crate) fn legacy_progress(t: &DynamicTile) -> f32 {
     let ticks = match t.block {
-        205 | 215 => 80.,
+        205 | 213 | 215 => 80.,
         _ => block_stats(t.block).craft_time.max(0.0001),
     };
     t.production_progress / ticks
 }
 
 pub(crate) fn read_tail(tile: &mut DynamicTile, extra: &[u8]) -> Result<()> {
-    let need = if tile.block == 330 { 12 } else { 8 };
+    let producer = block_stats(tile.block).heat_output > 0.;
+    let need = if tile.block == 330 || producer { 12 } else { 8 };
     if extra.len() < need {
         return Err(Error::new(ErrorKind::UnexpectedEof, "short crafter body"));
     }
     let c = Craft {
         progress: f32::from_be_bytes(extra[..4].try_into().unwrap()),
         warmup: f32::from_be_bytes(extra[4..8].try_into().unwrap()),
+        heat: if producer {
+            f32::from_be_bytes(extra[8..12].try_into().unwrap())
+        } else {
+            0.
+        },
         ..Default::default()
     };
     if !c.valid(tile.block) {
@@ -92,7 +106,7 @@ pub(crate) fn wet(id: i16) -> bool {
     matches!(id, 182 | 186 | 189 | 192 | 195 | 197 | 211 | 330 | 332)
 }
 pub(crate) fn handles(id: i16) -> bool {
-    dry(id) || wet(id) || id == 199
+    dry(id) || wet(id) || matches!(id,199..=205|210|212..=215)
 }
 
 struct Boost {
@@ -146,7 +160,8 @@ fn inputs(t: &DynamicTile, r: &Recipe) -> bool {
 
 pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
     let r = recipe(t.block).expect("crafter recipe");
-    can_produce(t, r, boost(w, t).output)
+    (r.heat <= 0. || Craft::get(t).is_some_and(|c| c.heat > 0.))
+        && can_produce(t, r, boost(w, t).output)
         && (w.wave_rules.read().team_rule(t.team).cheat
             || inputs(t, r)
                 && r.liquids
@@ -216,10 +231,20 @@ pub(super) fn dump_liquid(
     if initial <= 0.0001 {
         return false;
     }
+    let direction = recipe(t.block)
+        .and_then(|r| r.fluids.iter().find(|p| p.0 == id))
+        .map_or(-1, |p| p.2);
     let mut remaining = initial;
     let cap = block_stats(t.block).liquid_capacity;
     for i in 0..adj.len() {
         let next = adj[(i + c.cursor) % adj.len()].0;
+        if direction >= 0
+            && !dynamic_at(w, next).is_some_and(|other| {
+                super::heat::relative(t, &other) == ((direction as u8 + t.rotation) % 4)
+            })
+        {
+            continue;
+        }
         let dest = resolve_liquid_destination(w, t.position, next);
         let Some(other) =
             dynamic_at(w, dest).filter(|q| q.position != t.position && q.team == t.team)
@@ -247,15 +272,31 @@ pub(super) fn dump_liquid(
     true
 }
 
-pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32) -> bool {
+pub(super) fn advance(
+    w: &DynamicWorld,
+    mut t: DynamicTile,
+    delta: f32,
+    power: f32,
+    received: f32,
+) -> bool {
     let b = block_stats(t.block);
     let r = recipe(t.block).expect("crafter recipe");
     let mut c = Craft::get(&t).unwrap_or_else(|| Craft {
         progress: legacy_progress(&t),
+        heat: if b.heat_output > 0. {
+            super::heat::legacy(&t)
+        } else {
+            0.
+        },
         ..Default::default()
     });
     let before = c;
-    let scale = boost(w, &t);
+    let mut scale = boost(w, &t);
+    if r.heat > 0. {
+        let over = (c.heat - r.heat).max(0.);
+        let rate = (c.heat / r.heat).clamp(0., 1.) + over / r.heat * r.overheat;
+        scale.consumption = rate.min(r.maximum);
+    }
     let cheat = w.wave_rules.read().team_rule(t.team).cheat;
     let dt = delta * t.modifiers.time_scale;
     restore_legacy(&mut t);
@@ -276,6 +317,17 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f
             };
         }
     }
+    // Consumption samples the last heat reading. The new reading affects
+    // warmup immediately and sets the scale for the following update.
+    let mut warm_target = 1.;
+    if r.heat > 0. {
+        eff *= scale.consumption;
+        c.heat = received;
+        warm_target = (received / r.heat).clamp(0., 1.);
+    }
+    if b.heat_output > 0. {
+        c.heat = super::heat::approach(c.heat, b.heat_output * eff, b.heat_rate * dt * delta);
+    }
     c.efficiency = eff;
     c.clock += delta;
     let mut changed = false;
@@ -289,7 +341,7 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f
         }
         let fullness = fraction(&t, r, effective, scale.output);
         c.progress += 1. / b.craft_time * effective * fullness * scale.speed;
-        c.warmup = (c.warmup + r.warmup * delta).min(1.);
+        c.warmup = super::heat::approach(c.warmup, warm_target, r.warmup * delta);
         let inc = effective * fullness * scale.speed;
         for &(id, amount, _) in &r.fluids {
             let n = stored_liquid_amount(&t, id);
@@ -374,7 +426,11 @@ pub(super) fn advance(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f
     live.stored_liquid = t.stored_liquid;
     live.liquid_amount = t.liquid_amount;
     c.store(&mut live);
-    changed || eff > 0. || c.warmup != before.warmup || before.efficiency != eff
+    changed
+        || eff > 0.
+        || c.warmup != before.warmup
+        || before.efficiency != eff
+        || before.heat != c.heat
 }
 
 pub(super) fn run(
@@ -400,7 +456,7 @@ pub(super) fn run(
         else {
             continue;
         };
-        changed |= advance(w, t, delta, power.get(&key).copied().unwrap_or(1.));
+        changed |= advance(w, t, delta, power.get(&key).copied().unwrap_or(1.), 0.);
     }
     changed
 }

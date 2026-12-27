@@ -113,7 +113,9 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                 };
                 let cheat = pattern == 1 && (510..=570).contains(&tick);
                 let enabled = pattern == 0 || !(51..=75).contains(&(tick % 255));
-                let boost = pattern > 0 && (146..=165).contains(&(tick % 208));
+                let boost = block_stats(block).can_overdrive
+                    && pattern > 0
+                    && (146..=165).contains(&(tick % 208));
                 let drain = (tick % 51 == 0 && pattern < 2) || tick % 277 == 0;
                 let give = tick == 1 || tick % 91 == 0;
                 for v in [dt, power, ambient] {
@@ -182,12 +184,28 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                     trace.write_f(accepted).unwrap();
                 }
                 let t = w.tiles.get(&KEY).unwrap().clone();
-                crafting::advance(&w, t, dt, power);
+                let received = if pattern == 0 {
+                    r.heat
+                } else {
+                    r.heat
+                        * match tick % 275 {
+                            0..=32 => 0.,
+                            33..=86 => 0.375,
+                            87..=123 => 0.75,
+                            124..=228 => 1.75,
+                            _ => 0.125,
+                        }
+                };
+                trace.write_f(received).unwrap();
+                crafting::advance(&w, t, dt, power, received);
                 let power = HashMap::from([(KEY, power)]);
                 let mut t = w.tiles.get(&KEY).unwrap().clone();
                 let mut body = vec![];
                 encode_dynamic_tile_sync(&mut body, &t, &power, Some(&w)).unwrap();
                 super::write_production_sensors(&w, KEY, true, &mut trace);
+                if crate::network::economy::heat::handles(block) {
+                    super::write_heat_sensor(&w, KEY, &mut trace);
+                }
                 trace.write_s(body.len() as i16).unwrap();
                 trace.extend_from_slice(&body);
                 if tick % 120 == 0 {
@@ -199,7 +217,11 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
                     t = serde_json::from_slice::<DynamicTile>(&json).unwrap();
                     assert!(t.valid_building_data());
                     if tick == 480 {
-                        let end = if block == 330 { 12 } else { 8 };
+                        let end = if block == 330 || block_stats(block).heat_output > 0. {
+                            12
+                        } else {
+                            8
+                        };
                         let tail = &body[body.len() - end..];
                         let revision = block_stats(block).revision;
                         t.building_data = None;
@@ -218,7 +240,7 @@ fn crafters_match_item_stacks_liquid_rates_attribute_output_and_mid_cycle_snapsh
             }
         }
     }
-    assert_eq!(counts, [57, 41040, 342, 57]);
+    assert_eq!(counts, [90, 64800, 540, 90]);
     if let Ok(dir) = std::env::var("OXIDE_CRAFT_FIXTURES") {
         std::fs::write(format!("{dir}/crafts.bin"), trace).unwrap();
     }
@@ -240,7 +262,7 @@ fn centrifuge_and_mixer_keep_their_input_separate_and_dump_the_product() {
         assert_eq!(accept_liquid(&w, KEY, input, 30.), 30.);
         for _ in 0..9 {
             let t = w.tiles.get(&KEY).unwrap().clone();
-            crafting::advance(&w, t, 1., 1.);
+            crafting::advance(&w, t, 1., 1., 0.);
         }
         let t = w.tiles.get(&KEY).unwrap().clone();
         let tank = w.tiles.get(&sink).unwrap().clone();

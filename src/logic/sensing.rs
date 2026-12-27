@@ -434,6 +434,7 @@ impl WorldView<'_> {
                 num(economy::generators::Run::get(tile).map_or(0., |g| g.efficiency))
             }
             Progress if economy::generators::handles(block) => num(0.),
+            Heat if economy::heat::handles(block) => num(economy::heat::sense(tile)),
             Progress => num(tile.production_progress),
             Ammo => num(tile.ammo_units),
             FirstItem if economy::drill_parameters(block).is_some() => {

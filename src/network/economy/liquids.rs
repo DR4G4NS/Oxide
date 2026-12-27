@@ -27,13 +27,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         return spec.has_liquids.then_some(spec.liquid_capacity);
     }
     match block {
-        200 => Some(50.0),
-        201 => Some(60.0),
-        202 => Some(30.0),
-        204 => Some(120.0),
-        212 => Some(400.0),
-        213 => Some(80.0),
-        214 => Some(40.0),
         252 | 281 => Some(10.0),
         249 => Some(60.0),
         253 => Some(10.0),
@@ -69,7 +62,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         // Blocks$243 sets liquidCapacity = 120.0f and range = 4 (javap).
         298 => Some(120.0),
         198 | 209 | 393..=397 => Some(10.0),
-        215 => Some(10.0),
         296 => Some(50.0),
         299 => Some(150.0),
         323 => Some(30.0),
@@ -419,10 +411,10 @@ pub(crate) fn accept_liquid_from(
         }
         return accepted;
     }
-    if matches!(target.block, 200 | 201 | 335 | 336) {
+    if matches!(target.block, 335 | 336) {
         // Only consumed liquids enter these buildings. Each liquid has
         // independent storage up to block.liquidCapacity.
-        if !matches!((target.block, liquid), (200, 0) | (335, 8) | (336, 8 | 9)) {
+        if !matches!((target.block, liquid), (335, 8) | (336, 8 | 9)) {
             return 0.0;
         }
         let current = stored_liquid_amount(&target, liquid);

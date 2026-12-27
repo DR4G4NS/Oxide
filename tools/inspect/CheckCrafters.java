@@ -8,6 +8,10 @@ import mindustry.logic.LAccess;
 import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.world.Tile;
+import mindustry.content.Blocks;
+import mindustry.world.blocks.production.HeatCrafter;
+import mindustry.world.blocks.heat.HeatProducer;
+import mindustry.world.blocks.heat.HeatProducer.HeatProducerBuild;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.blocks.production.GenericCrafter.GenericCrafterBuild;
 import mindustry.world.meta.Attribute;
@@ -36,6 +40,12 @@ public final class CheckCrafters {
         for(int i=0;i<block.size*block.size;i++){
             int p=in.readInt(),x=p>>16,y=p&65535;
             Vars.world.tiles.set(x,y,new Tile(x,y,in.readShort(),0,0));
+        }
+        HeatProducerBuild heater=null;
+        if(block instanceof HeatCrafter){
+            var source=Vars.world.tile(14,16);
+            source.setBlock(Blocks.heatSource,Team.sharded,0);
+            heater=(HeatProducerBuild)source.build;
         }
         var b=place(block);
         failed=false;
@@ -73,10 +83,16 @@ public final class CheckCrafters {
                 if(accepted!=expected)difference("accepted "+liquid+" Rust="+expected+" JAR="+accepted);
                 if(accepted>0)b.handleLiquid(b,liquid,accepted);
             }
+            float inputHeat=in.readFloat();
+            if(heater!=null)heater.heat=inputHeat;
             b.update();
             for(var sensor:new LAccess[]{LAccess.efficiency,LAccess.totalLiquids,LAccess.progress}){
                 float expected=in.readFloat(),actual=(float)b.sense(sensor);
                 if(expected!=actual)difference("logic "+sensor+" Rust="+expected+" JAR="+actual);
+            }
+            if(block instanceof HeatProducer || block instanceof HeatCrafter){
+                float expected=in.readFloat(),actual=(float)b.sense(LAccess.heat);
+                if(expected!=actual)difference("heat Rust="+expected+" JAR="+actual);
             }
             var rust=in.readNBytes(in.readUnsignedShort());
             var out=new ByteArrayOutputStream();
@@ -98,6 +114,7 @@ public final class CheckCrafters {
             }
             ticks++;
         }
+        if(heater!=null)Vars.world.tile(14,16).setAir();
         cases++;
     }
 

@@ -128,14 +128,15 @@ pub(crate) use power::{
     update_power_network,
 };
 
+pub(crate) mod heat;
+pub(crate) use heat::{erekir_heat_at, simulate_heat_network, update_heat_source};
 mod erekir;
 pub(crate) use erekir::{
     assembler_for_module, assembler_plan, assembler_tier, beam_drill_facing, deliver_item_to,
-    duct_accept_item, duct_speed, dump_erekir_drill, erekir_drill_spec, erekir_heat_at,
-    erekir_offset_by, heat_apply_craft, heat_block_spec, heat_inputs_available, heat_value_at,
+    duct_accept_item, duct_speed, dump_erekir_drill, erekir_drill_spec, erekir_offset_by,
     is_erekir_conveyor_block, is_erekir_duct_block, is_erekir_turret_block, module_tier,
     simulate_erekir_assemblers, simulate_erekir_crafters, simulate_erekir_drills,
-    simulate_erekir_ducts, simulate_heat_network, update_heat_source, wall_ore_drop, HeatKind,
+    simulate_erekir_ducts, wall_ore_drop,
 };
 
 #[cfg(test)]

@@ -1443,14 +1443,6 @@ fn write_building_tail(
     // Nuclear/impact reactors append one value to GeneratorBuild; the
     // variable reactor appends three values (heat, instability, warmup).
     match tile.block {
-        200 | 201 => {
-            // GenericCrafterBuild writes normalized progress and warmup;
-            // HeatCrafter inherits the same two-float tail.
-            let time = crate::network::buildings::snapshot::generic_crafter_time(tile.block)
-                .unwrap_or(1.0);
-            out.extend_from_slice(&(tile.production_progress / time).to_be_bytes());
-            out.extend_from_slice(&0.0f32.to_be_bytes());
-        }
         315 | 316 => out.extend_from_slice(&tile.output_liquid_amount.max(0.0).to_be_bytes()),
         323 => {
             out.extend_from_slice(&0.0f32.to_be_bytes());
@@ -1594,7 +1586,7 @@ fn write_building_state(
     let stats = crate::game::content::block_stats(tile.block);
     if !stats.has_building
         || matches!(tile.block,
-        5..=20 | 200 | 201 | 228 | 229 | 239 | 244 | 249 | 251 | 252 | 281 | 282 |
+        5..=20 | 228 | 229 | 239 | 244 | 249 | 251 | 252 | 281 | 282 |
         315 | 316 | 323 | 335 | 336 | 377..=396)
         || crate::game::turrets::turret(tile.block).is_some()
         || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
@@ -1702,23 +1694,6 @@ pub(crate) fn apply_msav_building_tail_revision(
             crate::network::buildings::logic_io::read_tail(tile, extra, revision)
         }
         435 | 436 | 444 => crate::network::buildings::data::read_memory(tile, extra, revision),
-        200 | 201 => {
-            if extra.len() < 8 {
-                return Err(Error::new(
-                    ErrorKind::UnexpectedEof,
-                    "truncated liquid crafter tail",
-                ));
-            }
-            let progress = f32::from_be_bytes(extra[..4].try_into().unwrap());
-            let time = crate::network::buildings::snapshot::generic_crafter_time(tile.block)
-                .unwrap_or(1.0);
-            tile.production_progress = if progress.is_finite() {
-                progress.clamp(0.0, 1.0) * time
-            } else {
-                0.0
-            };
-            Ok(())
-        }
         432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
         426 | 427 if revision >= 1 => crate::network::buildings::landing::read_launch(tile, extra),
         428 if !extra.is_empty() => crate::network::buildings::landing::read(tile, extra, revision),

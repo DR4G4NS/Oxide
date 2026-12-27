@@ -860,6 +860,12 @@ fn erekir_duct_specs_match_official_blocks() {
 
 #[test]
 fn heat_specs_match_official_blocks() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum HeatKind {
+        Consumer,
+        Producer,
+        Conductor,
+    }
     // Values from Blocks.java v158.1 (HeatProducer/HeatCrafter/
     // HeatConductor constructors); liquid amounts per craft =
     // rate_per_tick * craft_time (round-20 calibration).
@@ -878,48 +884,40 @@ fn heat_specs_match_official_blocks() {
         liquid_output: Option<(i16, f32)>,
         power_demand: f32,
     ) {
-        let spec = heat_block_spec(block).unwrap_or_else(|| panic!("heat {block}"));
-        assert_eq!(spec.kind, kind, "kind {block}");
-        assert_eq!(spec.size, size, "size {block}");
-        assert_eq!(spec.split, split, "split {block}");
-        assert!(
-            (spec.heat_output - heat_output).abs() < 0.001,
-            "heatOutput {block}"
-        );
-        assert!(
-            (spec.heat_requirement - heat_requirement).abs() < 0.001,
-            "heatRequirement {block}"
-        );
-        assert!(
-            (spec.craft_time - craft_time).abs() < 0.001,
-            "craftTime {block}"
-        );
-        assert_eq!(spec.item_inputs, item_inputs, "item inputs {block}");
-        if let Some((lid, amount)) = liquid_input {
-            let (slid, samount) = spec.liquid_input.expect("liquid input {block}");
-            assert_eq!(slid, lid, "liquid input id {block}");
-            assert!((samount - amount).abs() < 0.001, "liquid input {block}");
+        let b = crate::game::content::block_stats(block);
+        let r = crate::game::production::recipe(block).unwrap();
+        let actual = if b.heat_output > 0. {
+            HeatKind::Producer
+        } else if r.heat > 0. {
+            HeatKind::Consumer
         } else {
-            assert!(spec.liquid_input.is_none(), "no liquid input {block}");
+            HeatKind::Conductor
+        };
+        assert_eq!(actual, kind, "kind {block}");
+        assert_eq!(b.size, size, "size {block}");
+        assert_eq!(r.split, split, "split {block}");
+        assert_eq!(b.heat_output, heat_output, "heatOutput {block}");
+        assert_eq!(r.heat, heat_requirement, "heatRequirement {block}");
+        assert_eq!(b.craft_time, craft_time, "craftTime {block}");
+        assert_eq!(r.items, item_inputs, "item inputs {block}");
+        assert_eq!(r.products, item_output.as_slice(), "item output {block}");
+        for (expected, observed) in [
+            (liquid_input, r.liquids.clone()),
+            (
+                liquid_output,
+                r.fluids.iter().map(|&(id, n, _)| (id, n)).collect(),
+            ),
+        ] {
+            assert_eq!(observed.len(), usize::from(expected.is_some()));
+            if let Some((id, amount)) = expected {
+                assert_eq!(observed[0].0, id);
+                assert!(
+                    (observed[0].1 * b.craft_time - amount).abs() < 0.001,
+                    "liquid {block}"
+                );
+            }
         }
-        if let Some((item, amount)) = item_output {
-            let (sitem, samount) = spec.item_output.expect("item output {block}");
-            assert_eq!(sitem, item, "item output id {block}");
-            assert_eq!(samount, amount, "item output {block}");
-        } else {
-            assert!(spec.item_output.is_none(), "no item output {block}");
-        }
-        if let Some((lid, amount)) = liquid_output {
-            let (slid, samount) = spec.liquid_output.expect("liquid output {block}");
-            assert_eq!(slid, lid, "liquid output id {block}");
-            assert!((samount - amount).abs() < 0.001, "liquid output {block}");
-        } else {
-            assert!(spec.liquid_output.is_none(), "no liquid output {block}");
-        }
-        assert!(
-            (spec.power_demand - power_demand).abs() < 0.001,
-            "power {block}"
-        );
+        assert_eq!(b.power_usage, power_demand, "power {block}");
     }
     // atmospheric-concentrator: heatReq 24, nitrogen 16/60 * 80, power 2.
     check(
@@ -959,7 +957,7 @@ fn heat_specs_match_official_blocks() {
         false,
         3.0,
         0.0,
-        0.0,
+        80.0,
         &[],
         None,
         None,
@@ -1070,8 +1068,8 @@ fn heat_specs_match_official_blocks() {
         None,
         1.5,
     );
-    // cyanogen-synthesizer: heatReq 20, graphite + arkycite 160/60*80
-    // -> cyanogen 12/60*80.
+    // cyanogen-synthesizer: heatReq 20, graphite + arkycite 160/60*20
+    // -> cyanogen 12/60*20.
     check(
         213,
         HeatKind::Consumer,
@@ -1079,11 +1077,11 @@ fn heat_specs_match_official_blocks() {
         false,
         0.0,
         20.0,
-        80.0,
+        20.0,
         &[(3, 1)],
-        Some((5, 160.0 / 60.0 * 80.0)),
+        Some((5, 160.0 / 60.0 * 20.0)),
         None,
-        Some((10, 12.0 / 60.0 * 80.0)),
+        Some((10, 12.0 / 60.0 * 20.0)),
         2.0,
     );
     // phase-synthesizer: heatReq 32, thorium 2 + sand 6 + ozone 8/60*30
@@ -2632,44 +2630,27 @@ fn erekir_heat_propagates_from_heater_through_conductor() {
 
 #[test]
 fn erekir_heat_consumer_crafts_with_input_heat() {
-    // A heat-reactor (215) with thorium + nitrogen produces fissile-matter
-    // and heat 10; a carbide-crucible (210, heatReq 40) fed by four reactors
-    // crafts carbide. Simpler: seed the heater directly and assert the
-    // consumer's received heat drives crafting.
     let world = erekir_test_world();
-    let heater = (30 << 16) | 30; // electric-heater
-    let consumer = (32 << 16) | 30; // carbide-crucible (size 3)
-    let mut heat = erekir_tile(heater, 203, 0);
-    heat.occupied = vec![heater, (31 << 16) | 30, (30 << 16) | 31, (31 << 16) | 31];
+    let source = (30 << 16) | 30;
+    let consumer = (32 << 16) | 30;
+    // Use a real heat-source. An electric heater tops out at 3 heat.
+    let mut heater = erekir_tile(source, 418, 0);
+    heater.occupied = vec![source];
     let mut crucible = erekir_tile(consumer, 210, 0);
-    crucible.mass_driver_rotation = 0.0;
-    crucible.occupied = vec![
-        consumer,
-        (33 << 16) | 30,
-        (34 << 16) | 30,
-        (32 << 16) | 31,
-        (33 << 16) | 31,
-        (34 << 16) | 31,
-        (32 << 16) | 32,
-        (33 << 16) | 32,
-        (34 << 16) | 32,
-    ];
-    // Two heaters stacked through a conductor would be capped by heatOutput;
-    // seed the heater beyond its nominal output to exercise the propagation
-    // (the conductor passes heater.heat / size * contactPoints through).
-    heat.mass_driver_rotation = 60.0;
+    crucible.occupied = block_footprint(&world, consumer, 210).unwrap();
     crucible.inventory = vec![(17, 2), (3, 3)];
-    world.tiles.insert(heater, heat);
+    world.tiles.insert(source, heater);
     world.tiles.insert(consumer, crucible);
-    let mut power = std::collections::HashMap::new();
-    power.insert(heater, 1.0);
-    power.insert(consumer, 1.0);
-    simulate_heat_network(&world, 33.75, &power);
-    let crucible = world.tiles.get(&consumer).unwrap();
-    assert!(
-        inventory_count(&crucible.inventory, 19) >= 1,
-        "carbide crafted"
-    );
+    let power = HashMap::from([(consumer, 1.)]);
+    for tick in 0..=34 {
+        simulate_heat_network(&world, 1., &power);
+        let t = world.tiles.get(&consumer).unwrap();
+        assert_eq!(inventory_count(&t.inventory, 19), i32::from(tick == 34));
+        assert_eq!(
+            inventory_count(&t.inventory, 17),
+            if tick == 34 { 0 } else { 2 }
+        );
+    }
 }
 
 #[cfg(test)]
@@ -5041,7 +5022,7 @@ fn oxidation_chamber_consumes_ozone_for_oxide() {
     world.tiles.insert(pos, tile);
     let mut power = std::collections::HashMap::new();
     power.insert(pos, 1.0);
-    simulate_erekir_crafters(&world, 7_200.0, &power);
+    simulate_heat_network(&world, 7_200.0, &power);
     let after = world.tiles.get(&pos).unwrap();
     assert_eq!(inventory_count(&after.inventory, 18), 1, "oxide output");
     assert_eq!(
@@ -11637,3 +11618,18 @@ fn production_reload(block: i16, chunk: &[u8]) -> DynamicTile {
     assert_eq!(input.position() as usize, end);
     p.tile
 }
+
+fn write_heat_sensor(w: &DynamicWorld, key: i32, trace: &mut Vec<u8>) {
+    use crate::logic::{LAccess, LObject, LVar, SensorValue, WorldView};
+    let view = WorldView {
+        world: w,
+        processor_pos: 0,
+        out: &crate::network::outbound::NOOP,
+    };
+    let target = LVar::new_obj("thermal", LObject::Building(key));
+    let SensorValue::Num(n) = view.sensor(&target, LAccess::Heat) else {
+        panic!("heat reading expected");
+    };
+    trace.write_f(n as f32).unwrap();
+}
+mod thermal_routes;

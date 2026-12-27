@@ -21,6 +21,12 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         id if crate::game::turrets::turret(id).is_some_and(|s| s.power > 0.0) => {
             (0.0, crate::game::turrets::turret(id)?.power, 0.0, 0.0)
         }
+        199..=203 | 210 | 212..=214 => (
+            0.,
+            crate::game::content::block_stats(block).power_usage,
+            0.,
+            0.,
+        ),
         302 => (0.0, 0.0, 6.0 * 8.0, 0.0),
         303 => (0.0, 0.0, 15.0 * 8.0, 0.0),
         304 => (0.0, 0.0, 40.0 * 8.0, 0.0),
@@ -46,14 +52,6 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         // calculate_power_network); demand for impact is its 25 power draw.
         315 => (15.0, 0.0, 0.0, 0.0),
         316 => (130.0, 25.0, 0.0, 0.0),
-        199 => (0.0, 5.0, 0.0, 0.0),
-        200 => (0.0, 1.0, 0.0, 0.0),
-        201 => (0.0, 2.0, 0.0, 0.0),
-        202 => (0.0, 0.5, 0.0, 0.0),
-        210 => (0.0, 2.0, 0.0, 0.0),
-        212 => (0.0, 1.5, 0.0, 0.0),
-        213 => (0.0, 2.0, 0.0, 0.0),
-        214 => (0.0, 8.0, 0.0, 0.0),
         284 => (0.0, 0.3, 0.0, 0.0),
         285 => (0.0, 1.3, 0.0, 0.0),
         263 | 279 | 280 | 294 => (
@@ -125,7 +123,6 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         429 => (0.0, 10.0, 0.0, 0.0),
         323 => (300.0, 0.0, 0.0, 0.0),
         324 => (140.0, 0.0, 0.0, 0.0),
-        203 => (0.0, 100.0 / 60.0, 0.0, 0.0),
         192 => (0.0, 1.0, 0.0, 0.0),
         195 => (0.0, 0.7, 0.0, 0.0),
         197 => (0.0, 0.7, 0.0, 0.0),
@@ -305,14 +302,6 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
             && (spec.hydrogen_rate <= 0.0 || stored_liquid_amount(tile, 8) > 0.0)
             && !crate::network::economy::beam_drill_facing(world, tile, &spec).is_empty();
     }
-    if tile.block == 200 {
-        return stored_liquid_amount(tile, 0) > 0.000_001
-            && (stored_liquid_amount(tile, 7) < 50.0 - 0.001
-                || stored_liquid_amount(tile, 8) < 50.0 - 0.001);
-    }
-    if tile.block == 201 {
-        return stored_liquid_amount(tile, 9) < 60.0 - 0.001;
-    }
     if matches!(tile.block, 404 | 405) {
         return tile.payload.is_some()
             && !crate::network::buildings::payload::Motion::get(tile).inbound;
@@ -333,21 +322,6 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
     if matches!(tile.block, 193 | 194) {
         return super::separation::requests_power(world, tile);
     }
-    if let Some(spec) = heat_block_spec(tile.block) {
-        if spec.power_demand > 0.0 {
-            let has_items = spec
-                .item_inputs
-                .iter()
-                .all(|(item, amount)| inventory_count(&tile.inventory, *item) >= *amount);
-            let has_liquid = spec
-                .liquid_input
-                .is_none_or(|(liquid, _)| stored_liquid_amount(tile, liquid) > 0.000_001);
-            let output_fits = spec.item_output.is_none_or(|output| {
-                output_item_fits(tile, spec.item_inputs, output, spec.item_capacity)
-            });
-            return has_items && has_liquid && output_fits;
-        }
-    }
     match tile.block {
         377..=383 | 386..=392 => unit_block_consumption_ready(
             tile,
@@ -363,7 +337,15 @@ pub(crate) fn effective_power_role(
     tile: &DynamicTile,
     delta_ticks: f32,
 ) -> Option<PowerRole> {
-    let mut role = power_role(tile.block)?;
+    sample_role(world, tile, delta_ticks, power_role(tile.block)?)
+}
+
+fn sample_role(
+    world: &DynamicWorld,
+    tile: &DynamicTile,
+    delta_ticks: f32,
+    mut role: PowerRole,
+) -> Option<PowerRole> {
     if !tile.enabled {
         role.production = 0.0;
         role.demand = 0.0;
@@ -627,11 +609,12 @@ pub(crate) fn calculate_power_network(
     delta_ticks: Option<f32>,
 ) -> std::collections::HashMap<i32, f32> {
     let role_delta = delta_ticks.unwrap_or(1.0).max(0.000_001);
-    let vertices: Vec<_> = world
-        .tiles
-        .iter()
-        .filter_map(|tile| {
-            effective_power_role(world, &tile, role_delta).map(|role| (tile.clone(), role))
+    // Sampling demand or heat can inspect another tile. Own the building
+    // snapshots and release every map guard before any of those queries.
+    let vertices: Vec<_> = power_role_vertices(world)
+        .into_iter()
+        .filter_map(|(tile, base)| {
+            sample_role(world, &tile, role_delta, base).map(|role| (tile, role))
         })
         .collect();
     let mut efficiency = std::collections::HashMap::new();
