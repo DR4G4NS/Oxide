@@ -413,10 +413,14 @@ pub(crate) fn prepare_round(
     // containing the first core for each team; the list is authoritative.
     let cores = DashMap::new();
     let team_core_lists = DashMap::new();
-    let strategy = crate::state::strategy::Strategy::default();
+    let mut strategy = crate::state::strategy::Strategy::default();
     for building in &base_map.buildings {
         if (339..=344).contains(&building.block) {
-            strategy.core_order.register(building.team);
+            strategy.map_has_cores = true;
+            strategy.core_order.register(
+                building.team,
+                wave_rules.waves_enabled.then_some(wave_rules.wave_team),
+            );
             let core = TeamCore {
                 position: building.position,
                 block: building.block,
@@ -998,38 +1002,29 @@ pub(crate) fn emit_game_over_packet_with_winner(
     out: &dyn crate::network::outbound::FrameEmit,
     winner: u8,
 ) {
-    use crate::network::wire::encode::encode_info_message_frame;
-    world.persistence_dirty.store(true, Ordering::Relaxed);
-    if let Ok(frame) = frame_generated_packet(GAME_OVER_PACKET_ID, &[winner], false) {
-        out.broadcast(frame);
+    {
+        let mut result = world.strategy.winner.lock();
+        if result.is_some() {
+            return;
+        }
+        *result = Some(winner);
+        world.game_state.game_over.store(true, Ordering::Release);
     }
-    // Official ServerControl game-over infoMessage (audit H14). The next-map
-    // line of the official text is omitted: map rotation lives behind the
-    // runtime/console boundary (ARCH002) and is not visible here.
-    let pvp = matches!(
-        *world.game_state.mode.read(),
-        crate::state::game_state::GameMode::Pvp
-    );
-    let team_name = if winner == 1 { "sharded" } else { "crux" };
-    let header = if pvp {
-        format!("[accent]The []team {winner} ({team_name})[] is victorious![]\n")
-    } else {
-        "[scarlet]Game over![]\n".to_string()
-    };
-    // Config.roundExtraTime defaults to 10 seconds.
-    let text = format!("{header}\nNew game begins in 10 seconds.");
-    if let Ok(frame) = encode_info_message_frame(&text) {
+    world.persistence_dirty.store(true, Ordering::Relaxed);
+    // ServerControl keeps the connection alive through the rotation.
+    // GameOverCallPacket schedules the desktop restart UI instead.
+    if let Ok(frame) = crate::network::wire::calls::encode_update_game_over_frame(winner) {
         out.broadcast(frame);
     }
 }
 
-/// Survival/attack game over: the sharded core (team 1) was destroyed, so the
-/// wave team (crux, id 2) wins.
+/// The console's forced game over awards the round to the wave team.
 pub(crate) fn emit_game_over_packet(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
 ) {
-    emit_game_over_packet_with_winner(world, out, world.wave_rules.read().wave_team);
+    let winner = world.wave_rules.read().wave_team;
+    emit_game_over_packet_with_winner(world, out, winner);
 }
 
 pub(crate) use crate::network::simulation::teams::assignment::join as assign_team_for_join;

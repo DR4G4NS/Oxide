@@ -221,7 +221,7 @@ pub(crate) fn terrain(
         return false;
     }
     let rules = world.wave_rules.read();
-    if rules.static_fog && crate::network::fog::applies(world, &rules, team) {
+    if rules.static_fog && crate::network::fog::applies(&rules, team) {
         let view = world.strategy.fog.read();
         if !cells.iter().all(|&p| {
             let (x, y) = coords(p);

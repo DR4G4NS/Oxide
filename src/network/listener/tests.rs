@@ -12333,7 +12333,7 @@ fn weapon_mount_counts_match_v1605_jar() {
 }
 
 #[test]
-fn core_destruction_emits_game_over_call_packet_48_team_2() {
+fn core_destruction_emits_update_game_over_call_packet_167_team_2() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     let (packet_tx, mut packet_rx) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
     connections.insert(
@@ -12370,12 +12370,12 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
     assert!(world.persistence_dirty.load(Ordering::Relaxed));
 
-    // The broadcast must contain exactly one GameOverCallPacket (48) with
+    // The broadcast must contain exactly one UpdateGameOverCallPacket (167) with
     // payload `b team` = 2 (waveTeam / crux, the enemy in survival).
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
@@ -12401,7 +12401,7 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
     assert!(
         extra.iter().all(|frame| {
             read_packet(std::io::Cursor::new(&frame[2..]))
-                .map(|packet| packet[0] != GAME_OVER_PACKET_ID)
+                .map(|packet| packet[0] != UPDATE_GAME_OVER_PACKET_ID)
                 .unwrap_or(true)
         }),
         "no duplicate GameOverCallPacket after the core is already dead"
@@ -12551,7 +12551,7 @@ fn enemy_splash_core_destruction_also_emits_game_over_call_packet() {
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
@@ -13796,6 +13796,7 @@ fn pvp_command_authority_is_scoped_to_authenticated_actor_team() {
     // a request.
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
 
     let combat = |id: i32, team: u8| PlayerCombatState {
         core_kind: None,
@@ -14487,6 +14488,7 @@ fn pvp_two_joins_get_distinct_teams_when_two_cores() {
 fn pvp_state_snapshot_core_data_lists_every_core_team() {
     let (world, _, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     for (team, pos) in [(1u8, (30 << 16) | 30), (5u8, (40 << 16) | 40)] {
         world.cores.insert(
             team,
@@ -14895,6 +14897,7 @@ fn attack_victory_when_last_enemy_core_falls() {
     // VICTORY for the player (winner 1), not a defeat (winner 2).
     let (world, connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Attack;
+    world.wave_rules.write().attack_mode = true;
     world.cores.insert(
         2,
         TeamCore {
@@ -14927,7 +14930,7 @@ fn attack_victory_when_last_enemy_core_falls() {
     let mut frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             frames.push(packet);
         }
     }
@@ -14935,6 +14938,7 @@ fn attack_victory_when_last_enemy_core_falls() {
     // The player core path still ends in defeat (winner = enemy 2).
     let (world2, connections2, _, _) = legacy_weapons_test_world();
     *world2.game_state.mode.write() = GameMode::Attack;
+    world2.wave_rules.write().attack_mode = true;
     let (packet_tx2, mut packet_rx2) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
     connections2.insert(
         1,
@@ -14958,7 +14962,7 @@ fn attack_victory_when_last_enemy_core_falls() {
     let mut frames2 = Vec::new();
     while let Ok(frame) = packet_rx2.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             frames2.push(packet);
         }
     }
@@ -15002,12 +15006,12 @@ fn attack_mode_waves_destroy_player_core_and_game_over() {
     assert!(fly_projectiles(&world, &connections, 10));
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
     assert!(world.persistence_dirty.load(Ordering::Relaxed));
-    // GameOverCallPacket (48) with winner = waveTeam (crux, 2): the last
+    // UpdateGameOverCallPacket (167) with winner = waveTeam (crux, 2): the last
     // team standing when the player core falls in attack mode.
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
@@ -15019,6 +15023,7 @@ fn attack_mode_waves_destroy_player_core_and_game_over() {
 fn pvp_snapshots_carry_real_teams_not_fixed_sharded() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().pvp = true;
     let pcs = |id: i32, team: u8| PlayerCombatState {
         core_kind: None,
         flag: 0.,
@@ -17205,6 +17210,8 @@ fn pvp_game_over_is_per_team_elimination() {
     // that team is the reported winner.
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().attack_mode = true;
+    world.wave_rules.write().pvp = true;
     let team_core = |x: f32| TeamCore {
         position: ((x / 8.0) as i32) << 16 | ((core_y / 8.0) as i32),
         block: 339,
@@ -17285,14 +17292,14 @@ fn pvp_game_over_is_per_team_elimination() {
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
     assert_eq!(
         game_over_frames.len(),
         1,
-        "exactly one GameOverCallPacket for the PvP elimination"
+        "exactly one UpdateGameOverCallPacket for the PvP elimination"
     );
     assert_eq!(
         &game_over_frames[0][1..],
@@ -17309,6 +17316,8 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
     // when it is the last one standing.
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
+    world.wave_rules.write().attack_mode = true;
+    world.wave_rules.write().pvp = true;
     *world.game_state.core_health.write() = 50.0;
     world.cores.insert(
         1,
@@ -17447,7 +17456,7 @@ fn maps_without_cores_fall_back_to_the_single_core() {
     let mut game_over_frames = Vec::new();
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             game_over_frames.push(packet);
         }
     }
@@ -17531,7 +17540,7 @@ fn maps_without_cores_fall_back_to_the_single_core() {
     let mut frames2 = Vec::new();
     while let Ok(frame) = packet_rx2.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-        if packet[0] == GAME_OVER_PACKET_ID {
+        if packet[0] == UPDATE_GAME_OVER_PACKET_ID {
             frames2.push(packet);
         }
     }

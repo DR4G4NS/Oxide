@@ -35,8 +35,7 @@ pub(super) fn apply_losses(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
         let team = loss.team;
         let (defeated, local, range) = {
             let rules = world.wave_rules.read();
-            let pvp = rules.pvp
-                || *world.game_state.mode.read() == crate::state::game_state::GameMode::Pvp;
+            let pvp = rules.pvp;
             (
                 pvp && rules.cleanup_dead_teams,
                 loss.destroyed && !pvp && rules.core_destroy_clear && rules.is_ai_team(team),
@@ -51,22 +50,10 @@ pub(super) fn apply_losses(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
             continue;
         }
         if defeated {
-            for p in &mut world.team_build_plans.write().teams {
-                if p.team == i32::from(team) {
-                    p.plans.clear();
-                }
-            }
-            // Tombstone-only blueprints survive in early Oxide saves.
-            for mut t in world.tiles.iter_mut() {
-                if t.team == team && t.block == 0 {
-                    t.stored_amount = 0;
-                }
-            }
-        }
-        let candidates = buildings(world, loss, defeated, range, &remaining);
-        convert(world, out, team, candidates);
-        if defeated {
-            schedule_units(world, team);
+            retire_team(world, out, team);
+        } else {
+            let candidates = buildings(world, team, Some(loss), range, &remaining);
+            convert(world, out, team, candidates);
         }
         changed = true;
     }
@@ -76,19 +63,42 @@ pub(super) fn apply_losses(world: &DynamicWorld, out: &dyn FrameEmit) -> bool {
     changed
 }
 
+/// Both PvP elimination and SectorCaptureEvent retire a whole team.
+/// The latter can fire with live enemy cores on a wave-count victory.
+pub(crate) fn retire_team(world: &DynamicWorld, out: &dyn FrameEmit, team: u8) {
+    for p in &mut world.team_build_plans.write().teams {
+        if p.team == i32::from(team) {
+            p.plans.clear();
+        }
+    }
+    // Tombstone-only blueprints survive in early Oxide saves.
+    for mut t in world.tiles.iter_mut() {
+        if t.team == team && t.block == 0 {
+            t.stored_amount = 0;
+        }
+    }
+    let candidates = buildings(world, team, None, 0., &[]);
+    for core in team_core_snapshot(world, team) {
+        crate::network::combat::damage::damage_core_at(world, out, team, core.position, f32::MAX);
+    }
+    convert(world, out, team, candidates);
+    schedule_units(world, team);
+}
+
 fn buildings(
     world: &DynamicWorld,
-    loss: CoreLoss,
-    defeated: bool,
+    team: u8,
+    local: Option<CoreLoss>,
     range: f32,
     remaining: &[crate::network::world::TeamCore],
 ) -> Vec<nearby::Entry<(i32, i16)>> {
-    let entries = nearby::building_entries(world, loss.team);
+    let entries = nearby::building_entries(world, team);
     let tree = nearby::Index::buildings(world, &entries);
     let mut result = Vec::new();
-    if defeated {
-        tree.get_objects(&entries, &mut result);
-    } else if range > 0. {
+    if let Some(loss) = local {
+        if range <= 0. {
+            return result;
+        }
         let (x, y) = building_world_center(loss.position, loss.block);
         tree.visit_rect(
             &entries,
@@ -104,6 +114,8 @@ fn buildings(
                 }
             },
         );
+    } else {
+        tree.get_objects(&entries, &mut result);
     }
     result.retain(|e| !block_placement(e.value.1).privileged && !is_core_block(e.value.1));
     result

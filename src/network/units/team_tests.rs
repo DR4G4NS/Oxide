@@ -1,4 +1,5 @@
 //! Check per-team work that runs between the global clock and entity updates.
+mod rounds;
 use super::{authority_tests::authority_world, wave_tests::place, *};
 use crate::{
     engine::typeio::TeamBlockPlan,
@@ -226,16 +227,22 @@ fn assign_players_in_confirmation_order_and_rebalance_for_the_new_world() {
             trace.write_b(default).unwrap();
             trace.write_b(wave).unwrap();
             trace.write_b(owners.len() as u8).unwrap();
+            drop(rules);
             for (i, &team) in owners.iter().enumerate() {
                 let protect =
                     !(mode == 5 && team == 7 || mode == 7 && team == 1 || mode == 9 || mode == 11);
-                rules.team_rules.entry(team).or_default().protect_cores = protect;
+                world
+                    .wave_rules
+                    .write()
+                    .team_rules
+                    .entry(team)
+                    .or_default()
+                    .protect_cores = protect;
                 trace.write_b(team).unwrap();
                 trace.write_bool(protect).unwrap();
                 let pos = (((i as i32) * 8 + 5) << 16) | 8;
                 place(&world, pos, 339, team);
             }
-            drop(rules);
             world
                 .game_state
                 .extras

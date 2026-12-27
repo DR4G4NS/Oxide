@@ -6,6 +6,7 @@ mod blast;
 mod defeat;
 pub(super) use blast::explosion_structures;
 pub(crate) use blast::{crush, footfall};
+pub(crate) use defeat::retire_team;
 mod hazards;
 pub(super) mod wrecks;
 

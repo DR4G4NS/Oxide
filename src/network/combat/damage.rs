@@ -4,7 +4,6 @@
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::combat::enemy::{damage_building, hostile_unit_count};
 use crate::network::units::mining::heal_building_for_team;
-use crate::network::wire::bootstrap::emit_game_over_packet_with_winner;
 use crate::network::wire::encode::{
     encode_build_destroyed_frame, encode_build_health_update_frame, encode_enemy_entity_snapshots,
     encode_initial_entity_snapshot, frame_generated_packet,
@@ -1167,41 +1166,7 @@ pub(crate) fn damage_core_at(
         return false;
     }
     info!("Core of team {} destroyed", team);
-    if matches!(
-        *world.game_state.mode.read(),
-        crate::state::game_state::GameMode::Sandbox | crate::state::game_state::GameMode::Editor
-    ) {
-        // Round 74d: sandbox has no game over (official Gamemode.sandbox
-        // never rotates maps). The legacy port set game_over here, so a
-        // sandbox session re-hosted the map every round_wait_ticks (12 s) —
-        // builds reset mid-construction, belts restarted, power relinked
-        // and the world stream encode stalled the tick (ping spikes).
-        return true;
-    }
-    let mode = *world.game_state.mode.read();
-    let (can_end, attack, default_team, wave_team) = {
-        let rules = world.wave_rules.read();
-        (
-            rules.can_game_over,
-            rules.attack_mode,
-            rules.default_team,
-            rules.wave_team,
-        )
-    };
-    if !can_end || !team_core_snapshot(world, team).is_empty() {
-        return true;
-    }
-    use crate::state::game_state::GameMode;
-    let winner = if attack || matches!(mode, GameMode::Pvp | GameMode::Attack) {
-        attack_elimination_winner(world)
-    } else {
-        (team == default_team).then_some(wave_team)
-    };
-    if let Some(winner) = winner {
-        if !world.game_state.game_over.swap(true, Ordering::Relaxed) {
-            emit_game_over_packet_with_winner(world, out, winner);
-        }
-    }
+    crate::network::simulation::outcome::check(world, out, None);
     true
 }
 
@@ -1263,37 +1228,6 @@ fn core_world_xy(position: i32) -> (f32, f32) {
     let tx = (position >> 16) as i16 as f32;
     let ty = position as i16 as f32;
     (tx * 8.0, ty * 8.0)
-}
-
-/// Logic.checkGameState uses TeamData.isAlive (a core), independent of
-/// connected players and wave units. Ignore derelict and count each team once.
-pub(crate) fn attack_elimination_winner(world: &DynamicWorld) -> Option<u8> {
-    let (pvp, default_team, wave_team) = {
-        let rules = world.wave_rules.read();
-        (rules.pvp, rules.default_team, rules.wave_team)
-    };
-    let pvp = pvp || *world.game_state.mode.read() == crate::state::game_state::GameMode::Pvp;
-    let mut teams = registered_core_teams(world);
-    teams.retain(|&team| {
-        team != 0
-            && team_core_snapshot(world, team)
-                .iter()
-                .any(|c| c.health > 0.0)
-    });
-    // Legacy single-core worlds have only GameState.core_health. When
-    // that shared core falls, keep their wave-team defeat convention.
-    if teams.is_empty() {
-        return Some(if *world.game_state.core_health.read() > 0.0 {
-            1
-        } else {
-            wave_team
-        });
-    }
-    if teams.len() == 1 || (!pvp && !teams.contains(&default_team)) {
-        Some(teams[0])
-    } else {
-        None
-    }
 }
 
 pub(crate) fn apply_enemy_direct_damage(

@@ -339,10 +339,9 @@ pub(super) fn reject_path(
     if !world.strategy.units.contains_key(&u.id) {
         return false;
     }
-    let mode = *world.game_state.mode.read();
     let ai = {
         let rules = world.wave_rules.read();
-        rules.team_is_ai(u.team, mode, rules.pvp) && rules.team_rule(u.team).rts_ai
+        rules.is_ai_team(u.team) && rules.team_rule(u.team).rts_ai
     };
     if !ai || !(unreachable || impassable(world, u.unit_type, u.team, goal)) {
         return false;

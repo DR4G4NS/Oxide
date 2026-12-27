@@ -31,7 +31,7 @@ pub(crate) struct View {
 impl View {
     pub fn new(world: &DynamicWorld, team: Option<u8>) -> Self {
         Self {
-            team: team.filter(|&t| fog::applies(world, &world.wave_rules.read(), t)),
+            team: team.filter(|&t| fog::applies(&world.wave_rules.read(), t)),
             hidden: Vec::new(),
         }
     }

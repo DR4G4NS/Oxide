@@ -12,6 +12,10 @@ pub(crate) struct Strategy {
     /// indicates a map which has not been indexed since its last load.
     pub indexed_deletions: parking_lot::RwLock<Option<HashMap<i32, i32>>>,
     pub core_order: CoreOrder,
+    /// A once-populated map cannot fall back to a fictitious legacy core.
+    pub map_has_cores: bool,
+    pub frame_hostiles: parking_lot::Mutex<Option<u32>>,
+    pub winner: parking_lot::Mutex<Option<u8>>,
     pub player_order: parking_lot::Mutex<Vec<i32>>,
     /// Shared across sessions rejoining after a hot map change.
     pub host_map: std::sync::OnceLock<std::sync::Arc<crate::network::world::StreamMap>>,
@@ -101,10 +105,15 @@ impl CoreOrder {
         }
     }
 
-    pub fn register(&self, team: u8) {
+    pub fn register(&self, team: u8, wave: Option<u8>) {
         let mut order = self.0.lock();
         if !order.contains(&team) {
             order.push(team);
+            // Teams.updateEnemies includes a live wave team even before
+            // its first core registers, including non-Crux wave teams.
+            if let Some(enemy) = wave.filter(|id| !order.contains(id)) {
+                order.push(enemy);
+            }
         }
     }
 

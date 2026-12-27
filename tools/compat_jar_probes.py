@@ -40,7 +40,7 @@ def compile_probe(jar: Path) -> None:
                      for source in INSPECT.glob(pattern))
     sources.extend(INSPECT / name for name in (
         "ProbeSave159.java", "InspectBulletCollision.java", "InspectBlockPlacement.java",
-        "InspectUnitMovement.java", "InspectUnitProduction.java",
+        "InspectUnitMovement.java", "InspectUnitProduction.java", "InspectCampaign.java",
     ))
     res = subprocess.run(
         ["javac", "-d", TOOLS_CLASSES, "-cp", jar, *sources],
@@ -552,6 +552,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "base_growth_queues_complete_designs_and_reserves_a_ground_route",
         ], "CheckBaseGrowth", f"OK base growth build={target.build} cases=72 ticks=25920 routes=36 designs=1097 tiles=47635")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over",
+        ], "CheckRoundState", f"OK round state build={target.build} sectors=95 steps=328 winners=140 captures=48 secondPhase=16")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "team_core_rules_refill_respawn_and_respect_pvp_and_editor",
             "assign_players_in_confirmation_order_and_rebalance_for_the_new_world",
         ], "CheckTeamCores", f"OK team rules build={target.build} cases=84 ticks=72072 units=157467 stocks=192192 packets=150 joins=1728 reloads=1440")
@@ -619,8 +622,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_DEFEAT_FIXTURES", [
             "core_loss_converts_the_right_buildings_and_schedules_only_eligible_units",
             "eliminated_conveyors_destroy_passengers_but_keep_carried_buildings",
-        ], "CheckDefeat", f"OK defeat build={target.build} layouts=12 plans=330 wallTicks=10996 "
-            "unitTicks=14936 wallsLost=58 unitsLost=72 cargos=8")
+        ], "CheckDefeat", f"OK defeat build={target.build} layouts=18 plans=570 wallTicks=21189 "
+            "unitTicks=30467 wallsLost=115 unitsLost=144 cargos=16")
         fixture_probe(jar_path, tmp_path, "OXIDE_CONVOY_FIXTURES", [
             "escort_fields_and_naval_fire_follow_a_single_move_order",
         ], "CheckConvoy", f"OK convoy build={target.build} bodies=63360 healed=198 shielded=3152 "

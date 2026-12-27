@@ -615,6 +615,11 @@ mod authority_tests {
         *world.game_state.mode.write() = crate::state::game_state::GameMode::Pvp;
         assert_eq!(
             default_unit_authority(&world, &wave),
+            UnitAuthority::DefaultAi
+        );
+        world.wave_rules.write().pvp = true;
+        assert_eq!(
+            default_unit_authority(&world, &wave),
             UnitAuthority::Command
         );
         // BaseBuilderAI gate: buildAi is suppressed in PvP.

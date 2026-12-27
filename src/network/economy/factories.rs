@@ -895,17 +895,12 @@ pub(crate) fn core_unit_modifier(block: i16) -> i32 {
 }
 
 pub(crate) fn team_unit_cap(world: &DynamicWorld, team: u8) -> i32 {
-    if world.sharded_unit_cap == i32::MAX {
-        return i32::MAX;
-    }
     let rules = world.wave_rules.read();
-    if rules.disable_unit_cap {
+    if rules.disable_unit_cap || team == 6 {
         return i32::MAX;
     }
-    // Official Units.getCap: wave team is uncapped outside PvP.
-    if team == rules.wave_team
-        && *world.game_state.mode.read() != crate::state::game_state::GameMode::Pvp
-    {
+    // Units.getCap exempts the campaign wave team even if PvP is set.
+    if team == rules.wave_team && (!rules.pvp || rules.details.sector.is_some()) {
         return i32::MAX;
     }
     // Official Units.getCap: `unitCapVariable ? unitCap + team.unitCap : unitCap`.

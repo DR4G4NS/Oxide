@@ -325,9 +325,8 @@ fn follow_player(world: &DynamicWorld, u: &mut EnemyUnit, id: i32, dt: f32) {
 }
 
 fn prebuilding(world: &DynamicWorld, u: &EnemyUnit) -> bool {
-    let mode = *world.game_state.mode.read();
     let rules = world.wave_rules.read();
-    rules.team_rule(u.team).prebuild_ai && rules.team_is_ai(u.team, mode, rules.pvp)
+    rules.team_rule(u.team).prebuild_ai && rules.is_ai_team(u.team)
 }
 
 /// Core ships without an explicit controller can build for their own team.

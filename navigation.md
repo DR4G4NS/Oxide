@@ -296,6 +296,19 @@ prints the headless name-to-code-point table for mission strings.
   skips its 8-byte header, and reads the Rules with Java `readUTF` (modified
   UTF-8, not a plain UTF-8 string).
 
+### Rounds and sector capture
+
+[CheckRoundState](tools/inspect/CheckRoundState.java) compares the active
+[rules and roster](src/network/units/team_tests/rounds.rs) in 328 paused
+state checks against `Logic.update`. This covers 140 game overs, 48 captures,
+16 changes to attack mode, 1,312 unit limits and the corresponding ArcNet
+packets. The dedicated server uses `UpdateGameOver` for the rotation wait.
+[CheckDefeat](tools/inspect/CheckDefeat.java) follows the conversion of enemy
+buildings and the delayed removal of units for 18 layouts, including six
+captures, plus 16 loaded payload conveyors. The gate reads planet data
+before initializing presets. [InspectCampaign](tools/inspect/InspectCampaign.java)
+exports the 95 active [sector assignments](src/game/sectors.tsv).
+
 ## Tool troubleshooting
 
 Only if `cargo` fails with `error: unknown proxy name: '…'`, force the rustup

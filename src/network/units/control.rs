@@ -192,19 +192,17 @@ pub(crate) fn bound_controlled(world: &DynamicWorld, session: &mut SessionPlayer
 /// Units may fly one tile past the border. Apply the inward push before
 /// the controller chooses a new course and keep ground bodies on the map.
 fn bounds(world: &DynamicWorld, unit: &mut EnemyUnit, dt: f32) {
-    let mode = *world.game_state.mode.read();
     let rules = world.wave_rules.read();
-    let (left, bottom, width, height) =
-        if rules.limit_map_area && !rules.team_is_ai(unit.team, mode, rules.pvp) {
-            (
-                rules.limit_x,
-                rules.limit_y,
-                rules.limit_width,
-                rules.limit_height,
-            )
-        } else {
-            (0, 0, world.width, world.height)
-        };
+    let (left, bottom, width, height) = if rules.limit_map_area && !rules.is_ai_team(unit.team) {
+        (
+            rules.limit_x,
+            rules.limit_y,
+            rules.limit_width,
+            rules.limit_height,
+        )
+    } else {
+        (0, 0, world.width, world.height)
+    };
     drop(rules);
     let grounded = super::unit_is_grounded(unit.elevation);
     let push = |position: &mut f32, velocity: &mut f32, start: i32, extent: i32| {

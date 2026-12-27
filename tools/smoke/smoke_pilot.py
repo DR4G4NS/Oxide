@@ -52,6 +52,9 @@ def main():
                      liquid_amount=0.0, power_links=[pos], power_stored=1.0)
         world["tiles"].append(power)
     if args.core_loss:
+        # Keep the coreless world running while the second player restores it.
+        world["rules_json"] = json.dumps(dict(infiniteResources=True, waves=True, waveTimer=False,
+                                                canGameOver=False, allowEditRules=True))
         # A vanilla world processor waits for confirmed possession before
         # pulling the last core. The observer controls the return gate.
         code = b"""getblock building tower 45 100

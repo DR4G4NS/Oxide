@@ -5,7 +5,6 @@ use crate::network::units::*;
 use crate::network::world::*;
 
 use crate::network::units::unit_orders::order_target_building_exists;
-use crate::state::game_state::GameMode;
 
 pub(crate) use crate::game::unit_types::unit_player_controllable;
 
@@ -19,14 +18,9 @@ pub(crate) fn unit_uses_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUni
         return false;
     }
     world.map_or(unit.team == 1, |world| {
-        let mode = *world.game_state.mode.read();
-        if mode == GameMode::Pvp {
-            return true;
-        }
         let rules = world.wave_rules.read();
-        let pvp = rules.pvp;
         // Official Team.isAI: waves/attack/campaign, not defaultTeam, not PvP.
-        if rules.team_is_ai(unit.team, mode, pvp) {
+        if rules.is_ai_team(unit.team) {
             // Core ships use their own BuilderAI provider even on an RTS team.
             return rules.team_rule(unit.team).rts_ai
                 && !crate::network::economy::unit_spawned_by_core(unit.unit_type);

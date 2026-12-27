@@ -892,6 +892,7 @@ impl ConsoleHandler {
             println!("| maxPlayers: {}", self.admin.get_player_limit());
             println!("| strict: {}", self.admin.strict_connections());
             println!("| enableVotekick: {}", self.admin.votekick_enabled());
+            println!("| roundExtraTime: {}", self.admin.round_wait_ticks() / 60);
             for (key, value) in self.admin.limits().entries() {
                 println!("| {key}: {value}");
             }
@@ -900,6 +901,26 @@ impl ConsoleHandler {
             show_all();
             return;
         };
+        if key.eq_ignore_ascii_case("roundExtraTime") {
+            if let Some(value) = value {
+                if let Some(ticks) = value
+                    .parse::<u32>()
+                    .ok()
+                    .and_then(|seconds| seconds.checked_mul(60))
+                {
+                    self.admin.set_round_wait_ticks(ticks);
+                    println!("roundExtraTime set to {value}.");
+                } else {
+                    warn!("Invalid number of seconds for roundExtraTime");
+                }
+            } else {
+                println!(
+                    "'roundExtraTime' is currently {}.",
+                    self.admin.round_wait_ticks() / 60
+                );
+            }
+            return;
+        }
         if let Some((name, current)) = self
             .admin
             .limits()
@@ -1535,6 +1556,11 @@ mod tests {
     #[tokio::test]
     async fn config_command_reads_and_writes_runtime_values() {
         let (handler, _rx) = harness("config");
+        assert_eq!(handler.admin.round_wait_ticks(), 720);
+        for (input, ticks) in [("2", 120), ("-1", 120), ("4294967295", 120), ("0", 0)] {
+            handler.manage_config(Some("roundExtraTime"), Some(input));
+            assert_eq!(handler.admin.round_wait_ticks(), ticks);
+        }
         handler
             .handle_command(ServerCommand::Config {
                 key: Some("name".to_string()),

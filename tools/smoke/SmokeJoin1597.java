@@ -24,7 +24,7 @@ import mindustry.gen.ConstructFinishCallPacket;
 import mindustry.gen.CreateBulletCallPacket;
 import mindustry.gen.DeconstructFinishCallPacket;
 import mindustry.gen.EntitySnapshotCallPacket;
-import mindustry.gen.GameOverCallPacket;
+import mindustry.gen.UpdateGameOverCallPacket;
 import mindustry.gen.KickCallPacket;
 import mindustry.gen.PingCallPacket;
 import mindustry.gen.PingResponseCallPacket;
@@ -1208,7 +1208,7 @@ public final class SmokeJoin1597 {
                     } else {
                         interactionResponses.countDown();
                     }
-                } else if (object instanceof GameOverCallPacket) {
+                } else if (object instanceof UpdateGameOverCallPacket) {
                     consolePackets.countDown();
                 } else if (object instanceof KickCallPacket) {
                     consolePackets.countDown();

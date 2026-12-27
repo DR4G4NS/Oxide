@@ -22,7 +22,7 @@ use crate::network::wire::transfer::nearest_opposing_unit;
 use std::io::{Error, ErrorKind};
 use std::sync::atomic::Ordering;
 
-use crate::state::game_state::{GameMode, GameState};
+use crate::state::game_state::GameState;
 
 pub(crate) fn encode_block_snapshots(
     world: &DynamicWorld,
@@ -388,16 +388,16 @@ pub(crate) fn encode_state_snapshot_for(
 /// Teams reported in the StateSnapshot coreData: team 1 (the map core) plus,
 /// in PvP, every team that currently has a connected player (the official
 /// `NetServer` writes `state.teams.getActive()` for all core-bearing teams).
-pub(crate) fn state_snapshot_teams(state: &GameState, world: Option<&DynamicWorld>) -> Vec<u8> {
+pub(crate) fn state_snapshot_teams(_state: &GameState, world: Option<&DynamicWorld>) -> Vec<u8> {
     let Some(world) = world else {
         return vec![1];
     };
     let registered = crate::network::world::registered_core_teams(world);
     // Legacy/custom worlds without an MSAV core have no Teams.active entry;
     // preserve the port's compatibility snapshot using connected teams.
-    if registered.is_empty() {
+    if registered.is_empty() && !world.strategy.map_has_cores {
         let mut teams = vec![1u8];
-        if *state.mode.read() == GameMode::Pvp {
+        if world.wave_rules.read().pvp {
             teams.extend(world.players.iter().map(|entry| entry.value().team));
         }
         teams.sort_unstable();
@@ -413,7 +413,7 @@ pub(crate) fn state_snapshot_teams(state: &GameState, world: Option<&DynamicWorl
                     .any(|core| core.health > 0.0)
         })
         .collect();
-    if *state.mode.read() != GameMode::Pvp && teams.is_empty() {
+    if !world.strategy.map_has_cores && !world.wave_rules.read().pvp && teams.is_empty() {
         teams.push(1);
     }
     teams.sort_unstable();

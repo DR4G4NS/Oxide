@@ -1313,7 +1313,11 @@ pub(crate) fn register_team_core(world: &DynamicWorld, team: u8, core: TeamCore)
     drop(entry);
     if let Some(representative) = representative {
         world.cores.insert(team, representative);
-        world.strategy.core_order.register(team);
+        let rules = world.wave_rules.read_recursive();
+        world
+            .strategy
+            .core_order
+            .register(team, rules.waves_enabled.then_some(rules.wave_team));
     }
 }
 

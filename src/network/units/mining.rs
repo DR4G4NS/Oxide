@@ -544,14 +544,12 @@ pub(crate) struct UnitAvoidanceRequest {
 }
 
 pub(crate) fn unit_avoidance_requests(world: &DynamicWorld) -> Vec<UnitAvoidanceRequest> {
-    let mode = *world.game_state.mode.read();
     let rules = world.wave_rules.read();
-    let pvp = rules.pvp || mode == crate::state::game_state::GameMode::Pvp;
     world
         .enemies
         .iter()
         .filter(|u| {
-            rules.team_is_ai(u.team, mode, pvp)
+            rules.is_ai_team(u.team)
                 && !rules.team_rule(u.team).rts_ai
                 && unit_collision_layer(u) == 0
         })

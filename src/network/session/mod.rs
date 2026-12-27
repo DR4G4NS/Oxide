@@ -818,9 +818,15 @@ pub async fn handle_tcp(
                 // the moment the game ends; without this re-send the client
                 // hangs on a frozen world with no game-over screen).
                 if world.game_state.game_over.load(Ordering::Relaxed) {
-                    let winner = world.wave_rules.read().wave_team;
-                    send_generated_packet(&mut writer, GAME_OVER_PACKET_ID, &[winner], false)
-                        .await?;
+                    let winner = *world.strategy.winner.lock();
+                    let winner = winner.unwrap_or_else(|| world.wave_rules.read().wave_team);
+                    send_generated_packet(
+                        &mut writer,
+                        UPDATE_GAME_OVER_PACKET_ID,
+                        &[winner],
+                        false,
+                    )
+                    .await?;
                 }
             }
             Ok(Packet::Unknown {

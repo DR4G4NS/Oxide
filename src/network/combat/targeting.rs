@@ -166,9 +166,8 @@ fn best_unit(
         return None;
     }
     let fog = {
-        let mode = *world.game_state.mode.read();
         let rules = world.wave_rules.read();
-        rules.fog && !rules.team_is_ai(team, mode, rules.pvp)
+        rules.fog && !rules.is_ai_team(team)
     };
     let mut best: Option<(f32, f32, i32, ProjectileHit)> = None;
     let mut consider = |u: &EnemyUnit, hit: ProjectileHit| {

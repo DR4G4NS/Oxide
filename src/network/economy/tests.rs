@@ -8844,14 +8844,19 @@ fn game_over_broadcasts_official_info_message() {
     let world = erekir_test_world();
     let collector = Collector(std::sync::Mutex::new(Vec::new()));
     crate::network::wire::bootstrap::emit_game_over_packet_with_winner(&world, &collector, 2);
+    crate::network::simulation::outcome::announce(&world, &collector, Some("maze"), 720);
     let frames = collector.0.into_inner().unwrap();
-    assert!(frames.len() >= 2, "game over + infoMessage expected");
+    assert_eq!(frames.len(), 2, "game over + infoMessage expected");
+    let status = crate::network::codec::read_packet(&frames[0][2..]).unwrap();
+    assert_eq!(status, [167, 2]);
     // Frame layout: [u16 tcpLen][id][u16 payloadLen][compress][payload];
     // read_packet consumes the first two bytes.
     let last = frames.last().unwrap().clone();
     let packet = crate::network::codec::read_packet(std::io::Cursor::new(&last[2..])).unwrap();
     assert_eq!(packet[0], 59, "infoMessage must follow game over");
     // The survival header text is present in the payload.
+    assert!(packet.ends_with(b"New game begins in 12 seconds."));
+    assert!(String::from_utf8_lossy(&packet).contains("[accent]maze[white]"));
     let text = b"Game over";
     assert!(
         packet.windows(text.len()).any(|window| window == text),

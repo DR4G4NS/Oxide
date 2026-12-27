@@ -30,3 +30,29 @@ pub(crate) fn sector(value: &str) -> Option<(&str, u16)> {
     let index = index.parse::<u16>().ok()?;
     (index < *PLANETS.get(name)?).then_some((name, index))
 }
+
+/// Active SectorPreset mappings, after the planet data supplied by the
+/// selected build has remapped legacy grid positions.
+pub(crate) struct Preset {
+    pub(crate) attack_after_waves: bool,
+}
+
+static PRESETS: LazyLock<HashMap<&str, Preset>> = LazyLock::new(|| {
+    include_str!("sectors.tsv")
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let row: Vec<_> = line.split('\t').collect();
+            (
+                row[0],
+                Preset {
+                    attack_after_waves: row[4].parse().unwrap(),
+                },
+            )
+        })
+        .collect()
+});
+
+pub(crate) fn preset(id: &str) -> Option<&'static Preset> {
+    PRESETS.get(id)
+}

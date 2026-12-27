@@ -13,8 +13,8 @@ use crate::{
 };
 use std::collections::HashSet;
 
-pub(crate) fn applies(world: &DynamicWorld, r: &WaveRules, team: u8) -> bool {
-    r.fog && !r.team_is_ai(team, *world.game_state.mode.read(), r.pvp)
+pub(crate) fn applies(r: &WaveRules, team: u8) -> bool {
+    r.fog && !r.is_ai_team(team)
 }
 
 fn range_change(t: &DynamicTile, cheat: bool) -> f32 {
@@ -146,8 +146,7 @@ fn sources(world: &DynamicWorld, r: &WaveRules) -> Sources {
             }
         }
     }
-    let mode = *world.game_state.mode.read();
-    result.retain(|team, _| humans.contains(team) || !r.team_is_ai(*team, mode, r.pvp));
+    result.retain(|team, _| humans.contains(team) || !r.is_ai_team(*team));
     result
 }
 
@@ -200,7 +199,7 @@ pub(crate) fn discovered(world: &DynamicWorld, team: u8, pos: i32, size: u8) -> 
     {
         return false;
     }
-    if !rules.static_fog || !applies(world, &rules, team) {
+    if !rules.static_fog || !applies(&rules, team) {
         return true;
     }
     drop(rules);

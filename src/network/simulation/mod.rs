@@ -323,7 +323,7 @@ fn develop_dump(
     );
     info!(
         target: "develop",
-        "world     mode={:?} game_over={} paused={} strict={} ticks={} ups={:.1} tick_last_us={} tick_avg_us(win)={} tick_max_us={} save_build_us={} host_events={} rss={}mb",
+        "world     mode={:?} game_over={} paused={} strict={} ticks={} ups={:.1} tick_last_us={} tick_avg_us(win)={} tick_max_us={} save_build_us={} host_events={} rss={}mb initial_sharded_cap={}",
         mode,
         world.game_state.game_over.load(Ordering::Relaxed),
         world.game_state.is_paused.load(Ordering::Relaxed),
@@ -336,6 +336,7 @@ fn develop_dump(
         world.game_state.save_build_us.load(Ordering::Relaxed),
         crate::network::wire::HOST_MAP_EVENTS.load(Ordering::Relaxed),
         rss_mb,
+        world.sharded_unit_cap,
     );
     info!(
         target: "develop",
@@ -498,6 +499,7 @@ pub fn update_pvp_auto_pause(world: &DynamicWorld) {
 
 pub(crate) mod logic;
 pub(crate) mod objectives;
+pub(crate) mod outcome;
 pub(crate) mod remaining;
 pub(crate) mod weather;
 pub(crate) use logic::{empty_logic_program, logic_config_hash};
@@ -561,7 +563,7 @@ pub fn spawn_world_simulation(
         // NEW drop can trigger a hot-capture dump.
         let mut develop_last_drops: std::collections::HashMap<i32, u64> =
             std::collections::HashMap::new();
-        let mut game_over_since: Option<f32> = None;
+        let mut rotation = None;
         // Count the time between processed frames, including skipped wakeups.
         let mut rate = crate::state::clock::FrameRate::default();
         let mut last_step = std::time::Instant::now();
@@ -586,6 +588,42 @@ pub fn spawn_world_simulation(
             // teams, resume as soon as a second team joins. Runs before the
             // is_active gate so the paused world can still be evaluated.
             update_pvp_auto_pause(&world);
+            if world.game_state.is_hosting.load(Ordering::Acquire)
+                && world.game_state.is_paused.load(Ordering::Relaxed)
+            {
+                outcome::check(&world, &connections, Some(hostile_unit_count(&world)));
+            }
+            // The headless server schedules a real-time timer. A manual
+            // pause or a low TPS limit cannot stall map rotation.
+            if world.game_state.game_over.load(Ordering::Acquire) {
+                let round = world.game_state.host_map_events.load(Ordering::Acquire);
+                let now = std::time::Instant::now();
+                if rotation
+                    .as_ref()
+                    .is_none_or(|r: &outcome::Rotation| r.round != round)
+                {
+                    let mode = *world.game_state.mode.read();
+                    let previous = world.game_state.map_name.read().clone();
+                    let next = admin.next_round(mode, &previous);
+                    let wait = admin.round_wait_ticks();
+                    rotation = Some(outcome::Rotation::new(round, now, next, wait));
+                    outcome::announce(
+                        &world,
+                        &connections,
+                        rotation.as_ref().and_then(|r| r.map.as_deref()),
+                        wait,
+                    );
+                }
+                if let Some(map) = rotation.as_mut().and_then(|r| r.take_due(now)) {
+                    let mode = format!("{:?}", *world.game_state.mode.read()).to_lowercase();
+                    if let Err(err) = host_map(&store, &connections, &map, &mode, Some(&admin)) {
+                        warn!("Could not rotate to map '{}': {}", map, err);
+                    }
+                    continue;
+                }
+            } else {
+                rotation = None;
+            }
             if !world.game_state.is_active() {
                 // Pause/hot-swap freezes game time: reset the wall-clock
                 // baseline so a resume never bursts stale elapsed time.
@@ -597,6 +635,8 @@ pub fn spawn_world_simulation(
                 simulation_delta_from_elapsed(now.duration_since(last_step).as_secs_f64());
             last_step = now;
             let iteration = std::time::Instant::now();
+            let initial_hostiles = hostile_unit_count(&world);
+            *world.strategy.frame_hostiles.lock() = Some(initial_hostiles);
             // Do not hold `persistence_lock` for the whole tick. The connection
             // task takes the same lock in `apply_build_plans`; waiting here
             // made client ping equal world_tick_us (debug + a busy map =
@@ -730,6 +770,8 @@ pub fn spawn_world_simulation(
             }
             dirty |= simulate_support_units(&world, &connections, delta);
             dirty |= simulate_unit_elevation(&world, delta);
+            *world.strategy.frame_hostiles.lock() = None;
+            outcome::check(&world, &connections, Some(initial_hostiles));
             if !health_updates.is_empty() {
                 for (position, health) in health_updates {
                     coalesce_build_health(&mut pending_health, position, health);
@@ -827,46 +869,6 @@ pub fn spawn_world_simulation(
                     }
                 }
                 last_autosave = std::time::Instant::now();
-            }
-            // P2: game-over lifecycle — wait `round_wait_ticks` (official
-            // `Config.roundExtraTime` = 12 s) and then advance to the next
-            // map in the rotation (official ServerControl.gameOverListener
-            // -> nextMap). The rotation list is the Administration model.
-            if world.game_state.game_over.load(Ordering::Relaxed)
-                && *world.game_state.mode.read() != GameMode::Sandbox
-            {
-                let tick = *world.game_state.simulation_time.read();
-                if game_over_since.is_none() {
-                    game_over_since = Some(tick);
-                    info!(
-                        "Game over: next map in {} game ticks",
-                        admin.round_wait_ticks()
-                    );
-                }
-                let waiting = tick - game_over_since.unwrap_or(tick);
-                if waiting >= admin.round_wait_ticks() as f32 {
-                    let current_mode = *world.game_state.mode.read();
-                    let previous = world.game_state.map_name.read().clone();
-                    let mode = format!("{current_mode:?}").to_lowercase();
-                    match admin.next_round(current_mode, &previous) {
-                        Some(next) => {
-                            info!("Rotating to next map '{}'", next);
-                            if let Err(err) =
-                                host_map(&store, &connections, &next, &mode, Some(&admin))
-                            {
-                                warn!("Could not rotate to map '{}': {}", next, err);
-                            }
-                            // The new world resets the game-over state; the
-                            // loop reloads it from the store next tick.
-                            game_over_since = None;
-                        }
-                        None => {
-                            debug!("No map rotation configured; game stays over");
-                        }
-                    }
-                }
-            } else {
-                game_over_since = None;
             }
             // P2: record world-loop metrics (duration, max, tick count and
             // aggregate dropped outbound frames).

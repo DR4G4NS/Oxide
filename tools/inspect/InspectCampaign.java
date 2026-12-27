@@ -1,0 +1,50 @@
+import java.util.*;
+import mindustry.Vars;
+import mindustry.content.TechTree;
+import mindustry.game.Objectives.*;
+
+/** Export only content identifiers and balance inputs for the vanilla campaign. */
+public final class InspectCampaign {
+    static String sectors(){
+        var rows = new StringBuilder("# sector\tpreset\tid\tcaptureWave\tattackAfterWaves\taddStartingItems\talwaysUnlocked\trequireUnlock\tlastSector\n");
+        for(var preset : Vars.content.sectors()){
+            if(preset.sector == null || preset.sector.preset != preset) continue;
+            rows.append(preset.planet.name).append('-').append(preset.sector.id)
+                .append('\t').append(preset.name).append('\t').append(preset.id)
+                .append('\t').append(preset.captureWave).append('\t').append(preset.attackAfterWaves)
+                .append('\t').append(preset.addStartingItems).append('\t').append(preset.alwaysUnlocked)
+                .append('\t').append(preset.requireUnlock).append('\t').append(preset.isLastSector).append('\n');
+        }
+        return rows.toString();
+    }
+
+    static String research(){
+        var rows = new StringBuilder("# planet\tname\ttype\tid\tparent\tcosts(item=amount)\tobjectives\n");
+        for(var node : TechTree.all){
+            var root = node.rootNode == null ? node : node.rootNode;
+            var costs = new StringJoiner(",");
+            for(var req : node.requirements) costs.add(req.item.id+"="+req.amount);
+            var goals = new StringJoiner(",");
+            for(var goal : node.objectives){
+                if(goal instanceof Research r) goals.add("research="+r.content.name);
+                else if(goal instanceof Produce p) goals.add("produce="+p.content.name);
+                else if(goal instanceof SectorComplete c) goals.add("capture="+c.preset.sector.planet.name+"-"+c.preset.sector.id);
+                else if(goal instanceof OnSector o) goals.add("base="+o.preset.sector.planet.name+"-"+o.preset.sector.id);
+                else if(goal instanceof OnPlanet o) goals.add("planet="+o.planet.name);
+                else throw new AssertionError(goal.getClass());
+            }
+            var entry = node.content;
+            rows.append(root.name).append('\t').append(entry.name).append('\t')
+                .append(entry.getContentType().ordinal()).append('\t').append(entry.id).append('\t')
+                .append(node.parent == null ? "" : node.parent.content.name).append('\t')
+                .append(costs).append('\t').append(goals.length()==0 ? "-" : goals).append('\n');
+        }
+        return rows.toString();
+    }
+
+    public static void main(String[] args) throws Exception {
+        arc.Core.files = new arc.mock.MockFiles();
+        CheckPathfinder.init(8,8);
+        System.out.print(args.length == 0 ? sectors() : research());
+    }
+}

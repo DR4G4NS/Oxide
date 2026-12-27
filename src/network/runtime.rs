@@ -148,6 +148,7 @@ pub(crate) fn apply_mode_switch_world_state(
     // re-host (destroying the switched world) after roundExtraTime ticks —
     // previously only Sandbox cleared it, so Survival/PvP/Attack switches
     // corrupted the running world whenever a previous game had ended.
+    *world.strategy.winner.lock() = None;
     world.game_state.game_over.store(false, Ordering::Relaxed);
     *world.game_state.game_stats.write() = Default::default();
     removed_wave_units
@@ -413,6 +414,8 @@ pub fn spawn_runtime_commands(
                         if let Some(wave_time) = loaded.wave_time {
                             *world.game_state.wave_time.write() = wave_time;
                         }
+                        *world.strategy.winner.lock() = None;
+                        world.game_state.game_over.store(false, Ordering::Relaxed);
                         // Game-over is ephemeral runtime state: a console
                         // `load` never restores a finished game.
                         world
@@ -541,10 +544,9 @@ pub fn spawn_runtime_commands(
                     }
                 }
                 RuntimeCommand::GameOver => {
-                    world.game_state.game_over.store(true, Ordering::Relaxed);
                     // Winner is the waveTeam (enemy team 2) like the official
                     // `gameover` command: ServerControl fires
-                    // GameOverEvent(state.rules.waveTeam) -> Call.gameOver.
+                    // GameOverEvent(state.rules.waveTeam) -> Call.updateGameOver.
                     emit_game_over_packet(&world, &connections);
                 }
                 RuntimeCommand::SpawnEnemy { unit, count, x, y } => {

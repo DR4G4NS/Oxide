@@ -489,22 +489,6 @@ impl WaveRules {
         tick >= self.unit_activation_delay_for(team)
     }
 
-    /// Official `Team.isAI()` (Team.java:112) for controller/AI gating.
-    pub(crate) fn team_is_ai(
-        &self,
-        team: u8,
-        mode: crate::state::game_state::GameMode,
-        pvp: bool,
-    ) -> bool {
-        if pvp {
-            return false;
-        }
-        (self.waves_enabled
-            || self.attack_mode
-            || mode == crate::state::game_state::GameMode::Attack)
-            && team != self.default_team
-    }
-
     /// Official BaseBuilderAI gate (Logic.java:555): `buildAi && !pvp`.
     pub(crate) fn team_build_ai_enabled(&self, team: u8, pvp: bool) -> bool {
         !pvp && self.team_rule(team).build_ai
@@ -540,7 +524,9 @@ impl WaveRules {
 
     /// Team.isAI depends on live Rules, including a change to PvP.
     pub(crate) fn is_ai_team(&self, team: u8) -> bool {
-        (self.waves_enabled || self.attack_mode) && team != self.default_team && !self.pvp
+        (self.waves_enabled || self.attack_mode || self.details.sector.is_some())
+            && team != self.default_team
+            && !self.pvp
     }
 }
 

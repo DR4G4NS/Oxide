@@ -36,7 +36,7 @@ fn world(pvp: bool) -> DynamicWorld {
     w.overlays = vec![0; 10000];
     w.base_blocks = vec![0; 10000];
     w.base_centers = vec![false; 10000];
-    w.sharded_unit_cap = 1000;
+    w.wave_rules.write().unit_cap = 1000;
     {
         let mut r = w.wave_rules.write();
         r.attack_mode = true;
@@ -73,10 +73,11 @@ fn wall(w: &DynamicWorld, pos: i32) {
 fn core_loss_converts_the_right_buildings_and_schedules_only_eligible_units() {
     let mut trace = Vec::new();
     let mut stats = [0usize; 5];
-    for layout in 0..12 {
+    for layout in 0..18 {
+        let campaign = layout >= 12;
         let pvp = layout < 6;
-        let survivor = !pvp && layout % 2 != 0;
-        let w = world(pvp);
+        let survivor = !pvp && !campaign && layout % 2 != 0;
+        let mut w = world(pvp);
         let out = Frames::default();
         let seed = 8123 + 17 * layout as i64;
         trace.write_l(seed).unwrap();
@@ -96,14 +97,53 @@ fn core_loss_converts_the_right_buildings_and_schedules_only_eligible_units() {
             units.push(id);
             trace.write_i(id).unwrap();
         }
-        core(&w, LOST);
-        if survivor {
-            core(&w, OTHER);
+        if !campaign {
+            core(&w, LOST);
+            if survivor {
+                core(&w, OTHER);
+            }
+            assert!(damage_core_at(&w, &out, 2, LOST, 1400.));
         }
-        assert!(damage_core_at(&w, &out, 2, LOST, 1400.));
         assert!(walls.iter().all(|pos| w.tiles.get(pos).unwrap().team == 2));
         w.game_state.extras.destruction.lock().rand.set_seed(seed);
-        assert!(apply_losses(&w, &out));
+        if campaign {
+            let ore = (1 << 16) | 1;
+            let alt = (1 << 16) | 2;
+            let keep = (1 << 16) | 3;
+            w.floors[101] = 154;
+            w.floors[301] = 148;
+            w.overlays[101] = 167;
+            w.game_state.extras.floor_overrides.insert(alt, 148);
+            w.game_state.extras.floor_overrides.insert(keep, 33);
+            register_team_core(
+                &w,
+                1,
+                TeamCore {
+                    position: (4 << 16) | 4,
+                    block: 339,
+                    health: 1100.,
+                    max_health: 1100.,
+                },
+            );
+            let mut rules = w.wave_rules.write();
+            rules.can_game_over = true;
+            rules.waves_enabled = false;
+            rules.details.sector = Some("serpulo-170".into());
+            drop(rules);
+            crate::network::simulation::outcome::check(&w, &out, Some(12));
+            assert!(w.wave_rules.read().disable_world_processors);
+            for pos in [ore, alt, keep] {
+                let (x, y) = (pos >> 16, pos & 65535);
+                trace
+                    .write_s(crate::network::combat::floor_at_tile(&w, x, y))
+                    .unwrap();
+                trace
+                    .write_s(crate::network::combat::overlay_at_tile(&w, x, y))
+                    .unwrap();
+            }
+        } else {
+            assert!(apply_losses(&w, &out));
+        }
         let mut planned = Vec::new();
         if let Some(t) = w.team_build_plans.read().teams.iter().find(|t| t.team == 2) {
             for p in &t.plans {
@@ -116,7 +156,7 @@ fn core_loss_converts_the_right_buildings_and_schedules_only_eligible_units() {
             .filter(|pos| w.tiles.get(*pos).unwrap().team == 0)
             .count();
         assert_eq!(planned.len(), captured);
-        if pvp {
+        if pvp || campaign {
             assert_eq!(captured, 40);
         } else {
             assert!((1..40).contains(&captured));
@@ -168,11 +208,11 @@ fn core_loss_converts_the_right_buildings_and_schedules_only_eligible_units() {
             stats[1] += destroyed.count_ones() as usize;
             stats[2] += killed.count_ones() as usize;
         }
-        assert_eq!(killed, if pvp { 4095 } else { 0 });
+        assert_eq!(killed, if pvp || campaign { 4095 } else { 0 });
         stats[3] += destroyed.count_ones() as usize;
         stats[4] += killed.count_ones() as usize;
     }
-    assert_eq!(stats, [330, 10996, 14936, 58, 72]);
+    assert_eq!(stats, [570, 21189, 30467, 115, 144]);
     if let Some(dir) = std::env::var_os("OXIDE_DEFEAT_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("defeat.bin"), trace).unwrap();
     }
@@ -324,8 +364,12 @@ fn eliminated_conveyors_destroy_passengers_but_keep_carried_buildings() {
         combat::tests::enemy_unit, protocol::DESTROY_PAYLOAD_PACKET_ID, world::CarriedBuildPayload,
     };
     let mut data = Vec::new();
-    for layout in 0..8 {
+    for layout in 0..16 {
         let w = world(true);
+        if layout >= 8 {
+            w.wave_rules.write().unit_cap_variable = false;
+            w.wave_rules.write().unit_cap = 0;
+        }
         let out = Frames::default();
         let pos = (18 << 16) | 18;
         let other = (62 << 16) | 72;

@@ -2,12 +2,11 @@
 
 use crate::network::{
     combat::{
-        abilities, aim, attack_elimination_winner,
+        abilities, aim,
         enemy::{hostile_unit_count, spawn_wave},
         kill_enemy,
     },
     economy::simulate_navanax_suppression,
-    wire::bootstrap::emit_game_over_packet_with_winner,
     world::DynamicWorld,
 };
 use std::sync::atomic::Ordering;
@@ -60,17 +59,17 @@ pub fn simulate_waves_and_enemies(
     // still simulates units; `waveTimer` is the only auto-countdown gate.
     // Manual `waves` / AdminRequest set wavetime to 0 and must fire one wave
     // when `waves` is on, even with `waveTimer=false`.
-    let (waves_enabled, wave_timer, wait_enemies, win_wave, can_game_over) = {
+    let (waves_enabled, wave_timer, wait_enemies, win_wave) = {
         let rules = world.wave_rules.read();
         (
             rules.waves_enabled,
             rules.wave_timer,
             rules.wait_enemies,
             rules.win_wave,
-            rules.can_game_over,
         )
     };
-    let hostiles = hostile_unit_count(world);
+    let hostiles =
+        (*world.strategy.frame_hostiles.lock()).unwrap_or_else(|| hostile_unit_count(world));
     let wave = world.game_state.wave.load(Ordering::Relaxed);
     let freeze_clock = hostiles > 0 && (wait_enemies || (win_wave > 0 && wave >= win_wave as u32));
     let should_spawn = waves_enabled && {
@@ -88,41 +87,6 @@ pub fn simulate_waves_and_enemies(
     };
     if should_spawn {
         spawn_wave(world, out);
-    }
-
-    // ASTRA W06: wave-count victory is inside canGameOver, requires waves,
-    // waits until WaveSpawner.isSpawning() (121 ticks) is false, and uses
-    // isEnemy() counts — not every unit on waveTeam.
-    let attack_mode = world.wave_rules.read().attack_mode;
-    let spawning = *world.game_state.simulation_time.read()
-        < f32::from_bits(
-            world
-                .game_state
-                .extras
-                .spawner_until
-                .load(Ordering::Relaxed),
-        );
-    if can_game_over
-        && waves_enabled
-        && !attack_mode
-        && win_wave > 0
-        && wave >= win_wave as u32
-        && hostile_unit_count(world) == 0
-        && !spawning
-    {
-        world.game_state.game_over.store(true, Ordering::Relaxed);
-        emit_game_over_packet_with_winner(world, out, world.wave_rules.read().default_team);
-    }
-
-    if attack_mode
-        && can_game_over
-        && *world.game_state.mode.read() != crate::state::game_state::GameMode::Sandbox
-    {
-        if let Some(winner) = attack_elimination_winner(world) {
-            if !world.game_state.game_over.swap(true, Ordering::Relaxed) {
-                emit_game_over_packet_with_winner(world, out, winner);
-            }
-        }
     }
 
     simulate_aegires_energy_fields(world, out, delta_ticks);
@@ -170,6 +134,7 @@ pub fn simulate_waves_and_enemies(
         .game_state
         .enemies_count
         .store(hostile_unit_count(world), Ordering::Relaxed);
+    super::outcome::check(world, out, Some(hostiles));
     // Hits dispatch their own health and destruction frames.
     (true, Vec::new(), Vec::new())
 }
