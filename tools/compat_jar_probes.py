@@ -49,6 +49,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckDrills.java"),
          str(REPO_ROOT / "tools/inspect/CheckDrillPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckWeather.java"),
+         str(REPO_ROOT / "tools/inspect/CheckObjectives.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
@@ -64,6 +65,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportReactor.java"),
          str(REPO_ROOT / "tools/inspect/ExportDrills.java"),
          str(REPO_ROOT / "tools/inspect/ExportWeather.java"),
+         str(REPO_ROOT / "tools/inspect/ExportUnlocks.java"),
          str(REPO_ROOT / "tools/inspect/ExportColorStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLiquidStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBulletStats.java"),
@@ -341,7 +343,7 @@ def main() -> int:
     if placement.returncode or placement.stdout != (REPO_ROOT / "src/game/block_placement.tsv").read_text():
         fail(f"Placement rules differ from initialized target JAR. {placement.stderr}")
     print("OK initialized placement groups")
-    for exporter, table in (("ExportFog", "fog"), ("ExportFuel", "fuel"), ("ExportReactor", "reactor"), ("ExportDrills", "drilling"), ("ExportWeather", "weather"), ("ExportProduction", "production_stats"), ("ExportEnvironmentStats", "environment_stats")):
+    for exporter, table in (("ExportFog", "fog"), ("ExportFuel", "fuel"), ("ExportReactor", "reactor"), ("ExportDrills", "drilling"), ("ExportWeather", "weather"), ("ExportUnlocks", "unlocks"), ("ExportProduction", "production_stats"), ("ExportEnvironmentStats", "environment_stats")):
         generated = subprocess.run(
             ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", exporter],
             capture_output=True, text=True,
@@ -476,6 +478,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_SEPARATOR_FIXTURES", [
             "separator_material_sequence_tracks_tile_seed_block_snapshots_and_save_versions",
         ], "CheckSeparators", f"OK separation build={target.build} cases=20 ticks=21600 snapshots=180 reloads=40 drops=817")
+        fixture_probe(jar_path, tmp_path, "OXIDE_OBJECTIVE_FIXTURES", [
+            "objective_graph_tracks_live_statistics_flags_scripts_dependencies_and_reload",
+        ], "CheckObjectives", f"OK objectives build={target.build} cases=16 ticks=1728 completions=320 flags=34 states=43200 reloads=80")
         fixture_probe(jar_path, tmp_path, "OXIDE_WEATHER_FIXTURES", [
             "weather_schedule_logic_sensors_wind_opacity_and_native_bodies",
         ], "CheckWeather", f"OK weather build={target.build} cases=42 ticks=21840 calls=42 snapshots=14432 reloads=233 hits=156")

@@ -947,16 +947,17 @@ fn flags_and_spawn_compile() {
 }
 
 #[test]
-fn flag_key_strips_quotes_and_at() {
-    let asm = Assembler::new();
+fn flag_key_keeps_runtime_variables_content_and_string_types() {
+    let mut asm = Assembler::new();
     match asm.flag_key("\"my flag\"") {
         Expr::Str(s) => assert_eq!(s, "my flag"),
         _ => panic!("expected string"),
     }
-    match asm.flag_key("@wave") {
-        Expr::Str(s) => assert_eq!(s, "wave"),
-        _ => panic!("expected string"),
-    }
+    assert!(
+        matches!(asm.flag_key("@wave"), Expr::Content(LObject::Block(id)) if Some(id)==crate::game::block_names::block_id_from_name("wave"))
+    );
+    assert!(matches!(asm.flag_key("4"), Expr::Num(n) if n==4.));
+    assert!(matches!(asm.flag_key("flagName"), Expr::Var(_)));
 }
 
 #[test]
@@ -4452,4 +4453,23 @@ fn weather_instructions_require_privilege_and_preserve_weather_objects() {
         ),
         0.
     );
+}
+
+#[test]
+fn objective_flag_instructions_filter_operands_privilege_and_duplicates() {
+    let world = Arc::new(logic_test_world("flags"));
+    let pos = (3 << 16) | 2;
+    let program="setflag \"gate\" 3\nsetflag 4 1\nsetflag @rain 1\ngetflag yes \"gate\"\ngetflag invalid 4\ngetflag missing \"none\"";
+    privileged_tick(&world, pos, program, false);
+    assert!(world.wave_rules.read().objective_flags.is_empty());
+    let state = privileged_tick(&world, pos, program, true);
+    assert_eq!(var_num(&state, "yes"), 1.);
+    assert_eq!(var_num(&state, "missing"), 0.);
+    let invalid = &state.vars[state.program.var_index("invalid").unwrap()];
+    assert!(invalid.isobj && invalid.objval == LObject::Null);
+    assert_eq!(world.wave_rules.read().objective_flags.len(), 1);
+    assert_eq!(*world.logic_flags.get("gate").unwrap(), 1.);
+    privileged_tick(&world, pos, "setflag \"gate\" 0", true);
+    assert!(!world.wave_rules.read().objective_flags.contains("gate"));
+    assert!(!world.logic_flags.contains_key("gate"));
 }

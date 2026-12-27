@@ -478,8 +478,6 @@ pub(crate) fn fresh_world_from_template_for_mode(
     state
         .infinite_resources
         .store(wave_rules.infinite_resources, Ordering::Relaxed);
-    *state.extras.objectives.write() =
-        crate::network::simulation::remaining::parse_map_objectives(&metadata.rules);
     let world = DynamicWorld {
         game_state: state.clone(),
         width,
@@ -558,6 +556,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
     *world.strategy.fog.write() = exploration;
     crate::network::fog::update(&world, 3.);
     crate::network::simulation::weather::play(&world);
+    crate::network::simulation::objectives::restore_flags(&world, &[]);
     Ok(world)
 }
 

@@ -1,6 +1,7 @@
 //! Wave spawn tables and map Rules parsing (SpawnGroup/WaveRules/TeamRule).
 //! Units facade re-exports through crate::network::units::*.
 
+pub(crate) mod objectives;
 use crate::network::combat::enemy::spawn_wave;
 use crate::network::world::*;
 use serde_json;
@@ -414,6 +415,8 @@ pub(crate) struct WaveRules {
     pub(crate) derelict_repair: bool,
     /// Rules.objectiveTimerMultiplier (Rules.java:121, default 1).
     pub(crate) objective_timer_multiplier: f32,
+    pub(crate) objectives: std::sync::Arc<Vec<objectives::Objective>>,
+    pub(crate) objective_flags: std::collections::BTreeSet<String>,
     /// Rules.unitCapVariable (Rules.java:75, default true).
     pub(crate) unit_cap_variable: bool,
     /// Rules.polygonCoreProtection (Rules.java:127, default false).
@@ -519,6 +522,8 @@ impl Default for WaveRules {
             damage_explosions: true,
             derelict_repair: true,
             objective_timer_multiplier: 1.0,
+            objectives: Default::default(),
+            objective_flags: Default::default(),
             unit_cap_variable: true,
             polygon_core_protection: false,
             place_range_check: false,
@@ -1368,6 +1373,22 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     );
     insert_bool(&mut root, "editor", rules.editor);
     insert_i64(&mut root, "env", i64::from(rules.env));
+    if !rules.objectives.is_empty()
+        || root.contains_key("objectives")
+        || root.contains_key("mapObjectives")
+    {
+        root.remove("mapObjectives");
+        root.insert(
+            "objectives".into(),
+            serde_json::Value::Array(rules.objectives.iter().map(|entry| entry.json()).collect()),
+        );
+    }
+    if !rules.objective_flags.is_empty() || root.contains_key("objectiveFlags") {
+        root.insert(
+            "objectiveFlags".into(),
+            serde_json::json!({"values":&rules.objective_flags}),
+        );
+    }
     if !rules.weather.is_empty() || root.contains_key("weather") {
         root.insert(
             "weather".into(),
@@ -2158,6 +2179,15 @@ pub(crate) fn parse_wave_rules_with_defaults(
             damage_explosions: flag("damageExplosions", true),
             derelict_repair: flag("derelictRepair", true),
             objective_timer_multiplier: mult("objectiveTimerMultiplier", 1.0),
+            objectives: value
+                .get("objectives")
+                .or_else(|| value.get("mapObjectives"))
+                .map(objectives::read)
+                .unwrap_or_default(),
+            objective_flags: value
+                .get("objectiveFlags")
+                .map(objectives::flags)
+                .unwrap_or_default(),
             unit_cap_variable: flag("unitCapVariable", true),
             polygon_core_protection: flag("polygonCoreProtection", false),
             place_range_check: flag("placeRangeCheck", false),

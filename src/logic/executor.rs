@@ -1705,36 +1705,21 @@ pub fn run_instruction(
             }
         }
         Instr::SetFlag(flag, value) => {
-            if let Some(w) = world {
-                let key = match state.eval(flag) {
-                    LVar {
-                        objval: LObject::Str(s),
-                        ..
-                    } => s,
-                    v => v.name.clone(),
-                };
-                let value = state.eval(value).num();
-                w.set_flag(&key, value);
+            if state.privileged {
+                if let (Some(w), LObject::Str(key)) = (world, state.eval(flag).objval) {
+                    w.set_flag(&key, lvar_bool(&state.eval(value)));
+                }
             }
         }
         Instr::GetFlag(dest, flag) => {
-            let value = match world {
-                Some(w) => {
-                    let key = match state.eval(flag) {
-                        LVar {
-                            objval: LObject::Str(s),
-                            ..
-                        } => s,
-                        v => v.name.clone(),
-                    };
-                    w.get_flag(&key)
-                }
-                None => 0.0,
-            };
-            if let Some(v) = state.vars.get_mut(*dest) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = value;
+            if state.privileged {
+                let value = match state.eval(flag).objval {
+                    LObject::Str(key) => Some(world.map_or(0., |w| w.get_flag(&key))),
+                    _ => None,
+                };
+                if let Some(v) = state.vars.get_mut(*dest).filter(|v| !v.constant) {
+                    v.isobj = value.is_none();
+                    v.numval = value.unwrap_or(0.);
                     v.objval = LObject::Null;
                 }
             }
@@ -2171,6 +2156,26 @@ impl ExecutorState {
     }
 
     fn run_steps(&mut self, view: Option<&WorldView>, effective_budget: usize) -> usize {
+        self.execute(view, effective_budget, false)
+    }
+
+    /// Map objectives use a single privileged run without a backing building.
+    /// A jump inside the program may loop, but falling off the end stops it.
+    pub(crate) fn run_script(view: &WorldView, source: &str) {
+        let Some(program) = super::compile(source) else {
+            return;
+        };
+        let mut state = Self::new(program, vec![]);
+        state.privileged = true;
+        state.execute(Some(view), 99_999, true);
+    }
+
+    fn execute(
+        &mut self,
+        view: Option<&WorldView>,
+        effective_budget: usize,
+        script: bool,
+    ) -> usize {
         if self.rejected {
             return 0;
         }
@@ -2186,6 +2191,7 @@ impl ExecutorState {
         if let Some(v) = self.vars.get_mut(self.program.this_var) {
             v.isobj = true;
             v.objval = view
+                .filter(|_| !script)
                 .map(|w| LObject::Building(w.processor_pos))
                 .unwrap_or(LObject::Null);
         }
@@ -2232,6 +2238,9 @@ impl ExecutorState {
             }
             let index = self.program.counter_var;
             let saved = self.vars[index].numval;
+            if script && (self.counter >= len || saved < 0.) {
+                break;
+            }
             let next = if self.counter >= len || saved < 0. {
                 0.
             } else if saved as usize == self.counter {

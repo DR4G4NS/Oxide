@@ -11695,3 +11695,5 @@ fn write_heat_sensor(w: &DynamicWorld, key: i32, trace: &mut Vec<u8>) {
 mod thermal_routes;
 
 mod weather;
+
+mod objectives;

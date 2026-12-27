@@ -1093,17 +1093,15 @@ impl<'a> WorldView<'a> {
         Some(candidates[0].0)
     }
 
-    /// setflag: store a global flag value.
-    pub fn set_flag(&self, key: &str, value: f64) {
-        self.world.logic_flags.insert(key.to_string(), value);
-        if let Ok(frame) = crate::network::wire::calls::encode_set_flag_frame(key, value != 0.0) {
-            self.world.game_state.extras.queue_call(frame);
+    pub fn set_flag(&self, key: &str, value: bool) {
+        if crate::network::simulation::objectives::set_flag(self.world, key, value) {
+            if let Ok(frame) = crate::network::wire::calls::encode_set_flag_frame(key, value) {
+                self.out.broadcast(frame);
+            }
         }
     }
-
-    /// getflag: read a global flag (0 when unset).
     pub fn get_flag(&self, key: &str) -> f64 {
-        self.world.logic_flags.get(key).map(|v| *v).unwrap_or(0.0)
+        f64::from(self.world.wave_rules.read().objective_flags.contains(key))
     }
 
     pub fn weather_active(&self, weather_id: i16) -> bool {

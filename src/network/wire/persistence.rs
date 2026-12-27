@@ -157,15 +157,15 @@ pub(crate) fn apply_loaded_team_items(world: &DynamicWorld, loaded: &LoadedWorld
 /// (pre-revision-15 saves) keeps the map-derived `WaveRules`. Operator
 /// overrides still apply after this in `host_map` / listener start.
 pub(crate) fn apply_loaded_wave_rules(world: &DynamicWorld, loaded: &LoadedWorld) {
-    if loaded.rules_json.is_empty() {
-        return;
+    if !loaded.rules_json.is_empty() {
+        let parsed = parse_wave_rules(&loaded.rules_json);
+        world
+            .game_state
+            .infinite_resources
+            .store(parsed.infinite_resources, Ordering::Relaxed);
+        *world.wave_rules.write() = parsed;
     }
-    let parsed = parse_wave_rules(&loaded.rules_json);
-    world
-        .game_state
-        .infinite_resources
-        .store(parsed.infinite_resources, Ordering::Relaxed);
-    *world.wave_rules.write() = parsed;
+    crate::network::simulation::objectives::restore_flags(world, &loaded.logic_flags);
 }
 
 pub(crate) fn checkpoint_rules_json(world: &DynamicWorld) -> String {

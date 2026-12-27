@@ -396,9 +396,6 @@ impl NetworkListener {
         if let Some(simulation_time) = loaded.simulation_time {
             *self.state.simulation_time.write() = simulation_time;
         }
-        for (name, value) in &loaded.logic_flags {
-            world.logic_flags.insert(name.clone(), *value);
-        }
         crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
         crate::network::wire::persistence::apply_loaded_fires(&world, &loaded.fires);
         crate::network::wire::weather::restore_checkpoint(&world, loaded.weather);

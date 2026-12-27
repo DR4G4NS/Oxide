@@ -1266,10 +1266,10 @@ impl Assembler {
         }
     }
 
-    /// Flag key: quoted string -> content, otherwise trim `@` and quotes.
-    pub(crate) fn flag_key(&self, token: &str) -> Expr {
-        let key = token.trim_matches('"').trim_start_matches('@').to_string();
-        Expr::Str(key)
+    /// Flags take a runtime LVar. A variable may hold a name, while
+    /// content references and numeric literals must keep their types.
+    pub(crate) fn flag_key(&mut self, token: &str) -> Expr {
+        self.expr(&[token.to_string()])
     }
 
     fn warn_unsupported(&mut self, name: &str) {

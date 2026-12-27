@@ -4,10 +4,11 @@
 
 use crate::game::content::{block_build_time, block_size};
 use crate::network::outbound::FrameEmit;
+#[cfg(test)]
+use crate::network::units::rules::objectives::MapObjectiveKind;
 use crate::network::world::{
     ControlledUnit, DynamicTile, DynamicWorld, PendingBuild, SessionPlayer,
 };
-use crate::state::game_state::MapObjectiveKind;
 
 pub(crate) const FORCE_PROJECTOR_BLOCK: i16 = 249;
 
@@ -74,7 +75,6 @@ pub(crate) fn simulate_remaining(
     let mut changed = false;
     changed |= super::weather::advance(world, delta);
     changed |= crate::network::fog::update(world, delta);
-    changed |= tick_objectives(world, out, delta);
     changed |= clamp_map_area(world);
     changed |= crate::network::buildings::landing::advance(world, out, delta, power);
     for id in world.game_state.extras.take_unit_kills() {
@@ -175,216 +175,6 @@ fn player_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bo
     session.carried_item = item;
     session.carried_amount = session.carried_amount.saturating_add(amount);
     true
-}
-
-fn tick_objectives(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
-    let extras = &world.game_state.extras;
-    let wave = world
-        .game_state
-        .wave
-        .load(std::sync::atomic::Ordering::Relaxed) as i32;
-    let default_team = world.wave_rules.read().default_team;
-    let timer_scale = world.wave_rules.read().objective_timer_multiplier.max(0.0);
-    let mut objectives = extras.objectives.write();
-    let mut changed = false;
-    for (index, objective) in objectives.iter_mut().enumerate() {
-        if objective.complete {
-            continue;
-        }
-        if matches!(objective.kind, MapObjectiveKind::Timer { .. }) {
-            objective.progress += delta * timer_scale;
-        }
-        let done = match objective.kind {
-            MapObjectiveKind::WinWave(need) => wave >= need,
-            MapObjectiveKind::DestroyCores => world
-                .cores
-                .iter()
-                .filter(|core| *core.key() != default_team)
-                .all(|core| core.health <= 0.0),
-            MapObjectiveKind::Flag(hash) => extras.markers_json.read().contains(&hash.to_string()),
-            MapObjectiveKind::Item { item, amount } => {
-                team_item_count(world, default_team, item) >= amount
-            }
-            MapObjectiveKind::CoreItem { item, amount } => {
-                world
-                    .game_state
-                    .game_stats
-                    .read()
-                    .core_item_count
-                    .iter()
-                    .find(|(id, _)| *id == item)
-                    .map(|(_, count)| *count as i32)
-                    .unwrap_or(0)
-                    >= amount
-            }
-            MapObjectiveKind::BuildCount { block, count } => {
-                world
-                    .game_state
-                    .game_stats
-                    .read()
-                    .placed_block_count
-                    .iter()
-                    .find(|(id, _)| *id == block)
-                    .map(|(_, n)| *n as i32)
-                    .unwrap_or(0)
-                    >= count
-            }
-            MapObjectiveKind::UnitCount { unit, count } => {
-                world
-                    .enemies
-                    .iter()
-                    .filter(|enemy| enemy.team == default_team && enemy.unit_type == unit)
-                    .count() as i32
-                    >= count
-            }
-            MapObjectiveKind::DestroyUnits { count } => {
-                world.game_state.game_stats.read().enemy_units_destroyed as i32 >= count
-            }
-            MapObjectiveKind::Timer { duration } => objective.progress >= duration,
-            MapObjectiveKind::DestroyBlock { x, y, team, block } => {
-                let pos = (i32::from(x) << 16) | (i32::from(y as u16));
-                world.tiles.get(&pos).is_none_or(|tile| {
-                    tile.block != block || tile.team != team || tile.health <= 0.0
-                })
-            }
-            MapObjectiveKind::CommandMode => true,
-        };
-        if done {
-            objective.complete = true;
-            changed = true;
-            if let Ok(frame) =
-                crate::network::wire::calls::encode_complete_objective_frame(index as i32)
-            {
-                out.broadcast(frame);
-            }
-        }
-    }
-    if !objectives.is_empty() && objectives.iter().all(|o| o.complete) {
-        if let Ok(frame) = crate::network::wire::calls::encode_sector_capture_frame() {
-            out.broadcast(frame);
-        }
-    }
-    changed
-}
-
-fn team_item_count(world: &DynamicWorld, team: u8, item: i16) -> i32 {
-    if team == 1 {
-        world
-            .game_state
-            .core_items
-            .read()
-            .get(item as usize)
-            .copied()
-            .unwrap_or(0)
-    } else {
-        world
-            .game_state
-            .team_items
-            .get(&team)
-            .and_then(|items| items.get(item as usize).copied())
-            .unwrap_or(0)
-    }
-}
-
-/// Parse `Rules.objectives` (MapObjectives JSON) from the map rules blob.
-pub(crate) fn parse_map_objectives(
-    rules_json: &str,
-) -> Vec<crate::state::game_state::MapObjective> {
-    use crate::state::game_state::MapObjective;
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(rules_json) else {
-        return Vec::new();
-    };
-    let Some(entries) = value
-        .get("objectives")
-        .or_else(|| value.get("mapObjectives"))
-        .and_then(|node| node.get("all").or(Some(node)))
-        .and_then(serde_json::Value::as_array)
-    else {
-        return Vec::new();
-    };
-    entries
-        .iter()
-        .filter_map(parse_one_objective)
-        .map(|kind| MapObjective {
-            kind,
-            complete: false,
-            progress: 0.0,
-        })
-        .collect()
-}
-
-fn parse_one_objective(value: &serde_json::Value) -> Option<MapObjectiveKind> {
-    let type_name = value
-        .get("type")
-        .or_else(|| value.get("class"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .rsplit(['.', '$'])
-        .next()
-        .unwrap_or("")
-        .trim();
-    let key = type_name.trim_end_matches("Objective").to_ascii_lowercase();
-    match key.as_str() {
-        "destroycore" | "destroycores" => Some(MapObjectiveKind::DestroyCores),
-        "commandmode" | "command" => Some(MapObjectiveKind::CommandMode),
-        "winwave" => Some(MapObjectiveKind::WinWave(
-            value.get("wave").and_then(serde_json::Value::as_i64)? as i32,
-        )),
-        "flag" => {
-            let flag = value.get("flag").and_then(serde_json::Value::as_str)?;
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            std::hash::Hash::hash(flag, &mut hasher);
-            Some(MapObjectiveKind::Flag(std::hash::Hasher::finish(&hasher)))
-        }
-        "item" => Some(MapObjectiveKind::Item {
-            item: crate::logic::item_id_from_name(
-                value.get("item").and_then(serde_json::Value::as_str)?,
-            ),
-            amount: value.get("amount").and_then(serde_json::Value::as_i64)? as i32,
-        }),
-        "coreitem" => Some(MapObjectiveKind::CoreItem {
-            item: crate::logic::item_id_from_name(
-                value.get("item").and_then(serde_json::Value::as_str)?,
-            ),
-            amount: value.get("amount").and_then(serde_json::Value::as_i64)? as i32,
-        }),
-        "buildcount" => Some(MapObjectiveKind::BuildCount {
-            block: crate::game::block_names::block_id_from_name(
-                value.get("block").and_then(serde_json::Value::as_str)?,
-            )?,
-            count: value.get("count").and_then(serde_json::Value::as_i64)? as i32,
-        }),
-        "unitcount" => Some(MapObjectiveKind::UnitCount {
-            unit: crate::game::unit_types::unit_id_from_name(
-                value.get("unit").and_then(serde_json::Value::as_str)?,
-            )?,
-            count: value.get("count").and_then(serde_json::Value::as_i64)? as i32,
-        }),
-        "destroyunits" => Some(MapObjectiveKind::DestroyUnits {
-            count: value.get("count").and_then(serde_json::Value::as_i64)? as i32,
-        }),
-        "timer" => Some(MapObjectiveKind::Timer {
-            duration: value
-                .get("duration")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0) as f32,
-        }),
-        "destroyblock" => Some(MapObjectiveKind::DestroyBlock {
-            x: value.get("x").and_then(serde_json::Value::as_i64)? as i16,
-            y: value.get("y").and_then(serde_json::Value::as_i64)? as i16,
-            team: u8::try_from(
-                value
-                    .get("team")
-                    .and_then(serde_json::Value::as_u64)
-                    .unwrap_or(2),
-            )
-            .unwrap_or(2),
-            block: crate::game::block_names::block_id_from_name(
-                value.get("block").and_then(serde_json::Value::as_str)?,
-            )?,
-        }),
-        _ => None,
-    }
 }
 
 fn clamp_map_area(world: &DynamicWorld) -> bool {
@@ -546,13 +336,14 @@ mod tests {
 
     #[test]
     fn parse_map_objectives_reads_destroy_core_item_and_timer() {
-        let parsed = parse_map_objectives(
+        let parsed = crate::network::units::parse_wave_rules(
             r#"{"objectives":{"all":[
                 {"type":"destroyCore"},
                 {"type":"item","item":"copper","amount":50},
                 {"type":"timer","duration":120}
             ]}}"#,
         );
+        let parsed = parsed.objectives;
         assert_eq!(parsed.len(), 3);
         assert!(matches!(parsed[0].kind, MapObjectiveKind::DestroyCores));
         assert!(matches!(

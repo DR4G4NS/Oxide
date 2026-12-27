@@ -382,9 +382,6 @@ pub fn spawn_runtime_commands(
                         if let Some(simulation_time) = loaded.simulation_time {
                             *world.game_state.simulation_time.write() = simulation_time;
                         }
-                        for (name, value) in &loaded.logic_flags {
-                            world.logic_flags.insert(name.clone(), *value);
-                        }
                         *world.game_state.game_stats.write() = loaded.game_stats.clone();
                         if let Some(wave) = loaded.wave {
                             world.game_state.wave.store(wave, Ordering::Relaxed);

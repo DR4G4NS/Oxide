@@ -108,7 +108,6 @@ pub struct WorldExtras {
     pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledRound>>,
     pub(crate) laser_arcs: Mutex<Vec<super::weapons::LaserArc>>,
     pub(crate) weather: RwLock<super::weather::WeatherState>,
-    pub objectives: RwLock<Vec<MapObjective>>,
     pub markers_json: RwLock<String>,
     pub pending_calls: Mutex<Vec<Vec<u8>>>,
     /// LExecutor.unitTimeouts is shared by all processors, keyed by unit.
@@ -230,55 +229,10 @@ pub struct GroundItem {
     pub life: f32,
 }
 
-#[derive(Clone, Debug)]
-pub struct MapObjective {
-    pub kind: MapObjectiveKind,
-    pub complete: bool,
-    /// Timer elapsed ticks (MapObjectives.TimerObjective.countup).
-    pub progress: f32,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum MapObjectiveKind {
-    WinWave(i32),
-    DestroyCores,
-    Flag(u64),
-    Item {
-        item: i16,
-        amount: i32,
-    },
-    CoreItem {
-        item: i16,
-        amount: i32,
-    },
-    BuildCount {
-        block: i16,
-        count: i32,
-    },
-    UnitCount {
-        unit: i16,
-        count: i32,
-    },
-    DestroyUnits {
-        count: i32,
-    },
-    Timer {
-        duration: f32,
-    },
-    DestroyBlock {
-        x: i16,
-        y: i16,
-        team: u8,
-        block: i16,
-    },
-    CommandMode,
-}
-
 impl Default for WorldExtras {
     fn default() -> Self {
         Self {
             weather: Default::default(),
-            objectives: RwLock::new(Vec::new()),
             markers_json: RwLock::new("{}".to_string()),
             pending_calls: Mutex::new(Vec::new()),
             logic_transfer_times: DashMap::new(),
