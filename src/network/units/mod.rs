@@ -72,6 +72,8 @@ pub(crate) use spawn::{
 mod death_tests;
 #[cfg(test)]
 mod deployment_tests;
+#[cfg(test)]
+mod radar_tests;
 /// Official `SpawnGroup.getSpawned(wave)` (SpawnGroup.java v158.1):
 /// `min(unitAmount + (int)(((wave - begin) / spacing) / unitScaling), max)`,
 /// where `unitScaling == Integer.MAX_VALUE` (`never`) contributes 0 so the
@@ -112,11 +114,11 @@ pub(crate) use rules::{
 /// populated; kinds 6-9 are logic bindings and never RTS commands. A
 mod orders;
 pub(crate) use orders::{
-    acquire_logic_control, block_is_logic_processor, clear_on_first_logic_takeover,
-    clear_order_active_target, clear_transient_logic_orders, default_unit_authority,
-    fresh_command_order, processor_lease_valid, queue_unit_target, refresh_logic_control,
-    release_logic_control, reset_unit_authority, set_order_active_target, targets_equal,
-    unit_bound_to_logic, unit_command_ai_reachable, unit_has_active_rts_command,
+    acquire_logic_control, block_is_logic_processor, check_logic_control,
+    clear_on_first_logic_takeover, clear_order_active_target, clear_transient_logic_orders,
+    default_unit_authority, fresh_command_order, processor_lease_valid, queue_unit_target,
+    refresh_logic_control, release_logic_control, reset_unit_authority, set_order_active_target,
+    targets_equal, unit_bound_to_logic, unit_command_ai_reachable, unit_has_active_rts_command,
     unit_is_logic_controllable, unit_order_has_active_rts_target, LOGIC_CONTROL_TIMEOUT_TICKS,
     MAX_COMMAND_QUEUE_SIZE,
 };

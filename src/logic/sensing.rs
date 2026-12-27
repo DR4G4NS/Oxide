@@ -35,8 +35,22 @@ fn payload_type(payload: &CarriedPayload) -> LObject {
 impl WorldView<'_> {
     pub fn unit_sensor(&self, id: i32, item: LAccess) -> SensorValue {
         use LAccess::*;
-        let Some(unit) = self.world.enemies.get(&id) else {
-            return absent(item);
+        // Core ships have a persistent player ID and a separate combat table.
+        // A radar can return either that body or the currently piloted unit.
+        let standard = self.world.enemies.get(&id);
+        let mut core;
+        let unit = if let Some(u) = standard.as_deref() {
+            u
+        } else {
+            let Some(body) = crate::network::combat::avatar::body(self.world, id) else {
+                return absent(item);
+            };
+            core = body;
+            let Some(player_id) = self.world.player_sessions.get(&id).map(|s| s.id) else {
+                return absent(item);
+            };
+            core.authority = UnitAuthority::Player { player_id };
+            &core
         };
         let Some(stats) = unit_stats(unit.unit_type) else {
             return NULL;
@@ -69,7 +83,9 @@ impl WorldView<'_> {
             VelocityX => num(unit.velocity_x * 60.0 / 8.0),
             VelocityY => num(unit.velocity_y * 60.0 / 8.0),
             ShootX | ShootY | Shooting | Name | Mining | MineX | MineY => {
-                let player = if matches!(unit.authority, UnitAuthority::Player { .. }) {
+                let player = if standard.is_none() {
+                    self.world.player_sessions.get(&id).map(|s| s.clone())
+                } else if matches!(unit.authority, UnitAuthority::Player { .. }) {
                     units::controlling_session_for_unit(self.world, id)
                 } else {
                     None
@@ -101,10 +117,10 @@ impl WorldView<'_> {
                     }
                     _ => {
                         let mine =
-                            units::mining::active_mine_tile(self.world, &unit, player.as_ref())
+                            units::mining::active_mine_tile(self.world, unit, player.as_ref())
                                 .filter(|_| {
                                     crate::network::buildings::plans::active_build_target(
-                                        self.world, &unit,
+                                        self.world, unit,
                                     )
                                     .is_none()
                                 });
@@ -142,7 +158,7 @@ impl WorldView<'_> {
                 _ => LObject::Unit(id),
             }),
             PayloadCount => num(unit.payloads.len() as f64),
-            TotalPayload => num(economy::payload_used(&unit) / 64.0),
+            TotalPayload => num(economy::payload_used(unit) / 64.0),
             PayloadCapacity => num(stats.type_payload_capacity / 64.0),
             PayloadType => unit
                 .payloads

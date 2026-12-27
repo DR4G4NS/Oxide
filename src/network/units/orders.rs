@@ -312,6 +312,25 @@ pub(crate) fn refresh_logic_control(
     processor_team: u8,
     privileged: bool,
 ) -> bool {
+    check_logic_control(
+        world,
+        bound_unit,
+        processor_pos,
+        processor_team,
+        privileged,
+        true,
+    )
+}
+
+/// Radar can install or redirect LogicAI without renewing its control timeout.
+pub(crate) fn check_logic_control(
+    world: &DynamicWorld,
+    bound_unit: Option<i32>,
+    processor_pos: i32,
+    processor_team: u8,
+    privileged: bool,
+    renew: bool,
+) -> bool {
     let Some(unit_id) = bound_unit else {
         return false;
     };
@@ -323,7 +342,12 @@ pub(crate) fn refresh_logic_control(
         return false;
     }
     let unit_team = unit.team;
-    let was_logic = matches!(unit.authority, UnitAuthority::Logic { .. });
+    let remaining = match unit.authority {
+        UnitAuthority::Logic {
+            remaining_ticks, ..
+        } => Some(remaining_ticks),
+        _ => None,
+    };
     drop(unit);
     if unit_team != processor_team && !privileged {
         return false;
@@ -331,7 +355,7 @@ pub(crate) fn refresh_logic_control(
     if !unit_is_logic_controllable(world, unit_id) {
         return false;
     }
-    if !was_logic {
+    if remaining.is_none() {
         // First takeover — official "clear old state" (LExecutor.java:331-334).
         clear_on_first_logic_takeover(world, unit_id);
         world
@@ -341,7 +365,12 @@ pub(crate) fn refresh_logic_control(
             .entry(unit_id)
             .or_default();
     }
-    if !acquire_logic_control(world, unit_id, processor_pos, LOGIC_CONTROL_TIMEOUT_TICKS) {
+    let ttl = if renew {
+        LOGIC_CONTROL_TIMEOUT_TICKS
+    } else {
+        remaining.unwrap_or(LOGIC_CONTROL_TIMEOUT_TICKS)
+    };
+    if !acquire_logic_control(world, unit_id, processor_pos, ttl) {
         return false;
     }
     world

@@ -30,6 +30,7 @@ mod executor;
 mod locate;
 mod lookup;
 mod ops;
+mod radar;
 mod sensing;
 mod view;
 

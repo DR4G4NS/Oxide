@@ -229,7 +229,7 @@ pub enum Instr {
     UbindExpr(Expr),
     /// unit control subcommand (phase 2 subset).
     Ucontrol(UcOp),
-    /// radar from t1 t2 t3 order sort output.
+    /// radar t1 t2 t3 sort from order output.
     Radar(RadarSpec),
     /// ulocate find group enemy ore building x y.
     Ulocate(UlocSpec),
@@ -617,6 +617,7 @@ pub struct ExecutorState {
     pub(crate) generation: u64,
     pub(crate) tick_delta: f32,
     last_sync: std::collections::HashMap<usize, std::time::Instant>,
+    pub(super) radar: std::collections::HashMap<usize, super::radar::History>,
     pub yield_flag: bool,
     /// Resolved link building positions (from the config link list).
     pub links: Vec<i32>,
@@ -669,6 +670,7 @@ impl ExecutorState {
             generation: 0,
             tick_delta: 1.,
             last_sync: Default::default(),
+            radar: Default::default(),
             yield_flag: false,
             links,
             rate: 0.0,
@@ -1421,24 +1423,12 @@ pub fn run_instruction(
         }
         Instr::Radar(spec) => {
             let from = state.eval(&spec.from);
-            let order = state.eval(&spec.order).num();
-            let found = world.and_then(|w| w.radar_find(&from, &spec.targets, spec.sort, order));
-            if let Some(v) = state.vars.get_mut(spec.output) {
-                if !v.constant {
-                    match found {
-                        Some(unit_id) => {
-                            v.isobj = true;
-                            v.numval = 0.0;
-                            v.objval = LObject::Unit(unit_id);
-                        }
-                        None => {
-                            v.isobj = false;
-                            v.numval = 0.0;
-                            v.objval = LObject::Null;
-                        }
-                    }
-                }
-            }
+            let forward = lvar_bool(&state.eval(&spec.order));
+            let found = world.and_then(|w| w.radar_instruction(state, &from, spec, forward));
+            state.write_sensor(
+                spec.output,
+                SensorValue::Obj(found.map_or(LObject::Null, LObject::Unit)),
+            );
         }
         Instr::Ulocate(spec) => {
             if let Some(w) = world {

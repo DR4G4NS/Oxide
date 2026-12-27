@@ -151,6 +151,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckRepairStations.java"),
          str(REPO_ROOT / "tools/inspect/CheckDoors.java"),
          str(REPO_ROOT / "tools/inspect/CheckLift.java"),
+         str(REPO_ROOT / "tools/inspect/CheckRadar.java"),
          str(REPO_ROOT / "tools/inspect/CheckStationPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwave.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwavePower.java"),
@@ -760,6 +761,11 @@ def main() -> int:
             "overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan",
         ], "CheckRegen", f"OK regen build={target.build} cases=12 ticks=17280 "
             "repairs=46757 active=19414 healing=13696 boosted=12003 partial=3514 snapshots=288 reloads=24")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RADAR_FIXTURES", [
+            "radar_and_uradar_use_ranged_sources_teams_order_and_controller_clocks",
+            "player_radar_sensors_follow_the_active_body_and_hide_an_abandoned_core",
+        ], "CheckRadar", f"OK logic radar build={target.build} cases=2 outputs=43680 "
+            "buildings=13074 units=16388 acquired=8")
         fixture_probe(jar_path, tmp_path, "OXIDE_LIFT_FIXTURES", [
             "elevation_gap_separates_turret_scan_from_radar_homing_beams_and_contacts",
         ], "CheckLift", f"OK flight masks build={target.build} heights=700 "

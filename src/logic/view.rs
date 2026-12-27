@@ -2,9 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::executor::{
-    ExecutorState, LObject, LVar, LogicRule, RadarSort, RadarTarget, SetPropKey, MAX_DISPLAY_BUFFER,
-};
+use super::executor::{ExecutorState, LObject, LVar, LogicRule, SetPropKey, MAX_DISPLAY_BUFFER};
 use super::ops::LAccess;
 
 /// Official SpawnUnitI position jitter amplitude (`Mathf.range(0.01f)`).
@@ -1029,73 +1027,6 @@ impl<'a> WorldView<'a> {
             self.world.game_state.extras.queue_call(frame);
         }
         crate::network::combat::unit_combat::invalidate_navigation_for_block(self.world, block);
-    }
-
-    /// Radar scan: first unit matching the three AND-ed targets, sorted by
-    /// `sort` with `order < 0` descending, within a generous radius.
-    pub fn radar_find(
-        &self,
-        from: &LVar,
-        targets: &[RadarTarget; 3],
-        sort: RadarSort,
-        order: f64,
-    ) -> Option<i32> {
-        let (origin_x, origin_y) = match from.objval {
-            LObject::Building(pos) => ((pos >> 16) as i16 as f64 * 8.0, pos as i16 as f64 * 8.0),
-            LObject::Unit(id) => {
-                let unit = self.world.enemies.get(&id)?;
-                (f64::from(unit.x), f64::from(unit.y))
-            }
-            _ => (0.0, 0.0),
-        };
-        let mut candidates: Vec<(i32, f64)> = Vec::new();
-        for unit in self.world.enemies.iter() {
-            if unit.health <= 0.0 {
-                continue;
-            }
-            let mut ok = true;
-            for target in targets {
-                match target {
-                    RadarTarget::Any => {}
-                    RadarTarget::Enemy => ok &= unit.team != 1,
-                    RadarTarget::Ally => ok &= unit.team == 1,
-                    RadarTarget::Player => {
-                        ok &= unit.team == 1 && self.world.players.contains_key(&unit.id)
-                    }
-                    RadarTarget::Attacker => ok &= unit.team != 1,
-                    RadarTarget::Flying => {
-                        ok &= crate::network::units::unit_is_flying(unit.elevation)
-                    }
-                    RadarTarget::Ground => {
-                        ok &= crate::network::units::unit_is_grounded(unit.elevation)
-                    }
-                    RadarTarget::Boss => ok &= unit.entity_class == 2,
-                }
-            }
-            if !ok {
-                continue;
-            }
-            let key = match sort {
-                RadarSort::Distance => (unit.x as f64 - origin_x).hypot(unit.y as f64 - origin_y),
-                RadarSort::Health | RadarSort::MaxHealth => f64::from(unit.health),
-                RadarSort::Shield => f64::from(unit.shield),
-                RadarSort::Armor => 0.0,
-                RadarSort::X => f64::from(unit.x),
-                RadarSort::Y => f64::from(unit.y),
-            };
-            candidates.push((unit.id, key));
-        }
-        if candidates.is_empty() {
-            return None;
-        }
-        candidates.sort_by(|a, b| {
-            if order < 0.0 {
-                b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)
-            } else {
-                a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
-            }
-        });
-        Some(candidates[0].0)
     }
 
     pub fn set_flag(&self, key: &str, value: bool) {

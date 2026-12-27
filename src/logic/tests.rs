@@ -3,6 +3,7 @@ mod control;
 mod io;
 mod memory;
 mod processor;
+mod radars;
 use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
 use super::*;
 

@@ -819,6 +819,27 @@ impl Assembler {
                 }
             }
             "radar" => {
+                // RadarStatement writes three filters, sort, source, direction and output.
+                if args.len() >= 7 {
+                    if let (Some(a), Some(b), Some(c), Some(sort)) = (
+                        RadarTarget::parse(&args[0]),
+                        RadarTarget::parse(&args[1]),
+                        RadarTarget::parse(&args[2]),
+                        RadarSort::parse(&args[3]),
+                    ) {
+                        let from = self.expr(&args[4..5]);
+                        let order = self.expr(&args[5..6]);
+                        let output = self.var(&args[6]);
+                        return Instr::Radar(RadarSpec {
+                            from,
+                            targets: [a, b, c],
+                            sort,
+                            order,
+                            output,
+                        });
+                    }
+                }
+                // Older Oxide programs put the source first.
                 // radar <from> <t1> <t2> <t3> <order> <sort> <output>
                 if args.len() >= 7 {
                     let from = self.expr(&args[0..1]);
