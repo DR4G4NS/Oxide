@@ -148,6 +148,7 @@ fn tractor_and_point_defense_track_turns_hits_and_power_over_two_sync_periods() 
                 data.write_f(py).unwrap();
             }
             let supply = HashMap::from([(position, power)]);
+            crate::network::combat::contacts::begin(&world);
             simulate_turrets(&world, &NOOP, 1., &supply);
             let live = world.tiles.get(&position).unwrap().clone();
             let state = live.turret.as_deref().unwrap();

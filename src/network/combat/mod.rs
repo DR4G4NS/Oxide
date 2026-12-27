@@ -63,6 +63,7 @@ pub(crate) mod aim;
 pub(crate) mod avatar;
 mod beams;
 mod contact;
+pub(crate) mod contacts;
 mod flight_order;
 pub(crate) mod force;
 mod homing;

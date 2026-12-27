@@ -4,24 +4,10 @@ use super::*;
 use crate::game::within;
 use crate::network::economy::projectile_position;
 
-#[derive(Clone, Copy)]
-struct Threat {
-    id: i32,
-    team: u8,
-    point: Point,
-    radius: f32,
-}
-
-impl Threat {
-    fn distance(&self, p: Point) -> f32 {
-        let dx = p.0 - self.point.0;
-        let dy = p.1 - self.point.1;
-        dx * dx + dy * dy
-    }
-}
+use super::super::contacts;
 
 fn track(
-    group: &[Threat],
+    world: &DynamicWorld,
     unit: &EnemyUnit,
     w: &MountStats,
     m: &mut Mount,
@@ -31,17 +17,8 @@ fn track(
     let at = axis(unit, w);
     m.retarget -= delta;
     if m.retarget <= 0.0 {
-        let nearest = group
-            .iter()
-            .filter(|b| {
-                let limit = w.range + b.radius;
-                b.team != unit.team
-                    && (b.point.0 - at.0).abs() < limit
-                    && (b.point.1 - at.1).abs() < limit
-            })
-            .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
-        m.target = nearest.map(|b| b.id);
-        m.retarget = if nearest.is_some() {
+        m.target = contacts::closest(world, unit.team, at, w.range);
+        m.retarget = if m.target.is_some() {
             w.target_switch_interval
         } else {
             w.target_interval
@@ -49,9 +26,12 @@ fn track(
     }
     let tracked = m
         .target
-        .and_then(|id| group.binary_search_by_key(&id, |b| b.id).ok())
-        .map(|idx| group[idx])
-        .filter(|b| b.team != unit.team && within(unit.x, unit.y, b.point.0, b.point.1, w.range));
+        .and_then(|id| contacts::lookup(world, id))
+        .filter(|b| {
+            b.team != unit.team
+                && within(unit.x, unit.y, b.at.0, b.at.1, w.range)
+                && bullet_stats(b.kind).is_some_and(|s| s.hittable)
+        });
     let Some(b) = tracked else {
         m.target = None;
         return Command {
@@ -63,12 +43,12 @@ fn track(
         && within(
             at.0,
             at.1,
-            b.point.0,
-            b.point.1,
-            w.range + w.shoot_y.abs() + b.radius,
+            b.at.0,
+            b.at.1,
+            w.range + w.shoot_y.abs() + bullet_collision(b.kind).hit_size * 0.5,
         );
     Command {
-        aim: b.point,
+        aim: b.at,
         shoot,
         rotate: shoot,
     }
@@ -89,7 +69,7 @@ pub(in crate::network::combat) fn intercept(
         }
     });
     if destroyed {
-        if let Some(p) = super::super::flight_order::Group::intercept(world, id) {
+        if let Some(p) = contacts::intercept(world, id, false) {
             let at = projectile_position(&p);
             super::super::projectiles::despawn(world, out, &p, at);
             super::super::secondary::on_remove(world, out, &p, at, false);
@@ -113,20 +93,6 @@ pub fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     if ids.is_empty() {
         return false;
     }
-    let mut group: Vec<_> = world
-        .projectiles
-        .iter()
-        .filter_map(|p| {
-            let stats = bullet_stats(p.bullet_id)?;
-            stats.hittable.then(|| Threat {
-                id: *p.key(),
-                team: p.team,
-                point: projectile_position(&p),
-                radius: bullet_collision(p.bullet_id).hit_size * 0.5,
-            })
-        })
-        .collect();
-    group.sort_unstable_by_key(|b| b.id);
     let mut changed = false;
     let states = &world.game_state.extras.weapons;
     let delta = delta.max(0.0);
@@ -153,7 +119,7 @@ pub fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
             .filter(|w| w.point_defense)
         {
             let i = usize::from(w.index);
-            let command = track(&group, &u, w, &mut state.mounts[i], delta, can);
+            let command = track(world, &u, w, &mut state.mounts[i], delta, can);
             if trigger(world, &mut state.mounts, w, &u, command, delta, speed) {
                 if let (Some(target), Some(stats)) =
                     (state.mounts[i].target, bullet_stats(w.bullet))

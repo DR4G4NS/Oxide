@@ -2321,6 +2321,7 @@ pub(crate) fn simulate_projectiles(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
+    super::contacts::end(world);
     prune_weapon_aims(world);
     let mut world_changed = super::mounts::plasma::update(world, out, delta_ticks);
     let newly_launched = advance_pending_projectiles(world, out, delta_ticks);

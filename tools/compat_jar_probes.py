@@ -138,6 +138,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckScathe.java"),
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMixedDefense.java"),
          str(REPO_ROOT / "tools/inspect/CheckSupportTurrets.java"),
          str(REPO_ROOT / "tools/inspect/CheckProjectors.java"),
          str(REPO_ROOT / "tools/inspect/CheckBelts.java"),
@@ -729,6 +730,13 @@ def main() -> int:
             "artillery_over_multiple_core_cells_matches_the_shot_and_blast_radius",
             "guiding_and_healing_projectiles_choose_the_versioned_aim_before_weaving",
         ], "CheckProjectileMotion", f"OK Bullet motion and guidance build={target.build} samples=14110")
+        fixture_probe(jar_path, tmp_path, "OXIDE_MIXED_DEFENSE_FIXTURES", [
+            "unit_fields_share_the_physics_pass_with_projectors_and_point_defense",
+        ], "CheckMixedDefense",
+            f"OK mixed defense build={target.build} cases=8 ticks=5760 shots=3492 "
+            f"units={271 if args.previous else 280} fields={354 if args.previous else 364} "
+            f"launches=288 locks=3704 hits=335 frames={98592 if args.previous else 98171} "
+            f"reflected={6673 if args.previous else 6606}")
         fixture_probe(jar_path, tmp_path, "OXIDE_WRECK_FIXTURES", [
             "falling_aircraft_take_direct_and_splash_damage_until_the_wreck_limit",
         ], "CheckWrecks", f"OK wrecks build={target.build} types=21 cases=168 ticks=3702 shots=256 blasts=84 early=110")

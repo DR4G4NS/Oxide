@@ -2,13 +2,7 @@
 //! bounded sample before ranking it, so a global sort changes the result.
 use crate::network::world::DynamicWorld;
 
-#[derive(Clone, Copy)]
-pub(crate) struct Entry<T> {
-    pub x: f32,
-    pub y: f32,
-    pub size: f32,
-    pub value: T,
-}
+pub(crate) use crate::state::physics::Entry;
 
 #[derive(Clone, Copy)]
 pub(super) struct Region {

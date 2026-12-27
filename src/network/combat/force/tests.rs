@@ -379,6 +379,7 @@ fn crossfire_reaches_overlapping_projectors_before_physical_bullets_move() {
                 w.projectiles.insert(id, p);
                 counts[1] += 1;
             }
+            super::super::contacts::begin(&w);
             let before = w.projectiles.len();
             assert!(advance(&w, &NOOP, dt, &power));
             counts[2] += before - w.projectiles.len();

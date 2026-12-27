@@ -23,3 +23,31 @@ pub(crate) struct Physics {
     pub members: Vec<(i32, usize)>,
     pub pending: Vec<(i32, f32, f32)>,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Entry<T> {
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub value: T,
+}
+
+/// A removed bullet leaves the group immediately, but its entry in the
+/// physics tree survives until the next frame. Keep just the attributes
+/// that a second shield or a point-defense weapon can still observe.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BulletContact {
+    pub team: u8,
+    pub kind: i16,
+    pub at: (f32, f32),
+    pub velocity: (f32, f32),
+    pub delta: (f32, f32),
+    pub damage: f32,
+    pub absorbed: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct BulletFrame {
+    pub order: std::sync::Arc<[Entry<i32>]>,
+    pub removed: std::collections::HashMap<i32, BulletContact>,
+}

@@ -1,12 +1,7 @@
 //! Tractor and point-defense buildings rotate independently of the tile.
 //! Consumption observes the previous lock. A new search may still run when
 //! a building is idle or unpowered.
-use crate::game::{
-    arc_angle,
-    bullet_catalog::{bullet_collision, bullet_stats},
-    turrets::SupportStats,
-    within,
-};
+use crate::game::{arc_angle, bullet_catalog::bullet_stats, turrets::SupportStats, within};
 use crate::network::{
     buildings::{
         construction::building_world_center,
@@ -50,22 +45,8 @@ impl Tower<'_> {
         if search {
             // Spatial queries use an axis-aligned square. The circular
             // range check happens after locking the nearest bullet.
-            self.state.control.threat = self
-                .world
-                .projectiles
-                .iter()
-                .filter_map(|p| {
-                    if p.team == self.team || !bullet_stats(p.bullet_id)?.hittable {
-                        return None;
-                    }
-                    let extent = s.range + bullet_collision(p.bullet_id).hit_size * 0.5;
-                    let (x, y) = projectile_position(&p);
-                    let (dx, dy) = (x - self.at.0, y - self.at.1);
-                    (dx.abs() < extent && dy.abs() < extent)
-                        .then_some((dx * dx + dy * dy, *p.key()))
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
-                .map(|v| v.1);
+            self.state.control.threat =
+                super::super::contacts::closest(self.world, self.team, self.at, s.range);
         }
         let Some(id) = self.state.control.threat else {
             return;

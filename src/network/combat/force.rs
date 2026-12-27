@@ -221,22 +221,23 @@ impl Shield {
     }
 
     fn intercept(&self, world: &DynamicWorld, out: &dyn FrameEmit, shots: &[nearby::Entry<i32>]) {
+        if world.projectiles.is_empty() {
+            return;
+        }
         for e in shots {
-            let point = (e.x, e.y);
-            if !self.contains(point) {
+            let Some(shot) = super::contacts::lookup(world, e.value) else {
+                continue;
+            };
+            if shot.team == self.team || shot.absorbed || !self.contains(shot.at) {
                 continue;
             }
-            let Some(damage) = world.projectiles.get(&e.value).and_then(|p| {
-                let b = bullet_stats(p.bullet_id)?;
-                (p.team != self.team && b.absorbable)
-                    .then_some(p.damage * b.shield_damage_multiplier)
-            }) else {
+            let Some(b) = bullet_stats(shot.kind).filter(|b| b.absorbable) else {
                 continue;
             };
-            let Some(p) = super::flight_order::Group::intercept(world, e.value) else {
-                continue;
-            };
-            super::projectiles::absorb(world, out, &p, point);
+            let damage = shot.damage * b.shield_damage_multiplier;
+            if let Some(p) = super::contacts::intercept(world, e.value, true) {
+                super::projectiles::absorb(world, out, &p, shot.at);
+            }
             // Hit pitch consumes RNG on a headless server.
             world.game_state.extras.destruction.lock().rand.next_float();
             self.hit(world, damage);
@@ -272,7 +273,7 @@ pub(crate) fn advance(
     if shields.is_empty() {
         return false;
     }
-    let shots = super::abilities::barriers::projectiles(w);
+    let shots = super::contacts::order(w);
     for s in shields {
         let Some(mut t) = w.tiles.get(&s.position).map(|t| t.clone()) else {
             continue;

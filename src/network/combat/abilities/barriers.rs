@@ -12,39 +12,16 @@ use crate::{
     },
     network::{
         combat::{
-            damage,
-            flight_order::Group,
+            contacts, damage,
             projectiles::{absorb, fire_damage_rule},
             unit_health_rule,
         },
         economy::lerp_delta,
         units::collision,
         wire::unit_control::player_core_unit_content_id,
-        world::Projectile,
     },
 };
 type Point = (f32, f32);
-
-pub(in crate::network::combat) fn projectiles(world: &DynamicWorld) -> Vec<nearby::Entry<i32>> {
-    let ids = Group::ordered(
-        world,
-        world.game_state.extras.projectile_order.lock().clone(),
-    );
-    let shots = ids
-        .into_iter()
-        .filter_map(|id| {
-            let p = world.projectiles.get(&id)?;
-            let (x, y) = p.segment(0.).0;
-            Some(nearby::Entry {
-                x,
-                y,
-                size: bullet_collision(p.bullet_id).hit_size,
-                value: id,
-            })
-        })
-        .collect();
-    nearby::physics_order(world, shots)
-}
 
 struct Shield {
     source: i32,
@@ -144,53 +121,60 @@ impl Shield {
             && (faces(x, y) || faces(x + dx, y + dy))
     }
 
-    fn reflect(&self, p: &mut Projectile) -> bool {
-        let Some(m) = p.motion.as_mut() else {
-            return false;
-        };
-        if (m.vx * m.vx + m.vy * m.vy).sqrt() < 0.1 {
+    fn reflect(
+        &self,
+        world: &DynamicWorld,
+        id: i32,
+        mut p: crate::state::physics::BulletContact,
+    ) -> bool {
+        let (vx, vy) = p.velocity;
+        if (vx * vx + vy * vy).sqrt() < 0.1 {
             return false;
         }
-        m.x -= m.vx;
-        m.y -= m.vy;
-        let (mut nx, mut ny) = (m.x - self.origin.0, m.y - self.origin.1);
+        p.at.0 -= vx;
+        p.at.1 -= vy;
+        let (mut nx, mut ny) = (p.at.0 - self.origin.0, p.at.1 - self.origin.1);
         let distance = (nx * nx + ny * ny).sqrt();
         if distance > 0.0001 {
             nx /= distance;
             ny /= distance;
         }
-        let projection = m.vx * nx + m.vy * ny;
-        let (rx, ry) = (m.vx - 2. * projection * nx, m.vy - 2. * projection * ny);
+        let projection = vx * nx + vy * ny;
+        let (rx, ry) = (vx - 2. * projection * nx, vy - 2. * projection * ny);
         let component = rx * nx + ry * ny;
         let rebound =
             |v: f32, n: f32| component * n + (v - component * n) * self.stats.reflect_speed;
-        m.vx = rebound(rx, nx);
-        m.vy = rebound(ry, ny);
-        m.age = p.total_ticks * self.stats.reflect_time;
-        p.remaining_ticks = p.total_ticks - m.age;
+        p.velocity = (rebound(rx, nx), rebound(ry, ny));
         p.team = self.team;
-        p.shooter_id = self.source;
-        p.source_position = None;
-        if self.stats.reflect_building > 0. {
-            m.building_multiplier = Some(self.stats.reflect_building);
+        if let Some(mut live) = world.projectiles.get_mut(&id) {
+            let age = live.total_ticks * self.stats.reflect_time;
+            let Some(m) = live.motion.as_mut() else {
+                return false;
+            };
+            (m.x, m.y) = p.at;
+            (m.vx, m.vy) = p.velocity;
+            m.age = age;
+            if self.stats.reflect_building > 0. {
+                m.building_multiplier = Some(self.stats.reflect_building);
+            }
+            live.remaining_ticks = live.total_ticks - age;
+            live.team = self.team;
+            live.shooter_id = self.source;
+            live.source_position = None;
+        } else {
+            contacts::record(world, id, p);
         }
         true
     }
 
     fn intercept(&mut self, world: &DynamicWorld, out: &dyn FrameEmit, id: i32) {
-        let Some(mut p) = world
-            .projectiles
-            .get_mut(&id)
-            .filter(|p| p.team != self.team)
-        else {
+        let Some(p) = contacts::lookup(world, id).filter(|p| p.team != self.team) else {
             return;
         };
-        let Some(stats) = bullet_stats(p.bullet_id).filter(|b| b.absorbable) else {
+        let Some(stats) = bullet_stats(p.kind).filter(|b| b.absorbable) else {
             return;
         };
-        let delta = p.motion.map_or((0., 0.), |m| m.delta);
-        let point = p.segment(0.).0;
-        if !self.intersects(point, delta, bullet_collision(p.bullet_id).hit_size) {
+        if !self.intersects(p.at, p.delta, bullet_collision(p.kind).hit_size) {
             return;
         }
         let s = self.stats;
@@ -203,11 +187,10 @@ impl Shield {
             }
             self.hp -= cost;
         }
-        let reflected = s.deflect >= 1. && stats.reflectable && self.reflect(&mut p);
-        drop(p);
+        let reflected = s.deflect >= 1. && stats.reflectable && self.reflect(world, id, p);
         if !reflected {
-            if let Some(p) = Group::intercept(world, id) {
-                absorb(world, out, &p, point);
+            if let Some(live) = contacts::intercept(world, id, true) {
+                absorb(world, out, &live, p.at);
             }
         }
         // Both hit and deflection choose a random pitch, including headless runs.
@@ -383,6 +366,11 @@ fn scan(
     dt: f32,
 ) {
     let s = shield.stats;
+    let shots = if world.projectiles.is_empty() {
+        &[]
+    } else {
+        shots
+    };
     for shot in shots {
         if shield.hp <= 0. {
             break;
@@ -429,7 +417,7 @@ pub(in crate::network::combat) fn falling(
         world.game_state.simulation_version == crate::compat_target::SimulationVersion::Previous,
     );
     if field.hp > 0. && !world.projectiles.is_empty() {
-        scan(world, out, &mut field, &projectiles(world), dt);
+        scan(world, out, &mut field, &contacts::order(world), dt);
     }
     w.shield = field.hp;
     if let Some(state) = body.ability_runtime {

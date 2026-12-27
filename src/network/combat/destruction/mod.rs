@@ -324,15 +324,25 @@ fn schedule(queue: &mut Destruction, x: f32, y: f32, source: Explosion) {
     }
 }
 
+/// Resolve delayed effects, start bullet physics, then update dying
+/// aircraft. Only the first of those steps can add a contact this tick.
 pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     if !delta.is_finite() || delta <= 0.0 {
         return false;
     }
+    let changed = resolve(world, out, delta);
+    // Time.run can create lightning. Capture those segments in the physics
+    // tree before even a falling force-field carrier gets its unit turn.
+    super::contacts::begin(world);
+    wrecks::advance(world, out, delta) || changed
+}
+
+fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut ready = Vec::new();
     {
         let mut state = world.game_state.extras.destruction.lock();
         state.landed.clear();
-        if state.effects.is_empty() && state.wrecks.is_empty() {
+        if state.effects.is_empty() {
             return false;
         }
         // A blast can cause additional deaths. Release the queue before
@@ -415,7 +425,7 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
     }
     // Time.run tasks resolve before the unit phase and can bring down
     // another aircraft on this frame.
-    wrecks::advance(world, out, delta) || changed
+    changed
 }
 
 fn reactor_blast(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, id: i16) {

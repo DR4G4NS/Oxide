@@ -4339,6 +4339,10 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
         .infinite_resources
         .store(true, Ordering::Relaxed);
     *world.game_state.core_items.write() = vec![100; 22];
+    // The running server already owns its action filters and player lists.
+    // Reuse that state for both requests, keeping file I/O and constructing
+    // the administration service outside the measured accept-to-enqueue path.
+    let admin = test_admin();
     let position = (44 << 16) | 104;
     let world = std::sync::Arc::new(world);
     let (tx, mut rx) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
@@ -4374,7 +4378,7 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
         }],
         &world,
         &connections,
-        &test_admin(),
+        &admin,
         true,
     )
     .unwrap();
@@ -4408,7 +4412,7 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
         &accepted.plans,
         &world,
         &connections,
-        &test_admin(),
+        &admin,
         true,
     )
     .unwrap();
@@ -7663,13 +7667,15 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             },
         );
     }
+    // Both shots occupy the same point. Seq.min selects the last
+    // matching entry and both mount pairs see this tick's physics tree.
+    crate::network::combat::contacts::begin(&world);
     assert!(simulate_enemy_point_defense(&world, &connections, 4.0));
-    assert!(!world.projectiles.contains_key(&4_990_010));
-    // Both pairs can lock onto the same projectile. Another search
-    // eight ticks later can see the remaining projectile.
-    assert!(world.projectiles.contains_key(&4_990_011));
-    assert!(simulate_enemy_point_defense(&world, &connections, 8.0));
     assert!(!world.projectiles.contains_key(&4_990_011));
+    assert!(world.projectiles.contains_key(&4_990_010));
+    crate::network::combat::contacts::begin(&world);
+    assert!(simulate_enemy_point_defense(&world, &connections, 8.0));
+    assert!(!world.projectiles.contains_key(&4_990_010));
     world
         .enemies
         .insert(67, make_enemy(67, DAGGER, core_x + 55.0, core_y, 100.0));

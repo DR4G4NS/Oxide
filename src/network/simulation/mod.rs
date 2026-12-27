@@ -613,6 +613,8 @@ pub fn spawn_world_simulation(
             crate::network::units::collision::sample_motion(&world, delta);
             dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);
             dirty |= crate::network::combat::advance_turret_rounds(&world, &connections, delta);
+            // The cut-off for spatial bullet queries comes between delayed
+            // damage and the first shield update on a falling aircraft.
             dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);
             dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
             dirty |= weather::schedule(&world, delta);
@@ -683,6 +685,12 @@ pub fn spawn_world_simulation(
             // processors assign the next tick's destination.
             dirty |= simulate_payload_carriers(&world, &connections, delta);
             dirty |= simulate_allied_units(&world, &connections, delta);
+            // Only the bullets present at the start of physics can be
+            // intercepted. Unit fields and weapon mounts precede buildings.
+            dirty |= simulate_controlled_unit_weapons(&world, &connections, delta);
+            let (enemy_dirty, destroyed_buildings, health_updates) =
+                simulate_waves_and_enemies(&world, &connections, delta);
+            dirty |= enemy_dirty;
             dirty |= simulate_logic(&world, &connections, delta);
             if world.game_state.rules_dirty.swap(false, Ordering::Relaxed) {
                 let json = crate::engine::msav_roundtrip::rules_json_from_world(&world);
@@ -752,10 +760,6 @@ pub fn spawn_world_simulation(
                 &power,
             );
             dirty |= simulate_shockwave_towers(&world, delta, &power);
-            dirty |= simulate_controlled_unit_weapons(&world, &connections, delta);
-            let (enemy_dirty, destroyed_buildings, health_updates) =
-                simulate_waves_and_enemies(&world, &connections, delta);
-            dirty |= enemy_dirty;
             // P1-B2: Java runs `Groups.bullet.update/collide` after all unit
             // updates; bullet-applied statuses must not affect movement/weapons
             // until the following tick's StatusComp pass.

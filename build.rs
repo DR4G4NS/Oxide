@@ -5,6 +5,8 @@ fn main() {
     generate_stats("unit", "UnitStats");
     generate_stats("environment", "EnvironmentStats");
     generate_stats("block", "BlockStats");
+    generate_stats("block_placement", "BlockPlacement");
+    generate_stats("block_pathing", "BlockPathing");
     generate_stats("item", "ItemStats");
     generate_stats("color", "ColorStats");
     generate_stats("liquid", "LiquidStats");
@@ -28,17 +30,20 @@ fn main() {
 }
 
 fn generate_stats(name: &str, ty: &str) {
-    let table = format!("src/game/{name}_stats.tsv");
+    let table = match name {
+        "block_placement" | "block_pathing" => format!("src/game/{name}.tsv"),
+        _ => format!("src/game/{name}_stats.tsv"),
+    };
     println!("cargo:rerun-if-changed={table}");
     let data = fs::read_to_string(table).expect("read content stats");
     let mut lines = data.lines();
-    let keys: Vec<_> = lines
-        .next()
-        .unwrap()
-        .strip_prefix("# id")
-        .unwrap()
-        .split_whitespace()
-        .collect();
+    let header = lines.next().expect("content stats header");
+    // These two files use the original exporter's human-readable headers.
+    let keys: Vec<_> = match name {
+        "block_placement" => "size group replaceable always_replace rotate quick_rotate privileged any_replace family kind synthetic allow_repair instant_build breakable overlap",
+        "block_pathing" => "synthetic fills_tile force_dark",
+        _ => header.strip_prefix("# id").expect("content stats keys"),
+    }.split_whitespace().collect();
     let mut rows = String::from("[\n");
     for (index, line) in lines.enumerate() {
         let mut values = line.split('\t');
@@ -50,6 +55,41 @@ fn generate_stats(name: &str, ty: &str) {
         write!(&mut rows, "{ty} {{").unwrap();
         for key in &keys {
             let value = values.next().expect("missing content stat");
+            if name == "block_placement" && *key == "group" {
+                let group = [
+                    "none",
+                    "walls",
+                    "projectors",
+                    "turrets",
+                    "transportation",
+                    "power",
+                    "liquids",
+                    "drills",
+                    "units",
+                    "logic",
+                    "payloads",
+                    "heat",
+                ]
+                .iter()
+                .position(|&g| g == value)
+                .expect("official block group");
+                write!(&mut rows, "group: {group},").unwrap();
+                continue;
+            }
+            if name == "block_placement" && *key == "kind" {
+                let kind = match value {
+                    "ordinary" => "Ordinary",
+                    "core" => "Core",
+                    "belt" => "Conveyor",
+                    "stack" => "Stack",
+                    "wall" => "StaticWall",
+                    "clearWall" => "ClearWall",
+                    "clearOre" => "ClearOre",
+                    other => panic!("invalid replacement rule {other}"),
+                };
+                write!(&mut rows, "kind: Replacement::{kind},").unwrap();
+                continue;
+            }
             if name == "unit" && *key == "wave_ai" {
                 let kind = value
                     .strip_suffix("AI")

@@ -391,7 +391,7 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) {
             continue;
         }
         if let Some(s) = crate::game::abilities::barrier(kind) {
-            let ids = shots.get_or_insert_with(|| barriers::projectiles(world));
+            let ids = shots.get_or_insert_with(|| super::contacts::order(world));
             barriers::update(world, out, id, s, ids, dt);
         }
         for s in fields(kind) {

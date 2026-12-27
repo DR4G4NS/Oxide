@@ -9,8 +9,10 @@ static BLOCK_BUILD_TIMES: OnceLock<HashMap<i16, f32>> = OnceLock::new();
 static BLOCK_BEAM_RANGES: OnceLock<HashMap<i16, i32>> = OnceLock::new();
 static BLOCK_COMBAT: OnceLock<HashMap<i16, (f32, f32)>> = OnceLock::new();
 static BLOCK_NAVIGATION: OnceLock<Vec<BlockNavigation>> = OnceLock::new();
-static BLOCK_PATHING: OnceLock<HashMap<i16, BlockPathing>> = OnceLock::new();
-static BLOCK_PLACEMENT: OnceLock<HashMap<i16, BlockPlacement>> = OnceLock::new();
+static BLOCK_PATHING: &[BlockPathing] =
+    &include!(concat!(env!("OUT_DIR"), "/block_pathing_stats.rs"));
+static BLOCK_PLACEMENT: &[BlockPlacement] =
+    &include!(concat!(env!("OUT_DIR"), "/block_placement_stats.rs"));
 static UNIT_MOVEMENT: OnceLock<HashMap<i16, UnitMovement>> = OnceLock::new();
 type UnitRequirement = (i16, i32);
 type UnitRecipe = (f32, Vec<UnitRequirement>);
@@ -261,30 +263,10 @@ pub struct BlockPathing {
 }
 
 pub fn block_pathing(block: i16) -> BlockPathing {
-    *BLOCK_PATHING
-        .get_or_init(|| {
-            include_str!("block_pathing.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let id = fields.next().unwrap().parse().unwrap();
-                    let synthetic = fields.next().unwrap().parse().unwrap();
-                    let fills_tile = fields.next().unwrap().parse().unwrap();
-                    let force_dark = fields.next().unwrap().parse().unwrap();
-                    (
-                        id,
-                        BlockPathing {
-                            synthetic,
-                            fills_tile,
-                            force_dark,
-                        },
-                    )
-                })
-                .collect()
-        })
-        .get(&block)
-        .unwrap_or(&BlockPathing::default())
+    BLOCK_PATHING
+        .get(block as usize)
+        .copied()
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -319,69 +301,10 @@ pub struct BlockPlacement {
 }
 
 pub fn block_placement(block: i16) -> BlockPlacement {
-    *BLOCK_PLACEMENT
-        .get_or_init(|| {
-            include_str!("block_placement.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let id = fields.next().unwrap().parse().unwrap();
-                    let size = fields.next().unwrap().parse().unwrap();
-                    let group = match fields.next().unwrap() {
-                        "none" => 0,
-                        "walls" => 1,
-                        "projectors" => 2,
-                        "turrets" => 3,
-                        "transportation" => 4,
-                        "power" => 5,
-                        "liquids" => 6,
-                        "drills" => 7,
-                        "units" => 8,
-                        "logic" => 9,
-                        "payloads" => 10,
-                        "heat" => 11,
-                        other => panic!("unknown official block group {other}"),
-                    };
-                    let replaceable = fields.next().unwrap().parse().unwrap();
-                    let always_replace = fields.next().unwrap().parse().unwrap();
-                    let rotate = fields.next().unwrap().parse().unwrap();
-                    let quick_rotate = fields.next().unwrap().parse().unwrap();
-                    let privileged = fields.next().unwrap().parse().unwrap();
-                    (
-                        id,
-                        BlockPlacement {
-                            size,
-                            group,
-                            replaceable,
-                            always_replace,
-                            rotate,
-                            quick_rotate,
-                            privileged,
-                            any_replace: fields.next().unwrap().parse().unwrap(),
-                            family: fields.next().unwrap().parse().unwrap(),
-                            kind: match fields.next().unwrap() {
-                                "ordinary" => Replacement::Ordinary,
-                                "core" => Replacement::Core,
-                                "belt" => Replacement::Conveyor,
-                                "stack" => Replacement::Stack,
-                                "wall" => Replacement::StaticWall,
-                                "clearWall" => Replacement::ClearWall,
-                                "clearOre" => Replacement::ClearOre,
-                                other => panic!("invalid replacement rule {other}"),
-                            },
-                            synthetic: fields.next().unwrap().parse().unwrap(),
-                            allow_repair: fields.next().unwrap().parse().unwrap(),
-                            instant_build: fields.next().unwrap().parse().unwrap(),
-                            breakable: fields.next().unwrap().parse().unwrap(),
-                            overlap: fields.next().unwrap().parse().unwrap(),
-                        },
-                    )
-                })
-                .collect()
-        })
-        .get(&block)
-        .unwrap_or(&BlockPlacement::default())
+    BLOCK_PLACEMENT
+        .get(block as usize)
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Vanilla replacement groups plus the block-specific exceptions. The

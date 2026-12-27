@@ -705,6 +705,8 @@ fn point_defense_follows_moving_targets_and_tracks_each_initialized_mount() {
                     data.write_f(x).unwrap();
                     data.write_f(y).unwrap();
                 }
+                // Groups.bullet.updatePhysics runs once for all mounts.
+                super::contacts::begin(&world);
                 mounts::defense::update(&world, &NOOP, 1.0);
                 let state = world.game_state.extras.weapons.get(&41).unwrap();
                 for w in weapon_mounts(kind).iter().filter(|w| w.point_defense) {
