@@ -37,6 +37,10 @@ fn launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss() {
             .unwrap();
             let kind = world.enemies.get(&id).unwrap().unit_type;
             let spec = unit_missile_spec(kind).unwrap();
+            assert_eq!(
+                spec.target_range,
+                crate::game::unit_types::unit_stats(kind).unwrap().max_range
+            );
             bytes.write_s(bullet).unwrap();
             bytes.write_s(kind).unwrap();
             bytes.write_i(id).unwrap();
@@ -97,5 +101,186 @@ fn launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss() {
     eprintln!("Missile flights routes={routes} frames={frames}");
     if let Some(dir) = std::env::var_os("OXIDE_BULLET_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("missiles.bin"), bytes).unwrap();
+    }
+}
+
+#[test]
+fn missile_locks_use_building_centers_discovery_and_shooter_intent() {
+    use super::{tests::insert_wall_at_team, unit_combat::missile_proximity_target};
+    use crate::network::world::ProjectileHit;
+    let mut data = Vec::new();
+    let mut cases = 0;
+    let mut hits = 0;
+    let pos = (16 << 16) | 16;
+    for kind in [46, 53, 55, 65, 66, 67, 68] {
+        let (mut world, _) = test_world();
+        world.core_position = -1;
+        let id = spawn_unit_world(&world, kind, 1, 128., 128., 0.).unwrap();
+        let mut missile = world.enemies.get(&id).unwrap().clone();
+        let spec = unit_missile_spec(kind).unwrap();
+        for block in [216, 217, 257, 266, 302, 345, 346, 349, 430] {
+            for scenario in 0..8 {
+                let team = match scenario {
+                    2 => 1,
+                    3 | 4 => 0,
+                    _ => 2,
+                };
+                let aimed = scenario == 1;
+                {
+                    let mut rules = world.wave_rules.write();
+                    rules.core_capture = scenario == 4;
+                    rules.fog = scenario == 5 || scenario == 6;
+                    rules.static_fog = scenario != 6;
+                    rules.limit_map_area = scenario == 7;
+                    rules.limit_x = 21;
+                    rules.limit_y = 20;
+                    rules.limit_width = 16;
+                    rules.limit_height = 16;
+                }
+                insert_wall_at_team(&world, pos, block, team, 500.);
+                data.write_s(kind).unwrap();
+                data.write_s(block).unwrap();
+                data.write_b(scenario).unwrap();
+                for (dx, dy) in [
+                    (-12., 0.),
+                    (-9.99, 0.),
+                    (-8., 0.),
+                    (0., 0.),
+                    (9., 3.),
+                    (10., 0.),
+                    (13.99, 4.),
+                    (15., 4.),
+                    (17.99, 4.),
+                    (18., 4.),
+                    (4., 16.),
+                    (4., -11.),
+                ] {
+                    missile.x = 128. + dx;
+                    missile.y = 128. + dy;
+                    let acquired =
+                        missile_proximity_target(&world, &missile, spec, aimed.then_some(pos));
+                    assert!(acquired.is_none() || acquired == Some(ProjectileHit::Building(pos)));
+                    if acquired.is_some() {
+                        hits += 1;
+                    }
+                    data.write_f(missile.x).unwrap();
+                    data.write_f(missile.y).unwrap();
+                    data.write_bool(acquired.is_some()).unwrap();
+                    cases += 1;
+                }
+                world.tiles.clear();
+            }
+        }
+    }
+    assert_eq!(cases, 6048);
+    assert_eq!(hits, 1110);
+    if let Some(dir) = std::env::var_os("OXIDE_BULLET_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("missile-locks.bin"), data).unwrap();
+    }
+}
+
+#[test]
+fn missiles_retain_locks_between_scans_and_trigger_one_death_weapon() {
+    use super::{projectiles::simulate_projectiles, tests::insert_wall_at_team};
+    use crate::compat_target::SimulationVersion;
+    for profile in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let mut trace = Vec::new();
+        let mut counts = [0; 5];
+        for bullet in [92, 104, 106, 186, 189, 192, 194] {
+            for mode in 0..10 {
+                let (mut world, _) = test_world();
+                world.core_position = -1;
+                world.floors.fill(33);
+                world.game_state.simulation_version = profile;
+                let owner = spawn_unit_world(&world, 45, 1, 64., 64., 0.).unwrap();
+                let victim =
+                    spawn_unit_world(&world, if mode == 4 { 15 } else { 0 }, 2, 155., 128., 0.)
+                        .unwrap();
+                {
+                    let mut v = world.enemies.get_mut(&victim).unwrap();
+                    v.health = 100_000.;
+                    v.shield = 9.;
+                }
+                world
+                    .game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .rand
+                    .set_seed(1111);
+                let id = spawn_launcher_unit(&world, bullet, 1, Some(owner), None, 128., 128., 0.)
+                    .unwrap();
+                let kind = world.enemies.get(&id).unwrap().unit_type;
+                let pos = (17 << 16) | 16;
+                let block = match mode {
+                    5..=7 => 257,
+                    8 => 216,
+                    9 => 217,
+                    _ => 0,
+                };
+                if block != 0 {
+                    insert_wall_at_team(&world, pos, block, 2, 50_000.);
+                }
+                trace.write_s(bullet).unwrap();
+                trace.write_s(kind).unwrap();
+                trace.write_i(id).unwrap();
+                trace.write_b(mode).unwrap();
+                trace.write_s(block).unwrap();
+                counts[0] += 1;
+                for tick in 1..=72 {
+                    *world.game_state.simulation_time.write() = 240. + tick as f32;
+                    let aim = if mode == 6 || mode == 7 && tick == 2 {
+                        136.
+                    } else {
+                        240.
+                    };
+                    world.weapon_aims.insert((false, owner), (aim, 128.));
+                    let x = match mode {
+                        0 | 4 => 155.,
+                        1 => 137.25,
+                        2 if tick == 2 => 134.,
+                        3 if tick == 5 => 144.,
+                        _ => 260.,
+                    };
+                    world.enemies.get_mut(&victim).unwrap().x = x;
+                    trace.write_f(x).unwrap();
+                    trace.write_f(aim).unwrap();
+                    simulate_missile_units(&world, &NOOP, 1.);
+                    let live = world.enemies.contains_key(&id);
+                    simulate_projectiles(&world, &NOOP, 1.);
+                    let (health, shield) = {
+                        let v = world.enemies.get(&victim).unwrap();
+                        (v.health, v.shield)
+                    };
+                    let splits = world
+                        .enemies
+                        .iter()
+                        .filter(|m| m.entity_class == 39 && m.id != id)
+                        .count();
+                    trace.write_bool(live).unwrap();
+                    trace.write_f(health).unwrap();
+                    trace.write_f(shield).unwrap();
+                    trace.write_s(splits as i16).unwrap();
+                    trace.write_s(world.projectiles.len() as i16).unwrap();
+                    counts[1] += 1;
+                    if !live {
+                        counts[2] += 1;
+                        counts[3] += usize::from(health < 100_000.);
+                        counts[4] += splits;
+                        break;
+                    }
+                }
+            }
+        }
+        // Scenarios, carrier ticks, detonations, shield penetrations, splits.
+        assert_eq!(counts, [70, 1723, 61, 39, 45], "{profile:?}");
+        if let Some(folder) = std::env::var_os("OXIDE_BULLET_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&folder)
+                    .join(format!("missile-impacts-{}.bin", profile.name())),
+                trace,
+            )
+            .unwrap();
+        }
     }
 }

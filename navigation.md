@@ -58,6 +58,18 @@ mount traces. These focused scenarios do not replace the full-world join
 and gameplay matrix described below.
 
 
+### Unit inventory evidence
+
+[The inventory](src/game/unit_inventory.tsv) classifies the movement,
+controller, target, weapon, payload and work paths in each row. A `FULL` row
+has specific tests for its paths. It does not imply identical world evolution
+for arbitrary maps, random seeds, mod content or scheduling.
+
+| Unit IDs | Official JAR comparisons in the compatibility gate |
+|---|---|
+| 46, 53, 55, 65–68 | [CheckMissileFlight](tools/inspect/CheckMissileFlight.java) compares creation, changing aim, owner loss, acceleration, expiration, 6,048 building searches and 70 encounters with units, belts and walls. It checks detonation tick, health, shields, live children and projectiles. [CheckMissileMetadata](tools/inspect/CheckMissileMetadata.java) checks the effective acquisition range, including Disrupt's 5. |
+| 65–68 | [CheckScathe](tools/inspect/CheckScathe.java) also runs the turret through reload, primary and fragment flight, damage and sync for each ammunition type. |
+
 When a fact is not already extracted:
 
 ```bash

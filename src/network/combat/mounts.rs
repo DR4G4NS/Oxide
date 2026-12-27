@@ -122,7 +122,7 @@ pub(super) fn on_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUn
             // mount. Its muzzle offset changes the fragment cone.
             let aim = unit
                 .missile_target
-                .and_then(|t| super::projectiles::weapon_target_position(world, t, unit.team))
+                .and_then(|t| super::targeting::locked(world, unit.team, t).map(|aim| aim.point))
                 .unwrap_or_default();
             Round {
                 aim,

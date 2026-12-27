@@ -289,10 +289,6 @@ pub(crate) struct EnemyProjectileVolley {
     pub(crate) pierce_buildings: u8,
 }
 
-pub(crate) fn building_target_priority(block: i16) -> i8 {
-    crate::game::content::block_stats(block).target_priority as i8
-}
-
 pub(crate) const RISSO_GUN: EnemyProjectileVolley = EnemyProjectileVolley {
     bullet_id: 41,
     shots: 1,
@@ -3064,42 +3060,6 @@ pub(super) fn spawn_launcher_unit(
         }
     }
     Some(id)
-}
-
-pub(crate) fn weapon_target_position(
-    world: &DynamicWorld,
-    target: ProjectileHit,
-    team: u8,
-) -> Option<(f32, f32)> {
-    match target {
-        ProjectileHit::Unit(id) => world
-            .enemies
-            .get(&id)
-            .filter(|u| u.team != team && u.health > 0.0)
-            .map(|u| (u.x, u.y)),
-        ProjectileHit::Player(id) => world
-            .players
-            .get(&id)
-            .filter(|u| u.team != team && !u.dead)
-            .map(|u| (u.x, u.y)),
-        ProjectileHit::Building(position) | ProjectileHit::Core(_, position) => {
-            let hostile = world
-                .tiles
-                .get(&position)
-                .map(|t| t.team != team && t.health > 0.0)
-                .or_else(|| {
-                    world
-                        .base_buildings
-                        .get(&position)
-                        .map(|b| b.team != team && b.health > 0.0)
-                })
-                .unwrap_or(false);
-            hostile.then_some((
-                (position >> 16) as i16 as f32 * 8.0,
-                position as i16 as f32 * 8.0,
-            ))
-        }
-    }
 }
 
 pub(crate) fn current_unit_weapon_aim(

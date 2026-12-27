@@ -889,50 +889,40 @@ pub(crate) fn simulate_missile_units(
         );
         let position = ((super::world_to_tile(missile.x)) << 16)
             | (super::world_to_tile(missile.y) as u16 as i32);
-        let aimed_position = aim
-            .map(|(x, y)| (super::world_to_tile(x) << 16) | (super::world_to_tile(y) as u16 as i32))
-            .map(|p| dynamic_at(world, p).map(|b| b.position).unwrap_or(p));
-        let hittable = |block, team, center| {
-            spec.target_ground
-                && team != missile.team
-                && (!crate::game::content::block_under_bullets(block)
-                    || aimed_position == Some(center))
-        };
-        missile.missile_retarget -= delta;
-        if missile.missile_retarget <= 0.0 {
-            missile.missile_target =
-                missile_proximity_target(world, &missile, spec, aimed_position);
+        // Aiming at a belt makes it eligible at acquisition. Passing
+        // over it between scans only detonates if it is the current lock.
+        if missile.missile_retarget <= delta {
+            let aimed = aim.and_then(|(x, y)| {
+                let key = (super::world_to_tile(x) << 16) | (super::world_to_tile(y) as u16 as i32);
+                super::targeting::at_tile(world, key).map(|s| s.pos)
+            });
+            missile.missile_target = missile_proximity_target(world, &missile, spec, aimed);
             missile.missile_retarget = 4.0;
+        } else {
+            missile.missile_retarget -= delta;
         }
-        let proximity = missile
+        let target = missile
             .missile_target
-            .and_then(|target| {
-                let size = match target {
-                    ProjectileHit::Unit(id) => world.enemies.get(&id).map(|u| u.hit_size()),
-                    ProjectileHit::Player(id) => world.players.get(&id).map(|p| {
-                        crate::game::content::unit_movement(
-                            crate::network::combat::avatar::core_ship_type(world, &p),
-                        )
-                        .hit_size
-                    }),
-                    ProjectileHit::Building(p) | ProjectileHit::Core(_, p) => dynamic_at(world, p)
-                        .map(|b| f32::from(crate::game::content::block_size(b.block)) * 8.0)
-                        .or_else(|| {
-                            super::base_building_at(world, p)
-                                .map(|b| f32::from(crate::game::content::block_size(b.block)) * 8.0)
-                        }),
-                }
-                .unwrap_or(0.0);
-                weapon_target_position(world, target, missile.team).map(|(x, y)| {
-                    (x - missile.x).hypot(y - missile.y) <= spec.weapon_range + size / 2.0
-                })
-            })
-            .unwrap_or(false)
-            && unit_can_shoot(&missile);
-        let contact = dynamic_at(world, position)
-            .is_some_and(|b| b.block != 0 && hittable(b.block, b.team, b.position))
-            || super::base_building_at(world, position)
-                .is_some_and(|b| hittable(b.block, b.team, b.position));
+            .and_then(|hit| super::targeting::locked(world, missile.team, hit));
+        if target.is_none() {
+            missile.missile_target = None;
+        }
+        let proximity = unit_can_shoot(&missile)
+            && target.is_some_and(|t| {
+                crate::game::within(
+                    missile.x,
+                    missile.y,
+                    t.point.0,
+                    t.point.1,
+                    spec.weapon_range + t.radius,
+                )
+            });
+        let contact = spec.target_ground
+            && super::targeting::at_tile(world, position).is_some_and(|building| {
+                building.team != missile.team
+                    && (!crate::game::content::block_under_bullets(building.block)
+                        || missile.missile_target == Some(building.id()))
+            });
         // TimedKill runs last. Include the final displacement in the
         // explosion and expose the pre-update age to homing and acceleration.
         missile.missile_time -= delta.max(0.);
@@ -952,103 +942,40 @@ pub(crate) fn missile_proximity_target(
     spec: crate::game::unit_types::MissileSpec,
     aimed: Option<i32>,
 ) -> Option<ProjectileHit> {
-    let mut candidates = Vec::new();
-    for unit in world.enemies.iter() {
-        let movement = crate::game::content::unit_movement(unit.unit_type);
-        if unit.team == 0
-            || unit.team == missile.team
-            || unit.health <= 0.0
-            || unit.entity_class == 39
-            || !super::avatar::targetable(unit.unit_type, !unit.payloads.is_empty())
-            || !unit_check_target(unit.elevation, spec.target_air, spec.target_ground)
-        {
-            continue;
-        }
-        let dx = unit.x - missile.x;
-        let dy = unit.y - missile.y;
-        // Strict UnitTree rectangle overlap precedes the adjusted circle test.
-        let broadphase = spec.target_range + movement.hit_size / 2.0;
-        if dx.abs() >= broadphase || dy.abs() >= broadphase {
-            continue;
-        }
-        let distance = dx.powi(2) + dy.powi(2) - movement.hit_size.powi(2);
-        if distance < spec.target_range.powi(2) {
-            candidates.push((
-                crate::game::unit_types::unit_target_priority(unit.unit_type),
-                distance,
-                ProjectileHit::Unit(unit.id),
-            ));
-        }
-    }
-    if spec.target_air {
-        for player in world.players.iter() {
-            if player.team == 0
-                || player.team == missile.team
-                || player.dead
-                || possessed_unit_id(world, *player.key()).is_some()
+    let range = spec.target_range;
+    let unit = super::targeting::enemy_unit(
+        world,
+        missile.team,
+        spec.target_air,
+        spec.target_ground,
+        |u, _, target| {
+            let dx = target.point.0 - missile.x;
+            let dy = target.point.1 - missile.y;
+            // The unit tree first intersects a square. Only then does
+            // closestEnemy subtract the full hit size squared from the cost.
+            if u.entity_class == 39
+                || dx.abs() >= range + target.radius
+                || dy.abs() >= range + target.radius
             {
-                continue;
+                return None;
             }
-            let unit_type = crate::network::combat::avatar::core_ship_type(world, &player);
-            if !super::avatar::targetable(unit_type, !player.payloads.is_empty()) {
-                continue;
-            }
-            let size = crate::game::content::unit_movement(unit_type).hit_size;
-            let dx = player.x - missile.x;
-            let dy = player.y - missile.y;
-            if dx.abs() >= spec.target_range + size / 2.0
-                || dy.abs() >= spec.target_range + size / 2.0
-            {
-                continue;
-            }
-            let distance = dx.powi(2) + dy.powi(2) - size.powi(2);
-            if distance < spec.target_range.powi(2) {
-                candidates.push((
-                    crate::game::unit_types::unit_target_priority(unit_type),
-                    distance,
-                    ProjectileHit::Player(*player.key()),
-                ));
-            }
-        }
+            let cost = dx * dx + dy * dy - (target.radius * 2.).powi(2);
+            (cost < range * range).then_some(cost)
+        },
+    );
+    if unit.is_some() || !spec.target_ground || missile.team == 0 {
+        return unit;
     }
-    if let Some((_, _, target)) = candidates
-        .into_iter()
-        .max_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)))
-    {
-        return Some(target);
-    }
-    if !spec.target_ground {
-        return None;
-    }
-    let mut buildings = Vec::new();
-    let mut candidate = |position, block, team, health| {
-        if team == missile.team
-            || health <= 0.0
-            || block == 0
-            || (crate::game::content::block_under_bullets(block) && aimed != Some(position))
-        {
-            return;
-        }
-        let x = (position >> 16) as i16 as f32 * 8.0;
-        let y = position as i16 as f32 * 8.0;
-        let distance = (x - missile.x).hypot(y - missile.y)
-            - f32::from(crate::game::content::block_size(block)) * 4.0;
-        if distance < spec.target_range {
-            buildings.push((
-                building_target_priority(block),
-                distance,
-                ProjectileHit::Building(position),
-            ));
-        }
-    };
-    for b in world.tiles.iter() {
-        candidate(b.position, b.block, b.team, b.health);
-    }
-    for b in world.base_buildings.iter() {
-        candidate(b.position, b.block, b.team, b.health);
-    }
-    buildings
-        .into_iter()
-        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.total_cmp(&a.1)))
-        .map(|(_, _, t)| t)
+    super::targeting::building_matching(
+        world,
+        missile.team,
+        (missile.x, missile.y),
+        range,
+        false,
+        |building| {
+            !crate::game::content::block_under_bullets(building.block)
+                || aimed == Some(building.pos)
+        },
+    )
+    .map(|building| building.id())
 }

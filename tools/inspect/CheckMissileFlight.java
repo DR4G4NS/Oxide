@@ -74,6 +74,129 @@ public final class CheckMissileFlight {
         Groups.clear();
     }
 
+    static int impacts;
+    static void contacts(Path folder) throws Exception {
+        var input = folder.resolve("missile-impacts-" + Version.buildString() + ".bin");
+        var next = mindustry.entities.EntityGroup.class.getDeclaredField("lastId");
+        next.setAccessible(true);
+        var lightning = mindustry.entities.Lightning.class.getDeclaredField("lastSeed");
+        lightning.setAccessible(true);
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(input)))) {
+            for (int index = 0; index < 70; index++) {
+                int bullet = in.readShort(), kind = in.readShort(), id = in.readInt();
+                int mode = in.readUnsignedByte(), block = in.readShort();
+                Groups.clear();
+                Vars.state = new GameState();
+                Vars.indexer = new BlockIndexer();
+                var owner = Vars.content.unit(45).create(Team.sharded);
+                owner.set(64, 64);
+                var victim = Vars.content.unit(mode == 4 ? 15 : 0).create(Team.crux);
+                victim.set(155, 128);
+                victim.add();
+                victim.health = 100000;
+                victim.shield = 9;
+                var tile = Vars.world.tile(17, 16);
+                if (block != 0) {
+                    tile.setBlock(Vars.content.block(block), Team.crux, 0);
+                    tile.build.health = 50000;
+                    Vars.indexer.addIndex(tile);
+                }
+                Time.clear();
+                Time.setInternalTime(240);
+                Time.time = 240;
+                Time.delta = 1;
+                arc.math.Mathf.rand.setSeed(1111);
+                lightning.setInt(null, 0);
+                next.setInt(null, id);
+                Vars.content.bullet(bullet).create(owner, Team.sharded, 128, 128, 0);
+                Unit missile = Groups.unit.getByID(id);
+                if (missile.type.id != kind) throw new AssertionError("carrier " + kind);
+                missile.updateLastPosition();
+                boolean failed = false;
+                for (int tick = 1; tick <= 72; tick++) {
+                    Time.update();
+                    victim.x = in.readFloat();
+                    victim.updateLastPosition();
+                    victim.vel.setZero();
+                    victim.deltaX = victim.deltaY = 0;
+                    owner.aimX = in.readFloat();
+                    owner.aimY = 128;
+                    Vars.state.teams.updateTeamStats();
+                    Groups.unit.updatePhysics();
+                    if (!missile.dead) missile.update();
+                    Groups.bullet.updatePhysics();
+                    Groups.bullet.update();
+                    Groups.bullet.collide();
+                    boolean live = in.readBoolean();
+                    float health = in.readFloat(), shield = in.readFloat();
+                    int children = in.readUnsignedShort(), bullets = in.readUnsignedShort();
+                    int splits = Groups.unit.count(u -> u != missile && u.isMissile() && !u.dead);
+                    if (!failed && (live == missile.dead || Math.abs(health - victim.health) > 0.0001f
+                            || shield != victim.shield || children != splits || bullets != Groups.bullet.size())) {
+                        failed = true;
+                        errors++;
+                        System.err.println("missile=" + kind + " mode=" + mode + " step=" + tick
+                            + " alive=" + live + "/" + !missile.dead + " health=" + health + "/" + victim.health
+                            + " shield=" + shield + "/" + victim.shield + " splits=" + children + "/" + splits
+                            + " bullets=" + bullets + "/" + Groups.bullet.size());
+                    }
+                    if (!live) {
+                        impacts++;
+                        break;
+                    }
+                }
+                if (block != 0) tile.setAir();
+            }
+            if (in.read() != -1) throw new AssertionError("trailing contacts");
+        }
+    }
+
+    static int locks;
+    static void acquisition(Path folder) throws Exception {
+        var differences = new java.util.TreeMap<String, Integer>();
+        int acquired = 0;
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(folder.resolve("missile-locks.bin"))))) {
+            for (int index = 0; index < 504; index++) {
+                int kind = in.readShort(), block = in.readShort(), scenario = in.readUnsignedByte();
+                Vars.state = new GameState();
+                Vars.indexer = new BlockIndexer();
+                var rules = Vars.state.rules;
+                rules.coreCapture = scenario == 4;
+                rules.fog = scenario == 5 || scenario == 6;
+                rules.staticFog = scenario != 6;
+                rules.limitMapArea = scenario == 7;
+                rules.limitX = 21;
+                rules.limitY = 20;
+                rules.limitWidth = rules.limitHeight = 16;
+                var owner = Vars.content.unit(45).create(Team.sharded);
+                owner.aimX = owner.aimY = scenario == 1 ? 128 : 32;
+                var missile = Vars.content.unit(kind).create(Team.sharded);
+                var ai = (mindustry.ai.types.MissileAI)missile.controller();
+                ai.shooter = owner;
+                var tile = Vars.world.tile(16, 16);
+                var enemy = Team.get(scenario == 2 ? 1 : scenario == 3 || scenario == 4 ? 0 : 2);
+                tile.setBlock(Vars.content.block(block), enemy, 0);
+                Vars.indexer.addIndex(tile);
+                for (int n = 0; n < 12; n++) {
+                    missile.set(in.readFloat(), in.readFloat());
+                    var target = ai.target(missile.x, missile.y, missile.range(),
+                        missile.type.targetAir, missile.type.targetGround);
+                    boolean found = target == tile.build;
+                    if (found) acquired++;
+                    if (found != in.readBoolean()) {
+                        String key = tile.block().name + " scenario=" + scenario + " jar=" + found;
+                        differences.merge(key, 1, Integer::sum);
+                    }
+                    locks++;
+                }
+                tile.setAir();
+            }
+            if (in.read() != -1) throw new AssertionError("trailing locks");
+        }
+        if (!differences.isEmpty()) throw new AssertionError("acquired=" + acquired + " " + differences);
+        System.out.println("Missile targets acquired=" + acquired);
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         CheckPathfinder.init(128,128);
@@ -89,7 +212,9 @@ public final class CheckMissileFlight {
         try(var in = new DataInputStream(new BufferedInputStream(input))) {
             while(in.available() > 0) run(in);
         }
+        acquisition(Path.of(args[0]));
+        contacts(Path.of(args[0]));
         if(errors != 0) throw new AssertionError(errors + " missile routes diverged");
-        System.out.println("OK missile flights build=" + Version.buildString() + " routes=" + routes + " frames=" + frames);
+        System.out.println("OK missile flights build=" + Version.buildString() + " routes=" + routes + " frames=" + frames + " locks=" + locks + " impacts=" + impacts);
     }
 }

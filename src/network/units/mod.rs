@@ -371,6 +371,9 @@ mod status_tests {
 }
 
 #[cfg(test)]
+pub(crate) use authority_tests::session as test_session;
+
+#[cfg(test)]
 mod authority_tests {
     use super::*;
     use crate::network::world::{ControlledUnit, SessionPlayer, UnitOrder};
@@ -499,7 +502,7 @@ mod authority_tests {
         }
     }
 
-    pub(super) fn session(id: i32) -> SessionPlayer {
+    pub(crate) fn session(id: i32) -> SessionPlayer {
         SessionPlayer {
             id,
             controlled_unit: ControlledUnit::Core,

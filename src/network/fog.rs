@@ -190,3 +190,28 @@ pub(crate) fn visible(world: &DynamicWorld, team: u8, u: &EnemyUnit) -> bool {
         crate::game::content::unit_movement(u.unit_type).hit_size,
     )
 }
+
+/// An explored building can be targeted outside current vision. Large
+/// footprints are discovered from the center or any of the four corners.
+pub(crate) fn discovered(world: &DynamicWorld, team: u8, pos: i32, size: u8) -> bool {
+    let rules = world.wave_rules.read();
+    if rules.limit_map_area
+        && crate::network::buildings::construction::sites::dark(world, &rules, pos)
+    {
+        return false;
+    }
+    if !rules.static_fog || !applies(world, &rules, team) {
+        return true;
+    }
+    drop(rules);
+    let fog = world.strategy.fog.read();
+    let (x, y) = (pos >> 16, i32::from(pos as i16));
+    let half = i32::from(size) / 2;
+    fog.discovered(team, x, y)
+        || size > 2
+            && [-half, half].into_iter().any(|dx| {
+                [-half, half]
+                    .into_iter()
+                    .any(|dy| fog.discovered(team, x + dx, y + dy))
+            })
+}

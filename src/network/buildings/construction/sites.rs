@@ -67,7 +67,7 @@ pub(crate) fn visible(world: &DynamicWorld, team: u8, block: i16) -> bool {
         && b.env_required & rules.env == b.env_required
 }
 
-fn dark(world: &DynamicWorld, rules: &WaveRules, key: i32) -> bool {
+pub(crate) fn dark(world: &DynamicWorld, rules: &WaveRules, key: i32) -> bool {
     if !rules.border_darkness {
         return false;
     }

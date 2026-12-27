@@ -584,6 +584,14 @@ fn parity_missile_player_target_uses_current_core_body_size_and_priority() {
         None,
         "An empty Emanate is immune to acquisition"
     );
+    let mut session = crate::network::units::test_session(1);
+    session.unit_id = 42;
+    world.player_sessions.insert(42, session);
+    assert_eq!(
+        unit_combat::missile_proximity_target(&world, &missile, spec, None),
+        None,
+        "A confirmed Emanate remains immune before pickup"
+    );
     // A loaded ship becomes targetable. Keep the range and priority
     // checks on the same body so its size remains the only variable.
     use crate::network::world::{CarriedBuildPayload, CarriedPayload};

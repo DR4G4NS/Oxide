@@ -246,9 +246,14 @@ pub(super) fn building_matching(
     friend: bool,
     eligible: impl Fn(Structure) -> bool,
 ) -> Option<Structure> {
+    let capture = !friend && world.wave_rules.read().core_capture;
     let mut best: Option<(f32, f32, Structure)> = None;
     let consider = |s: Structure| {
-        if s.team == 0 || (s.team == team) != friend || s.health <= 0.0 || s.block <= 0 {
+        if (s.team == 0 && !capture)
+            || (s.team == team) != friend
+            || s.health <= 0.0
+            || s.block <= 0
+        {
             return;
         }
         let b = block_stats(s.block);
@@ -259,6 +264,7 @@ pub(super) fn building_matching(
         let d = (t.point.0 - at.0).hypot(t.point.1 - at.1) - t.radius;
         let priority = if friend { 0.0 } else { b.target_priority };
         if d < range
+            && (friend || crate::network::fog::discovered(world, team, s.pos, b.size))
             && best.is_none_or(|(p, old, v)| {
                 priority > p || (priority == p && (d, s.pos) < (old, v.pos))
             })

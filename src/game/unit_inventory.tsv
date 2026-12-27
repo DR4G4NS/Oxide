@@ -9,6 +9,7 @@
 # FULL and PARTIAL both have a simulation path. INTERNAL marks non-spawnable
 # content and REJECTED would mark an unsupported simulation.
 # Unit, movement and mount tables are verified against both releases.
+# FULL describes the listed paths. Per-family JAR scenarios are in navigation.md.
 0	dagger	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
 1	mace	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
 2	fortress	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
@@ -55,16 +56,16 @@
 43	merui	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
 44	cleroi	YES	CommandAI	legs	core_buildings	PD	NO	none	flow_field_legs	FULL
 45	anthicus	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	PARTIAL
-46	anthicus-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+46	anthicus-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
 47	tecta	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
 48	collaris	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
 49	elude	YES	CommandAI	hover	core_buildings	FULL	NO	none	flow_field_hover	FULL
 50	avert	YES	CommandAI	flying	core_direct	FULL	NO	none	direct	FULL
 51	obviate	YES	CommandAI	flying	core_direct	FULL	NO	none	direct	FULL
 52	quell	YES	CommandAI	flying	follow	FULL	YES	none	direct	PARTIAL
-53	quell-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+53	quell-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
 54	disrupt	YES	CommandAI	flying	follow	FULL	YES	none	direct	PARTIAL
-55	disrupt-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+55	disrupt-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
 56	renale	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	PARTIAL
 57	latum	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	PARTIAL
 58	evoke	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL
@@ -74,8 +75,8 @@
 62	manifold	NO	CargoAI	flying	none	NONE	NO	none	direct	FULL
 63	assembly-drone	NO	AssemblerAI	flying	none	NONE	NO	none	direct	FULL
 64	dummy	INTERNAL	NoAI	ground	none	NONE	NO	none	none	INTERNAL
-65	scathe-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
-66	scathe-missile-phase	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
-67	scathe-missile-surge	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
-68	scathe-missile-surge-split	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+65	scathe-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
+66	scathe-missile-phase	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
+67	scathe-missile-surge	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
+68	scathe-missile-surge-split	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
 69	turret-unit-build-tower	INTERNAL	CommandAI	ground	none	NONE	NO	build	none	INTERNAL
