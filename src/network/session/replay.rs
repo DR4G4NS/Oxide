@@ -8,32 +8,64 @@ use crate::network::world::*;
 
 use super::*;
 
-pub async fn read_frame(reader: &mut OwnedReadHalf) -> std::io::Result<Vec<u8>> {
-    let len = reader.read_u16().await? as usize;
-    if len == 0 || len > MAX_PACKET_SIZE {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "invalid ArcNet frame length",
-        ));
-    }
-    let mut frame = vec![0; len];
-    let mut received = 0;
-    while received < len {
-        match reader.read(&mut frame[received..]).await {
-            Ok(0) => {
+/// A socket may yield the length prefix and payload in separate reads.
+/// Each Tokio read is cancellation safe. Keep the number of bytes already
+/// consumed outside the future so other branches of the session select can
+/// win repeatedly without losing framing.
+#[derive(Default)]
+pub(super) struct FrameReader {
+    prefix: [u8; 2],
+    body: Vec<u8>,
+    received: usize,
+}
+
+impl FrameReader {
+    pub(super) async fn read_next_frame<R: tokio::io::AsyncRead + Unpin>(
+        &mut self,
+        reader: &mut R,
+    ) -> std::io::Result<Vec<u8>> {
+        while self.received < 2 {
+            let read = reader.read(&mut self.prefix[self.received..]).await?;
+            if read == 0 {
+                return Err(Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "peer closed the ArcNet length prefix",
+                ));
+            }
+            self.received += read;
+        }
+        if self.body.is_empty() {
+            let size = usize::from(u16::from_be_bytes(self.prefix));
+            if !(1..=MAX_PACKET_SIZE).contains(&size) {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "invalid ArcNet frame length",
+                ));
+            }
+            self.body.resize(size, 0);
+        }
+        while self.received - 2 < self.body.len() {
+            let used = self.received - 2;
+            let read = reader.read(&mut self.body[used..]).await?;
+            if read == 0 {
                 return Err(Error::new(
                     ErrorKind::UnexpectedEof,
                     format!(
-                        "peer closed an ArcNet frame after {received}/{len} bytes (prefix={:02x?})",
-                        &frame[..received.min(4)]
+                        "peer closed an ArcNet frame after {used}/{} bytes",
+                        self.body.len()
                     ),
                 ));
             }
-            Ok(amount) => received += amount,
-            Err(err) => return Err(err),
+            self.received += read;
         }
+        self.received = 0;
+        Ok(std::mem::take(&mut self.body))
     }
-    Ok(frame)
+}
+
+/// Convenience for callers reading one entire frame without interruption.
+pub async fn read_frame(reader: &mut OwnedReadHalf) -> std::io::Result<Vec<u8>> {
+    FrameReader::default().read_next_frame(reader).await
 }
 
 /// ArcNet framework Ping frame: [u16 len=7][b -2][b 0][i32 id][b isReply=0].
@@ -377,5 +409,78 @@ pub(crate) fn packet_id_label(packet: &Packet) -> (String, usize) {
         Packet::WorldStream(_) => ("2".into(), 0),
         Packet::ConnectPacket(_) => ("3".into(), 0),
         _ => (String::new(), 0),
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn snapshots_between_every_byte_do_not_lose_tcp_frame_boundaries() {
+        let (mut upstream, mut socket) = tokio::io::duplex(8192);
+        let mut incoming = FrameReader::default();
+        let first = framework_ping(0x10203507);
+        let second = kick_reason_frame(&crate::network::packets::KickReason::RecentKick).unwrap();
+        let third = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &[0x61; 1800], false).unwrap();
+        for frame in [&first[..], &second[..], &third[..]] {
+            for (index, &byte) in frame[..frame.len() - 1].iter().enumerate() {
+                upstream.write_all(&[byte]).await.unwrap();
+                tokio::select! {
+                    biased;
+                    result=incoming.read_next_frame(&mut socket) => panic!("frame ended too early: {result:?}"),
+                    _=std::future::ready(()) => (),
+                }
+                assert_eq!(incoming.received, index + 1);
+            }
+            upstream.write_all(&frame[frame.len() - 1..]).await.unwrap();
+            assert_eq!(
+                incoming.read_next_frame(&mut socket).await.unwrap(),
+                frame[2..]
+            );
+        }
+        for frame in [&first[..], &second[..], &third[..]] {
+            upstream.write_all(frame).await.unwrap();
+        }
+        for frame in [&first[..], &second[..], &third[..]] {
+            assert_eq!(
+                incoming.read_next_frame(&mut socket).await.unwrap(),
+                frame[2..]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn short_closed_and_oversized_frames_still_fail_before_packet_dispatch() {
+        for (bytes, error) in [
+            (vec![], ErrorKind::UnexpectedEof),
+            (vec![0], ErrorKind::UnexpectedEof),
+            (vec![0, 3, 11, 12], ErrorKind::UnexpectedEof),
+            (vec![0, 0], ErrorKind::InvalidData),
+            (
+                ((MAX_PACKET_SIZE + 1) as u16).to_be_bytes().to_vec(),
+                ErrorKind::InvalidData,
+            ),
+        ] {
+            let mut input = FrameReader::default();
+            assert_eq!(
+                input
+                    .read_next_frame(&mut bytes.as_slice())
+                    .await
+                    .unwrap_err()
+                    .kind(),
+                error
+            );
+            if error == ErrorKind::InvalidData {
+                assert!(input.body.is_empty());
+            }
+        }
+        let mut frame = (MAX_PACKET_SIZE as u16).to_be_bytes().to_vec();
+        frame.resize(2 + MAX_PACKET_SIZE, 33);
+        let bytes = FrameReader::default()
+            .read_next_frame(&mut frame.as_slice())
+            .await
+            .unwrap();
+        assert_eq!(bytes, frame[2..]);
     }
 }

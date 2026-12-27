@@ -134,6 +134,7 @@ pub async fn handle_tcp(
 ) -> std::io::Result<()> {
     socket.set_nodelay(true)?;
     let (mut reader, mut writer) = socket.into_split();
+    let mut inbound = replay::FrameReader::default();
     writer
         .write_all(&framework_registration(REGISTER_TCP, connection_id))
         .await?;
@@ -241,7 +242,7 @@ pub async fn handle_tcp(
                 return Ok(());
             }
 
-            result = read_frame(&mut reader) => {
+            result = inbound.read_next_frame(&mut reader) => {
                 last_tcp_read = std::time::Instant::now();
                 result.map_err(|err| {
                     if err.kind() == ErrorKind::UnexpectedEof {

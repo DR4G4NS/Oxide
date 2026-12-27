@@ -14,6 +14,7 @@ class Link(asyncio.DatagramProtocol):
         self.lost = [0, 0]
         self.out_of_order = [0, 0]
         self.highest = [0, 0]
+        self.fragments = 0
 
     def connection_made(self, transport):
         self.transport = transport
@@ -54,6 +55,15 @@ class Link(asyncio.DatagramProtocol):
         async def forward(source, destination):
             while data := await source.read(65536):
                 await asyncio.sleep(DELAY)
+                # Split both length prefixes and payloads while the server
+                # sends its regular snapshots. Preserve TCP ordering.
+                if source is reader and len(data) > 4 and self.fragments < 6:
+                    cut = (1, 4)[self.fragments % 2]
+                    destination.write(data[:cut])
+                    await destination.drain()
+                    await asyncio.sleep(0.065)
+                    self.fragments += 1
+                    data = data[cut:]
                 destination.write(data)
                 await destination.drain()
 
@@ -69,6 +79,9 @@ class Link(asyncio.DatagramProtocol):
             writer.close()
 
     def check(self):
+        if self.fragments < 3:
+            raise RuntimeError(f"insufficient fragmented TCP writes: {self.fragments}")
+        print(f"TCP writes split={self.fragments} gap_ms=65")
         for idx, name in enumerate(("client", "server")):
             print(f"link from={name} packets={self.count[idx]} lost={self.lost[idx]}"
                   f" reordered={self.out_of_order[idx]} delay_ms={int(DELAY * 1000)}")
