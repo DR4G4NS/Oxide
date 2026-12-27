@@ -120,6 +120,34 @@ public final class SmokeJoin1597 {
         int stage;
         int capacity;
         int[] original;
+        int roleStage;
+
+        void roles(EntitySnapshotCallPacket packet) {
+            if (roleStage == 3 || failure != null) return;
+            try {
+                var bytes = (byte[]) ENTITY_PACKET_DATA.get(packet);
+                var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+                if (in.readUnsignedShort() != 2 || in.readUnsignedShort() != in.available()) return;
+                int id = in.readInt();
+                if (!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Unit unit)) return;
+                unit.id = id;
+                var read = arc.util.io.Reads.get(in);
+                unit.readSync(read);
+                int playerId = in.readInt();
+                if (playerId != Vars.player.id) return;
+                if (!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Player player)) return;
+                player.id = playerId;
+                player.readSync(read);
+                if (in.available() != 0) throw new AssertionError("extra player data");
+                if (player.admin == (roleStage == 1)) {
+                    System.out.println("ROLE_MATCH " + roleStage + " admin=" + player.admin);
+                    roleStage++;
+                }
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
+        }
 
         void check(StateSnapshotCallPacket packet) {
             if (done.getCount() == 0) return;
@@ -606,12 +634,22 @@ public final class SmokeJoin1597 {
         });
     }
 
+    static void awaitGate(String file) throws InterruptedException {
+        var gate = java.nio.file.Path.of(file);
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (!java.nio.file.Files.exists(gate)) {
+            if (System.nanoTime() > end) throw new AssertionError("timeout waiting for " + gate);
+            Thread.sleep(20);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         int port = args.length == 0 ? 6567 : Integer.parseInt(args[0]);
         Mining mining=args.length>1 && args[1].equals("mining")?new Mining():null;
         Refresh refresh=args.length>1 && args[1].equals("sync")?new Refresh():null;
         String role = args.length > 1 ? args[1] : "";
         boolean returning = role.startsWith("return-");
+        var pending = new java.util.concurrent.ArrayBlockingQueue<Packets.ConnectPacket>(1);
         boolean joinOnly = returning || role.equals("join-only");
         boolean consoleMode = args.length > 1 && args[1].equals("console");
         boolean builder = args.length > 1 && args[1].equals("mixed-builder");
@@ -624,8 +662,10 @@ public final class SmokeJoin1597 {
         Possession possession = delayed || (args.length>1 && args[1].equals("possession"))
             ? new Possession(delayed) : null;
         OperatorTrace operator = args.length > 1 && args[1].startsWith("operator-") ? new OperatorTrace() : null;
-        boolean blocked = role.startsWith("banned-") || role.startsWith("recent-");
-        Packets.KickReason expectedKick = role.startsWith("recent-") ? Packets.KickReason.recentKick
+        boolean foreign = role.startsWith("foreign-");
+        boolean blocked = foreign || role.startsWith("banned-") || role.startsWith("recent-");
+        Packets.KickReason expectedKick = foreign ? Packets.KickReason.whitelist
+            : role.startsWith("recent-") ? Packets.KickReason.recentKick
             : blocked ? Packets.KickReason.banned : Packets.KickReason.kick;
         boolean oldClient = role.endsWith("-previous");
         CountDownLatch rejected = new CountDownLatch(1);
@@ -688,10 +728,12 @@ public final class SmokeJoin1597 {
                 packet.name = operator == null ? name : " \t[clear]" + name + "  ";
                 packet.locale = "en";
                 packet.uuid = breaker || oldClient ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=";
-                packet.usid = "";
+                // Two independent clients must also have independent per-server IDs.
+                packet.usid = (foreign ? "other-" : "smoke-") + Version.buildString();
                 packet.mobile = false;
                 packet.color = 0xffa665ff;
-                connection.sendTCP(packet);
+                if (returning) pending.add(packet);
+                else connection.sendTCP(packet);
             }
 
             @Override
@@ -716,6 +758,7 @@ public final class SmokeJoin1597 {
                     if (world.size() == streamTotal.get()
                             && confirmed.compareAndSet(false, true)) {
                         loadWorld(world.toByteArray(), name);
+                        if (returning && !Vars.player.admin) throw new AssertionError("missing admin after reconnect");
                         if(refresh!=null)refresh.loaded();
                         connection.sendTCP(new ConnectConfirmCallPacket());
                         if (possession != null && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
@@ -761,6 +804,10 @@ public final class SmokeJoin1597 {
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
                     joinedTraffic.countDown();
                     if (trace != null) return;
+                    if (operator != null && confirmed.get()) {
+                        operator.roles(entities);
+                        return;
+                    }
                     if(mining!=null){
                         mining.entity(entities);
                         return;
@@ -902,6 +949,13 @@ public final class SmokeJoin1597 {
         client.start();
         try {
             client.connect(5000, "127.0.0.1", connectPort, connectPort);
+            if (returning) {
+                var packet = pending.poll(5, TimeUnit.SECONDS);
+                if (packet == null) throw new AssertionError("missing ArcNet connection");
+                System.out.println("REGISTERED " + Version.buildString());
+                awaitGate(args[2]);
+                client.sendTCP(packet);
+            }
             if (blocked) {
                 if (!rejected.await(10, TimeUnit.SECONDS) || !disconnected.await(5, TimeUnit.SECONDS)
                         || streamTotal.get() >= 0 || !correctReason.get()) {
@@ -918,7 +972,8 @@ public final class SmokeJoin1597 {
                         + " protocolError=" + client.getLastProtocolError());
             }
             if (operator != null) {
-                if (!operator.done.await(35, TimeUnit.SECONDS) || operator.failure != null || !client.isConnected()) {
+                if (!operator.done.await(60, TimeUnit.SECONDS) || operator.failure != null
+                        || operator.roleStage != 3 || !client.isConnected()) {
                     throw new AssertionError("operator stage=" + operator.stage, operator.failure);
                 }
                 System.out.println("SMOKE_OK operator client=" + Version.buildString()
@@ -1001,6 +1056,10 @@ public final class SmokeJoin1597 {
                 return;
             }
             if (joinOnly) {
+                if (returning) {
+                    System.out.println("REJOINED " + Version.buildString() + " admin=true");
+                    awaitGate(args[3]);
+                }
                 Thread.sleep(1200);
                 if (!client.isConnected()) {
                     throw new AssertionError(

@@ -343,7 +343,7 @@ impl ConsoleHandler {
             ServerCommand::DumpSettings => {
                 self.manage_config(None, None);
                 println!(
-                    "| strict: {}",
+                    "| strictContent: {}",
                     self.state.strict_mode.load(Ordering::Relaxed)
                 );
                 println!("| whitelist: {}", self.admin.is_whitelist_enabled());
@@ -595,7 +595,7 @@ impl ConsoleHandler {
         }
         println!("Players: {}", players.len());
         for player in players {
-            let marker = if self.admin.is_admin(&player.uuid) {
+            let marker = if self.admin.connected_admin(&player.uuid) {
                 "[A]"
             } else {
                 "[P]"
@@ -867,6 +867,7 @@ impl ConsoleHandler {
             println!("| build: {}", self.admin.server_build());
             println!("| versionType: {}", self.admin.server_version_type());
             println!("| maxPlayers: {}", self.admin.get_player_limit());
+            println!("| strict: {}", self.admin.strict_connections());
         };
         let Some(key) = key else {
             show_all();
@@ -904,7 +905,7 @@ impl ConsoleHandler {
             } else if matches("versiontype") || matches("version_type") {
                 self.admin.server_version_type()
             } else if matches("strict") {
-                if self.state.strict_mode.load(Ordering::Relaxed) {
+                if self.admin.strict_connections() {
                     "on".to_string()
                 } else {
                     "off".to_string()
@@ -943,6 +944,7 @@ impl ConsoleHandler {
                     return;
                 }
             };
+            self.admin.set_strict_connections(enabled);
             self.state.strict_mode.store(enabled, Ordering::Relaxed);
             if enabled {
                 warn!(

@@ -115,6 +115,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTerrain.java"),
          str(REPO_ROOT / "tools/inspect/CheckFootfalls.java"),
          str(REPO_ROOT / "tools/inspect/CheckTracks.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMembership.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerHistory.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlayerNames.java"),
          str(REPO_ROOT / "tools/inspect/CheckNameBans.java"),
@@ -637,6 +638,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TURRET_FIXTURES", [
             "all_initialized_turrets_track_live_reload_barrels_consumption_and_launches",
         ], "CheckTurretFire", f"OK turret firing build={target.build} ticks=56280")
+        fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
+            "membership_changes_bind_to_the_admitted_client_after_reload",
+        ], "CheckMembership", f"OK membership build={target.build} checks=288 granted=18 allowed=62")
         fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
             "player_history_queries_and_privileged_trace_match_across_renames_and_restarts",
         ], "CheckPlayerHistory", f"OK player history build={target.build} joins=127 kicks=4 profiles=4 "

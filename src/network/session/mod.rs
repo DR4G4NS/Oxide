@@ -46,7 +46,7 @@ use crate::network::world::{
     core_world_for_team, DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection,
     PlayerCombatState, Projectile, SessionPlayer, WorldStore,
 };
-use crate::state::administration::Administration;
+use crate::state::administration::{Administration, ClientKey, ClientLogin};
 use dashmap::DashMap;
 use std::collections::HashSet;
 use std::io::{Error, ErrorKind};
@@ -142,6 +142,7 @@ pub async fn handle_tcp(
     let mut refreshing = false;
     let mut awaiting_confirm = false;
     let mut session_player: Option<SessionPlayer> = None;
+    let mut login: Option<ClientLogin> = None;
     // P1 anticheat: wall-clock baseline of the last accepted ClientSnapshot
     // (official NetConnection.lastReceivedClientTime).
     let mut last_client_snapshot_time = std::time::Instant::now();
@@ -224,6 +225,19 @@ pub async fn handle_tcp(
                     player.shooting = false;
                     player.weapon_aim = None;
                     player.boosting = false;
+                }
+            }
+        }
+        // Grants and revocations apply to active sessions, including the
+        // player snapshots consumed by everyone else in the same world.
+        if let (Some(active), Some(player)) = (login.as_ref(), session_player.as_mut()) {
+            let authorized = active.is_admin();
+            if player.admin != authorized {
+                player.admin = authorized;
+                if let Some(mut live) = world.player_sessions.get_mut(&player.unit_id) {
+                    if live.id == player.id {
+                        live.admin = authorized;
+                    }
                 }
             }
         }
@@ -393,6 +407,12 @@ pub async fn handle_tcp(
         match Packet::read(std::io::Cursor::new(&packet_data[1..]), id)
             .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")))
         {
+            Ok(Packet::MissingIdentity) => {
+                writer
+                    .write_all(&kick_reason_frame(&KickReason::IdInUse)?)
+                    .await?;
+                return Ok(());
+            }
             Ok(Packet::ConnectPacket(mut connect)) => {
                 use crate::state::administration::display::{display_name, raw_name, strip_colors};
                 // P0-11: the 158.1 client does not send ConnectPacket until
@@ -440,7 +460,8 @@ pub async fn handle_tcp(
                 admin.clear_kick_time(&connect.uuid, &ip);
                 // 4. player limit (admin bypass).
                 let current_players = world.player_sessions.len() as u32;
-                if admin.is_at_player_limit(current_players, &connect.uuid) {
+                let client_key = ClientKey::new(&connect.usid);
+                if admin.client_at_limit(current_players, &connect.uuid, client_key) {
                     if let Ok(frame) = kick_reason_frame(&KickReason::PlayerLimit) {
                         // playerLimit (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
@@ -467,8 +488,8 @@ pub async fn handle_tcp(
                     );
                     return Ok(());
                 }
-                // 6. whitelist (uuid; the usid is not tracked per player).
-                if !admin.is_whitelisted(&connect.uuid) {
+                // 6. Whitelist admission is bound to both identity fields.
+                if !admin.allowed_client(&connect.uuid, client_key) {
                     if let Ok(frame) = kick_reason_frame(&KickReason::Whitelist) {
                         // whitelist (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
@@ -487,7 +508,7 @@ pub async fn handle_tcp(
                 // 8. strict duplicates (official `preventDuplicates =
                 //    headless && admins.isStrict()`): duplicate names ->
                 //    nameInUse (6), duplicate uuid/usid -> idInUse (7).
-                let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
+                let strict = admin.strict_connections();
                 if kick_reason.is_none() && strict {
                     let wanted = strip_colors(&connect.name)
                         .trim_matches(|ch| ch <= ' ')
@@ -530,6 +551,15 @@ pub async fn handle_tcp(
                     }
                     return Ok(());
                 }
+                let player_id = player_id_for_connection(connection_id);
+                let Some(active) = admin.begin_login(player_id, &connect.uuid, client_key) else {
+                    writer
+                        .write_all(&kick_reason_frame(&KickReason::IdInUse)?)
+                        .await?;
+                    return Ok(());
+                };
+                let is_admin_player = active.is_admin();
+                login = Some(active);
                 info!(
                     "Mindustry client connected: name={}, uuid={}, build={}",
                     connect.name, connect.uuid, connect.version
@@ -547,7 +577,6 @@ pub async fn handle_tcp(
                 );
                 let uuid = connect.uuid.clone();
                 replace_stale_uuid_session(&world, &connections, &admin, &uuid, connection_id);
-                let player_id = player_id_for_connection(connection_id);
                 let unit_id = initial_unit_for_connection(connection_id);
                 // Official NetServer.assignTeam runs on ConnectPacket (before
                 // sendWorldData) so the world stream and core spawn already
@@ -587,7 +616,7 @@ pub async fn handle_tcp(
                 world.player_profiles.insert(uuid.clone(), combat.clone());
                 world.persistence_dirty.store(true, Ordering::Relaxed);
                 let template = network_template_with_plans(&world)?;
-                let is_admin_player = admin.is_admin(&connect.uuid);
+
                 let world_stream = crate::engine::world_stream::personalize_for_session(
                     &template,
                     crate::engine::world_stream::StreamPlayer {
@@ -1390,7 +1419,7 @@ pub async fn handle_tcp(
                                     &mut writer,
                                     &world,
                                     &player,
-                                    admin.is_admin(&player.uuid),
+                                    login.as_ref().is_some_and(ClientLogin::is_admin),
                                 )
                                 .await?;
                                 refreshing = true;
@@ -1705,7 +1734,7 @@ pub async fn handle_tcp(
                 let (target_id, action, params) = decode_admin_request(&payload)?;
                 // Official NetServer.adminRequest (158.1): only admins may
                 // act, and the target must exist and not be another admin.
-                if !player.admin {
+                if !login.as_ref().is_some_and(ClientLogin::is_admin) {
                     warn!(
                         "ACCESS DENIED: player {} attempted admin action {} without admin",
                         player.name, action
@@ -1733,7 +1762,8 @@ pub async fn handle_tcp(
                     warn!("Admin action {} on unknown session {}", action, target_id);
                     continue;
                 };
-                if target_session.admin && target_session.uuid != player.uuid {
+                if admin.connected_admin(&target_session.uuid) && target_session.uuid != player.uuid
+                {
                     warn!("Admin action {} on another admin is denied", action);
                     continue;
                 }

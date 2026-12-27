@@ -2,6 +2,9 @@
 
 pub(crate) mod display;
 mod history;
+mod identity;
+use identity::Identities;
+pub(crate) use identity::{ClientKey, ClientLogin};
 mod names;
 pub(crate) use history::PlayerRecord;
 
@@ -44,6 +47,7 @@ struct PersistedAdminData {
     whitelist: Vec<String>,
     whitelist_enabled: bool,
     admins: Vec<String>,
+    identities: Identities,
     player_limit: u32,
     server_name: String,
     server_description: String,
@@ -110,6 +114,7 @@ pub struct Administration {
     pub whitelist: Arc<DashSet<String>>,
     pub whitelist_enabled: Arc<AtomicBool>,
     pub admins: Arc<DashSet<String>>,
+    identities: Arc<RwLock<Identities>>,
     pub player_limit: Arc<AtomicU32>,
     /// Connected players keyed by uuid (populated by listener.rs).
     pub connected_players: Arc<DashMap<String, ConnectedPlayer>>,
@@ -199,6 +204,7 @@ impl Administration {
             whitelist: Arc::new(DashSet::new()),
             whitelist_enabled: Arc::new(AtomicBool::new(false)),
             admins: Arc::new(DashSet::new()),
+            identities: Default::default(),
             player_limit: Arc::new(AtomicU32::new(0)),
             connected_players: Arc::new(DashMap::new()),
             file: Arc::new(RwLock::new(path)),
@@ -586,7 +592,7 @@ impl Administration {
     }
 
     pub fn whitelist_add(&self, uuid: &str) -> bool {
-        let inserted = self.whitelist.insert(uuid.to_string());
+        let inserted = self.update_membership(uuid, false, true);
         if inserted {
             self.persist_quiet();
             info!(target: "admin", "Whitelisted UUID: {}", uuid);
@@ -595,7 +601,7 @@ impl Administration {
     }
 
     pub fn whitelist_remove(&self, uuid: &str) -> bool {
-        let removed = self.whitelist.remove(uuid).is_some();
+        let removed = self.update_membership(uuid, false, false);
         if removed {
             self.persist_quiet();
             info!(target: "admin", "Un-whitelisted UUID: {}", uuid);
@@ -616,7 +622,7 @@ impl Administration {
     }
 
     pub fn add_admin(&self, uuid: &str) -> bool {
-        let inserted = self.admins.insert(uuid.to_string());
+        let inserted = self.update_membership(uuid, true, true);
         if inserted {
             self.persist_quiet();
             info!(target: "admin", "Admin added: {}", uuid);
@@ -625,7 +631,7 @@ impl Administration {
     }
 
     pub fn remove_admin(&self, uuid: &str) -> bool {
-        let removed = self.admins.remove(uuid).is_some();
+        let removed = self.update_membership(uuid, true, false);
         if removed {
             self.persist_quiet();
             info!(target: "admin", "Admin removed: {}", uuid);
@@ -904,6 +910,10 @@ impl Administration {
         }
         self.whitelist_enabled
             .store(data.whitelist_enabled, Ordering::Relaxed);
+        {
+            let mut identities = self.identities.write();
+            identities.restore(data.identities);
+        }
         self.admins.clear();
         for value in data.admins {
             self.admins.insert(value);
@@ -966,6 +976,7 @@ impl Administration {
             whitelist: self.whitelist_list(),
             whitelist_enabled: self.is_whitelist_enabled(),
             admins: self.admins_list(),
+            identities: self.identities.read().clone(),
             player_limit: self.get_player_limit(),
             server_name: self.server_name(),
             server_description: self.server_description(),

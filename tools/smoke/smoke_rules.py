@@ -52,8 +52,25 @@ def check_operator_commands(binary, trial, clients, port):
             attempts = []
             for section, (java, _, build) in clients.items():
                 output = folder / f"{role}-{section}.log"
-                process = stack.enter_context(running([*java, role + "-" + section], output))
+                cmd = [*java, role + "-" + section]
+                if role == "return":
+                    cmd.extend([folder / build, folder / "live"])
+                process = stack.enter_context(running(cmd, output))
                 attempts.append((process, output, build))
+            if role == "return":
+                # ArcNet enforces the hard socket cap before ConnectPacket. Lower
+                # the cap between these stages to exercise NetServer's separate
+                # player-count check with an authenticated administrator.
+                for process, output, build in attempts:
+                    wait_ready(process, output, f"REGISTERED {build}")
+                send("playerlimit 1")
+                wait_ready(server, log, "Player limit is now 1.")
+                for process, output, build in attempts:
+                    (folder / build).touch()
+                    wait_ready(process, output, f"REJOINED {build} admin=true")
+                (folder / "live").touch()
+                send("playerlimit 2")
+                wait_ready(server, log, "Player limit is now 2.")
             for process, output, build in attempts:
                 if process.wait(timeout=25) or expected.format(build=build) not in output.read_text():
                     raise RuntimeError(f"missing {role} result for {build}")
@@ -65,6 +82,11 @@ def check_operator_commands(binary, trial, clients, port):
             process = stack.enter_context(running([*java, "operator-" + section], client_log))
             wait_ready(process, client_log, f"OPERATOR_READY {build}")
             active.append((process, client_log, build))
+        for index, verb, expected in [(0, None, "false"), (1, "add", "true"), (2, "remove", "false")]:
+            if verb:
+                send("\n".join(f"admin {verb} oxide-{build}" for _, _, build in active))
+            for process, client_log, _ in active:
+                wait_ready(process, client_log, f"ROLE_MATCH {index} admin={expected}")
         send("fillitems derelict\nrunwve\nyes\nyes")
         for process, client_log, build in active:
             wait_ready(process, client_log, f"OPERATOR_WAVE {build}")
@@ -82,6 +104,13 @@ def check_operator_commands(binary, trial, clients, port):
             wait_ready(server, log, f"Pardoned player: {uuid}")
         if log.read_text().count("Times kicked: 1") != 2:
             raise RuntimeError("wrong admin kick history")
+        # Reconnect both clients with saved grants and an enabled allowlist.
+        # A player limit of one also checks the admin exemption.
+        for uuid in ["CAcGBQQDAgE=", "AQIDBAUGBwg="]:
+            send(f"whitelist add {uuid}\nadmin add {uuid}")
+        send("whitelist on")
+        wait_ready(server, log, "Whitelist enabled.")
+        reconnect("foreign", "SMOKE_OK rejected client={build} reason=whitelist")
         reconnect("return", "ok reconnect=true")
         name_pattern = r"^OXIDE-160\.[59]$"
         send(f"name-ban add {name_pattern}")

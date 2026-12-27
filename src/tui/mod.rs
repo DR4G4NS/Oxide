@@ -445,7 +445,7 @@ impl Snapshot {
                 .connected_players_list()
                 .into_iter()
                 .map(|player| PlayerSnapshot {
-                    admin: console.admin.is_admin(&player.uuid),
+                    admin: console.admin.connected_admin(&player.uuid),
                     name: player.name,
                 })
                 .collect(),
