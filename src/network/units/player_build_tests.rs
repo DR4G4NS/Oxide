@@ -20,6 +20,45 @@ const CORE: i32 = (20 << 16) | 20;
 const KINDS: [i16; 14] = [35, 36, 37, 58, 59, 60, 5, 6, 7, 8, 21, 22, 23, 24];
 
 #[test]
+fn signed_avatar_ids_keep_paused_plans_and_builder_references() {
+    use crate::network::protocol::{initial_unit_for_connection, player_id_for_connection};
+    use crate::network::wire::encode::player_builder_plans;
+    use crate::network::wire::persistence::write_builder_ref;
+
+    let admin = Administration::with_file(
+        std::env::temp_dir().join(format!("oxide-signed-builder-{}.json", std::process::id())),
+    );
+    let plans = vec![BuildPlan {
+        position: CELL,
+        block: 216,
+        config: vec![0],
+        ..Default::default()
+    }];
+    // Include the mixed-client session that lost its queue and a positive
+    // connection whose derived unit ID wraps across the signed boundary.
+    for connection in [-845_973_365, i32::MAX, 7] {
+        let world = Arc::new(builder_world());
+        let mut builder = session(7);
+        builder.id = player_id_for_connection(connection);
+        let unit_id = initial_unit_for_connection(connection);
+        builder.unit_id = unit_id;
+        builder.building = false;
+        world.player_sessions.insert(unit_id, builder.clone());
+        apply_build_plans(&mut builder, &plans, &world, &NOOP, &admin, false).unwrap();
+        assert_eq!(player_builder_plans(&builder, Some(&world)), plans);
+
+        let mut bytes = Vec::new();
+        write_builder_ref(&mut bytes, &builder).unwrap();
+        assert_eq!(bytes[0], 2);
+        assert_eq!(bytes[1..], unit_id.to_be_bytes());
+    }
+
+    let mut absent = Vec::new();
+    write_builder_ref(&mut absent, -1).unwrap();
+    assert_eq!(absent, [0; 5]);
+}
+
+#[test]
 fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
     let mut data = Vec::new();
     let mut ticks = 0;
