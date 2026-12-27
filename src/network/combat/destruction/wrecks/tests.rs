@@ -236,7 +236,14 @@ fn overlapping_crashes_separate_carried_charge_item_waves_and_enemy_shields() {
         let mut trace = vec![];
         let mut counts = [0; 6];
         let mut lightning = 0;
-        for n in 0..32usize {
+        let mut original = counts;
+        for n in 0..96usize {
+            if n == 32 {
+                original = counts;
+                counts = [0; 6];
+            }
+            let cohort = (n / 32) as u8;
+            trace.write_b(cohort).unwrap();
             let (mut w, _) = test_world();
             w.game_state.simulation_version = version;
             let out = Packets::default();
@@ -272,10 +279,20 @@ fn overlapping_crashes_separate_carried_charge_item_waves_and_enemy_shields() {
                 set_force_broken(&mut t, false);
                 w.tiles.insert(pos, t);
             }
-            let target = spawn_unit_world(&w, 0, 2, 160., 164., 0.).unwrap();
+            w.floors.fill(33);
+            let origin = match cohort {
+                0 => (160., 164.),
+                1 => (132., 151.),
+                _ => (193., 170.),
+            };
+            let target = spawn_unit_world(&w, 0, 2, origin.0, origin.1, 0.).unwrap();
+            values(&mut trace, &[origin.0, origin.1]);
             w.enemies.get_mut(&target).unwrap().health = 8000.;
             let mut ids = vec![];
             for i in 0..2 {
+                if cohort != 0 && i + 1 != cohort {
+                    continue;
+                }
                 let x = if i == 0 { 148. } else { 172. };
                 let elevation = if i == 0 {
                     0.125
@@ -327,11 +344,17 @@ fn overlapping_crashes_separate_carried_charge_item_waves_and_enemy_shields() {
                 kill_enemy(&w, &out, id);
             }
             let mut seen = 0;
-            for _ in 0..96 {
+            for tick in 0..96 {
                 let dt = if half { 0.5 } else { 1. };
                 trace.write_f(dt).unwrap();
                 *w.game_state.simulation_time.write() += dt;
+                if cohort != 0 {
+                    crate::network::units::collision::sample_motion(&w, dt);
+                }
                 advance_destruction(&w, &out, dt);
+                if cohort != 0 {
+                    steer(&w, &out, target, cohort, tick, dt, &mut trace);
+                }
                 counts[1] += 1;
                 let queue = w.game_state.extras.destruction.lock();
                 trace.write_b(queue.wrecks.len() as u8).unwrap();
@@ -372,15 +395,17 @@ fn overlapping_crashes_separate_carried_charge_item_waves_and_enemy_shields() {
             let queue = w.game_state.extras.destruction.lock();
             assert!(queue.wrecks.is_empty() && queue.effects.is_empty());
             lightning = queue.next_lightning;
-            assert_eq!(
-                &*out.0.borrow(),
+            let expected: &[u8] = if cohort == 0 {
                 &[
                     UNIT_DEATH_PACKET_ID,
                     UNIT_DEATH_PACKET_ID,
                     UNIT_DESTROY_PACKET_ID,
-                    UNIT_DESTROY_PACKET_ID
+                    UNIT_DESTROY_PACKET_ID,
                 ]
-            );
+            } else {
+                &[UNIT_DEATH_PACKET_ID, UNIT_DESTROY_PACKET_ID]
+            };
+            assert_eq!(&**out.0.borrow(), expected);
         }
         if let Some(dir) = std::env::var_os("OXIDE_WRECK_FIXTURES") {
             std::fs::write(
@@ -389,6 +414,48 @@ fn overlapping_crashes_separate_carried_charge_item_waves_and_enemy_shields() {
             )
             .unwrap();
         }
-        assert_eq!(counts, [32, 3072, 1120, 1097, 692, 362]);
+        assert_eq!(original, [32, 3072, 1120, 1097, 692, 362]);
+        assert_eq!(counts, [64, 6144, 1120, 3008, 1256, 368]);
     }
+}
+
+fn steer(
+    w: &crate::network::world::DynamicWorld,
+    out: &Packets,
+    id: i32,
+    cohort: u8,
+    tick: usize,
+    dt: f32,
+    data: &mut Vec<u8>,
+) {
+    use crate::network::{
+        combat::terrain_drag,
+        units::{integrate_world_velocity, steering, StatusContainer},
+    };
+    let mut u = w.enemies.get(&id).unwrap().clone();
+    let goal = if (cohort == 1) == (tick < 48) {
+        (210., 171.)
+    } else {
+        (110., 151.)
+    };
+    let status = match tick {
+        0 => 2,
+        12 => 9,
+        31 => 1,
+        49 => 14,
+        64 => 6,
+        _ => 0,
+    };
+    values(data, &[goal.0, goal.1]);
+    data.write_b(status as u8).unwrap();
+    if status != 0 {
+        u.apply_status(status, 36.);
+    }
+    let drag = terrain_drag(w, &u);
+    integrate_world_velocity(w, out, &mut u, dt, drag);
+    u.tick_statuses(dt);
+    steering::approach(w, &mut u, goal, 0., 30., false, dt);
+    let agg = u.status_aggregate();
+    values(data, &[u.x, u.y, agg.speed, agg.health, agg.reload]);
+    w.enemies.insert(id, u);
 }

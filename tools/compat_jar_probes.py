@@ -834,7 +834,7 @@ def main() -> int:
         ], "CheckWrecks", f"OK wrecks build={target.build} types=21 cases=168 ticks=3702 shots=256 blasts=84 early=110")
         fixture_probe(jar_path, tmp_path, "OXIDE_WRECK_FIXTURES", [
             "overlapping_crashes_separate_carried_charge_item_waves_and_enemy_shields",
-        ], "CheckFallingCargo", f"OK falling cargo build={target.build} cases=32 ticks=3072 bodies=1120 hurt=1097 blocked=692 shots=362")
+        ], "CheckFallingCargo", f"OK falling cargo build={target.build} cases=96 ticks=9216 bodies=2240 hurt=4105 blocked=1948 shots=730 moving=6144")
         fixture_probe(jar_path, tmp_path, "OXIDE_DEATH_FIXTURES", [
             "unit_inventory_destruction_matches_every_item_and_damage_rules",
             "aircraft_fall_before_impact_and_only_carried_buildings_detonate",
