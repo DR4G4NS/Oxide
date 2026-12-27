@@ -203,6 +203,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckSpills.java"),
          str(REPO_ROOT / "tools/inspect/CheckPuddles.java"),
          str(REPO_ROOT / "tools/inspect/CheckSensors.java"),
+         str(REPO_ROOT / "tools/inspect/CheckProperties.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPathfinder.java"),
          str(REPO_ROOT / "tools/inspect/CheckPayloadDump.java"),
@@ -582,6 +583,10 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_sensor_values_match_initialized_entities_and_content",
         ], "CheckSensors", "OK LExecutor sensors=15574")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
+            "building_properties_use_live_stacks_fluids_shields_and_batteries",
+            "shared_setprop_reads_one_inventory_through_cores_and_linked_storage",
+        ], "CheckProperties", f"OK properties build={target.build} stacks=37224 fluids=21714 energy=846 shields=4 enabled=282 shared=22176")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_locations_and_tile_layers_match_bound_units_teams_and_visibility",
         ], "CheckLogicLocations", "OK LExecutor locate and getBlock=720")

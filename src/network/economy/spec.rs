@@ -238,7 +238,7 @@ pub(crate) fn storage_capacity(block: i16) -> Option<i32> {
 }
 
 pub(crate) fn storage_linked_to_core(world: &DynamicWorld, storage: &DynamicTile) -> bool {
-    if !matches!(storage.block, 345 | 346) {
+    if !crate::game::content::block_stats(storage.block).core_merge {
         return false;
     }
     let cores = crate::network::world::team_core_snapshot(world, storage.team);

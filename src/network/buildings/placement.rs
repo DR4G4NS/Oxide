@@ -326,7 +326,7 @@ pub fn detach_building_from_world(
     let mut carried = remove_building_from_world(world, position)?;
     carried.power_links.clear();
     let stats = crate::game::content::block_stats(carried.block);
-    if stats.power_usage > 0. && !stats.buffered_power {
+    if stats.unbuffered_consumer {
         carried.power_stored = 0.;
     }
     match carried.block {
@@ -827,7 +827,7 @@ mod tests {
                         t.config = vec![0];
                         if block_stats(block).buffered_power {
                             crate::network::buildings::base::read_battery(&mut t, 0.625);
-                        } else if block_stats(block).power_usage > 0. {
+                        } else if block_stats(block).unbuffered_consumer {
                             t.power_stored = 0.75;
                         }
                         match block {

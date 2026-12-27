@@ -126,6 +126,9 @@ pub struct BlockStats {
     pub auto_reset_enabled: bool,
     pub update: bool,
     pub creates_block_unit: bool,
+    pub core_merge: bool,
+    pub incinerate_non_buildable: bool,
+    pub unbuffered_consumer: bool,
 }
 
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));
@@ -313,6 +316,10 @@ pub struct BlockPlacement {
     /// Initialized whole-building pickup permission before checking a
     /// live storage link, carrier capacity, reach and team.
     pub can_pick_up: bool,
+}
+
+pub fn is_core(block: i16) -> bool {
+    block_placement(block).kind == Replacement::Core
 }
 
 pub fn block_placement(block: i16) -> BlockPlacement {

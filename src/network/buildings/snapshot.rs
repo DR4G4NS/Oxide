@@ -239,7 +239,7 @@ pub fn is_batch_snapshot_supported(block: i16) -> bool {
 /// `RequestBlockSnapshot` reply answers them like the official
 /// `NetServer.requestBlockSnapshot` (build.team == player.team()).
 pub fn is_core_block(block: i16) -> bool {
-    matches!(block, 339..=344)
+    game_content::is_core(block)
 }
 
 pub fn encode_payload_mass_driver_sync(

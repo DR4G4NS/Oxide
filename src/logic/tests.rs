@@ -4384,6 +4384,9 @@ end",
     }
 }
 
+#[path = "property_tests.rs"]
+mod property_tests;
+
 #[path = "sensor_tests.rs"]
 mod sensor_tests;
 

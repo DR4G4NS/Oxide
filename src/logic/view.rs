@@ -1421,7 +1421,7 @@ impl<'a> WorldView<'a> {
 
     fn set_building_prop(&self, pos: i32, key: &SetPropKey, value: &LVar) {
         match key {
-            SetPropKey::Access(LAccess::Health) => {
+            SetPropKey::Access(LAccess::Health) if !value.isobj => {
                 let Some(tile) = self.world.tiles.get(&pos) else {
                     return;
                 };
@@ -1445,40 +1445,15 @@ impl<'a> WorldView<'a> {
                 };
                 crate::network::buildings::placement::change_building_team(self.world, pos, team);
             }
-            SetPropKey::Access(LAccess::Enabled) => {
-                if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-                    tile.enabled = crate::logic::executor::lvar_bool(value);
-                }
+            SetPropKey::Access(LAccess::TotalPower) if !value.isobj => {
+                self.set_building_power(pos, value.num())
             }
-            SetPropKey::Item(item) => {
-                let amount = (value.num() as i32).max(0);
-                if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-                    if let Some(entry) = tile.inventory.iter_mut().find(|(id, _)| *id == *item) {
-                        if amount == 0 {
-                            tile.inventory.retain(|(id, _)| *id != *item);
-                        } else {
-                            entry.1 = amount;
-                        }
-                    } else if amount > 0 {
-                        tile.inventory.push((*item, amount));
-                    }
-                }
+            SetPropKey::Access(LAccess::Shield) if !value.isobj => {
+                self.set_building_shield(pos, value.num() as f32)
             }
+            SetPropKey::Item(item) => self.set_building_item(pos, *item, value.num() as i32),
             SetPropKey::Liquid(liquid) => {
-                let amount = (value.num() as f32).max(0.0);
-                if let Some(mut tile) = self.world.tiles.get_mut(&pos) {
-                    if let Some(entry) = tile
-                        .liquid_inventory
-                        .iter_mut()
-                        .find(|(id, _)| *id == *liquid)
-                    {
-                        entry.1 = amount;
-                    } else if amount > 0.0 {
-                        tile.liquid_inventory.push((*liquid, amount));
-                    }
-                    tile.stored_liquid = *liquid;
-                    tile.liquid_amount = amount;
-                }
+                self.set_building_liquid(pos, *liquid, value.num() as f32)
             }
             _ => {}
         }

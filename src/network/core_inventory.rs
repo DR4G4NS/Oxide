@@ -36,25 +36,20 @@ pub(crate) fn initialize_loadout(world: &DynamicWorld) {
     }
 }
 
-/// Official `CoreBlock.itemCapacity` values from Blocks.java 158.1.
-pub(crate) const fn core_block_capacity(block: i16) -> i32 {
-    match block {
-        339 => 4_000,  // core-shard
-        340 => 9_000,  // core-foundation
-        341 => 13_000, // core-nucleus
-        342 => 2_000,  // core-bastion
-        343 => 3_000,  // core-citadel
-        344 => 4_000,  // core-acropolis
-        _ => 0,
+pub(crate) fn core_block_capacity(block: i16) -> i32 {
+    if crate::game::content::is_core(block) {
+        crate::game::content::block_stats(block).item_capacity
+    } else {
+        0
     }
 }
 
-/// Only the Serpulo container and vault have `coreMerge=true` in 158.1.
-const fn core_merge_storage_capacity(block: i16) -> i32 {
-    match block {
-        345 => 300,
-        346 => 1_000,
-        _ => 0,
+fn core_merge_storage_capacity(block: i16) -> i32 {
+    let stats = crate::game::content::block_stats(block);
+    if stats.core_merge {
+        stats.item_capacity
+    } else {
+        0
     }
 }
 
@@ -100,7 +95,7 @@ pub(crate) fn fill_core_items(world: &DynamicWorld, team: u8) -> bool {
     true
 }
 
-fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
+pub(crate) fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
     let mut cores = team_core_snapshot(world, team);
     // Legacy/custom worlds may expose only `core_position`; preserve that
     // compatibility as a sharded core instead of turning every deposit into

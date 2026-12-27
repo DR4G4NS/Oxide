@@ -155,12 +155,25 @@ impl Belt {
 }
 
 pub(crate) fn deposit_on_belt(t: &mut DynamicTile, item: i16, requested: i32) -> i32 {
+    push_stack(t, item, requested, true)
+}
+
+/// setProp calls ConveyorBuild.handleStack directly, bypassing the
+/// entrance-spacing check of acceptStack.
+pub(crate) fn set_stack(t: &mut DynamicTile, item: i16, requested: i32) -> i32 {
+    push_stack(t, item, requested, false)
+}
+
+fn push_stack(t: &mut DynamicTile, item: i16, requested: i32, check_space: bool) -> i32 {
     let mut items = normalized_conveyor_items(t);
     let mut belt = Belt::of(t, &items);
-    let amount = requested
-        .max(0)
-        .min((belt.minimum / CONVEYOR_ITEM_SPACE) as i32)
-        .min(CAPACITY.saturating_sub(items.len()) as i32);
+    let room = CAPACITY.saturating_sub(items.len()) as i32;
+    let amount = if check_space {
+        requested.min((belt.minimum / CONVEYOR_ITEM_SPACE) as i32)
+    } else {
+        requested
+    }
+    .clamp(0, room);
     for i in (0..amount).rev() {
         belt.offsets[items.len()] = 0.;
         items.push((item, i as f32 * CONVEYOR_ITEM_SPACE));

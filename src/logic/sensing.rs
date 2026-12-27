@@ -174,7 +174,7 @@ impl WorldView<'_> {
         }
     }
 
-    fn sensed_building(&self, pos: i32) -> Option<DynamicTile> {
+    pub(super) fn sensed_building(&self, pos: i32) -> Option<DynamicTile> {
         if let Some(tile) = dynamic_at(self.world, pos) {
             return (tile.block > 0).then_some(tile);
         }
@@ -190,14 +190,14 @@ impl WorldView<'_> {
         })
     }
 
-    fn shared_storage(&self, tile: &DynamicTile) -> bool {
+    pub(super) fn shared_storage(&self, tile: &DynamicTile) -> bool {
         core_inventory::core_block_capacity(tile.block) > 0
             || economy::storage_linked_to_core(self.world, tile)
     }
 
-    fn held_items(&self, tile: &DynamicTile) -> Vec<(i16, i32)> {
+    pub(super) fn held_items(&self, tile: &DynamicTile) -> Vec<(i16, i32)> {
         if self.shared_storage(tile) {
-            economy::items_for_team(self.world, tile.team)
+            economy::inventory::items_for_owner(&self.world.game_state, tile.team)
                 .into_iter()
                 .enumerate()
                 .filter(|(_, n)| *n > 0)
@@ -210,7 +210,12 @@ impl WorldView<'_> {
                 .iter()
                 .map(|&(item, _)| (item, 1))
                 .collect()
-        } else if tile.stored_amount > 0 && tile.stored_item >= 0 {
+        // ItemTurret.totalAmmo is separate from the empty ItemModule.
+        // The magazine mirrors its top entry in stored_item for old saves.
+        } else if tile.stored_amount > 0
+            && tile.stored_item >= 0
+            && !crate::game::turrets::turret(tile.block).is_some_and(|t| t.item_turret())
+        {
             vec![(tile.stored_item, tile.stored_amount)]
         } else {
             vec![]
@@ -510,7 +515,7 @@ impl WorldView<'_> {
                 .min()
                 .map_or(NULL, |id| SensorValue::Obj(LObject::Item(id))),
             ItemCapacity => num(if self.shared_storage(tile) {
-                core_inventory::core_item_capacity(self.world, tile.team)
+                core_inventory::capacity_for_owner(self.world, tile.team)
             } else {
                 stats.items
             }),
