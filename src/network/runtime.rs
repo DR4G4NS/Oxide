@@ -606,8 +606,10 @@ pub fn spawn_runtime_commands(
                     info!("Assigned player '{}' to team {}", session.name, team_id);
                 }
                 RuntimeCommand::NextMap => {
-                    let mode = format!("{:?}", *world.game_state.mode.read()).to_lowercase();
-                    match admin.advance_map() {
+                    let current_mode = *world.game_state.mode.read();
+                    let previous = world.game_state.map_name.read().clone();
+                    let mode = format!("{current_mode:?}").to_lowercase();
+                    match admin.next_round(current_mode, &previous) {
                         Some(next) => {
                             info!("Console `nextmap` -> hosting '{}'", next);
                             if let Err(err) =

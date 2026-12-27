@@ -172,9 +172,8 @@ pub struct Administration {
     /// NetServer limits world refreshes per UUID, including reconnects.
     /// These short, monotonic deadlines are local to this server process.
     last_sync: Arc<RwLock<HashMap<String, std::time::Instant>>>,
-    /// Map shuffle mode (official `shuffle` command: none/all/custom/
-    /// builtin). `all` picks a random next map; custom/builtin are stored
-    /// but behave like none (no custom/builtin pools in this port).
+    /// Installed map pool for shuffle. The legacy sequential list is used
+    /// when shuffle is off.
     shuffle_mode: Arc<RwLock<String>>,
     /// Registered action filters (official `Administration.actionFilters`),
     /// run in order by `allow_action`.
@@ -818,17 +817,31 @@ impl Administration {
     /// is empty. A stale persisted index (>= list length, e.g. after the map
     /// list shrank) is clamped to 0 first.
     pub fn advance_map(&self) -> Option<String> {
+        self.next_round(crate::state::game_state::GameMode::Editor, "")
+    }
+
+    pub(crate) fn next_round(
+        &self,
+        mode: crate::state::game_state::GameMode,
+        previous: &str,
+    ) -> Option<String> {
+        use crate::engine::map_catalog::{MapCatalog, MapFilter};
         if let Some(name) = self.next_map.write().take() {
             return Some(name);
         }
         let maps = self.map_list.read().clone();
+        let pool = match self.shuffle_mode().as_str() {
+            "all" => Some(MapFilter::All),
+            "builtin" => Some(MapFilter::Default),
+            "custom" => Some(MapFilter::Custom),
+            _ => None,
+        };
+        if let Some(pool) = pool {
+            return MapCatalog::installed().shuffled(pool, &maps, mode, previous);
+        }
+        // Preserve the sequential Oxide rotation when shuffle is off.
         if maps.is_empty() {
             return None;
-        }
-        // Official shuffle=all picks a random map from the rotation.
-        if self.shuffle_mode.read().eq_ignore_ascii_case("all") {
-            let index = rand::random::<usize>() % maps.len();
-            return Some(maps[index].clone());
         }
         let mut index = *self.map_index.read();
         if index >= maps.len() {
@@ -846,7 +859,7 @@ impl Administration {
     }
 
     /// Official `shuffle [none/all/custom/builtin]`: stores and reports the
-    /// shuffle mode (custom/builtin accepted but behave like none).
+    /// shuffle pool for both manual and game-over rotation.
     pub fn set_shuffle_mode(&self, mode: &str) -> bool {
         let normalized = mode.trim().to_ascii_lowercase();
         if matches!(normalized.as_str(), "none" | "all" | "custom" | "builtin") {
@@ -1489,6 +1502,36 @@ mod tests {
         assert_eq!(admin.map_index(), 1);
         assert_eq!(admin.advance_map().as_deref(), Some("archipelago"));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn shuffled_rounds_respect_the_mode_and_never_advance_the_saved_cursor() {
+        use crate::state::game_state::GameMode;
+        let path = temp_file("shuffle");
+        let admin = Administration::with_file(path.clone());
+        admin.set_map_list(vec!["maze".into(), "frontier".into()]);
+        admin.set_map_index(1);
+        assert!(admin.set_shuffle_mode("BUILTIN"));
+        assert!(!admin.set_shuffle_mode("unknown"));
+        let admin = Administration::with_file(path.clone());
+        admin.queue_map("maze".into());
+        assert_eq!(
+            admin.next_round(GameMode::Pvp, "maze").as_deref(),
+            Some("maze")
+        );
+        assert_eq!(admin.next_round(GameMode::Pvp, "maze"), None);
+        assert_eq!(
+            admin.next_round(GameMode::Survival, "maze").as_deref(),
+            Some("frontier")
+        );
+        assert_eq!(admin.map_index(), 1);
+        assert!(admin.set_shuffle_mode("none"));
+        assert_eq!(
+            admin.next_round(GameMode::Survival, "maze").as_deref(),
+            Some("frontier")
+        );
+        assert_eq!(admin.map_index(), 0);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

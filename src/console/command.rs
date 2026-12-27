@@ -1,9 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MapFilter {
-    Custom,
-    Default,
-    All,
-}
+pub use crate::engine::map_catalog::MapFilter;
 
 #[derive(Debug, PartialEq)]
 pub enum ServerCommand {

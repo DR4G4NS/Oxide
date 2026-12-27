@@ -1036,47 +1036,8 @@ impl ConsoleHandler {
     }
 }
 
-/// List the same named maps that the host command can resolve. Only inspect
-/// the header. A broken download must not enter the round rotation.
 fn available_maps(filter: MapFilter) -> Vec<String> {
-    use crate::engine::save_io::SaveIO;
-    let mut maps = std::collections::BTreeSet::new();
-    if filter != MapFilter::Custom {
-        maps.insert("maze".to_owned());
-    }
-    for (kind, directory) in [
-        (MapFilter::Custom, "maps"),
-        (MapFilter::Default, "third_party/mindustry-maps"),
-        (MapFilter::Default, "../core/assets/maps/default"),
-    ] {
-        if filter != MapFilter::All && kind != filter {
-            continue;
-        }
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            if path.extension().is_none_or(|ext| ext != "msav")
-                || name == "maze"
-                || name.chars().any(char::is_control)
-                || maps.contains(name)
-                || !path.is_file()
-            {
-                continue;
-            }
-            let Ok(file) = std::fs::File::open(&path) else {
-                continue;
-            };
-            if SaveIO::read_meta(file).is_ok() {
-                maps.insert(name.to_owned());
-            }
-        }
-    }
-    maps.into_iter().collect()
+    crate::engine::map_catalog::MapCatalog::installed().names(filter)
 }
 
 #[cfg(test)]

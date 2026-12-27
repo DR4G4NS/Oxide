@@ -832,8 +832,10 @@ pub fn spawn_world_simulation(
                 }
                 let waiting = tick - game_over_since.unwrap_or(tick);
                 if waiting >= admin.round_wait_ticks() as f32 {
-                    let mode = format!("{:?}", *world.game_state.mode.read()).to_lowercase();
-                    match admin.advance_map() {
+                    let current_mode = *world.game_state.mode.read();
+                    let previous = world.game_state.map_name.read().clone();
+                    let mode = format!("{current_mode:?}").to_lowercase();
+                    match admin.next_round(current_mode, &previous) {
                         Some(next) => {
                             info!("Rotating to next map '{}'", next);
                             if let Err(err) =

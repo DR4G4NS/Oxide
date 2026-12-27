@@ -3,6 +3,7 @@
 pub mod arc_rand;
 pub mod base_parts;
 pub mod entities;
+pub mod map_catalog;
 pub mod map_generate;
 pub mod msav_roundtrip;
 pub mod save_io;
