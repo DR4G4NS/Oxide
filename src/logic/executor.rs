@@ -244,6 +244,8 @@ pub enum Instr {
     Fetch(crate::logic::ops::FetchKind, usize, Expr, Expr, Expr),
     Query(Box<super::query::QuerySpec>),
     Bullet(Box<super::bullet::Spec>),
+    LocalePrint(Expr),
+    Marker(Box<super::markers::Spec>),
     /// format value — official FormatI: substitute the LAST `{n}` in the
     /// runtime textBuffer with the formatted value.
     Format(Expr),
@@ -1050,16 +1052,27 @@ pub fn run_instruction(
             state.write_sensor(*dest, value);
         }
         Instr::Print(exprs) => {
-            let mut text = String::new();
+            let mut space =
+                MAX_TEXT_BUFFER.saturating_sub(state.text_buffer.encode_utf16().count());
             for e in exprs {
+                if space == 0 {
+                    break;
+                }
                 let v = state.eval(e);
                 if v.isobj {
-                    text.push_str(&printi_to_string(&v, world));
+                    for c in printi_to_string(&v, world).chars() {
+                        if c.len_utf16() > space {
+                            break;
+                        }
+                        space -= c.len_utf16();
+                        state.text_buffer.push(c);
+                    }
                 } else {
-                    text.push_str(&format_number(v.numval));
+                    let text = format_number(v.numval);
+                    state.text_buffer.push_str(&text);
+                    space = space.saturating_sub(text.len());
                 }
             }
-            state.text_buffer.push_str(&text);
         }
         Instr::Draw(spec) => {
             // Java's DrawI checks the command bound before doing any work,
@@ -1123,18 +1136,28 @@ pub fn run_instruction(
             state.graphics_buffer.clear();
         }
         Instr::PrintChar(value) => {
-            // Official PrintCharI: objects only append when they are
-            // UnlockableContent (emoji); this port has no content objects, so
-            // object values are ignored. Numbers append (char)floor(value).
-            if state.text_buffer.len() >= MAX_TEXT_BUFFER {
+            if state.text_buffer.encode_utf16().count() >= MAX_TEXT_BUFFER {
                 return !state.yield_flag;
             }
             let v = state.eval(value);
-            if !v.isobj {
+            if v.isobj {
+                // The headless runtime never loads the client font atlas.
+                if matches!(
+                    v.objval,
+                    LObject::Item(_)
+                        | LObject::Block(_)
+                        | LObject::UnitType(_)
+                        | LObject::Liquid(_)
+                        | LObject::Status(_)
+                        | LObject::Weather(_)
+                ) {
+                    state.text_buffer.push('\0');
+                }
+            } else {
                 // Java narrows double -> int (truncate) then int -> char
                 // (mod 2^16); lone surrogates cannot be represented in a Rust
                 // String and are dropped.
-                let code = (v.num().floor() as i64) & 0xFFFF;
+                let code = (v.num().floor() as i32) & 0xFFFF;
                 if let Some(c) = char::from_u32(code as u32) {
                     state.text_buffer.push(c);
                 }
@@ -1486,6 +1509,22 @@ pub fn run_instruction(
         Instr::Lookup(kind, index, result) => {
             let object = kind.lookup(state.eval(index).num() as i32);
             state.write_sensor(*result, SensorValue::Obj(object));
+        }
+        Instr::Marker(spec) => {
+            if let Some(view) = world.filter(|_| state.privileged) {
+                let id = state.eval(&spec.id).num() as i32;
+                let args = std::array::from_fn(|i| state.eval(&spec.operands[i]));
+                view.marker(spec.action, id, &args, &mut state.text_buffer);
+            }
+        }
+        Instr::LocalePrint(key) => {
+            if let Some(view) = world.filter(|_| state.privileged) {
+                let name = state.eval(key);
+                if name.isobj && state.text_buffer.encode_utf16().count() < MAX_TEXT_BUFFER {
+                    let key = printi_to_string(&name, Some(view));
+                    state.text_buffer.push_str(&view.localize(&key));
+                }
+            }
         }
         Instr::Bullet(spec) => {
             if let Some(view) = world.filter(|_| state.privileged) {

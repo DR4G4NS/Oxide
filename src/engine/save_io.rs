@@ -1192,12 +1192,7 @@ pub(crate) fn write_unit_entity_body(
 /// Official `MapMarkers.write`: JsonIO.writeBytes of the objective markers
 /// map. Empty markers serialize as `{}` (arc JsonIO of an empty IntMap).
 pub fn write_msav_markers_region() -> std::io::Result<Vec<u8>> {
-    write_msav_markers_region_json("{}")
-}
-
-pub fn write_msav_markers_region_json(json: &str) -> std::io::Result<Vec<u8>> {
-    let body = if json.trim().is_empty() { "{}" } else { json };
-    Ok(body.as_bytes().to_vec())
+    Ok(b"{}".to_vec())
 }
 
 /// Official `writeCustomChunks`: writeInt(0) — no custom chunks.
@@ -1261,12 +1256,16 @@ pub fn write_msav_complete(
         world.puddles,
         world.runtime,
     )?;
-    let markers_region = write_msav_markers_region_json(
-        &world
-            .runtime
-            .map(|runtime| runtime.game_state.extras.markers_json.read().clone())
-            .unwrap_or_else(|| "{}".into()),
-    )?;
+    let markers_region = match world.runtime {
+        Some(w) => match w.strategy.markers.read().as_ref() {
+            Some(map) => map.encode(),
+            None if !w.network_template.is_empty() => {
+                crate::engine::world_stream::inspect_markers(&w.network_template)?
+            }
+            None => write_msav_markers_region()?,
+        },
+        None => write_msav_markers_region()?,
+    };
     let custom_region = if let Some(runtime) = world.runtime {
         let current = crate::network::fog::capture(runtime, &runtime.wave_rules.read())?;
         let original = if runtime.network_template.is_empty() {

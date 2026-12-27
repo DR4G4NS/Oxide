@@ -115,7 +115,6 @@ pub struct WorldExtras {
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
     pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledShot>>,
     pub(crate) weather: RwLock<super::weather::WeatherState>,
-    pub markers_json: RwLock<String>,
     pub pending_calls: Mutex<Vec<Vec<u8>>>,
     /// LExecutor.unitTimeouts is shared by all processors, keyed by unit.
     pub(crate) logic_transfer_times: DashMap<i32, f64>,
@@ -243,7 +242,6 @@ impl Default for WorldExtras {
     fn default() -> Self {
         Self {
             weather: Default::default(),
-            markers_json: RwLock::new("{}".to_string()),
             pending_calls: Mutex::new(Vec::new()),
             logic_transfer_times: DashMap::new(),
             logic_controls: DashMap::new(),

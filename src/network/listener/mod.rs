@@ -483,6 +483,7 @@ impl NetworkListener {
         }
         // Only materialized ConstructBlocks carry resumable work. Never
         // restore a builder session or continue construction on its own.
+        *world.strategy.markers.write() = loaded.markers;
         if let Some(fog) = loaded.static_fog {
             *world.strategy.fog.write() = fog;
         }

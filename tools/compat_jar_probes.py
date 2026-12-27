@@ -208,6 +208,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckPilotProperties.java"),
          str(REPO_ROOT / "tools/inspect/CheckQueries.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicRounds.java"),
+         str(REPO_ROOT / "tools/inspect/CheckMarkers.java"),
          str(REPO_ROOT / "tools/inspect/CheckSetCargo.java"),
          str(REPO_ROOT / "tools/inspect/CheckAvatarCargo.java"),
          str(REPO_ROOT / "tools/inspect/ExportNavigation.java"),
@@ -606,6 +607,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "world_processor_rounds_resolve_every_mount_and_turret_ammunition",
         ], "CheckLogicRounds", f"OK logic rounds build={target.build} rounds=627 missiles=21 sensors=35739")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
+            "marker_edits_survive_checkpoint_msav_and_join_with_localized_text",
+        ], "CheckMarkers", f"OK markers build={target.build} programs=41 objects=887 saved=32 joined=31")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_payload_type_pushes_pops_and_checks_all_items_for_eight_carriers",
         ], "CheckSetCargo", f"OK set cargo build={target.build} attempts=8272 added=3093 buildings=2648 units=445 removed=5855")

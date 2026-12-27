@@ -14,6 +14,7 @@ mod control;
 mod executor;
 mod locate;
 mod lookup;
+mod markers;
 mod ops;
 mod player_properties;
 mod properties;

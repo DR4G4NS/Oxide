@@ -39,9 +39,6 @@ pub fn load_msav_world(msav: &[u8], save_name: &str) -> std::io::Result<Arc<Dyna
     crate::network::fog::update(&world, 3.);
     crate::network::buildings::power::normalize_power_links(&world);
     crate::network::simulation::remaining::restore_pending_from_construct(&world);
-    if let Ok(markers) = crate::engine::world_stream::msav_markers_json(msav) {
-        *world.game_state.extras.markers_json.write() = markers;
-    }
     Ok(Arc::new(world))
 }
 
@@ -77,6 +74,12 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
         },
     );
     meta.insert("rules".into(), rules_json_from_world(world));
+    if !world.network_template.is_empty() {
+        meta.insert(
+            "locales".into(),
+            world_stream::inspect_metadata(&world.network_template)?.locales,
+        );
+    }
     let mut blocks = world.base_blocks.clone();
     for tile in world.tiles.iter() {
         let x = (tile.position >> 16) as i16 as i32;

@@ -3,6 +3,7 @@ mod bullet;
 mod control;
 mod detonations;
 mod io;
+mod markers;
 mod memory;
 mod processor;
 mod queries;
@@ -463,9 +464,6 @@ fn vanilla_client_statements_compile_as_silent_noops() {
         "effect warn 0 0 0 @copper",
         "playsound shoot 0 0 1 1 0",
         "playmusic menu 1",
-        "makemarker shape m 0 0",
-        "setmarker text m hello",
-        "localeprint hello",
         "clientdata id 0 0",
     ] {
         let (program, diagnostics) = compile_report(source);

@@ -243,10 +243,13 @@ pub(crate) fn network_template_with_plans_and_rules(
 ) -> std::io::Result<Arc<Vec<u8>>> {
     let plans = world.team_build_plans.read().clone();
     let discovery = crate::network::fog::capture(world, rules)?;
-    let patched =
-        crate::engine::world_stream::replace_team_state(&world.network_template, &plans, |raw| {
-            crate::engine::world_stream::exploration::replace(raw, discovery.as_deref())
-        })?;
+    let markers = world.strategy.markers.read().as_ref().map(|m| m.encode());
+    let patched = crate::engine::world_stream::replace_team_state(
+        &world.network_template,
+        &plans,
+        markers,
+        |raw| crate::engine::world_stream::exploration::replace(raw, discovery.as_deref()),
+    )?;
     // The Gamemode preset and the `rules` overrides only ever reached the
     // authority's own WaveRules; the streamed template still carried the map
     // file's rules, so a sandbox client kept `infiniteResources = false` and

@@ -208,6 +208,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 weather: None,
                 rules_json: String::new(),
                 static_fog: None,
+                markers: None,
             })
         }
         Err(err) => return Err(err),
@@ -239,6 +240,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_weather,
         saved_rules_json,
         static_fog,
+        markers,
     ) = match saved {
         PersistedWorldCompat::Current(mut saved) => {
             let health_limit = (339..=344)
@@ -366,6 +368,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     .as_deref()
                     .map(|bytes| crate::game::fog::Fog::decode(bytes, map_width, map_height))
                     .transpose()?,
+                saved
+                    .markers
+                    .as_deref()
+                    .map(crate::engine::world_stream::markers::Map::decode)
+                    .transpose()?,
             )
         }
         PersistedWorldCompat::Legacy(tiles) => (
@@ -392,6 +399,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             None,
             String::new(),
+            None,
             None,
         ),
     };
@@ -853,6 +861,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         weather: saved_weather,
         rules_json: saved_rules_json,
         static_fog,
+        markers,
     })
 }
 
@@ -946,6 +955,9 @@ pub(crate) fn sanitize_unit_payloads(
 }
 
 pub trait CorePersistenceSource {
+    fn marker_data(&self) -> Option<Vec<u8>> {
+        None
+    }
     fn exploration(&self) -> Option<Vec<u8>> {
         None
     }
@@ -956,6 +968,9 @@ pub trait CorePersistenceSource {
 }
 
 impl CorePersistenceSource for &DynamicWorld {
+    fn marker_data(&self) -> Option<Vec<u8>> {
+        self.strategy.markers.read().as_ref().map(|m| m.encode())
+    }
     fn exploration(&self) -> Option<Vec<u8>> {
         crate::network::fog::capture(self, &self.wave_rules.read()).unwrap_or_else(|e| {
             tracing::warn!("Could not serialize static fog: {e}");
@@ -1127,6 +1142,7 @@ pub fn snapshot_persisted_world(
         fires: puddles.fire_snapshot(),
         weather: Some(state.extras.weather.read().clone()),
         static_fog: cores.exploration(),
+        markers: cores.marker_data(),
         rules_json,
     };
     saved

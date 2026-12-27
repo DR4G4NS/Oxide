@@ -9,6 +9,10 @@ pub(crate) struct Strategy {
     /// A full map load or repacking that cell clears the stale bit.
     pub near_solid: parking_lot::RwLock<HashSet<usize>>,
     pub core_order: CoreOrder,
+    /// None retains the original marker bytes. An empty live map means
+    /// processors removed all original markers.
+    pub markers: parking_lot::RwLock<Option<crate::engine::world_stream::markers::Map>>,
+    pub locales: std::sync::OnceLock<HashMap<String, String>>,
     pub fog: parking_lot::RwLock<crate::game::fog::Fog>,
     pub commanders: DashMap<u8, Commander>,
     pub bases: parking_lot::Mutex<HashMap<u8, Base>>,

@@ -1,4 +1,5 @@
 pub(crate) mod exploration;
+pub(crate) mod markers;
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
@@ -629,7 +630,7 @@ pub fn replace_team_blocks(
     compressed_template: &[u8],
     plans: &crate::engine::typeio::TeamBlocks,
 ) -> std::io::Result<Vec<u8>> {
-    replace_team_state(compressed_template, plans, |s| Ok(s.to_vec()))
+    replace_team_state(compressed_template, plans, None, |s| Ok(s.to_vec()))
 }
 
 /// Late joiners receive the current explored terrain together with the
@@ -637,6 +638,7 @@ pub fn replace_team_blocks(
 pub(crate) fn replace_team_state(
     compressed_template: &[u8],
     plans: &crate::engine::typeio::TeamBlocks,
+    markers: Option<Vec<u8>>,
     custom: impl FnOnce(&[u8]) -> std::io::Result<Vec<u8>>,
 ) -> std::io::Result<Vec<u8>> {
     let mut template = decompress_limited(compressed_template, "world stream")?;
@@ -647,6 +649,9 @@ pub(crate) fn replace_team_state(
     template.extend(chunks);
     let encoded = plans.encode()?;
     // Splice backwards so earlier offsets stay valid.
+    if let Some(bytes) = markers {
+        template.splice(tail.markers_start..tail.custom_start, bytes);
+    }
     template.splice(tail.plans, encoded);
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     encoder.write_all(&template)?;
@@ -1078,10 +1083,9 @@ pub fn msav_world_entity_bytes(compressed_msav: &[u8]) -> std::io::Result<Vec<u8
     Ok(msav_world_entity_section(compressed_msav)?.bytes)
 }
 
-/// Markers region JSON (`MapMarkers.write` / JsonIO). Empty saves are `{}`.
-pub fn msav_markers_json(compressed_msav: &[u8]) -> std::io::Result<String> {
-    let extracted = extract_msav_regions(compressed_msav)?;
-    Ok(String::from_utf8_lossy(&extracted.markers).into_owned())
+/// Raw UBJSON from `MapMarkers.write`. Empty saves contain `{}`.
+pub fn msav_markers(compressed_msav: &[u8]) -> std::io::Result<Vec<u8>> {
+    Ok(extract_msav_regions(compressed_msav)?.markers)
 }
 
 pub fn msav_world_entity_section(

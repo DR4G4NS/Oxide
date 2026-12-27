@@ -405,9 +405,6 @@ fn is_structural_or_client_noop(name: &str) -> bool {
             | "effect"
             | "playsound"
             | "playmusic"
-            | "makemarker"
-            | "setmarker"
-            | "localeprint"
             | "clientdata"
     )
 }
@@ -953,6 +950,41 @@ impl Assembler {
                 self.warn_unsupported("lookup");
                 Instr::NoOp
             }
+            "localeprint" => {
+                let key = args.first().map_or_else(
+                    || Expr::Str("name".into()),
+                    |v| self.expr(std::slice::from_ref(v)),
+                );
+                Instr::LocalePrint(key)
+            }
+            "makemarker" | "setmarker" => {
+                use super::markers::{Action, Spec};
+                let make = name == "makemarker";
+                let kind = args.first().map(String::as_str);
+                let action = if make {
+                    Action::make(kind.unwrap_or("shape"))
+                } else {
+                    Action::set(kind.unwrap_or("pos"))
+                };
+                let Some(action) = action else {
+                    self.warn_unsupported(name);
+                    return Instr::NoOp;
+                };
+                let id = args
+                    .get(1)
+                    .map_or(Expr::Num(0.), |v| self.expr(std::slice::from_ref(v)));
+                let operands = std::array::from_fn(|i| {
+                    args.get(i + 2)
+                        .map_or(Expr::Num(if make && i == 2 { 1. } else { 0. }), |v| {
+                            self.expr(std::slice::from_ref(v))
+                        })
+                });
+                Instr::Marker(Box::new(Spec {
+                    action,
+                    id,
+                    operands,
+                }))
+            }
             "bullet" => {
                 let result = self.var(args.first().map_or("result", String::as_str));
                 let defaults = [
@@ -1336,8 +1368,7 @@ impl Assembler {
             "label" | "noop" => Instr::NoOp,
             // Official LStatements that are client-visual or processor-local
             // no-ops on a dedicated server (vanilla headless skips the FX).
-            "cutscene" | "effect" | "playsound" | "playmusic" | "makemarker" | "setmarker"
-            | "localeprint" | "clientdata" => Instr::NoOp,
+            "cutscene" | "effect" | "playsound" | "playmusic" | "clientdata" => Instr::NoOp,
             _ => {
                 self.warn_unsupported(name);
                 Instr::NoOp

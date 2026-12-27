@@ -1265,6 +1265,7 @@ mod command_queue_tests {
             weather: None,
             rules_json: String::new(),
             static_fog: None,
+            markers: None,
         };
         let json = serde_json::to_string(&saved).expect("checkpoint serializes");
         let loaded: PersistedWorld = serde_json::from_str(&json).expect("checkpoint parses");

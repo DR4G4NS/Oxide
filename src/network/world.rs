@@ -437,6 +437,8 @@ pub struct PersistedWorld {
     /// Native static-fog-data runs. Older snapshots omit this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) static_fog: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) markers: Option<Vec<u8>>,
 }
 
 /// One puddle in the JSON checkpoint (round 73, revision 14).
@@ -643,6 +645,7 @@ pub struct LoadedWorld {
     /// Live Rules JSON (revision 15; empty for v<=14).
     pub(crate) rules_json: String,
     pub(crate) static_fog: Option<crate::game::fog::Fog>,
+    pub(crate) markers: Option<crate::engine::world_stream::markers::Map>,
 }
 
 pub struct DynamicWorld {
