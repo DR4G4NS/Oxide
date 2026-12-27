@@ -223,7 +223,12 @@ fn offer(
 }
 
 pub(crate) fn simulate_junctions(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    crate::network::buildings::junction::advance(world, delta_ticks)
+    crate::network::buildings::activity::advance(
+        world,
+        delta_ticks,
+        |b| b == 261,
+        |t| crate::network::buildings::junction::step(world, t, delta_ticks),
+    )
 }
 
 pub(crate) fn storage_capacity(block: i16) -> Option<i32> {
@@ -257,7 +262,12 @@ pub(crate) fn storage_linked_to_core(world: &DynamicWorld, storage: &DynamicTile
 }
 
 pub(crate) fn simulate_unloaders(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    crate::network::buildings::unloader::advance(world, delta_ticks)
+    crate::network::buildings::activity::advance(
+        world,
+        delta_ticks,
+        |b| b == 270,
+        |t| crate::network::buildings::unloader::step(world, t, delta_ticks),
+    )
 }
 
 pub(crate) fn valid_mass_driver_link(world: &DynamicWorld, driver: &DynamicTile) -> Option<i32> {

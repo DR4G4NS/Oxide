@@ -152,6 +152,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckForce.java"),
          str(REPO_ROOT / "tools/inspect/CheckCrossfire.java"),
          str(REPO_ROOT / "tools/inspect/CheckMixedDefense.java"),
+         str(REPO_ROOT / "tools/inspect/CheckChains.java"),
          str(REPO_ROOT / "tools/inspect/CheckSleeping.java"),
          str(REPO_ROOT / "tools/inspect/CheckGrid.java"),
          str(REPO_ROOT / "tools/inspect/CheckRegen.java"),
@@ -657,6 +658,12 @@ def main() -> int:
         ], "CheckBeltMotion", f"OK belt motion build={target.build} cases=72 ticks=30240 "
             "moving=11560 blocked=3024 dormant=170248")
         fixture_probe(jar_path, tmp_path, "OXIDE_SLEEPING_FIXTURES", [
+            "conveyor_chains_wake_in_the_same_building_pass_that_loads_and_fires_duos",
+        ], "CheckChains", f"OK chains build={target.build} checks=311040 input=977 "
+            f"positions={221355 if target.build == '160.9' else 221060} "
+            f"stalled={8738 if target.build == '160.9' else 8740} "
+            "slept=311 woke=299 shots=2075 simultaneous=304 unloaded=1188")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SLEEPING_FIXTURES", [
             "idle_transport_leaves_and_rejoins_the_building_group_during_firing",
         ], "CheckSleeping", f"OK sleeping build={target.build} checks=56160 slept=246 "
             "woke=222 shots=828 simultaneous=207")
@@ -679,7 +686,7 @@ def main() -> int:
         ], "CheckProjectors", f"OK projectors build={target.build} ticks=3840 snapshots=52")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "live_belt_queues_keep_lateral_positions_and_order_over_960_ticks",
-        ], "CheckBelts", f"OK belts build={target.build} ticks=3600 snapshots=162")
+        ], "CheckBelts", f"OK belts build={target.build} ticks=9360 snapshots=474 slots=28800")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "distribution_settings_and_cargo_survive_map_join_and_save",
         ], "CheckDistribution", f"OK distribution build={target.build} frames=44")

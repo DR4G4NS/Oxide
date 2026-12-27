@@ -5,6 +5,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import mindustry.Vars;
+import mindustry.gen.Groups;
 import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.world.blocks.distribution.Conveyor.ConveyorBuild;
@@ -25,15 +26,24 @@ public final class CheckBelts {
         return (ConveyorBuild)tile.build;
     }
 
-    static void run() throws Exception {
+    static int slots;
+    static void run(int order) throws Exception {
         block=in.readShort();
-        var a=belt(48,48);
-        var b=belt(49,48);
-        ConveyorBuild[] sources={belt(48,47),belt(48,49),belt(47,48)};
+        int[][] xy={{48,48},{49,48},{48,47},{48,49},{47,48}};
+        var all=new ConveyorBuild[5];
+        int[] sequence=order==2 ? new int[]{2,4,0,1,3} : new int[]{0,1,2,3,4};
+        for(int i:sequence)all[i]=belt(xy[i][0],xy[i][1]);
+        var a=all[0];
+        var b=all[1];
+        ConveyorBuild[] sources={all[2],all[3],all[4]};
         a.onProximityUpdate();
         b.onProximityUpdate();
         if (!a.aligned||b.next!=null) throw new AssertionError("invalid belt fixture");
         var reader=belt(60,60);
+        // This extra building decodes snapshots only. It must never displace
+        // a simulated conveyor when an empty input leaves Groups.build.
+        reader.remove();
+        if(Groups.build.size()!=5)throw new AssertionError("unexpected group size "+Groups.build.size());
         Time.clear();
         Time.time=240;
         Time.setInternalTime(240);
@@ -55,8 +65,19 @@ public final class CheckBelts {
             check("accepted",in.readInt(),a.len-before);
             a.enabled=tick<90||tick>105;
             if (tick>=369 && tick<=520) a.applyBoost(1.5f,2f);
-            a.update();
-            b.update();
+            if(order==0){
+                a.update();
+                b.update();
+            }else{
+                Groups.build.update();
+                for(var t:all){
+                    int expected=in.readInt();
+                    int actual=Groups.build.rawSeq().indexOf(t,true);
+                    if(actual!=expected)throw new AssertionError("instance "+t+" order="+order+
+                        " tick="+tick+" expected slot="+expected+" JAR="+actual);
+                    slots++;
+                }
+            }
             for (var t:new ConveyorBuild[]{a,b}) {
                 var name=t==a?"input":"output";
                 int n=in.readUnsignedByte();
@@ -133,11 +154,11 @@ public final class CheckBelts {
         String file="belts-"+Version.buildString()+".bin";
         try (var source=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],file))))) {
             in=source;
-            for (int i=0;i<3;i++) run();
+            for(int order=0;order<3;order++)for(int i=0;i<3;i++)run(order);
             jam();
             if (in.read()!=-1) throw new AssertionError("trailing belt data");
         }
         if (!errors.isEmpty()) throw new AssertionError(errors);
-        System.out.println("OK belts build="+Version.buildString()+" ticks=3600 snapshots="+snapshots);
+        System.out.println("OK belts build="+Version.buildString()+" ticks=9360 snapshots="+snapshots+" slots="+slots);
     }
 }

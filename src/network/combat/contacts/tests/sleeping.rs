@@ -91,7 +91,12 @@ fn idle_transport_leaves_and_rejoins_the_building_group_during_firing() {
                 data.write_bool(enabled).unwrap();
                 data.write_b(event).unwrap();
             }
-            simulate_defenses(&w, &NOOP, dt, &HashMap::new());
+            crate::network::buildings::activity::simulate_active_buildings(
+                &w,
+                &NOOP,
+                dt,
+                &HashMap::new(),
+            );
             {
                 let group = extra.buildings.lock();
                 for (i, &(key, _, age)) in sites.iter().enumerate() {

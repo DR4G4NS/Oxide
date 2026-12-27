@@ -116,14 +116,13 @@ impl BuildingGroup {
         }
     }
 
-    /// A removal during EntityGroup.update moves the last active instance
-    /// to the current slot. Visit that instance before advancing the cursor.
-    pub fn advance(
+    /// Recover transports that received inventory via an external edit or
+    /// a save. In-world transfers wake the receiver in the sending step.
+    pub fn prepare(
         &mut self,
         live: &std::collections::HashMap<i32, (u64, i16)>,
         idle: &std::collections::HashMap<i32, bool>,
-        delta: f32,
-    ) -> &[(i32, u64)] {
+    ) {
         self.reconcile(live);
         if !self.sleeping.is_empty() {
             let mut ready: Vec<_> = self
@@ -137,27 +136,42 @@ impl BuildingGroup {
                 self.wake(pos, generation);
             }
         }
-        let mut i = 0;
-        while i < self.entries.len() {
-            let (pos, generation) = self.entries[i];
-            match idle.get(&pos) {
-                Some(true) => {
-                    let clock = self.idle.entry(pos).or_default();
-                    *clock += delta;
-                    if *clock >= 60. {
-                        self.retire(pos, generation);
-                        self.sleeping.insert(pos, generation);
-                        continue;
-                    }
-                }
-                Some(false) => {
-                    self.idle.remove(&pos);
-                }
-                None => {}
-            }
-            i += 1;
+    }
+
+    pub fn at(&self, index: usize) -> Option<(i32, u64)> {
+        self.entries.get(index).copied()
+    }
+
+    /// Return true when the next member has taken this slot. Visiting a
+    /// receiver before its sender can start a sleep even if the receiver
+    /// rejoins the group later in the very same update.
+    pub fn observe(
+        &mut self,
+        index: usize,
+        pos: i32,
+        generation: u64,
+        inactive: Option<bool>,
+        delta: f32,
+    ) -> bool {
+        if self.at(index) != Some((pos, generation)) {
+            return true;
         }
-        &self.entries
+        match inactive {
+            Some(true) => {
+                let clock = self.idle.entry(pos).or_default();
+                *clock += delta;
+                if *clock >= 60. {
+                    self.retire(pos, generation);
+                    self.sleeping.insert(pos, generation);
+                    return true;
+                }
+            }
+            Some(false) => {
+                self.idle.remove(&pos);
+            }
+            None => {}
+        }
+        false
     }
 
     /// Cover bulk loads and changes made outside normal placement, such

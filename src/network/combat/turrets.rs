@@ -295,76 +295,37 @@ pub(crate) fn simulate_turrets(
     delta: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    buildings(world, out, delta, power, false)
+    let mut run = defense_driver(world, out, delta);
+    crate::network::buildings::activity::advance(
+        world,
+        delta,
+        crate::game::turrets::combat_turret,
+        |tile| {
+            let energy = power.get(&tile.position).copied().unwrap_or(0.);
+            run(tile, energy)
+        },
+    )
 }
 
-/// Projectors and point defense see the same physics index. Their order
-/// decides whether a projectile is still in the group when either acts.
-pub(crate) fn simulate_defenses(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
+/// Projectors and point defense must see one shared physics index even
+/// if a transport updates in between their turns.
+pub(crate) fn defense_driver<'a>(
+    world: &'a DynamicWorld,
+    out: &'a dyn crate::network::outbound::FrameEmit,
     delta: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    buildings(world, out, delta, power, true)
-}
-
-fn buildings(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta: f32,
-    power: &std::collections::HashMap<i32, f32>,
-    projectors: bool,
-) -> bool {
-    use crate::game::{building::FORCE, content::block_stats, turrets::combat_turret};
+) -> impl FnMut(DynamicTile, f32) -> bool + 'a {
     load_base_turrets(world);
-    let mut idle = HashMap::new();
-    let live: HashMap<_, _> = world
-        .tiles
-        .iter()
-        .filter(|t| block_stats(t.block).update)
-        .map(|t| {
-            if let Some(inactive) = crate::network::buildings::activity::idle(&t) {
-                idle.insert(*t.key(), inactive);
-            }
-            (*t.key(), (t.generation, t.block))
-        })
-        .collect();
-    let keys: Vec<_> = world
-        .game_state
-        .extras
-        .buildings
-        .lock()
-        .advance(&live, &idle, delta)
-        .iter()
-        .filter_map(|&(key, age)| {
-            let block = live.get(&key)?.1;
-            (combat_turret(block) || (projectors && block == FORCE.block))
-                .then_some((key, age, block))
-        })
-        .collect();
-    let mut changed = false;
     let mut shots = None;
-    for (key, age, block) in keys {
-        let Some(tile) = world
-            .tiles
-            .get(&key)
-            .filter(|t| t.generation == age && t.block == block)
-            .map(|t| t.clone())
-        else {
-            continue;
-        };
-        let energy = power.get(&key).copied().unwrap_or(0.0);
-        changed |= if block == FORCE.block {
+    move |tile, energy| {
+        if tile.block == crate::game::building::FORCE.block {
             let contacts = shots.get_or_insert_with(|| super::contacts::order(world));
             super::force::step(world, out, tile, delta, energy, contacts)
         } else if let Some(spec) = crate::game::turrets::support(tile.block) {
             defense::step(world, out, tile, spec, delta, energy)
         } else {
             driver::step(world, out, tile, delta, driver::Phase::Building(energy))
-        };
+        }
     }
-    changed
 }
 
 #[cfg(test)]

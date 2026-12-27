@@ -8,7 +8,7 @@ use crate::{
             snapshot::encode_dynamic_tile_sync,
         },
         codec::{read_tcp_packet, Writes},
-        economy::{accept_plain_conveyor_item, simulate_logistics},
+        economy::{accept_plain_conveyor_item, simulate_logistics, update_transport},
         wire::encode_block_snapshot,
         world::DynamicTile,
     },
@@ -40,8 +40,10 @@ fn conveyor_legacy_offsets_and_invalid_lengths_are_bounded() {
 fn live_belt_queues_keep_lateral_positions_and_order_over_960_ticks() {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
         let mut bytes = vec![];
-        for block in [257, 258, 260] {
-            trace(&mut bytes, version, block);
+        for order in 0..3 {
+            for block in [257, 258, 260] {
+                trace(&mut bytes, version, block, order);
+            }
         }
         jam(&mut bytes, version);
         if let Some(path) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
@@ -54,15 +56,19 @@ fn live_belt_queues_keep_lateral_positions_and_order_over_960_ticks() {
     }
 }
 
-fn trace(data: &mut Vec<u8>, version: SimulationVersion, block: i16) {
+fn trace(data: &mut Vec<u8>, version: SimulationVersion, block: i16, order: u8) {
     let mut world = erekir_test_world();
     world.game_state.simulation_version = version;
     let power = HashMap::new();
     let a = (48 << 16) | 48;
     let b = a + (1 << 16);
     let sources = [a - 1, a + 1, a - (1 << 16)];
-    for pos in [a, b, sources[0], sources[1], sources[2]] {
-        world.tiles.insert(pos, erekir_tile(pos, block, 0));
+    let sites = [a, b, sources[0], sources[1], sources[2]];
+    let generations = if order == 1 { [1, 2, 3, 4, 5] } else { [0; 5] };
+    for (pos, generation) in sites.into_iter().zip(generations) {
+        let mut t = erekir_tile(pos, block, 0);
+        t.generation = generation;
+        world.tiles.insert(pos, t);
     }
     data.write_s(block).unwrap();
     let mut total = 0;
@@ -100,7 +106,21 @@ fn trace(data: &mut Vec<u8>, version: SimulationVersion, block: i16) {
             }
             src.modifiers.update(1.);
         }
-        simulate_logistics(&world, 1., &power);
+        if order == 0 {
+            // Keep the isolated input/output trace in its original fixed order.
+            for pos in [a, b] {
+                let tile = world.tiles.get(&pos).unwrap().clone();
+                update_transport(&world, tile, 1., 0.);
+            }
+        } else {
+            // Exercise the complete group in placement and map load order.
+            simulate_logistics(&world, 1., &power);
+            let group = world.game_state.extras.buildings.lock();
+            for (pos, generation) in sites.into_iter().zip(generations) {
+                let slot = group.slot(pos, generation).map_or(-1, |i| i as i32);
+                data.write_i(slot).unwrap();
+            }
+        }
         let mut active = 0;
         for position in [a, b] {
             let t = world.tiles.get(&position).unwrap().clone();

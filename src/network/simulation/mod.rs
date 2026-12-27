@@ -59,6 +59,7 @@ use crate::network::combat::{
     enemy_projectile_volley, ANTUMBRA_CANNON, ANTUMBRA_MISSILE, ARKYID_ARTILLERY, RETUSA_BOLT,
     RETUSA_MINE, SCEPTER_BOLT, SCEPTER_MOUNT,
 };
+use crate::network::economy::begin_logistics;
 use crate::network::economy::building_heal_suppressed;
 use crate::network::economy::building_time_scale;
 use crate::network::economy::compute_power_efficiency;
@@ -86,7 +87,6 @@ use crate::network::economy::simulate_factories;
 use crate::network::economy::simulate_heat_network;
 use crate::network::economy::simulate_liquid_factories;
 use crate::network::economy::simulate_liquids;
-use crate::network::economy::simulate_logistics;
 use crate::network::economy::simulate_menders;
 use crate::network::economy::simulate_navanax_suppression;
 use crate::network::economy::simulate_overdrives;
@@ -723,7 +723,7 @@ pub fn spawn_world_simulation(
                     broadcast(&connections, frame);
                 }
             }
-            dirty |= simulate_logistics(&world, delta, &power);
+            dirty |= begin_logistics(&world, delta, &power);
             dirty |= simulate_base_drills(&world, delta);
             dirty |= simulate_base_factories(&world, delta);
             dirty |= simulate_base_menders(&world, delta);
@@ -751,7 +751,12 @@ pub fn spawn_world_simulation(
             dirty |= simulate_repair_and_cargo(&world, delta, &power);
             dirty |= simulate_radars(&world, delta, &power);
             dirty |= simulate_regen_projectors(&world, &connections, delta, &power);
-            dirty |= crate::network::combat::simulate_defenses(&world, &connections, delta, &power);
+            dirty |= crate::network::buildings::activity::simulate_active_buildings(
+                &world,
+                &connections,
+                delta,
+                &power,
+            );
             dirty |= crate::network::simulation::remaining::simulate_remaining(
                 &world,
                 &connections,

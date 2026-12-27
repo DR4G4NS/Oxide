@@ -1,3 +1,4 @@
+mod chains;
 mod sleeping;
 use super::super::{
     abilities, advance_destruction,
@@ -5,7 +6,7 @@ use super::super::{
     force,
     projectiles::simulate_projectiles,
     tests::{insert_wall_at_team, lightning_test_projectile, test_world},
-    turrets::{simulate_defenses, simulate_turrets},
+    turrets::simulate_turrets,
 };
 use crate::{
     compat_target::SimulationVersion,
@@ -214,7 +215,9 @@ fn exercise(replace: bool) {
                 trace.write_i(w.projectiles.len() as i32).unwrap();
                 let old = aim(&w, DUO) + aim(&w, LATE);
                 if replace {
-                    simulate_defenses(&w, &NOOP, dt, &power);
+                    crate::network::buildings::activity::simulate_active_buildings(
+                        &w, &NOOP, dt, &power,
+                    );
                     for &key in &[DUO, SEGMENT, FORCE, ROUTER, LATE] {
                         if let Some(t) = w.tiles.get(&key) {
                             let group = w.game_state.extras.buildings.lock();

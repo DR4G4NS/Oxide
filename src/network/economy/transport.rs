@@ -18,8 +18,7 @@ use super::*;
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::economy::spec::{
     accept_logistics_item_from, dominant_drill_ore, drill_parameters, factory_recipe,
-    inventory_count, inventory_remove, item_transport_speed, offset_position, simulate_junctions,
-    simulate_unloaders,
+    inventory_count, inventory_remove, item_transport_speed, offset_position,
 };
 use crate::network::economy::{items_for_team, items_for_team_mut};
 pub(crate) fn is_plain_conveyor(block: i16) -> bool {
@@ -471,84 +470,106 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
     changed
 }
 
+pub(crate) fn begin_logistics(
+    world: &DynamicWorld,
+    delta_ticks: f32,
+    power: &std::collections::HashMap<i32, f32>,
+) -> bool {
+    super::drilling::run(world, delta_ticks, power, true)
+}
+
+pub(crate) fn routed_transport(block: i16) -> bool {
+    is_plain_conveyor(block) || matches!(block, 261..=263 | 266 | 267 | 270)
+}
+
+pub(crate) fn update_transport(
+    world: &DynamicWorld,
+    tile: DynamicTile,
+    delta_ticks: f32,
+    energy: f32,
+) -> bool {
+    let key = tile.position;
+    if tile.block == 261 {
+        return crate::network::buildings::junction::step(world, tile, delta_ticks);
+    }
+    if tile.block == 270 {
+        return crate::network::buildings::unloader::step(world, tile, delta_ticks);
+    }
+    if matches!(tile.block, 262 | 263) {
+        return crate::network::buildings::bridge::advance(world, tile, delta_ticks, energy);
+    }
+    if matches!(tile.block, 266 | 267) {
+        return crate::network::buildings::router::advance(world, tile, delta_ticks);
+    }
+    let Some(speed) = item_transport_speed(tile.block, world.game_state.simulation_version) else {
+        return false;
+    };
+    let mut moved_items = normalized_conveyor_items(&tile);
+    let mut belt = Belt::of(&tile, &moved_items);
+    if moved_items.is_empty() && belt.minimum == 1.0 && belt.clog_heat == 0. {
+        return false;
+    }
+    let raw_step = speed * (delta_ticks * tile.modifiers.time_scale);
+    let step = if tile.enabled && raw_step.is_finite() {
+        raw_step.max(0.0)
+    } else {
+        0.0
+    };
+    let next_max = aligned_conveyor_next_max(world, &tile);
+    if Belt::live(&tile).is_none() && next_max < 1.0 {
+        // A legacy save may have positions thousands of tiles beyond
+        // the exit. Include the downstream bound in this one-time
+        // repair. Live Java queues never pull trailing items back.
+        let mut limit = next_max;
+        for (_, y) in &mut moved_items {
+            *y = y.min(limit);
+            limit = (*y - CONVEYOR_ITEM_SPACE).max(0.0);
+        }
+    }
+    let output = offset_position(tile.position, tile.rotation);
+    belt.advance(&mut moved_items, step, next_max, |item, x| {
+        if !accept_logistics_item_from(world, output, item, Some(tile.position), 0) {
+            return false;
+        }
+        if x != 0.0 {
+            if let Some(mut next) = world
+                .tiles
+                .get_mut(&output)
+                .filter(|t| is_plain_conveyor(t.block) && t.rotation == tile.rotation)
+            {
+                Belt::set_rear_offset(&mut next, x);
+            }
+        }
+        true
+    });
+    belt.clog(world, &tile, delta_ticks);
+    if let Some(mut conveyor) = world
+        .tiles
+        .get_mut(&key)
+        .filter(|t| t.generation == tile.generation && t.block == tile.block)
+    {
+        belt.store(&mut conveyor, moved_items);
+        return true;
+    }
+    false
+}
+
+/// Exercise logistics without driving the combat simulation.
+#[cfg(test)]
 pub(crate) fn simulate_logistics(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let mut keys: Vec<_> = world.tiles.iter().map(|tile| *tile.key()).collect();
-    keys.sort_unstable();
-    let mut changed = super::drilling::run(world, delta_ticks, power, true);
-    changed |= simulate_junctions(world, delta_ticks);
-    changed |= simulate_unloaders(world, delta_ticks);
-
-    for key in keys {
-        let Some(tile) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        if matches!(tile.block, 262 | 263) {
-            changed |= crate::network::buildings::bridge::advance(
-                world,
-                tile,
-                delta_ticks,
-                power.get(&key).copied().unwrap_or(0.),
-            );
-            continue;
-        }
-        if matches!(tile.block, 266 | 267) {
-            changed |= crate::network::buildings::router::advance(world, tile, delta_ticks);
-            continue;
-        }
-        let Some(speed) = item_transport_speed(tile.block, world.game_state.simulation_version)
-        else {
-            continue;
-        };
-        if is_plain_conveyor(tile.block) {
-            let mut moved_items = normalized_conveyor_items(&tile);
-            let mut belt = Belt::of(&tile, &moved_items);
-            if moved_items.is_empty() && belt.minimum == 1.0 && belt.clog_heat == 0. {
-                continue;
-            }
-            let raw_step = speed * (delta_ticks * tile.modifiers.time_scale);
-            let step = if tile.enabled && raw_step.is_finite() {
-                raw_step.max(0.0)
-            } else {
-                0.0
-            };
-            let next_max = aligned_conveyor_next_max(world, &tile);
-            if Belt::live(&tile).is_none() && next_max < 1.0 {
-                // A legacy save may have positions thousands of tiles beyond
-                // the exit. Include the downstream bound in this one-time
-                // repair. Live Java queues never pull trailing items back.
-                let mut limit = next_max;
-                for (_, y) in &mut moved_items {
-                    *y = y.min(limit);
-                    limit = (*y - CONVEYOR_ITEM_SPACE).max(0.0);
-                }
-            }
-            let output = offset_position(tile.position, tile.rotation);
-            belt.advance(&mut moved_items, step, next_max, |item, x| {
-                if !accept_logistics_item_from(world, output, item, Some(tile.position), 0) {
-                    return false;
-                }
-                if x != 0.0 {
-                    if let Some(mut next) = world
-                        .tiles
-                        .get_mut(&output)
-                        .filter(|t| is_plain_conveyor(t.block) && t.rotation == tile.rotation)
-                    {
-                        Belt::set_rear_offset(&mut next, x);
-                    }
-                }
-                true
-            });
-            belt.clog(world, &tile, delta_ticks);
-            if let Some(mut conveyor) = world.tiles.get_mut(&key) {
-                belt.store(&mut conveyor, moved_items);
-            }
-            changed = true;
-            continue;
-        }
-    }
+    let mut changed = begin_logistics(world, delta_ticks, power);
+    changed |= crate::network::buildings::activity::advance(
+        world,
+        delta_ticks,
+        routed_transport,
+        |tile| {
+            let energy = power.get(&tile.position).copied().unwrap_or(0.);
+            update_transport(world, tile, delta_ticks, energy)
+        },
+    );
     changed
 }

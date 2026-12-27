@@ -122,7 +122,7 @@ fn scenario(
                 store::deliver_liquid(&mut tile, turret(a.block).unwrap(), a.liquid, 1000.);
             }
         }
-        simulate_defenses(&w, &NOOP, 1., &power);
+        crate::network::buildings::activity::simulate_active_buildings(&w, &NOOP, 1., &power);
         simulate_projectiles(&w, &NOOP, 1.);
         for pos in KEYS {
             let tile = w.tiles.get(&pos).unwrap().clone();

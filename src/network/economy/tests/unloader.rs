@@ -116,9 +116,13 @@ fn run(data: &mut Vec<u8>, kind: i32) {
                 vec![0]
             };
         }
+        let before = world.tiles.get(&A).unwrap().transport_progress;
         simulate_unloaders(&world, dt);
-        data.write_f(world.tiles.get(&A).unwrap().transport_progress)
-            .unwrap();
+        let timer = world.tiles.get(&A).unwrap().transport_progress;
+        if !enabled {
+            assert_eq!(timer, before, "disabled timer in layout {kind} tick {tick}");
+        }
+        data.write_f(timer).unwrap();
         for p in [N, S] {
             data.write_s(world.tiles.get(&p).unwrap().stored_item)
                 .unwrap();

@@ -116,33 +116,23 @@ pub(crate) fn accept(t: &mut DynamicTile, dir: u8, item: i16, now: f32) -> bool 
     inserted
 }
 
-pub(crate) fn advance(world: &DynamicWorld, delta: f32) -> bool {
-    let mut keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| t.block == 261 && !t.junction_items.is_empty())
-        .map(|t| t.position)
-        .collect();
-    keys.sort_unstable();
-    let now = *world.game_state.simulation_time.read();
-    let mut changed = false;
-    for key in keys {
-        let Some(mut tile) = world.tiles.get(&key).map(|v| v.clone()) else {
-            continue;
-        };
-        let mut state = Junction::take(&mut tile, now);
-        state.update(world, &tile, now, delta);
-        let clock = state.clock;
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&key)
-            .filter(|t| t.generation == tile.generation && t.block == 261)
-        {
-            state.store(&mut live, clock);
-            changed = true;
-        }
+pub(crate) fn step(world: &DynamicWorld, mut tile: DynamicTile, delta: f32) -> bool {
+    if tile.junction_items.is_empty() {
+        return false;
     }
-    changed
+    let now = *world.game_state.simulation_time.read();
+    let mut state = Junction::take(&mut tile, now);
+    state.update(world, &tile, now, delta);
+    let clock = state.clock;
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&tile.position)
+        .filter(|t| t.generation == tile.generation && t.block == 261)
+    {
+        state.store(&mut live, clock);
+        return true;
+    }
+    false
 }
 
 pub(crate) fn write_tail(out: &mut Vec<u8>, t: &DynamicTile, now: f32) -> Result<()> {

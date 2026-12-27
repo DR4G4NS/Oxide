@@ -308,46 +308,33 @@ impl Unloader {
     }
 }
 
-pub(crate) fn advance(world: &DynamicWorld, delta: f32) -> bool {
-    let mut order: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|t| t.block == 270 && t.enabled)
-        .map(|t| (t.generation, t.position))
-        .collect();
-    order.sort_unstable();
-    let speed = transport(270).unwrap().speed;
-    let mut changed = false;
-    for (generation, pos) in order {
-        let Some(mut t) = world
-            .tiles
-            .get(&pos)
-            .filter(|q| q.generation == generation && q.block == 270)
-            .map(|q| q.clone())
-        else {
-            continue;
-        };
-        let mut timer = t.transport_progress + delta * t.modifiers.time_scale;
-        if !timer.is_finite() {
-            continue;
-        }
-        if timer >= speed {
-            let mut data = match t.building_data.take().map(|v| *v) {
-                Some(BuildingData::Unloader(data)) => data,
-                _ => Unloader::default(),
-            };
-            data.step(world, &t, &mut timer, speed);
-            t.building_data = Some(Box::new(BuildingData::Unloader(data)));
-        }
-        if let Some(mut live) = world
-            .tiles
-            .get_mut(&pos)
-            .filter(|q| q.block == 270 && q.generation == generation)
-        {
-            live.transport_progress = timer;
-            live.building_data = t.building_data;
-            changed = true;
-        }
+pub(crate) fn step(world: &DynamicWorld, mut t: DynamicTile, delta: f32) -> bool {
+    if !t.enabled {
+        return false;
     }
-    changed
+    let speed = transport(270).unwrap().speed;
+    let pos = t.position;
+    let generation = t.generation;
+    let mut timer = t.transport_progress + delta * t.modifiers.time_scale;
+    if !timer.is_finite() {
+        return false;
+    }
+    if timer >= speed {
+        let mut data = match t.building_data.take().map(|v| *v) {
+            Some(BuildingData::Unloader(data)) => data,
+            _ => Unloader::default(),
+        };
+        data.step(world, &t, &mut timer, speed);
+        t.building_data = Some(Box::new(BuildingData::Unloader(data)));
+    }
+    if let Some(mut live) = world
+        .tiles
+        .get_mut(&pos)
+        .filter(|q| q.block == 270 && q.generation == generation)
+    {
+        live.transport_progress = timer;
+        live.building_data = t.building_data;
+        return true;
+    }
+    false
 }

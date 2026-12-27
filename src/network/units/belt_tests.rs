@@ -7,8 +7,8 @@ use crate::{
             placement::after_placement,
         },
         codec::Writes,
-        combat::{simulate_defenses, terrain_drag},
-        economy::{offset_position, simulate_logistics},
+        combat::terrain_drag,
+        economy::{begin_logistics, offset_position},
         outbound::NOOP,
         world::{next_building_generation, DynamicTile},
     },
@@ -99,8 +99,10 @@ fn trace(version: SimulationVersion) {
                     integrate_world_velocity(&w, &NOOP, &mut u, dt, drag);
                     u.tick_statuses(dt);
                     w.enemies.insert(id, u.clone());
-                    simulate_logistics(&w, dt, &power);
-                    simulate_defenses(&w, &NOOP, dt, &power);
+                    begin_logistics(&w, dt, &power);
+                    crate::network::buildings::activity::simulate_active_buildings(
+                        &w, &NOOP, dt, &power,
+                    );
                     let heat = Belt::live(&w.tiles.get(&LOAD).unwrap()).map_or(0., |b| b.clog_heat);
                     for value in [u.x, u.y, u.velocity_x, u.velocity_y, heat] {
                         data.write_f(value).unwrap();

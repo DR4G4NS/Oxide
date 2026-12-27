@@ -249,7 +249,7 @@ pub(crate) fn ensure<'a>(tile: &'a mut DynamicTile, stats: &TurretStats) -> &'a 
 
 fn mirror(tile: &mut DynamicTile) {
     let stack = &tile.turret.as_ref().unwrap().magazine;
-    tile.ammo_units = stack.iter().map(|&(_, n)| f32::from(n)).sum();
+    tile.ammo_units = stack.iter().map(|&(_, n)| i32::from(n)).sum::<i32>() as f32;
     (tile.stored_item, tile.stored_amount) = stack
         .last()
         .and_then(|&(item, n)| {
