@@ -94,6 +94,7 @@ fn measure(r: &mut Bytes<'_>, block: i16, v: u8) -> Result<()> {
     }
     match block {
         308..=314 | 320..=322 if v == 0 => skip(r, 4)?,
+        323 | 324 if v == 0 => skip(r, stats.empty_tail - 4)?,
         5..=20 => {
             skip(r, 8)?;
             let n = r.read_b()?;

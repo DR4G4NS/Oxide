@@ -2,6 +2,7 @@
 //! counter advances. In particular the graph still gets the final fractional
 //! tick, even when the last item has already left the inventory.
 use super::{attributes, crafting, inventory_remove, stored_liquid_amount, support::lerp_delta};
+use crate::game::reactor::reactor;
 use crate::network::{
     combat::enemy::damage_building,
     outbound::FrameEmit,
@@ -21,11 +22,15 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub(crate) fn handles(id: i16) -> bool {
-    matches!(id,308..=314|320..=322)
+    matches!(id,308..=314|320..=324)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Run {
+    pub heat: f32,
+    pub instability: f32,
+    pub optional: f32,
     pub production: f32,
     pub time: f32,
     pub efficiency: f32,
@@ -36,6 +41,9 @@ pub struct Run {
 impl Default for Run {
     fn default() -> Self {
         Self {
+            heat: 0.,
+            instability: 0.,
+            optional: 0.,
             production: 0.,
             time: 0.,
             efficiency: 0.,
@@ -48,6 +56,10 @@ impl Default for Run {
 impl Run {
     pub(crate) fn valid(self, id: i16) -> bool {
         handles(id)
+            && self.heat.is_finite()
+            && self.heat >= 0.
+            && (0. ..=1.).contains(&self.instability)
+            && (0. ..=1.).contains(&self.optional)
             && self.production.is_finite()
             && self.time.is_finite()
             && (0. ..=1.).contains(&self.efficiency)
@@ -75,6 +87,10 @@ impl Run {
             };
         }
         let mut run = Self::default();
+        if matches!(t.block, 323 | 324) {
+            run.heat = t.output_liquid_amount.max(0.);
+            run.warmup = t.transport_progress.clamp(0., 1.);
+        }
         if t.production_progress > 0. && t.stored_item >= 0 {
             if let Some(kind) = fuel(t.block, t.stored_item) {
                 run.multiplier = kind.efficiency;
@@ -161,6 +177,10 @@ pub(super) fn production(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> f32 {
     let mut state = Run::load(t);
     let cheat = w.wave_rules.read().team_rule(t.team).cheat;
     sample(w, t, &mut state, dt, cheat, selected(t));
+    if t.block == 323 {
+        let heat = state.heat.max(super::heat::erekir_heat_at(w, t.position));
+        state.production *= (heat / reactor(323).unwrap().heat_required).clamp(0., 1.);
+    }
     state.production
 }
 
@@ -186,7 +206,13 @@ fn explosive_input(w: &DynamicWorld, t: &DynamicTile, dt: f32) -> bool {
     crate::engine::arc_rand::ArcRand::new(spark_seed(w, t.position)).next_float() < chance
 }
 
-fn advance(w: &DynamicWorld, out: &dyn FrameEmit, mut t: DynamicTile, delta: f32) -> bool {
+pub(super) fn advance(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    mut t: DynamicTile,
+    delta: f32,
+    received: f32,
+) -> bool {
     let stats = block_stats(t.block);
     let cheat = w.wave_rules.read().team_rule(t.team).cheat;
     let dt = delta * t.modifiers.time_scale;
@@ -211,7 +237,40 @@ fn advance(w: &DynamicWorld, out: &dyn FrameEmit, mut t: DynamicTile, delta: f32
             changed = true;
         }
     }
-    if let Some(defaults) = fuel(t.block, -1) {
+    if t.block == 323 {
+        let spec = reactor(t.block).unwrap();
+        // The variable reactor samples coolant before applying the heat
+        // scale. This also leaves the optional efficiency unscaled.
+        state.optional = state.efficiency;
+        if t.enabled || cheat {
+            let target = (state.heat / spec.heat_required).clamp(0., 1.);
+            let met = if target <= 0.000001 {
+                1.
+            } else {
+                (state.efficiency / target).clamp(0., 1.)
+            };
+            state.instability = if met >= 0.99999 {
+                super::heat::approach(state.instability, 0., 0.5 * delta)
+            } else {
+                super::heat::approach(state.instability, 1., spec.instability * (1. - met) * delta)
+            };
+            state.efficiency *= target;
+        }
+        if !cheat && state.efficiency > 0. {
+            let (id, rate) = recipe(t.block).unwrap().liquids[0];
+            let left = stored_liquid_amount(&t, id) - rate * (dt * state.efficiency);
+            set_liquid(&mut t, id, left.max(0.));
+            changed = true;
+        }
+        state.production = state.efficiency;
+        state.warmup = lerp_delta(
+            state.warmup,
+            f32::from(state.production > 0.),
+            spec.warmup,
+            delta,
+        );
+        state.heat = received;
+    } else if let Some(defaults) = fuel(t.block, -1) {
         let valid = state.efficiency > 0.;
         state.warmup = lerp_delta(state.warmup, f32::from(valid), defaults.warmup, delta);
         if valid {
@@ -235,6 +294,13 @@ fn advance(w: &DynamicWorld, out: &dyn FrameEmit, mut t: DynamicTile, delta: f32
             }
         }
         state.time -= dt / (stats.fuel_duration * state.duration);
+        if let Some(spec) = reactor(t.block) {
+            state.heat = super::heat::approach(
+                state.heat,
+                spec.heat_output * state.efficiency,
+                spec.heat_speed * dt * delta,
+            );
+        }
     } else {
         state.warmup = if t.enabled { state.production } else { 0. };
     }
@@ -266,7 +332,26 @@ fn advance(w: &DynamicWorld, out: &dyn FrameEmit, mut t: DynamicTile, delta: f32
     live.liquid_amount = t.liquid_amount;
     live.stored_item = t.stored_item;
     live.production_progress = state.time.max(0.) * (stats.fuel_duration * state.duration);
+    if matches!(t.block, 323 | 324) {
+        live.output_liquid_amount = state.heat;
+        live.transport_progress = state.warmup;
+    }
     live.building_data = Some(Box::new(BuildingData::LiveGenerator(state)));
+    let full = fuel(t.block, -1).is_some_and(|f| f.explode_on_full)
+        && recipe(t.block)
+            .unwrap()
+            .fluids
+            .iter()
+            .any(|&(id, _, _)| stored_liquid_amount(&live, id) >= stats.liquid_capacity - 0.01);
+    drop(live);
+    if state.instability >= 1. || full {
+        if damage_building(w, t.position, f32::MAX).is_some_and(|q| q.0) {
+            if let Ok(frame) = encode_build_destroyed_frame(t.position) {
+                out.broadcast(frame);
+            }
+        }
+        return true;
+    }
     changed || state != before
 }
 
@@ -274,7 +359,7 @@ pub(crate) fn run(w: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let mut keys: Vec<_> = w
         .tiles
         .iter()
-        .filter(|t| handles(t.block))
+        .filter(|t| handles(t.block) && t.block < 323)
         .map(|t| (t.generation, t.position))
         .collect();
     keys.sort_unstable();
@@ -288,7 +373,33 @@ pub(crate) fn run(w: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
         else {
             continue;
         };
-        changed |= advance(w, out, t, delta);
+        changed |= advance(w, out, t, delta, 0.);
     }
     changed
+}
+
+pub(crate) fn read_thermal(t: &mut DynamicTile, raw: &[u8], revision: u8) -> std::io::Result<()> {
+    use crate::network::codec::Reads;
+    let mut r = std::io::Cursor::new(raw);
+    let mut s = Run {
+        production: r.read_f()?,
+        time: if revision > 0 { r.read_f()? } else { 0. },
+        heat: r.read_f()?,
+        ..Default::default()
+    };
+    if t.block == 323 {
+        s.instability = r.read_f()?;
+        s.warmup = r.read_f()?;
+    }
+    if !s.valid(t.block) || !(0. ..=1.).contains(&s.warmup) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid reactor state",
+        ));
+    }
+    t.output_liquid_amount = s.heat;
+    t.transport_progress = s.warmup;
+    t.production_progress = s.time.max(0.) * block_stats(t.block).fuel_duration;
+    t.building_data = Some(Box::new(BuildingData::LiveGenerator(s)));
+    Ok(())
 }

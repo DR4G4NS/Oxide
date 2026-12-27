@@ -64,8 +64,6 @@ pub(crate) fn liquid_capacity(block: i16) -> Option<f32> {
         198 | 209 | 393..=397 => Some(10.0),
         296 => Some(50.0),
         299 => Some(150.0),
-        323 => Some(30.0),
-        324 => Some(80.0),
         336 => Some(30.0),
         338 => Some(40.0),
         385 => Some(40.0),

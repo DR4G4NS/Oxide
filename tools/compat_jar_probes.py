@@ -45,6 +45,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckThermalRoutes.java"),
          str(REPO_ROOT / "tools/inspect/CheckSeparators.java"),
          str(REPO_ROOT / "tools/inspect/CheckGenerators.java"),
+         str(REPO_ROOT / "tools/inspect/CheckReactors.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
@@ -57,6 +58,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/ExportFog.java"),
          str(REPO_ROOT / "tools/inspect/ExportProduction.java"),
          str(REPO_ROOT / "tools/inspect/ExportFuel.java"),
+         str(REPO_ROOT / "tools/inspect/ExportReactor.java"),
          str(REPO_ROOT / "tools/inspect/ExportColorStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportLiquidStats.java"),
          str(REPO_ROOT / "tools/inspect/ExportBulletStats.java"),
@@ -334,7 +336,7 @@ def main() -> int:
     if placement.returncode or placement.stdout != (REPO_ROOT / "src/game/block_placement.tsv").read_text():
         fail(f"Placement rules differ from initialized target JAR. {placement.stderr}")
     print("OK initialized placement groups")
-    for exporter, table in (("ExportFog", "fog"), ("ExportFuel", "fuel"), ("ExportProduction", "production_stats"), ("ExportEnvironmentStats", "environment_stats")):
+    for exporter, table in (("ExportFog", "fog"), ("ExportFuel", "fuel"), ("ExportReactor", "reactor"), ("ExportProduction", "production_stats"), ("ExportEnvironmentStats", "environment_stats")):
         generated = subprocess.run(
             ["java", "-cp", f"{jar_path}:{TOOLS_CLASSES}", exporter],
             capture_output=True, text=True,
@@ -469,6 +471,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_SEPARATOR_FIXTURES", [
             "separator_material_sequence_tracks_tile_seed_block_snapshots_and_save_versions",
         ], "CheckSeparators", f"OK separation build={target.build} cases=20 ticks=21600 snapshots=180 reloads=40 drops=817")
+        fixture_probe(jar_path, tmp_path, "OXIDE_REACTOR_FIXTURES", [
+            "reactor_trace_checks_temperature_coolant_restart_and_failure_tick",
+        ], "CheckReactors", f"OK reactors build={target.build} cases=16 ticks=12351 snapshots=100 reloads=24 failures=4")
         fixture_probe(jar_path, tmp_path, "OXIDE_GENERATOR_FIXTURES", [
             "generator_trace_compares_burn_filters_inputs_solar_and_thermal_state",
         ], "CheckGenerators", f"OK generators build={target.build} cases=60 ticks=57600 snapshots=480 reloads=120")

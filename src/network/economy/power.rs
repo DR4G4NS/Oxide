@@ -121,8 +121,6 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
             0.,
         ),
         429 => (0.0, 10.0, 0.0, 0.0),
-        323 => (300.0, 0.0, 0.0, 0.0),
-        324 => (140.0, 0.0, 0.0, 0.0),
         192 => (0.0, 1.0, 0.0, 0.0),
         195 => (0.0, 0.7, 0.0, 0.0),
         197 => (0.0, 0.7, 0.0, 0.0),
@@ -223,23 +221,6 @@ pub(crate) fn generator_efficiency(
             let fuel = active_cycle_item(tile, |item| item == 14).is_some() as u8 as f32;
             fuel * continuous_liquid_efficiency(tile, 3, 0.25, scaled_delta)
                 * tile.output_liquid_amount.clamp(0.0, 1.0).powi(5)
-        }
-        323 => {
-            // VariableReactor multiplies liquid efficiency by
-            // clamp(receivedHeat/maxHeat). DynamicTile persists its current
-            // heat in output_liquid_amount; the heat network value is used
-            // when available.
-            let heat = tile
-                .output_liquid_amount
-                .max(erekir_heat_at(world, tile.position));
-            continuous_liquid_efficiency(tile, 10, 9.0 / 60.0, scaled_delta)
-                * (heat / 150.0).clamp(0.0, 1.0)
-        }
-        324 => {
-            let item = active_cycle_item(tile, |item| item == 11).is_some() as u8 as f32;
-            item * continuous_liquid_efficiency(tile, 5, 80.0 / 60.0, scaled_delta).min(
-                continuous_liquid_efficiency(tile, 0, 10.0 / 60.0, scaled_delta),
-            )
         }
         409 => tile.output_liquid_amount.max(0.0),
         410 => 1.0,

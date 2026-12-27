@@ -160,6 +160,28 @@ pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &Enemy
 /// Carried and placed buildings go through the same onDestroyed effects.
 /// Deconstruction and schematic replacement do not trigger these events.
 pub(super) fn building_death(world: &DynamicWorld, tile: &DynamicTile) {
+    if matches!(tile.block, 323 | 324) && world.wave_rules.read().reactor_explosions {
+        if let Some(s) = crate::network::economy::generators::Run::get(tile) {
+            let spec = crate::game::reactor::reactor(tile.block).unwrap();
+            if (tile.block == 323 && s.heat > 0.)
+                || (tile.block == 324 && s.warmup >= spec.min_warmup)
+            {
+                let (x, y) = crate::network::economy::building_center(tile.position, tile.block);
+                world
+                    .game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .effects
+                    .push(TimedEffect {
+                        x,
+                        y,
+                        delay: 0.,
+                        action: DeathEffect::Reactor(tile.block),
+                    });
+            }
+        }
+    }
     if tile.block == 0 || !world.wave_rules.read().damage_explosions {
         return;
     }
@@ -337,6 +359,7 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
     let changed = !landed.is_empty() || !ready.is_empty();
     for TimedEffect { x, y, action, .. } in ready {
         match action {
+            DeathEffect::Reactor(id) => reactor_blast(world, out, x, y, id),
             DeathEffect::TileDamage {
                 team,
                 damage,
@@ -398,4 +421,64 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
         destroy(world, out, unit, true);
     }
     changed
+}
+
+fn reactor_blast(world: &DynamicWorld, out: &dyn FrameEmit, x: f32, y: f32, id: i16) {
+    let Some(s) = crate::game::reactor::reactor(id) else {
+        return;
+    };
+    blast::impact(
+        world,
+        out,
+        blast::Impact {
+            ignore: None,
+            x,
+            y,
+            damage: s.damage,
+            radius: s.radius as f32 * 8.,
+            crash: false,
+        },
+    );
+    if s.break_props {
+        let (cx, cy) = (super::world_to_tile(x), super::world_to_tile(y));
+        let r = s.radius;
+        for dx in -r..=r {
+            for dy in -r..=r {
+                let (tx, ty) = (cx + dx, cy + dy);
+                if dx * dx + dy * dy <= r * r && super::navigation_index(world, tx, ty).is_some() {
+                    crate::network::buildings::construction::break_prop(
+                        world,
+                        out,
+                        (tx << 16) | ty,
+                        -1,
+                    );
+                }
+            }
+        }
+    }
+    if s.puddle < 0 {
+        return;
+    }
+    for _ in 0..s.puddles {
+        let (angle, distance) = {
+            let mut state = world.game_state.extras.destruction.lock();
+            (
+                (state.rand.next_float() * 360.).to_radians(),
+                state.rand.next_float() * s.puddle_range,
+            )
+        };
+        let tx = super::world_to_tile(x + crate::game::arc_cos(angle) * distance);
+        let ty = super::world_to_tile(y + crate::game::arc_sin(angle) * distance);
+        if super::navigation_index(world, tx, ty).is_some() {
+            let pos = (tx << 16) | ty;
+            crate::network::buildings::spills::deposit(
+                world,
+                out,
+                pos,
+                pos,
+                s.puddle,
+                s.puddle_amount,
+            );
+        }
+    }
 }

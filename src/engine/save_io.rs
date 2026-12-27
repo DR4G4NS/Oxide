@@ -1419,7 +1419,7 @@ fn write_building_tail(
     // generateTime. ConsumeGenerator (combustion/thermal/steam/etc.) and
     // SolarGenerator inherit this exact tail. DynamicTile does not track
     // these animation values, so the official defaults (zero) are valid.
-    let generator = matches!(tile.block, 308..=316 | 320..=323);
+    let generator = matches!(tile.block, 315 | 316);
     if generator {
         let production_efficiency = if tile.block == 315 {
             (tile
@@ -1444,11 +1444,6 @@ fn write_building_tail(
     // variable reactor appends three values (heat, instability, warmup).
     match tile.block {
         315 | 316 => out.extend_from_slice(&tile.output_liquid_amount.max(0.0).to_be_bytes()),
-        323 => {
-            out.extend_from_slice(&0.0f32.to_be_bytes());
-            out.extend_from_slice(&0.0f32.to_be_bytes());
-            out.extend_from_slice(&0.0f32.to_be_bytes());
-        }
         228 | 229 | 239 => out.push(u8::from(tile.door_open)),
         5..=20 => write_construct_build_tail(out, tile)?,
         244 => out.extend_from_slice(&tile.shield.to_be_bytes()),
@@ -1587,7 +1582,7 @@ fn write_building_state(
     if !stats.has_building
         || matches!(tile.block,
         5..=20 | 228 | 229 | 239 | 244 | 249 | 251 | 252 | 281 | 282 |
-        315 | 316 | 323 | 335 | 336 | 377..=396)
+        315 | 316 | 335 | 336 | 377..=396)
         || crate::game::turrets::turret(tile.block).is_some()
         || (!stats.has_items && !tile.inventory.is_empty() && (216..=243).contains(&tile.block))
     {
@@ -1664,7 +1659,7 @@ pub(crate) fn apply_msav_building_tail_revision(
     extra: &[u8],
     revision: u8,
 ) -> std::io::Result<()> {
-    if extra.is_empty() {
+    if extra.is_empty() && !matches!(tile.block, 323 | 324) {
         return Ok(());
     }
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
@@ -1697,6 +1692,7 @@ pub(crate) fn apply_msav_building_tail_revision(
         432..=434 | 443 => crate::network::buildings::processor::read_tail(tile, extra, revision),
         426 | 427 if revision >= 1 => crate::network::buildings::landing::read_launch(tile, extra),
         428 if !extra.is_empty() => crate::network::buildings::landing::read(tile, extra, revision),
+        323 | 324 => crate::network::economy::generators::read_thermal(tile, extra, revision),
         308..=314 | 320..=322 => {
             if extra.len() < if revision == 0 { 4 } else { 8 } {
                 return Err(Error::new(

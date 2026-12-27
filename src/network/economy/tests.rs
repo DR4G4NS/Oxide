@@ -11598,6 +11598,7 @@ fn write_production_sensors(w: &DynamicWorld, key: i32, progress: bool, trace: &
 }
 
 mod generators;
+mod reactors;
 mod separators;
 
 /// A payload carries the same versioned Building.writeAll body. Decode it

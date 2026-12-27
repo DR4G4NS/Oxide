@@ -730,7 +730,7 @@ pub fn spawn_world_simulation(
             // Erekir simulation (round 26): ducts, heat network, beam drills
             // and Erekir turrets.
             dirty |= simulate_erekir_ducts(&world, delta, &power);
-            dirty |= simulate_heat_network(&world, delta, &power);
+            dirty |= crate::network::economy::heat::advance(&world, &connections, delta, &power);
             dirty |= simulate_erekir_drills(&world, delta, &power);
             dirty |= simulate_erekir_assemblers(&world, &connections, delta, &power);
             dirty |= simulate_erekir_crafters(&world, delta, &power);

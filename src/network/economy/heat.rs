@@ -5,6 +5,7 @@ use super::{
     crafting::{self, Craft},
     offset_position,
 };
+use crate::network::outbound::FrameEmit;
 use crate::{
     game::{
         content::{block_placement, block_stats},
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn handles(id: i16) -> bool {
-    matches!(id,201..=208|210|212..=215|418)
+    matches!(id,201..=208|210|212..=215|323|324|418)
 }
 fn conductor(id: i16) -> bool {
     matches!(id, 206..=208)
@@ -55,6 +56,9 @@ pub(super) fn legacy(t: &DynamicTile) -> f32 {
     }
 }
 pub(crate) fn sense(t: &DynamicTile) -> f32 {
+    if let Some(run) = super::generators::Run::get(t) {
+        return run.heat;
+    }
     if let Some(c) = Craft::get(t) {
         return c.heat;
     }
@@ -104,12 +108,36 @@ struct Network {
 }
 impl Network {
     fn new(w: &DynamicWorld, extra: Option<i32>) -> Self {
-        let nodes: HashMap<i32, DynamicTile> = w
-            .tiles
-            .iter()
-            .filter(|t| handles(t.block) || Some(t.position) == extra)
-            .map(|t| (t.position, t.clone()))
-            .collect();
+        // Read-only queries need just the consumer and its immediate
+        // neighbors. The footprint index is built before the first tick
+        // and updated by placement and removal.
+        let nodes: HashMap<i32, DynamicTile> = if let Some(k) =
+            extra.filter(|_| !w.tile_footprint.is_empty())
+        {
+            let mut result = HashMap::new();
+            if let Some(consumer) = w.tiles.get(&k).map(|t| t.clone()) {
+                let cells = block_footprint(w, k, consumer.block).unwrap_or_else(|| vec![k]);
+                for p in cells {
+                    for side in 0..4 {
+                        let cell = offset_position(p, side);
+                        let other = w.tile_footprint.get(&cell).map_or(cell, |origin| *origin);
+                        if other != k && !result.contains_key(&other) {
+                            if let Some(input) = w.tiles.get(&other).filter(|q| handles(q.block)) {
+                                result.insert(other, input.clone());
+                            }
+                        }
+                    }
+                }
+                result.insert(k, consumer);
+            }
+            result
+        } else {
+            w.tiles
+                .iter()
+                .filter(|t| handles(t.block) || Some(t.position) == extra)
+                .map(|t| (t.position, t.clone()))
+                .collect()
+        };
         let mut cells = HashMap::new();
         let mut body = HashMap::new();
         for (&k, t) in &nodes {
@@ -125,7 +153,7 @@ impl Network {
         }
         let mut links = HashMap::new();
         for (&k, t) in &nodes {
-            if block_stats(t.block).heat_output > 0. {
+            if t.block == 324 || block_stats(t.block).heat_output > 0. {
                 continue;
             }
             let mut contacts = HashMap::new();
@@ -141,7 +169,9 @@ impl Network {
             for (source, points) in contacts {
                 let input = &nodes[&source];
                 let stats = block_stats(input.block);
-                if input.team != t.team || !conductor(input.block) && stats.heat_output <= 0. {
+                if input.team != t.team
+                    || !conductor(input.block) && input.block != 324 && stats.heat_output <= 0.
+                {
                     continue;
                 }
                 let split = recipe(input.block).is_some_and(|r| r.split);
@@ -265,6 +295,14 @@ pub(crate) fn simulate_heat_network(
     delta: f32,
     power: &HashMap<i32, f32>,
 ) -> bool {
+    advance(w, &crate::network::outbound::NOOP, delta, power)
+}
+pub(crate) fn advance(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    delta: f32,
+    power: &HashMap<i32, f32>,
+) -> bool {
     let mut net = Network::new(w, None);
     let mut order: Vec<_> = net.nodes.keys().copied().collect();
     order.sort_unstable_by_key(|k| (net.nodes[k].generation, *k));
@@ -284,6 +322,12 @@ pub(crate) fn simulate_heat_network(
                 update_heat_source(&mut tile, delta);
                 net.nodes.insert(k, tile.clone());
                 changed = true;
+            }
+        } else if matches!(t.block, 323 | 324) {
+            let received = if t.block == 323 { net.input(k) } else { 0. };
+            changed |= super::generators::advance(w, out, t, delta, received);
+            if let Some(after) = w.tiles.get(&k) {
+                net.nodes.insert(k, after.clone());
             }
         } else if conductor(t.block) {
             if t.enabled {

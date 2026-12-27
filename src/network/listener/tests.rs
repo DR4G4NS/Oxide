@@ -12369,6 +12369,7 @@ fn runtime_built_core_registers_team_and_reregisters_on_destroy() {
     assert_eq!(re.position, pos_b, "team re-registers to surviving core");
 }
 
+#[test]
 fn enemy_splash_core_destruction_also_emits_game_over_call_packet() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     let (packet_tx, mut packet_rx) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
@@ -14196,6 +14197,7 @@ fn simulation_delta_from_elapsed_matches_official_frame_delta() {
     }
 }
 
+#[test]
 fn pvp_assign_team_alternates_sharded_blue() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     // Register the teams the map actually owns (SOL-004): sharded (1),

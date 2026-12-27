@@ -41,8 +41,9 @@ pub(crate) fn finish(
     // The disabled branch clears both, even for buildings without consumers.
     let efficiency = if tile.enabled { efficiency } else { 0 };
     out.write_b(efficiency)?;
-    // Heat-scaled turret efficiency is applied after optional consumption.
-    let sampled = tile.enabled && crate::game::turrets::turret(tile.block).is_some();
+    // Turrets and flux reactors scale efficiency after optional consumption.
+    let sampled =
+        tile.enabled && (crate::game::turrets::turret(tile.block).is_some() || tile.block == 323);
     out.write_b(if sampled {
         optional
     } else {

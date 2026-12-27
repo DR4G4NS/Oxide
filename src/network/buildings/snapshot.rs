@@ -148,12 +148,8 @@ pub fn encode_dynamic_tile_sync(
         encode_power_node_sync(output, tile, power, world)
     } else if tile.block == 305 {
         encode_simple_wall_sync(output, tile)
-    } else if matches!(tile.block, 308..=316 | 320..=322) {
+    } else if matches!(tile.block,308..=316|320..=324) {
         encode_power_generator_sync(output, tile, power)
-    } else if tile.block == 323 {
-        encode_variable_reactor_sync(output, tile, power)
-    } else if tile.block == 324 {
-        encode_heater_generator_sync(output, tile, power)
     } else if matches!(tile.block, 339..=344) {
         encode_core_sync(output, tile, world)
     } else if crate::game::turrets::support(tile.block).is_some() || matches!(tile.block, 384 | 385)
@@ -755,38 +751,6 @@ pub fn encode_power_node_sync(
     }
     output.write_f(status)?;
     super::base::finish(output, tile, 255, 255)?;
-    Ok(())
-}
-
-pub fn encode_variable_reactor_sync(
-    output: &mut Vec<u8>,
-    tile: &DynamicTile,
-    power: &std::collections::HashMap<i32, f32>,
-) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    // VariableReactorBuild.write: PowerGenerator (productionEfficiency,
-    // generateTime) + f32 heat + f32 instability + f32 warmup.
-    encode_basic_modules_sync(output, tile, power, false, true, true)?;
-    output.write_f(0.0)?; // productionEfficiency
-    output.write_f(0.0)?; // generateTime
-    output.write_f(tile.output_liquid_amount.max(0.0))?; // heat
-    output.write_f(0.0)?; // instability
-    output.write_f(tile.transport_progress.clamp(0.0, 1.0))?; // warmup
-    Ok(())
-}
-
-pub fn encode_heater_generator_sync(
-    output: &mut Vec<u8>,
-    tile: &DynamicTile,
-    power: &std::collections::HashMap<i32, f32>,
-) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    // HeaterGeneratorBuild.write: ConsumeGenerator (PowerGenerator fields) +
-    // f32 heat.
-    encode_basic_modules_sync(output, tile, power, true, true, true)?;
-    output.write_f(0.0)?; // productionEfficiency
-    output.write_f(0.0)?; // generateTime
-    output.write_f(tile.output_liquid_amount.max(0.0))?; // heat
     Ok(())
 }
 
@@ -1941,8 +1905,9 @@ pub fn encode_power_generator_sync(
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    let has_items = matches!(tile.block, 308 | 310..=312 | 315 | 316);
-    let has_liquids = matches!(tile.block, 310 | 311 | 315 | 316 | 320..=322);
+    let stats = game_content::block_stats(tile.block);
+    let has_items = stats.has_items;
+    let has_liquids = stats.has_liquids;
     // Official moduleBitmask() always sets 1<<3 (8).
     let module_bits = 2u8 | u8::from(has_items) | (u8::from(has_liquids) << 2) | 8;
     let production_efficiency = if tile.block == 308 {
@@ -2002,7 +1967,8 @@ pub fn encode_power_generator_sync(
         .clamp(0.0, 1.0);
     // A producer-only PowerModule keeps its own status. Legacy tiles
     // without a generator sample still use the caller's graph estimate.
-    let status = if super::base::generator_state(tile).is_some() {
+    let status = if matches!(tile.block, 323 | 324) || super::base::generator_state(tile).is_some()
+    {
         tile.power_stored
     } else {
         status
@@ -2015,17 +1981,27 @@ pub fn encode_power_generator_sync(
             write_liquid_module(output, tile)?;
         }
     }
-    let sample = crate::network::economy::generators::Run::get(tile).map_or_else(
+    let run = crate::network::economy::generators::Run::get(tile);
+    let sample = run.map_or_else(
         || f32::from(super::base::generator_running(tile)),
-        |run| run.efficiency,
+        |r| r.efficiency,
     );
-    super::base::finish(output, tile, (sample * 255.) as u8, 255)?;
+    let optional = if tile.block == 323 {
+        run.map_or(sample, |r| r.optional)
+    } else {
+        sample
+    };
+    super::base::finish(output, tile, (sample * 255.) as u8, (optional * 255.) as u8)?;
     let (eff, time) =
         super::base::generator_state(tile).unwrap_or((production_efficiency, generate_time));
     output.write_f(eff)?;
     output.write_f(time)?;
-    if matches!(tile.block, 315 | 316) {
-        output.write_f(tile.output_liquid_amount.max(0.0))?; // heat/warmup
+    if matches!(tile.block, 315 | 316 | 323 | 324) {
+        output.write_f(tile.output_liquid_amount.max(0.))?;
+    }
+    if tile.block == 323 {
+        output.write_f(run.map_or(0., |r| r.instability))?;
+        output.write_f(run.map_or(tile.transport_progress.clamp(0., 1.), |r| r.warmup))?;
     }
     Ok(())
 }
