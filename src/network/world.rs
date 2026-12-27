@@ -1542,6 +1542,7 @@ pub(crate) const fn default_update_building() -> bool {
     true
 }
 
+pub(crate) use crate::state::strategy::BuilderRef;
 pub use crate::state::strategy::UnitBuildPlan;
 
 impl EnemyUnit {

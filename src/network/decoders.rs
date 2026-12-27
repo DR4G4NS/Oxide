@@ -94,7 +94,7 @@ pub fn decode_client_snapshot(payload: &[u8]) -> std::io::Result<ClientSnapshot>
                     "unknown build plan block",
                 ));
             }
-            let rotation = input.read_b()? % 4;
+            let rotation = crate::game::content::plan_rotation(block, input.read_b()?);
             let has_config = input.read_b()? == 1;
             let raw = read_typeio_object_raw(&mut input)?;
             let config = if has_config { raw } else { vec![0] };

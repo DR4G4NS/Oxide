@@ -14,7 +14,7 @@ use crate::{
 fn begin(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    u: &EnemyUnit,
+    u: work::Worker,
     plan: &UnitBuildPlan,
     pos: i32,
 ) -> Option<Site> {
@@ -156,7 +156,7 @@ pub(super) fn credit(
 fn finish(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    u: &EnemyUnit,
+    u: work::Worker,
     pos: i32,
     block: i16,
     occupied: Vec<i32>,
@@ -180,7 +180,7 @@ fn finish(
 pub(super) fn advance(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    u: &EnemyUnit,
+    u: work::Worker,
     p: &UnitBuildPlan,
     speed: f32,
 ) -> Progress {
@@ -188,6 +188,38 @@ pub(super) fn advance(
     let pos = existing
         .as_ref()
         .map_or_else(|| base_origin(world, p.position), |t| t.position);
+    if let Some(t) = existing
+        .as_ref()
+        .filter(|t| is_construct_block(t.block) && t.team == u.team)
+    {
+        if let Ok(block) = i16::try_from(t.stored_amount) {
+            work::claim_idle(world, u.team, pos, block);
+        }
+    }
+    if matches!(u.id, BuilderRef::Building(_))
+        && existing
+            .as_ref()
+            .is_some_and(|v| v.team == u.team && is_construct_block(v.block))
+    {
+        let turn = work::Turn::Tower(u, speed);
+        let pending = world.pending_breaks.get(&pos).map(|v| v.clone());
+        let build = world.pending_builds.get(&pos).map(|v| v.clone());
+        let rules = world.wave_rules.read().clone();
+        let helped = if let Some(op) = pending.filter(|v| v.team == u.team && active(world, v)) {
+            Some(advance_break(world, out, op, &rules, turn))
+        } else {
+            build
+                .filter(|b| b.activity == BuildActivity::Deconstruct && b.team == u.team)
+                .map(|b| advance_site(world, out, b, &rules, turn, 0.))
+        };
+        if let Some(changed) = helped {
+            return if changed {
+                Progress::Building
+            } else {
+                Progress::Blocked
+            };
+        }
+    }
     if world.pending_breaks.contains_key(&pos) || world.pending_builds.contains_key(&pos) {
         return Progress::Blocked;
     }
@@ -235,7 +267,7 @@ pub(super) fn advance(
     let amount = if cost <= 0. {
         1.
     } else {
-        1. / cost * speed * rules.build_speed_for(u.team).max(0.)
+        1. / cost * speed * u.multiplier * rules.build_speed_for(u.team).max(0.)
     };
     let next = (before - amount).clamp(0., 1.);
     let done = next <= 0. || work::unrestricted(world);

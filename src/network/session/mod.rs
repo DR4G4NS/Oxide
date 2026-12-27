@@ -873,11 +873,13 @@ pub async fn handle_tcp(
                     }
                     crate::network::wire::client_snapshot::publish_input(&world, player);
                     if alive
-                        && matches!(
-                            player.controlled_unit,
-                            crate::network::world::ControlledUnit::Core
-                                | crate::network::world::ControlledUnit::Standard(_)
-                        )
+                        && player
+                            .controlled_unit
+                            .building_position()
+                            .is_none_or(|pos| {
+                                crate::network::buildings::build_tower::pilot(&world, pos, player)
+                                    .is_some()
+                            })
                     {
                         if snapshot.plans.iter().any(|plan| plan.breaking) {
                             crate::network::buildings::construction::record_break_plan_seen();

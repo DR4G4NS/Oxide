@@ -31,6 +31,10 @@ public final class InspectBlockPlacement {
         Map<Class<?>,Integer> family = new HashMap<>();
         System.out.println("# ID size group replaceable alwaysReplace rotate quickRotate privileged anyReplace subclass kind synthetic allowRepair instantBuild breakable overlap canPickUp canCreatePayload");
         for (Block block : Vars.content.blocks()) {
+            for (int r = 0; r < 4; r++) {
+                if (block.planRotation(r) != (block.rotate ? r : 0))
+                    throw new AssertionError("unexpected plan rotation for " + block.name);
+            }
             int id=block.subclass==null?-1:family.computeIfAbsent(block.subclass, key->(int)block.id);
             boolean pickup=block.hasBuilding() && block.newBuilding().create(block,mindustry.game.Team.sharded).canPickup();
             System.out.printf(Locale.ROOT,"%d\t%d\t%s\t%b\t%b\t%b\t%b\t%b\t%b\t%d\t%s\t%b\t%b\t%b\t%b\t%s\t%b\t%b%n",

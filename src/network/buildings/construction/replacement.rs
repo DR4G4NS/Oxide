@@ -108,7 +108,7 @@ pub(super) fn fits(
 pub(super) fn reuse(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    unit: i32,
+    unit: BuilderRef,
     team: u8,
     pos: i32,
     block: i16,

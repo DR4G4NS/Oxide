@@ -4,6 +4,46 @@ use super::*;
 use crate::game::content::{block_build_time, block_requirements, block_size};
 use crate::network::outbound::FrameEmit;
 
+/// A unit and an internal BuildTurret proxy share the construction ledger.
+#[derive(Clone, Copy)]
+pub(crate) struct Worker {
+    pub id: BuilderRef,
+    pub team: u8,
+    /// Applied after the base build speed. Pre-multiplying the two
+    /// changes the last bit on boosted and partially powered builders.
+    pub multiplier: f32,
+}
+
+/// The player owns the queue. A tower can perform the final update on
+/// the same site without taking control of that player's future plans.
+pub(super) enum Turn {
+    Player(f32),
+    Tower(Worker, f32),
+}
+
+impl Turn {
+    pub(super) fn resolve(
+        self,
+        w: &DynamicWorld,
+        p: &SessionPlayer,
+        team: u8,
+        rules: &WaveRules,
+    ) -> (BuilderRef, Option<player::Builder>, f32) {
+        match self {
+            Self::Player(rate) => (
+                session_builder_ref(p),
+                player::Builder::resolve(w, p, team),
+                rate,
+            ),
+            Self::Tower(worker, speed) => (
+                worker.id,
+                Some(player::Builder::helper(speed, worker.multiplier)),
+                rules.build_speed_for(team).max(0.),
+            ),
+        }
+    }
+}
+
 pub(crate) struct Site {
     pub position: i32,
     pub block: i16,
@@ -49,9 +89,12 @@ fn matches_plan(tile: &DynamicTile, team: u8, p: &UnitBuildPlan) -> bool {
 /// fit the live footprint and respect core protection and placement limits.
 pub(crate) fn valid(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
     if let Some(shared) = world.pending_builds.get(&p.position) {
-        return shared.team == team
-            && shared.block == p.block
-            && shared.activity == BuildActivity::Place;
+        if shared.team != team || shared.block != p.block {
+            return false;
+        }
+        if shared.activity != BuildActivity::Idle {
+            return shared.activity == BuildActivity::Place;
+        }
     }
     if let Some(t) = dynamic_at(world, p.position) {
         if is_construct_block(t.block) {
@@ -102,13 +145,7 @@ pub(crate) fn unrestricted(world: &DynamicWorld) -> bool {
         || world.wave_rules.read().infinite_resources
 }
 
-fn begin(
-    world: &DynamicWorld,
-    out: &dyn FrameEmit,
-    u: &EnemyUnit,
-    p: &UnitBuildPlan,
-    cells: Vec<i32>,
-) {
+fn begin(world: &DynamicWorld, out: &dyn FrameEmit, u: Worker, p: &UnitBuildPlan, cells: Vec<i32>) {
     let site = Site {
         position: p.position,
         block: p.block,
@@ -204,11 +241,60 @@ pub(crate) fn advance(
     p: &UnitBuildPlan,
     speed: f32,
 ) -> Progress {
+    contribute(
+        world,
+        out,
+        Worker {
+            id: u.id.into(),
+            multiplier: 1.,
+            team: u.team,
+        },
+        p,
+        speed,
+    )
+}
+
+/// A disconnected player or a native save can leave an idle entry.
+/// After verifying the live site, let an autonomous builder take over
+/// its existing material ledger. An active player keeps the reservation.
+pub(super) fn claim_idle(world: &DynamicWorld, team: u8, pos: i32, block: i16) {
+    world.pending_builds.remove_if(&pos, |_, pending| {
+        pending.activity == BuildActivity::Idle && pending.team == team && pending.block == block
+    });
+}
+
+pub(crate) fn contribute(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: Worker,
+    p: &UnitBuildPlan,
+    speed: f32,
+) -> Progress {
     if p.breaking {
         return super::dismantle::advance(world, out, u, p, speed);
     }
     let rules = world.wave_rules.read().clone();
     let rate = rules.build_speed_for(u.team).max(0.);
+    let active = world
+        .tiles
+        .get(&p.position)
+        .is_some_and(|t| matches_plan(&t, u.team, p));
+    if active {
+        claim_idle(world, u.team, p.position, p.block);
+    }
+    if active && matches!(u.id, BuilderRef::Building(_)) {
+        let shared = world.pending_builds.get(&p.position).map(|b| b.clone());
+        if let Some(b) = shared {
+            if b.team != u.team || b.block != p.block || b.activity != BuildActivity::Place {
+                return Progress::Blocked;
+            }
+            return if advance_site(world, out, b, &rules, Turn::Tower(u, speed), 0.) {
+                Progress::Building
+            } else {
+                Progress::Blocked
+            };
+        }
+    }
     if let Some(mut pending) = world.pending_builds.get_mut(&p.position) {
         if pending.team != u.team
             || pending.block != p.block
@@ -217,13 +303,9 @@ pub(crate) fn advance(
             return Progress::Invalid;
         }
         // Player progress is measured in Alpha ticks.
-        pending.assist_progress += speed * rate / 0.5;
+        pending.assist_progress += speed * u.multiplier * rate / 0.5;
         return Progress::Building;
     }
-    let active = world
-        .tiles
-        .get(&p.position)
-        .is_some_and(|t| matches_plan(&t, u.team, p));
     let instant =
         rules.infinite_resources || world.game_state.infinite_resources.load(Ordering::Relaxed);
     let free = instant || rules.team_rule(u.team).infinite_resources;
@@ -269,7 +351,7 @@ pub(crate) fn advance(
     }
     let cost = block_build_time(p.block) * rules.build_cost_multiplier;
     let step = if cost > 0. {
-        1. / cost * speed * rate
+        1. / cost * speed * u.multiplier * rate
     } else {
         1.
     };

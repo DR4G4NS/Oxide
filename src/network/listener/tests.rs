@@ -2975,18 +2975,22 @@ fn build_plan_with_null_config_is_decoded() {
     }
 
     let rotation = bytes.len() - 19;
-    bytes[rotation] = 254; // -2, normalized to 2 by TypeIO.readPlan
-    let snapshot = decode_client_snapshot(&bytes).unwrap();
-    assert_eq!(
-        snapshot.plans,
-        vec![BuildPlan {
-            breaking: false,
-            position: (41 << 16) | 100,
-            block: 10,
-            rotation: 2,
-            config: vec![0],
-        }]
-    );
+    // TypeIO wraps -2 before BuildPlan applies the block's rotation policy.
+    bytes[rotation] = 254;
+    for (block, expected) in [(10i16, 0), (257, 2)] {
+        bytes[rotation - 2..rotation].copy_from_slice(&block.to_be_bytes());
+        let snapshot = decode_client_snapshot(&bytes).unwrap();
+        assert_eq!(
+            snapshot.plans,
+            vec![BuildPlan {
+                breaking: false,
+                position: (41 << 16) | 100,
+                block,
+                rotation: expected,
+                config: vec![0],
+            }]
+        );
+    }
     bytes.push(0);
     assert!(decode_client_snapshot(&bytes).is_err());
     bytes.pop();

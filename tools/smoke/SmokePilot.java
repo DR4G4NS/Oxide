@@ -17,7 +17,9 @@ final class SmokePilot {
     private static final int SITE=(45<<16)|100, CORE=(40<<16)|100;
     private final Path folder;
     private final String me,peer,pilot;
-    private final boolean owner;
+    private final boolean owner,builder;
+    private static final int WORK=(51<<16)|100;
+    private int placed,broken;
     private int watch,original,replacement,spawns,waiting,post;
     private boolean ready,started,claimed,removed,rebuilt;
     private Throwable problem;
@@ -29,6 +31,7 @@ final class SmokePilot {
         peer=me.equals("target")?"previous":"target";
         pilot=args[3];
         owner=me.equals(pilot);
+        builder=args.length>4 && args[4].equals("builder");
     }
     private void meet(String stage)throws Exception{
         Files.createFile(folder.resolve(stage+"-"+me));
@@ -51,11 +54,24 @@ final class SmokePilot {
         }catch(Throwable e){problem=e;}
         notifyAll();
     }
+    private void checkAuthor(Unit unit) {
+        if(!(unit instanceof BlockUnitc proxy) || proxy.tile()==null || proxy.tile().pos()!=SITE ||
+                proxy.tile().block!=Blocks.buildTower)
+            problem=new AssertionError("builder reference did not resolve to the build tower");
+    }
     synchronized void removed(DeconstructFinishCallPacket packet){
+        if(builder && packet.tile!=null && packet.tile.pos()==WORK && packet.block==Blocks.copperWall){
+            checkAuthor(packet.builder);
+            broken++;
+        }
         if(packet.tile!=null && packet.tile.pos()==SITE && packet.block==Blocks.duo)removed=true;
         notifyAll();
     }
     synchronized void rebuilt(ConstructFinishCallPacket packet){
+        if(builder && packet.tile!=null && packet.tile.pos()==WORK && packet.block==Blocks.copperWall){
+            checkAuthor(packet.builder);
+            placed++;
+        }
         if(removed && packet.tile!=null && packet.tile.pos()==SITE && packet.block==Blocks.duo)rebuilt=true;
         notifyAll();
     }
@@ -87,7 +103,7 @@ final class SmokePilot {
             if(current instanceof BlockUnitc block){
                 if(block.tile()==null||block.tile().pos()!=SITE||ship!=null)throw new AssertionError("unexpected control");
                 if(waiting>0)throw new AssertionError("retained control of replacement");
-                last="duo";
+                last=builder?"build-tower":"duo";
                 claimed=true;
             }else if(current==null){
                 if(ship!=null)throw new AssertionError("phantom core avatar");
@@ -137,13 +153,37 @@ final class SmokePilot {
         meet("first");
         if(owner){
             var tower=Vars.world.build(SITE);
-            if(tower==null||tower.block!=Blocks.duo)throw new AssertionError("missing Duo");
+            if(tower==null||tower.block!=(builder?Blocks.buildTower:Blocks.duo))
+                throw new AssertionError("missing controlled building");
             var control=new UnitControlCallPacket();
             control.unit=((ControlBlock)tower).unit();
             client.sendTCP(control);
         }
         until("control",()->claimed);
         meet("control");
+        if(builder){
+            if(owner){
+                var create=SmokeJoin1597.snapshot(client,1,1);
+                create.plans.clear();
+                create.plans.add(new BuildPlan(51,100,0,Blocks.copperWall,null));
+                client.sendUDP(create);
+            }
+            until("built by tower",()->placed>0);
+            meet("built");
+            if(owner){
+                var dismantle=SmokeJoin1597.snapshot(client,2,2);
+                dismantle.plans.clear();
+                dismantle.plans.add(new BuildPlan(51,100));
+                client.sendUDP(dismantle);
+            }
+            until("dismantled by tower",()->broken>0);
+            meet("dismantled");
+            if(spawns!=0||waiting!=0||placed!=1||broken!=1||problem!=null||!client.isConnected())
+                throw new AssertionError("tower pilot lost control or duplicated work",problem);
+            System.out.println("SMOKE_OK builder client="+Version.buildString()+" owner="+pilot+
+                " tower="+SITE+" placed="+placed+" removed="+broken+" spawns="+spawns);
+            return;
+        }
         if(!owner)client.sendUDP(SmokeJoin1597.snapshot(client,1,2));
         until("vacant",()->removed && waiting>0);
         if(owner)stale(client,1);

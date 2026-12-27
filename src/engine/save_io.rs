@@ -1425,6 +1425,8 @@ fn write_building_base(
         }
     }
     let efficiency = match tile.block {
+        252 => (crate::network::buildings::build_tower::sample(tile) * 255.) as u8,
+        393..=395 => (crate::network::economy::assembly::sample(tile) * 255.) as u8,
         382 | 383 | 389..=392 => (tile.payload_progress.clamp(0.0, 1.0) * 255.0) as u8,
         308..=316 | 320..=324 if !crate::network::buildings::base::generator_running(tile) => 0,
         _ if block.power_usage > 0. => (tile.power_stored.clamp(0., 1.) * 255.) as u8,
@@ -1447,7 +1449,7 @@ fn write_building_tail(
         244 => out.extend_from_slice(&tile.shield.to_be_bytes()),
         251 => out.extend_from_slice(&tile.production_progress.to_be_bytes()),
         384 | 385 => out.extend_from_slice(&tile.mass_driver_rotation.to_be_bytes()),
-        252 => write_build_tower_tail(out, tile)?,
+        252 => crate::network::buildings::build_tower::write(out, tile)?,
         377..=383 | 386..=396 => {
             crate::network::buildings::unit_block::write_tail(out, tile, world)?
         }
@@ -1534,26 +1536,6 @@ fn apply_force_projector_tail(
     tile.transport_progress = radius;
     tile.ammo_units = warmup;
     tile.output_liquid_amount = phase;
-    Ok(())
-}
-
-fn write_build_tower_tail(
-    out: &mut Vec<u8>,
-    tile: &crate::network::world::DynamicTile,
-) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    out.write_f(tile.mass_driver_rotation)?;
-    out.write_s(0)?; // TypeIO.writePlans empty
-    Ok(())
-}
-
-fn apply_build_tower_tail(
-    tile: &mut crate::network::world::DynamicTile,
-    extra: &[u8],
-) -> std::io::Result<()> {
-    use crate::network::codec::Reads;
-    let mut cursor = std::io::Cursor::new(extra);
-    tile.mass_driver_rotation = cursor.read_f().unwrap_or(90.0);
     Ok(())
 }
 
@@ -1768,7 +1750,7 @@ pub(crate) fn apply_msav_building_tail_revision(
             tile.mass_driver_rotation = heat;
             Ok(())
         }
-        252 => apply_build_tower_tail(tile, extra),
+        252 => crate::network::buildings::build_tower::read(tile, extra),
         281 => {
             if extra.len() >= 4 {
                 tile.stored_amount = i32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
@@ -2100,7 +2082,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
             if !crate::game::content::valid_content_id(1, block) {
                 return Err(Error::new(ErrorKind::InvalidData, "invalid plan block"));
             }
-            let rotation = input.read_b()? % 4;
+            let rotation = crate::game::content::plan_rotation(block, input.read_b()?);
             let has_config = input.read_b()? == 1;
             let config = crate::engine::typeio::read_object_bytes(input)?;
             (block, rotation, if has_config { config } else { vec![0] })

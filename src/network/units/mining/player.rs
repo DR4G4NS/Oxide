@@ -48,7 +48,7 @@ fn body(world: &DynamicWorld, actor: &SessionPlayer) -> Option<EnemyUnit> {
                 .strategy
                 .player_plans
                 .get(&actor.unit_id)
-                .filter(|q| q.player == actor.id && q.body == actor.unit_id)
+                .filter(|q| q.player == actor.id && q.body == actor.unit_id.into())
             {
                 unit.update_building = queue.updating;
                 unit.build_plans.extend(queue.plans.first().cloned());

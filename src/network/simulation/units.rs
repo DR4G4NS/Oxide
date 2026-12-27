@@ -411,7 +411,7 @@ pub fn simulate_unit_elevation(world: &DynamicWorld, delta_ticks: f32) -> bool {
 pub(crate) fn finish_ai_reconstruction(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
-    builder_id: i32,
+    builder_id: impl Into<crate::network::world::BuilderRef>,
     build: AiConstruction,
 ) -> bool {
     let AiConstruction {

@@ -492,7 +492,7 @@ pub async fn replay_pending_breaks(
             (
                 p.position,
                 p.team,
-                crate::network::buildings::construction::session_builder_unit_id(&p.builder),
+                crate::network::buildings::construction::session_builder_ref(&p.builder),
             )
         })
         .collect();

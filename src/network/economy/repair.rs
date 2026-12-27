@@ -1,5 +1,4 @@
-//! Build-tower construction assist and
-//! Erekir cargo loader/unload-point logistics (audit H3 / M1).
+//! Repair stations, assembly drones and cargo logistics.
 
 use crate::network::buildings::construction::building_world_center as tile_center;
 use crate::network::wire::encode::encode_assembler_drone_spawned_frame;
@@ -10,9 +9,6 @@ use crate::network::{
 };
 use std::collections::HashMap;
 
-const BUILD_TOWER: i16 = 252;
-const BUILD_TOWER_RANGE: f32 = 200.0;
-const BUILD_TOWER_SPEED: f32 = 1.5;
 const ASSEMBLY_DRONE: i16 = 63;
 const ASSEMBLER_BLOCKS: std::ops::RangeInclusive<i16> = 393..=395;
 const ASSEMBLER_DRONES_CREATED: usize = 4;
@@ -23,88 +19,6 @@ const ASSEMBLER_AI_LOOK_RANGE: f32 = 5.0;
 
 fn efficiency_at(power: &HashMap<i32, f32>, position: i32) -> f32 {
     power.get(&position).copied().unwrap_or(0.0).clamp(0.0, 1.0)
-}
-
-/// BuildTurret (252): contribute construction work to in-range pending builds
-/// of the same team (`buildSpeed` 1.5, range 200).
-pub(crate) fn simulate_build_towers(
-    world: &DynamicWorld,
-    delta_ticks: f32,
-    power: &HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| {
-            tile.block == BUILD_TOWER
-                && tile.enabled
-                && !super::building_heal_suppressed(world, tile.position, tile.block)
-        })
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let efficiency = efficiency_at(power, key);
-        if efficiency <= 0.0 {
-            continue;
-        }
-        let (cx, cy) = tile_center(snapshot.position, snapshot.block);
-        let scale = snapshot.modifiers.time_scale;
-        // PendingBuild.remaining_ticks is initialized so a 0.5-speed builder
-        // contributes `delta` per tick (unit_construction_work).
-        let work = BUILD_TOWER_SPEED / 0.5 * efficiency * delta_ticks.max(0.0) * scale;
-        let pending: Vec<i32> = world
-            .pending_builds
-            .iter()
-            .filter(|build| {
-                if build.team != snapshot.team {
-                    return false;
-                }
-                let bx = ((build.position >> 16) as i16 as f32) * 8.0;
-                let by = (build.position as i16 as f32) * 8.0;
-                (bx - cx).hypot(by - cy) <= BUILD_TOWER_RANGE
-            })
-            .map(|build| *build.key())
-            .collect();
-        for position in pending {
-            if let Some(mut build) = world.pending_builds.get_mut(&position) {
-                build.remaining_ticks = (build.remaining_ticks - work).max(0.0);
-                changed = true;
-            }
-        }
-        // BuildTurret's hidden builder unit also repairs damaged allied
-        // buildings in range (Unit.updateBuildLogic -> repair).
-        let damaged: Vec<i32> = world
-            .tiles
-            .iter()
-            .filter(|tile| {
-                if tile.team != snapshot.team || tile.health <= 0.0 {
-                    return false;
-                }
-                let max = crate::game::content::block_health(tile.block);
-                if tile.health + 0.001 >= max {
-                    return false;
-                }
-                let (bx, by) = tile_center(tile.position, tile.block);
-                (bx - cx).hypot(by - cy) <= BUILD_TOWER_RANGE
-            })
-            .map(|tile| *tile.key())
-            .collect();
-        for position in damaged {
-            if let Some(mut tile) = world.tiles.get_mut(&position) {
-                let max = crate::game::content::block_health(tile.block);
-                let next = (tile.health + work * 0.5).min(max);
-                if next > tile.health {
-                    tile.health = next;
-                    changed = true;
-                }
-            }
-        }
-    }
-    changed
 }
 
 // The unit group integrates last tick's velocity and follows the previous
@@ -336,7 +250,7 @@ pub(crate) fn simulate_repair_and_cargo(
 ) -> bool {
     let mut changed = false;
     changed |= super::stations::advance(world, delta_ticks, power);
-    changed |= simulate_build_towers(world, delta_ticks, power);
+    changed |= crate::network::buildings::build_tower::advance(world, out, delta_ticks, power);
     changed |= crate::network::units::tether::prune(world, out);
     changed |= crate::network::buildings::dummy::advance(world, out, delta_ticks);
     changed |= crate::network::units::cargo::advance(world, out, delta_ticks);

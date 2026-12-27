@@ -252,6 +252,7 @@ pub(crate) fn apply_controlled_client_snapshot(
             player.shooting = snapshot.shooting;
             player.building = false;
             if let Some(tile) = dynamic_at(world, position) {
+                player.building = tile.block == 252 && snapshot.building;
                 (player.x, player.y) =
                     crate::network::buildings::construction::building_world_center(
                         tile.position,

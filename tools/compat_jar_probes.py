@@ -241,6 +241,8 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckRepairOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuilderOrders.java"),
          str(REPO_ROOT / "tools/inspect/CheckCoreBuilders.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBuildTower.java"),
+         str(REPO_ROOT / "tools/inspect/CheckTowerSave.java"),
          str(REPO_ROOT / "tools/inspect/CheckPrebuild.java"),
          str(REPO_ROOT / "tools/inspect/CheckPlanOverlap.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicBuilders.java"),
@@ -1109,6 +1111,12 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "core_builder_retreat_queue_delivery_and_payments",
         ], "CheckCoreBuilders", f"OK core builders build={target.build} ticks=38880 finishes=36")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TOWER_FIXTURES", [
+            "build_tower_rebuilds_one_plan_at_a_time_and_matches_resource_and_queue_snapshots",
+        ], "CheckBuildTower", f"OK build towers build={target.build} cases=16 ticks=7680 finished=39 packets=75 active=2069")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TOWER_SAVE_FIXTURES", [
+            "build_tower_native_save_reopens_active_construction_and_queued_configuration",
+        ], "CheckTowerSave", f"OK tower save build={target.build} towers=2 plans=3 active=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "prebuild_sorts_priorities_collects_wall_and_floor_ore_and_resumes_work",
         ], "CheckPrebuild", f"OK prebuild build={target.build} ticks=63420 finishes=48 stored=14976")

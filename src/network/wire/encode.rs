@@ -431,7 +431,7 @@ pub(crate) fn player_builder_plans(
         return Vec::new();
     };
     if let Some(queue) = world.strategy.player_plans.get(&player.unit_id) {
-        return if queue.player == player.id && queue.body == player.unit_id {
+        return if queue.player == player.id && queue.body == BuilderRef::Unit(player.unit_id) {
             queue.plans.clone()
         } else {
             Vec::new()

@@ -233,6 +233,11 @@ pub(crate) fn output_item_fits(
 /// liquid consumers used by the implemented simulations are included; ammo
 /// and optional boosters intentionally do not gate ordinary idle demand.
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
+    // BuildTurret queries the queue and the previous supply sample.
+    // Disabling clears that sample during updateConsumption.
+    if tile.block == 252 {
+        return crate::network::buildings::build_tower::requests_power(world, tile);
+    }
     if !tile.enabled {
         return false;
     }
@@ -331,7 +336,7 @@ fn sample_role(
     delta_ticks: f32,
     mut role: PowerRole,
 ) -> Option<PowerRole> {
-    if !tile.enabled {
+    if !tile.enabled && tile.block != 252 {
         role.production = 0.0;
         role.demand = 0.0;
         role.battery_capacity = 0.0;

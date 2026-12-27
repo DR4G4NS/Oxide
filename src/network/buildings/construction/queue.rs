@@ -14,7 +14,7 @@ pub(super) fn receive(
     plans: Vec<BuildPlan>,
     updating: bool,
 ) {
-    let body = session_builder_unit_id(player);
+    let body = session_builder_ref(player);
     let mut row = world
         .strategy
         .player_plans
@@ -152,12 +152,12 @@ fn step(
             }
     }) {
         queue.initialized.insert(key);
-        changed = advance_site(world, out, pending, rules, speed, 0.);
+        changed = advance_site(world, out, pending, rules, work::Turn::Player(speed), 0.);
     } else if plan.breaking {
         let op = world.pending_breaks.get(&pos).map(|row| row.clone());
         if let Some(op) = op.filter(|b| b.team == team && b.builder.id == actor.id) {
             queue.initialized.insert(key);
-            changed = advance_break(world, out, op, rules, speed);
+            changed = advance_break(world, out, op, rules, work::Turn::Player(speed));
         }
     }
     if let Some(progress) = world
@@ -210,9 +210,14 @@ pub(super) fn advance(
         };
         let team = player_team(world, &actor);
         if queue.player != actor.id
-            || queue.body != session_builder_unit_id(&actor)
+            || queue.body != session_builder_ref(&actor)
             || queue.team != team
-            || matches!(actor.controlled_unit, ControlledUnit::Building(_))
+            || actor
+                .controlled_unit
+                .building_position()
+                .is_some_and(|pos| {
+                    crate::network::buildings::build_tower::pilot(world, pos, &actor).is_none()
+                })
             || (actor.controlled_unit == ControlledUnit::Core
                 && world.players.get(&id).is_some_and(|s| s.dead))
         {

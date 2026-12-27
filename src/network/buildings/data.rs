@@ -16,6 +16,7 @@ use std::io::{Cursor, Error, ErrorKind, Result};
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum BuildingData {
     Deconstruction,
+    BuildTower(super::build_tower::Tower),
     Radar {
         power: f32,
         announced: f32,
@@ -241,6 +242,7 @@ impl DynamicTile {
                 Some(BuildingData::Shockwave(c)) => c.valid(self.block),
                 Some(BuildingData::Regen(c)) => c.valid(self.block),
                 Some(BuildingData::Repair(c)) => c.valid(self.block),
+                Some(BuildingData::BuildTower(t)) => t.valid(self.block),
                 Some(BuildingData::Assembler(c)) => c.valid(self.block),
                 Some(BuildingData::CargoUnload { .. }) => self.block == 282,
                 Some(BuildingData::TargetDummy(d, _)) => d.valid(self.block),

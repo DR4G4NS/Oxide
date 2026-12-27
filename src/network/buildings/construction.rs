@@ -348,6 +348,34 @@ pub(crate) fn remove_team_plan(world: &DynamicWorld, team: u8, x: i16, y: i16) {
     }
 }
 
+/// Only the currently controlled builder can lead another worker.
+/// Queued orders outside the pilot's range are inactive.
+pub(crate) fn active_player_plan(
+    world: &DynamicWorld,
+    team: u8,
+    pilot: &SessionPlayer,
+) -> Option<UnitBuildPlan> {
+    if player_team(world, pilot) != team
+        || (pilot.controlled_unit == ControlledUnit::Core
+            && world.players.get(&pilot.unit_id).is_some_and(|p| p.dead))
+    {
+        return None;
+    }
+    let body = player::Builder::resolve(world, pilot, team)?;
+    let plan = {
+        let queue = world.strategy.player_plans.get(&pilot.unit_id)?;
+        if queue.player != pilot.id
+            || queue.team != team
+            || !queue.updating
+            || queue.body != session_builder_ref(pilot)
+        {
+            return None;
+        }
+        queue.plans.first()?.clone()
+    };
+    (construction_is_instant(world) || body.distance(&plan).1).then_some(plan)
+}
+
 pub(crate) fn apply_build_plans(
     player: &mut SessionPlayer,
     plans: &[BuildPlan],
@@ -357,6 +385,14 @@ pub(crate) fn apply_build_plans(
     update_building: bool,
 ) -> std::io::Result<()> {
     let _persistence_guard = world.persistence_lock.lock();
+    let tower = if let ControlledUnit::Building(pos) = player.controlled_unit {
+        let Some(t) = super::build_tower::pilot(world, pos, player) else {
+            return Ok(());
+        };
+        Some(t)
+    } else {
+        None
+    };
     player.building = update_building;
     let current: HashSet<_> = plans
         .iter()
@@ -374,6 +410,12 @@ pub(crate) fn apply_build_plans(
     let team = player_team(world, player);
     let mut accepted = Vec::with_capacity(plans.len());
     for plan in plans {
+        if tower
+            .as_ref()
+            .is_some_and(|t| t.position == plan.position || t.occupied.contains(&plan.position))
+        {
+            continue;
+        }
         if !valid_build_position(world, plan.position)
             || (!plan.breaking && !(1..447).contains(&plan.block))
         {
@@ -479,7 +521,12 @@ fn apply_authorized(
                     || pending_construct_progress(world, &pending) <= 0.0
                 {
                     pending.builder = player.clone();
-                    abort_pending_construct(world, out, pending)?;
+                    abort_pending_construct(
+                        world,
+                        out,
+                        session_builder_ref(&pending.builder),
+                        pending,
+                    )?;
                 } else {
                     player.active_plans.insert(key);
                     pending.builder = player.clone();
@@ -548,7 +595,7 @@ fn apply_authorized(
                 // local plan/beam stuck with no ConstructBuild to complete.
                 if !resumed {
                     let payload =
-                        encode_begin_break(session_builder_unit_id(player), pending.team, origin)?;
+                        encode_begin_break(session_builder_ref(player), pending.team, origin)?;
                     out.broadcast_critical(frame_generated_packet(
                         BEGIN_BREAK_PACKET_ID,
                         &payload,
@@ -650,7 +697,7 @@ fn apply_authorized(
             if replacement::reuse(
                 world,
                 out,
-                session_builder_unit_id(player),
+                session_builder_ref(player),
                 placing_team,
                 plan.position,
                 plan.block,
@@ -785,6 +832,7 @@ fn pending_build_covering(world: &DynamicWorld, position: i32) -> Option<Pending
 fn abort_pending_construct(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
+    by: BuilderRef,
     pending: PendingBuild,
 ) -> std::io::Result<()> {
     if world.pending_builds.remove(&pending.position).is_none() {
@@ -799,7 +847,7 @@ fn abort_pending_construct(
     world.persistence_dirty.store(true, Ordering::Relaxed);
     remove_construct_tile(world, pending.position, &pending.occupied);
     let payload = encode_deconstruct_finish(
-        &pending.builder,
+        by,
         &PendingBreak {
             position: pending.position,
             block: pending.block,
@@ -1435,7 +1483,14 @@ pub(crate) fn simulate_constructions(
         }
         pending.applied_assist = pending.assist_progress;
         if !managed || help > 0. {
-            changed |= advance_site(world, out, pending, &rules, contribution, help);
+            changed |= advance_site(
+                world,
+                out,
+                pending,
+                &rules,
+                work::Turn::Player(contribution),
+                help,
+            );
         }
     }
     changed
@@ -1449,14 +1504,14 @@ fn advance_site(
     out: &dyn crate::network::outbound::FrameEmit,
     mut pending: PendingBuild,
     rules: &WaveRules,
-    contribution: f32,
+    turn: work::Turn,
     help: f32,
 ) -> bool {
     let key = pending.position;
     let mut changed = false;
     let reverse = pending.activity == BuildActivity::Deconstruct;
     let instant = construction_is_instant(world);
-    let body = player::Builder::resolve(world, &pending.builder, pending.team);
+    let (by, body, contribution) = turn.resolve(world, &pending.builder, pending.team, rules);
     let total = construction_ticks(pending.block, rules.build_cost_multiplier);
     let before = pending.remaining_ticks;
     let work = body.map_or(0., |u| u.rate() * contribution) + help;
@@ -1503,9 +1558,9 @@ fn advance_site(
     }
     if ready {
         let result = if reverse {
-            abort_pending_construct(world, out, pending)
+            abort_pending_construct(world, out, by, pending)
         } else {
-            finish_pending_build(world, out, pending)
+            finish_pending_build_as(world, out, pending, by)
         };
         if let Err(err) = result {
             warn!("Could not finish construction at {}: {}", key, err);
@@ -1561,6 +1616,16 @@ pub(crate) fn finish_pending_build(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
     pending: PendingBuild,
+) -> std::io::Result<()> {
+    let by = session_builder_ref(&pending.builder);
+    finish_pending_build_as(world, out, pending, by)
+}
+
+fn finish_pending_build_as(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    pending: PendingBuild,
+    by: BuilderRef,
 ) -> std::io::Result<()> {
     // No persistence_lock here: every caller (the world loop, apply_build_plans)
     // already holds it, and parking_lot mutexes are not reentrant — taking it
@@ -1682,7 +1747,7 @@ pub(crate) fn finish_pending_build(
         rotation: pending.rotation,
         config: final_config,
     };
-    let payload = encode_construct_finish(&pending.builder, &plan, pending.rotation, pending.team)?;
+    let payload = encode_construct_finish(by, &plan, pending.rotation, pending.team)?;
     {
         // Official GameStats: friendly buildings fully built + placed count.
         let mut stats = world.game_state.game_stats.write();
@@ -1747,7 +1812,7 @@ pub(crate) fn simulate_breaks(
             construction_is_instant(world),
             speed,
         );
-        changed |= advance_break(world, out, operation, &rules, work);
+        changed |= advance_break(world, out, operation, &rules, work::Turn::Player(work));
     }
     changed
 }
@@ -1757,15 +1822,15 @@ fn advance_break(
     out: &dyn crate::network::outbound::FrameEmit,
     operation: PendingBreak,
     rules: &WaveRules,
-    work: f32,
+    turn: work::Turn,
 ) -> bool {
     let key = operation.position;
+    let (by, body, work) = turn.resolve(world, &operation.builder, operation.team, rules);
     if !construction_is_instant(world) {
         if work <= 0. {
             return false;
         }
-        let Some(builder) = player::Builder::resolve(world, &operation.builder, operation.team)
-        else {
+        let Some(builder) = body else {
             return false;
         };
         let cost =
@@ -1783,7 +1848,7 @@ fn advance_break(
             return true;
         }
     }
-    if let Err(err) = finish_pending_break(world, out, operation) {
+    if let Err(err) = finish_pending_break_as(world, out, operation, by) {
         warn!("Could not finish pending deconstruction: {}", err);
     }
     true
@@ -1794,6 +1859,16 @@ pub(crate) fn finish_pending_break(
     out: &dyn crate::network::outbound::FrameEmit,
     pending: PendingBreak,
 ) -> std::io::Result<()> {
+    let by = session_builder_ref(&pending.builder);
+    finish_pending_break_as(world, out, pending, by)
+}
+
+fn finish_pending_break_as(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    pending: PendingBreak,
+    by: BuilderRef,
+) -> std::io::Result<()> {
     record_finish_entered();
     // No persistence_lock here (callers hold it; parking_lot is not
     // reentrant — see finish_pending_build).
@@ -1803,12 +1878,11 @@ pub(crate) fn finish_pending_break(
     {
         return Ok(());
     }
-    let unit = session_builder_unit_id(&pending.builder);
     finish_removal(
         world,
         out,
         Removal {
-            unit,
+            unit: by,
             team: pending.team,
             block: pending.block,
             position: pending.position,
@@ -1820,7 +1894,7 @@ pub(crate) fn finish_pending_break(
 }
 
 struct Removal {
-    unit: i32,
+    unit: BuilderRef,
     team: u8,
     block: i16,
     position: i32,
@@ -1893,11 +1967,18 @@ fn finish_removal(
     Ok(())
 }
 
-pub(crate) fn session_builder_unit_id(player: &SessionPlayer) -> i32 {
-    player
-        .controlled_unit
-        .standard_id()
-        .unwrap_or(player.unit_id)
+impl From<&SessionPlayer> for BuilderRef {
+    fn from(player: &SessionPlayer) -> Self {
+        session_builder_ref(player)
+    }
+}
+
+pub(crate) fn session_builder_ref(player: &SessionPlayer) -> BuilderRef {
+    match player.controlled_unit {
+        ControlledUnit::Building(pos) => BuilderRef::Building(pos),
+        ControlledUnit::Standard(id) => id.into(),
+        ControlledUnit::Core => player.unit_id.into(),
+    }
 }
 
 pub(crate) fn encode_begin_place(
@@ -1905,7 +1986,7 @@ pub(crate) fn encode_begin_place(
     pending: &PendingBuild,
 ) -> std::io::Result<Vec<u8>> {
     encode_begin_place_for_unit(
-        session_builder_unit_id(player),
+        session_builder_ref(player),
         pending.position,
         pending.block,
         pending.rotation,
@@ -1915,7 +1996,7 @@ pub(crate) fn encode_begin_place(
 }
 
 pub(crate) fn encode_begin_place_for_unit(
-    unit_id: i32,
+    unit_id: impl Into<BuilderRef>,
     position: i32,
     block: i16,
     rotation: u8,
@@ -1936,7 +2017,11 @@ pub(crate) fn encode_begin_place_for_unit(
     Ok(payload)
 }
 
-pub(crate) fn encode_begin_break(unit: i32, team: u8, position: i32) -> std::io::Result<Vec<u8>> {
+pub(crate) fn encode_begin_break(
+    unit: impl Into<BuilderRef>,
+    team: u8,
+    position: i32,
+) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
     let x = (position >> 16) as i16 as i32;
     let y = position as i16 as i32;
@@ -1949,17 +2034,13 @@ pub(crate) fn encode_begin_break(unit: i32, team: u8, position: i32) -> std::io:
 }
 
 pub(crate) fn encode_deconstruct_finish(
-    player: &SessionPlayer,
+    by: BuilderRef,
     pending: &PendingBreak,
 ) -> std::io::Result<Vec<u8>> {
-    deconstruct_payload(
-        pending.position,
-        pending.block,
-        session_builder_unit_id(player),
-    )
+    deconstruct_payload(pending.position, pending.block, by)
 }
 
-fn deconstruct_payload(position: i32, block: i16, unit: i32) -> std::io::Result<Vec<u8>> {
+fn deconstruct_payload(position: i32, block: i16, unit: BuilderRef) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
     let mut payload = Vec::new();
     payload.write_i(position)?;
@@ -1996,7 +2077,7 @@ pub(crate) fn break_prop(
     crate::network::units::mining::update_ore_index(world, &[position], 0);
     crate::network::combat::unit_combat::invalidate_navigation_for_block(world, block);
     world.persistence_dirty.store(true, Ordering::Relaxed);
-    if let Ok(frame) = deconstruct_payload(position, block, unit)
+    if let Ok(frame) = deconstruct_payload(position, block, unit.into())
         .and_then(|payload| frame_generated_packet(DECONSTRUCT_FINISH_PACKET_ID, &payload, false))
     {
         out.broadcast_critical(frame);

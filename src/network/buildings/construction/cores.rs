@@ -30,7 +30,7 @@ pub(crate) fn register(world: &DynamicWorld, team: u8, position: i32, block: i16
 pub(super) fn upgrade(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    unit: i32,
+    unit: BuilderRef,
     team: u8,
     position: i32,
     block: i16,

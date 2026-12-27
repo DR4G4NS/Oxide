@@ -1133,6 +1133,7 @@ pub fn encode_basic_modules_sync_with_items(
     }
     let stats = game_content::block_stats(tile.block);
     let active = match tile.block {
+        252 => super::build_tower::sample(tile),
         393..=395 => crate::network::economy::assembly::sample(tile),
         193 | 194 => crate::network::economy::separation::Separator::from_tile(tile).efficiency,
         _ if crate::network::economy::is_pump(tile.block) => match tile.building_data.as_deref() {
@@ -1211,12 +1212,8 @@ pub fn encode_build_tower_sync(
     tile: &DynamicTile,
     power: &std::collections::HashMap<i32, f32>,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
     encode_basic_modules_sync(output, tile, power, false, true, true)?;
-    // BuildTurretBuild.write: rotation then TypeIO.writePlans (empty here).
-    output.write_f(f32::from(tile.rotation) * 90.0)?;
-    output.write_s(0)?; // empty TypeIO BuildPlan array
-    Ok(())
+    super::build_tower::write(output, tile)
 }
 
 pub fn encode_unit_cargo_loader_sync(

@@ -383,7 +383,7 @@ pub(crate) fn accept_liquid_from(
         || super::drilling::handles(target.block)
         || matches!(
             target.block,
-            193 | 194 | 249 | 281 | REGEN_PROJECTOR_BLOCK | SHOCKWAVE_TOWER_BLOCK
+            193 | 194 | 249 | 252 | 281 | REGEN_PROJECTOR_BLOCK | SHOCKWAVE_TOWER_BLOCK
         )
     {
         return super::crafting::feed(&mut target, liquid, amount);

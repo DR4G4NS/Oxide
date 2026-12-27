@@ -43,7 +43,19 @@ impl Builder {
                     body.status_aggregate().build_speed,
                 )
             }
-            ControlledUnit::Building(_) => return None,
+            ControlledUnit::Building(pos) => {
+                let t = crate::network::buildings::build_tower::pilot(world, pos, player)?;
+                if t.team != team {
+                    return None;
+                }
+                let (x, y) = building_world_center(t.position, t.block);
+                (
+                    x,
+                    y,
+                    69,
+                    crate::network::buildings::build_tower::multiplier(&t),
+                )
+            }
         };
         let stats = unit_stats(kind)?;
         (stats.build_speed > 0. && boost > 0.).then_some(Self {
@@ -68,6 +80,18 @@ impl Builder {
         };
         let d = (self.x - x) * (self.x - x) + (self.y - y) * (self.y - y);
         (d, d <= self.reach * self.reach)
+    }
+
+    /// The assisting worker already validated its reach before taking
+    /// this turn. Preserve the exact order of the speed multiplications.
+    pub(super) fn helper(speed: f32, boost: f32) -> Self {
+        Self {
+            speed,
+            boost,
+            x: 0.,
+            y: 0.,
+            reach: 0.,
+        }
     }
 
     pub fn rate(self) -> f32 {

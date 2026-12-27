@@ -1331,16 +1331,13 @@ pub(crate) fn valid_build_position(world: &DynamicWorld, position: i32) -> bool 
 }
 
 pub(crate) fn encode_construct_finish(
-    player: &SessionPlayer,
+    builder: impl Into<BuilderRef>,
     plan: &BuildPlan,
     rotation: u8,
     team: u8,
 ) -> std::io::Result<Vec<u8>> {
     encode_construct_finish_for_unit(
-        player
-            .controlled_unit
-            .standard_id()
-            .unwrap_or(player.unit_id),
+        builder,
         plan.position,
         plan.block,
         rotation,
@@ -1351,19 +1348,22 @@ pub(crate) fn encode_construct_finish(
 
 /// A restored job or historical building has no living author. TypeIO
 /// reserves a complete five-byte null reference for that case.
-pub(crate) fn write_builder_ref(payload: &mut Vec<u8>, unit: i32) -> std::io::Result<()> {
+pub(crate) fn write_builder_ref(
+    payload: &mut Vec<u8>,
+    unit: impl Into<BuilderRef>,
+) -> std::io::Result<()> {
     use crate::network::codec::Writes;
-    if unit < 0 {
-        payload.write_b(0)?;
-        payload.write_i(0)
-    } else {
-        payload.write_b(2)?;
-        payload.write_i(unit)
-    }
+    let (kind, id) = match unit.into() {
+        BuilderRef::None => (0, 0),
+        BuilderRef::Building(pos) => (1, pos),
+        BuilderRef::Unit(id) => (2, id),
+    };
+    payload.write_b(kind)?;
+    payload.write_i(id)
 }
 
 pub(crate) fn encode_construct_finish_for_unit(
-    unit_id: i32,
+    unit_id: impl Into<BuilderRef>,
     position: i32,
     block: i16,
     rotation: u8,

@@ -108,7 +108,7 @@ pub(crate) fn update(
             .strategy
             .player_plans
             .get(&unit.id)
-            .filter(|q| q.body == unit.id && q.player == session.id)
+            .filter(|q| q.body == unit.id.into() && q.player == session.id)
         {
             unit.build_plans.clone_from(&q.plans);
             unit.update_building = q.updating;

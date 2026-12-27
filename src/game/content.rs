@@ -328,6 +328,16 @@ pub struct BlockPlacement {
     pub can_create_payload: bool,
 }
 
+/// BuildPlan applies the block's rotation policy after wrapping the
+/// signed direction byte. Break plans carry no serialized direction.
+pub fn plan_rotation(block: i16, raw: u8) -> u8 {
+    if block_placement(block).rotate {
+        raw % 4
+    } else {
+        0
+    }
+}
+
 pub fn is_core(block: i16) -> bool {
     block_placement(block).kind == Replacement::Core
 }

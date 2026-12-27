@@ -48,6 +48,8 @@ mod prebuild_tests;
 mod repair_tests;
 pub(crate) mod steering;
 #[cfg(test)]
+mod tower_tests;
+#[cfg(test)]
 pub(crate) use mining::enemy_navigation_target;
 pub(crate) use mining::{
     choose_navigation_step, choose_navigation_step_with, heal_building_for_team,

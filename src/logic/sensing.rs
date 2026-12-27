@@ -522,6 +522,15 @@ impl WorldView<'_> {
             Heat if block == 316 || economy::heat::handles(block) => {
                 num(economy::heat::sense(tile))
             }
+            BuildX | BuildY if block == 252 => {
+                let pos = crate::network::buildings::build_tower::plan_position(tile);
+                if item == BuildX {
+                    num(pos.map_or(-1, |p| p >> 16))
+                } else {
+                    num(pos.map_or(-1, |p| p as i16))
+                }
+            }
+            Efficiency if block == 252 => num(crate::network::buildings::build_tower::sample(tile)),
             Progress if matches!(block, 393..=395) => {
                 num(economy::assembly::progress(self.world, tile))
             }
