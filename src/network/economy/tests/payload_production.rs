@@ -279,7 +279,7 @@ fn sample(out: &mut Vec<u8>, id: i16, item: i16, mode: i32, steps: i32) {
         out.write_bool(enabled).unwrap();
         out.write_bool(boost).unwrap();
         out.write_s(restore).unwrap();
-        {
+        let before = {
             let mut live = world.tiles.get_mut(&AT).unwrap();
             live.power_stored = supply;
             live.enabled = enabled;
@@ -290,8 +290,10 @@ fn sample(out: &mut Vec<u8>, id: i16, item: i16, mode: i32, steps: i32) {
                 live.modifiers.apply_boost(1.5, 2.);
             }
             live.modifiers.update(dt);
-            out.write_bool(should_consume_power(&world, &live)).unwrap();
-        }
+            live.clone()
+        };
+        out.write_bool(should_consume_power(&world, &before))
+            .unwrap();
         let power = HashMap::from([(AT, supply)]);
         if id >= 406 {
             simulate_payload_constructors(&world, &NOOP, dt, &power);

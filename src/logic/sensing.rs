@@ -522,6 +522,9 @@ impl WorldView<'_> {
             Heat if block == 316 || economy::heat::handles(block) => {
                 num(economy::heat::sense(tile))
             }
+            Progress if matches!(block, 393..=395) => {
+                num(economy::assembly::progress(self.world, tile))
+            }
             Progress => num(tile.production_progress),
             Ammo => num(tile.ammo_units),
             FirstItem if economy::drill_parameters(block).is_some() => {

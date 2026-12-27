@@ -136,6 +136,7 @@ pub(crate) use power::{
 
 pub(crate) mod heat;
 pub(crate) use heat::{erekir_heat_at, simulate_heat_network, update_heat_source};
+pub(crate) mod assembly;
 mod erekir;
 pub(crate) use erekir::{
     assembler_for_module, assembler_plan, assembler_tier, beam_drill_facing, deliver_item_to,

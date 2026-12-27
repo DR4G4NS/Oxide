@@ -307,6 +307,7 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
         return super::separation::requests_power(world, tile);
     }
     match tile.block {
+        393..=395 => super::assembly::requests_power(world, tile),
         377..=383 | 386..=392 => unit_block_consumption_ready(
             tile,
             &world.wave_rules.read(),

@@ -1065,6 +1065,14 @@ pub(crate) fn encode_unit_tether_block_spawned_frame(
     building_spawn(UNIT_TETHER_BLOCK_SPAWNED_PACKET_ID, position, unit_id)
 }
 
+pub(crate) fn encode_assembler_unit_spawned_frame(position: i32) -> std::io::Result<Vec<u8>> {
+    frame_generated_packet(
+        ASSEMBLER_UNIT_SPAWNED_PACKET_ID,
+        &position.to_be_bytes(),
+        false,
+    )
+}
+
 pub(crate) fn encode_assembler_drone_spawned_frame(
     position: i32,
     unit_id: i32,

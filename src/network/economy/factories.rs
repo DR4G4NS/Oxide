@@ -826,6 +826,17 @@ pub(crate) fn spawn_factory_unit(
     };
     (unit.x, unit.y) = factory_unit_spawn_position(factory);
     unit.rotation = f32::from(factory.rotation) * 90.0;
+    // An assembler can finish over another payload receiver. This is
+    // direct entry, with the receiving building itself as the source.
+    if matches!(factory.block, 393..=395) {
+        if let Some(receiver) =
+            dynamic_at(world, unit_tile_position(&unit)).filter(|t| t.team == factory.team)
+        {
+            if store_direct(world, &receiver, unit.clone()) {
+                return;
+            }
+        }
+    }
     insert_released_unit(world, out, factory, unit);
 }
 
@@ -1098,9 +1109,22 @@ pub(crate) fn admit(
         stances,
         ..Default::default()
     }));
+    if !store_direct(world, &t, unit) {
+        return false;
+    }
+    if let Ok(frame) = encode_unit_entered_payload_frame(id, t.position) {
+        out.broadcast(frame);
+    }
+    world.enemies.remove(&id);
+    world.unregister_unit_group(id);
+    crate::network::units::detach_unit_control(world, id);
+    true
+}
+
+fn store_direct(world: &DynamicWorld, t: &DynamicTile, unit: EnemyUnit) -> bool {
     let (x, y, angle) = (unit.x, unit.y, unit.rotation);
     let cargo = CarriedPayload::Unit(unit);
-    if !front_accepts_payload(world, &t, &t, &cargo) {
+    if !front_accepts_payload(world, t, t, &cargo) {
         return false;
     }
     let Some(mut live) = world.tiles.get_mut(&t.position).filter(|v| {
@@ -1121,13 +1145,6 @@ pub(crate) fn admit(
     } else {
         initialize_received_unit_payload(&mut live, x, y, angle);
     }
-    drop(live);
-    if let Ok(frame) = encode_unit_entered_payload_frame(id, t.position) {
-        out.broadcast(frame);
-    }
-    world.enemies.remove(&id);
-    world.unregister_unit_group(id);
-    crate::network::units::detach_unit_control(world, id);
     true
 }
 

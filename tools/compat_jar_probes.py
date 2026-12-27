@@ -115,6 +115,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckTethers.java"),
          str(REPO_ROOT / "tools/inspect/CheckDummies.java"),
          str(REPO_ROOT / "tools/inspect/CheckAssemblyFlight.java"),
+         str(REPO_ROOT / "tools/inspect/CheckAssemblyCycle.java"),
          str(REPO_ROOT / "tools/inspect/CheckCargoFlights.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitEntry.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrderFlow.java"),
@@ -1025,6 +1026,11 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_TETHER_FIXTURES", [
             "cargo_tether_consumption_and_spawn_records",
         ], "CheckTethers", f"OK tethers build={target.build} cases=10 ticks=12000 bodies=413 packets=17")
+        fixture_probe(jar_path, tmp_path, "OXIDE_ASSEMBLY_CYCLE_FIXTURES", [
+            "assembly_consumption_progress_changes_and_release_match_all_plans",
+            "assembly_output_is_held_only_by_a_compatible_allied_receiver",
+        ], "CheckAssemblyCycle", f"OK assembly cycle build={target.build} cases=24 ticks=11520 "
+            "released=72 blocked=208 snapshots=1512 active=9344 deliveries=168 held=10")
         fixture_probe(jar_path, tmp_path, "OXIDE_ASSEMBLY_FIXTURES", [
             "assembly_flight_and_formation_follow_live_tethers_through_power_changes",
         ], "CheckAssemblyFlight", f"OK assembly build={target.build} cases=12 ticks=25920 units=72260 "

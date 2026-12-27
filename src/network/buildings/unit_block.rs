@@ -1,6 +1,7 @@
 //! Shared subclass data in UnitBlock snapshots and map saves. The surrounding
 //! Building base and the MSAV chunk revision belong to the respective callers.
 use crate::network::codec::{Reads, Writes};
+use crate::network::economy::assembly::Cycle;
 use crate::network::economy::{
     assembler_plan, assembler_tier, unit_block_pay_rotation, unit_block_pay_vector,
 };
@@ -71,7 +72,7 @@ pub(crate) fn write_tail(
         396 => return Ok(()),
         393..=395 => {
             let tier = world.map_or(0, |w| assembler_tier(w, tile));
-            out.write_f((tile.production_progress / plan_time(tile.block, tier)).clamp(0.0, 1.0))?;
+            out.write_f(Cycle::progress(tile, plan_time(tile.block, tier)))?;
             let drones = world
                 .map(|w| w.assembler_drone_ids(tile.position))
                 .unwrap_or_default();
@@ -171,7 +172,8 @@ fn read(
     tile.production_progress = progress;
     let assembler = matches!(tile.block, 393..=395);
     if assembler {
-        tile.production_progress = progress.min(1.0) * plan_time(tile.block, 0);
+        let time = plan_time(tile.block, 0);
+        Cycle::load(tile, progress.min(1.0), time);
         let count = input.read_b()?;
         if count > 4 {
             return Err(invalid("too many assembler drones"));
@@ -237,9 +239,10 @@ pub(crate) fn restore_links(world: &DynamicWorld, position: i32, links: UnitBloc
     }
     let tier = assembler_tier(world, &tile);
     if tier > 0 {
-        let factor = plan_time(tile.block, tier) / plan_time(tile.block, 0);
+        let progress = Cycle::progress(&tile, plan_time(tile.block, 0));
+        let time = plan_time(tile.block, tier);
         if let Some(mut tile) = world.tiles.get_mut(&position) {
-            tile.production_progress *= factor;
+            Cycle::load(&mut tile, progress, time);
         }
     }
     if !links.drones.is_empty() {

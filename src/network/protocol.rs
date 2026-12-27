@@ -81,6 +81,7 @@ pub(crate) const PICKED_BUILD_PAYLOAD_PACKET_ID: u8 = 82;
 pub(crate) const PAYLOAD_DROPPED_PACKET_ID: u8 = 81;
 pub(crate) const CONSTRUCT_FINISH_PACKET_ID: u8 = 35;
 pub(crate) const ASSEMBLER_DRONE_SPAWNED_PACKET_ID: u8 = 9;
+pub(crate) const ASSEMBLER_UNIT_SPAWNED_PACKET_ID: u8 = 10;
 pub(crate) const AUTO_DOOR_TOGGLE_PACKET_ID: u8 = 11;
 pub(crate) const SET_RULES_PACKET_ID: u8 = 127;
 pub(crate) const SET_FLAG_PACKET_ID: u8 = 113;

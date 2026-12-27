@@ -193,165 +193,9 @@ pub(crate) fn is_erekir_turret_block(block: i16) -> bool {
     matches!(block, 367..=376)
 }
 
-/// Official UnitAssembler (Blocks.java v160.5): assembles a large unit from a
-/// plan (AssemblerUnitPlan) while perimeter UnitAssemblerModule(396) blocks
-/// provide the tier. Plans (block -> tier 0 / tier 1):
-///   393 tank-assembler: vanquish(41) 50s | conquer(42) 180s
-///   394 ship-assembler: quell(52) 60s   | disrupt(54) 180s
-///   395 mech-assembler: tecta(47) 70s   | collaris(48) 180s
-/// Payload and liquid requirements follow the official consumers: the plan's
-/// PayloadStacks must be LOADED into the build (BuildingComp.getPayloads,
-/// ConsumePayloadDynamic) and tier >= 1 additionally drains cyanogen from the
-/// build's own LiquidModule per tick (ConsumeLiquidsDynamic.update). No team
-/// core items are involved (plan().itemReq is null for all vanilla plans).
-pub(crate) fn simulate_erekir_assemblers(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta_ticks: f32,
-    power: &std::collections::HashMap<i32, f32>,
-) -> bool {
-    let keys: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| matches!(tile.block, 393..=395))
-        .map(|tile| *tile.key())
-        .collect();
-    let mut changed = simulate_assembler_module_payloads(world, delta_ticks, power);
-    for key in keys {
-        let Some(mut snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        // PayloadBlock.moveInPayload runs independently of production
-        // efficiency. Once centred, UnitAssembler deposits the one received
-        // payload into its local stack store if the output area is clear.
-        if snapshot.payload.is_some() {
-            let occupied = assembler_output_occupied(world, &snapshot);
-            if let Some(mut assembler) = world.tiles.get_mut(&key) {
-                if super::factories::apply_move_in(&mut assembler, delta_ticks.max(0.0))
-                    && !occupied
-                {
-                    if let Some(payload) = assembler.payload.take() {
-                        let content = match *payload {
-                            CarriedPayload::Unit(unit) => unit.unit_type,
-                            CarriedPayload::Build(build) => build.tile.block,
-                        };
-                        inventory_add(&mut assembler.payload_inventory, content, 1);
-                    }
-                }
-            }
-            changed = true;
-            snapshot = world.tiles.get(&key).unwrap().clone();
-        }
-        // Official UnitAssemblerBuild (UnitAssembler.java:315-390): currentTier
-        // starts at 0 and the base (tier 0) plan is buildable WITHOUT any
-        // module; correctly positioned modules RAISE the effective plan tier
-        // (checkTier/plan). plan() clamps to the last plan, so tier 2+ behaves
-        // as tier 1 for the two-plan tank/ship/mech assemblers.
-        let tier = assembler_tier(world, &snapshot).min(1);
-        let Some((unit_type, build_time, payload_reqs)) = assembler_plan(snapshot.block, tier)
-        else {
-            continue;
-        };
-        let efficiency = power.get(&key).copied().unwrap_or(0.0);
-        if efficiency <= 0.0 || !snapshot.enabled {
-            continue;
-        }
-        let team = snapshot.team;
-        let cost_multiplier = assembler_cost_multiplier(world, team);
-        let payload_reqs: Vec<_> = payload_reqs
-            .iter()
-            .map(|(content, amount)| (*content, (*amount as f32 * cost_multiplier).round() as i32))
-            .collect();
-        // Official updateTile gates assembly on Units.canCreate(team,
-        // plan.unit): the team unit cap / ban applies to assemblers too.
-        if !crate::network::economy::can_create_unit(world, team, unit_type) {
-            continue;
-        }
-        // ConsumePayloadDynamic.efficiency (UnitAssembler.java init()):
-        // the required payload stacks must be present in this build. Core
-        // items are not a substitute for delivered unit/building payloads.
-        let payloads_cover = |snapshot_payloads: &[(i16, i32)]| {
-            payload_reqs.iter().all(|(content, amount)| {
-                snapshot_payloads
-                    .iter()
-                    .filter(|(id, n)| id == content && *n > 0)
-                    .map(|(_, n)| *n)
-                    .sum::<i32>()
-                    >= *amount
-            })
-        };
-        if !payloads_cover(&snapshot.payload_inventory) {
-            continue;
-        }
-        // Blocks.java consumeLiquid(cyanogen, 9f/60f | 12f/60f) is an
-        // UNCONDITIONAL block consumer for every plan/tier
-        // (ConsumeLiquid.efficiency returns 0 without it, so updateTile never
-        // accumulates progress): stack.amount * edelta per tick.
-        let liquid_rate = assembler_cyanogen_per_tick(snapshot.block) * cost_multiplier;
-        // Consumption efficiency is the minimum of the power and liquid
-        // consumers. A partial cyanogen supply must reduce progress too.
-        let efficiency = efficiency.min(continuous_liquid_efficiency(
-            &snapshot,
-            CYANOGEN_LIQUID,
-            liquid_rate,
-            delta_ticks.max(0.0),
-        ));
-        if efficiency <= 0.0 {
-            continue;
-        }
-        let cyanogen_cost =
-            (delta_ticks.max(0.0) * efficiency * liquid_rate).min(snapshot.liquid_amount);
-        // Official updateTile only progresses while the spawn area is free
-        // (!wasOccupied, UnitAssembler.checkSolid): any grounded unit parked
-        // on the spawn point stalls assembly until it moves away.
-        if assembler_output_occupied(world, &snapshot) {
-            continue;
-        }
-        let build_speed = world.wave_rules.read().unit_build_speed_for(team).max(0.0);
-        let drone_fraction = super::repair::assembler_positioned_drone_fraction(world, &snapshot);
-        let completed = if let Some(mut asm) = world.tiles.get_mut(&key) {
-            // ConsumeLiquidsDynamic.update drains cyanogen every tick the
-            // build is assembling, before progress accumulates.
-            asm.liquid_amount -= cyanogen_cost;
-            if asm.liquid_amount <= 0.0001 {
-                asm.liquid_amount = 0.0;
-            }
-            asm.production_progress +=
-                delta_ticks.max(0.0) * efficiency * build_speed * drone_fraction;
-            if asm.production_progress >= build_time {
-                asm.production_progress %= build_time;
-                // spawned() -> consume() -> ConsumePayloadDynamic.trigger:
-                // the full payload stacks leave the build at completion.
-                for (content, amount) in payload_reqs.iter() {
-                    let mut left = *amount;
-                    for entry in asm.payload_inventory.iter_mut() {
-                        if entry.0 == *content && left > 0 {
-                            let take = left.min(entry.1.max(0));
-                            entry.1 -= take;
-                            left -= take;
-                        }
-                    }
-                }
-                asm.payload_inventory.retain(|(_, n)| *n > 0);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        if completed {
-            // Spawn the assembled unit in front of the assembler.
-            if let Some(tile) = world.tiles.get(&key).map(|t| t.clone()) {
-                spawn_factory_unit(world, out, &tile, unit_type);
-            }
-            changed = true;
-        }
-    }
-    changed
-}
+pub(crate) use super::assembly::simulate_erekir_assemblers;
 
-fn assembler_cost_multiplier(world: &DynamicWorld, team: u8) -> f32 {
+pub(super) fn assembler_cost_multiplier(world: &DynamicWorld, team: u8) -> f32 {
     let rules = world.wave_rules.read();
     (rules.unit_cost_multiplier * rules.team_rule(team).unit_cost_multiplier).max(0.0)
 }
@@ -434,7 +278,7 @@ pub(crate) fn assembler_module_accepts_payload(
         })
 }
 
-fn simulate_assembler_module_payloads(
+pub(super) fn simulate_assembler_module_payloads(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
@@ -451,7 +295,10 @@ fn simulate_assembler_module_payloads(
             .tiles
             .get_mut(&module.position)
             .is_some_and(|mut tile| {
-                super::factories::apply_move_in(&mut tile, delta_ticks.max(0.0))
+                super::factories::apply_move_in(
+                    &mut tile,
+                    delta_ticks.max(0.0) * module.modifiers.time_scale,
+                )
             });
         changed = true;
         if !arrived || !module.enabled || power.get(&module.position).copied().unwrap_or(0.0) <= 0.0
@@ -464,7 +311,7 @@ fn simulate_assembler_module_payloads(
         let Some(payload) = module.payload.as_deref() else {
             continue;
         };
-        if assembler_output_occupied(world, &assembler)
+        if super::assembly::Cycle::occupied(&assembler)
             || !assembler_accepts_payload_from(world, &assembler, payload, true)
         {
             continue;
@@ -492,9 +339,13 @@ fn simulate_assembler_module_payloads(
 /// UnitAssembler.checkSolid (160.5): ground outputs check solid tiles over
 /// their hit-size square, then all outputs check compatible unit layers in
 /// a 1.4 * hit-size square. Core-spawned units never obstruct assembly.
+#[cfg(test)]
 pub(crate) fn assembler_output_occupied(world: &DynamicWorld, assembler: &DynamicTile) -> bool {
+    output_occupied(world, assembler, assembler_tier(world, assembler).min(1))
+}
+
+pub(super) fn output_occupied(world: &DynamicWorld, assembler: &DynamicTile, tier: usize) -> bool {
     let (spawn_x, spawn_y) = super::factories::factory_unit_spawn_position(assembler);
-    let tier = assembler_tier(world, assembler).min(1);
     let Some((output_type, _, _)) = assembler_plan(assembler.block, tier) else {
         return false;
     };

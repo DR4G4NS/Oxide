@@ -87,7 +87,7 @@ fn assembler_completion_spawns_at_checked_destination_and_consumes_once_all_rota
             ));
             let units = produced_units(&world);
             assert_eq!(units.len(), 1);
-            let (unit_type, _, requirements) = assembler_plan(block, 0).unwrap();
+            let (unit_type, _, _) = assembler_plan(block, 0).unwrap();
             assert_eq!(units[0].unit_type, unit_type);
             let (x, y) = expected_spawn(rotation, 72.0);
             assert!(
@@ -98,7 +98,9 @@ fn assembler_completion_spawns_at_checked_destination_and_consumes_once_all_rota
             );
             let after = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
             assert_eq!(after.production_progress, 0.0);
-            assert_eq!(after.payload_inventory, requirements);
+            // Even a surplus supplied by a checkpoint leaves no outstanding
+            // requirements after the assembled unit has been released.
+            assert!(after.payload_inventory.is_empty());
             let cost = if block == 393 {
                 9.0 / 60.0
             } else {
@@ -124,6 +126,33 @@ fn assembler_spawn_itself_blocks_next_craft_across_snapshot_all_rotations() {
                 1.0,
                 &power
             ));
+            // Restock for a second cycle. Consumption sees the previous tick's
+            // clearance, then progress sees the first unit at the output.
+            let (_, time, requirements) = assembler_plan(block, 0).unwrap();
+            let fuel = {
+                let mut a = world.tiles.get_mut(&ASSEMBLER_POSITION).unwrap();
+                assert!(a.payload_inventory.is_empty());
+                a.payload_inventory = requirements.to_vec();
+                a.liquid_amount
+            };
+            for n in 0..2 {
+                assert!(!simulate_erekir_assemblers(
+                    &world,
+                    &DashMap::new(),
+                    1.,
+                    &power
+                ));
+                let a = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+                assert_eq!(a.production_progress, 0.);
+                assert_eq!(
+                    a.liquid_amount,
+                    fuel - crate::network::economy::erekir::assembler_cyanogen_per_tick(block)
+                );
+                assert_eq!(
+                    crate::network::economy::assembly::sample(&a),
+                    if n == 0 { 1. } else { 0. }
+                );
+            }
             let before = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
             let mut expected_sync = Vec::new();
             crate::network::buildings::snapshot::encode_unit_assembler_sync(
@@ -165,6 +194,16 @@ fn assembler_spawn_itself_blocks_next_craft_across_snapshot_all_rotations() {
             assert_eq!(produced_units(&world).len(), 1);
             let id = produced_units(&world)[0].id;
             world.enemies.get_mut(&id).unwrap().x += 200.0;
+            // The first clear tick reopens consumption. The next advances it.
+            assert!(!simulate_erekir_assemblers(
+                &world,
+                &DashMap::new(),
+                1.,
+                &power
+            ));
+            let clear = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+            assert_eq!(clear.production_progress, 0.);
+            assert_eq!(clear.liquid_amount, before.liquid_amount);
             assert!(!simulate_erekir_assemblers(
                 &world,
                 &DashMap::new(),
@@ -177,7 +216,7 @@ fn assembler_spawn_itself_blocks_next_craft_across_snapshot_all_rotations() {
                     .get(&ASSEMBLER_POSITION)
                     .unwrap()
                     .production_progress,
-                1.0
+                (1.0 / time) * time
             );
         }
     }
@@ -445,7 +484,7 @@ fn assembler_positioned_drone_distance_is_strict_and_angle_inclusive() {
                 .get(&ASSEMBLER_POSITION)
                 .unwrap()
                 .production_progress,
-            if ready { 4.0 } else { 3.0 }
+            (if ready { 4.0 } else { 3.0 } / 3000.0_f32) * 3000.
         );
     }
 }
@@ -489,7 +528,9 @@ fn assembler_progress_and_typed_payloads_survive_480_tick_snapshot_window() {
         .unwrap()
         .production_progress = 0.0;
     let power = HashMap::from([(ASSEMBLER_POSITION, 1.0)]);
+    let mut normalized = 0.0_f32;
     for tick in 1..=480 {
+        normalized += 1. / 3000.;
         assert!(!simulate_erekir_assemblers(
             &world,
             &DashMap::new(),
@@ -498,7 +539,11 @@ fn assembler_progress_and_typed_payloads_survive_480_tick_snapshot_window() {
         ));
         if tick == 360 || tick == 480 {
             let tile = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
-            assert_eq!(tile.production_progress, tick as f32);
+            assert_eq!(tile.production_progress, normalized * 3000.);
+            assert_eq!(
+                crate::network::economy::assembly::progress(&world, &tile),
+                normalized
+            );
             assert_eq!(tile.payload_inventory, [(38, 8), (238, 20)]);
             let mut bytes = Vec::new();
             encode_dynamic_tile_sync(&mut bytes, &tile, &power, Some(&world)).unwrap();

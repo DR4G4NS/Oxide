@@ -3237,10 +3237,19 @@ fn assembler_progress_exact_per_tick_and_stalled_by_occupied_output() {
         1,
         "occupied output stalls assembly"
     );
-    // Once the output frees up, the next craft completes.
+    // The first free tick refreshes wasOccupied after the consumption pass.
     if let Some(mut parked) = world.enemies.get_mut(&unit.id) {
         parked.x += 200.0;
     }
+    let fuel = world.tiles.get(&assembler).unwrap().liquid_amount;
+    assert!(!simulate_erekir_assemblers(
+        &world,
+        &connections,
+        1.,
+        &power
+    ));
+    assert_eq!(world.tiles.get(&assembler).unwrap().liquid_amount, fuel);
+    assert_eq!(world.tiles.get(&assembler).unwrap().production_progress, 0.);
     assert!(simulate_erekir_assemblers(
         &world,
         &connections,
@@ -11809,5 +11818,6 @@ mod weather;
 
 mod objectives;
 
+mod assembly_cycle;
 mod power_trace;
 mod tethers;
