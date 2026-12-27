@@ -1,5 +1,6 @@
 mod area;
 mod bullet;
+mod clock;
 mod control;
 mod detonations;
 mod io;
@@ -3946,7 +3947,8 @@ fn globalvars_runtime_constants_reflect_world_state() {
     world
         .game_state
         .world_ticks
-        .store(9000, std::sync::atomic::Ordering::Relaxed);
+        .store(137, std::sync::atomic::Ordering::Relaxed);
+    *world.game_state.simulation_time.write() = 9000.0;
     world
         .game_state
         .wave

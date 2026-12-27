@@ -175,9 +175,12 @@ public final class SmokeJoin1597 {
                         throw new AssertionError("expected starting resources, got "+java.util.Arrays.toString(stock));
                 }
                 boolean full=stage==2;
-                if(Vars.state.tick!=tick || Vars.state.wave!=(full?2:1)
+                // Joins carry a double. SaveVersion.readMeta restores tick via
+                // StringMap.getFloat. Check the exact resulting value.
+                double expectedTick=stage==0 ? tick : (double)(float)tick;
+                if(Vars.state.tick!=expectedTick || Vars.state.wave!=(full?2:1)
                     || Vars.state.wavetime!=(full?Vars.state.rules.waveSpacing:timer))
-                    throw new AssertionError("stage="+stage+" wave="+Vars.state.wave+" wait="+Vars.state.wavetime+" tick="+Vars.state.tick);
+                    throw new AssertionError("stage="+stage+" wave="+Vars.state.wave+" wait="+Vars.state.wavetime+" tick="+Vars.state.tick+" expected="+expectedTick);
                 if(full){
                     for(int amount:stock)if(amount!=capacity)throw new AssertionError("incomplete restored stock "+java.util.Arrays.toString(stock));
                 }else if(!java.util.Arrays.equals(opening,stock)){

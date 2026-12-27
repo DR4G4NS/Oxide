@@ -149,18 +149,6 @@ pub fn simulation_delta_for_tps(tps: u32) -> f32 {
     60.0 / tps.max(1) as f32
 }
 
-/// SOL-005: authoritative wall-clock delta (game ticks) for one world-loop
-/// step, mirroring the official `Logic.update`:
-/// `delta = Core.graphics.getDeltaTime() * 60f` with arc capping the raw
-/// frame delta at 1 s, so a single update advances the game by AT MOST 60
-/// ticks. `MissedTickBehavior::Skip` only drops interval *wakeups*; the
-/// elapsed span between two processed steps is still accounted for here, so
-/// under load the game clock catches up with wall time instead of drifting
-/// (the official server slows down but never loses accumulated game time to
-/// a skipped interval). Steady state is unchanged: at the configured TPS the
-/// elapsed span equals `1 / tps`, so this returns exactly
-/// `simulation_delta_for_tps(tps)`.
-///
 /// Round 74d/74g/74h develop diagnostics: one ordered block per interval with
 /// the real-time data needed to debug hard multiplayer issues — windowed
 /// tick stats, wave/game state, build plans/pending backlog with details,
@@ -454,11 +442,18 @@ fn develop_dump(
     }
 }
 
+/// Headless MockGraphics converts elapsed nanoseconds to float seconds.
+/// Logic.update counts the full span. ServerControl caps Time.delta later.
 pub fn simulation_delta_from_elapsed(elapsed: f64) -> f32 {
-    if !elapsed.is_finite() || elapsed <= 0.0 {
-        return 0.0;
+    if !elapsed.is_finite() || elapsed <= 0. {
+        return 0.;
     }
-    ((elapsed * 60.0) as f32).min(60.0)
+    let ticks = (elapsed * 1e9) as f32 / 1e9 * 60.;
+    if ticks.is_finite() {
+        ticks
+    } else {
+        0.
+    }
 }
 
 pub fn update_pvp_auto_pause(world: &DynamicWorld) {
@@ -560,13 +555,7 @@ pub fn spawn_world_simulation(
         let mut develop_last_drops: std::collections::HashMap<i32, u64> =
             std::collections::HashMap::new();
         let mut game_over_since: Option<f32> = None;
-        // SOL-005: the world loop runs at the configured TPS (official 60).
-        // The authoritative delta is derived from the wall-clock span since
-        // the last PROCESSED step (simulation_delta_from_elapsed): steady
-        // state equals 60/tps game ticks per step (10 TPS keeps the legacy
-        // 100 ms / delta 6 behavior, 60 TPS matches the Java server), and
-        // under load the clock catches up with wall time like Logic.update
-        // instead of losing the skipped intervals to MissedTickBehavior::Skip.
+        // Count the time between processed frames, including skipped wakeups.
         let mut last_step = std::time::Instant::now();
         loop {
             interval.tick().await;
@@ -584,10 +573,9 @@ pub fn spawn_world_simulation(
                 continue;
             }
             let now = std::time::Instant::now();
-            let delta = simulation_delta_from_elapsed(now.duration_since(last_step).as_secs_f64());
+            let elapsed =
+                simulation_delta_from_elapsed(now.duration_since(last_step).as_secs_f64());
             last_step = now;
-            // P2: scheduler lag — when the loop cannot keep up with the
-            // target TPS the delta caps at 60 ticks; report the backlog.
             let iteration = std::time::Instant::now();
             // Do not hold `persistence_lock` for the whole tick. The connection
             // task takes the same lock in `apply_build_plans`; waiting here
@@ -596,7 +584,7 @@ pub fn spawn_world_simulation(
             // only against player place/break (below) and the 1 s save clone.
             crate::network::buildings::construction::rebuild_footprints(&world);
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
-            *world.game_state.simulation_time.write() += delta;
+            let delta = world.game_state.simulation_time.advance(elapsed);
             dirty |= simulate_unit_collisions(&world);
             crate::network::units::collision::sample_motion(&world, delta);
             dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);

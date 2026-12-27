@@ -419,7 +419,11 @@ pub struct PersistedWorld {
     /// Accumulated simulation ticks (official SaveVersion.writeMeta "tick" =
     /// `state.tick`). Revision 12.
     #[serde(default)]
-    pub(crate) simulation_time: f32,
+    pub(crate) simulation_time: f64,
+    /// Capped Arc time when the server has seen a frame longer than four ticks.
+    /// Older checkpoints shared the elapsed clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timer_time: Option<f64>,
     /// Global logic flags (setflag/getflag), persisted for save/load parity.
     /// Revision 12; absent in older saves.
     #[serde(default)]
@@ -725,7 +729,7 @@ pub struct LoadedWorld {
     /// Persisted per-team item inventories (revision 11; empty for v<=10).
     pub(crate) team_items: Vec<PersistedTeamItems>,
     /// Persisted simulation ticks (revision 12; None for v<=11).
-    pub(crate) simulation_time: Option<f32>,
+    pub(crate) simulation_time: Option<crate::state::clock::ClockValue>,
     /// Persisted global logic flags (revision 12; empty for v<=11).
     pub(crate) logic_flags: Vec<(String, f64)>,
     /// Persisted GameStats (revision 13; default for v<=12).

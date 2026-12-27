@@ -285,8 +285,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     .base_building_health
                     .iter()
                     .any(|entry| !entry.health.is_finite() || entry.health <= 0.0)
-                || !saved.simulation_time.is_finite()
+                || !(saved.simulation_time as f32).is_finite()
                 || saved.simulation_time < 0.0
+                || saved
+                    .timer_time
+                    .is_some_and(|v| !v.is_finite() || v < 0. || v > saved.simulation_time)
                 || saved.logic_flags.len() > 4096
                 || saved
                     .logic_flags
@@ -375,7 +378,10 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.core_team_order,
                 saved.team_cores,
                 saved.team_items,
-                Some(saved.simulation_time),
+                Some(crate::state::clock::ClockValue {
+                    tick: saved.simulation_time,
+                    timers: saved.timer_time.unwrap_or(saved.simulation_time),
+                }),
                 saved.logic_flags,
                 saved.game_stats,
                 saved.puddles,
@@ -454,7 +460,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         crate::network::buildings::logic_io::restore_canvas(&mut tile);
         crate::network::combat::force::restore_legacy(
             &mut tile,
-            saved_simulation_time.unwrap_or_default(),
+            saved_simulation_time.map_or(0., |t| t.timers as f32),
         );
         if !tile.modifiers.valid()
             || !tile.valid_building_data()
@@ -1157,6 +1163,7 @@ pub fn snapshot_persisted_world(
         .map(|(pos, bind)| (*pos, bind.clone()))
         .collect();
     assembler_drones.sort_unstable_by_key(|(position, _)| *position);
+    let clock = state.simulation_time.snapshot();
     let saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
@@ -1177,7 +1184,8 @@ pub fn snapshot_persisted_world(
         core_team_order: cores.team_order(),
         team_cores,
         team_items,
-        simulation_time: *state.simulation_time.read(),
+        simulation_time: clock.tick,
+        timer_time: (clock.timers != clock.tick).then_some(clock.timers),
         logic_flags,
         game_stats: state.game_stats.read().clone(),
         puddles: puddle_snapshot,

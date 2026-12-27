@@ -664,7 +664,7 @@ pub async fn handle_tcp(
                     (
                         world.game_state.wave.load(Ordering::Relaxed),
                         *world.game_state.wave_time.read(),
-                        f64::from(*world.game_state.simulation_time.read()),
+                        world.game_state.simulation_time.tick(),
                     ),
                     world.game_state.extras.rand_seeds(),
                     Some(&world),

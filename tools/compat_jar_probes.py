@@ -227,6 +227,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckQueries.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicRounds.java"),
          str(REPO_ROOT / "tools/inspect/CheckMarkers.java"),
+         str(REPO_ROOT / "tools/inspect/CheckTime.java"),
          str(REPO_ROOT / "tools/inspect/CheckTileLayers.java"),
          str(REPO_ROOT / "tools/inspect/CheckMapEdits.java"),
          str(REPO_ROOT / "tools/inspect/CheckJoinEntities.java"),
@@ -666,6 +667,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "marker_edits_survive_checkpoint_msav_and_join_with_localized_text",
         ], "CheckMarkers", f"OK markers build={target.build} programs=41 objects=887 saved=32 joined=31")
+        fixture_probe(jar_path, tmp_path, "OXIDE_TIME_FIXTURES", [
+            "logic_globals_and_simulation_timers_share_fractional_steps_after_load",
+        ], "CheckTime", f"OK clock build={target.build} frames=16384 globals=81920")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_layer_edits_replace_footprints_and_persist_ore_clearing",
         ], "CheckTileLayers", f"OK layers build={target.build} programs=926 cells=37966 packets=128")

@@ -325,11 +325,11 @@ impl WorldView<'_> {
         use LAccess::*;
         match item {
             Time | Tick | Second | Minute => {
-                let ticks = f64::from(*self.world.game_state.simulation_time.read());
+                let ticks = self.world.game_state.simulation_time.tick();
                 return num(match item {
                     Time => ticks / 60.0 * 1000.0,
                     Second => ticks / 60.0,
-                    Minute => ticks / 3600.0,
+                    Minute => ticks / 60.0 / 60.0,
                     _ => ticks,
                 });
             }

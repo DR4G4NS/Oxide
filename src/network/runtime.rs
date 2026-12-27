@@ -349,7 +349,7 @@ pub fn spawn_runtime_commands(
                             world.persistence_dirty.store(true, Ordering::Relaxed);
                         }
                         if let Some(simulation_time) = loaded.simulation_time {
-                            *world.game_state.simulation_time.write() = simulation_time;
+                            world.game_state.simulation_time.restore(simulation_time);
                         }
                         *world.game_state.game_stats.write() = loaded.game_stats.clone();
                         if let Some(wave) = loaded.wave {

@@ -1268,6 +1268,7 @@ mod command_queue_tests {
             team_cores: Vec::new(),
             team_items: Vec::new(),
             simulation_time: 0.0,
+            timer_time: None,
             logic_flags: Vec::new(),
             game_stats: Default::default(),
             puddles: Vec::new(),

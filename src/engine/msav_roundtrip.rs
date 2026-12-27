@@ -97,7 +97,7 @@ fn encode_world(
     );
     meta.insert(
         "tick".into(),
-        world.game_state.simulation_time.read().to_string(),
+        world.game_state.simulation_time.tick().to_string(),
     );
     meta.insert("width".into(), world.width.to_string());
     meta.insert("height".into(), world.height.to_string());

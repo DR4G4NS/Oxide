@@ -400,7 +400,7 @@ impl NetworkListener {
         apply_loaded_wave_rules(&world, &loaded);
         apply_wave_rules_overrides(&world, &self.admin);
         if let Some(simulation_time) = loaded.simulation_time {
-            *self.state.simulation_time.write() = simulation_time;
+            self.state.simulation_time.restore(simulation_time);
         }
         crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
         crate::network::wire::persistence::apply_loaded_fires(&world, &loaded.fires);

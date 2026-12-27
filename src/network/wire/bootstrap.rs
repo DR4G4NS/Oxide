@@ -730,7 +730,9 @@ fn publish_round(world: &mut DynamicWorld, previous: &GameState) {
     *previous.mode.write() = *ready.mode.read();
     *previous.core_health.write() = *ready.core_health.read();
     *previous.wave_time.write() = *ready.wave_time.read();
-    *previous.simulation_time.write() = *ready.simulation_time.read();
+    previous
+        .simulation_time
+        .restore(ready.simulation_time.snapshot());
     *previous.game_stats.write() = ready.game_stats.read().clone();
     *previous.core_items.write() = ready.core_items.read().clone();
     previous.team_items.clear();
@@ -993,7 +995,7 @@ fn switch_match(
     // WorldReloader + NetClient.worldDataBegin / finishConnecting).
     let wave = world.game_state.wave.load(Ordering::Relaxed);
     let wave_time = *world.game_state.wave_time.read();
-    let tick = f64::from(*world.game_state.simulation_time.read());
+    let tick = world.game_state.simulation_time.tick();
     let begin_frame = frame_generated_packet(WORLD_DATA_BEGIN_PACKET_ID, &[], false)?;
     for connection in connections.iter() {
         let player_id = player_id_for_connection(*connection.key());

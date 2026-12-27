@@ -3498,7 +3498,7 @@ fn cave_survival_hosted_as_sandbox_overrides_map_rules() {
         (320.0, 800.0),
         world.game_state.wave.load(Ordering::Relaxed),
         *world.game_state.wave_time.read(),
-        f64::from(*world.game_state.simulation_time.read()),
+        world.game_state.simulation_time.tick(),
         world.game_state.extras.rand_seeds(),
     )
     .unwrap();
@@ -14315,13 +14315,7 @@ fn simulation_delta_matches_target_tps() {
 
 #[test]
 fn simulation_delta_from_elapsed_matches_official_frame_delta() {
-    // SOL-005: Java Logic.update advances the game by
-    // `frameTime * 60f` game ticks per frame (arc caps the raw frame
-    // delta at 1 s -> at most 60 game ticks per update). The world loop
-    // derives its delta from the wall-clock span between processed
-    // steps, so steady state equals the TPS helper and overloaded
-    // servers catch up instead of drifting.
-    // Steady state 60 TPS: a 1/60 s step is exactly 1 game tick.
+    // The full frame contributes to state.tick, including long frames.
     assert!((simulation_delta_from_elapsed(1.0 / 60.0) - 1.0).abs() < 1e-4);
     // Legacy 10 TPS step (100 ms): 6 game ticks, the same accumulated
     // time as simulation_delta_for_tps(10).
@@ -14329,9 +14323,14 @@ fn simulation_delta_from_elapsed_matches_official_frame_delta() {
     // Under load the clock catches up with wall time: a 500 ms stall
     // produces 30 game ticks of work in the next processed step.
     assert!((simulation_delta_from_elapsed(0.5) - 30.0).abs() < 1e-4);
-    // ...capped at 60 game ticks per loop (arc's 1 s frame cap).
-    assert_eq!(simulation_delta_from_elapsed(2.0), 60.0);
-    assert_eq!(simulation_delta_from_elapsed(60.0), 60.0);
+    assert_eq!(simulation_delta_from_elapsed(2.0), 120.);
+    // 60 billion nanoseconds rounds up when converted to a float.
+    assert_eq!(simulation_delta_from_elapsed(60.0), 3600.0002);
+    let clock = crate::state::clock::SimulationClock::default();
+    assert_eq!(clock.advance(simulation_delta_from_elapsed(0.1)), 4.);
+    assert_eq!(clock.advance(simulation_delta_from_elapsed(0.5)), 4.);
+    assert_eq!(clock.tick(), 36.);
+    assert_eq!(*clock.read(), 8.);
     // Zero, negative and non-finite spans never produce work.
     assert_eq!(simulation_delta_from_elapsed(0.0), 0.0);
     assert_eq!(simulation_delta_from_elapsed(-1.0), 0.0);
@@ -17743,7 +17742,10 @@ fn team_items_survive_a_save_and_load_round_trip() {
 
     // Load: both inventories come back.
     let loaded = load_tiles(&path, None).unwrap();
-    assert_eq!(loaded.simulation_time, Some(12_345.0));
+    assert_eq!(
+        loaded.simulation_time,
+        Some(state.simulation_time.snapshot())
+    );
     assert_eq!(loaded.logic_flags, vec![("enemy_spotted".to_string(), 1.0)]);
     assert_eq!(loaded.game_stats.enemy_units_destroyed, 7);
     assert_eq!(loaded.game_stats.waves_lasted, 3);
@@ -22573,6 +22575,7 @@ fn astra_review_checkpoint_keeps_factory_output_and_payload_order() {
 mod cache_repair_regressions;
 
 mod checkpoint_topology;
+mod clocks;
 mod partial_build_tests;
 
 fn checkpoint_roundtrip(world: &DynamicWorld, scenario: &str) -> LoadedWorld {

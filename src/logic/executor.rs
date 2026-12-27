@@ -2141,9 +2141,7 @@ impl ExecutorState {
         // @time derives from @tick, waves come from game state, and the
         // server flag is always 1 on a dedicated host.
         if !self.program.runtime_globals.is_empty() {
-            let tick = view
-                .map(|w| w.world.game_state.world_ticks.load(Ordering::Relaxed))
-                .unwrap_or(0) as f64;
+            let tick = view.map_or(0.0, |w| w.world.game_state.simulation_time.tick());
             for (idx, kind) in &self.program.runtime_globals {
                 let Some(v) = self.vars.get_mut(*idx) else {
                     continue;
@@ -2153,12 +2151,12 @@ impl ExecutorState {
                     RuntimeGlobal::Time => tick / 60.0 * 1000.0,
                     RuntimeGlobal::Tick => tick,
                     RuntimeGlobal::Second => tick / 60.0,
-                    RuntimeGlobal::Minute => tick / 3600.0,
+                    RuntimeGlobal::Minute => tick / 60.0 / 60.0,
                     RuntimeGlobal::WaveNumber => view
                         .map(|w| w.world.game_state.wave.load(Ordering::Relaxed))
                         .unwrap_or(0) as f64,
                     RuntimeGlobal::WaveTime => view
-                        .map(|w| *w.world.game_state.wave_time.read() as f64 / 60.0)
+                        .map(|w| f64::from(*w.world.game_state.wave_time.read() / 60.0))
                         .unwrap_or(0.0),
                     RuntimeGlobal::MapW => view.map(|w| w.world.width as f64).unwrap_or(0.0),
                     RuntimeGlobal::MapH => view.map(|w| w.world.height as f64).unwrap_or(0.0),
