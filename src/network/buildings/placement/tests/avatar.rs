@@ -460,3 +460,98 @@ fn privileged_writes_keep_the_pilot_and_each_controlled_body_in_sync() {
         .unwrap();
     }
 }
+
+#[test]
+fn core_pickups_power_only_the_pilots_hold_and_keep_charge_after_landing() {
+    use crate::network::{
+        buildings::base::{battery_status, read_battery},
+        codec::Writes,
+        economy::payload::flight,
+        units::write_carried_payload,
+    };
+    let mut data = Vec::new();
+    let blocks = [306, 308, 313, 306];
+    for core in 342..=344 {
+        let (w, p) = pilot(core);
+        data.write_b((core - 342) as u8 + 10).unwrap();
+        data.write_b(1).unwrap();
+        data.write_b(blocks.len() as u8).unwrap();
+        for (n, b) in blocks.iter().copied().enumerate() {
+            let site = insert_building(&w, 11 + n as i32, 10, b, 1);
+            {
+                let mut t = w.tiles.get_mut(&site).unwrap();
+                t.health = crate::game::content::block_health(b);
+                if b == 308 {
+                    t.inventory = vec![(5, 2)];
+                }
+                if b == 306 {
+                    read_battery(&mut t, if n == 0 { 0.0011 } else { 0.398 });
+                }
+            }
+            assert_eq!(apply_request_build_payload(&w, &p, site).len(), 1);
+            assert!(!w.tiles.contains_key(&site));
+            data.write_s(b).unwrap();
+        }
+        let old_site = insert_building(&w, 11, 10, 306, 1);
+        read_battery(&mut w.tiles.get_mut(&old_site).unwrap(), 0.865);
+        let mut first = 0.;
+        let mut last = 0.;
+        for tick in 0..720 {
+            w.wave_rules.write().unit_payload_update = tick < 47;
+            let dt = [1., 0.5, 1.5, 0.75, 1.25][(tick + 1) % 5];
+            flight::tick(&w, dt);
+            let u = payload_carrier(&w, &p).unwrap();
+            let state = w.player_profiles.get(&p.uuid).unwrap().clone();
+            assert_eq!(u.payloads.len(), blocks.len());
+            assert_eq!(state.payloads.len(), blocks.len());
+            for (i, pay) in u.payloads.iter().enumerate() {
+                let CarriedPayload::Build(b) = pay else {
+                    unreachable!()
+                };
+                let CarriedPayload::Build(profile) = &state.payloads[i] else {
+                    unreachable!()
+                };
+                assert_eq!(profile.tile.power_stored, b.tile.power_stored);
+                let status = if b.tile.block == 306 {
+                    battery_status(&b.tile)
+                } else {
+                    b.tile.power_stored
+                };
+                if i == 0 {
+                    first = status;
+                }
+                if i == 3 {
+                    last = status;
+                }
+                data.write_f(status).unwrap();
+                if matches!(tick, 0 | 1 | 89 | 110 | 359 | 360 | 436 | 719) {
+                    let mut bytes = Vec::new();
+                    write_carried_payload(&mut bytes, pay).unwrap();
+                    data.write_i(bytes.len() as i32).unwrap();
+                    data.extend_from_slice(&bytes);
+                }
+            }
+        }
+        assert!(first > 0.0011 && last > 0.398);
+        assert_eq!(battery_status(&w.tiles.get(&old_site).unwrap()), 0.865);
+        for i in 0..4 {
+            assert_eq!(
+                apply_request_drop_payload(&w, &p, 80., 88. + 8. * i as f32).len(),
+                1
+            );
+            let placed = w.tiles.get(&pos(10, 11 + i)).unwrap();
+            assert_eq!(placed.block, blocks[3 - i as usize]);
+            assert!(placed.modifiers.carried.is_none());
+            if i == 0 {
+                assert_eq!(battery_status(&placed), last);
+            }
+            if i == 3 {
+                assert_eq!(battery_status(&placed), first);
+            }
+        }
+        assert!(w.player_profiles.get(&p.uuid).unwrap().payloads.is_empty());
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_AIR_POWER_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("air-pilots.bin"), data).unwrap();
+    }
+}

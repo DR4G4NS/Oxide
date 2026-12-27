@@ -106,6 +106,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckFormation.java"),
          str(REPO_ROOT / "tools/inspect/CheckPhysics.java"),
          str(REPO_ROOT / "tools/inspect/CheckCarriers.java"),
+         str(REPO_ROOT / "tools/inspect/CheckAirPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckUnitEntry.java"),
          str(REPO_ROOT / "tools/inspect/CheckOrderFlow.java"),
          str(REPO_ROOT / "tools/inspect/CheckAutoPath.java"),
@@ -987,9 +988,14 @@ def main() -> int:
             "direct_entry_compares_every_payload_building_and_unit_at_range_boundaries",
             "moving_entry_matches_flight_boost_and_direct_ground_approaches",
         ], "CheckUnitEntry", f"OK unit entry build={target.build} tests=24360 entered=1631 steps=1907")
+        fixture_probe(jar_path, tmp_path, "OXIDE_AIR_POWER_FIXTURES", [
+            "carried_grids_isolate_charge_production_and_consumption_across_sync",
+            "core_pickups_power_only_the_pilots_hold_and_keep_charge_after_landing",
+        ], "CheckAirPower", f"OK air power build={target.build} layouts=43 states=115200 "
+            "bodies=1280 charged=13078 discharged=1599")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "command_cargo_circuits_move_board_unload_and_repeat",
-        ], "CheckCarriers", f"OK carrier routes build={target.build} ticks=24000 loaded=300 released=279")
+        ], "CheckCarriers", f"OK carrier routes build={target.build} ticks=24000 loaded=300 released=279 poses=34812")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "physics_frames_match_sorted_contacts_layer_changes_and_removal",
         ], "CheckPhysics", f"OK physics build={target.build} ticks=500 bodies=53714")

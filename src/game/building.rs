@@ -2,6 +2,14 @@
 //! subclass revision. A boost belongs to an instance and ends on replacement.
 use serde::{Deserialize, Serialize};
 
+/// Consumption is sampled after the carrier's power graph has run. These
+/// bytes stay frozen between samples, even if the power module changes.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct CarriedConsumption {
+    pub power_ready: bool,
+    pub efficiency: [u8; 2],
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BuildingModifiers {
@@ -12,6 +20,8 @@ pub struct BuildingModifiers {
     /// A stationary storage block has no update loop. Its base module
     /// retains the last efficiency sampled while inside a transporter.
     pub storage_efficiency: [u8; 2],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carried: Option<CarriedConsumption>,
 }
 
 impl Default for BuildingModifiers {
@@ -22,6 +32,7 @@ impl Default for BuildingModifiers {
             disabled_by: None,
             visible_flags: 0,
             storage_efficiency: [0; 2],
+            carried: None,
         }
     }
 }

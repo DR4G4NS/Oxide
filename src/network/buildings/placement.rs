@@ -410,6 +410,7 @@ pub fn attach_building_to_world(
     if occupied.iter().any(|cell| cell_occupied(world, *cell)) {
         return None;
     }
+    tile = tile.into_world_tile();
     tile.position = position;
     if matches!(tile.block, 193 | 194) {
         crate::network::economy::separation::placed(&mut tile);

@@ -1,6 +1,8 @@
 //! Payload domain. The listener adapter re-exports these through
 //! crate::network::listener::*.
 
+pub(crate) mod flight;
+
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
@@ -614,6 +616,7 @@ fn take_building(world: &DynamicWorld, carrier: &EnemyUnit, tile: &DynamicTile) 
         return None;
     }
     let mut detached = building_placement::detach_building_from_world(world, position)?;
+    super::power::carried::detached(world, tile, &mut detached);
     // Carried buildings are read with readAll, including when nested in a
     // unit snapshot. Serialize the detached state without a live grid.
     if let Ok(sync) = crate::engine::save_io::write_building_all_body(&detached) {

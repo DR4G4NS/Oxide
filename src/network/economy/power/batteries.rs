@@ -31,40 +31,50 @@ impl Bank {
             else {
                 continue;
             };
-            let level = battery_status(&live);
-            let capacity = role.battery_capacity;
-            bank.cells.push((t.position, t.generation, level));
-            bank.capacity += capacity;
-            bank.stored += level * capacity;
-            bank.missing += (1. - level) * capacity;
+            bank.push(
+                t.position,
+                t.generation,
+                battery_status(&live),
+                role.battery_capacity,
+            );
         }
         bank
+    }
+
+    pub(super) fn push(&mut self, key: i32, generation: u64, level: f32, capacity: f32) {
+        self.cells.push((key, generation, level));
+        self.capacity += capacity;
+        self.stored += level * capacity;
+        self.missing += (1. - level) * capacity;
     }
 
     /// Return signed energy taken from the grid. Preview calls use the
     /// same calculation without mutating the live modules.
     pub(super) fn transfer(&self, world: Option<&DynamicWorld>, energy: f32) -> f32 {
+        self.transfer_to(energy, |pos, generation, next| {
+            if let Some(mut live) = world
+                .and_then(|w| w.tiles.get_mut(&pos))
+                .filter(|t| t.generation == generation && t.enabled)
+            {
+                read_battery(&mut live, next);
+            }
+        })
+    }
+
+    pub(super) fn transfer_to(&self, energy: f32, mut write: impl FnMut(i32, u64, f32)) -> f32 {
         let charging = energy > 0.;
         let available = if charging { self.missing } else { self.stored };
         if energy == 0. || available <= 1e-6 {
             return 0.;
         }
         let fraction = (energy.abs() / available).min(1.);
-        if let Some(world) = world {
-            for &(pos, generation, level) in &self.cells {
-                let next = if charging {
-                    level + (1. - level) * fraction
-                } else {
-                    level * (1. - fraction)
-                };
-                if let Some(mut live) = world
-                    .tiles
-                    .get_mut(&pos)
-                    .filter(|t| t.generation == generation && t.enabled)
-                {
-                    read_battery(&mut live, next);
-                }
-            }
+        for &(pos, generation, level) in &self.cells {
+            let next = if charging {
+                level + (1. - level) * fraction
+            } else {
+                level * (1. - fraction)
+            };
+            write(pos, generation, next);
         }
         energy.abs().min(available).copysign(energy)
     }

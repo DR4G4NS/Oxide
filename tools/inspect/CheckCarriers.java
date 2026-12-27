@@ -16,7 +16,7 @@ import mindustry.world.blocks.payloads.UnitPayload;
 
 /** Compare all five commandable payload aircraft in real controller updates. */
 public final class CheckCarriers {
-    static int loaded,released,ticks;
+    static int loaded,released,ticks,poses;
     static void trace(DataInputStream in)throws Exception{
         Vars.state=new GameState();
         Vars.state.rules.unitCap=1000;
@@ -78,6 +78,13 @@ public final class CheckCarriers {
             int onboard=pay.payloads().size;
             CheckTerrain.equal(key+" passengers",in.readInt(),onboard);
             CheckTerrain.equal(key+" queue",in.readInt(),ai.commandQueue.size);
+            for(var payload:pay.payloads()){
+                var p=((UnitPayload)payload).unit;
+                CheckTerrain.equal(key+" carried x",in.readFloat(),p.x);
+                CheckTerrain.equal(key+" carried y",in.readFloat(),p.y);
+                CheckTerrain.equal(key+" carried angle",in.readFloat(),p.rotation);
+                poses++;
+            }
             CheckTerrain.equal(key+" active",in.readInt(),Groups.unit.size());
             var passengers=new java.util.ArrayList<Unit>();
             Groups.unit.each(p->passengers.add(p));
@@ -104,6 +111,6 @@ public final class CheckCarriers {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"carriers.bin"))))){
             while(in.available()>0)trace(in);
         }
-        System.out.println("OK carrier routes build="+Version.buildString()+" ticks="+ticks+" loaded="+loaded+" released="+released);
+        System.out.println("OK carrier routes build="+Version.buildString()+" ticks="+ticks+" loaded="+loaded+" released="+released+" poses="+poses);
     }
 }

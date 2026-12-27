@@ -1911,7 +1911,11 @@ pub fn encode_power_generator_sync(
     let has_liquids = stats.has_liquids;
     // Official moduleBitmask() always sets 1<<3 (8).
     let module_bits = 2u8 | u8::from(has_items) | (u8::from(has_liquids) << 2) | 8;
-    let production_efficiency = if tile.block == 308 {
+    let production_efficiency = if tile.modifiers.carried.is_some() {
+        // BuildPayload starts with an unsampled generator. A loaded or
+        // previously running generator overrides this with its stored tail.
+        0.
+    } else if tile.block == 308 {
         if tile.production_progress > 0.0 {
             generator_fuel(tile.stored_item)
                 .map(|fuel| fuel.0)

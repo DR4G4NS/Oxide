@@ -278,6 +278,13 @@ pub struct DynamicTile {
 }
 
 impl DynamicTile {
+    /// A carried building keeps the last consumer sample while in flight.
+    /// World placement restores the live network as its source of power.
+    pub(crate) fn into_world_tile(mut self) -> Self {
+        self.modifiers.carried = None;
+        self
+    }
+
     pub fn identity(&self) -> BuildingIdentity {
         BuildingIdentity {
             position: self.position,

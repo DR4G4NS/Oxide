@@ -40,15 +40,19 @@ pub(crate) fn finish(
     // updateConsumption caps optional consumers by the actual efficiency.
     // The disabled branch clears both, even for buildings without consumers.
     let efficiency = if tile.enabled { efficiency } else { 0 };
-    out.write_b(efficiency)?;
+
     // Turrets and flux reactors scale efficiency after optional consumption.
     let sampled =
         tile.enabled && (crate::game::turrets::turret(tile.block).is_some() || tile.block == 323);
-    out.write_b(if sampled {
+    let optional = if sampled {
         optional
     } else {
         optional.min(efficiency)
-    })?;
+    };
+    let values = fields
+        .carried
+        .map_or([efficiency, optional], |c| c.efficiency);
+    out.extend_from_slice(&values);
     if fields.visible_flags != 0 {
         out.write_l(fields.visible_flags as i64)?;
     }

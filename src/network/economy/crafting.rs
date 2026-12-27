@@ -123,7 +123,12 @@ fn boost(world: &DynamicWorld, t: &DynamicTile) -> Boost {
             consumption: 1.,
         };
     }
-    let sum = attributes::sum(world, t, e.attribute);
+    // AttributeCrafter.pickedUp clears the floor contribution.
+    let sum = if t.modifiers.carried.is_some() {
+        0.
+    } else {
+        attributes::sum(world, t, e.attribute)
+    };
     let ambient = attributes::ambient(world, e.attribute);
     let mult = |scale: f32| e.base + e.maximum.min(scale * sum) + ambient;
     let speed = mult(e.boost);
@@ -158,15 +163,24 @@ fn inputs(t: &DynamicTile, r: &Recipe) -> bool {
         .all(|&(id, n)| inventory_count(&t.inventory, id) >= n)
 }
 
-pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+pub(super) fn supplied(t: &DynamicTile) -> bool {
+    let r = recipe(t.block).expect("crafter recipe");
+    inputs(t, r)
+        && r.liquids
+            .iter()
+            .all(|&(id, _)| stored_liquid_amount(t, id) > 0.)
+}
+
+/// A full output stops power demand immediately. Input availability
+/// was sampled separately at the start of the previous consumption pass.
+pub(super) fn wants_output(w: &DynamicWorld, t: &DynamicTile) -> bool {
     let r = recipe(t.block).expect("crafter recipe");
     (r.heat <= 0. || Craft::get(t).is_some_and(|c| c.heat > 0.))
         && can_produce(t, r, boost(w, t).output)
-        && (w.wave_rules.read().team_rule(t.team).cheat
-            || inputs(t, r)
-                && r.liquids
-                    .iter()
-                    .all(|&(id, _)| stored_liquid_amount(t, id) > 0.))
+}
+
+pub(super) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
+    wants_output(w, t) && (w.wave_rules.read().team_rule(t.team).cheat || supplied(t))
 }
 
 fn fraction(t: &DynamicTile, r: &Recipe, dt: f32, multiplier: f32) -> f32 {
@@ -279,19 +293,54 @@ pub(super) fn advance(
     power: f32,
     received: f32,
 ) -> bool {
+    let (c, changed) = cycle(w, &mut t, delta, power, received);
+    let Some(mut live) = w
+        .tiles
+        .get_mut(&t.position)
+        .filter(|q| q.identity() == t.identity())
+    else {
+        return false;
+    };
+    if block_stats(t.block).has_power {
+        live.power_stored = t.power_stored;
+    }
+    if t.block == 189 {
+        live.output_liquid_amount = t.output_liquid_amount;
+    }
+    live.inventory = t.inventory;
+    live.liquid_inventory = t.liquid_inventory;
+    live.stored_liquid = t.stored_liquid;
+    live.liquid_amount = t.liquid_amount;
+    c.store(&mut live);
+    changed
+}
+
+pub(super) fn in_flight(w: &DynamicWorld, t: &mut DynamicTile, delta: f32) -> (f32, bool) {
+    let (c, changed) = cycle(w, t, delta, t.power_stored, 0.);
+    c.store(t);
+    (c.efficiency, changed)
+}
+
+fn cycle(
+    w: &DynamicWorld,
+    t: &mut DynamicTile,
+    delta: f32,
+    power: f32,
+    received: f32,
+) -> (Craft, bool) {
     let b = block_stats(t.block);
     let r = recipe(t.block).expect("crafter recipe");
-    let mut c = Craft::get(&t).unwrap_or_else(|| Craft {
-        progress: legacy_progress(&t),
+    let mut c = Craft::get(t).unwrap_or_else(|| Craft {
+        progress: legacy_progress(t),
         heat: if b.heat_output > 0. {
-            super::heat::legacy(&t)
+            super::heat::legacy(t)
         } else {
             0.
         },
         ..Default::default()
     });
     let before = c;
-    let mut scale = boost(w, &t);
+    let mut scale = boost(w, t);
     if r.heat > 0. {
         let over = (c.heat - r.heat).max(0.);
         let rate = (c.heat / r.heat).clamp(0., 1.) + over / r.heat * r.overheat;
@@ -299,13 +348,13 @@ pub(super) fn advance(
     }
     let cheat = w.wave_rules.read().team_rule(t.team).cheat;
     let dt = delta * t.modifiers.time_scale;
-    restore_legacy(&mut t);
+    restore_legacy(t);
     let mut eff = if b.has_power && !cheat {
         power.clamp(0., 1.)
     } else {
         1.
     };
-    if !can_produce(&t, r, scale.output) || !cheat && !inputs(&t, r) {
+    if !can_produce(t, r, scale.output) || !cheat && !inputs(t, r) {
         eff = 0.;
     } else if !cheat {
         for &(id, amount) in &r.liquids {
@@ -313,7 +362,7 @@ pub(super) fn advance(
             eff = if scaled <= 0.00000001 {
                 0.
             } else {
-                eff.min(stored_liquid_amount(&t, id) / (amount * scaled))
+                eff.min(stored_liquid_amount(t, id) / (amount * scaled))
             };
         }
     }
@@ -335,17 +384,17 @@ pub(super) fn advance(
         let effective = dt * eff;
         if !cheat {
             for &(id, amount) in &r.liquids {
-                let left = stored_liquid_amount(&t, id) - amount * effective;
-                set_liquid(&mut t, id, left.max(0.));
+                let left = stored_liquid_amount(t, id) - amount * effective;
+                set_liquid(t, id, left.max(0.));
             }
         }
-        let fullness = fraction(&t, r, effective, scale.output);
+        let fullness = fraction(t, r, effective, scale.output);
         c.progress += 1. / b.craft_time * effective * fullness * scale.speed;
         c.warmup = super::heat::approach(c.warmup, warm_target, r.warmup * delta);
         let inc = effective * fullness * scale.speed;
         for &(id, amount, _) in &r.fluids {
-            let n = stored_liquid_amount(&t, id);
-            set_liquid(&mut t, id, n + (amount * inc).min(b.liquid_capacity - n));
+            let n = stored_liquid_amount(t, id);
+            set_liquid(t, id, n + (amount * inc).min(b.liquid_capacity - n));
         }
     } else if t.enabled || !b.no_update_disabled {
         c.warmup = (c.warmup - r.warmup * delta).max(0.);
@@ -357,12 +406,13 @@ pub(super) fn advance(
             && r.products
                 .iter()
                 .any(|&(id, _)| inventory_count(&t.inventory, id) > 0);
-    let adj = if move_items
-        || r.fluids
-            .iter()
-            .any(|&(id, _, _)| stored_liquid_amount(&t, id) > 0.0001)
+    let adj = if t.modifiers.carried.is_none()
+        && (move_items
+            || r.fluids
+                .iter()
+                .any(|&(id, _, _)| stored_liquid_amount(t, id) > 0.0001))
     {
-        neighbors(w, &t)
+        neighbors(w, t)
     } else {
         vec![]
     };
@@ -402,35 +452,26 @@ pub(super) fn advance(
         }
     }
     for &(id, _, _) in &r.fluids {
-        changed |= dump_liquid(w, &mut t, &c, &adj, id);
+        changed |= dump_liquid(w, t, &c, &adj, id);
     }
-    let Some(mut live) = w
-        .tiles
-        .get_mut(&t.position)
-        .filter(|q| q.identity() == t.identity())
-    else {
-        return false;
-    };
     if b.has_power {
-        live.power_stored = power.clamp(0., 1.);
+        t.power_stored = power.clamp(0., 1.);
     }
     if t.block == 189 {
-        live.output_liquid_amount = stored_liquid_amount(&t, 3);
+        t.output_liquid_amount = stored_liquid_amount(t, 3);
         // Older saves expose only water in the input slot and mirror the
         // cryofluid separately. LiquidModule still contains both entries.
-        t.liquid_amount = stored_liquid_amount(&t, 0);
+        t.liquid_amount = stored_liquid_amount(t, 0);
         t.stored_liquid = if t.liquid_amount > 0. { 0 } else { -1 };
     }
-    live.inventory = t.inventory;
-    live.liquid_inventory = t.liquid_inventory;
-    live.stored_liquid = t.stored_liquid;
-    live.liquid_amount = t.liquid_amount;
-    c.store(&mut live);
-    changed
-        || eff > 0.
-        || c.warmup != before.warmup
-        || before.efficiency != eff
-        || before.heat != c.heat
+    (
+        c,
+        changed
+            || eff > 0.
+            || c.warmup != before.warmup
+            || before.efficiency != eff
+            || before.heat != c.heat,
+    )
 }
 
 pub(super) fn run(

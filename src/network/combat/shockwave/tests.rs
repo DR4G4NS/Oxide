@@ -112,7 +112,7 @@ fn reload(w: &DynamicWorld, t: DynamicTile, chunk: &[u8]) -> DynamicTile {
         position: POS,
         occupied: t.occupied,
         generation: t.generation,
-        ..p.tile
+        ..p.tile.into_world_tile()
     };
     initialize(&mut restored, &w.game_state);
     restored

@@ -143,7 +143,9 @@ fn sample(
     match t.block {
         309 | 320 => {
             let attr = environment(t.block).attribute;
-            state.production = attributes::sum(w, t, attr) + attributes::ambient(w, attr);
+            if t.modifiers.carried.is_none() {
+                state.production = attributes::sum(w, t, attr) + attributes::ambient(w, attr);
+            }
         }
         313 | 314 => {
             let (factor, light) = {
@@ -241,28 +243,90 @@ pub(super) fn advance(
     delta: f32,
     received: f32,
 ) -> bool {
+    let Some((state, changed, critical)) = cycle(w, Some(out), &mut t, delta, received) else {
+        return true;
+    };
+    let Some(mut live) = w
+        .tiles
+        .get_mut(&t.position)
+        .filter(|q| q.identity() == t.identity())
+    else {
+        return false;
+    };
+    live.inventory = t.inventory;
+    live.liquid_inventory = t.liquid_inventory;
+    live.stored_liquid = t.stored_liquid;
+    live.liquid_amount = t.liquid_amount;
+    live.stored_item = t.stored_item;
+    store(&mut live, state);
+    drop(live);
+    if critical {
+        if damage_building(w, t.position, f32::MAX).is_some_and(|q| q.0) {
+            if let Ok(frame) = encode_build_destroyed_frame(t.position) {
+                out.broadcast(frame);
+            }
+        }
+        return true;
+    }
+    changed
+}
+
+pub(super) fn in_flight(w: &DynamicWorld, t: &mut DynamicTile, delta: f32) -> Option<(Run, bool)> {
+    let (state, changed, critical) = cycle(w, None, t, delta, 0.)?;
+    if critical {
+        return None;
+    }
+    store(t, state);
+    Some((state, changed))
+}
+
+fn store(t: &mut DynamicTile, state: Run) {
+    let stats = block_stats(t.block);
+    t.production_progress = state.time.max(0.) * (stats.fuel_duration * state.duration);
+    if matches!(t.block, 323 | 324) {
+        t.output_liquid_amount = state.heat;
+        t.transport_progress = state.warmup;
+    }
+    t.building_data = Some(Box::new(BuildingData::LiveGenerator(state)));
+}
+
+fn cycle(
+    w: &DynamicWorld,
+    out: Option<&dyn FrameEmit>,
+    t: &mut DynamicTile,
+    delta: f32,
+    received: f32,
+) -> Option<(Run, bool, bool)> {
     let stats = block_stats(t.block);
     let cheat = w.wave_rules.read().team_rule(t.team).cheat;
     let dt = delta * t.modifiers.time_scale;
-    let item = selected(&t);
-    let before = Run::load(&t);
+    let item = selected(t);
+    let before = Run::load(t);
     let mut state = before;
-    sample(w, &t, &mut state, dt, cheat, item);
+    sample(w, t, &mut state, dt, cheat, item);
     let mut changed = false;
-    if state.efficiency > 0. && !cheat && explosive_input(w, &t, dt) {
-        if let Some((gone, hp)) = damage_building(w, t.position, 4.) {
-            let frame = if gone {
-                encode_build_destroyed_frame(t.position)
-            } else {
-                encode_build_health_update_frame(&[(t.position, hp)])
-            };
-            if let Ok(frame) = frame {
-                out.broadcast(frame);
+    if state.efficiency > 0. && !cheat && explosive_input(w, t, dt) {
+        if let Some(out) = out {
+            if let Some((gone, hp)) = damage_building(w, t.position, 4.) {
+                let frame = if gone {
+                    encode_build_destroyed_frame(t.position)
+                } else {
+                    encode_build_health_update_frame(&[(t.position, hp)])
+                };
+                if let Ok(frame) = frame {
+                    out.broadcast(frame);
+                }
+                if gone {
+                    return None;
+                }
+                changed = true;
             }
-            if gone {
-                return true;
-            }
+        } else {
+            t.health = (t.health - 4.).max(0.);
             changed = true;
+            if t.health <= 0. {
+                return None;
+            }
         }
     }
     if t.block == 323 {
@@ -286,8 +350,8 @@ pub(super) fn advance(
         }
         if !cheat && state.efficiency > 0. {
             let (id, rate) = recipe(t.block).unwrap().liquids[0];
-            let left = stored_liquid_amount(&t, id) - rate * (dt * state.efficiency);
-            set_liquid(&mut t, id, left.max(0.));
+            let left = stored_liquid_amount(t, id) - rate * (dt * state.efficiency);
+            set_liquid(t, id, left.max(0.));
             changed = true;
         }
         state.production = state.efficiency;
@@ -304,8 +368,8 @@ pub(super) fn advance(
         if valid {
             if !cheat {
                 for &(id, rate) in &recipe(t.block).unwrap().liquids {
-                    let left = stored_liquid_amount(&t, id) - rate * (dt * state.efficiency);
-                    set_liquid(&mut t, id, left.max(0.));
+                    let left = stored_liquid_amount(t, id) - rate * (dt * state.efficiency);
+                    set_liquid(t, id, left.max(0.));
                     changed = true;
                 }
             }
@@ -335,52 +399,28 @@ pub(super) fn advance(
     if t.enabled || !stats.no_update_disabled {
         if let Some(r) = recipe(t.block) {
             for &(id, rate, _) in &r.fluids {
-                let amount = stored_liquid_amount(&t, id);
+                let amount = stored_liquid_amount(t, id);
                 let extra = (state.production * dt * rate).min(stats.liquid_capacity - amount);
-                set_liquid(&mut t, id, (amount + extra).max(0.));
+                set_liquid(t, id, (amount + extra).max(0.));
                 changed |= extra != 0.;
-                if amount + extra > 0.0001 {
-                    let adj = neighbors(w, &t);
-                    changed |=
-                        crafting::dump_liquid(w, &mut t, &crafting::Craft::default(), &adj, id);
+                if out.is_some() && amount + extra > 0.0001 {
+                    let adj = neighbors(w, t);
+                    changed |= crafting::dump_liquid(w, t, &crafting::Craft::default(), &adj, id);
                 }
             }
         }
     }
-    let Some(mut live) = w
-        .tiles
-        .get_mut(&t.position)
-        .filter(|q| q.identity() == t.identity())
-    else {
-        return false;
-    };
-    live.inventory = t.inventory;
-    live.liquid_inventory = t.liquid_inventory;
-    live.stored_liquid = t.stored_liquid;
-    live.liquid_amount = t.liquid_amount;
-    live.stored_item = t.stored_item;
-    live.production_progress = state.time.max(0.) * (stats.fuel_duration * state.duration);
-    if matches!(t.block, 323 | 324) {
-        live.output_liquid_amount = state.heat;
-        live.transport_progress = state.warmup;
-    }
-    live.building_data = Some(Box::new(BuildingData::LiveGenerator(state)));
     let full = fuel(t.block, -1).is_some_and(|f| f.explode_on_full)
         && recipe(t.block)
             .unwrap()
             .fluids
             .iter()
-            .any(|&(id, _, _)| stored_liquid_amount(&live, id) >= stats.liquid_capacity - 0.01);
-    drop(live);
-    if state.instability >= 1. || full {
-        if damage_building(w, t.position, f32::MAX).is_some_and(|q| q.0) {
-            if let Ok(frame) = encode_build_destroyed_frame(t.position) {
-                out.broadcast(frame);
-            }
-        }
-        return true;
-    }
-    changed || state != before
+            .any(|&(id, _, _)| stored_liquid_amount(t, id) >= stats.liquid_capacity - 0.01);
+    Some((
+        state,
+        changed || state != before,
+        state.instability >= 1. || full,
+    ))
 }
 
 pub(crate) fn run(w: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {

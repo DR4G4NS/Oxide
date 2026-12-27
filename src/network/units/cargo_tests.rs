@@ -76,6 +76,7 @@ fn command_cargo_circuits_move_board_unload_and_repeat() {
                     .lock()
                     .rand
                     .set_seed(10500 + tick as i64);
+                crate::network::economy::payload::flight::tick(&world, dt);
                 simulate_payload_carriers(&world, &NOOP, dt);
                 let u = world.enemies.get(&id).unwrap().clone();
                 let order = world.unit_orders.get(&id).unwrap();
@@ -95,6 +96,15 @@ fn command_cargo_circuits_move_board_unload_and_repeat() {
                 let onboard = u.payloads.len() as i32;
                 data.write_i(onboard).unwrap();
                 data.write_i(order.queue.len() as i32).unwrap();
+                drop(order);
+                for cargo in &u.payloads {
+                    let CarriedPayload::Unit(p) = cargo else {
+                        unreachable!()
+                    };
+                    data.write_f(p.x).unwrap();
+                    data.write_f(p.y).unwrap();
+                    data.write_f(p.rotation).unwrap();
+                }
                 let mut passengers = world
                     .enemies
                     .iter()

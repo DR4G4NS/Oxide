@@ -11669,6 +11669,7 @@ fn write_production_sensors(w: &DynamicWorld, key: i32, progress: bool, trace: &
     }
 }
 
+mod air_power;
 mod drilling;
 mod generators;
 mod reactors;
@@ -11690,7 +11691,9 @@ fn production_reload(block: i16, chunk: &[u8]) -> DynamicTile {
         panic!("embedded building expected");
     };
     assert_eq!(input.position() as usize, end);
-    p.tile
+    // Reuse the nested parser for its exact record boundary. The caller
+    // restores this body to a map, outside the unit payload graph.
+    p.tile.into_world_tile()
 }
 
 fn write_heat_sensor(w: &DynamicWorld, key: i32, trace: &mut Vec<u8>) {

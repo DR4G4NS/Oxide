@@ -670,6 +670,7 @@ pub fn spawn_world_simulation(
             // before `Groups.build.update()`. Allied movement therefore uses
             // last tick's `ucontrol` / CommandAI orders; this tick's logic
             // processors assign the next tick's destination.
+            dirty |= crate::network::economy::payload::flight::tick(&world, delta);
             dirty |= simulate_payload_carriers(&world, &connections, delta);
             dirty |= simulate_allied_units(&world, &connections, delta);
             // Only the bullets present at the start of physics can be

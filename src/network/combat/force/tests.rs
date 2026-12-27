@@ -43,7 +43,7 @@ fn reload(t: &DynamicTile, chunk: &[u8]) -> DynamicTile {
         position: t.position,
         occupied: t.occupied.clone(),
         generation: t.generation,
-        ..p.tile
+        ..p.tile.into_world_tile()
     }
 }
 

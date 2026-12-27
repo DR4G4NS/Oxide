@@ -16,6 +16,7 @@ use dashmap::DashMap;
 
 use super::*;
 mod batteries;
+pub(super) mod carried;
 mod graph;
 use batteries::Bank;
 
@@ -540,6 +541,44 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
     }
 }
 
+/// A consumer with missing inputs gets a hypothetical power level. It
+/// draws no current until those inputs are present on another update.
+struct Supply {
+    demand: f32,
+    available: f32,
+    status: f32,
+}
+
+impl Supply {
+    fn resolve(produced: f32, demand: f32, stored: f32, transfer: impl FnOnce(f32) -> f32) -> Self {
+        let diff = produced - demand;
+        let transferred = if diff.abs() > 1e-6 {
+            transfer(diff)
+        } else {
+            0.
+        };
+        let available = produced - transferred;
+        let status = if demand.abs() <= 0.000001 {
+            f32::from(diff > 1e-6 || available.abs() > 0.000001 || stored.abs() > 0.000001)
+        } else {
+            (available / demand).clamp(0., 1.)
+        };
+        Self {
+            demand,
+            available,
+            status,
+        }
+    }
+
+    fn estimate(&self, extra: f32) -> f32 {
+        if self.demand + extra > 0. {
+            (self.available / (self.demand + extra)).clamp(0., 1.)
+        } else {
+            0.
+        }
+    }
+}
+
 pub(crate) fn calculate_power_network(
     world: &DynamicWorld,
     delta_ticks: Option<f32>,
@@ -585,22 +624,12 @@ pub(crate) fn calculate_power_network(
             .map(|&i| vertices[i].1.demand * (delta * vertices[i].0.modifiers.time_scale))
             .sum();
         let bank = Bank::collect(world, component.iter().map(|&i| &vertices[i]));
-        let diff = produced_energy - demanded_energy;
-        let surplus = diff > 1e-6;
-        let transferred = if diff.abs() > 1e-6 {
+        let supply = Supply::resolve(produced_energy, demanded_energy, bank.stored, |diff| {
             bank.transfer(delta_ticks.map(|_| world), diff)
-        } else {
-            0.
-        };
-        let available = produced_energy - transferred;
-        let status = if demanded_energy.abs() <= 0.000001 {
-            f32::from(surplus || available.abs() > 0.000001 || bank.stored.abs() > 0.000001)
-        } else {
-            (available / demanded_energy).clamp(0., 1.)
-        };
+        });
         for index in component {
             let tile = &vertices[index].0;
-            let mut supplied = status;
+            let mut supplied = supply.status;
             // Unavailable consumers estimate the coverage they would
             // receive if they started drawing power now.
             if (super::drilling::handles(tile.block)
@@ -613,11 +642,7 @@ pub(crate) fn calculate_power_network(
             {
                 let extra = crate::game::content::block_stats(tile.block).power_usage
                     * (delta * tile.modifiers.time_scale);
-                supplied = if demanded_energy + extra > 0. {
-                    (available / (demanded_energy + extra)).clamp(0., 1.)
-                } else {
-                    0.
-                };
+                supplied = supply.estimate(extra);
             }
             efficiency.insert(tile.position, supplied);
         }

@@ -1861,6 +1861,13 @@ fn read_write_base<R: crate::network::codec::Reads>(
         if matches!(tile.block, 345..=348) {
             tile.modifiers.storage_efficiency = efficiency;
         }
+        if bits & 2 != 0 {
+            // A freshly read payload has no previous consumption pass.
+            tile.modifiers.carried = Some(crate::game::building::CarriedConsumption {
+                power_ready: false,
+                efficiency,
+            });
+        }
     }
     if version == 4 {
         tile.modifiers.visible_flags = input.read_l()? as u64;
