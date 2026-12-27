@@ -1,4 +1,5 @@
 //! Vanilla campaign content shared by map rules, objectives and saves.
+pub(crate) mod tree;
 use std::{collections::HashMap, sync::LazyLock};
 
 fn table<T: std::str::FromStr>(data: &'static str) -> HashMap<&'static str, T> {
@@ -34,6 +35,11 @@ pub(crate) fn sector(value: &str) -> Option<(&str, u16)> {
 /// Active SectorPreset mappings, after the planet data supplied by the
 /// selected build has remapped legacy grid positions.
 pub(crate) struct Preset {
+    pub(crate) sector: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) capture_wave: i32,
+    pub(crate) add_starting_items: bool,
+    pub(crate) require_unlock: bool,
     pub(crate) attack_after_waves: bool,
 }
 
@@ -46,6 +52,11 @@ static PRESETS: LazyLock<HashMap<&str, Preset>> = LazyLock::new(|| {
             (
                 row[0],
                 Preset {
+                    sector: row[0],
+                    name: row[1],
+                    capture_wave: row[3].parse().unwrap(),
+                    add_starting_items: row[5].parse().unwrap(),
+                    require_unlock: row[7].parse().unwrap(),
                     attack_after_waves: row[4].parse().unwrap(),
                 },
             )
@@ -55,4 +66,22 @@ static PRESETS: LazyLock<HashMap<&str, Preset>> = LazyLock::new(|| {
 
 pub(crate) fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.get(id)
+}
+
+/// Only the two vanilla campaign grids are playable. Other valid planet
+/// and sector IDs still round-trip as ordinary rules metadata.
+pub(crate) fn playable(id: &str) -> Option<(&str, u16)> {
+    let (planet, index) = sector(id)?;
+    (matches!(planet, "serpulo" | "erekir") && id == format!("{planet}-{index}"))
+        .then_some((planet, index))
+}
+
+pub(crate) fn resolve_sector(input: &str) -> Option<String> {
+    if playable(input).is_some() {
+        return Some(input.to_owned());
+    }
+    PRESETS
+        .values()
+        .find(|p| p.name.eq_ignore_ascii_case(input))
+        .map(|p| p.sector.to_owned())
 }

@@ -13,7 +13,7 @@ Mindustry checkout. For client prediction, observe more than 360 game ticks
 and a `BlockSnapshot`. Remove a resolved entry once its regression test passes.
 Keep the remaining case if a test covers only part of a divergence.
 
-## Remaining Serpulo behaviour and validation gaps
+## Remaining vanilla behaviour and validation gaps
 
 ### Router identity across processes
 
@@ -28,7 +28,13 @@ Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 
 ### Campaign transitions
 
-[Live rule edits](tools/inspect/CheckLiveRules.java) cover all 118 fields,
-including sector identity and client research hints. Loading a multiplayer map
-and restoring those fields does not exercise capture, research or transfers
-between sectors.
+[Managed sectors](src/network/wire/bootstrap/campaign.rs) use supplied maps.
+Procedural terrain generation, custom launch schematics, reconstruction of
+Serpulo ruins after defeat, offline invasions and a complete simulation of
+off-map production and transfers still need coverage. A normal multiplayer
+`host` command starts a standalone match.
+
+[Research](tools/inspect/CheckCampaign.java) draws from unfrozen off-map
+bases first. When rounding changes which of several bases pays the final
+item, Java's ObjectMap uses identity hashes. Oxide uses ascending sector
+indices. The total charge and eligibility match in the compared cases.

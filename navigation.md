@@ -309,6 +309,25 @@ captures, plus 16 loaded payload conveyors. The gate reads planet data
 before initializing presets. [InspectCampaign](tools/inspect/InspectCampaign.java)
 exports the 95 active [sector assignments](src/game/sectors.tsv).
 
+[CheckCampaign](tools/inspect/CheckCampaign.java) compares both normal-difficulty
+planet rule sets on each preset in attack and wave mode. Both sides pass
+through the JAR's JSON reader. The inspector forces lazy team defaults on both
+sides and checks [all 375 tree nodes](src/game/technologies.tsv), then reads
+their `Researched` packets and applies them to the receiving game state.
+[CheckResearchView](tools/inspect/CheckResearchView.java) uses the test JDK 17
+serialization constructor to skip graphical initialization. It calls the
+official resource cache, spend, unlock, save and objective methods. Eight
+payments include two partial purchases, 326 items and six completions.
+The inspector selects the donor order from the official cache keys before
+checking each balance. Regenerate the node table with `InspectCampaign research`.
+
+Run `cargo test --locked --lib -- campaign:: --test-threads=1` for both
+profiles' [sector transitions and archive failures](src/network/wire/bootstrap/campaign/tests.rs)
+and [progress validation](src/state/campaign/tests.rs). The
+[operator entry point](src/network/wire/bootstrap/campaign.rs) uses the ordinary
+map transition. The [campaign state](src/state/campaign.rs) owns off-map
+balances while the active team's item module owns live inventory.
+
 ## Tool troubleshooting
 
 Only if `cargo` fails with `error: unknown proxy name: '…'`, force the rustup

@@ -94,6 +94,7 @@ pub(crate) struct MotionSample {
 /// fog vision, map objectives, queued S→C Call packets, map-area clamp).
 #[derive(Debug)]
 pub struct WorldExtras {
+    pub(crate) campaign: Mutex<super::campaign::Campaign>,
     /// Each world owns the right to replace its checkpoint until a
     /// successful map switch retires it. An in-place restore advances it.
     pub(crate) save_epoch: Arc<Mutex<Option<u64>>>,
@@ -254,6 +255,7 @@ impl Default for WorldExtras {
             logic_transfer_times: DashMap::new(),
             logic_controls: DashMap::new(),
             pending_mined_items: Mutex::new(Vec::new()),
+            campaign: Mutex::default(),
             save_epoch: Arc::new(Mutex::new(Some(0))),
             destruction: Mutex::default(),
             pending_regen: Mutex::default(),

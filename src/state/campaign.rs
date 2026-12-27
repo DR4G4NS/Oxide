@@ -1,0 +1,183 @@
+//! Persistent host progress. The published map owns the live item module.
+//! While another sector is active, that base's balance lives here instead.
+use crate::game::campaign::{self, playable, tree};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Error, ErrorKind, Result};
+mod research;
+#[cfg(test)]
+mod tests;
+
+pub(crate) const ITEMS: usize = 22;
+pub(crate) type Stock = [i32; ITEMS];
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Base {
+    /// Immutable local MSAV generation, relative to the save directory.
+    /// Never interpret checkpoint strings as file paths.
+    pub archive: Option<u64>,
+    pub has_core: bool,
+    pub was_captured: bool,
+    pub captures: u32,
+    pub losses: u32,
+    pub wave: u32,
+    pub waves: bool,
+    pub attack: bool,
+    pub capacity: i32,
+    pub items: Stock,
+    pub destination: Option<String>,
+}
+
+impl Base {
+    pub fn captured(&self) -> bool {
+        self.has_core && !self.waves && !self.attack
+    }
+
+    pub fn capture(&mut self) {
+        if self.waves || self.attack || !self.was_captured {
+            self.captures = self.captures.saturating_add(1);
+        }
+        self.was_captured = true;
+        self.waves = false;
+        self.attack = false;
+    }
+
+    pub fn lose(&mut self) {
+        if self.has_core {
+            self.losses = self.losses.saturating_add(1);
+        }
+        self.has_core = false;
+        self.items.fill(0);
+        self.capacity = 0;
+    }
+
+    pub fn available(&self, active: bool) -> bool {
+        self.has_core && (active || self.captured())
+    }
+
+    pub fn update_storage(&mut self, capacity: i32, items: &[i32]) {
+        self.capacity = capacity.max(0);
+        for (index, stored) in self.items.iter_mut().enumerate() {
+            *stored = items
+                .get(index)
+                .copied()
+                .unwrap_or(0)
+                .clamp(0, self.capacity);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(crate) struct Campaign {
+    /// Only an explicit campaign launch selects an automatic restart map.
+    pub active: Option<String>,
+    pub bases: BTreeMap<String, Base>,
+    pub unlocked: BTreeSet<String>,
+    pub paid: BTreeMap<String, Stock>,
+}
+
+fn invalid(reason: &str) -> Error {
+    Error::new(ErrorKind::InvalidData, reason.to_owned())
+}
+
+impl Campaign {
+    pub fn empty(&self) -> bool {
+        self.active.is_none()
+            && self.bases.is_empty()
+            && self.unlocked.is_empty()
+            && self.paid.is_empty()
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|id| self.bases.get(id).and_then(|s| s.archive).is_none())
+        {
+            return Err(invalid("campaign has no archive for the active sector"));
+        }
+        for (key, base) in &self.bases {
+            let (planet, _) =
+                playable(key).ok_or_else(|| invalid("unknown sector in campaign progress"))?;
+            if base.capacity < 0 || base.items.iter().any(|&n| n < 0 || n > base.capacity) {
+                return Err(invalid("invalid sector inventory"));
+            }
+            if let Some(target) = &base.destination {
+                if target == key || playable(target).is_none_or(|(p, _)| p != planet) {
+                    return Err(invalid("invalid sector export destination"));
+                }
+            }
+        }
+        for name in &self.unlocked {
+            if tree::content(name).is_none() {
+                return Err(invalid("unknown campaign unlock"));
+            }
+        }
+        for (key, paid) in &self.paid {
+            let node = key
+                .split_once('/')
+                .and_then(|(planet, name)| tree::find(planet, name))
+                .ok_or_else(|| invalid("unknown research project"))?;
+            for (item, n) in paid.iter().enumerate() {
+                let needed = node
+                    .required
+                    .iter()
+                    .find(|(id, _)| *id == item)
+                    .map_or(0, |(_, n)| *n);
+                if *n < 0 || *n > needed {
+                    return Err(invalid("invalid partial research payment"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn can_enter(&self, id: &str) -> Result<()> {
+        let (planet, _) =
+            playable(id).ok_or_else(|| invalid("expected a Serpulo or Erekir sector"))?;
+        if self
+            .bases
+            .get(id)
+            .is_some_and(|b| b.has_core || b.was_captured || b.losses > 0)
+        {
+            return Ok(());
+        }
+        if let Some(preset) = campaign::preset(id) {
+            if preset.require_unlock
+                && tree::find(planet, preset.name).is_some()
+                && !self.has(preset.name)
+            {
+                return Err(invalid(&format!("sector {} is locked", preset.name)));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_destination(&mut self, from: &str, to: &str) -> Result<()> {
+        let origin = playable(from).ok_or_else(|| invalid("invalid launch sector"))?;
+        if from == to
+            || playable(to).is_none_or(|d| d.0 != origin.0)
+            || !self.bases.get(to).is_some_and(|s| s.has_core)
+        {
+            return Err(invalid("choose a different base on the same planet"));
+        }
+        let base = self
+            .bases
+            .get_mut(from)
+            .filter(|s| s.has_core)
+            .ok_or_else(|| invalid("launch sector has no core"))?;
+        base.destination = Some(to.into());
+        Ok(())
+    }
+}
+
+/// Administrative requests arrive exclusively through the local console.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CampaignCommand {
+    Status,
+    Play { sector: String, map: Option<String> },
+    Research(String),
+    Export(String),
+}

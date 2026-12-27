@@ -497,6 +497,7 @@ pub fn update_pvp_auto_pause(world: &DynamicWorld) {
     }
 }
 
+pub(crate) mod campaign;
 pub(crate) mod logic;
 pub(crate) mod objectives;
 pub(crate) mod outcome;
@@ -569,6 +570,7 @@ pub fn spawn_world_simulation(
         let mut last_step = std::time::Instant::now();
         loop {
             interval.tick().await;
+            let boundary = store.transition.lock();
             // Check before the pause gate. The final checkpoint must include
             // console edits made while stopped or waiting for other players.
             if let Some(reply) = store.shutdown.lock().take() {
@@ -604,7 +606,11 @@ pub fn spawn_world_simulation(
                 {
                     let mode = *world.game_state.mode.read();
                     let previous = world.game_state.map_name.read().clone();
-                    let next = admin.next_round(mode, &previous);
+                    let next = if campaign::managed(&world) {
+                        None
+                    } else {
+                        admin.next_round(mode, &previous)
+                    };
                     let wait = admin.round_wait_ticks();
                     rotation = Some(outcome::Rotation::new(round, now, next, wait));
                     outcome::announce(
@@ -977,6 +983,7 @@ pub fn spawn_world_simulation(
                     );
                 }
             }
+            drop(boundary);
             // An overdue interval is immediately ready. Give socket tasks
             // a turn even when every step on a large map exceeds the period.
             if iteration.elapsed() >= interval.period() {

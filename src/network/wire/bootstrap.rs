@@ -204,6 +204,9 @@ pub(crate) fn apply_wave_rules_overrides(
     world: &DynamicWorld,
     admin: &crate::state::administration::Administration,
 ) {
+    if crate::network::simulation::campaign::managed(world) {
+        return;
+    }
     let mut rules = world.wave_rules.write();
     let previous = crate::network::buildings::area::Area::from(&*rules);
     apply_global_rules(&mut rules, admin);
@@ -352,6 +355,17 @@ pub(crate) fn prepare_round(
     save_path: PathBuf,
     mode: Option<GameMode>,
 ) -> std::io::Result<DynamicWorld> {
+    prepare_selected_round(state, network_template, map_name, save_path, mode, None)
+}
+
+fn prepare_selected_round(
+    state: &GameState,
+    network_template: Vec<u8>,
+    map_name: String,
+    save_path: PathBuf,
+    mode: Option<GameMode>,
+    launch: Option<&campaign::Launch>,
+) -> std::io::Result<DynamicWorld> {
     let base_map = crate::engine::world_stream::inspect_map(&network_template)?;
     let metadata = crate::engine::world_stream::inspect_metadata(&network_template)?;
     let width = i32::from(base_map.width);
@@ -371,6 +385,11 @@ pub(crate) fn prepare_round(
     // P0-7: unsupported spawn groups warn in normal mode but reject the map
     // in strict mode with the full diagnostic list.
     let (wave_rules, spawn_diagnostics, mode, saved) = match mode {
+        Some(_) if launch.is_some() => {
+            let (rules, warnings) = campaign::rules(&metadata.rules, &map_name);
+            let mode = rules.effective_mode();
+            (rules, warnings, mode, None)
+        }
         Some(mode) => {
             let (rules, warnings) = hosted_map_rules(&metadata, mode);
             (rules, warnings, mode, None)
@@ -695,6 +714,7 @@ pub fn host_map(
         map_name,
         Some(GameMode::from_name(mode).unwrap_or(GameMode::Survival)),
         admin,
+        None,
     )
 }
 
@@ -718,6 +738,7 @@ pub(crate) fn resume_match(
         name,
         None,
         admin,
+        None,
     )
 }
 
@@ -754,6 +775,8 @@ fn publish_round(world: &mut DynamicWorld, previous: &GameState) {
     };
 }
 
+pub(crate) mod campaign;
+
 fn switch_match(
     store: &WorldStore,
     connections: &DashMap<i32, PendingConnection>,
@@ -761,7 +784,9 @@ fn switch_match(
     map_name: String,
     mode: Option<GameMode>,
     admin: Option<&crate::state::administration::Administration>,
+    launch: Option<campaign::Launch>,
 ) -> std::io::Result<HostMapResult> {
+    let _boundary = store.transition.lock();
     let template = match &source {
         HostMapSource::Msav(msav) => crate::engine::world_stream::replace_map_from_msav(
             crate::engine::world_stream::embedded_template(),
@@ -805,29 +830,33 @@ fn switch_match(
         strict_mode: previous.strict_mode.clone(),
         ..GameState::new()
     };
-    let mut world = prepare_round(
+    let mut world = prepare_selected_round(
         &state,
         template,
         map_name.clone(),
         old_world.save_path.clone(),
         mode,
+        launch.as_ref(),
     )?;
-    let game_mode = mode.unwrap_or_else(|| *world.game_state.mode.read());
+    let mut game_mode = mode.unwrap_or_else(|| *world.game_state.mode.read());
     if let HostMapSource::Msav(msav) = &source {
         crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
         crate::network::simulation::remaining::restore_pending_from_construct(&world);
         crate::network::buildings::power::restore_saved_links(&world);
     }
 
-    crate::network::fog::update(&world, 3.);
     let state = &world.game_state;
     *state.map_name.write() = map_name.clone();
-    *state.mode.write() = game_mode;
     if mode.is_some() {
         state.wave.store(1, Ordering::Relaxed);
         *state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
         *state.simulation_time.write() = 0.;
     }
+    if let Some(active_mode) = campaign::transition(&old_world, &world, launch)? {
+        game_mode = active_mode;
+    }
+    *state.mode.write() = game_mode;
+    crate::network::fog::update(&world, 3.);
     state.enemies_count.store(
         crate::network::combat::enemy::hostile_unit_count(&world),
         Ordering::Relaxed,
@@ -1011,6 +1040,7 @@ pub(crate) fn emit_game_over_packet_with_winner(
         world.game_state.game_over.store(true, Ordering::Release);
     }
     world.persistence_dirty.store(true, Ordering::Relaxed);
+    crate::network::simulation::campaign::lost(world);
     // ServerControl keeps the connection alive through the rotation.
     // GameOverCallPacket schedules the desktop restart UI instead.
     if let Ok(frame) = crate::network::wire::calls::encode_update_game_over_frame(winner) {

@@ -76,6 +76,7 @@ pub enum ServerCommand {
     },
     /// `nextmap` — immediately rotates to the next map in the rotation.
     NextMap,
+    Campaign(crate::state::CampaignCommand),
     /// Choose the next round without interrupting the active match.
     QueueMap(String),
     /// `saves` — lists the save slots found next to the active save file.
@@ -212,6 +213,7 @@ const COMMANDS: &[&str] = &[
     "whitelist",
     "shuffle",
     "nextmap",
+    "campaign",
     "kick",
     "ban",
     "bans",
@@ -292,6 +294,19 @@ impl ServerCommand {
         match cmd.as_str() {
             "help" | "?" => Some(ServerCommand::Help),
             "status" => Some(ServerCommand::Status),
+            "campaign" => {
+                use crate::state::CampaignCommand::*;
+                Some(Self::Campaign(match args {
+                    [] | ["status"] => Status,
+                    ["play", sector, source @ ..] => Play {
+                        sector: (*sector).to_owned(),
+                        map: (!source.is_empty()).then(|| source.join(" ")),
+                    },
+                    ["research", name] => Research((*name).to_owned()),
+                    ["export", name] => Export((*name).to_owned()),
+                    _ => return None,
+                }))
+            }
             "host" => {
                 use crate::state::game_state::GameMode;
                 let (map, mode) = match args {
@@ -586,6 +601,51 @@ impl ServerCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn campaign_operator_requests_keep_paths_and_reject_incomplete_commands() {
+        use crate::state::CampaignCommand::*;
+        for (input, action) in [
+            ("campaign", Status),
+            ("campaign status", Status),
+            (
+                "campaign play groundZero",
+                Play {
+                    sector: "groundZero".into(),
+                    map: None,
+                },
+            ),
+            (
+                "campaign play erekir-10 My Maps/onset.msav",
+                Play {
+                    sector: "erekir-10".into(),
+                    map: Some("My Maps/onset.msav".into()),
+                },
+            ),
+            (
+                "campaign research duct-router",
+                Research("duct-router".into()),
+            ),
+            (
+                "campaign export frozenForest",
+                Export("frozenForest".into()),
+            ),
+        ] {
+            assert_eq!(
+                ServerCommand::parse(input),
+                Some(ServerCommand::Campaign(action))
+            );
+        }
+        for input in [
+            "campaign play",
+            "campaign status all",
+            "campaign export",
+            "campaign research x y",
+            "campaign cheat",
+        ] {
+            assert_eq!(ServerCommand::parse(input), None);
+        }
+    }
 
     #[test]
     fn map_filters_and_named_rounds_preserve_multiword_names() {

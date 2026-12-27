@@ -1,0 +1,376 @@
+# planet	name	type	id	parent	costs(item=amount)	objectives
+serpulo	core-shard	1	339		0=42000,1=33000	research=copper,research=lead
+serpulo	conveyor	1	257	core-shard	0=5	research=copper
+serpulo	junction	1	261	conveyor	0=100	research=copper
+serpulo	router	1	266	junction	0=100	research=copper
+serpulo	advanced-launch-pad	1	427	router	0=13000,1=11000,6=7200,9=9200	research=copper,research=lead,research=titanium,research=silicon,capture=serpulo-213
+serpulo	landing-pad	1	428	advanced-launch-pad	0=7200,3=3300,6=3300	research=copper,research=graphite,research=titanium
+serpulo	interplanetary-accelerator	1	429	landing-pad	0=92000,6=67000,7=73000,9=61000,11=25000,12=31000	research=copper,research=titanium,research=thorium,research=silicon,research=phase-fabric,research=surge-alloy,capture=serpulo-217
+serpulo	distributor	1	267	router	0=100,1=100	research=copper,research=lead
+serpulo	sorter	1	264	router	0=100,1=100	research=copper,research=lead
+serpulo	inverted-sorter	1	265	sorter	0=100,1=100	research=copper,research=lead
+serpulo	overflow-gate	1	268	sorter	0=100,1=100	research=copper,research=lead
+serpulo	underflow-gate	1	269	overflow-gate	0=100,1=100	research=copper,research=lead
+serpulo	container	1	345	router	6=3300	research=titanium,capture=serpulo-23
+serpulo	unloader	1	270	container	6=700,9=900	research=titanium,research=silicon
+serpulo	vault	1	346	container	6=9200,7=4300	research=titanium,research=thorium,capture=serpulo-223
+serpulo	bridge-conveyor	1	262	router	0=200,1=200	research=copper,research=lead
+serpulo	titanium-conveyor	1	258	bridge-conveyor	0=80,1=80,6=80	research=copper,research=lead,research=titanium,capture=serpulo-219
+serpulo	mass-driver	1	271	titanium-conveyor	1=4300,6=4300,7=1500,9=2400	research=lead,research=titanium,research=thorium,research=silicon,capture=serpulo-99
+serpulo	phase-conveyor	1	263	mass-driver	1=300,3=300,9=200,11=100	research=lead,research=graphite,research=silicon,research=phase-fabric
+serpulo	payload-conveyor	1	398	titanium-conveyor	0=300,3=300	research=copper,research=graphite
+serpulo	payload-router	1	399	payload-conveyor	0=300,3=400	research=copper,research=graphite
+serpulo	plastanium-conveyor	1	259	titanium-conveyor	3=80,9=80,10=80	research=graphite,research=silicon,research=plastanium
+serpulo	armored-conveyor	1	260	plastanium-conveyor	2=80,7=80,10=80	research=metaglass,research=thorium,research=plastanium
+serpulo	core-foundation	1	340	core-shard	0=10000,1=10000,9=6400	research=copper,research=lead,research=silicon
+serpulo	core-nucleus	1	341	core-foundation	0=47000,1=47000,7=21000,9=28000	research=copper,research=lead,research=thorium,research=silicon
+serpulo	mechanical-drill	1	325	core-shard	0=10	research=copper
+serpulo	mechanical-pump	1	283	mechanical-drill	0=400,2=300	research=copper,research=metaglass
+serpulo	conduit	1	286	mechanical-pump	2=80	research=metaglass
+serpulo	liquid-junction	1	292	conduit	2=200,3=100	research=metaglass,research=graphite
+serpulo	liquid-router	1	289	liquid-junction	2=100,3=100	research=metaglass,research=graphite
+serpulo	liquid-container	1	290	liquid-router	2=400,6=300	research=metaglass,research=titanium
+serpulo	liquid-tank	1	291	liquid-container	2=1200,6=900	research=metaglass,research=titanium
+serpulo	bridge-conduit	1	293	liquid-router	2=200,3=100	research=metaglass,research=graphite
+serpulo	pulse-conduit	1	287	liquid-router	2=80,6=100	research=metaglass,research=titanium,capture=serpulo-97
+serpulo	phase-conduit	1	294	pulse-conduit	2=600,6=300,9=200,11=100	research=metaglass,research=titanium,research=silicon,research=phase-fabric
+serpulo	plated-conduit	1	288	pulse-conduit	2=80,7=100,10=80	research=metaglass,research=thorium,research=plastanium
+serpulo	rotary-pump	1	284	pulse-conduit	0=2200,2=1500,6=1000,9=600	research=copper,research=metaglass,research=titanium,research=silicon
+serpulo	impulse-pump	1	285	rotary-pump	0=2600,2=3000,6=1200,7=1000,9=900	research=copper,research=metaglass,research=titanium,research=thorium,research=silicon
+serpulo	graphite-press	1	181	mechanical-drill	0=2400,1=900	research=copper,research=lead,research=coal
+serpulo	pneumatic-drill	1	326	graphite-press	0=500,3=300	research=copper,research=graphite,capture=serpulo-64
+serpulo	cultivator	1	330	pneumatic-drill	0=700,1=700,9=300	research=copper,research=lead,research=silicon,capture=serpulo-23
+serpulo	laser-drill	1	327	pneumatic-drill	0=1000,3=900,6=600,9=900	research=copper,research=graphite,research=titanium,research=silicon
+serpulo	blast-drill	1	328	laser-drill	0=2100,6=1500,7=2400,9=1900	research=copper,research=titanium,research=thorium,research=silicon,capture=serpulo-228
+serpulo	water-extractor	1	329	laser-drill	0=900,1=900,2=900,3=900	research=copper,research=lead,research=metaglass,research=graphite,capture=serpulo-98
+serpulo	oil-extractor	1	331	water-extractor	0=5200,1=3900,3=6200,7=3900,9=2400	research=copper,research=lead,research=graphite,research=thorium,research=silicon,research=sand
+serpulo	pyratite-mixer	1	190	graphite-press	0=1500,1=700	research=copper,research=lead,research=coal,research=sand,capture=serpulo-219
+serpulo	blast-mixer	1	191	pyratite-mixer	1=900,6=600	research=lead,research=titanium,research=pyratite,research=spore-pod,capture=serpulo-65
+serpulo	silicon-smelter	1	183	graphite-press	0=900,1=700	research=copper,research=lead,research=coal,research=sand,capture=serpulo-64
+serpulo	spore-press	1	195	silicon-smelter	1=1000,9=900	research=lead,research=silicon,research=spore-pod
+serpulo	coal-centrifuge	1	197	spore-press	1=900,3=1200,6=600	research=lead,research=graphite,research=titanium
+serpulo	multi-press	1	182	coal-centrifuge	1=3300,3=1500,6=3300,9=700	research=lead,research=graphite,research=titanium,research=silicon,research=coal
+serpulo	silicon-crucible	1	184	multi-press	2=2600,6=4100,9=1900,10=1000	research=metaglass,research=titanium,research=silicon,research=plastanium,research=coal,research=sand,research=pyratite
+serpulo	plastanium-compressor	1	186	spore-press	1=3900,3=1900,6=2600,9=2600	research=lead,research=graphite,research=titanium,research=silicon,capture=serpulo-97
+serpulo	phase-weaver	1	187	plastanium-compressor	1=4100,7=2400,9=4500	research=lead,research=thorium,research=silicon,research=sand,capture=serpulo-266
+serpulo	kiln	1	185	silicon-smelter	0=1900,1=900,3=900	research=copper,research=lead,research=graphite,research=sand,base=serpulo-219
+serpulo	pulverizer	1	196	kiln	0=900,1=700	research=copper,research=lead,research=scrap
+serpulo	incinerator	1	198	pulverizer	1=400,3=100	research=lead,research=graphite
+serpulo	melter	1	192	incinerator	0=900,1=1000,3=1400	research=copper,research=lead,research=graphite,research=scrap
+serpulo	surge-smelter	1	188	melter	1=2600,7=2200,9=2600	research=lead,research=thorium,research=silicon,research=copper,research=titanium,capture=serpulo-164
+serpulo	separator	1	193	melter	0=900,6=700	research=copper,research=titanium
+serpulo	disassembler	1	194	separator	6=3300,7=2600,9=5200,10=1200	research=titanium,research=thorium,research=silicon,research=plastanium,research=scrap
+serpulo	cryofluid-mixer	1	189	melter	1=2100,6=1900,9=1200	research=lead,research=titanium,research=silicon
+serpulo	micro-processor	1	432	silicon-smelter	0=3000,1=1500,9=1500	research=copper,research=lead,research=silicon
+serpulo	switch	1	431	micro-processor	0=100,3=100	research=copper,research=graphite
+serpulo	message	1	430	switch	0=100,3=100	research=copper,research=graphite
+serpulo	logic-display	1	437	message	1=3300,2=1500,9=1500	research=lead,research=metaglass,research=silicon
+serpulo	large-logic-display	1	438	logic-display	1=7200,2=3300,9=5200,11=2400	research=lead,research=metaglass,research=silicon,research=phase-fabric
+serpulo	tile-logic-display	1	439	logic-display	1=200,2=200,9=200,11=100	research=lead,research=metaglass,research=silicon,research=phase-fabric
+serpulo	memory-cell	1	435	message	0=900,3=900,9=900	research=copper,research=graphite,research=silicon
+serpulo	memory-bank	1	436	memory-cell	0=900,3=2600,9=2600,11=900	research=copper,research=graphite,research=silicon,research=phase-fabric
+serpulo	logic-processor	1	433	switch	1=12000,3=1900,7=1500,9=2600	research=lead,research=graphite,research=thorium,research=silicon
+serpulo	hyper-processor	1	434	logic-processor	1=17000,7=2400,9=5200,12=1500	research=lead,research=thorium,research=silicon,research=surge-alloy
+serpulo	illuminator	1	420	silicon-smelter	1=200,3=300,9=200	research=lead,research=graphite,research=silicon
+serpulo	combustion-generator	1	308	mechanical-drill	0=700,1=400	research=copper,research=lead,research=coal
+serpulo	power-node	1	302	combustion-generator	0=100,1=200	research=copper,research=lead
+serpulo	power-node-large	1	303	power-node	1=300,6=100,9=100	research=lead,research=titanium,research=silicon
+serpulo	diode	1	305	power-node-large	2=300,9=300,10=100	research=metaglass,research=silicon,research=plastanium
+serpulo	surge-tower	1	304	diode	1=300,6=200,9=400,12=400	research=lead,research=titanium,research=silicon,research=surge-alloy
+serpulo	battery	1	306	power-node	0=100,1=600	research=copper,research=lead
+serpulo	battery-large	1	307	battery	1=1500,6=600,9=900	research=lead,research=titanium,research=silicon
+serpulo	mender	1	245	power-node	0=700,1=900	research=copper,research=lead
+serpulo	mend-projector	1	246	mender	0=1500,1=3300,6=700,9=1200	research=copper,research=lead,research=titanium,research=silicon
+serpulo	force-projector	1	249	mend-projector	1=3300,6=2400,9=4300	research=lead,research=titanium,research=silicon,capture=serpulo-266
+serpulo	overdrive-projector	1	247	force-projector	1=3300,6=2400,9=2400,10=900	research=lead,research=titanium,research=silicon,research=plastanium,capture=serpulo-266
+serpulo	overdrive-dome	1	248	overdrive-projector	1=7200,6=4500,9=4500,10=2600,12=4100	research=lead,research=titanium,research=silicon,research=plastanium,research=surge-alloy,research=phase-fabric,capture=serpulo-271
+serpulo	repair-point	1	384	mend-projector	0=900,1=900,9=600	research=copper,research=lead,research=silicon
+serpulo	repair-turret	1	385	repair-point	7=2600,9=3000,10=1900	research=thorium,research=silicon,research=plastanium
+serpulo	steam-generator	1	310	power-node	0=1000,1=1200,3=700,9=900	research=copper,research=lead,research=graphite,research=silicon,capture=serpulo-219
+serpulo	thermal-generator	1	309	steam-generator	0=1200,1=1500,2=1200,3=1000,9=1000	research=copper,research=lead,research=metaglass,research=graphite,research=silicon
+serpulo	differential-generator	1	311	thermal-generator	0=2200,1=3300,2=1500,6=1500,9=2100	research=copper,research=lead,research=metaglass,research=titanium,research=silicon,research=pyratite
+serpulo	thorium-reactor	1	315	differential-generator	1=11000,2=1500,3=5200,7=5200,9=7200	research=lead,research=metaglass,research=graphite,research=thorium,research=silicon,research=cryofluid,base=serpulo-228
+serpulo	impact-reactor	1	316	thorium-reactor	1=19000,2=9200,3=15000,7=3300,9=11000,12=9200	research=lead,research=metaglass,research=graphite,research=thorium,research=silicon,research=surge-alloy,research=blast-compound
+serpulo	rtg-generator	1	312	thorium-reactor	1=3300,7=1500,9=2400,10=2400,11=700	research=lead,research=thorium,research=silicon,research=plastanium,research=phase-fabric
+serpulo	solar-panel	1	313	power-node	1=300,9=200	research=lead,research=silicon
+serpulo	solar-panel-large	1	314	solar-panel	1=1900,9=2200,11=400	research=lead,research=silicon,research=phase-fabric
+serpulo	duo	1	349	core-shard	0=50	research=copper
+serpulo	copper-wall	1	216	duo	0=20	research=copper
+serpulo	copper-wall-large	1	217	copper-wall	0=700	research=copper
+serpulo	scrap-wall	1	230	copper-wall-large	8=200	research=scrap
+serpulo	scrap-wall-large	1	231	scrap-wall	8=700	research=scrap
+serpulo	scrap-wall-huge	1	232	scrap-wall-large	8=1700	research=scrap
+serpulo	scrap-wall-gigantic	1	233	scrap-wall-huge	8=3200	research=scrap
+serpulo	titanium-wall	1	218	copper-wall-large	6=200	research=titanium
+serpulo	titanium-wall-large	1	219	titanium-wall	6=700	research=titanium
+serpulo	door	1	228	titanium-wall	6=200,9=100	research=titanium,research=silicon
+serpulo	door-large	1	229	door	6=700,9=400	research=titanium,research=silicon
+serpulo	plastanium-wall	1	220	titanium-wall	2=100,10=100	research=metaglass,research=plastanium
+serpulo	plastanium-wall-large	1	221	plastanium-wall	2=200,10=600	research=metaglass,research=plastanium
+serpulo	thorium-wall	1	222	titanium-wall	7=200	research=thorium
+serpulo	thorium-wall-large	1	223	thorium-wall	7=700	research=thorium
+serpulo	surge-wall	1	226	thorium-wall	12=200	research=surge-alloy
+serpulo	surge-wall-large	1	227	surge-wall	12=700	research=surge-alloy
+serpulo	phase-wall	1	224	surge-wall	11=200	research=phase-fabric
+serpulo	phase-wall-large	1	225	phase-wall	11=700	research=phase-fabric
+serpulo	scatter	1	350	duo	0=100,1=70	research=copper,research=lead
+serpulo	hail	1	352	scatter	0=1200,3=500	research=copper,research=graphite,capture=serpulo-219
+serpulo	salvo	1	358	hail	0=3300,3=2600,6=1500	research=copper,research=graphite,research=titanium
+serpulo	swarmer	1	357	salvo	3=1000,6=1000,9=900,10=1400	research=graphite,research=titanium,research=silicon,research=plastanium
+serpulo	cyclone	1	363	swarmer	0=7200,6=4300,10=2600	research=copper,research=titanium,research=plastanium
+serpulo	spectre	1	365	cyclone	0=38000,3=11000,7=9200,10=6200,12=9200	research=copper,research=graphite,research=thorium,research=plastanium,research=surge-alloy,capture=serpulo-228
+serpulo	ripple	1	362	salvo	0=5200,3=4600,6=1900	research=copper,research=graphite,research=titanium
+serpulo	fuse	1	361	ripple	0=8200,3=8200,7=3300	research=copper,research=graphite,research=thorium
+serpulo	arc	1	355	duo	0=500,1=500	research=copper,research=lead,base=serpulo-64
+serpulo	scorch	1	351	arc	0=700,3=600	research=copper,research=graphite
+serpulo	wave	1	353	scorch	0=700,1=2400,2=1400	research=copper,research=lead,research=metaglass
+serpulo	parallax	1	356	wave	3=1500,6=3700,9=5600	research=graphite,research=titanium,research=silicon
+serpulo	segment	1	359	parallax	6=1200,7=2600,9=4500,11=1200	research=titanium,research=thorium,research=silicon,research=phase-fabric
+serpulo	tsunami	1	360	wave	1=15000,2=3300,6=9200,7=3300	research=lead,research=metaglass,research=titanium,research=thorium,capture=serpulo-165
+serpulo	lancer	1	354	scorch	0=1900,1=2200,6=900,9=1900	research=copper,research=lead,research=titanium,research=silicon
+serpulo	meltdown	1	366	lancer	0=52000,1=13000,3=11000,9=12000,12=12000	research=copper,research=lead,research=graphite,research=silicon,research=surge-alloy
+serpulo	foreshadow	1	364	meltdown	0=42000,2=24000,9=24000,10=7200,12=11000	research=copper,research=metaglass,research=silicon,research=plastanium,research=surge-alloy
+serpulo	shock-mine	1	250	lancer	1=700,9=300	research=lead,research=silicon
+serpulo	ground-factory	1	377	core-shard	0=700,1=2000,9=1300	research=copper,research=lead,research=silicon
+serpulo	dagger	6	0	ground-factory	9=5,1=5	research=silicon,research=lead
+serpulo	mace	6	1	dagger	9=2000,3=2000	research=additive-reconstructor,research=silicon,research=graphite
+serpulo	fortress	6	2	mace	9=6500,6=4000,2=2000	research=multiplicative-reconstructor,research=silicon,research=titanium,research=metaglass
+serpulo	scepter	6	3	fortress	9=42000,6=37000,10=32000	research=exponential-reconstructor,research=silicon,research=titanium,research=plastanium
+serpulo	reign	6	4	scepter	9=50000,10=30000,12=25000,11=17000	research=tetrative-reconstructor,research=silicon,research=plastanium,research=surge-alloy,research=phase-fabric,capture=serpulo-271
+serpulo	nova	6	5	dagger	9=1500,1=1000,6=1000	research=silicon,research=lead,research=titanium,capture=serpulo-221
+serpulo	pulsar	6	6	nova	9=2000,3=2000	research=additive-reconstructor,research=silicon,research=graphite
+serpulo	quasar	6	7	pulsar	9=6500,6=4000,2=2000	research=multiplicative-reconstructor,research=silicon,research=titanium,research=metaglass
+serpulo	vela	6	8	quasar	9=42000,6=37000,10=32000	research=exponential-reconstructor,research=silicon,research=titanium,research=plastanium
+serpulo	corvus	6	9	vela	9=50000,10=30000,12=25000,11=17000	research=tetrative-reconstructor,research=silicon,research=plastanium,research=surge-alloy,research=phase-fabric
+serpulo	crawler	6	10	dagger	9=400,3=400	research=silicon,research=coal
+serpulo	atrax	6	11	crawler	9=2000,3=2000	research=additive-reconstructor,research=silicon,research=graphite
+serpulo	spiroct	6	12	atrax	9=6500,6=4000,2=2000	research=multiplicative-reconstructor,research=silicon,research=titanium,research=metaglass
+serpulo	arkyid	6	13	spiroct	9=42000,6=37000,10=32000	research=exponential-reconstructor,research=silicon,research=titanium,research=plastanium
+serpulo	toxopid	6	14	arkyid	9=50000,10=30000,12=25000,11=17000	research=tetrative-reconstructor,research=silicon,research=plastanium,research=surge-alloy,research=phase-fabric,capture=serpulo-143
+serpulo	air-factory	1	378	ground-factory	0=900,1=1100,9=900	research=copper,research=lead,research=silicon
+serpulo	flare	6	15	air-factory	9=7	research=silicon
+serpulo	horizon	6	16	flare	9=2000,3=2000	research=additive-reconstructor,research=silicon,research=graphite
+serpulo	zenith	6	17	horizon	9=6500,6=4000,2=2000	research=multiplicative-reconstructor,research=silicon,research=titanium,research=metaglass
+serpulo	antumbra	6	18	zenith	9=42000,6=37000,10=32000	research=exponential-reconstructor,research=silicon,research=titanium,research=plastanium
+serpulo	eclipse	6	19	antumbra	9=50000,10=30000,12=25000,11=17000	research=tetrative-reconstructor,research=silicon,research=plastanium,research=surge-alloy,research=phase-fabric
+serpulo	mono	6	20	flare	9=1500,1=700	research=silicon,research=lead
+serpulo	poly	6	21	mono	9=2000,3=2000	research=additive-reconstructor,research=silicon,research=graphite
+serpulo	mega	6	22	poly	9=6500,6=4000,2=2000	research=multiplicative-reconstructor,research=silicon,research=titanium,research=metaglass
+serpulo	quad	6	23	mega	9=42000,6=37000,10=32000	research=exponential-reconstructor,research=silicon,research=titanium,research=plastanium
+serpulo	oct	6	24	quad	9=50000,10=30000,12=25000,11=17000	research=tetrative-reconstructor,research=silicon,research=plastanium,research=surge-alloy,research=phase-fabric
+serpulo	naval-factory	1	379	air-factory	0=5200,1=4500,2=4100	research=copper,research=lead,research=metaglass,capture=serpulo-41
+serpulo	risso	6	25	naval-factory	9=1000,2=1700	research=silicon,research=metaglass
+serpulo	minke	6	26	risso	9=2000,3=2000	research=additive-reconstructor,research=silicon,research=graphite
+serpulo	bryde	6	27	minke	9=6500,6=4000,2=2000	research=multiplicative-reconstructor,research=silicon,research=titanium,research=metaglass
+serpulo	sei	6	28	bryde	9=42000,6=37000,10=32000	research=exponential-reconstructor,research=silicon,research=titanium,research=plastanium
+serpulo	omura	6	29	sei	9=50000,10=30000,12=25000,11=17000	research=tetrative-reconstructor,research=silicon,research=plastanium,research=surge-alloy,research=phase-fabric,capture=serpulo-204
+serpulo	retusa	6	30	risso	9=700,6=1000	research=silicon,research=titanium,capture=serpulo-97
+serpulo	oxynoe	6	31	retusa	9=2000,3=2000	research=additive-reconstructor,research=silicon,research=graphite,capture=serpulo-164
+serpulo	cyerce	6	32	oxynoe	9=6500,6=4000,2=2000	research=multiplicative-reconstructor,research=silicon,research=titanium,research=metaglass,capture=serpulo-214
+serpulo	aegires	6	33	cyerce	9=42000,6=37000,10=32000	research=exponential-reconstructor,research=silicon,research=titanium,research=plastanium
+serpulo	navanax	6	34	aegires	9=50000,10=30000,12=25000,11=17000	research=tetrative-reconstructor,research=silicon,research=plastanium,research=surge-alloy,research=phase-fabric,capture=serpulo-165
+serpulo	additive-reconstructor	1	380	ground-factory	0=7200,1=4100,9=3000	research=copper,research=lead,research=silicon,research=graphite,capture=serpulo-221
+serpulo	multiplicative-reconstructor	1	381	additive-reconstructor	1=26000,6=13000,7=26000,9=17000	research=lead,research=titanium,research=thorium,research=silicon,research=metaglass,capture=serpulo-86
+serpulo	exponential-reconstructor	1	382	multiplicative-reconstructor	1=92000,6=92000,7=31000,9=42000,10=17000,11=24000	research=lead,research=titanium,research=thorium,research=silicon,research=plastanium,research=phase-fabric,capture=serpulo-142
+serpulo	tetrative-reconstructor	1	383	exponential-reconstructor	1=199000,7=42000,9=144000,10=24000,11=24000,12=33000	research=lead,research=thorium,research=silicon,research=plastanium,research=phase-fabric,research=surge-alloy,capture=serpulo-143
+serpulo	groundZero	9	0	core-shard		-
+serpulo	frozenForest	9	3	groundZero		capture=serpulo-170,research=junction,research=router
+serpulo	crateredBattleground	9	6	frozenForest		capture=serpulo-64,research=mender,research=combustion-generator
+serpulo	ruinousShores	9	7	crateredBattleground		capture=serpulo-219,research=graphite-press,research=kiln,research=mechanical-pump
+serpulo	windsweptIslands	9	10	ruinousShores		capture=serpulo-41,research=pneumatic-drill,research=hail,research=silicon-smelter,research=steam-generator
+serpulo	saltFlats	9	1	windsweptIslands		capture=serpulo-97,capture=serpulo-221,capture=serpulo-86,research=ground-factory,research=additive-reconstructor,research=air-factory,research=door
+serpulo	tarFields	9	23	saltFlats		capture=serpulo-98,research=coal-centrifuge,research=conduit,research=wave
+serpulo	impact0078	9	24	tarFields		capture=serpulo-99,research=thorium,research=lancer,research=salvo,research=core-foundation
+serpulo	desolateRift	9	25	impact0078		capture=serpulo-266,research=thermal-generator,research=thorium-reactor,research=core-nucleus
+serpulo	planetaryTerminal	9	28	desolateRift		capture=serpulo-271,capture=serpulo-228,capture=serpulo-213,capture=serpulo-143,capture=serpulo-204,research=omura,research=advanced-launch-pad,research=mass-driver,research=impact-reactor,research=tetrative-reconstructor
+serpulo	coastline	9	13	saltFlats		capture=serpulo-99,capture=serpulo-98,research=naval-factory,research=payload-conveyor
+serpulo	testingGrounds	9	2	coastline		capture=serpulo-164,research=cryofluid-mixer,research=cryofluid,research=water-extractor,research=ripple
+serpulo	navalFortress	9	15	coastline		capture=serpulo-164,capture=serpulo-213,research=core-nucleus,research=mass-driver,research=oxynoe,research=minke,research=bryde,research=cyclone,research=ripple
+serpulo	sunkenPier	9	20	navalFortress		capture=serpulo-165,capture=serpulo-164,research=multiplicative-reconstructor
+serpulo	weatheredChannels	9	14	navalFortress		capture=serpulo-266,capture=serpulo-165,research=bryde,research=surge-smelter,research=overdrive-projector
+serpulo	biomassFacility	9	4	crateredBattleground		capture=serpulo-219,research=power-node,research=steam-generator,research=scatter,research=graphite-press
+serpulo	stainedMountains	9	11	biomassFacility		capture=serpulo-23,research=pneumatic-drill,research=silicon-smelter
+serpulo	facility32m	9	9	stainedMountains		research=plastanium-compressor,research=lancer,research=salvo,capture=serpulo-223,capture=serpulo-97
+serpulo	infestedCanyons	9	18	stainedMountains		capture=serpulo-223,capture=serpulo-221,capture=serpulo-86,research=naval-factory,research=risso,research=minke,research=additive-reconstructor
+serpulo	nuclearComplex	9	26	infestedCanyons		capture=serpulo-85,research=thermal-generator,research=laser-drill,research=plastanium,research=swarmer
+serpulo	taintedWoods	9	5	infestedCanyons		capture=serpulo-85,research=spore-pod,research=plastanium,research=wave
+serpulo	fungalPass	9	17	biomassFacility		capture=serpulo-23,research=ground-factory,research=dagger
+serpulo	frontier	9	16	fungalPass		capture=serpulo-23,capture=serpulo-221,research=ground-factory,research=air-factory,research=additive-reconstructor,research=mace,research=mono
+serpulo	perilousHarbor	9	8	frontier		capture=serpulo-23,capture=serpulo-86,research=naval-factory,research=risso,research=retusa,research=steam-generator,research=cultivator,research=coal-centrifuge
+serpulo	extractionOutpost	9	12	perilousHarbor		capture=serpulo-97,capture=serpulo-214,capture=serpulo-65,research=multiplicative-reconstructor,research=risso,research=minke,research=fortress
+serpulo	atolls	9	19	extractionOutpost		capture=serpulo-213,research=poly,research=mega
+serpulo	overgrowth	9	22	frontier		capture=serpulo-86,capture=serpulo-97,research=multiplicative-reconstructor,research=fortress,research=ripple,research=salvo,research=cultivator,research=spore-press
+serpulo	mycelialBastion	9	21	overgrowth		capture=serpulo-142,research=atrax,research=spiroct,research=arkyid,research=multiplicative-reconstructor,research=exponential-reconstructor
+serpulo	littoralShipyard	9	27	mycelialBastion		capture=serpulo-271,capture=serpulo-165,capture=serpulo-143,research=risso,research=minke,research=bryde,research=sei,research=spectre,research=additive-reconstructor,research=exponential-reconstructor
+serpulo	copper	0	0	core-shard		produce=copper
+serpulo	water	4	0	copper		produce=water
+serpulo	lead	0	1	copper		produce=lead
+serpulo	titanium	0	6	lead		produce=titanium
+serpulo	cryofluid	4	3	titanium		produce=cryofluid
+serpulo	thorium	0	7	titanium		produce=thorium
+serpulo	surge-alloy	0	12	thorium		produce=surge-alloy
+serpulo	phase-fabric	0	11	thorium		produce=phase-fabric
+serpulo	metaglass	0	2	lead		produce=metaglass
+serpulo	sand	0	4	copper		produce=sand
+serpulo	scrap	0	8	sand		produce=scrap
+serpulo	slag	4	1	scrap		produce=slag
+serpulo	coal	0	5	sand		produce=coal
+serpulo	graphite	0	3	coal		produce=graphite
+serpulo	silicon	0	9	graphite		produce=silicon
+serpulo	pyratite	0	15	coal		produce=pyratite
+serpulo	blast-compound	0	14	pyratite		produce=blast-compound
+serpulo	spore-pod	0	13	coal		produce=spore-pod
+serpulo	oil	4	2	coal		produce=oil
+serpulo	plastanium	0	10	oil		produce=plastanium
+erekir	core-bastion	1	342		3=2900,9=2900,16=2300	research=graphite,research=silicon,research=beryllium
+erekir	duct	1	272	core-bastion	16=4	research=beryllium,planet=erekir
+erekir	duct-router	1	274	duct	16=27	research=beryllium
+erekir	duct-bridge	1	277	duct-router	16=90	research=beryllium
+erekir	armored-duct	1	273	duct-bridge	16=270,17=90	research=beryllium,research=tungsten
+erekir	surge-conveyor	1	279	armored-duct	12=21,17=72	research=surge-alloy,research=tungsten
+erekir	surge-router	1	280	surge-conveyor	12=70,17=72	research=surge-alloy,research=tungsten
+erekir	unit-cargo-loader	1	281	duct-bridge	9=2250,12=14,18=15	research=silicon,research=surge-alloy,research=oxide
+erekir	unit-cargo-unload-point	1	282	unit-cargo-loader	9=2700,18=10	research=silicon,research=tungsten
+erekir	overflow-duct	1	275	duct-router	3=270,16=270	research=graphite,research=beryllium,base=erekir-88
+erekir	underflow-duct	1	276	overflow-duct	3=270,16=270	research=graphite,research=beryllium
+erekir	reinforced-container	1	347	overflow-duct	3=1080,17=810	research=graphite,research=tungsten
+erekir	duct-unloader	1	278	reinforced-container	3=540,9=540,17=270	research=graphite,research=silicon,research=tungsten
+erekir	reinforced-vault	1	348	reinforced-container	7=1980,16=2970,17=3870	research=thorium,research=beryllium,research=tungsten
+erekir	reinforced-message	1	442	duct-router	3=270,16=90	research=graphite,research=beryllium,base=erekir-88
+erekir	canvas	1	440	reinforced-message	9=270,16=270	research=silicon,research=beryllium
+erekir	large-canvas	1	441	canvas	9=360,12=70,16=360	research=silicon,research=surge-alloy,research=beryllium
+erekir	reinforced-payload-conveyor	1	400	duct	17=1080	research=tungsten,base=erekir-14
+erekir	payload-mass-driver	1	402	reinforced-payload-conveyor	3=540,9=1350,17=1080	research=graphite,research=silicon,research=tungsten,research=silicon-arc-furnace,base=erekir-19
+erekir	payload-loader	1	408	payload-mass-driver	3=2340,9=5040,17=2700	research=graphite,research=silicon,research=tungsten
+erekir	payload-unloader	1	409	payload-loader	3=4320,9=7200,17=5760	research=graphite,research=silicon,research=tungsten
+erekir	large-payload-mass-driver	1	403	payload-unloader	3=1710,9=4680,11=60,17=3690,18=450	research=graphite,research=silicon,research=phase-fabric,research=tungsten,research=oxide
+erekir	constructor	1	406	payload-mass-driver	9=1350,16=2160,17=1080	research=silicon,research=beryllium,research=tungsten,base=erekir-19
+erekir	small-deconstructor	1	404	constructor	3=1350,9=1980,16=1980,18=350	research=graphite,research=silicon,research=beryllium,research=oxide,base=erekir-30
+erekir	large-constructor	1	407	small-deconstructor	7=2340,9=4680,17=6480,18=1650	research=thorium,research=silicon,research=tungsten,research=oxide,base=erekir-58
+erekir	deconstructor	1	405	small-deconstructor	9=8280,16=8280,18=1650,19=450	research=silicon,research=beryllium,research=oxide,research=carbide,base=erekir-58
+erekir	reinforced-payload-router	1	401	reinforced-payload-conveyor	17=1620	research=tungsten
+erekir	plasma-bore	1	335	core-bastion	16=9	research=beryllium
+erekir	impact-drill	1	337	plasma-bore	3=810,9=990,16=1350	research=graphite,research=silicon,research=beryllium,base=erekir-88
+erekir	large-plasma-bore	1	336	impact-drill	9=1350,18=100,16=2700,17=1080	research=silicon,research=beryllium,research=tungsten,research=oxide,base=erekir-43
+erekir	eruption-drill	1	338	large-plasma-bore	7=4680,9=9900,17=8280,18=300	research=thorium,research=silicon,research=tungsten,research=oxide,base=erekir-18
+erekir	large-cliff-crusher	1	334	large-plasma-bore	9=2340,12=280,16=2970,17=1350	research=silicon,research=surge-alloy,research=beryllium,research=tungsten,base=erekir-18
+erekir	turbine-condenser	1	320	core-bastion	16=13	research=beryllium
+erekir	beam-node	1	317	turbine-condenser	16=4	research=beryllium
+erekir	vent-condenser	1	332	beam-node	3=540,16=1710	research=graphite,research=beryllium,base=erekir-88
+erekir	chemical-combustion-chamber	1	321	vent-condenser	3=1800,17=900,18=5,9=1350	research=graphite,research=silicon,research=tungsten,research=oxide,base=erekir-29
+erekir	pyrolysis-generator	1	322	chemical-combustion-chamber	3=1170,9=1170,18=350,19=210	research=graphite,research=silicon,research=oxide,research=carbide,base=erekir-3
+erekir	flux-reactor	1	323	pyrolysis-generator	3=7920,9=16200,12=2870,18=1300,19=570	research=graphite,research=silicon,research=surge-alloy,research=oxide,research=carbide,base=erekir-37,research=cyanogen-synthesizer
+erekir	neoplasia-reactor	1	324	flux-reactor	9=17100,11=1040,12=5040,17=27900,18=2600,19=3300	research=silicon,research=phase-fabric,research=surge-alloy,research=tungsten,research=oxide,research=carbide,base=erekir-5
+erekir	beam-tower	1	318	beam-node	9=270,16=810,18=150	research=silicon,research=beryllium,research=oxide,base=erekir-30
+erekir	beam-link	1	319	beam-tower	9=8280,11=480,12=1680,16=8280,18=2600,19=720	research=silicon,research=phase-fabric,research=surge-alloy,research=beryllium,research=oxide,research=carbide,base=erekir-37
+erekir	regen-projector	1	253	beam-node	9=2340,16=2340,17=1710,18=600	research=silicon,research=beryllium,research=tungsten,research=oxide,base=erekir-30
+erekir	build-tower	1	252	regen-projector	7=1710,9=4680,18=600	research=thorium,research=silicon,research=oxide,base=erekir-18
+erekir	shockwave-tower	1	254	build-tower	9=4680,12=1050,17=2970,18=450	research=silicon,research=surge-alloy,research=tungsten,research=oxide,base=erekir-58
+erekir	reinforced-conduit	1	296	turbine-condenser	16=270	research=beryllium,base=erekir-88
+erekir	reinforced-pump	1	295	reinforced-conduit	9=540,16=1080,17=810	research=silicon,research=beryllium,research=tungsten,base=erekir-29
+erekir	reinforced-liquid-junction	1	297	reinforced-conduit	3=90,16=180	research=graphite,research=beryllium
+erekir	reinforced-bridge-conduit	1	298	reinforced-liquid-junction	3=180,16=540	research=graphite,research=beryllium
+erekir	reinforced-liquid-router	1	299	reinforced-liquid-junction	3=630,16=360	research=graphite,research=beryllium
+erekir	reinforced-liquid-container	1	300	reinforced-liquid-router	16=1710,17=1080	research=beryllium,research=tungsten
+erekir	reinforced-liquid-tank	1	301	reinforced-liquid-container	16=1350,17=1080	research=beryllium,research=tungsten,capture=erekir-36
+erekir	cliff-crusher	1	333	turbine-condenser	16=90,3=36	research=graphite,research=beryllium
+erekir	silicon-arc-furnace	1	199	cliff-crusher	16=135,3=45	research=graphite,research=beryllium,research=sand
+erekir	electrolyzer	1	200	silicon-arc-furnace	3=1350,9=1710,16=4860,17=2790	research=graphite,research=silicon,research=beryllium,research=tungsten,base=erekir-14
+erekir	oxidation-chamber	1	202	electrolyzer	3=2610,9=3330,16=4050,17=4050	research=graphite,research=silicon,research=beryllium,research=tungsten,research=tank-refabricator,base=erekir-25
+erekir	surge-crucible	1	212	oxidation-chamber	3=2340,9=2970,17=2340,18=1300	research=graphite,research=silicon,research=tungsten,research=oxide,base=erekir-39
+erekir	heat-redirector	1	206	oxidation-chamber	3=2790,17=2790	research=graphite,research=tungsten,base=erekir-39
+erekir	electric-heater	1	203	heat-redirector	16=3330,17=3330,18=1850	research=beryllium,research=tungsten,research=oxide,base=erekir-39,research=afflict
+erekir	slag-heater	1	204	electric-heater	17=1080,18=450,16=2160	research=beryllium,research=tungsten,research=oxide,base=erekir-43
+erekir	atmospheric-concentrator	1	201	electric-heater	9=1800,18=450,16=2160	research=silicon,research=beryllium,research=oxide,base=erekir-43
+erekir	cyanogen-synthesizer	1	213	atmospheric-concentrator	9=3690,16=4320,18=600,19=780	research=silicon,research=beryllium,research=oxide,research=carbide,research=graphite,base=erekir-58
+erekir	carbide-crucible	1	210	electric-heater	7=4680,17=3330,18=950	research=thorium,research=tungsten,research=oxide,research=graphite,base=erekir-3
+erekir	phase-synthesizer	1	214	carbide-crucible	7=2970,9=2970,17=6480,19=900	research=thorium,research=silicon,research=tungsten,research=carbide,research=sand,base=erekir-5
+erekir	phase-heater	1	205	phase-synthesizer	16=810,18=450,19=270	research=beryllium,research=oxide,research=carbide,research=phase-fabric,research=phase-synthesizer
+erekir	heat-router	1	208	electric-heater	3=2790,17=4140	research=graphite,research=tungsten
+erekir	small-heat-redirector	1	207	heat-router	3=2610,12=140	research=graphite,research=surge-alloy
+erekir	slag-incinerator	1	209	electrolyzer	17=360	research=tungsten,base=erekir-29
+erekir	breach	1	367	core-bastion	3=180,9=180,16=180	research=graphite,research=silicon,research=beryllium,research=silicon-arc-furnace,research=tank-fabricator
+erekir	beryllium-wall	1	235	breach	16=180	research=beryllium
+erekir	beryllium-wall-large	1	236	beryllium-wall	16=630	research=beryllium
+erekir	tungsten-wall	1	237	beryllium-wall	17=180	research=tungsten
+erekir	tungsten-wall-large	1	238	tungsten-wall	17=630	research=tungsten
+erekir	blast-door	1	239	tungsten-wall-large	9=630,17=630	research=silicon,research=tungsten
+erekir	reinforced-surge-wall	1	240	tungsten-wall	12=14,17=90	research=surge-alloy,research=tungsten
+erekir	reinforced-surge-wall-large	1	241	reinforced-surge-wall	12=28,17=180	research=surge-alloy,research=tungsten
+erekir	shielded-wall	1	244	reinforced-surge-wall-large	11=120,12=210,16=270	research=phase-fabric,research=surge-alloy,research=beryllium
+erekir	carbide-wall	1	242	tungsten-wall	7=180,19=60	research=thorium,research=carbide
+erekir	carbide-wall-large	1	243	carbide-wall	7=630,19=210	research=thorium,research=carbide
+erekir	diffuse	1	368	breach	3=6480,9=6480,16=4680,17=1350	research=graphite,research=silicon,research=beryllium,research=tungsten,base=erekir-41
+erekir	sublimate	1	369	diffuse	17=360,9=360,18=40,16=720	research=silicon,research=beryllium,research=tungsten,research=oxide,base=erekir-25
+erekir	afflict	1	372	sublimate	3=270,9=180,12=70,18=25	research=graphite,research=silicon,research=surge-alloy,research=oxide,base=erekir-39
+erekir	titan	1	370	afflict	7=13500,9=9900,17=8280	research=thorium,research=silicon,research=tungsten,base=erekir-18
+erekir	lustre	1	373	titan	3=6480,9=8280,18=750,19=900	research=graphite,research=silicon,research=oxide,research=carbide,base=erekir-3
+erekir	smite	1	375	lustre	9=29700,11=2200,12=10500,18=3600,19=5700	research=silicon,research=phase-fabric,research=surge-alloy,research=oxide,research=carbide,base=erekir-5
+erekir	disperse	1	371	diffuse	7=1350,9=6480,16=11700,18=750	research=thorium,research=silicon,research=beryllium,research=oxide,base=erekir-18
+erekir	scathe	1	374	disperse	3=13500,9=15300,17=17100,18=1650,19=2160	research=graphite,research=silicon,research=tungsten,research=oxide,research=carbide,base=erekir-58
+erekir	malign	1	376	scathe	3=17100,9=17100,11=1440,16=37800,19=2160	research=graphite,research=silicon,research=phase-fabric,research=beryllium,research=carbide,capture=erekir-5
+erekir	radar	1	251	breach	9=63,3=63	research=graphite,research=silicon,research=beryllium,research=beam-node,research=turbine-condenser,research=tank-fabricator,base=erekir-88
+erekir	core-citadel	1	343	core-bastion	9=14400,16=29700,17=21600,18=3600	research=silicon,research=beryllium,research=tungsten,research=oxide,capture=erekir-30
+erekir	core-acropolis	1	344	core-citadel	9=9000,16=27900,17=22500,18=7000,19=4200	research=silicon,research=beryllium,research=tungsten,research=oxide,research=carbide,capture=erekir-58
+erekir	tank-fabricator	1	386	core-bastion	16=180,3=72,9=72	research=silicon,research=beryllium,research=silicon-arc-furnace,research=plasma-bore,research=turbine-condenser
+erekir	stell	6	38	tank-fabricator		-
+erekir	unit-repair-tower	1	397	tank-fabricator	3=2700,9=2700,17=2340	research=graphite,research=silicon,research=tungsten,base=erekir-39,research=mech-refabricator
+erekir	ship-fabricator	1	387	tank-fabricator	9=4140,16=3240	research=silicon,research=beryllium,base=erekir-41
+erekir	elude	6	49	ship-fabricator		-
+erekir	mech-fabricator	1	388	ship-fabricator	9=4140,16=5400,17=180	research=silicon,research=beryllium,research=tungsten,base=erekir-36
+erekir	merui	6	43	mech-fabricator		-
+erekir	tank-refabricator	1	389	mech-fabricator	9=2250,16=4860,17=1710	research=silicon,research=beryllium,research=tungsten,base=erekir-14
+erekir	locus	6	39	tank-refabricator		research=tank-refabricator
+erekir	mech-refabricator	1	391	tank-refabricator	9=3510,16=6210,17=4140	research=silicon,research=beryllium,research=tungsten,base=erekir-29
+erekir	cleroi	6	44	mech-refabricator	9=450,17=360	research=mech-refabricator,research=silicon,research=tungsten
+erekir	ship-refabricator	1	390	mech-refabricator	16=450,17=180,9=270,18=40	research=silicon,research=beryllium,research=tungsten,research=oxide,base=erekir-30
+erekir	avert	6	50	ship-refabricator	9=540,17=360	research=ship-refabricator,research=silicon,research=tungsten
+erekir	prime-refabricator	1	392	ship-refabricator	7=1620,9=13500,17=6480,18=3600	research=thorium,research=silicon,research=tungsten,research=oxide,base=erekir-18
+erekir	precept	6	40	prime-refabricator		research=prime-refabricator
+erekir	anthicus	6	45	prime-refabricator	7=720,9=900	research=prime-refabricator,research=thorium,research=silicon
+erekir	obviate	6	51	prime-refabricator	7=720,9=900	research=prime-refabricator,research=thorium,research=silicon
+erekir	tank-assembler	1	393	ship-refabricator	7=7110,9=9000,18=1050,19=300	research=thorium,research=silicon,research=oxide,research=carbide,base=erekir-58,research=constructor,research=atmospheric-concentrator
+erekir	vanquish	6	41	tank-assembler	9=1800,16=1440,17=2160	research=silicon,research=beryllium,research=tungsten
+erekir	conquer	6	42	vanquish	7=4320,9=4860,16=2160,17=1620,19=1440	research=thorium,research=silicon,research=beryllium,research=tungsten,research=carbide,base=erekir-5
+erekir	ship-assembler	1	394	tank-assembler	7=13500,9=34200,17=19800,18=3600,19=990	research=thorium,research=silicon,research=tungsten,research=oxide,research=carbide,base=erekir-37
+erekir	quell	6	52	ship-assembler		-
+erekir	disrupt	6	54	quell	3=2700,7=4320,9=7020,17=2160,19=1440	research=graphite,research=thorium,research=silicon,research=tungsten,research=carbide,base=erekir-5
+erekir	mech-assembler	1	395	tank-assembler	7=21600,9=37800,17=19800,18=3600,19=2160	research=thorium,research=silicon,research=tungsten,research=oxide,research=carbide,base=erekir-37
+erekir	tecta	6	47	mech-assembler		-
+erekir	collaris	6	48	tecta	7=4320,9=6480,16=2700,17=2160,19=1440	research=thorium,research=silicon,research=beryllium,research=tungsten,research=carbide,base=erekir-5
+erekir	basic-assembler-module	1	396	tank-assembler	7=12600,11=2200,18=3450,19=2520	research=thorium,research=phase-fabric,research=oxide,research=carbide,capture=erekir-5
+erekir	onset	9	78	core-bastion		-
+erekir	aegis	9	79	onset		capture=erekir-10,research=duct-router,research=duct-bridge
+erekir	lake	9	80	aegis		capture=erekir-88
+erekir	intersect	9	81	aegis		capture=erekir-88,capture=erekir-41,research=vent-condenser,research=ship-fabricator
+erekir	atlas	9	82	intersect		capture=erekir-36,research=mech-fabricator
+erekir	split	9	83	atlas		capture=erekir-14,research=reinforced-payload-conveyor,research=reinforced-container
+erekir	basin	9	84	atlas		capture=erekir-14
+erekir	marsh	9	85	basin		capture=erekir-29
+erekir	ravine	9	87	marsh		capture=erekir-25,research=slag
+erekir	caldera-erekir	9	88	ravine		capture=erekir-30,capture=erekir-39,research=heat-redirector
+erekir	stronghold	9	89	caldera-erekir		capture=erekir-43,research=core-citadel
+erekir	crevice	9	90	stronghold		capture=erekir-18
+erekir	siege	9	91	crevice		capture=erekir-3
+erekir	crossroads	9	92	siege		capture=erekir-58
+erekir	karst	9	93	crossroads		capture=erekir-37,research=core-acropolis
+erekir	origin	9	94	karst		capture=erekir-5,research=core-acropolis,research=vanquish,research=disrupt,research=collaris,research=malign,research=basic-assembler-module,research=neoplasia-reactor
+erekir	peaks	9	86	marsh		capture=erekir-25,capture=erekir-19
+erekir	beryllium	0	16	core-bastion		produce=beryllium
+erekir	sand	0	4	beryllium		produce=sand
+erekir	silicon	0	9	sand		produce=silicon
+erekir	oxide	0	18	silicon		produce=oxide
+erekir	water	4	0	beryllium		produce=water
+erekir	ozone	4	7	water		produce=ozone
+erekir	hydrogen	4	8	ozone		produce=hydrogen
+erekir	nitrogen	4	9	hydrogen		produce=nitrogen
+erekir	cyanogen	4	10	hydrogen		produce=cyanogen
+erekir	neoplasm	4	4	cyanogen		produce=neoplasm
+erekir	graphite	0	3	beryllium		produce=graphite
+erekir	tungsten	0	17	graphite		produce=tungsten
+erekir	slag	4	1	tungsten		produce=slag
+erekir	arkycite	4	5	tungsten		produce=arkycite
+erekir	thorium	0	7	tungsten		produce=thorium
+erekir	carbide	0	19	thorium		produce=carbide
+erekir	surge-alloy	0	12	tungsten		produce=surge-alloy
+erekir	phase-fabric	0	11	surge-alloy		produce=phase-fabric

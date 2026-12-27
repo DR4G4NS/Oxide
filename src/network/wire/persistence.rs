@@ -182,6 +182,7 @@ pub(crate) fn apply_loaded_wave_rules(world: &DynamicWorld, loaded: &LoadedWorld
     }
     crate::network::buildings::area::loaded(world);
     crate::network::simulation::objectives::restore_flags(world, &loaded.logic_flags);
+    *world.game_state.extras.campaign.lock() = loaded.campaign.clone();
     if let Some(words) = loaded.logic_random {
         world.game_state.extras.restore_logic_random(words);
     }
@@ -224,6 +225,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 fires: Vec::new(),
                 weather: None,
                 logic_random: None,
+                campaign: Default::default(),
                 rules_json: String::new(),
                 static_fog: None,
                 markers: None,
@@ -258,12 +260,27 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_fires,
         saved_weather,
         saved_random,
+        saved_campaign,
         saved_rules_json,
         static_fog,
         markers,
         terrain,
     ) = match saved {
         PersistedWorldCompat::Current(mut saved) => {
+            saved.campaign.validate()?;
+            if let Some(id) = saved.campaign.active.as_deref() {
+                if parse_wave_rules(&saved.rules_json)
+                    .details
+                    .sector
+                    .as_deref()
+                    != Some(id)
+                {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "campaign sector does not match the saved world",
+                    ));
+                }
+            }
             let health_limit = (339..=344)
                 .map(crate::game::content::block_health)
                 .fold(initial_core_health(), f32::max);
@@ -390,6 +407,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.fires,
                 saved.weather,
                 saved.logic_random,
+                saved.campaign,
                 saved.rules_json,
                 saved
                     .static_fog
@@ -428,6 +446,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             None,
             None,
+            Default::default(),
             String::new(),
             None,
             None,
@@ -911,6 +930,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         fires: saved_fires,
         weather: saved_weather,
         logic_random: saved_random,
+        campaign: saved_campaign,
         rules_json: saved_rules_json,
         static_fog,
         markers,
@@ -1169,6 +1189,7 @@ pub fn snapshot_persisted_world(
         .collect();
     assembler_drones.sort_unstable_by_key(|(position, _)| *position);
     let clock = state.simulation_time.snapshot();
+    let campaign = state.extras.campaign.lock().clone();
     let saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
@@ -1197,6 +1218,7 @@ pub fn snapshot_persisted_world(
         fires: puddles.fire_snapshot(),
         weather: Some(state.extras.weather.read().clone()),
         logic_random: Some(state.extras.rand_seeds()),
+        campaign,
         static_fog: cores.exploration(),
         markers: cores.marker_data(),
         terrain: TerrainEdits::capture(state),

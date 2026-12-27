@@ -42,7 +42,7 @@ public final class CheckLiveRules {
         return rules;
     }
 
-    private static void match(String label, Rules expected, Rules decoded) {
+    static void match(String label, Rules expected, Rules decoded) {
         var reader = new JsonReader();
         compare(label, reader.parse(JsonIO.write(expected)), reader.parse(JsonIO.write(decoded)));
     }

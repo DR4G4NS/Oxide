@@ -1,0 +1,275 @@
+//! Opt-in campaign transitions use the ordinary map swap and SaveVersion
+//! codecs. A checkpoint references immutable MSAV generations, so an older
+//! named slot remains restorable after leaving and revisiting a sector.
+use super::{
+    resolve_host_map, switch_match, DynamicWorld, GameMode, HostMapResult, HostMapSource,
+    PendingConnection, WaveRules, WorldStore,
+};
+use crate::{
+    game::campaign::{playable, preset, resolve_sector},
+    network::{
+        core_inventory::core_item_capacity, economy::items_for_team_mut,
+        simulation::campaign as progress, world::team_core_snapshot,
+    },
+    state::campaign::{Base, Campaign},
+};
+use dashmap::DashMap;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Error, ErrorKind, Result, Write},
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
+
+fn invalid(text: &str) -> Error {
+    Error::new(ErrorKind::InvalidData, text.to_owned())
+}
+
+fn archive_path(save: &Path, id: &str, generation: u64) -> Result<PathBuf> {
+    playable(id).ok_or_else(|| invalid("invalid campaign sector identifier"))?;
+    Ok(save
+        .with_file_name("campaign-sectors")
+        .join(format!("{id}-{generation:016x}.msav")))
+}
+
+fn archive(world: &DynamicWorld, id: &str) -> Result<u64> {
+    let _guard = world.persistence_lock.lock();
+    let bytes = crate::engine::msav_roundtrip::export_msav_world(world)?;
+    let generation = rand::random::<u64>();
+    let path = archive_path(&world.save_path, id, generation)?;
+    let parent = path.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    // A generation only becomes visible when the JSON checkpoint is
+    // committed. Never truncate a file which might belong to another slot.
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    #[cfg(unix)]
+    File::open(parent)?.sync_all()?;
+    Ok(generation)
+}
+
+fn base_path(save: &Path, id: &str, base: &Base) -> Result<PathBuf> {
+    let generation = base
+        .archive
+        .ok_or_else(|| invalid("missing sector generation"))?;
+    let path = archive_path(save, id, generation)?;
+    let file = File::open(&path)
+        .map_err(|e| Error::new(e.kind(), format!("cannot read {}: {e}", path.display())))?;
+    let meta = crate::engine::save_io::SaveIO::read_meta(file)?;
+    if meta.map_name != id {
+        return Err(invalid("sector archive belongs to a different map"));
+    }
+    Ok(path)
+}
+
+/// Read only the header before the map dimensions are known. Legacy tile
+/// arrays and ordinary checkpoints use the existing map selection path.
+pub(crate) fn restart(save: &Path) -> Result<Option<(String, PathBuf)>> {
+    #[derive(serde::Deserialize)]
+    struct Header {
+        #[serde(default)]
+        campaign: Campaign,
+        #[serde(default)]
+        map_name: String,
+    }
+    if !save.is_file() {
+        return Ok(None);
+    }
+    let Ok(header) =
+        serde_json::from_reader::<_, Header>(std::io::BufReader::new(File::open(save)?))
+    else {
+        return Ok(None);
+    };
+    let Some(id) = header.campaign.active.as_ref() else {
+        return Ok(None);
+    };
+    header.campaign.validate()?;
+    if id != &header.map_name {
+        return Err(invalid("campaign map identity mismatch"));
+    }
+    let path = base_path(save, id, &header.campaign.bases[id])?;
+    Ok(Some((id.clone(), path)))
+}
+
+pub(super) struct Launch {
+    id: String,
+    resume: bool,
+}
+
+pub(crate) fn play(
+    store: &WorldStore,
+    peers: &DashMap<i32, PendingConnection>,
+    name: &str,
+    map: Option<&str>,
+) -> Result<HostMapResult> {
+    let _boundary = store.transition.lock();
+    let old = store.load();
+    let id = resolve_sector(name).ok_or_else(|| invalid("unknown campaign sector"))?;
+    let progress = progress::snapshot(&old);
+    progress.can_enter(&id)?;
+    let saved = progress.bases.get(&id).filter(|base| base.has_core);
+    let source = if let Some(base) = saved {
+        if progress.active.as_ref() == Some(&id) {
+            return Err(invalid("sector is already active"));
+        }
+        if map.is_some() {
+            return Err(invalid("an existing base already has a map"));
+        }
+        HostMapSource::Msav(fs::read(base_path(&old.save_path, &id, base)?)?)
+    } else if let Some(map) = map {
+        resolve_host_map(map)?.0
+    } else {
+        let preset =
+            preset(&id).ok_or_else(|| invalid("supply a map path for an unnamed sector"))?;
+        let (planet, _) = playable(&id).unwrap();
+        resolve_host_map(&format!("{planet}/{}", preset.name))
+            .or_else(|_| resolve_host_map(preset.name))?
+            .0
+    };
+    let resume = saved.is_some();
+    let mode = (!resume).then_some(GameMode::Survival);
+    switch_match(
+        store,
+        peers,
+        source,
+        id.clone(),
+        mode,
+        None,
+        Some(Launch { id, resume }),
+    )
+}
+
+/// Fresh preset rules use the file's waves/attack flags. Applying the
+/// multiplayer survival preset here would enable waves in Onset.
+pub(super) fn rules(json: &str, id: &str) -> (WaveRules, Vec<String>) {
+    let (mut r, warnings) = crate::network::units::parse_wave_rules_report(json);
+    let (planet, _) = playable(id).unwrap();
+    let erekir = planet == "erekir";
+    if let Some(preset) = preset(id) {
+        r.win_wave = preset.capture_wave;
+    }
+    r.apply_map_spawns();
+    r.details.sector = Some(id.to_owned());
+    r.planet = planet.to_owned();
+    r.env = if erekir {
+        17
+    } else {
+        crate::game::unit_types::RULES_ENV_DEFAULT
+    };
+    r.attributes.clear();
+    if erekir {
+        r.attributes.insert("heat".into(), 0.8);
+        r.lighting = false;
+        r.only_deposit_core = true;
+    } else {
+        r.derelict_repair = true;
+    }
+    r.core_destroy_clear = true;
+    r.place_range_check = false;
+    r.fog = erekir;
+    r.static_fog = erekir;
+    r.wave_team = if erekir { 3 } else { 2 };
+    r.random_wave_ai = false;
+    r.pause_disabled = false;
+    r.objective_timer_multiplier = 1.;
+    r.core_incinerates = true;
+    r.infinite_resources = false;
+    r.can_game_over = true;
+    r.allow_edit_rules = false;
+    r.allow_edit_world_processors = false;
+    r.world_processor_player_link = false;
+    let cloud = if erekir { "ed6542ff" } else { "7457ce7f" };
+    r.set_global_rule("cloudColor", &serde_json::json!(cloud))
+        .unwrap();
+    r.set_global_rule("hideSpawns", &serde_json::json!(false))
+        .unwrap();
+    let enemy = r.team_rules.entry(r.wave_team).or_default();
+    enemy.infinite_resources = true;
+    enemy.fill_items = true;
+    enemy.block_health_multiplier = 1.;
+    enemy.unit_health_multiplier = 1.;
+    enemy.unit_build_speed_multiplier = 1.;
+    enemy.unit_cost_multiplier = 1.;
+    if erekir {
+        enemy.build_speed_multiplier *= 0.4;
+    } else {
+        enemy.rts_ai = false;
+        enemy.rts_max_squad = 15;
+        if enemy.unit_factory_activation_delay == 0. {
+            enemy.unit_factory_activation_delay = 7200.;
+        }
+    }
+    (r, warnings)
+}
+
+pub(super) fn transition(
+    old: &DynamicWorld,
+    world: &DynamicWorld,
+    launch: Option<Launch>,
+) -> Result<Option<GameMode>> {
+    let mut campaign = progress::snapshot(old);
+    if let Some(id) = campaign.active.take() {
+        let base = campaign.bases.get_mut(&id).unwrap();
+        if base.has_core {
+            base.archive = Some(archive(old, &id)?);
+        }
+    }
+    let Some(Launch { id, resume }) = launch else {
+        *world.game_state.extras.campaign.lock() = campaign;
+        return Ok(None);
+    };
+    let rules = world.wave_rules.read();
+    let team = rules.default_team;
+    if rules.details.sector.as_ref() != Some(&id) || rules.planet != playable(&id).unwrap().0 {
+        return Err(invalid("wrong planet or sector in archive"));
+    }
+    if !team_core_snapshot(world, team)
+        .iter()
+        .any(|core| core.health > 0.)
+    {
+        return Err(invalid("the selected map has no living default team core"));
+    }
+    let mode = rules.effective_mode();
+    let base = campaign.bases.entry(id.clone()).or_default();
+    base.has_core = true;
+    base.attack = rules.attack_mode;
+    base.waves = rules.waves_enabled;
+    base.wave = if resume {
+        world.game_state.wave.load(Ordering::Relaxed)
+    } else {
+        1
+    };
+    drop(rules);
+    let capacity = core_item_capacity(world, team);
+    let mut items = items_for_team_mut(world, team);
+    if resume {
+        // Off-map spending and deliveries supersede archived ItemModules.
+        *items = base.items.to_vec();
+    } else if id.starts_with("serpulo-") && !preset(&id).is_some_and(|p| p.add_starting_items) {
+        // No optional launch cargo was selected for this fresh sector.
+        items.fill(0);
+    }
+    base.update_storage(capacity, &items);
+    for (item, n) in items.iter().enumerate() {
+        if *n > 0 {
+            campaign.discover(0, item as i16);
+        }
+    }
+    drop(items);
+    campaign.active = Some(id.clone());
+    campaign.automatic();
+    world.wave_rules.write().details.researched = campaign.visible_research();
+    if !resume {
+        campaign.bases.get_mut(&id).unwrap().archive = Some(archive(world, &id)?);
+    }
+    campaign.validate()?;
+    *world.game_state.extras.campaign.lock() = campaign;
+    Ok(Some(mode))
+}
+
+#[cfg(test)]
+mod tests;

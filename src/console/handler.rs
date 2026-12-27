@@ -100,6 +100,7 @@ impl ConsoleHandler {
         println!("dumpsettings       - List server settings");
         println!("yes                - Run the most recent suggested command");
         println!("players            - List connected players (name/uuid/ip/admin)");
+        println!("campaign status | play <sector> [map] | research <name> | export <sector>");
         println!("host [map] [mode]  - Start hosting or hot-switch map");
         println!("stop               - Disconnect all players and stop hosting");
         println!("exit / quit        - Flush saves and shutdown server");
@@ -436,6 +437,9 @@ impl ConsoleHandler {
                 } else {
                     println!("No map '{}' found.", name);
                 }
+            }
+            ServerCommand::Campaign(command) => {
+                self.network.send(RuntimeCommand::Campaign(command));
             }
             ServerCommand::NextMap => {
                 self.network.send(RuntimeCommand::NextMap);

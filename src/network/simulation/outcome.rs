@@ -11,7 +11,7 @@ use crate::network::{
 };
 use std::sync::atomic::Ordering;
 
-fn alive(world: &DynamicWorld, team: u8) -> bool {
+pub(super) fn alive(world: &DynamicWorld, team: u8) -> bool {
     if let Some(list) = world.team_core_lists.get(&team) {
         return list.iter().any(|core| core.health > 0.);
     }
@@ -139,6 +139,7 @@ fn capture(world: &DynamicWorld, out: &dyn FrameEmit) {
     };
     if !world.game_state.game_over.load(Ordering::Acquire) {
         crate::network::combat::retire_team(world, out, team);
+        super::campaign::captured(world, out);
     }
     if serpulo {
         captured_floors(world);

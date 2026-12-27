@@ -552,6 +552,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "base_growth_queues_complete_designs_and_reserves_a_ground_route",
         ], "CheckBaseGrowth", f"OK base growth build={target.build} cases=72 ticks=25920 routes=36 designs=1097 tiles=47635")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "campaign_rules_payments_and_content_packets_match_both_builds",
+        ], "CheckCampaign", f"OK campaign build={target.build} presets=190 packets=375 payments=8 items=326 completions=6")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over",
         ], "CheckRoundState", f"OK round state build={target.build} sectors=95 steps=328 winners=140 captures=48 secondPhase=16")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [

@@ -40,7 +40,7 @@ pub(crate) enum MapObjectiveKind {
         block: i16,
     },
     CommandMode,
-    Unlocked(bool),
+    Unlocked(String),
     Unknown,
 }
 
@@ -103,10 +103,13 @@ pub(crate) fn flags(value: &Value) -> BTreeSet<String> {
 
 // Headless play tests the server's unlock state. The client-only
 // Rules.researched collection does not grant research on a dedicated host.
-fn unlocked(name: &str) -> bool {
+fn unlocked(name: &str) -> String {
     use crate::game::campaign::initially_unlocked;
     // validate() substitutes copper for missing unlockable content.
-    initially_unlocked(name).unwrap_or_else(|| initially_unlocked("copper").unwrap())
+    initially_unlocked(name)
+        .map(|_| name)
+        .unwrap_or("copper")
+        .to_owned()
 }
 fn float(v: &Value, key: &str, default: f32) -> f32 {
     v.get(key)

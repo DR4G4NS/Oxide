@@ -1,0 +1,268 @@
+use super::*;
+use crate::{
+    compat_target::SimulationVersion,
+    network::{
+        economy::items_for_team,
+        outbound::NOOP,
+        simulation::outcome,
+        wire::{
+            bootstrap::{fresh_world_from_template, host_map},
+            persistence::load_tiles,
+        },
+    },
+    state::{game_state::GameState, CampaignCommand},
+};
+use std::sync::Arc;
+
+fn initial(save: PathBuf, simulation_version: SimulationVersion) -> WorldStore {
+    let state = GameState {
+        simulation_version,
+        ..GameState::new()
+    };
+    let map = crate::engine::world_stream::embedded_map_template().unwrap();
+    WorldStore::new(fresh_world_from_template(&state, map, "maze".into(), save).unwrap())
+}
+
+#[test]
+fn campaign_play_preserves_sector_state_and_rejects_bad_transitions() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let dir = PathBuf::from(format!(
+            "target/sector-cycle-{}-{}",
+            std::process::id(),
+            version.name()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let save = dir.join("world.json");
+        let store = initial(save.clone(), version);
+        let clients = DashMap::new();
+        let first = store.load();
+        assert!(play(&store, &clients, "frozenForest", None).is_err());
+        assert!(Arc::ptr_eq(&first, &store.load()));
+        play(&store, &clients, "groundZero", None).unwrap();
+        let world = store.load();
+        assert_eq!(world.game_state.simulation_version, version);
+        assert_eq!(world.wave_rules.read().win_wave, 10);
+        let (id, original) = restart(&save).unwrap().unwrap();
+        assert_eq!(id, "serpulo-170");
+        let original_bytes = fs::read(&original).unwrap();
+        let slot = dir.join("before.json");
+        fs::copy(&save, &slot).unwrap();
+        assert!(play(&store, &clients, "groundZero", None).is_err());
+        assert!(play(&store, &clients, "frozenForest", None).is_err());
+
+        let research = |w: &DynamicWorld, name: &str| {
+            progress::command(w, &NOOP, CampaignCommand::Research(name.into())).unwrap()
+        };
+        world.game_state.core_items.write()[0] = 380;
+        for tech in ["conveyor", "junction", "router"] {
+            assert!(research(&world, tech).contains("finished=true"));
+        }
+        assert_eq!(items_for_team(&world, 1)[0], 175);
+        assert!(world
+            .wave_rules
+            .read()
+            .details
+            .researched
+            .contains(&"router".to_owned()));
+        world.game_state.wave.store(10, Ordering::Relaxed);
+        outcome::check(&world, &NOOP, Some(0));
+        let captured = progress::snapshot(&world);
+        assert!(captured.bases[&id].captured());
+        assert_eq!(captured.bases[&id].captures, 1);
+        assert!(captured.has("frozenForest"));
+        world.logic_flags.insert("survived".into(), 1.);
+        crate::network::simulation::objectives::set_flag(&world, "survived", true);
+        play(&store, &clients, "frozenForest", None).unwrap();
+        let second = store.load();
+        let progress = progress::snapshot(&second);
+        let old_archive = base_path(&save, &id, &progress.bases[&id]).unwrap();
+        assert_ne!(original, old_archive);
+        assert_eq!(restart(&slot).unwrap().unwrap().1, original);
+        assert_eq!(fs::read(&original).unwrap(), original_bytes);
+        assert_eq!(restart(&save).unwrap().unwrap().0, "serpulo-64");
+        assert_eq!(second.wave_rules.read().win_wave, 15);
+        let loaded = load_tiles(&save, Some((second.width, second.height))).unwrap();
+        assert_eq!(loaded.campaign, progress);
+        assert!(!second
+            .wave_rules
+            .read()
+            .objective_flags
+            .contains("survived"));
+
+        // The other sector pays first. Its original MSAV must not refund
+        // that cost when revisiting or restoring an old named slot.
+        assert!(research(&second, "duo").contains("finished=true"));
+        let balance = progress::snapshot(&second).bases[&id].items[0];
+        assert!(balance < 175);
+        let renamed = old_archive.with_extension("hidden");
+        fs::rename(&old_archive, &renamed).unwrap();
+        assert!(play(&store, &clients, "groundZero", None).is_err());
+        assert!(Arc::ptr_eq(&second, &store.load()));
+        let wrong = restart(&save).unwrap().unwrap().1;
+        fs::copy(&wrong, &old_archive).unwrap();
+        assert!(play(&store, &clients, "groundZero", None).is_err());
+        assert!(Arc::ptr_eq(&second, &store.load()));
+        fs::remove_file(&old_archive).unwrap();
+        fs::rename(&renamed, &old_archive).unwrap();
+        play(&store, &clients, "serpulo-170", None).unwrap();
+        let back = store.load();
+        assert_eq!(items_for_team(&back, 1)[0], balance);
+        assert!(back.wave_rules.read().objective_flags.contains("survived"));
+        assert!(back
+            .wave_rules
+            .read()
+            .details
+            .researched
+            .contains(&"duo".to_owned()));
+        assert_eq!(back.game_state.wave.load(Ordering::Relaxed), 10);
+        assert!(!back.wave_rules.read().waves_enabled);
+        host_map(&store, &clients, "maze", "survival", None).unwrap();
+        assert!(restart(&save).unwrap().is_none());
+        let normal = store.load();
+        assert!(!progress::managed(&normal));
+        assert!(normal.wave_rules.read().details.sector.is_none());
+        play(&store, &clients, "groundZero", None).unwrap();
+        assert_eq!(items_for_team(&store.load(), 1)[0], balance);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+fn account(item: usize, amount: i32, under_attack: bool) -> Base {
+    let mut base = Base {
+        has_core: true,
+        waves: under_attack,
+        capacity: 500,
+        ..Default::default()
+    };
+    base.items[item] = amount;
+    base
+}
+
+#[test]
+fn campaign_rules_payments_and_content_packets_match_both_builds() {
+    use crate::{
+        game::campaign::tree::NODES,
+        network::{
+            codec::Writes, units::serialize_live_rules_json, wire::calls::encode_researched_frame,
+        },
+    };
+    let mut trace = Vec::new();
+    trace
+        .write_utf(include_str!("../../../../game/technologies.tsv"))
+        .unwrap();
+    let sectors = include_str!("../../../../game/sectors.tsv");
+    let mut scenarios = 0;
+    for line in sectors.lines().skip(1) {
+        let id = line.split_once('\t').unwrap().0;
+        for attack in [false, true] {
+            let raw = serde_json::json!({"attackMode":attack,"waves":!attack,
+                "waveTeam":if id.starts_with("erekir-"){3}else{2},
+                "planet":playable(id).unwrap().0,
+                "allowEditRules":true,"infiniteResources":true,"canGameOver":true,
+                "allowEditWorldProcessors":true,"worldProcessorPlayerLink":true,
+                "teams":{"2":{"buildSpeedMultiplier":1.25},"3":{"buildSpeedMultiplier":0.75}}})
+            .to_string();
+            let (rules, warnings) = rules(&raw, id);
+            assert!(warnings.is_empty(), "{id} {warnings:?}");
+            trace.write_utf(&raw).unwrap();
+            trace
+                .write_utf(&serialize_live_rules_json(&raw, &rules))
+                .unwrap();
+            scenarios += 1;
+        }
+    }
+    assert_eq!(scenarios, 190);
+
+    for n in &*NODES {
+        let frame = encode_researched_frame(n.kind, n.id).unwrap();
+        trace.write_utf(n.name).unwrap();
+        trace.extend_from_slice(&frame);
+    }
+
+    for (planet, live, item, projects) in [
+        (
+            "serpulo",
+            "serpulo-170",
+            0,
+            ["conveyor", "junction", "junction", "router"],
+        ),
+        (
+            "erekir",
+            "erekir-10",
+            16,
+            ["duct", "duct-router", "duct-router", "duct-bridge"],
+        ),
+    ] {
+        let mut c = Campaign::default();
+        let ids = [
+            live.to_string(),
+            format!("{planet}-2"),
+            format!("{planet}-3"),
+            format!("{planet}-4"),
+            if planet == "serpulo" {
+                "erekir-5"
+            } else {
+                "serpulo-5"
+            }
+            .into(),
+        ];
+        for (id, (n, frozen)) in
+            ids.iter()
+                .zip([(7, true), (2, false), (8, false), (400, true), (400, false)])
+        {
+            c.bases.insert(id.clone(), account(item, n, frozen));
+            trace.write_utf(id).unwrap();
+            trace.write_i(n).unwrap();
+            trace.write_bool(frozen).unwrap();
+        }
+        c.active = Some(live.to_string());
+        c.discover(0, item as i16);
+        c.automatic();
+        trace.write_s(item as i16).unwrap();
+        // The game's ObjectMap orders sector keys by JVM identity hash.
+        // Emit both donor orders for the same quantities, and let the
+        // inspector select one from the cache keys before checking amounts.
+        let mut reverse_ids = ids.clone();
+        reverse_ids.swap(1, 2);
+        let mut reverse = c.clone();
+        for (key, other) in reverse_ids.iter().zip(&ids) {
+            reverse.bases.insert(key.clone(), c.bases[other].clone());
+        }
+        for (step, project) in projects.into_iter().enumerate() {
+            if step == 2 {
+                c = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+                c.bases.get_mut(live).unwrap().items[item] = 200;
+                reverse.bases.get_mut(live).unwrap().items[item] = 200;
+            }
+            let payment = c.research(live, project).unwrap();
+            let second = reverse.research(live, project).unwrap();
+            assert_eq!(payment.spent, second.spent);
+            assert_eq!(payment.finished, second.finished);
+            trace.write_utf(project).unwrap();
+            trace.write_bool(payment.finished).unwrap();
+            trace.write_i(payment.spent[item]).unwrap();
+            let paid = c
+                .paid
+                .get(&format!("{planet}/{project}"))
+                .map(|p| p[item])
+                .unwrap_or(0);
+            trace.write_i(paid).unwrap();
+            for (base, order) in [(&c, &ids), (&reverse, &reverse_ids)] {
+                for id in order {
+                    trace.write_i(base.bases[id].items[item]).unwrap();
+                }
+            }
+        }
+        let next = if item == 0 { "frozenForest" } else { "aegis" };
+        trace.write_utf(next).unwrap();
+        trace.write_bool(c.has(next)).unwrap();
+        c.bases.get_mut(live).unwrap().capture();
+        c.automatic();
+        assert!(c.has(next));
+        trace.write_bool(c.has(next)).unwrap();
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_CORE_FIXTURES") {
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(Path::new(&dir).join("campaign.bin"), trace).unwrap();
+    }
+}

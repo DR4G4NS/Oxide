@@ -445,6 +445,13 @@ pub struct PersistedWorld {
     /// GlobalVars.rand words. Earlier checkpoints have no shared stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) logic_random: Option<(i64, i64)>,
+    /// Additive in revision 15. Only an explicit campaign launch selects
+    /// a sector to resume after restart.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::state::campaign::Campaign::empty"
+    )]
+    pub(crate) campaign: crate::state::campaign::Campaign,
     /// Live Rules JSON (ASTRA R02, revision 15). Map + Gamemode + setrule /
     /// operator overrides as the client would see them. Empty in older saves:
     /// those keep the map-derived `WaveRules`.
@@ -742,6 +749,7 @@ pub struct LoadedWorld {
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
     pub(crate) logic_random: Option<(i64, i64)>,
+    pub(crate) campaign: crate::state::campaign::Campaign,
     /// Live Rules JSON (revision 15; empty for v<=14).
     pub(crate) rules_json: String,
     pub(crate) static_fog: Option<crate::game::fog::Fog>,
@@ -1185,6 +1193,9 @@ pub type ShutdownReply = tokio::sync::oneshot::Sender<std::io::Result<u64>>;
 /// re-streamed without restarting the server.
 #[derive(Clone)]
 pub struct WorldStore {
+    /// Swap or archive a sector between complete simulation frames. Nested
+    /// acquisition is needed when the current tick rotates to another map.
+    pub(crate) transition: Arc<parking_lot::ReentrantMutex<()>>,
     pub(crate) current: Arc<parking_lot::RwLock<Arc<DynamicWorld>>>,
     pub(crate) shutdown: Arc<parking_lot::Mutex<Option<ShutdownReply>>>,
 }
@@ -1193,6 +1204,7 @@ impl WorldStore {
     pub fn new(world: DynamicWorld) -> Self {
         Self {
             current: Arc::new(parking_lot::RwLock::new(Arc::new(world))),
+            transition: Arc::default(),
             shutdown: Arc::default(),
         }
     }
@@ -1836,6 +1848,7 @@ pub enum RuntimeCommand {
     },
     /// Console `nextmap`: immediately advances the map rotation.
     NextMap,
+    Campaign(crate::state::CampaignCommand),
     /// Console `pause` / `resume`: toggles `GameState.is_paused` directly
     /// (a manual pause is not overridden by the PvP auto-pause logic).
     Pause(bool),

@@ -329,7 +329,16 @@ impl NetworkListener {
         info!("ArcNet TCP/UDP server listening on {}", addr);
 
         let connections = Arc::new(DashMap::<i32, PendingConnection>::new());
-        let (network_template, map_name, source_save) = if let Some(path) = &self.map_path {
+        let resumed = if self.map_path.is_none() {
+            crate::network::wire::bootstrap::campaign::restart(&self.save_path)?
+        } else {
+            None
+        };
+        let selected = self
+            .map_path
+            .as_ref()
+            .or_else(|| resumed.as_ref().map(|(_, path)| path));
+        let (network_template, map_name, source_save) = if let Some(path) = selected {
             let msav = std::fs::read(path)?;
             let template = crate::engine::world_stream::replace_map_from_msav(
                 include_bytes!("../../dummy_world.dat"),
@@ -337,7 +346,9 @@ impl NetworkListener {
             )?;
             let meta = crate::engine::save_io::SaveIO::read_meta(msav.as_slice())?;
             let configured_name = self.state.map_name.read().clone();
-            let map_name = if configured_name != "maze" {
+            let map_name = if let Some((id, _)) = &resumed {
+                id.clone()
+            } else if configured_name != "maze" {
                 configured_name
             } else {
                 path.file_stem()
@@ -398,6 +409,9 @@ impl NetworkListener {
         apply_loaded_team_cores(&world, &loaded);
         apply_loaded_team_items(&world, &loaded);
         apply_loaded_wave_rules(&world, &loaded);
+        if loaded.campaign.active.is_some() {
+            *self.state.mode.write() = world.wave_rules.read().effective_mode();
+        }
         apply_wave_rules_overrides(&world, &self.admin);
         if let Some(simulation_time) = loaded.simulation_time {
             self.state.simulation_time.restore(simulation_time);

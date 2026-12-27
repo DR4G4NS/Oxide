@@ -236,8 +236,37 @@ pub fn spawn_runtime_commands(
                     continue;
                 }
             };
+            let _boundary = store.transition.lock();
             let world = store.load();
             match command {
+                RuntimeCommand::Campaign(request) => {
+                    use crate::state::CampaignCommand;
+                    let result = match request {
+                        CampaignCommand::Play { sector, map } => {
+                            crate::network::wire::bootstrap::campaign::play(
+                                &store,
+                                &connections,
+                                &sector,
+                                map.as_deref(),
+                            )
+                            .map(|status| {
+                                format!(
+                                    "campaign playing {} clients={}",
+                                    status.map_name, status.restreamed
+                                )
+                            })
+                        }
+                        other => crate::network::simulation::campaign::command(
+                            &world,
+                            &connections,
+                            other,
+                        ),
+                    };
+                    match result {
+                        Ok(text) => info!("{}", text),
+                        Err(e) => warn!("Campaign command failed: {}", e),
+                    }
+                }
                 RuntimeCommand::Shutdown(reply) => {
                     *store.shutdown.lock() = Some(reply);
                     break;
@@ -655,6 +684,12 @@ pub fn spawn_runtime_commands(
                     );
                 }
                 RuntimeCommand::SetRule { key, value } => {
+                    if matches!(key.as_str(), "sector" | "planet" | "researched")
+                        && crate::network::simulation::campaign::managed(&world)
+                    {
+                        warn!("Campaign progress controls '{key}' while a sector is active");
+                        continue;
+                    }
                     // Encode first. An invalid rule or an oversized snapshot
                     // must leave both the live world and the override file intact.
                     let (frame, previous_area, next_area) = {
@@ -723,6 +758,10 @@ pub fn spawn_runtime_commands(
                     info!("Updated global rule '{key}'");
                 }
                 RuntimeCommand::SetMode { mode } => {
+                    if crate::network::simulation::campaign::managed(&world) {
+                        warn!("Use host to leave the active campaign before changing mode");
+                        continue;
+                    }
                     let game_mode = GameMode::from_name(&mode);
                     let Some(game_mode) = game_mode else {
                         warn!("Unknown game mode '{}'; leaving mode unchanged", mode);

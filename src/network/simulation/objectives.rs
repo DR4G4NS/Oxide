@@ -81,7 +81,7 @@ fn update(
     use MapObjectiveKind::*;
     match &obj.data.kind {
         Unknown => false,
-        Unlocked(value) => *value,
+        Unlocked(name) => w.game_state.extras.campaign.lock().has(name),
         CommandMode => true,
         WinWave(wave) => w.game_state.wave.load(Ordering::Relaxed) as i32 >= *wave,
         DestroyCores => team_core_snapshot(w, wave_team).is_empty(),
