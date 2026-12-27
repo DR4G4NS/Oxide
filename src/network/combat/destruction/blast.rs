@@ -150,26 +150,8 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact, ground_only: 
             }
         }
     }
-    if let Some(team) = hit.ignore.filter(|_| ground_only) {
-        // Tile damage is a zero-delay task, run at the next clock update.
-        // Damage and knockback to units happen on the landing frame.
-        use crate::state::destruction::{DeathEffect, TimedEffect};
-        world
-            .game_state
-            .extras
-            .destruction
-            .lock()
-            .effects
-            .push(TimedEffect {
-                x: hit.x,
-                y: hit.y,
-                delay: 0.,
-                action: DeathEffect::TileDamage {
-                    team,
-                    damage: hit.damage,
-                    radius: hit.radius,
-                },
-            });
+    if ground_only {
+        defer_structure_damage(world, hit);
     } else {
         structures(world, out, hit);
     }
@@ -188,7 +170,10 @@ struct Obstacle {
 fn obstacles(world: &DynamicWorld, hit: Impact) -> HashMap<(i32, i32), Obstacle> {
     use crate::network::world::{registered_core_teams, team_core_snapshot};
     let mut cells = HashMap::new();
-    let (tx, ty) = (world_to_tile(hit.x), world_to_tile(hit.y));
+    let (tx, ty) = (
+        world_to_tile(hit.x).clamp(-101, world.width + 101),
+        world_to_tile(hit.y).clamp(-101, world.height + 101),
+    );
     let extent = (hit.radius / 8.0).min(100.0).ceil() as i32;
     let mut add = |pos: i32, block, team, health| {
         if Some(team) == hit.ignore || block == 0 || health <= 0.0 {
@@ -239,10 +224,53 @@ fn obstacles(world: &DynamicWorld, hit: Impact) -> HashMap<(i32, i32), Obstacle>
     cells
 }
 
+fn defer_structure_damage(world: &DynamicWorld, hit: Impact) {
+    // Tile damage is a zero-delay task, run at the next clock update.
+    // Damage and knockback to units happen on the landing frame.
+    use crate::state::destruction::{DeathEffect, TimedEffect};
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .effects
+        .push(TimedEffect {
+            x: hit.x,
+            y: hit.y,
+            delay: 0.,
+            action: DeathEffect::TileDamage {
+                team: hit.ignore,
+                damage: hit.damage,
+                radius: hit.radius,
+            },
+        });
+}
+
+pub(in crate::network::combat) fn explosion_structures(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    area: crate::network::combat::AreaDamage,
+    pierce: bool,
+) {
+    let hit = Impact {
+        ignore: area.ignore,
+        x: area.x,
+        y: area.y,
+        damage: area.damage,
+        radius: area.radius,
+        crash: pierce,
+    };
+    if pierce {
+        structures(world, out, hit);
+    } else {
+        defer_structure_damage(world, hit);
+    }
+}
+
 pub(in crate::network::combat) fn splash_structures(
     world: &DynamicWorld,
     out: &dyn FrameEmit,
-    team: u8,
+    team: Option<u8>,
     x: f32,
     y: f32,
     damage: f32,
@@ -252,7 +280,7 @@ pub(in crate::network::combat) fn splash_structures(
         world,
         out,
         Impact {
-            ignore: Some(team),
+            ignore: team,
             x,
             y,
             damage,
@@ -308,7 +336,7 @@ fn damage_structure(world: &DynamicWorld, out: &dyn FrameEmit, tile: Obstacle, d
 }
 
 fn structures(world: &DynamicWorld, out: &dyn FrameEmit, hit: Impact) -> bool {
-    if hit.damage <= 0.0 || hit.radius <= 0.0 {
+    if hit.damage <= 0. || hit.radius < 0. || (!hit.crash && hit.radius == 0.) {
         return false;
     }
     let cells = obstacles(world, hit);

@@ -1317,12 +1317,12 @@ impl<'a> WorldView<'a> {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Official logicExplosion damage path (no FX). Coords and radius are
-    /// TILE units; converted with World.unconv (`* 8`), radius capped at 100.
+    /// Logic coordinates are in tiles. Null teams affect all sides locally
+    /// and use the derelict team ID in TypeIO.
     #[allow(clippy::too_many_arguments)]
     pub fn logic_explosion(
         &self,
-        team: u8,
+        team: Option<u8>,
         tile_x: f64,
         tile_y: f64,
         tile_radius: f64,
@@ -1330,55 +1330,35 @@ impl<'a> WorldView<'a> {
         air: bool,
         ground: bool,
         pierce: bool,
+        effect: bool,
     ) {
-        let x = tile_x as f32 * 8.0;
-        let y = tile_y as f32 * 8.0;
-        let radius = tile_radius.min(100.0) as f32 * 8.0;
+        let x = tile_x as f32 * 8.;
+        let y = tile_y as f32 * 8.;
+        let radius = (tile_radius as f32).min(100.) * 8.;
         let damage = damage as f32;
-        let ids: Vec<i32> = self.world.enemies.iter().map(|unit| *unit.key()).collect();
-        for id in ids {
-            let Some(mut unit) = self.world.enemies.get_mut(&id) else {
-                continue;
-            };
-            if unit.team == team || unit.health <= 0.0 {
-                continue;
-            }
-            if !crate::network::units::unit_check_target(unit.elevation, air, ground) {
-                continue;
-            }
-            let dist = (unit.x - x).hypot(unit.y - y);
-            if dist > radius {
-                continue;
-            }
-            unit.health = (unit.health - explosion_falloff(dist, radius, damage)).max(0.0);
-        }
-        if !ground {
+        if ![x, y, radius, damage].into_iter().all(f32::is_finite) || damage < 0. {
             return;
         }
-        let positions: Vec<i32> = self.world.tiles.iter().map(|tile| *tile.key()).collect();
-        for pos in positions {
-            let Some(tile) = self.world.tiles.get(&pos) else {
-                continue;
-            };
-            if tile.team == team || tile.block == 0 {
-                continue;
-            }
-            let bx = ((pos >> 16) as i16 as f32) * 8.0;
-            let by = (pos as i16 as f32) * 8.0;
-            let dist = (bx - x).hypot(by - y);
-            if dist > radius {
-                continue;
-            }
-            drop(tile);
-            let applied = if pierce {
-                damage
-            } else {
-                explosion_falloff(dist, radius, damage)
-            };
-            let _ = crate::network::combat::enemy::damage_building(self.world, pos, applied);
+        crate::network::combat::AreaDamage {
+            ignore: team,
+            x,
+            y,
+            damage,
+            radius,
+            air,
+            ground,
         }
+        .explode(self.world, self.out, pierce);
         if let Ok(frame) = crate::network::wire::calls::encode_logic_explosion_frame(
-            team, x, y, radius, damage, air, ground, pierce, false,
+            team.unwrap_or(0),
+            x,
+            y,
+            radius,
+            damage,
+            air,
+            ground,
+            pierce,
+            effect,
         ) {
             self.world.game_state.extras.queue_call(frame);
         }
@@ -1505,14 +1485,4 @@ impl<'a> WorldView<'a> {
             _ => {}
         }
     }
-}
-
-fn explosion_falloff(dist: f32, radius: f32, damage: f32) -> f32 {
-    let falloff = 0.4;
-    let scaled = if radius <= 0.00001 {
-        1.0
-    } else {
-        (1.0 - dist / radius) * (1.0 - falloff) + falloff
-    };
-    damage * scaled
 }

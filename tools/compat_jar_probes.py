@@ -152,6 +152,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckDoors.java"),
          str(REPO_ROOT / "tools/inspect/CheckLift.java"),
          str(REPO_ROOT / "tools/inspect/CheckRadar.java"),
+         str(REPO_ROOT / "tools/inspect/CheckDetonations.java"),
          str(REPO_ROOT / "tools/inspect/CheckStationPower.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwave.java"),
          str(REPO_ROOT / "tools/inspect/CheckShockwavePower.java"),
@@ -761,6 +762,11 @@ def main() -> int:
             "overlapping_projectors_batch_repairs_and_sample_consumers_before_the_scan",
         ], "CheckRegen", f"OK regen build={target.build} cases=12 ticks=17280 "
             "repairs=46757 active=19414 healing=13696 boosted=12003 partial=3514 snapshots=288 reloads=24")
+        fixture_probe(jar_path, tmp_path, "OXIDE_DETONATION_FIXTURES", [
+            "logic_explosions_keep_team_masks_scaled_armor_impulses_tile_delay_and_effect_calls",
+            "spawnwave_setrule_explosion_setprop_mutate_world",
+        ], "CheckDetonations", f"OK logic explosions build={target.build} cases=384 "
+            "bodies=6144 injured=1099 immediate=424 delayed=290 effects=77")
         fixture_probe(jar_path, tmp_path, "OXIDE_RADAR_FIXTURES", [
             "radar_and_uradar_use_ranged_sources_teams_order_and_controller_clocks",
             "player_radar_sensors_follow_the_active_body_and_hide_an_abandoned_core",

@@ -1237,6 +1237,11 @@ impl Assembler {
                         air: self.expr(&args[5..6]),
                         ground: self.expr(&args[6..7]),
                         pierce: self.expr(&args[7..8]),
+                        effect: if args.len() > 8 {
+                            self.expr(&args[8..9])
+                        } else {
+                            Expr::Num(0.)
+                        },
                     });
                 }
                 self.warn_unsupported("explosion");

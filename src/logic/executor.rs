@@ -391,6 +391,7 @@ pub struct ExplosionSpec {
     pub air: Expr,
     pub ground: Expr,
     pub pierce: Expr,
+    pub effect: Expr,
 }
 
 /// Official SetPropI `type` operand: an `LAccess.settable` property or an
@@ -1825,7 +1826,7 @@ pub fn run_instruction(
                 if damage < 0.0 {
                     return !state.yield_flag;
                 }
-                let team = lvar_team(&state.eval(&spec.team)).unwrap_or(0);
+                let team = lvar_team(&state.eval(&spec.team));
                 w.logic_explosion(
                     team,
                     state.eval(&spec.x).num(),
@@ -1835,6 +1836,7 @@ pub fn run_instruction(
                     lvar_bool(&state.eval(&spec.air)),
                     lvar_bool(&state.eval(&spec.ground)),
                     lvar_bool(&state.eval(&spec.pierce)),
+                    lvar_bool(&state.eval(&spec.effect)),
                 );
             }
         }

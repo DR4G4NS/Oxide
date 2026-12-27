@@ -66,7 +66,7 @@ pub(crate) enum DeathEffect {
     Reactor(i16),
     Ignite(i32),
     TileDamage {
-        team: u8,
+        team: Option<u8>,
         damage: f32,
         radius: f32,
     },

@@ -1,5 +1,6 @@
 mod area;
 mod control;
+mod detonations;
 mod io;
 mod memory;
 mod processor;
@@ -3037,27 +3038,17 @@ fn spawnwave_setrule_explosion_setprop_mutate_world() {
         "unprivileged setprop is a no-op"
     );
 
-    privileged_tick(
-        &world,
-        pos,
-        "explosion @crux 10 10 5 50 true true true false",
-        true,
-    );
-    let health_after = world.enemies.get(&unit_id).unwrap().health;
-    assert!(
-        health_after < 10.0,
-        "explosion damages units of other teams"
-    );
-    privileged_tick(
-        &world,
-        pos,
-        "explosion @crux 10 10 5 50 true true true false",
-        false,
-    );
+    let code = "explosion @crux 10 10 5 50 true true true false";
+    privileged_tick(&world, pos, code, false);
     assert_eq!(
         world.enemies.get(&unit_id).unwrap().health,
-        health_after,
+        10.0,
         "unprivileged explosion is a no-op"
+    );
+    privileged_tick(&world, pos, code, true);
+    assert!(
+        !world.enemies.contains_key(&unit_id),
+        "lethal explosions run unit death"
     );
 }
 

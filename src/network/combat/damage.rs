@@ -1477,130 +1477,208 @@ pub(crate) fn apply_splash_damage_filtered(
     ground: bool,
     scaled_splash: bool,
 ) -> bool {
-    let scale = |ux: f32, uy: f32, size: f32| {
-        let distance = (ux - x).hypot(uy - y);
-        let edge = if scaled_splash {
-            (distance - size * 0.5).max(0.0)
-        } else {
-            distance
-        };
-        if edge >= radius {
-            return None;
-        }
-        let fraction = if radius > 0.00001 {
-            1.0 - edge / radius
-        } else {
-            1.0
-        };
-        Some(damage * (fraction + (1.0 - fraction) * 0.4))
+    let hit = AreaDamage {
+        ignore: Some(team),
+        x,
+        y,
+        damage,
+        radius,
+        air,
+        ground,
     };
-    let ids: Vec<_> = world
-        .enemies
-        .iter()
-        .filter(|unit| {
-            unit.team != team
-                && unit.health > 0.0
-                && crate::network::units::unit_check_target(unit.elevation, air, ground)
-                && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
-                    s.hittable || (s.vulnerable_with_payloads && !unit.payloads.is_empty())
-                })
-        })
-        .filter_map(|unit| {
-            let size = crate::game::content::unit_movement(unit.unit_type).hit_size;
-            let amount = scale(unit.x, unit.y, size)?;
-            Some((unit.id, amount, size))
-        })
-        .collect();
-    // ExplosionShield is queried by dynamic explosion waves and aircraft
-    // crashes. Bullet splash runs after interception and can reach a body
-    // inside an active shield.
-    let mut dead = Vec::new();
-    let mut changed = air
-        && super::destruction::wrecks::splash(
-            world,
-            Some(team),
-            (x, y),
-            radius,
-            unit_damage_scale,
-            scale,
-        );
-    for (id, amount, size) in ids {
-        if let Some(mut unit) = world.enemies.get_mut(&id) {
-            let dealt =
-                apply_incoming_unit_damage_in_world(world, &unit, amount, unit_damage_scale);
-            let dx = unit.x - x;
-            let dy = unit.y - y;
-            let distance = dx.hypot(dy);
-            if size > 0.0 && distance > 0.0 && radius > 0.0 {
-                let force = (1.0 - distance / radius).abs() * 2.0
-                    / (size * size * std::f32::consts::PI * distance);
-                unit.velocity_x += dx * force;
-                unit.velocity_y += dy * force;
-            }
-            let absorbed = unit.shield.max(0.).min(dealt);
-            unit.shield -= absorbed;
-            unit.health -= dealt - absorbed;
-            if status_effect >= 0
-                && status_duration > 0.0
-                && !unit_immune_to_status(unit.unit_type, status_effect)
-            {
-                // A6: stack into the StatusEntry collection.
-                crate::network::units::apply_status_in_world(
-                    &mut *unit,
-                    world,
-                    status_effect,
-                    status_duration,
-                );
-            }
-            if unit.health <= 0.0 {
-                dead.push(id);
-            }
-            changed = true;
-        }
-    }
-    for id in dead {
-        kill_enemy(world, out, id);
-    }
-    if air {
-        let players: Vec<_> = world
-            .players
-            .iter()
-            .filter(|p| !p.dead && p.team != team)
-            .map(|p| (p.unit_id, p.team, p.x, p.y))
-            .collect();
-        for (id, side, px, py) in players {
-            if possessed_unit_id(world, id).is_some() {
-                continue;
-            }
-            let Some(amount) = super::avatar::hittable_size(world, side, px, py)
-                .and_then(|size| scale(px, py, size))
-            else {
-                continue;
-            };
-            changed |= super::avatar::damage_avatar(
-                world,
-                out,
-                id,
-                amount,
-                unit_damage_scale,
-                status_effect,
-                status_duration,
-            );
-        }
-    }
+    let changed = hit.units(
+        world,
+        out,
+        unit_damage_scale,
+        (status_effect, status_duration),
+        scaled_splash,
+    );
     if !ground {
         return changed;
     }
-    changed |= super::destruction::splash_structures(
+    super::destruction::splash_structures(
         world,
         out,
-        team,
+        Some(team),
         x,
         y,
         damage * building_damage_multiplier,
         radius,
-    );
-    changed
+    ) || changed
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AreaDamage {
+    pub ignore: Option<u8>,
+    pub x: f32,
+    pub y: f32,
+    pub damage: f32,
+    pub radius: f32,
+    pub air: bool,
+    pub ground: bool,
+}
+
+impl AreaDamage {
+    /// LExecutor's explosion is scaled by hit size. Piercing changes only
+    /// the building damage algorithm. Unit armor and shields still apply.
+    pub(crate) fn explode(
+        self,
+        world: &DynamicWorld,
+        out: &dyn crate::network::outbound::FrameEmit,
+        pierce: bool,
+    ) {
+        if self.radius < 0. {
+            return;
+        }
+        self.units(world, out, 1., (-1, 0.), true);
+        if self.ground {
+            super::destruction::explosion_structures(world, out, self, pierce);
+        }
+    }
+
+    fn units(
+        self,
+        world: &DynamicWorld,
+        out: &dyn crate::network::outbound::FrameEmit,
+        unit_damage_scale: f32,
+        (status_effect, status_duration): (i16, f32),
+        scaled_splash: bool,
+    ) -> bool {
+        let Self {
+            ignore,
+            x,
+            y,
+            radius,
+            damage,
+            air,
+            ground,
+        } = self;
+        let scale = |ux: f32, uy: f32, size: f32| {
+            let dx = ux - x;
+            let dy = uy - y;
+            let d2 = dx * dx + dy * dy;
+            let reach = radius + if scaled_splash { size * 0.5 } else { 0. };
+            if d2 >= reach * reach || reach <= 0. {
+                return None;
+            }
+            let distance = d2.sqrt();
+            let edge = if scaled_splash {
+                (distance - size * 0.5).max(0.0)
+            } else {
+                distance
+            };
+            let fraction = if radius > 0.00001 {
+                1.0 - edge / radius
+            } else {
+                1.0
+            };
+            Some(damage * (fraction + (1.0 - fraction) * 0.4))
+        };
+        let ids: Vec<_> = world
+            .enemies
+            .iter()
+            .filter(|unit| {
+                Some(unit.team) != ignore
+                    && unit.health > 0.0
+                    && crate::network::units::unit_check_target(unit.elevation, air, ground)
+                    && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
+                        s.hittable || (s.vulnerable_with_payloads && !unit.payloads.is_empty())
+                    })
+            })
+            .filter_map(|unit| {
+                let size = crate::game::content::unit_movement(unit.unit_type).hit_size;
+                let amount = scale(unit.x, unit.y, size)?;
+                Some((unit.id, amount, size))
+            })
+            .collect();
+        // ExplosionShield is queried by dynamic explosion waves and aircraft
+        // crashes. Bullet splash runs after interception and can reach a body
+        // inside an active shield.
+        let mut dead = Vec::new();
+        let mut changed = air
+            && super::destruction::wrecks::splash(
+                world,
+                ignore,
+                (x, y),
+                radius,
+                unit_damage_scale,
+                scale,
+            );
+        for (id, amount, size) in ids {
+            if let Some(mut unit) = world.enemies.get_mut(&id) {
+                let dealt =
+                    apply_incoming_unit_damage_in_world(world, &unit, amount, unit_damage_scale);
+                let dx = unit.x - x;
+                let dy = unit.y - y;
+                let d2 = dx * dx + dy * dy;
+                let scale = if d2 > 0. && size > 0. {
+                    let fraction = if radius > 0. {
+                        1. - d2.sqrt() / radius
+                    } else {
+                        1.
+                    };
+                    let momentum = fraction * 2. / (size * size * std::f32::consts::PI);
+                    (momentum * momentum / d2).sqrt()
+                } else {
+                    // Vec2.setLength keeps a zero vector. The subsequent
+                    // addition also normalizes negative zero at the center.
+                    1.
+                };
+                unit.velocity_x += dx * scale;
+                unit.velocity_y += dy * scale;
+                let absorbed = unit.shield.max(0.).min(dealt);
+                unit.shield -= absorbed;
+                unit.health -= dealt - absorbed;
+                if status_effect >= 0
+                    && status_duration > 0.0
+                    && !unit_immune_to_status(unit.unit_type, status_effect)
+                {
+                    // A6: stack into the StatusEntry collection.
+                    crate::network::units::apply_status_in_world(
+                        &mut *unit,
+                        world,
+                        status_effect,
+                        status_duration,
+                    );
+                }
+                if unit.health <= 0.0 {
+                    dead.push(id);
+                }
+                changed = true;
+            }
+        }
+        for id in dead {
+            kill_enemy(world, out, id);
+        }
+        if air {
+            let players: Vec<_> = world
+                .players
+                .iter()
+                .filter(|p| !p.dead && Some(p.team) != ignore)
+                .map(|p| (p.unit_id, p.team, p.x, p.y))
+                .collect();
+            for (id, side, px, py) in players {
+                if possessed_unit_id(world, id).is_some() {
+                    continue;
+                }
+                let Some(amount) = super::avatar::hittable_size(world, side, px, py)
+                    .and_then(|size| scale(px, py, size))
+                else {
+                    continue;
+                };
+                changed |= super::avatar::damage_avatar(
+                    world,
+                    out,
+                    id,
+                    amount,
+                    unit_damage_scale,
+                    status_effect,
+                    status_duration,
+                );
+            }
+        }
+        changed
+    }
 }
 
 /// Quad compatibility wrapper. BulletType.createSplashDamage heals damaged

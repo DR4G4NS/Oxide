@@ -111,7 +111,7 @@ pub(crate) use damage::{
     building_exists, damage_player, damage_team_core, enemy_armor, heal_core_at, heal_team_core,
     kill_enemy, nearest_player_building_in_range, point_hits_segment, point_segment_distance,
     simulate_player_combat, unit_effective_armor, unit_health_rule, unit_immune_to_status,
-    AlliedPierceTarget, EnemyPierceTarget, EnemyRailTarget,
+    AlliedPierceTarget, AreaDamage, EnemyPierceTarget, EnemyRailTarget,
 };
 pub(crate) use destruction::{advance_destruction, crush, fireball, footfall};
 pub(crate) fn unit_damage_rule(world: &crate::network::world::DynamicWorld, team: u8) -> f32 {

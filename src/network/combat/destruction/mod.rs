@@ -3,8 +3,8 @@
 //! advance on the simulation thread, outside the live-unit map.
 
 mod blast;
-pub(super) use blast::splash_structures;
 pub(crate) use blast::{crush, footfall};
+pub(super) use blast::{explosion_structures, splash_structures};
 mod hazards;
 pub(super) mod wrecks;
 
