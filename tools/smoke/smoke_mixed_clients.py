@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run both pinned official clients in one Oxide world over TCP and UDP."""
 import argparse
+import json
 import sys
 
 from client_smoke import ROOT, prepare_clients, running, wait_ready
@@ -16,7 +17,20 @@ def main():
     clients["previous"][0].extend(["mixed-breaker", args.mode])
     clients["target"][0].extend(["mixed-builder", args.mode])
     save = trial / "world.json"
-    save.write_bytes((ROOT / "tools/smoke/smoke-sandbox-build-world-1597.json").read_bytes())
+    seeds = ROOT / "tools/smoke"
+    world = json.loads((seeds / "smoke-sandbox-build-world-1597.json").read_text())
+    if args.mode == "survival":
+        # Each vault touches the router and neither touches the item source.
+        tile = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())["tiles"][0]
+        for x, y, block, radius in [(69, 100, 412, 0), (70, 100, 266, 0),
+                                     (71, 98, 346, 1), (71, 102, 346, 1)]:
+            cells = [((x + i) << 16) | (y + j) for i in range(-radius, radius+1)
+                     for j in range(-radius, radius+1)]
+            world["tiles"].append(dict(tile, position=(x << 16) | y, block=block, occupied=cells,
+                                       inventory=[], power_links=[], enabled=True, health=10.0,
+                                       config=[5, 0, 0, 0] if block == 412 else [0]))
+        world["version"] = 15
+    save.write_text(json.dumps(world))
     command = [binary, "--port", str(args.port),
                "--no-tui", "--mode", args.mode, "--save-file", save]
     if args.simulation_version:
@@ -40,6 +54,8 @@ def main():
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true" not in text):
                     raise RuntimeError(f"missing success marker for {build}")
+                if args.mode == "survival" and f"SMOKE_OK router client={build} " not in text:
+                    raise RuntimeError(f"missing live router trace for {build}")
                 print(text.strip())
     except Exception:
         for path in trial.glob("*.log"):

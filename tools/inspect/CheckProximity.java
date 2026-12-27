@@ -1,0 +1,112 @@
+import arc.util.Time;
+import arc.util.io.Reads;
+import arc.util.io.Writes;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import mindustry.Vars;
+import mindustry.core.Version;
+import mindustry.game.Team;
+import mindustry.world.blocks.distribution.Router.RouterBuild;
+
+/** Observe actual JVM object hashes independently of the resulting order.
+ * Rust uses only the hashes as input, then checks every port and transfer. */
+public final class CheckProximity {
+    static RouterBuild place(int id, int dx, int dy) {
+        var tile = Vars.world.tile(16 + dx, 16 + dy);
+        tile.setBlock(Vars.content.block(id), Team.sharded);
+        return (RouterBuild)tile.build;
+    }
+
+    static byte[] body(RouterBuild router, boolean save) {
+        var data = new ByteArrayOutputStream();
+        var writer = Writes.get(new DataOutputStream(data));
+        if (save) router.writeAll(writer);
+        else router.writeSync(writer);
+        return data.toByteArray();
+    }
+
+    static void order(DataOutputStream out, RouterBuild router, RouterBuild[] ports) throws IOException {
+        if (router.proximity.size != ports.length) throw new AssertionError("incomplete proximity");
+        for (var peer : router.proximity) {
+            int i = Arrays.asList(ports).indexOf(peer);
+            if (i < 0) throw new AssertionError("unknown peer");
+            out.writeByte(i);
+        }
+    }
+
+    static void run(DataInputStream in, DataOutputStream out) throws IOException {
+        int id = in.readShort(), before = in.readUnsignedByte();
+        int[][] offsets = id == 266 ? CheckRouting.small : CheckRouting.large;
+        int n = offsets.length;
+        int[] next = new int[n];
+        for (int i = 0; i < n; i++) next[i] = in.readUnsignedByte();
+        var ports = new RouterBuild[n];
+        RouterBuild center = null;
+        for (int phase = 0; phase < 2; phase++) {
+            byte[] saved = phase == 0 ? null : body(center, true);
+            Vars.world.resize(32, 32).fill();
+            if (saved != null) Vars.world.beginMapLoad();
+            for (int i = 0; i <= n; i++) {
+                if (i == before) center = place(id, 0, 0);
+                if (i < n) {
+                    int p = next[i];
+                    ports[p] = place(266, offsets[p][0], offsets[p][1]);
+                }
+            }
+            if (saved != null) {
+                var input = new DataInputStream(new ByteArrayInputStream(saved));
+                center.readAll(Reads.get(input), center.version());
+                if (input.read() != -1) throw new AssertionError("trailing save");
+                Vars.world.endMapLoad();
+            }
+            for (var p : ports) out.writeInt(System.identityHashCode(p));
+            order(out, center, ports);
+            for (int step = 1; step <= 480; step++) {
+                Time.time = 240 + phase * 480 + step;
+                Time.setInternalTime(Time.time);
+                if (step == 160) {
+                    int i = next[0];
+                    ports[i].tile.setAir();
+                    ports[i] = place(266, offsets[i][0], offsets[i][1]);
+                    order(out, center, ports);
+                }
+                int open = in.readUnsignedByte();
+                var item = Vars.content.item(in.readUnsignedByte());
+                for (int i = 0; i < n; i++) {
+                    var p = ports[i];
+                    if (p.items.any()) p.removeStack(p.items.first(), 1);
+                    if ((open & 1 << i) == 0) p.handleItem(center, Vars.content.item(20));
+                }
+                if (center.acceptItem(ports[0], item)) center.handleItem(ports[0], item);
+                center.update();
+                int chosen = 255;
+                for (int i = 0; i < n; i++) {
+                    if (ports[i].items.any() && ports[i].items.first().id < 3) {
+                        if (chosen != 255) throw new AssertionError("duplicated item");
+                        chosen = i;
+                    }
+                }
+                out.writeByte(chosen);
+                if (step % 120 == 0) {
+                    byte[] data = body(center, false);
+                    out.writeInt(data.length);
+                    out.write(data);
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Version.init();
+        CheckTerrain.init();
+        Vars.world.setGenerating(false);
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0], "proximity.bin"))));
+             var out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(Path.of(args[0], "ports.bin"))))) {
+            for (int i = 0; i < 12; i++) run(in, out);
+            if (in.read() != -1) throw new AssertionError("trailing schedule");
+        }
+        System.out.println("OK proximity build=" + Version.buildString()
+            + " placements=12 reloads=12 replacements=24 ticks=11520 snapshots=96");
+    }
+}

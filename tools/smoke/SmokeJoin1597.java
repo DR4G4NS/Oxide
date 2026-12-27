@@ -688,6 +688,60 @@ public final class SmokeJoin1597 {
         }
     }
 
+    /** Routers are client-predicted. Observe the two synced vaults on
+     * the ordinary six-second cadence without requesting extra packets. */
+    private static final class RouterTrace {
+        final CountDownLatch done = new CountDownLatch(1);
+        float first = Float.NaN, elapsed;
+        int prior = -1, samples, north, south;
+        Throwable failure;
+
+        void state(StateSnapshotCallPacket packet) {
+            if (done.getCount() == 0) return;
+            packet.handled();
+            if (Float.isNaN(first)) first = packet.waveTime;
+            elapsed = first - packet.waveTime;
+        }
+
+        void blocks(mindustry.gen.BlockSnapshotCallPacket packet) {
+            if (done.getCount() == 0) return;
+            try {
+                packet.handled();
+                var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.data));
+                boolean upper = false, lower = false;
+                for (int i = 0; i < packet.amount; i++) {
+                    int pos = in.readInt();
+                    var block = Vars.content.block(in.readShort());
+                    var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
+                    build.readSync(arc.util.io.Reads.get(in), build.version());
+                    if (pos != ((71 << 16) | 98) && pos != ((71 << 16) | 102)) continue;
+                    int count = build.items.get(mindustry.content.Items.copper);
+                    if (block != mindustry.content.Blocks.vault || count != build.items.total())
+                        throw new AssertionError("unexpected vault content");
+                    if ((pos & 65535) == 102) { north = count; upper = true; }
+                    else { south = count; lower = true; }
+                }
+                if (in.available() != 0) throw new AssertionError("trailing BlockSnapshot bytes");
+                if (!upper && !lower) return;
+                if (!upper || !lower || north + south <= prior || Math.abs(north - south) > 1)
+                    throw new AssertionError("uneven or stalled distribution " + north + "/" + south);
+                prior = north + south;
+                if (++samples >= 2 && elapsed > 360 && prior > 360) done.countDown();
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
+        }
+
+        void verify() throws Exception {
+            if (!done.await(22, TimeUnit.SECONDS) || failure != null)
+                throw new AssertionError("router samples=" + samples + " elapsed=" + elapsed
+                    + " copper=" + north + "/" + south, failure);
+            System.out.println("SMOKE_OK router client=" + Version.buildString()
+                + " snapshots=" + samples + " ticks=" + elapsed + " copper=" + north + "/" + south);
+        }
+    }
+
     /** Both peers must decode the same firing builder and chat message
      * before the older client is allowed to break the completed wall. */
     private static final class Mixed {
@@ -871,6 +925,7 @@ public final class SmokeJoin1597 {
         boolean mixed = builder || breaker;
         boolean sandbox=mixed && args[2].equals("sandbox");
         Mixed peers = mixed ? new Mixed(sandbox) : null;
+        RouterTrace router = mixed && !sandbox ? new RouterTrace() : null;
         SmokeContest contest = role.startsWith("contest-") ? new SmokeContest(args) : null;
         SmokePilot pilot = role.startsWith("pilot-") ? new SmokePilot(args) : null;
         boolean delayed = args.length>1 && args[1].equals("handoff");
@@ -1107,7 +1162,10 @@ public final class SmokeJoin1597 {
                             && movedAfterRespawn(entities, id)) {
                         respawnMovement.countDown();
                     }
+                } else if (router != null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {
+                    router.blocks(packet);
                 } else if (object instanceof StateSnapshotCallPacket state) {
+                    if (router != null && confirmed.get()) router.state(state);
                     if (operator != null && confirmed.get()) operator.check(state);
                     joinedTraffic.countDown();
                 } else if (object instanceof PingResponseCallPacket) {
@@ -1397,6 +1455,7 @@ public final class SmokeJoin1597 {
                     throw new AssertionError("missing break events, begin=" + beginBreakSeen
                         + " finish=" + deconstructFinishSeen);
                 }
+                if (router != null) router.verify();
                 System.out.println("SMOKE_OK mixed client=" + Version.buildString()
                     + " role=" + args[1] + " place=true idle=true break=true mode=" + args[2] + " firingBuilder=true chat=true");
                 return;

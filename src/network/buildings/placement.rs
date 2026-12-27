@@ -71,6 +71,7 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
                 world.tile_footprint.insert(cell, position);
             }
         }
+        super::router::proximity::changed(world, position, block, Some(team));
         refresh_neighbors(world, position, &cells, false);
         if crate::game::content::block_stats(block).update {
             world
@@ -320,6 +321,7 @@ fn retire_building(
         .buildings
         .lock()
         .retire(origin, tile.generation);
+    super::router::proximity::changed(world, origin, tile.block, None);
     super::activity::neighbors(world, origin, tile.block, None);
     world.weapon_aims.remove(&(true, origin));
     let cells = occupied_cells(origin, tile);
@@ -491,6 +493,7 @@ pub(crate) fn neutralize_batch(world: &DynamicWorld, team: u8, batch: &[i32]) {
         crate::network::core_inventory::storage::storage_removed(world, team, block);
         super::activity::neighbors(world, pos, block, Some(team));
         super::activity::neighbors(world, pos, block, Some(0));
+        super::router::proximity::changed(world, pos, block, Some(0));
     }
     world
         .persistence_dirty

@@ -137,3 +137,184 @@ fn serial_gates_do_not_recurse_into_a_third_instant_output() {
             .all(|t| t.stored_amount == 0 && t.rotation == 0));
     }
 }
+
+#[test]
+fn router_placement_native_reload_and_reopened_ports_keep_the_proximity_order() {
+    use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
+    use crate::network::{
+        buildings::{
+            construction::{block_footprint, rebuild_footprints},
+            placement::{after_placement, remove_building_from_world},
+        },
+        codec::Reads,
+        world::{stamp_new_building, DynamicWorld},
+    };
+    use std::{io::Read, path::PathBuf, sync::Arc};
+
+    fn place(w: &DynamicWorld, p: i32, id: i16, identity: Option<u64>) {
+        let mut tile = erekir_tile(p, id, 0);
+        tile.occupied = block_footprint(w, p, id).unwrap();
+        tile.health = crate::game::content::block_health(id);
+        if let Some(identity) = identity {
+            tile.generation = identity;
+        } else {
+            stamp_new_building(w, &mut tile);
+        }
+        w.tiles.insert(p, tile);
+        after_placement(w, p, &[]);
+    }
+
+    let input = std::env::var_os("OXIDE_PORT_READBACK")
+        .map(|dir| std::fs::read(PathBuf::from(dir).join("ports.bin")).unwrap());
+    let mut oracle = input.as_deref();
+    let mut schedule = Vec::new();
+    for id in [266, 267] {
+        let ports = if id == 266 {
+            (0..4)
+                .map(|d| offset_position(CENTER, d))
+                .collect::<Vec<_>>()
+        } else {
+            [
+                (2, 0),
+                (2, 1),
+                (1, 2),
+                (0, 2),
+                (-1, 1),
+                (-1, 0),
+                (0, -1),
+                (1, -1),
+            ]
+            .map(|(x, y)| CENTER + (x << 16) + y)
+            .to_vec()
+        };
+        let n = ports.len();
+        for variant in 0..6 {
+            let before = [0, n / 2, n][variant % 3];
+            let order = (0..n)
+                .map(|i| if variant < 3 { (i + 1) % n } else { n - 1 - i })
+                .collect::<Vec<_>>();
+            schedule.write_s(id).unwrap();
+            schedule.write_b(before as u8).unwrap();
+            schedule.extend(order.iter().map(|&i| i as u8));
+            let mut w = Arc::new(erekir_test_world());
+            for phase in 0..2 {
+                let hashes = oracle
+                    .as_mut()
+                    .map(|r| (0..n).map(|_| r.read_i().unwrap()).collect::<Vec<_>>());
+                // JVM identities are independent inputs. Run the same
+                // placement and reload paths as production with those IDs.
+                let identity = |i: usize| hashes.as_ref().map(|h| h[i] as u32 as u64);
+                if phase == 0 {
+                    for &i in &order[..before] {
+                        place(&w, ports[i], 266, identity(i));
+                    }
+                    place(&w, CENTER, id, None);
+                    for &i in &order[before..] {
+                        place(&w, ports[i], 266, identity(i));
+                    }
+                } else {
+                    let bytes = save_msav_world(&w).unwrap();
+                    w = load_msav_world(&bytes, "router-ports").unwrap();
+                    for (i, p) in ports.iter().enumerate() {
+                        if let Some(hash) = identity(i) {
+                            w.tiles.get_mut(p).unwrap().generation = hash;
+                        }
+                    }
+                    rebuild_footprints(&w);
+                    let t = w.tiles.get(&CENTER).unwrap().clone();
+                    assert_eq!(t.stored_amount, 1);
+                    assert_eq!(t.transport_progress, 0.);
+                    assert!(!router::Router::uninitialized(&t));
+                }
+                let proximity = || {
+                    let t = w.tiles.get(&CENTER).unwrap().clone();
+                    router::neighbors(&w, &t)
+                        .into_iter()
+                        .map(|(pos, _)| ports.iter().position(|&p| p == pos).unwrap())
+                        .collect::<Vec<_>>()
+                };
+                let initial = proximity();
+                assert_eq!(initial.len(), n);
+                if phase == 0 {
+                    assert_eq!(initial[before..], order[before..]);
+                }
+                let mut deliveries = 0;
+                for step in 1..=480 {
+                    if step == 160 {
+                        let key = ports[order[0]];
+                        remove_building_from_world(&w, key).unwrap();
+                        assert_eq!(proximity().len(), n - 1);
+                        place(&w, key, 266, None);
+                        assert_eq!(proximity().last(), Some(&order[0]));
+                    }
+                    if step == 1 || step == 160 {
+                        if let Some(r) = oracle.as_mut() {
+                            for idx in proximity() {
+                                assert_eq!(
+                                    r.read_b().unwrap(),
+                                    idx as u8,
+                                    "order {id}/{variant}/{phase}/{step}"
+                                );
+                            }
+                        }
+                    }
+                    let mut mask = 0u8;
+                    for (i, &p) in ports.iter().enumerate() {
+                        let open = step % 80 >= 10 && (step + 13 * i) % 53 > 9;
+                        let mut q = w.tiles.get_mut(&p).unwrap();
+                        q.stored_item = if open { -1 } else { 20 };
+                        q.stored_amount = i32::from(!open);
+                        if open {
+                            mask |= 1 << i;
+                        }
+                    }
+                    let item = (step / 9 % 3) as i16;
+                    schedule.extend([mask, item as u8]);
+                    accept_logistics_item_from(&w, CENTER, item, Some(ports[0]), 0);
+                    let center = w.tiles.get(&CENTER).unwrap().clone();
+                    router::advance(&w, center, 1.);
+                    let mut chosen = 255;
+                    for (i, p) in ports.iter().enumerate() {
+                        if matches!(w.tiles.get(p).unwrap().stored_item, 0..=2) {
+                            assert_eq!(chosen, 255);
+                            assert_ne!(mask & (1 << i), 0);
+                            chosen = i as u8;
+                            deliveries += 1;
+                        }
+                    }
+                    if let Some(r) = oracle.as_mut() {
+                        assert_eq!(
+                            chosen,
+                            r.read_b().unwrap(),
+                            "delivery {id}/{variant}/{phase}/{step}"
+                        );
+                    }
+                    if step % 120 == 0 {
+                        let t = w.tiles.get(&CENTER).unwrap().clone();
+                        let packet = encode_block_snapshot(&w, &t, &Default::default())
+                            .unwrap()
+                            .unwrap();
+                        if let Some(r) = oracle.as_mut() {
+                            let mut bytes = vec![0; r.read_i().unwrap() as usize];
+                            r.read_exact(&mut bytes).unwrap();
+                            assert_eq!(read_tcp_packet(packet.as_slice()).unwrap()[11..], bytes);
+                        }
+                        let json = serde_json::to_vec(&t).unwrap();
+                        let saved = proximity();
+                        w.tiles
+                            .insert(CENTER, serde_json::from_slice(&json).unwrap());
+                        rebuild_footprints(&w);
+                        assert_eq!(proximity(), saved);
+                    }
+                }
+                assert!(deliveries >= 48);
+            }
+        }
+    }
+    if let Some(rest) = oracle {
+        assert!(rest.is_empty());
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_PORT_FIXTURES") {
+        std::fs::write(PathBuf::from(dir).join("proximity.bin"), schedule).unwrap();
+    }
+}

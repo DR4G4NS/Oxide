@@ -15,14 +15,16 @@ Keep the remaining case if a test covers only part of a divergence.
 
 ## Remaining Serpulo behaviour and validation gaps
 
-### Router output order
+### Router identity across processes
 
-When a router is added between existing neighbours, the order in which the JVM
-populates the proximity list can change the first output. Compare
-`BuildingComp.updateProximity` and `RouterBuild.getTileTarget` with
-[`neighbors` in router.rs](src/network/buildings/router.rs). Oxide orders edges
-and retains placement generations when present. Compare item-by-item output
-after live placement and map reload, including a blocked port that opens again.
+[CheckProximity](tools/inspect/CheckProximity.java) compares each output after
+placement, obstruction, reopening, removal and native reload. It supplies the
+JVM identities of neighbouring buildings to the Rust fixture before checking
+the resulting order, transfers and sync bytes. MSAV does not store those
+identities. [Oxide](src/network/buildings/router/proximity.rs) uses the local
+building generation or origin instead. The first outlet among pre-existing
+neighbours can therefore differ between two processes, including two JVMs.
+Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 
 ### Losing a core while piloting a turret
 

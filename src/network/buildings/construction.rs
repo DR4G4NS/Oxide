@@ -1124,7 +1124,11 @@ pub(crate) fn rebuild_footprints(world: &DynamicWorld) {
     *world.strategy.indexed_deletions.write() = None;
     world.tile_footprint.clear();
     let mut removed = std::collections::HashMap::new();
+    let mut routers = Vec::new();
     for tile in world.tiles.iter() {
+        if super::router::Router::uninitialized(&tile) {
+            routers.push(tile.value().clone());
+        }
         if tile.block == 0 {
             for &cell in &tile.occupied {
                 if cell != tile.position {
@@ -1138,6 +1142,11 @@ pub(crate) fn rebuild_footprints(world: &DynamicWorld) {
         }
     }
     *world.strategy.indexed_deletions.write() = Some(removed);
+    // MSAV and older checkpoints have no ordered proximity. Wait for the
+    // complete footprint index so a neighbouring proxy resolves to its owner.
+    for tile in routers {
+        super::router::proximity::initialize(world, &tile, None);
+    }
 }
 
 pub(super) fn index_deletion(world: &DynamicWorld, origin: i32, cells: &[i32]) {

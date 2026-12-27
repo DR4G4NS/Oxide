@@ -1,5 +1,6 @@
 //! Routers select a neighbor before deciding whether to send. A probe must
 //! never change a downstream conveyor, gate, core inventory or flow counter.
+pub(crate) mod proximity;
 use super::{construction::dynamic_at, data::BuildingData};
 use crate::{
     game::{arc_angle, building::transport, content::block_stats},
@@ -17,11 +18,28 @@ use serde::{Deserialize, Serialize};
 pub struct Router {
     cycles: [u8; 22],
     input: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proximity: Option<Vec<i32>>,
 }
 
 impl Router {
     pub(crate) fn valid(&self, block: i16) -> bool {
-        matches!(block, 266 | 267) && self.cycles.iter().all(|&n| n < 8)
+        matches!(block, 266 | 267)
+            && self.cycles.iter().all(|&n| n < 8)
+            && self.proximity.as_ref().is_none_or(|order| {
+                order.len() <= if block == 266 { 4 } else { 8 }
+                    && order
+                        .iter()
+                        .enumerate()
+                        .all(|(i, p)| !order[..i].contains(p))
+            })
+    }
+    pub(crate) fn uninitialized(tile: &DynamicTile) -> bool {
+        matches!(tile.block, 266 | 267)
+            && !matches!(
+                tile.building_data.as_deref(),
+                Some(BuildingData::Router(r)) if r.proximity.is_some()
+            )
     }
     fn on(t: &mut DynamicTile) -> &mut Self {
         let data = t
@@ -140,9 +158,8 @@ pub(super) fn edge_offsets(block: i16) -> Vec<(i32, i32)> {
     offsets
 }
 
-/// Origins at the edge of a building. Preserve placement order where it
-/// exists. A map without generation numbers uses a stable angular order.
-pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)> {
+/// Deduplicate multi-tile buildings in the same order as the block perimeter.
+fn edge_buildings(world: &DynamicWorld, t: &DynamicTile) -> Vec<(u64, i32, i16)> {
     let offsets = edge_offsets(t.block);
     let mut orders = Vec::with_capacity(offsets.len());
     for (x, y) in offsets {
@@ -166,7 +183,23 @@ pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)
             }
         }
     }
-    orders.sort_by_key(|&(n, _, _)| n);
+    orders
+}
+
+/// Only live adjacent origins are candidates. Saved proximity can influence
+/// their order but can never authorize delivery to an unrelated tile.
+pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)> {
+    let mut orders = edge_buildings(world, t);
+    let proximity = match t.building_data.as_deref() {
+        Some(BuildingData::Router(r)) => r.proximity.as_deref().unwrap_or_default(),
+        _ => &[],
+    };
+    orders.sort_by_key(|&(n, p, _)| {
+        (
+            proximity.iter().position(|&q| p == q).unwrap_or(usize::MAX),
+            n,
+        )
+    });
     orders.into_iter().map(|(_, p, b)| (p, b)).collect()
 }
 

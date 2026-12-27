@@ -147,8 +147,8 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 
 | Scenario | Command | Client implementation |
 |---|---|---|
-| Shared construction, idle builder and demolition | `python3 tools/smoke/smoke_mixed_clients.py 6602 --mode survival` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
-| Previous simulation with both versions | `python3 tools/smoke/smoke_mixed_clients.py 6603 --simulation-version 160.5` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
+| Shared construction, idle builder, demolition and ordinary vault snapshots after 360 ticks of routing | `python3 tools/smoke/smoke_mixed_clients.py 6602 --mode survival` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
+| Previous simulation with both versions | `python3 tools/smoke/smoke_mixed_clients.py 6603 --mode survival --simulation-version 160.5` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
 | Full native save recovery without reconnecting | `python3 tools/smoke/smoke_resume.py 6618` | [Resume test](tools/smoke/smoke_resume.py) |
 | Replace an open or unconfirmed session across patches | `python3 tools/smoke/smoke_reconnect.py` | [Reconnect test](tools/smoke/smoke_reconnect.py) |
 | Paused shutdown, restart, signals and failed writes | `python3 tools/smoke/smoke_shutdown.py` | [Shutdown test](tools/smoke/smoke_shutdown.py) |
