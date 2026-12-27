@@ -432,10 +432,6 @@ impl NetworkListener {
             *world.game_state.wave_time.write() = wave_time;
             *self.state.wave_time.write() = wave_time;
         }
-        // Game-over is ephemeral runtime state (like the official server,
-        // which does not serialize state.gameOver): a restart always boots
-        // a live game. The persisted `game_over` field (if present in old
-        // saves) is deliberately ignored on load.
         for enemy in loaded.enemies {
             // A persisted player controller references a session-local ID.
             // No sessions exist at startup, so restore the unit's own AI.

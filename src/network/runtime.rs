@@ -443,10 +443,6 @@ pub fn spawn_runtime_commands(
                         if let Some(wave_time) = loaded.wave_time {
                             *world.game_state.wave_time.write() = wave_time;
                         }
-                        *world.strategy.winner.lock() = None;
-                        world.game_state.game_over.store(false, Ordering::Relaxed);
-                        // Game-over is ephemeral runtime state: a console
-                        // `load` never restores a finished game.
                         world
                             .game_state
                             .enemies_count

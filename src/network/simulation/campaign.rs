@@ -40,7 +40,10 @@ pub(crate) fn snapshot(w: &DynamicWorld) -> Campaign {
         base.waves = rules.waves_enabled;
         base.attack = rules.attack_mode;
         drop(rules);
-        if w.game_state.game_over.load(Ordering::Acquire) || !super::outcome::alive(w, team) {
+        if !base.has_core
+            || w.game_state.game_over.load(Ordering::Acquire)
+            || !super::outcome::alive(w, team)
+        {
             base.lose();
         } else {
             base.has_core = true;

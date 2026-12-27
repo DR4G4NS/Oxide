@@ -266,3 +266,89 @@ fn campaign_rules_payments_and_content_packets_match_both_builds() {
         fs::write(Path::new(&dir).join("campaign.bin"), trace).unwrap();
     }
 }
+
+#[test]
+fn defeated_base_stays_lost_across_restart_and_named_slot_restore() {
+    use crate::network::wire::persistence::{
+        apply_loaded_wave_rules, checkpoint_rules_json, persist_tiles,
+    };
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let dir = PathBuf::from(format!(
+            "target/failed-base-{}-{}",
+            std::process::id(),
+            version.name()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let save = dir.join("world.json");
+        let store = initial(save.clone(), version);
+        let clients = DashMap::new();
+
+        // A failed final rename must discard only the unpublished files.
+        fs::create_dir(&save).unwrap();
+        assert!(play(&store, &clients, "groundZero", None).is_err());
+        let folder = dir.join("campaign-sectors");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        fs::remove_dir(&save).unwrap();
+        play(&store, &clients, "groundZero", None).unwrap();
+        let w = store.load();
+        let active = load_tiles(&save, None).unwrap();
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&fs::read(&save).unwrap()).unwrap();
+        let bad = dir.join("bad.json");
+        document["map_name"] = "serpulo-64".into();
+        fs::write(&bad, serde_json::to_vec(&document).unwrap()).unwrap();
+        assert!(load_tiles(&bad, None).is_err());
+        document["map_name"] = "serpulo-170".into();
+        let mut rules: serde_json::Value =
+            serde_json::from_str(document["rules_json"].as_str().unwrap()).unwrap();
+        rules["planet"] = "erekir".into();
+        document["rules_json"] = rules.to_string().into();
+        fs::write(&bad, serde_json::to_vec(&document).unwrap()).unwrap();
+        assert!(load_tiles(&bad, None).is_err());
+
+        // A forced end leaves a physical core. The host ledger owns the
+        // decision to release the base, independently of that block.
+        super::super::emit_game_over_packet(&w, &NOOP);
+        assert!(team_core_snapshot(&w, 1)
+            .iter()
+            .any(|core| core.health > 0.));
+        persist_tiles(
+            &save,
+            &w.tiles,
+            &w.game_state,
+            &w.enemies,
+            &w.base_buildings,
+            &w.player_profiles,
+            &w.building_commands,
+            &w.unit_orders,
+            &w.team_build_plans.read(),
+            w.as_ref(),
+            &w.logic_flags,
+            &w.puddles,
+            checkpoint_rules_json(&w),
+        )
+        .unwrap();
+        let lost = load_tiles(&save, None).unwrap();
+        for _ in 0..2 {
+            apply_loaded_wave_rules(&w, &active);
+            assert!(!w.game_state.game_over.load(Ordering::Acquire));
+            assert_eq!(*w.strategy.winner.lock(), None);
+            assert!(progress::snapshot(&w).bases["serpulo-170"].has_core);
+            apply_loaded_wave_rules(&w, &lost);
+            assert!(w.game_state.game_over.load(Ordering::Acquire));
+            assert_eq!(*w.strategy.winner.lock(), Some(2));
+            let after = progress::snapshot(&w);
+            let base = &after.bases["serpulo-170"];
+            assert!(!base.has_core);
+            assert_eq!(base.losses, 1);
+            assert!(base.items.iter().all(|&n| n == 0));
+        }
+        play(&store, &clients, "groundZero", None).unwrap();
+        let next = store.load();
+        assert!(!next.game_state.game_over.load(Ordering::Acquire));
+        let after = progress::snapshot(&next);
+        assert!(after.bases["serpulo-170"].has_core);
+        assert_eq!(after.bases["serpulo-170"].losses, 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

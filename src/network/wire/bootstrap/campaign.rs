@@ -32,24 +32,49 @@ fn archive_path(save: &Path, id: &str, generation: u64) -> Result<PathBuf> {
         .join(format!("{id}-{generation:016x}.msav")))
 }
 
-fn archive(world: &DynamicWorld, id: &str) -> Result<u64> {
-    let _guard = world.persistence_lock.lock();
-    let bytes = crate::engine::msav_roundtrip::export_msav_world(world)?;
-    let generation = rand::random::<u64>();
-    let path = archive_path(&world.save_path, id, generation)?;
-    let parent = path.parent().unwrap();
-    fs::create_dir_all(parent)?;
-    // A generation only becomes visible when the JSON checkpoint is
-    // committed. Never truncate a file which might belong to another slot.
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&path)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    #[cfg(unix)]
-    File::open(parent)?.sync_all()?;
-    Ok(generation)
+/// Files become reachable only when the new world checkpoint commits.
+/// Retain all published generations for users' older named slots.
+#[derive(Default)]
+pub(super) struct PendingArchives(Vec<PathBuf>);
+
+impl Drop for PendingArchives {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            if let Err(err) = fs::remove_file(path) {
+                tracing::warn!(
+                    "Cannot discard unpublished sector {}: {err}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+impl PendingArchives {
+    pub(super) fn commit(mut self) {
+        self.0.clear();
+    }
+
+    fn archive(&mut self, world: &DynamicWorld, id: &str) -> Result<u64> {
+        let _guard = world.persistence_lock.lock();
+        let bytes = crate::engine::msav_roundtrip::export_msav_world(world)?;
+        let generation = rand::random::<u64>();
+        let path = archive_path(&world.save_path, id, generation)?;
+        let parent = path.parent().unwrap();
+        fs::create_dir_all(parent)?;
+        // A generation only becomes visible when the JSON checkpoint is
+        // committed. Never truncate a file which might belong to another slot.
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)?;
+        self.0.push(path.clone());
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        File::open(parent)?.sync_all()?;
+        Ok(generation)
+    }
 }
 
 fn base_path(save: &Path, id: &str, base: &Base) -> Result<PathBuf> {
@@ -210,6 +235,7 @@ pub(super) fn transition(
     old: &DynamicWorld,
     world: &DynamicWorld,
     launch: Option<Launch>,
+    pending: &mut PendingArchives,
 ) -> Result<Option<GameMode>> {
     let mut campaign = progress::snapshot(old);
     if let Some(id) = campaign.active.take() {
@@ -222,7 +248,7 @@ pub(super) fn transition(
                     && crate::network::buildings::landing::sample(&t, 0.) > 0.
             });
             base.freight.depart(active_pads);
-            base.archive = Some(archive(old, &id)?);
+            base.archive = Some(pending.archive(old, &id)?);
         }
     }
     let Some(Launch { id, resume }) = launch else {
@@ -271,7 +297,7 @@ pub(super) fn transition(
     campaign.automatic();
     world.wave_rules.write().details.researched = campaign.visible_research();
     if !resume {
-        campaign.bases.get_mut(&id).unwrap().archive = Some(archive(world, &id)?);
+        campaign.bases.get_mut(&id).unwrap().archive = Some(pending.archive(world, &id)?);
     }
     campaign.validate()?;
     *world.game_state.extras.campaign.lock() = campaign;

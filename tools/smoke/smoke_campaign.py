@@ -65,6 +65,8 @@ def main():
                 watch("CAMPAIGN_CAPTURE")
                 send("rules remove winWave\ncampaign play frozenForest", "campaign playing serpulo-64 clients=2")
                 watch("CAMPAIGN_READY 1")
+                send("campaign export groundZero", "campaign export serpulo-64 -> serpulo-170")
+                send("campaign pads legacy", "campaign pads legacy")
                 send("campaign play onset", "campaign playing erekir-10 clients=2")
             else:
                 send("campaign play groundZero", "campaign playing serpulo-170 clients=2")
@@ -72,6 +74,9 @@ def main():
                 if process.wait(timeout=25) or f"SMOKE_OK campaign client={build}" not in output.read_text():
                     raise RuntimeError(output.read_text()[-1600:])
                 print(output.read_text().strip().splitlines()[-1])
+            if phase == "restart":
+                send("campaign status", "destination=serpulo-170")
+                send("gameover\ncampaign status", "serpulo-170 core=false captured=false captures=1 losses=1")
             send("exit", "Shutdown complete")
             if host.wait(timeout=10):
                 raise RuntimeError(log.read_text()[-1600:])
@@ -79,9 +84,34 @@ def main():
         progress = saved["campaign"]
         if (progress["active"] != ("erekir-10" if phase == "start" else "serpulo-170")
                 or progress["bases"]["serpulo-170"]["captures"] != 1
+                or progress["bases"]["serpulo-170"]["losses"] != int(phase == "restart")
+                or progress["bases"]["serpulo-64"]["destination"] != "serpulo-170"
+                or not progress["legacy_pads"]
                 or len(progress["bases"]) != 3
                 or not {"conveyor", "junction", "router", "frozenForest"} <= set(progress["unlocked"])):
             raise AssertionError(f"incorrect campaign checkpoint {phase}")
+
+
+    # A force-ended map still has a physical core. Loading the active
+    # checkpoint must keep the loss until the operator relaunches.
+    log = trial / "server-defeat.log"
+    with running(cmd, log, console=True) as host:
+        wait_ready(host, log, "Headless Console Ready")
+        host.stdin.write(b"campaign status\n")
+        host.stdin.flush()
+        wait_ready(host, log, "serpulo-170 core=false captured=false captures=1 losses=1")
+        host.stdin.write(b"campaign play groundZero\ncampaign pads modern\ncampaign status\n")
+        host.stdin.flush()
+        wait_ready(host, log, "serpulo-170 core=true captured=false captures=1 losses=1")
+        host.stdin.write(b"exit\n")
+        host.stdin.flush()
+        wait_ready(host, log, "Shutdown complete")
+        if host.wait(timeout=10):
+            raise RuntimeError(log.read_text()[-1600:])
+    progress = json.loads(save.read_text())["campaign"]
+    if progress["legacy_pads"] or not progress["bases"]["serpulo-170"]["has_core"]:
+        raise AssertionError("relaunch did not survive shutdown")
+    print(f"SMOKE_OK sector defeat, relaunch and export version={args.simulation_version}")
 
 
 if __name__ == "__main__":

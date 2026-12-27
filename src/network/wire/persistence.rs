@@ -183,6 +183,19 @@ pub(crate) fn apply_loaded_wave_rules(world: &DynamicWorld, loaded: &LoadedWorld
     crate::network::buildings::area::loaded(world);
     crate::network::simulation::objectives::restore_flags(world, &loaded.logic_flags);
     *world.game_state.extras.campaign.lock() = loaded.campaign.clone();
+    // A normal match resumes live. A managed base lost to a forced
+    // defeat must stay lost even if a physical core was still standing.
+    let lost = loaded
+        .campaign
+        .active
+        .as_ref()
+        .is_some_and(|id| !loaded.campaign.bases[id].has_core);
+    let winner = lost.then(|| world.wave_rules.read().wave_team);
+    *world.strategy.winner.lock() = winner;
+    world
+        .game_state
+        .game_over
+        .store(lost, std::sync::atomic::Ordering::Release);
     if let Some(words) = loaded.logic_random {
         world.game_state.extras.restore_logic_random(words);
     }
@@ -269,11 +282,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         PersistedWorldCompat::Current(mut saved) => {
             saved.campaign.validate()?;
             if let Some(id) = saved.campaign.active.as_deref() {
-                if parse_wave_rules(&saved.rules_json)
-                    .details
-                    .sector
-                    .as_deref()
-                    != Some(id)
+                let rules = parse_wave_rules(&saved.rules_json);
+                if saved.map_name != id
+                    || rules.details.sector.as_deref() != Some(id)
+                    || crate::game::campaign::playable(id)
+                        .is_none_or(|(planet, _)| rules.planet != planet)
                 {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,

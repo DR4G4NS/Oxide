@@ -852,7 +852,8 @@ fn switch_match(
         *state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
         *state.simulation_time.write() = 0.;
     }
-    if let Some(active_mode) = campaign::transition(&old_world, &world, launch)? {
+    let mut archives = campaign::PendingArchives::default();
+    if let Some(active_mode) = campaign::transition(&old_world, &world, launch, &mut archives)? {
         game_mode = active_mode;
     }
     *state.mode.write() = game_mode;
@@ -955,6 +956,7 @@ fn switch_match(
         crate::network::wire::persistence::checkpoint_rules_json(&world),
     )?;
 
+    archives.commit();
     *epoch = None;
     let world = {
         let mut live = store.current.write();
