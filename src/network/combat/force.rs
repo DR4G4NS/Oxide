@@ -252,7 +252,14 @@ fn projectors(w: &DynamicWorld) -> Vec<Shield> {
         .filter(|t| t.block == FORCE.block)
         .map(|t| Shield::of(&t))
         .collect();
-    list.sort_by_key(|s| (s.generation, s.position));
+    let group = w.game_state.extras.buildings.lock();
+    list.sort_by_key(|s| {
+        (
+            group.slot(s.position, s.generation).unwrap_or(usize::MAX),
+            s.generation,
+            s.position,
+        )
+    });
     list
 }
 
@@ -275,25 +282,47 @@ pub(crate) fn advance(
     }
     let shots = super::contacts::order(w);
     for s in shields {
-        let Some(mut t) = w.tiles.get(&s.position).map(|t| t.clone()) else {
-            continue;
-        };
-        let status = power.get(&s.position).copied().unwrap_or(0.);
-        advance_cycle(w, &mut t, dt, status);
-        let shield = Shield::of(&t);
-        let active = !force_broken(&t) && shield.radius > 0.;
-        if let Some(mut live) = w
+        let tile = w
             .tiles
-            .get_mut(&s.position)
+            .get(&s.position)
             .filter(|p| p.block == FORCE.block && p.generation == s.generation)
-        {
-            *live = t;
-        } else {
-            continue;
+            .map(|p| p.clone());
+        if let Some(t) = tile {
+            step(
+                w,
+                out,
+                t,
+                dt,
+                power.get(&s.position).copied().unwrap_or(0.),
+                &shots,
+            );
         }
-        if active {
-            shield.intercept(w, out, &shots);
-        }
+    }
+    true
+}
+
+pub(super) fn step(
+    w: &DynamicWorld,
+    out: &dyn FrameEmit,
+    mut t: DynamicTile,
+    dt: f32,
+    status: f32,
+    shots: &[nearby::Entry<i32>],
+) -> bool {
+    advance_cycle(w, &mut t, dt, status);
+    let shield = Shield::of(&t);
+    let active = !force_broken(&t) && shield.radius > 0.;
+    if let Some(mut live) = w
+        .tiles
+        .get_mut(&t.position)
+        .filter(|p| p.block == FORCE.block && p.generation == t.generation)
+    {
+        *live = t;
+    } else {
+        return false;
+    }
+    if active {
+        shield.intercept(w, out, shots);
     }
     true
 }

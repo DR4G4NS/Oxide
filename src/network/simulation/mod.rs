@@ -700,7 +700,6 @@ pub fn spawn_world_simulation(
                 }
             }
             dirty |= simulate_overdrives(&world, delta, &power);
-            dirty |= simulate_force_projectors(&world, &connections, delta, &power);
             dirty |= crate::network::economy::simulate_shield_walls(&world, delta, &power);
             dirty |= simulate_liquids(&world, &connections, delta, &power);
             // P1: authoritative puddles (evaporation/spread/reactions) —
@@ -753,7 +752,7 @@ pub fn spawn_world_simulation(
             dirty |= simulate_repair_and_cargo(&world, delta, &power);
             dirty |= simulate_radars(&world, delta, &power);
             dirty |= simulate_regen_projectors(&world, &connections, delta, &power);
-            dirty |= simulate_turrets(&world, &connections, delta, &power);
+            dirty |= crate::network::combat::simulate_defenses(&world, &connections, delta, &power);
             dirty |= crate::network::simulation::remaining::simulate_remaining(
                 &world,
                 &connections,

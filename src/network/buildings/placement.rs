@@ -23,12 +23,41 @@ pub fn after_placement(
     position: i32,
     initial_config: &[u8],
 ) -> PlacementChanges {
+    let block = world.tiles.get(&position).map(|t| t.block);
+    if let Some(block) = block {
+        create_controller(world, block);
+    }
+    attach(world, position, initial_config)
+}
+
+/// A newly constructed weapon or build tower creates a BlockUnit. Its
+/// resupply time and the two AI target timers advance the shared stream
+/// before any subsequent bullet draws its spread.
+pub(crate) fn create_controller(world: &DynamicWorld, block: i16) {
+    if crate::game::content::block_stats(block).creates_block_unit {
+        let mut data = world.game_state.extras.destruction.lock();
+        data.rand.next_float(); // UnitComp.resupplyTime
+        data.rand.next_float(); // AIController primary scan
+        data.rand.next_float(); // AIController secondary scan
+    }
+}
+
+// Team changes and payload drops retain the existing controller.
+fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> PlacementChanges {
     super::area::placed(world, position);
-    if let Some((cells, block)) = world
+    if let Some((cells, block, generation)) = world
         .tiles
         .get(&position)
-        .map(|t| (occupied_cells(position, &t), t.block))
+        .map(|t| (occupied_cells(position, &t), t.block, t.generation))
     {
+        if crate::game::content::block_stats(block).update {
+            world
+                .game_state
+                .extras
+                .buildings
+                .lock()
+                .placed(position, generation);
+        }
         // A replacement has a fresh BuildingComp.healSuppressionTime.
         world.heal_suppression.remove(&position);
         crate::network::units::mining::update_ore_index(world, &cells, block);
@@ -210,6 +239,12 @@ fn retire_building(
     tile: &crate::network::world::DynamicTile,
     remove_tile: bool,
 ) {
+    world
+        .game_state
+        .extras
+        .buildings
+        .lock()
+        .retire(origin, tile.generation);
     world.weapon_aims.remove(&(true, origin));
     let cells = occupied_cells(origin, tile);
     power::disconnect_building(world, origin);
@@ -279,7 +314,7 @@ pub fn detach_building_from_world(
 }
 
 /// P0-09: materialize a carried building at `position`. New power links come
-/// only from `after_placement`; previous lasers are never restored.
+/// from current neighbors. Previous links stay disconnected.
 pub fn attach_building_to_world(
     world: &DynamicWorld,
     mut tile: crate::network::world::DynamicTile,
@@ -304,7 +339,7 @@ pub fn attach_building_to_world(
     for cell in occupied {
         world.tile_footprint.insert(cell, position);
     }
-    let changes = after_placement(world, position, &initial_config);
+    let changes = attach(world, position, &initial_config);
     world
         .navigation_revision
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -331,7 +366,7 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
         tile.team = team;
         tile.power_links.clear();
     }
-    after_placement(world, origin, &[]);
+    attach(world, origin, &[]);
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -865,6 +900,49 @@ mod tests {
         );
         assert!(apply_request_drop_payload(&world, &player, 80.0, 80.0).is_empty());
         assert_eq!(world.enemies.get(&10).unwrap().payloads.len(), 1);
+    }
+
+    #[test]
+    fn only_new_block_units_draw_resupply_and_controller_timers() {
+        let world = test_world();
+        let pos = (8 << 16) | 8;
+        let loaded = (12 << 16) | 12;
+        let mut expected = world.game_state.extras.destruction.lock().rand.clone();
+        let mut count = 0;
+        for block in 0..447 {
+            if !crate::game::content::block_stats(block).creates_block_unit {
+                continue;
+            }
+            let tile = crate::network::world::DynamicTile {
+                block,
+                team: 1,
+                position: pos,
+                enabled: true,
+                occupied: vec![pos],
+                ..Default::default()
+            };
+            world.tiles.insert(pos, tile);
+            after_placement(&world, pos, &[]);
+            for _ in 0..3 {
+                expected.next_float();
+            }
+            assert!(change_building_team(&world, pos, 2));
+            let carried = detach_building_from_world(&world, pos).unwrap();
+            attach_building_to_world(&world, carried, loaded).unwrap();
+            remove_building_from_world(&world, loaded).unwrap();
+            crate::network::buildings::payload_production::fresh_build(&world, 1, block).unwrap();
+            for _ in 0..3 {
+                expected.next_float();
+            }
+            let mut actual = world.game_state.extras.destruction.lock().rand.clone();
+            assert_eq!(
+                actual.next_long(),
+                expected.clone().next_long(),
+                "block={block}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, 27);
     }
 
     #[test]

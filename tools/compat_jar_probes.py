@@ -764,11 +764,15 @@ def main() -> int:
         ], "CheckShockwavePower", f"OK shockwave power build={target.build} graphs=144 active=72")
         fixture_probe(jar_path, tmp_path, "OXIDE_MIXED_DEFENSE_FIXTURES", [
             "unit_fields_share_the_physics_pass_with_projectors_and_point_defense",
+            "replacing_buildings_swaps_group_slots_and_keeps_new_guns_out_of_the_previous_frame",
         ], "CheckMixedDefense",
             f"OK mixed defense build={target.build} cases=8 ticks=5760 shots=3492 "
             f"units={271 if args.previous else 280} fields={354 if args.previous else 364} "
             f"launches=288 locks=3704 hits=335 frames={98592 if args.previous else 98171} "
-            f"reflected={6673 if args.previous else 6606}")
+            f"reflected={6673 if args.previous else 6606} replaced=8 ticks=5760 shots=3492 "
+            f"units={272 if args.previous else 305} builds=128 launches=516 "
+            f"locks={3838 if args.previous else 3820} hits={335 if args.previous else 333} "
+            f"frames={95630 if args.previous else 95041} reflected={6948 if args.previous else 6814}")
         fixture_probe(jar_path, tmp_path, "OXIDE_WRECK_FIXTURES", [
             "falling_aircraft_take_direct_and_splash_damage_until_the_wreck_limit",
         ], "CheckWrecks", f"OK wrecks build={target.build} types=21 cases=168 ticks=3702 shots=256 blasts=84 early=110")

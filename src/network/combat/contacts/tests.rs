@@ -4,7 +4,7 @@ use super::super::{
     force,
     projectiles::simulate_projectiles,
     tests::{insert_wall_at_team, lightning_test_projectile, test_world},
-    turrets::simulate_turrets,
+    turrets::{simulate_defenses, simulate_turrets},
 };
 use crate::{
     compat_target::SimulationVersion,
@@ -22,6 +22,60 @@ use std::{collections::HashMap, sync::atomic::Ordering};
 const DUO: i32 = (8 << 16) | 20;
 const FORCE: i32 = (20 << 16) | 13;
 const SEGMENT: i32 = (19 << 16) | 31;
+const LATE: i32 = (10 << 16) | 26;
+const ROUTER: i32 = (2 << 16) | 37;
+
+fn replacements(w: &DynamicWorld, data: &mut Vec<u8>, slot: usize, tick: usize) -> usize {
+    use crate::network::{
+        buildings::placement::{after_placement, remove_building_from_world},
+        world::next_building_generation,
+    };
+    let mut keys = vec![FORCE, ROUTER, DUO, SEGMENT];
+    keys.rotate_left(slot % 4);
+    if slot >= 4 {
+        keys.reverse();
+    }
+    let changes = match tick {
+        0 => keys,
+        87 | 393 => vec![LATE],
+        118 | 398 => vec![ROUTER],
+        192 | 547 => vec![DUO],
+        241 | 522 => vec![FORCE],
+        334 | 590 => vec![SEGMENT],
+        468 => vec![keys[0], keys[2]],
+        _ => vec![],
+    };
+    data.write_b(changes.len() as u8).unwrap();
+    for &key in &changes {
+        let (kind, team) = match key {
+            FORCE => (249, 1),
+            SEGMENT => (359, 1),
+            ROUTER => (266, 1),
+            LATE | DUO => (349, 2),
+            _ => unreachable!(),
+        };
+        data.write_i(key).unwrap();
+        data.write_s(kind).unwrap();
+        data.write_b(team).unwrap();
+        remove_building_from_world(w, key);
+        install(w, key, kind, team);
+        w.tiles.get_mut(&key).unwrap().generation = next_building_generation();
+        after_placement(w, key, &[0]);
+    }
+    changes.len()
+}
+
+fn aim(w: &DynamicWorld, key: i32) -> usize {
+    let Some(mut t) = w.tiles.get_mut(&key) else {
+        return 0;
+    };
+    assert_eq!(t.block, 349);
+    while store::insert(&mut t, 0) {}
+    t.logic_control = Some((163., 160., 1., -1));
+    let c = &mut t.turret.as_mut().unwrap().control;
+    c.logic_time = 120.;
+    c.shots as usize
+}
 
 fn floats(data: &mut Vec<u8>, values: &[f32]) {
     for &v in values {
@@ -79,6 +133,15 @@ fn salvo(w: &DynamicWorld, data: &mut Vec<u8>, tick: usize, n: usize) -> usize {
 
 #[test]
 fn unit_fields_share_the_physics_pass_with_projectors_and_point_defense() {
+    exercise(false);
+}
+
+#[test]
+fn replacing_buildings_swaps_group_slots_and_keeps_new_guns_out_of_the_previous_frame() {
+    exercise(true);
+}
+
+fn exercise(replace: bool) {
     for version in [SimulationVersion::Current, SimulationVersion::Previous] {
         let mut trace = vec![];
         let mut counts = [0; 9];
@@ -89,9 +152,13 @@ fn unit_fields_share_the_physics_pass_with_projectors_and_point_defense() {
             let scale = if n % 2 == 0 { 1. } else { 1.5 };
             w.wave_rules.write().unit_health_multiplier = scale;
             trace.write_f(scale).unwrap();
-            install(&w, FORCE, 249, 1);
-            install(&w, DUO, 349, 2);
-            install(&w, SEGMENT, 359, 1);
+            if replace {
+                counts[3] += replacements(&w, &mut trace, n, 0);
+            } else {
+                install(&w, FORCE, 249, 1);
+                install(&w, DUO, 349, 2);
+                install(&w, SEGMENT, 359, 1);
+            }
             let mut ids = vec![];
             for (i, kind) in [
                 if n & 2 == 0 { 7 } else { 47 },
@@ -110,6 +177,9 @@ fn unit_fields_share_the_physics_pass_with_projectors_and_point_defense() {
             }
             w.game_state.extras.destruction.lock().rand.set_seed(123);
             for tick in 1..=720 {
+                if replace {
+                    counts[3] += replacements(&w, &mut trace, n, tick);
+                }
                 counts[0] += 1;
                 let dt = if n % 2 == 0 {
                     1.
@@ -141,32 +211,40 @@ fn unit_fields_share_the_physics_pass_with_projectors_and_point_defense() {
                 abilities::advance(&w, &NOOP, dt);
                 counts[2] += before - w.projectiles.len();
                 trace.write_i(w.projectiles.len() as i32).unwrap();
-                let before = w.projectiles.len();
-                force::advance(&w, &NOOP, dt, &power);
-                counts[3] += before - w.projectiles.len();
-                trace.write_i(w.projectiles.len() as i32).unwrap();
-                {
-                    let mut t = w.tiles.get_mut(&DUO).unwrap();
-                    while store::insert(&mut t, 0) {}
-                    t.logic_control = Some((163., 160., 1., -1));
-                    assert_eq!(t.block, 349, "case={n} tick={tick}");
-                    t.turret.as_mut().unwrap().control.logic_time = 120.;
+                let old = aim(&w, DUO) + aim(&w, LATE);
+                if replace {
+                    simulate_defenses(&w, &NOOP, dt, &power);
+                    for &key in &[DUO, SEGMENT, FORCE, ROUTER, LATE] {
+                        if let Some(t) = w.tiles.get(&key) {
+                            let group = w.game_state.extras.buildings.lock();
+                            trace
+                                .write_i(group.slot(key, t.generation).unwrap() as i32)
+                                .unwrap();
+                        }
+                    }
+                } else {
+                    let before = w.projectiles.len();
+                    force::advance(&w, &NOOP, dt, &power);
+                    counts[3] += before - w.projectiles.len();
+                    trace.write_i(w.projectiles.len() as i32).unwrap();
+                    simulate_turrets(&w, &NOOP, dt, &power);
                 }
-                simulate_turrets(&w, &NOOP, dt, &power);
                 let order = Group::ordered(&w, w.game_state.extras.projectile_order.lock().clone());
-                for key in [DUO, SEGMENT] {
-                    let t = w.tiles.get(&key).unwrap();
+                let mut total = 0;
+                for key in [DUO, SEGMENT, LATE] {
+                    let Some(t) = w.tiles.get(&key) else {
+                        assert_eq!(key, LATE);
+                        continue;
+                    };
                     let s = t.turret.as_ref().unwrap();
                     let c = &s.control;
                     floats(
                         &mut trace,
                         &[s.rotation, t.production_progress, c.efficiency, c.potential],
                     );
-                    if key == DUO {
+                    if key != SEGMENT {
                         trace.write_i(c.shots).unwrap();
-                        if tick == 720 {
-                            counts[4] += c.shots as usize;
-                        }
+                        total += c.shots as usize;
                     } else {
                         let lock = c
                             .threat
@@ -177,6 +255,7 @@ fn unit_fields_share_the_physics_pass_with_projectors_and_point_defense() {
                         counts[6] += usize::from(c.fired);
                     }
                 }
+                counts[4] += total - old;
                 simulate_projectiles(&w, &NOOP, dt);
                 let order = w.game_state.extras.projectile_order.lock().clone();
                 counts[7] += order.len();
@@ -208,20 +287,37 @@ fn unit_fields_share_the_physics_pass_with_projectors_and_point_defense() {
                 for key in [DUO, SEGMENT, FORCE] {
                     trace.write_f(w.tiles.get(&key).unwrap().health).unwrap();
                 }
+                if let Some(t) = w.tiles.get(&LATE) {
+                    trace.write_f(t.health).unwrap();
+                }
                 let mut rng = w.game_state.extras.destruction.lock().rand.clone();
                 trace.write_l(rng.next_long()).unwrap();
             }
         }
         if let Some(dir) = std::env::var_os("OXIDE_MIXED_DEFENSE_FIXTURES") {
             std::fs::write(
-                std::path::Path::new(&dir).join(format!("mixed-{}.bin", version.name())),
+                std::path::Path::new(&dir).join(format!(
+                    "{}-{}.bin",
+                    if replace { "replaced" } else { "mixed" },
+                    version.name()
+                )),
                 trace,
             )
             .unwrap();
         }
-        let expected = match version {
-            SimulationVersion::Current => [5760, 3492, 280, 364, 288, 3704, 335, 98171, 6606],
-            SimulationVersion::Previous => [5760, 3492, 271, 354, 288, 3704, 335, 98592, 6673],
+        let expected = match (version, replace) {
+            (SimulationVersion::Current, false) => {
+                [5760, 3492, 280, 364, 288, 3704, 335, 98171, 6606]
+            }
+            (SimulationVersion::Previous, false) => {
+                [5760, 3492, 271, 354, 288, 3704, 335, 98592, 6673]
+            }
+            (SimulationVersion::Current, true) => {
+                [5760, 3492, 305, 128, 516, 3820, 333, 95041, 6814]
+            }
+            (SimulationVersion::Previous, true) => {
+                [5760, 3492, 272, 128, 516, 3838, 335, 95630, 6948]
+            }
         };
         assert_eq!(counts, expected, "{}", version.name());
     }

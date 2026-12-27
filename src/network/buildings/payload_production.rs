@@ -68,6 +68,7 @@ pub(crate) fn fresh_build(world: &DynamicWorld, team: u8, block: i16) -> Option<
     if !s.has_building {
         return None;
     }
+    super::placement::create_controller(world, block);
     let mut tile = DynamicTile {
         block,
         team,

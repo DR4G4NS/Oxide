@@ -106,6 +106,7 @@ pub struct WorldExtras {
     /// Late RegenProjector contributions carry into the first unsuppressed
     /// update of the next frame, scoped to one world.
     pub(crate) pending_regen: Mutex<HashMap<i32, f32>>,
+    pub(crate) buildings: Mutex<super::physics::BuildingGroup>,
     pub(crate) bullet_frame: Mutex<Option<super::physics::BulletFrame>>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
@@ -247,6 +248,7 @@ impl Default for WorldExtras {
             pending_mined_items: Mutex::new(Vec::new()),
             destruction: Mutex::default(),
             pending_regen: Mutex::default(),
+            buildings: Mutex::default(),
             bullet_frame: Mutex::default(),
             projectile_order: Mutex::default(),
             builders: DashMap::new(),
@@ -495,6 +497,7 @@ impl GameState {
         self.extras.pending_regen.lock().clear();
         self.extras.bullet_frame.lock().take();
         self.extras.projectile_order.lock().clear();
+        *self.extras.buildings.lock() = Default::default();
         self.extras.rounds.lock().clear();
         self.extras.laser_arcs.lock().clear();
         self.extras.pending_mined_items.lock().clear();
