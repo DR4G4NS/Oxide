@@ -19,73 +19,122 @@ fn hitbox(w: &Wreck) -> Option<FallingHitbox> {
     })
 }
 
-pub(super) fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32) -> bool {
+/// Groups.unit is an unordered sequence. A landing fills the vacated
+/// slot with the last body, which is updated immediately at the same index.
+/// Live controllers and falling aircraft must share this iteration: both
+/// consume random draws and a crash sees the positions at that precise turn.
+pub(crate) fn update_unit_group(
+    world: &DynamicWorld,
+    out: &dyn super::FrameEmit,
+    dt: f32,
+    mut live: impl FnMut(i32),
+) -> bool {
     let queue = &world.game_state.extras.destruction;
-    let bodies = std::mem::take(&mut queue.lock().wrecks);
+    let falling: Vec<_> = queue.lock().wrecks.iter().map(|b| b.unit.id).collect();
+    if falling.is_empty() {
+        for id in world.active_unit_ids() {
+            live(id);
+        }
+        return false;
+    }
+    let mut order = world.unit_group_order.lock().clone();
+    let known: std::collections::HashSet<_> = order.iter().copied().collect();
+    // Old saves, core ships and test worlds can lack a registered slot.
+    let detached = falling.into_iter().filter(|id| !known.contains(id));
     let mut changed = false;
-    for mut w in bodies {
-        let Some(stats) = super::unit_stats(w.unit.kind) else {
-            continue;
-        };
-        w.previous = (w.unit.x, w.unit.y);
-        w.unit.x += w.vx * dt;
-        w.unit.y += w.vy * dt;
-        let friction = (1. - w.drag * dt).max(0.);
-        w.vx *= friction;
-        w.vy *= friction;
-        w.drag = 0.01;
-        super::super::abilities::barriers::falling(world, out, &mut w, dt);
-        // Engine trails and smoke sample the same Arc generator as hazards.
-        {
-            let mut state = queue.lock();
-            if f64::from(state.rand.next_float()) < 0.1 * f64::from(dt) {
-                state.rand.next_float();
-                state.rand.next_float();
-            }
-            if f64::from(state.rand.next_float()) < 0.2 * f64::from(dt) {
-                for _ in 0..4 {
-                    state.rand.next_float();
-                }
-            }
-        }
-        w.elevation -= stats.fall_speed * dt;
-        let landed =
-            w.elevation < 0.001 || w.health <= -stats.health * stats.wreck_health_multiplier;
-        let orphan = w.tether.is_some_and(|(pos, generation)| {
-            world.tiles.get(&pos).is_none_or(|t| {
-                t.generation != generation
-                    || t.team != w.unit.team
-                    || !matches!(t.block, 393..=395)
-                    || t.health <= 0.
-            })
-        });
-        if !landed && !orphan {
-            queue.lock().wrecks.push(w);
+    for id in detached {
+        changed |= advance(world, out, dt, id);
+    }
+    let untracked = world
+        .active_unit_ids()
+        .into_iter()
+        .filter(|id| !known.contains(id));
+    let mut index = 0;
+    while index < order.len() {
+        let id = order[index];
+        if world.enemies.contains_key(&id) {
+            live(id);
+        } else if advance(world, out, dt, id) {
+            changed = true;
+            order.swap_remove(index);
             continue;
         }
-        if let Some(body) = hitbox(&w) {
-            queue.lock().landed.push(body);
-        }
-        let slot = (!w.unit.spawned_by_core).then_some(w.unit.id);
-        if landed {
-            super::destroy(world, out, w.unit, true);
-        } else {
-            let mut payload = vec![2];
-            payload.extend_from_slice(&w.unit.id.to_be_bytes());
-            if let Ok(frame) = super::frame_generated_packet(
-                crate::network::protocol::UNIT_DESPAWN_PACKET_ID,
-                &payload,
-                false,
-            ) {
-                out.broadcast(frame);
-            }
-        }
-        if let Some(id) = slot {
-            world.release_unit_slot(id);
-        }
-        changed = true;
+        index += 1;
+    }
+    for id in untracked {
+        live(id);
     }
     changed
+}
+
+fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -> bool {
+    let queue = &world.game_state.extras.destruction;
+    let mut w = {
+        let mut state = queue.lock();
+        let Some(index) = state.wrecks.iter().position(|body| body.unit.id == id) else {
+            return false;
+        };
+        state.wrecks.remove(index)
+    };
+    let Some(stats) = super::unit_stats(w.unit.kind) else {
+        return false;
+    };
+    w.previous = (w.unit.x, w.unit.y);
+    w.unit.x += w.vx * dt;
+    w.unit.y += w.vy * dt;
+    let friction = (1. - w.drag * dt).max(0.);
+    w.vx *= friction;
+    w.vy *= friction;
+    w.drag = 0.01;
+    super::super::abilities::barriers::falling(world, out, &mut w, dt);
+    // Engine trails and smoke sample the same Arc generator as hazards.
+    {
+        let mut state = queue.lock();
+        if f64::from(state.rand.next_float()) < 0.1 * f64::from(dt) {
+            state.rand.next_float();
+            state.rand.next_float();
+        }
+        if f64::from(state.rand.next_float()) < 0.2 * f64::from(dt) {
+            for _ in 0..4 {
+                state.rand.next_float();
+            }
+        }
+    }
+    w.elevation -= stats.fall_speed * dt;
+    let landed = w.elevation < 0.001 || w.health <= -stats.health * stats.wreck_health_multiplier;
+    let orphan = w.tether.is_some_and(|(pos, generation)| {
+        world.tiles.get(&pos).is_none_or(|t| {
+            t.generation != generation
+                || t.team != w.unit.team
+                || !matches!(t.block, 393..=395)
+                || t.health <= 0.
+        })
+    });
+    if !landed && !orphan {
+        queue.lock().wrecks.push(w);
+        return false;
+    }
+    if let Some(body) = hitbox(&w) {
+        queue.lock().landed.push(body);
+    }
+    let slot = (!w.unit.spawned_by_core).then_some(w.unit.id);
+    if landed {
+        super::destroy(world, out, w.unit, true);
+    } else {
+        let mut payload = vec![2];
+        payload.extend_from_slice(&w.unit.id.to_be_bytes());
+        if let Ok(frame) = super::frame_generated_packet(
+            crate::network::protocol::UNIT_DESPAWN_PACKET_ID,
+            &payload,
+            false,
+        ) {
+            out.broadcast(frame);
+        }
+    }
+    if let Some(id) = slot {
+        world.release_unit_slot(id);
+    }
+    true
 }
 
 /// Landing and retirement remove an aircraft from the next index.

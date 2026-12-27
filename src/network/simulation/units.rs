@@ -103,9 +103,9 @@ pub fn simulate_allied_units(
     // Snapshot first: `unit_bound_to_logic` reads `world.enemies` and must
     // not run while this map is iterated (DashMap shard deadlock).
     let mut changed = false;
-    for allied_id in world.active_unit_ids() {
+    let landed = crate::network::combat::update_unit_group(world, out, delta_ticks, |allied_id| {
         let Some(mut snapshot) = world.enemies.get(&allied_id).map(|unit| unit.clone()) else {
-            continue;
+            return;
         };
         if snapshot.entity_class == 39
             || snapshot.health <= 0.0
@@ -113,7 +113,7 @@ pub fn simulate_allied_units(
             || !(unit_bound_to_logic(world, allied_id)
                 || unit_uses_command_ai(Some(world), &snapshot))
         {
-            continue;
+            return;
         }
         let ramming = unit_has_stance(world, allied_id, 4);
         let boosting = unit_has_stance(world, allied_id, 5) && snapshot.elevation > 0.0;
@@ -148,7 +148,7 @@ pub fn simulate_allied_units(
             // Even an idle trigger must cool down and release the previous order.
             simulate_logic_fire(world, out, &snapshot, delta_ticks);
             changed |= unit_logic_firing(world, allied_id);
-            continue;
+            return;
         }
         let controller = world
             .unit_orders
@@ -157,7 +157,7 @@ pub fn simulate_allied_units(
             .unwrap_or_else(|| default_unit_command(snapshot.unit_type));
         if matches!(controller, 2 | 3) && effective_unit_build_speed(&snapshot).is_some() {
             changed |= builder::update(world, out, &snapshot, controller, delta_ticks);
-            continue;
+            return;
         }
         // Steering, target selection and mounting share a single view
         // of the unit before aiming. Integrate each chassis only once.
@@ -174,12 +174,12 @@ pub fn simulate_allied_units(
             && simulate_allied_oxynoe_repair(world, out, &snapshot, delta_ticks)
         {
             changed = true;
-            continue;
+            return;
         }
         if combined_controller {
             changed |=
                 crate::network::units::unit_orders::drive_order(world, out, &snapshot, delta_ticks);
-            continue;
+            return;
         }
         // Cargo commands already integrated velocity before the load/drop pass.
         let carrier_motion = world
@@ -194,7 +194,7 @@ pub fn simulate_allied_units(
                 snapshot = current.clone();
             } else {
                 // The controller can transfer this unit into a payload building.
-                continue;
+                return;
             }
         }
         let command = world
@@ -210,11 +210,11 @@ pub fn simulate_allied_units(
         if unit_logic_firing(world, allied_id) {
             simulate_logic_fire(world, out, &snapshot, delta_ticks);
             changed = true;
-            continue;
+            return;
         }
         if simulate_allied_oxynoe_repair(world, out, &snapshot, delta_ticks) {
             changed = true;
-            continue;
+            return;
         }
         let mut target = None;
         if !matches!(command, 1..=4) {
@@ -244,8 +244,8 @@ pub fn simulate_allied_units(
             logic: false,
         };
         changed |= aim::drive(world, out, &snapshot, orders, delta_ticks).changed;
-    }
-    changed
+    });
+    changed || landed
 }
 
 /// Tick-driven weapons for units possessed through `UnitControl`.

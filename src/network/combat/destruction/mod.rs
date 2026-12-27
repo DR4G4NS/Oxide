@@ -351,9 +351,9 @@ fn schedule(queue: &mut Destruction, x: f32, y: f32, source: Explosion) {
     }
 }
 
-/// Resolve delayed effects, start bullet physics, then update dying
-/// aircraft. Only the first of those steps can add a contact this tick.
-pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
+/// Resolve delayed effects before capturing the frame's bullet contacts.
+/// Aircraft descend later, interleaved with live unit controllers.
+pub(crate) fn begin_unit_frame(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     if !delta.is_finite() || delta <= 0.0 {
         return false;
     }
@@ -364,7 +364,17 @@ pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, del
     // Time.run can create lightning. Capture those segments in the physics
     // tree before even a falling force-field carrier gets its unit turn.
     super::contacts::begin(world);
-    wrecks::advance(world, out, delta) || changed
+    changed
+}
+
+/// Standalone combat fixtures have no controller pass.
+#[cfg(test)]
+pub(crate) fn advance_destruction(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
+    if !delta.is_finite() || delta <= 0. {
+        return false;
+    }
+    let changed = begin_unit_frame(world, out, delta);
+    wrecks::update_unit_group(world, out, delta, |_| {}) || changed
 }
 
 fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {

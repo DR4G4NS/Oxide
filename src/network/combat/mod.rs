@@ -114,7 +114,11 @@ pub(crate) use damage::{
     simulate_player_combat, unit_effective_armor, unit_health_rule, unit_immune_to_status,
     AlliedPierceTarget, AreaDamage, EnemyPierceTarget, EnemyRailTarget,
 };
-pub(crate) use destruction::{advance_destruction, crush, fireball, footfall};
+#[cfg(test)]
+pub(crate) use destruction::advance_destruction;
+pub(crate) use destruction::{
+    begin_unit_frame, crush, fireball, footfall, wrecks::update_unit_group,
+};
 pub(crate) fn unit_damage_rule(world: &crate::network::world::DynamicWorld, team: u8) -> f32 {
     projectiles::fire_damage_rule(world, team, false)
 }

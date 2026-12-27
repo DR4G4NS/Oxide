@@ -836,8 +836,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "spawns=120 waiting=13948 second=24 syncs=8592 rejoins=24")
         fixture_probe(jar_path, tmp_path, "OXIDE_DUEL_FIXTURES", [
             "autonomous_pursuit_under_falling_cargo_retains_movement_and_weapon_targets",
-        ], "CheckWreckCombat", f"OK wreck combat build={target.build} ticks=3072 falling=640 moving=9120 "
-            "hurt=5616 locks=18432 triggers=18432 fired=672 projectiles=11647")
+        ], "CheckWreckCombat", f"OK wreck combat build={target.build} ticks=9216 falling=2336 moving=27360 "
+            "hurt=13421 locks=55296 triggers=55296 fired=2016 projectiles=35192 "
+            "impacts=160 overlapping=864 ties=16 shielded=11560")
         fixture_probe(jar_path, tmp_path, "OXIDE_WRECK_FIXTURES", [
             "falling_aircraft_take_direct_and_splash_damage_until_the_wreck_limit",
         ], "CheckWrecks", f"OK wrecks build={target.build} types=21 cases=168 ticks=3702 shots=256 blasts=84 early=110")

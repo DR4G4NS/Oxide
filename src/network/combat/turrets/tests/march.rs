@@ -159,7 +159,7 @@ fn trace(
             .store(tick as u64, Ordering::Relaxed);
         sample_motion(&w, dt);
         crate::network::combat::mounts::advance_scheduled(&w, &NOOP, dt);
-        crate::network::combat::advance_destruction(&w, &NOOP, dt);
+        crate::network::combat::begin_unit_frame(&w, &NOOP, dt);
         let before: Vec<_> = ids
             .iter()
             .map(|id| {

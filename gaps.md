@@ -26,14 +26,6 @@ building generation or origin instead. The first outlet among pre-existing
 neighbours can therefore differ between two processes, including two JVMs.
 Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 
-### Overlapping aircraft losses
-
-[The moving combat fixture](src/network/combat/destruction/wrecks/duel.rs)
-covers a falling Quad and moving attackers. A second aircraft shot down during
-the first descent still needs a comparison with `UnitComp.killed` and
-`UnitComp.destroy`. Compare targeting, impact order, shields, cargo damage and
-entity removal in both desktop and headless builds.
-
 ### Live rules and campaign transitions
 
 The [operator test](tools/smoke/smoke_rules.py) exercises five game modes,
