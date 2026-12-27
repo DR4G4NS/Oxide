@@ -11210,7 +11210,8 @@ fn carrier_release_keeps_passenger_at_walls_and_avoids_counting_cap_twice() {
     world.tiles.insert(pos, erekir_tile(pos, 216, 0));
     simulate_payload_carriers(&world, &out, 1.0);
     assert_eq!(world.enemies.get(&70).unwrap().payloads.len(), 1);
-    assert!(logic_unit_drop_payload(&world, 70).is_none());
+    assert!(logic_unit_drop_payload(&world, 70).is_some());
+    assert_eq!(world.enemies.get(&70).unwrap().payloads.len(), 1);
     world.tiles.remove(&pos);
     for id in [72, 73] {
         let mut heavy = ground_unit_on_tile(id, 3, pos, 1000.0, 0.0);

@@ -167,32 +167,11 @@ fn unload_one(
     out: &dyn crate::network::outbound::FrameEmit,
     carrier: &EnemyUnit,
 ) -> bool {
-    let Some(payload) = carrier.payloads.last().cloned() else {
+    let Some(attempt) = crate::network::economy::payload::drop_last(world, carrier) else {
         return false;
     };
-    let mut placement_changes = None;
-    if !insert_into_payload_conveyor(world, carrier, payload.clone()) {
-        match payload {
-            CarriedPayload::Unit(passenger) => {
-                if !crate::network::economy::payload::drop_passenger(world, carrier, passenger) {
-                    return false;
-                }
-            }
-            CarriedPayload::Build(build) => {
-                placement_changes = drop_carried_build(world, carrier, build);
-                if placement_changes.is_none() {
-                    return false;
-                }
-            }
-        }
-    }
-    if let Some(mut live) = world.enemies.get_mut(&carrier.id) {
-        live.payloads.pop();
-    }
-    if let Ok(frame) = encode_payload_dropped_frame(carrier.id, carrier.x, carrier.y) {
-        out.broadcast(frame);
-    }
-    if let Some(changes) = placement_changes {
+    out.broadcast(attempt.frame);
+    if let Some(changes) = attempt.placement {
         let actor_id = world
             .player_sessions
             .iter()
@@ -201,7 +180,7 @@ fn unload_one(
             .unwrap_or(1);
         let _ = broadcast_placement_power_configs(out, actor_id, &changes);
     }
-    true
+    attempt.dropped
 }
 
 /// Stay in the same transfer phase until all cargo is released or

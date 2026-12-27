@@ -54,6 +54,7 @@ def compile_probe(jar: Path) -> None:
          str(REPO_ROOT / "tools/inspect/CheckSpawnGroups.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingBodies.java"),
          str(REPO_ROOT / "tools/inspect/CheckBuildingPickup.java"),
+         str(REPO_ROOT / "tools/inspect/CheckBuildingDrop.java"),
          str(REPO_ROOT / "tools/inspect/CheckMemory.java"),
          str(REPO_ROOT / "tools/inspect/CheckProcessors.java"),
          str(REPO_ROOT / "tools/inspect/CheckLogicIO.java"),
@@ -988,6 +989,9 @@ def main() -> int:
         fixture_probe(jar_path, tmp_path, "OXIDE_CARRY_FIXTURES", [
             "whole_building_pickup_checks_every_initialized_block_and_carrier",
         ], "CheckBuildingPickup", f"OK pickup build={target.build} blocks=282 attempts=15792 admitted=5054 bodies=5054")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CARRY_FIXTURES", [
+            "building_drops_validate_carrier_collisions_water_and_team_placement_limits",
+        ], "CheckBuildingDrop", f"OK landing build={target.build} tests=9600 accepted=4148 blocked=5452")
         fixture_probe(jar_path, tmp_path, "OXIDE_STORAGE_FIXTURES", [
             "attached_storage_joins_and_splits_when_cores_leave_or_switch_teams",
         ], "CheckCoreStorage", f"OK core storage build={target.build} cases=384 moved=192 items=42240 bodies=2880")

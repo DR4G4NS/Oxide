@@ -217,7 +217,7 @@ pub(crate) fn payload_block_accepts(block: i16, payload: &CarriedPayload) -> boo
 pub(crate) fn insert_into_payload_conveyor(
     world: &DynamicWorld,
     carrier: &EnemyUnit,
-    payload: CarriedPayload,
+    payload: &CarriedPayload,
 ) -> bool {
     let position = (crate::network::combat::world_to_tile(carrier.x) << 16)
         | (crate::network::combat::world_to_tile(carrier.y) & 0xffff);
@@ -230,17 +230,16 @@ pub(crate) fn insert_into_payload_conveyor(
     if tile.team != carrier.team
         || (!tile.enabled && !matches!(tile.block, 393..=396))
         || tile.payload.is_some()
-        || !payload_fits_limit(&payload, limit)
-        || !payload_block_accepts(tile.block, &payload)
-        || (matches!(tile.block, 393..=396)
-            && !front_accepts_payload(world, &tile, &tile, &payload))
+        || !payload_fits_limit(payload, limit)
+        || !payload_block_accepts(tile.block, payload)
+        || (matches!(tile.block, 393..=396) && !front_accepts_payload(world, &tile, &tile, payload))
     {
         return false;
     }
     let Some(mut live) = world.tiles.get_mut(&tile.position) else {
         return false;
     };
-    live.payload = Some(Box::new(payload));
+    live.payload = Some(Box::new(payload.clone()));
     if matches!(live.block, 398..=401) {
         let now = *world.game_state.simulation_time.read();
         payload_conveyor::receive(&mut live, None, now);
@@ -407,10 +406,21 @@ pub(crate) fn drop_carried_build_at(
     let position = (tile_x << 16) | (tile_y & 0xffff);
     let (team, block) = (payload.tile.team, payload.tile.block);
     use crate::network::buildings::construction::{
-        block_footprint, placement_blocked_by_cores, sites,
+        block_footprint, live_team_building_count, placement_blocked_by_cores, sites, work,
     };
     let cells = block_footprint(world, position, block)?;
-    if placement_blocked_by_cores(world, position, block, team)
+    if world.wave_rules.read().block_limits.contains_key(&block) {
+        let count = live_team_building_count(world, team, block);
+        if world
+            .wave_rules
+            .read()
+            .is_over_placement_limit(block, count, team)
+        {
+            return None;
+        }
+    }
+    if (team != 0 && placement_blocked_by_cores(world, position, block, team))
+        || work::occupied_by_ground_unit(world, position, block)
         || !sites::terrain(world, team, block, position, payload.tile.rotation, &cells)
         || cells.iter().any(|&key| {
             !crate::game::content::block_placement(
@@ -726,60 +736,55 @@ pub(crate) fn apply_request_drop_payload(
     // clamped click position, also when landing on a payload acceptor.
     carrier.x = cx;
     carrier.y = cy;
-    let Some(payload) = world
-        .enemies
-        .get(&carrier.id)
-        .and_then(|unit| unit.payloads.last().cloned())
-    else {
-        return Vec::new();
-    };
-    let dropped = if insert_into_payload_conveyor(world, &carrier, payload.clone()) {
-        true
-    } else {
-        match payload {
-            CarriedPayload::Unit(unit) => drop_passenger(world, &carrier, unit),
-            CarriedPayload::Build(build) => drop_carried_build_at(world, cx, cy, build).is_some(),
-        }
-    };
-    if !dropped {
-        return Vec::new();
-    }
-    if let Some(mut live) = world.enemies.get_mut(&carrier.id) {
-        live.payloads.pop();
-    }
-    encode_payload_dropped_frame(carrier.id, cx, cy)
-        .ok()
+    drop_last(world, &carrier)
+        .map(|result| result.frame)
         .into_iter()
         .collect()
 }
 
-/// ucontrol payDrop (desktop 159.7 LExecutor.java:404-410): drop the
-/// carrier's last payload at its feet (`Call.payloadDropped`). The executor
-/// transfer timeout is enforced by the caller. Returns the
-/// `payloadDropped` frame when a payload left the hold.
-pub(crate) fn logic_unit_drop_payload(world: &DynamicWorld, carrier_id: i32) -> Option<Vec<u8>> {
-    let carrier = world.enemies.get(&carrier_id)?.clone();
-    // Java: `unit instanceof Payloadc pay` — only payload units can drop.
-    if payload_capacity(carrier.unit_type) <= 0.0 || carrier.payloads.is_empty() {
-        return None;
-    }
-    let payload = carrier.payloads.last().cloned()?;
-    let (cx, cy) = (carrier.x, carrier.y);
-    let dropped = if insert_into_payload_conveyor(world, &carrier, payload.clone()) {
+pub(crate) struct DropAttempt {
+    pub frame: Vec<u8>,
+    pub dropped: bool,
+    pub placement: Option<building_placement::PlacementChanges>,
+}
+
+/// Player clicks, logic and CommandAI all announce the attempt. Only a
+/// successful handoff or placement removes the top payload.
+pub(crate) fn drop_last(world: &DynamicWorld, carrier: &EnemyUnit) -> Option<DropAttempt> {
+    let payload = carrier.payloads.last()?;
+    let frame = encode_payload_dropped_frame(carrier.id, carrier.x, carrier.y).ok()?;
+    let mut placement = None;
+    let dropped = if insert_into_payload_conveyor(world, carrier, payload) {
+        world.game_state.extras.destruction.lock().rand.next_float();
         true
     } else {
         match payload {
-            CarriedPayload::Unit(unit) => drop_passenger(world, &carrier, unit),
-            CarriedPayload::Build(build) => drop_carried_build_at(world, cx, cy, build).is_some(),
+            CarriedPayload::Unit(unit) => drop_passenger(world, carrier, unit.clone()),
+            CarriedPayload::Build(build) => {
+                placement = drop_carried_build(world, carrier, build.clone());
+                placement.is_some()
+            }
         }
     };
-    if !dropped {
+    if dropped {
+        if let Some(mut live) = world.enemies.get_mut(&carrier.id) {
+            live.payloads.pop();
+        }
+    }
+    Some(DropAttempt {
+        frame,
+        dropped,
+        placement,
+    })
+}
+
+/// ucontrol payDrop uses the carrier's current position.
+pub(crate) fn logic_unit_drop_payload(world: &DynamicWorld, carrier_id: i32) -> Option<Vec<u8>> {
+    let carrier = world.enemies.get(&carrier_id)?.clone();
+    if payload_capacity(carrier.unit_type) <= 0. {
         return None;
     }
-    if let Some(mut live) = world.enemies.get_mut(&carrier_id) {
-        live.payloads.pop();
-    }
-    encode_payload_dropped_frame(carrier_id, cx, cy).ok()
+    drop_last(world, &carrier).map(|result| result.frame)
 }
 
 /// ucontrol payTake units branch (desktop 159.7 LExecutor.java:416-422):

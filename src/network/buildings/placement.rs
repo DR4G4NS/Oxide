@@ -538,7 +538,7 @@ mod tests {
             statuses: Vec::new(),
             velocity_x: 0.0,
             velocity_y: 0.0,
-            elevation: 0.0,
+            elevation: 1.0,
             payloads: Vec::new(),
             flag: 0.0,
             items: Vec::new(),
@@ -914,6 +914,143 @@ mod tests {
     }
 
     #[test]
+    fn building_drops_validate_carrier_collisions_water_and_team_placement_limits() {
+        use crate::{
+            game::content::{block_health, block_placement},
+            network::{codec::Writes, economy::payload::logic_unit_drop_payload},
+        };
+        let mut bytes = vec![];
+        let mut allowed = 0;
+        let mut count = 0;
+        for mode in 0..10 {
+            for rotation in 0..4 {
+                let mut w = test_world();
+                w.floors = vec![if mode == 6 { 21 } else { 33 }; (w.width * w.height) as usize];
+                let origin = pos(40, 40);
+                w.wave_rules.write().editor = mode == 4;
+                let mut carrier = mega(10, 320., 320.);
+                carrier.unit_type = 24;
+                carrier.elevation = if mode == 8 { 0. } else { 1. };
+                w.enemies.insert(10, carrier);
+                if mode == 7 {
+                    insert_building(&w, 40, 40, 216, 1);
+                }
+                if matches!(mode, 1 | 2 | 9) {
+                    let mut other = dagger(
+                        11,
+                        if mode == 9 { 328. } else { 320. },
+                        320.,
+                        0.,
+                        UnitAuthority::DefaultAi,
+                    );
+                    if mode == 2 {
+                        other.unit_type = 11;
+                    }
+                    if mode == 1 {
+                        other.team = 2;
+                    }
+                    w.enemies.insert(11, other);
+                }
+                for block in 0..447 {
+                    if !block_placement(block).can_pick_up {
+                        continue;
+                    }
+                    if matches!(mode, 3 | 4) {
+                        insert_building(&w, 10, 10, block, 1);
+                        w.wave_rules.write().block_limits.insert(block, 1);
+                    }
+                    if mode == 5 {
+                        w.wave_rules.write().banned_blocks = vec![block];
+                    }
+                    give_wall(
+                        &w,
+                        10,
+                        DynamicTile {
+                            block,
+                            rotation,
+                            team: 1,
+                            health: block_health(block),
+                            config: vec![0],
+                            ..Default::default()
+                        },
+                    );
+                    let frame = if rotation % 2 == 0 {
+                        apply_request_drop_payload(&w, &player_for(10), 320., 320.)
+                            .pop()
+                            .unwrap()
+                    } else {
+                        logic_unit_drop_payload(&w, 10).unwrap()
+                    };
+                    bytes.write_s(block).unwrap();
+                    let dropped = w.enemies.get(&10).unwrap().payloads.is_empty();
+                    bytes.write_bool(dropped).unwrap();
+                    let packet = crate::network::codec::read_tcp_packet(frame.as_slice()).unwrap();
+                    bytes.write_i(packet.len() as i32).unwrap();
+                    bytes.extend(packet);
+                    if dropped {
+                        let tile = remove_building_from_world(&w, origin).unwrap();
+                        assert_eq!((tile.block, tile.rotation, tile.team), (block, rotation, 1));
+                        assert!(tile
+                            .occupied
+                            .iter()
+                            .all(|p| !w.tile_footprint.contains_key(p)));
+                        allowed += 1;
+                    } else {
+                        w.enemies.get_mut(&10).unwrap().payloads.clear();
+                    }
+                    if matches!(mode, 3 | 4) {
+                        remove_building_from_world(&w, pos(10, 10)).unwrap();
+                    }
+                    count += 1;
+                }
+            }
+        }
+        assert_eq!((count, allowed), (9600, 4148));
+        if let Some(dir) = std::env::var_os("OXIDE_CARRY_FIXTURES") {
+            std::fs::write(std::path::Path::new(&dir).join("landing.bin"), bytes).unwrap();
+        }
+    }
+
+    #[test]
+    fn blocked_logic_drop_starts_the_shared_transfer_delay() {
+        let world = test_world();
+        let site = insert_building(&world, 10, 10, 216, 1);
+        world.enemies.insert(10, mega(10, 80., 80.));
+        give_wall(
+            &world,
+            10,
+            DynamicTile {
+                block: 216,
+                team: 1,
+                health: 80.,
+                ..Default::default()
+            },
+        );
+        let view = crate::logic::WorldView {
+            world: &world,
+            processor_pos: pos(8, 8),
+            out: &crate::network::outbound::NOOP,
+        };
+        let mut state = crate::logic::ExecutorState::new(
+            crate::logic::compile("ucontrol payDrop 0 0 0 0 0").unwrap(),
+            vec![],
+        );
+        state.bound_unit = Some(10);
+        state.exec_time = 90.;
+        view.ucontrol_paydrop(&mut state);
+        assert_eq!(world.enemies.get(&10).unwrap().payloads.len(), 1);
+        remove_building_from_world(&world, site).unwrap();
+        state.exec_time = 179.;
+        view.ucontrol_paydrop(&mut state);
+        assert_eq!(world.enemies.get(&10).unwrap().payloads.len(), 1);
+        assert!(!world.tiles.contains_key(&site));
+        state.exec_time = 180.;
+        view.ucontrol_paydrop(&mut state);
+        assert!(world.enemies.get(&10).unwrap().payloads.is_empty());
+        assert_eq!(world.tiles.get(&site).unwrap().block, 216);
+    }
+
+    #[test]
     fn hidden_block_whole_pickup_is_rejected() {
         let world = test_world();
         let origin = insert_building(&world, 5, 5, 1, 1); // spawn, BuildVisibility.hidden
@@ -1033,7 +1170,10 @@ mod tests {
         };
         give_wall(&world, 12, wall);
         insert_building(&world, 10, 10, 216, 1);
-        assert!(apply_request_drop_payload(&world, &player_for(12), 80.0, 80.0).is_empty());
+        assert_eq!(
+            apply_request_drop_payload(&world, &player_for(12), 80., 80.).len(),
+            1
+        );
         assert_eq!(world.enemies.get(&12).unwrap().payloads.len(), 1);
     }
 

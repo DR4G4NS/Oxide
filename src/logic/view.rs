@@ -556,9 +556,7 @@ impl<'a> WorldView<'a> {
     /// Official `ucontrol payDrop` (desktop 159.7 LExecutor.java:404-410):
     /// gated by the executor's per-unit transfer timeout
     /// (`LExecutor.timeoutDone`, LogicAI.transferDelay = 60 * 1.5 game
-    /// ticks); drops the last carried payload under the unit. Java updates
-    /// the timeout only when a payload was actually held; the port mirrors
-    /// that by updating it only when the drop succeeded.
+    /// ticks). A blocked attempt with cargo also starts the timeout.
     pub fn ucontrol_paydrop(&self, state: &mut ExecutorState) {
         let Some(unit_id) = state.bound_unit else {
             return;

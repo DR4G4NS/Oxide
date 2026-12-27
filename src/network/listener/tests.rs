@@ -5963,6 +5963,9 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     let mega_spec = enemy_spec(22).unwrap();
     mega.id = 3_000_022;
     mega.unit_type = 22;
+    // This body was cloned from a grounded Mace. A flying Mega must
+    // clear the footprint of the wall it is about to unload.
+    mega.elevation = 1.0;
     mega.entity_class = mega_spec.entity_class;
     mega.x = f32::from((wall_position >> 16) as i16) * 8.0;
     mega.y = f32::from(wall_position as i16) * 8.0;
