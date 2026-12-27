@@ -72,7 +72,7 @@ pub(crate) fn simulate_remaining(
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
     let mut changed = false;
-    changed |= tick_weather(world, delta);
+    changed |= super::weather::advance(world, delta);
     changed |= crate::network::fog::update(world, delta);
     changed |= tick_objectives(world, out, delta);
     changed |= clamp_map_area(world);
@@ -175,19 +175,6 @@ fn player_take_item(world: &DynamicWorld, id: i32, item: i16, amount: i32) -> bo
     session.carried_item = item;
     session.carried_amount = session.carried_amount.saturating_add(amount);
     true
-}
-
-fn tick_weather(world: &DynamicWorld, delta: f32) -> bool {
-    let mut weather = world.game_state.extras.weather.write();
-    if weather.is_empty() {
-        return false;
-    }
-    for entry in weather.iter_mut() {
-        entry.remaining = (entry.remaining - delta).max(0.0);
-    }
-    let before = weather.len();
-    weather.retain(|entry| entry.remaining > 0.0);
-    before != weather.len()
 }
 
 fn tick_objectives(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {

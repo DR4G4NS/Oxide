@@ -32,6 +32,7 @@ pub enum LObject {
     Item(i16),
     Block(i16),
     Liquid(i16),
+    Weather(i16),
     /// Team content reference (`LVar.team()` instanceof Team).
     Team(u8),
     /// String value (print/printflush and set).
@@ -793,6 +794,7 @@ fn image_content_packed(value: &LVar) -> i32 {
         (true, LObject::Item(id)) => return i32::from(*id) << 5,
         (true, LObject::Block(id)) => return (i32::from(*id) << 5) | 1,
         (true, LObject::Liquid(id)) => return (i32::from(*id) << 5) | 4,
+        (true, LObject::Weather(id)) => return (i32::from(*id) << 5) | 7,
         (true, LObject::UnitType(id)) => return (i32::from(*id) << 5) | 6,
         (true, LObject::Str(name)) => name.as_str(),
         (true, LObject::Unit(id)) => {
@@ -1962,6 +1964,9 @@ pub fn java_double_to_string(value: f64) -> String {
 pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
     match &value.objval {
         LObject::Item(id) => item_name_from_id(*id).unwrap_or("[object]").to_string(),
+        LObject::Weather(id) => crate::game::weather::get(*id)
+            .map_or("[object]", |w| w.name)
+            .to_string(),
         LObject::Liquid(id) => liquid_name_from_id(*id).unwrap_or("[object]").to_string(),
         LObject::Block(id) => crate::game::block_names::block_name_from_id(*id)
             .unwrap_or("[object]")
@@ -2011,31 +2016,12 @@ pub fn lvar_bool(value: &LVar) -> bool {
     }
 }
 
-/// Resolve a weather content id from a logic operand (`@rain`, numeric id).
+/// LExecutor checks the actual Weather object. Numbers, strings and
+/// undefined variables are not weather, even if their value looks like an ID.
 fn weather_id_from_lvar(value: &LVar) -> i16 {
-    if value.isobj {
-        if let LObject::Str(name) = &value.objval {
-            return weather_id_from_name(name);
-        }
-    }
-    let named = weather_id_from_name(&value.name);
-    if named >= 0 {
-        named
-    } else {
-        value.numval as i16
-    }
-}
-
-fn weather_id_from_name(name: &str) -> i16 {
-    let key = name.trim().trim_start_matches('@').to_ascii_lowercase();
-    match key.as_str() {
-        "snow" | "snowing" => 0,
-        "rain" => 1,
-        "sandstorm" => 2,
-        "sporestorm" | "spores" => 3,
-        "fog" => 4,
-        "suspendparticles" | "suspend-particles" => 5,
-        _ => key.parse().unwrap_or(-1),
+    match value.objval {
+        LObject::Weather(id) if value.isobj => id,
+        _ => -1,
     }
 }
 

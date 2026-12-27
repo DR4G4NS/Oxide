@@ -401,6 +401,7 @@ impl NetworkListener {
         }
         crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
         crate::network::wire::persistence::apply_loaded_fires(&world, &loaded.fires);
+        crate::network::wire::weather::restore_checkpoint(&world, loaded.weather);
         *world.game_state.game_stats.write() = loaded.game_stats;
         if let Some(items) = loaded.core_items {
             *world.game_state.core_items.write() = items.clone();

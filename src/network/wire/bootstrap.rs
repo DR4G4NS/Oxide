@@ -557,6 +557,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
     crate::network::simulation::units::builder::prebuild::sort_plans(&world);
     *world.strategy.fog.write() = exploration;
     crate::network::fog::update(&world, 3.);
+    crate::network::simulation::weather::play(&world);
     Ok(world)
 }
 

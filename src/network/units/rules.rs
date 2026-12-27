@@ -371,6 +371,7 @@ pub(crate) struct WaveRules {
     /// Rules.env (Rules.java): map environment flags for core compatibility.
     pub(crate) env: i32,
     pub(crate) planet: String,
+    pub(crate) weather: Vec<crate::game::weather::Schedule>,
     pub(crate) attributes: std::collections::BTreeMap<String, f32>,
     pub(crate) unit_cost_multiplier: f32,
     pub(crate) build_cost_multiplier: f32,
@@ -484,6 +485,7 @@ impl Default for WaveRules {
             editor: false,
             env: crate::game::unit_types::RULES_ENV_DEFAULT,
             planet: String::from("serpulo"),
+            weather: Vec::new(),
             attributes: Default::default(),
             unit_cost_multiplier: 1.0,
             build_cost_multiplier: 1.0,
@@ -970,6 +972,7 @@ impl WaveRules {
             }
             "editor" => self.editor = flag()?,
             "env" => self.env = integer()?,
+            "weather" => self.weather = crate::game::weather::schedules(value, true)?,
             "attributes" => self.attributes = parse_attributes(value)?,
             "unitCostMultiplier" => {
                 self.unit_cost_multiplier = number().ok_or("expected a finite number")?
@@ -1365,6 +1368,12 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     );
     insert_bool(&mut root, "editor", rules.editor);
     insert_i64(&mut root, "env", i64::from(rules.env));
+    if !rules.weather.is_empty() || root.contains_key("weather") {
+        root.insert(
+            "weather".into(),
+            serde_json::Value::Array(rules.weather.iter().map(|w| w.json()).collect()),
+        );
+    }
     if !rules.attributes.is_empty() || root.contains_key("attributes") {
         let mut values = serde_json::Map::new();
         for (name, amount) in &rules.attributes {
@@ -2058,6 +2067,10 @@ pub(crate) fn parse_wave_rules_with_defaults(
             disable_unit_cap: flag("disableUnitCap", false),
             unit_factory_activation_delay: mult("unitFactoryActivationDelay", 0.0),
             editor: flag("editor", defaults.editor),
+            weather: value
+                .get("weather")
+                .and_then(|v| crate::game::weather::schedules(v, false).ok())
+                .unwrap_or_else(|| defaults.weather.clone()),
             attributes: value
                 .get("attributes")
                 .and_then(|v| parse_attributes(v).ok())

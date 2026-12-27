@@ -4401,3 +4401,55 @@ mod locate_tests;
 
 #[path = "controller_tests.rs"]
 mod controller_tests;
+
+#[test]
+fn weather_instructions_require_privilege_and_preserve_weather_objects() {
+    use crate::network::simulation::weather::advance;
+    let world = Arc::new(logic_test_world("weather"));
+    let pos = 10 << 16 | 10;
+    let code="set kind @rain\nweathersense prior kind\nweatherset kind true\nweathersense result @rain\nweathersense numeric 1\nweathersense string \"rain\"";
+    privileged_tick(&world, pos, code, false);
+    assert!(world.game_state.extras.weather.read().entries.is_empty());
+    let state = privileged_tick(&world, pos, code, true);
+    assert_eq!(var_num(&state, "prior"), 0.);
+    assert_eq!(var_num(&state, "result"), 1.);
+    assert_eq!(var_num(&state, "numeric"), 0.);
+    assert_eq!(var_num(&state, "string"), 0.);
+    let original = world.game_state.extras.weather.read().entries[0].clone();
+    assert_eq!((original.weather_id, original.remaining), (1, 240.));
+    assert_eq!(world.game_state.extras.take_calls().len(), 1);
+    advance(&world, 1.);
+    privileged_tick(
+        &world,
+        pos,
+        "weatherset @rain false\nweatherset 2 true\nweatherset @missing true",
+        true,
+    );
+    assert_eq!(
+        world.game_state.extras.weather.read().entries[0].remaining,
+        239.
+    );
+    let state = privileged_tick(&world, pos, code, true);
+    assert_eq!(var_num(&state, "prior"), 1.);
+    let refreshed = world.game_state.extras.weather.read().entries[0].clone();
+    assert_eq!(refreshed.remaining, 240.);
+    assert_eq!(refreshed.entity_id, original.entity_id);
+    assert_eq!(refreshed.wind, original.wind);
+    assert!(world.game_state.extras.take_calls().is_empty());
+    advance(&world, 240.);
+    assert_eq!(
+        var_num(
+            &privileged_tick(&world, pos, "weathersense result @rain", true),
+            "result"
+        ),
+        1.
+    );
+    advance(&world, 1.);
+    assert_eq!(
+        var_num(
+            &privileged_tick(&world, pos, "weathersense result @rain", true),
+            "result"
+        ),
+        0.
+    );
+}

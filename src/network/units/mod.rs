@@ -1260,6 +1260,7 @@ mod command_queue_tests {
             game_stats: Default::default(),
             puddles: Vec::new(),
             fires: Vec::new(),
+            weather: None,
             rules_json: String::new(),
             static_fog: None,
         };

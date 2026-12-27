@@ -46,20 +46,11 @@ pub(super) fn ambient(w: &DynamicWorld, attr: i8) -> f32 {
         .extras
         .weather
         .read()
+        .entries
         .iter()
-        .filter(|entry| entry.remaining > 0.)
         .fold(base, |v, state| {
-            let amount = match (state.weather_id, attr) {
-                (1, 2) => 0.2,
-                (2, 2) => -0.1,
-                (4, 2) => 0.05,
-                (3, 1) => 1.,
-                (0 | 3, 4) => -0.15,
-                (1, 4) => -0.2,
-                (2, 4) => -0.1,
-                (4, 4) => -0.3,
-                _ => 0.,
-            };
-            v + amount * state.intensity
+            let amount = crate::game::weather::get(state.weather_id)
+                .map_or(0., |spec| spec.attrs[attr as usize]);
+            v + amount * state.opacity
         })
 }

@@ -364,6 +364,7 @@ pub fn spawn_runtime_commands(
                             &world,
                             &loaded.fires,
                         );
+                        crate::network::wire::weather::restore_checkpoint(&world, loaded.weather);
                         *world.strategy.fog.write() = loaded.static_fog.unwrap_or_default();
                         crate::network::fog::update(&world, 3.);
                         world.restore_payload_ids();

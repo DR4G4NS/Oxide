@@ -699,7 +699,8 @@ pub(super) fn units_for_view(
     // `Fire.writeSync` = f lifetime, TypeIO.writeTile (i packed pos), f time,
     // f x, f y (JAR-verified via javap on the official desktop.jar).
     let fires = world.puddles.fire_snapshot();
-    if enemies.is_empty() && puddles.is_empty() && fires.is_empty() {
+    let weather = world.game_state.extras.weather.read().entries.clone();
+    if enemies.is_empty() && puddles.is_empty() && fires.is_empty() && weather.is_empty() {
         return Ok(Vec::new());
     }
     let (core_x, core_y) = core_world(world);
@@ -802,6 +803,25 @@ pub(super) fn units_for_view(
         entities.write_i(fire.entity_id)?;
         entities.write_b(FIRE_ENTITY_CLASS_ID)?;
         write_fire_sync(&mut entities, *position, fire)?;
+        batch_count += 1;
+        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
+            let data_len = i16::try_from(entities.len())
+                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
+            let amount = i16::try_from(batch_count)
+                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
+            let mut payload = Vec::with_capacity(entities.len() + 4);
+            payload.write_s(amount)?;
+            payload.write_s(data_len)?;
+            payload.extend_from_slice(&entities);
+            payloads.push(payload);
+            entities.clear();
+            batch_count = 0;
+        }
+    }
+    for entry in &weather {
+        entities.write_i(entry.entity_id)?;
+        entities.write_b(super::weather::CLASS_ID)?;
+        super::weather::write_sync(&mut entities, entry)?;
         batch_count += 1;
         if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
             let data_len = i16::try_from(entities.len())

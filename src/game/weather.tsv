@@ -1,0 +1,7 @@
+# id	name	duration	status	status_duration	air	ground	force	heat	spores	water	oil	light	sand	steam
+0	snowing	36000.0	0	120.0	true	true	0.0	0.0	0.0	0.0	0.0	-0.15	0.0	0.0
+1	rain	36000.0	6	120.0	true	true	0.0	0.0	0.0	0.2	0.0	-0.2	0.0	0.0
+2	sandstorm	25200.0	0	120.0	true	true	0.1	0.0	0.0	-0.1	0.0	-0.1	0.0	0.0
+3	sporestorm	25200.0	11	120.0	true	false	0.1	0.0	1.0	0.0	0.0	-0.15	0.0	0.0
+4	fog	54000.0	0	120.0	true	true	0.0	0.0	0.0	0.05	0.0	-0.3	0.0	0.0
+5	suspend-particles	36000.0	0	120.0	true	false	0.0	0.0	0.0	0.0	0.0	0.0	0.0	0.0

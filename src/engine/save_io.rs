@@ -1048,8 +1048,11 @@ fn write_msav_entities_region_with_units(
     let fires = runtime
         .map(|world| world.puddles.fire_snapshot())
         .unwrap_or_default();
+    let weather = runtime
+        .map(|w| w.game_state.extras.weather.read().entries.clone())
+        .unwrap_or_default();
     out.extend_from_slice(
-        &((enemy_units.len() + puddles.len() + fires.len()) as i32).to_be_bytes(),
+        &((enemy_units.len() + puddles.len() + fires.len() + weather.len()) as i32).to_be_bytes(),
     );
     for unit in enemy_units {
         // Preserve each generated subclass. Substituting UnitEntity loses
@@ -1101,6 +1104,9 @@ fn write_msav_entities_region_with_units(
         write_fire_sync(&mut chunk, position, &fire)?;
         out.extend_from_slice(&(chunk.len() as i32).to_be_bytes());
         out.extend_from_slice(&chunk);
+    }
+    for entry in &weather {
+        crate::network::wire::weather::write_chunk(&mut out, entry)?;
     }
     Ok(out)
 }

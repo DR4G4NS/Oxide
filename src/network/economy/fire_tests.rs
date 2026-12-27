@@ -4,7 +4,7 @@ use crate::network::buildings::puddles::ignite;
 use crate::network::codec::Writes;
 use crate::network::outbound::NOOP;
 use crate::network::wire::encode::{encode_enemy_entity_snapshots, FIRE_ENTITY_CLASS_ID};
-use crate::state::game_state::WeatherEntry;
+use crate::state::weather::WeatherEntry;
 
 #[test]
 fn fire_lifecycle_and_complete_sync_bodies_on_ground_and_buildings() {
@@ -35,11 +35,22 @@ fn fire_lifecycle_and_complete_sync_bodies_on_ground_and_buildings() {
             world.tiles.insert(pos, t);
         }
         if mode == 5 {
-            world.game_state.extras.weather.write().push(WeatherEntry {
-                weather_id: 1,
-                intensity: 1.0,
-                remaining: 600.0,
-            });
+            world
+                .game_state
+                .extras
+                .weather
+                .write()
+                .entries
+                .push(WeatherEntry {
+                    entity_id: 1001,
+                    opacity: 1.,
+                    effect_time: 0.,
+                    wind: (1., 0.),
+                    position: (0., 0.),
+                    weather_id: 1,
+                    intensity: 1.0,
+                    remaining: 600.0,
+                });
         }
         if mode == 6 {
             world.wave_rules.write().fires_enabled = false;
@@ -67,17 +78,44 @@ fn fire_lifecycle_and_complete_sync_bodies_on_ground_and_buildings() {
             let batches = encode_enemy_entity_snapshots(&world).unwrap();
             let count = world.puddles.fires.len();
             data.write_i(count as i32).unwrap();
+            // The rain case carries both types in one snapshot. Walk the
+            // declared records and check the entire frame for every tick.
             let mut copied = 0;
+            let mut weather = 0;
             for bytes in batches {
-                let (chunks, remainder) = bytes[4..].as_chunks::<25>();
-                for entity in chunks {
-                    assert_eq!(entity[4], FIRE_ENTITY_CLASS_ID);
-                    data.extend_from_slice(&entity[5..]);
-                    copied += 1;
+                let records = u16::from_be_bytes(bytes[..2].try_into().unwrap());
+                let size = u16::from_be_bytes(bytes[2..4].try_into().unwrap());
+                let mut entities = &bytes[4..];
+                assert_eq!(entities.len(), usize::from(size));
+                for _ in 0..records {
+                    match entities[4] {
+                        FIRE_ENTITY_CLASS_ID => {
+                            data.extend_from_slice(&entities[5..25]);
+                            entities = &entities[25..];
+                            copied += 1;
+                        }
+                        crate::network::wire::weather::CLASS_ID => {
+                            let mut expected = Vec::new();
+                            let rain = world.game_state.extras.weather.read();
+                            let entry = &rain.entries[weather];
+                            expected.write_i(entry.entity_id).unwrap();
+                            expected
+                                .write_b(crate::network::wire::weather::CLASS_ID)
+                                .unwrap();
+                            crate::network::wire::weather::write_sync(&mut expected, entry)
+                                .unwrap();
+                            entities = entities
+                                .strip_prefix(expected.as_slice())
+                                .expect("full rain body");
+                            weather += 1;
+                        }
+                        id => panic!("unexpected entity class {id}"),
+                    }
                 }
-                assert!(remainder.is_empty());
+                assert!(entities.is_empty());
             }
             assert_eq!(count, copied);
+            assert_eq!(weather, usize::from(mode == 5));
             data.write_f(world.tiles.get(&pos).map_or(-1.0, |b| b.health))
                 .unwrap();
             data.write_i(world.projectiles.len() as i32).unwrap();

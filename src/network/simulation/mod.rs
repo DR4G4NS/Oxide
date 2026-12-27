@@ -489,6 +489,7 @@ pub fn update_pvp_auto_pause(world: &DynamicWorld) {
 
 pub(crate) mod logic;
 pub(crate) mod remaining;
+pub(crate) mod weather;
 pub(crate) use logic::{empty_logic_program, logic_config_hash};
 pub use logic::{
     simulate_logic, simulate_logic_control_leases, simulate_logic_fire, simulate_logic_mining,
@@ -613,6 +614,7 @@ pub fn spawn_world_simulation(
             dirty |= crate::network::combat::advance_turret_rounds(&world, &connections, delta);
             dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);
             dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
+            dirty |= weather::schedule(&world, delta);
             dirty |= teams::update(&world, &connections);
             dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
                 accept_logistics_item_from(world, position, item, source, 0)

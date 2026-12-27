@@ -125,7 +125,7 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
     )
 }
 
-/// Reconstruct units, fires and puddles from `SaveVersion.readWorldEntities`.
+/// Reconstruct weather, units, fires and puddles from `SaveVersion.readWorldEntities`.
 ///
 /// Framing follows desktop.jar 158.1:
 /// - v4–v5 (`LegacySaveVersion2`): count i32, chunk length u16, classId + body (no id)
@@ -215,6 +215,9 @@ fn apply_msav_world_entity_section(
         };
         let body = if serialized_ids { &rest[4..] } else { rest };
         match slot {
+            WorldEntitySlot::Weather => {
+                crate::network::wire::weather::restore_entity(world, assigned_id, body)?
+            }
             WorldEntitySlot::Fire => restore_fire(world, assigned_id, body)?,
             WorldEntitySlot::Puddle => restore_puddle(world, assigned_id, body)?,
             WorldEntitySlot::Unit => {
@@ -263,6 +266,7 @@ enum WorldEntitySlot {
     Skip,
     Fire,
     Puddle,
+    Weather,
     Unit,
 }
 
@@ -282,9 +286,10 @@ fn vanilla_entity_slot(class_id: u8) -> WorldEntitySlot {
     match class_id {
         10 => WorldEntitySlot::Fire,
         13 => WorldEntitySlot::Puddle,
+        crate::network::wire::weather::CLASS_ID => WorldEntitySlot::Weather,
         0 | 2 | 3 | 4 | 5 | 16 | 17 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 29 | 30 | 31 | 32 | 33
         | 36 | 39 | 43 | 45 | 46 | 49 => WorldEntitySlot::Unit,
-        6 | 7 | 8 | 9 | 11 | 12 | 14 | 15 | 28 | 35 | 42 => WorldEntitySlot::Skip,
+        6 | 7 | 8 | 9 | 11 | 12 | 15 | 28 | 35 | 42 => WorldEntitySlot::Skip,
         _ => WorldEntitySlot::Unknown,
     }
 }
@@ -293,6 +298,7 @@ fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
     match name {
         "Fire" | "fire" => WorldEntitySlot::Fire,
         "Puddle" | "puddle" => WorldEntitySlot::Puddle,
+        "WeatherState" | "weather-state" => WorldEntitySlot::Weather,
         "Building"
         | "building"
         | "Bullet"
@@ -305,8 +311,6 @@ fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
         | "launch-core"
         | "Player"
         | "player"
-        | "WeatherState"
-        | "weather-state"
         | "LaunchPayload"
         | "launch-payload"
         | "PosTeam"

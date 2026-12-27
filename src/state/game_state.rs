@@ -107,7 +107,7 @@ pub struct WorldExtras {
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
     pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledRound>>,
     pub(crate) laser_arcs: Mutex<Vec<super::weapons::LaserArc>>,
-    pub weather: RwLock<Vec<WeatherEntry>>,
+    pub(crate) weather: RwLock<super::weather::WeatherState>,
     pub objectives: RwLock<Vec<MapObjective>>,
     pub markers_json: RwLock<String>,
     pub pending_calls: Mutex<Vec<Vec<u8>>>,
@@ -231,13 +231,6 @@ pub struct GroundItem {
 }
 
 #[derive(Clone, Debug)]
-pub struct WeatherEntry {
-    pub weather_id: i16,
-    pub intensity: f32,
-    pub remaining: f32,
-}
-
-#[derive(Clone, Debug)]
 pub struct MapObjective {
     pub kind: MapObjectiveKind,
     pub complete: bool,
@@ -284,7 +277,7 @@ pub enum MapObjectiveKind {
 impl Default for WorldExtras {
     fn default() -> Self {
         Self {
-            weather: RwLock::new(Vec::new()),
+            weather: Default::default(),
             objectives: RwLock::new(Vec::new()),
             markers_json: RwLock::new("{}".to_string()),
             pending_calls: Mutex::new(Vec::new()),

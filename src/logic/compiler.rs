@@ -1355,6 +1355,9 @@ impl Assembler {
         }
         if !self.name_map.contains_key(&token) {
             if let Some(name) = token.strip_prefix('@') {
+                if let Some(id) = crate::game::weather::find(name) {
+                    return Expr::Content(LObject::Weather(id));
+                }
                 if let Some(id) = try_item_id_from_name(name) {
                     return Expr::Content(LObject::Item(id));
                 }

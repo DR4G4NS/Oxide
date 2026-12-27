@@ -13,6 +13,7 @@ pub mod reactor;
 pub mod status;
 pub mod turrets;
 pub mod unit_types;
+pub(crate) mod weather;
 
 /// Arc Position.within compares squared distances and excludes the boundary.
 pub(crate) fn within(x: f32, y: f32, tx: f32, ty: f32, range: f32) -> bool {

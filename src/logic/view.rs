@@ -1106,51 +1106,16 @@ impl<'a> WorldView<'a> {
         self.world.logic_flags.get(key).map(|v| *v).unwrap_or(0.0)
     }
 
-    /// Official SenseWeatherI: true when a weather id is currently active.
     pub fn weather_active(&self, weather_id: i16) -> bool {
         self.world
             .game_state
             .extras
             .weather
             .read()
-            .iter()
-            .any(|entry| entry.weather_id == weather_id && entry.remaining > 0.0)
+            .active(weather_id)
     }
-
-    /// Official SetWeatherI: create/refresh or fade out a weather instance.
     pub fn set_weather(&self, weather_id: i16, enabled: bool) {
-        if weather_id < 0 {
-            return;
-        }
-        const FADE_TICKS: f32 = 60.0 * 4.0;
-        const LIFE_TICKS: f32 = 60.0 * 60.0;
-        let mut weather = self.world.game_state.extras.weather.write();
-        if enabled {
-            if let Some(entry) = weather
-                .iter_mut()
-                .find(|entry| entry.weather_id == weather_id)
-            {
-                entry.remaining = entry.remaining.max(LIFE_TICKS);
-                entry.intensity = entry.intensity.max(1.0);
-            } else {
-                weather.push(crate::state::game_state::WeatherEntry {
-                    weather_id,
-                    intensity: 1.0,
-                    remaining: LIFE_TICKS,
-                });
-                if let Ok(frame) = crate::network::wire::calls::encode_create_weather_frame(
-                    weather_id, 1.0, LIFE_TICKS, 1.0, 0.0,
-                ) {
-                    drop(weather);
-                    self.world.game_state.extras.queue_call(frame);
-                }
-            }
-        } else if let Some(entry) = weather
-            .iter_mut()
-            .find(|entry| entry.weather_id == weather_id)
-        {
-            entry.remaining = entry.remaining.min(FADE_TICKS);
-        }
+        crate::network::simulation::weather::set(self.world, weather_id, enabled);
     }
 
     /// spawn: create a unit on the resolved team at logic tile (x, y) with the

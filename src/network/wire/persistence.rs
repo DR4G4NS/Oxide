@@ -203,6 +203,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 game_stats: crate::state::game_state::GameStats::default(),
                 puddles: Vec::new(),
                 fires: Vec::new(),
+                weather: None,
                 rules_json: String::new(),
                 static_fog: None,
             })
@@ -233,6 +234,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_game_stats,
         saved_puddles,
         saved_fires,
+        saved_weather,
         saved_rules_json,
         static_fog,
     ) = match saved {
@@ -267,6 +269,12 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     .logic_flags
                     .iter()
                     .any(|(name, value)| name.len() > 64 || !value.is_finite())
+                || saved.weather.as_ref().is_some_and(|v| {
+                    !v.valid()
+                        || v.entries
+                            .iter()
+                            .any(|entry| saved.enemies.iter().any(|u| u.id == entry.entity_id))
+                })
                 || saved.fires.len() > 65536
                 || saved.fires.iter().any(|(position, fire)| {
                     !fire.valid()
@@ -349,6 +357,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.game_stats,
                 saved.puddles,
                 saved.fires,
+                saved.weather,
                 saved.rules_json,
                 saved
                     .static_fog
@@ -379,6 +388,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             crate::state::game_state::GameStats::default(),
             Vec::new(),
             Vec::new(),
+            None,
             String::new(),
             None,
         ),
@@ -802,6 +812,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         game_stats: saved_game_stats,
         puddles: saved_puddles,
         fires: saved_fires,
+        weather: saved_weather,
         rules_json: saved_rules_json,
         static_fog,
     })
@@ -1076,6 +1087,7 @@ pub fn snapshot_persisted_world(
         game_stats: state.game_stats.read().clone(),
         puddles: puddle_snapshot,
         fires: puddles.fire_snapshot(),
+        weather: Some(state.extras.weather.read().clone()),
         static_fog: cores.exploration(),
         rules_json,
     };

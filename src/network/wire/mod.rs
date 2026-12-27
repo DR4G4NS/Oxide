@@ -4,6 +4,7 @@
 pub(crate) mod calls;
 pub(crate) mod encode;
 pub(crate) mod visibility;
+pub(crate) mod weather;
 pub(crate) use encode::{
     batch_block_snapshot_entries, block_snapshot_requires_world, coalesce_build_health,
     encode_block_snapshot, encode_block_snapshot_entry, encode_block_snapshots,
