@@ -60,6 +60,7 @@ fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> Placeme
         .get(&position)
         .map(|t| (occupied_cells(position, &t), t.block, t.generation, t.team))
     {
+        refresh_neighbors(world, &cells, false);
         if crate::game::content::block_stats(block).update {
             world
                 .game_state
@@ -243,6 +244,35 @@ fn occupied_cells(origin: i32, tile: &crate::network::world::DynamicTile) -> Vec
     }
 }
 
+/// TilePreChange runs while the old solid tile still occupies the map.
+/// Its four neighbors retain the proximity penalty. The cells of the
+/// changed building are packed again after the change.
+fn refresh_neighbors(world: &DynamicWorld, cells: &[i32], removed_wall: bool) {
+    let mut remembered = world.strategy.near_solid.write();
+    if remembered.is_empty() && !removed_wall {
+        return;
+    }
+    let index = |x: i32, y: i32| {
+        (x >= 0 && y >= 0 && x < world.width && y < world.height)
+            .then(|| (x + y * world.width) as usize)
+    };
+    if removed_wall {
+        for &p in cells {
+            let (x, y) = (p >> 16, i32::from(p as i16));
+            remembered.extend(
+                [(x - 1, y), (x, y + 1), (x + 1, y), (x, y - 1)]
+                    .into_iter()
+                    .filter_map(|(x, y)| index(x, y)),
+            );
+        }
+    }
+    for &p in cells {
+        if let Some(i) = index(p >> 16, i32::from(p as i16)) {
+            remembered.remove(&i);
+        }
+    }
+}
+
 /// P1-D1: shared teardown for every path that retires a live building.
 /// When `remove_tile` is true the origin is erased from `tiles` and its
 /// footprint cells are cleared; when false the tile may be tombstoned in
@@ -262,6 +292,9 @@ fn retire_building(
     super::activity::neighbors(world, origin, tile.block, None);
     world.weapon_aims.remove(&(true, origin));
     let cells = occupied_cells(origin, tile);
+    let wall = crate::game::content::building_check_solid(tile.block, tile.door_open)
+        && !crate::game::content::block_navigation(tile.block).team_passable;
+    refresh_neighbors(world, &cells, wall);
     power::disconnect_building(world, origin);
     world.building_commands.remove(&origin);
     if let Some((_, state)) = world.logic_executors.remove(&origin) {

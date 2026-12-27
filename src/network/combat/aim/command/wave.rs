@@ -104,12 +104,7 @@ fn acquire(
     let at = (search.unit.x, search.unit.y);
     let scan = due(&mut tracking.scan_time, now, tracking.main.is_some());
     let main = if !scan {
-        let kept = search.recall(tracking.main);
-        if kept.is_none() && tracking.main.is_some() {
-            // AIController.targetInvalidated resets the timer into the future.
-            tracking.scan_time = now + 1.;
-        }
-        kept
+        search.recall_main(tracking, now)
     } else if search.flying_ai {
         flying_target(
             search,

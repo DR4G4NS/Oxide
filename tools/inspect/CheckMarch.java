@@ -21,6 +21,7 @@ import mindustry.world.blocks.defense.turrets.Turret.TurretBuild;
  * support abilities and three live guns interact for twelve seconds. */
 public final class CheckMarch {
     static int layout,tick,bodies,healed,shielded,hurt,moving,shots,records;
+    static int destroyed,switches;
     static int mounts,triggered,launched,damaged,projectiles;
     static final Set<String> failures=new LinkedHashSet<>();
     static void same(String key,float rust,float jar){
@@ -29,8 +30,12 @@ public final class CheckMarch {
             System.err.println("layout="+layout+" tick="+tick+" "+key+" Rust="+rust+" JAR="+jar);
     }
     static void run(DataInputStream in)throws Exception{
-        boolean attack=layout>=4;
+        boolean attack=layout>=4,siege=layout>=8;
+        boolean[] fallen=new boolean[3];
+        int[] previous=new int[12];
+        Arrays.fill(previous,-1);
         Groups.clear();
+        Vars.world.setGenerating(true);
         Time.clear();
         // Each layout is a new Rust world. Reset the static branch
         // counter too, so the first lightning arc uses the same seed.
@@ -51,8 +56,7 @@ public final class CheckMarch {
             guns[i]=(TurretBuild)cell.build;
             guns[i].placed();
             Blocks.duo.placeEnded(cell,null,0,null);
-            // Keep the three targets present for the entire trace.
-            guns[i].health=attack?50000:320;
+            if(!siege)guns[i].health=attack?50000:320;
             Vars.indexer.addIndex(cell);
         }
         var units=new Unit[12];
@@ -73,6 +77,7 @@ public final class CheckMarch {
             units[i]=unit;
         }
         CheckPathfinder.pack();
+        Vars.world.setGenerating(false);
         Time.time=1000;
         Time.setInternalTime(1000);
         Mathf.rand.setSeed(1123);
@@ -92,7 +97,7 @@ public final class CheckMarch {
             Groups.unit.update();
             CheckPathfinder.work();
             for(var gun:guns)
-                while(gun.acceptItem(gun,Items.copper))gun.handleItem(gun,Items.copper);
+                if(!gun.dead)while(gun.acceptItem(gun,Items.copper))gun.handleItem(gun,Items.copper);
             Groups.build.update();
             Groups.bullet.update();
             Groups.bullet.collide();
@@ -126,6 +131,15 @@ public final class CheckMarch {
                         same(tag+"warmup",in.readFloat(),m.warmup);
                         same(tag+"aimx",in.readFloat(),m.aimX);
                         same(tag+"aimy",in.readFloat(),m.aimY);
+                        if(siege)same(tag+"lock",in.readInt(),m.target instanceof Building b?b.pos():-1);
+                        if(siege && m.shoot){
+                            for(int g=0;g<guns.length;g++){
+                                if(m.target==guns[g]){
+                                    if(previous[i]>=0 && previous[i]!=g && fallen[previous[i]])switches++;
+                                    previous[i]=g;
+                                }
+                            }
+                        }
                         mounts++;
                         if(m.shoot)triggered++;
                         if(tick==720)launched+=m.totalShots;
@@ -135,6 +149,19 @@ public final class CheckMarch {
             for(int i=0;i<guns.length;i++){
                 var t=guns[i];
                 String k="gun"+i+" ";
+                if(siege){
+                    boolean live=in.readBoolean();
+                    same(k+"live",live?1:0,t.dead?0:1);
+                    if(!live){
+                        if(!fallen[i]){
+                            same(k+"shots before destruction",in.readInt(),t.totalShots);
+                            shots+=t.totalShots;
+                            destroyed++;
+                            fallen[i]=true;
+                        }
+                        continue;
+                    }
+                }
                 same(k+"target",in.readInt(),t.target instanceof Unit u?u.id:-1);
                 same(k+"ax",in.readFloat(),t.targetPos.x);
                 same(k+"ay",in.readFloat(),t.targetPos.y);
@@ -144,7 +171,7 @@ public final class CheckMarch {
                 if(tick==720)shots+=t.totalShots;
                 if(attack){
                     same(k+"health",in.readFloat(),t.health);
-                    if(t.health<50000)damaged++;
+                    if(t.health<(siege?t.maxHealth:50000))damaged++;
                 }
                 if(tick%90==0){
                     var raw=new ByteArrayOutputStream();
@@ -177,6 +204,27 @@ public final class CheckMarch {
         }
     }
 
+    static void checkProximity()throws Exception{
+        var origin=Vars.world.tile(10,10);
+        var east=Vars.world.tile(11,10);
+        proximity(false,false);
+        origin.setBlock(Blocks.copperWall,Team.crux,0);
+        proximity(true,true);
+        origin.remove();
+        proximity(true,true);
+        east.setBlock(Blocks.conveyor,Team.sharded,0);
+        proximity(true,false);
+        CheckPathfinder.pack();
+        proximity(false,false);
+    }
+    static void proximity(boolean neighbors,boolean east){
+        for(int[] p:new int[][]{{9,10},{11,10},{10,9},{10,11},{9,9}}){
+            int x=p[0],y=p[1];
+            boolean expected=x==11?east:(x==10 || y==10)&&neighbors;
+            if(PathTile.nearSolid(Vars.pathfinder.get(x,y))!=expected)
+                throw new AssertionError("neighbor after changing wall "+x+","+y+" expected="+expected);
+        }
+    }
     public static void main(String[] args)throws Exception{
         Version.init();
         mindustry.graphics.CacheLayer.init();
@@ -189,12 +237,13 @@ public final class CheckMarch {
         Groups.resize(-250,-250,1400,1400);
         var file=Path.of(args[0],"march-"+Version.buildString()+".bin");
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
-            for(layout=0;layout<8;layout++)run(in);
+            for(layout=0;layout<12;layout++)run(in);
             if(in.read()!=-1)throw new AssertionError("trailing groups");
         }
+        checkProximity();
         if(!failures.isEmpty())throw new AssertionError(failures.size()+" divergent properties");
         System.out.println("OK march build="+Version.buildString()+" bodies="+bodies+" healed="+healed
             +" shielded="+shielded+" hurt="+hurt+" moving="+moving+" shots="+shots+" snapshots="+records
-            +" mounts="+mounts+" triggered="+triggered+" launched="+launched+" damaged="+damaged+" projectiles="+projectiles);
+            +" mounts="+mounts+" triggered="+triggered+" launched="+launched+" damaged="+damaged+" projectiles="+projectiles+" destroyed="+destroyed+" switches="+switches);
     }
 }

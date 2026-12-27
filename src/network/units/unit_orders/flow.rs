@@ -356,11 +356,9 @@ pub(crate) fn request(
         return result(None, None, false);
     }
     let mut blocked = None;
-    if state.origin != Some(start)
-        || state.waypoint.is_none()
-        || state.revision != revision
-        || actual == start
-    {
+    // A map edit invalidates the direct ray above. The last waypoint
+    // stays active until the body enters the next cell.
+    if state.origin != Some(start) || state.waypoint.is_none() || actual == start {
         let q = Query {
             world,
             unit: u,
@@ -377,9 +375,9 @@ pub(crate) fn request(
         } else {
             Some(start)
         };
-        state.revision = revision;
         blocked = choice.blocked.map(|i| xy(world, i));
     }
+    state.revision = revision;
     state.ray_cell = Some(start);
     requests.insert(u.id, state);
     result(

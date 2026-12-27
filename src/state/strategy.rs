@@ -5,6 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default)]
 pub(crate) struct Strategy {
+    /// Pathfinder's nearSolid flags for the neighbors of retired walls.
+    /// A full map load or repacking that cell clears the stale bit.
+    pub near_solid: parking_lot::RwLock<HashSet<usize>>,
     pub core_order: CoreOrder,
     pub fog: parking_lot::RwLock<crate::game::fog::Fog>,
     pub commanders: DashMap<u8, Commander>,

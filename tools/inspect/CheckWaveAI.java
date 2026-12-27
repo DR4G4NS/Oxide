@@ -23,6 +23,9 @@ public final class CheckWaveAI {
     }
     static void trace(DataInputStream in)throws Exception{
         int kind=in.readShort(),id=in.readInt(),floor=in.readShort(),mode=in.readInt(),other=in.readInt();
+        boolean live=mode==5;
+        if(live)mode=1;
+        Vars.world.setGenerating(true);
         Vars.state=new GameState();
         Vars.state.rules.unitCap=1000;
         Vars.state.rules.waves=true;
@@ -78,6 +81,7 @@ public final class CheckWaveAI {
         preload.setAccessible(true);
         preload.invoke(Vars.pathfinder,field);
         if(!field.hasTargets() || !field.hasCompleteWeights())throw new AssertionError("incomplete field");
+        if(live)Vars.world.setGenerating(false);
         routes++;
         for(int t=1;t<=duration;t++){
             Time.delta=1f;
@@ -92,12 +96,14 @@ public final class CheckWaveAI {
             Vars.state.teams.updateTeamStats();
             if(t==1)arc.math.Mathf.rand.setSeed(4810);
             u.update();
-            // This replay runs without Pathfinder's background worker.
-            // Complete pending field refreshes when a tank breaks a wall.
+            // Refresh the frontier synchronously. Live TileChange events
+            // only repack affected tiles. Map loads repack all positions.
             if(buildings.removeIf(tile->tile.build==null)){
-                Vars.pathfinder=new Pathfinder();
-                CheckPathfinder.pack();
-                field=Vars.pathfinder.getField(u.team,u.type.flowfieldPathType,Pathfinder.fieldCore);
+                if(!live){
+                    Vars.pathfinder=new Pathfinder();
+                    CheckPathfinder.pack();
+                    field=Vars.pathfinder.getField(u.team,u.type.flowfieldPathType,Pathfinder.fieldCore);
+                }
                 preload.invoke(Vars.pathfinder,field);
             }
             var ai=(AIController)u.controller();

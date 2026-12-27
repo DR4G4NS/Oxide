@@ -372,6 +372,7 @@ pub fn spawn_runtime_commands(
                         world.game_state.extras.formation_slots.clear();
                         world.game_state.extras.entry_targets.clear();
                         world.game_state.extras.path_requests.clear();
+                        world.strategy.near_solid.write().clear();
                         world.game_state.extras.payload_transfers.clear();
                         world.game_state.extras.logic_transfer_times.clear();
                         world.game_state.extras.pending_mined_items.lock().clear();

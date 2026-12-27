@@ -24,13 +24,36 @@ fn floats(out: &mut Vec<u8>, values: &[f32]) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Engagement {
+    Hold,
+    ReturnFire,
+    Siege,
+}
+
 fn trace(
     data: &mut Vec<u8>,
     version: SimulationVersion,
     layout: usize,
-    attack: bool,
+    mode: Engagement,
     counts: &mut [usize; 12],
-) {
+) -> usize {
+    let attack = mode != Engagement::Hold;
+    let siege = mode == Engagement::Siege;
+    let guns = if siege && layout >= 2 {
+        [(46 << 16) | 39, (54 << 16) | 42, (62 << 16) | 45]
+    } else {
+        GUNS
+    };
+    let hp = match mode {
+        Engagement::Hold => 320.,
+        Engagement::ReturnFire => 50_000.,
+        Engagement::Siege => crate::game::content::block_health(349),
+    };
+    let mut destroyed = [false; 3];
+    let mut shots = [0; 3];
+    let mut previous = [None; N];
+    let mut switches = 0;
     let (mut w, _) = test_world();
     w.game_state.simulation_version = version;
     w.width = 112;
@@ -41,8 +64,8 @@ fn trace(
     w.base_centers = vec![false; 112 * 112];
     w.sharded_unit_cap = 1000;
     let power = HashMap::new();
-    for pos in GUNS {
-        insert_wall_at_team(&w, pos, 349, 2, if attack { 50000. } else { 320. });
+    for pos in guns {
+        insert_wall_at_team(&w, pos, 349, 2, hp);
         after_placement(&w, pos, &[0]);
         data.write_i(pos).unwrap();
     }
@@ -87,13 +110,21 @@ fn trace(
         simulate_all_unit_statuses(&w, &NOOP, 1.);
         simulate_allied_units(&w, &NOOP, 1.);
         abilities::after_statuses(&w, &NOOP, 1.);
-        for pos in GUNS {
-            let mut t = w.tiles.get_mut(&pos).unwrap();
-            while store::insert(&mut t, 0) {}
+        for pos in guns {
+            if let Some(mut t) = w.tiles.get_mut(&pos).filter(|t| t.block == 349) {
+                while store::insert(&mut t, 0) {}
+            }
         }
         simulate_active_buildings(&w, &NOOP, 1., &power);
+        if siege {
+            for (i, pos) in guns.iter().enumerate() {
+                if let Some(t) = w.tiles.get(pos).filter(|t| t.block == 349) {
+                    shots[i] = t.turret.as_ref().unwrap().control.shots;
+                }
+            }
+        }
         simulate_projectiles(&w, &NOOP, 1.);
-        for (&id, (hp, shield, x)) in ids.iter().zip(before) {
+        for (index, (&id, (hp, shield, x))) in ids.iter().zip(before).enumerate() {
             let u = w
                 .enemies
                 .get(&id)
@@ -128,6 +159,18 @@ fn trace(
                 data.write_b(weapons.mounts.len() as u8).unwrap();
                 for m in weapons.mounts {
                     let cmd = m.command;
+                    let target = match m.lock.map(|l| l.hit) {
+                        Some(ProjectileHit::Building(p)) => p,
+                        _ => -1,
+                    };
+                    if siege && cmd.shoot {
+                        if let Some(gun) = guns.iter().position(|&p| p == target) {
+                            if previous[index].is_some_and(|old| old != gun && destroyed[old]) {
+                                switches += 1;
+                            }
+                            previous[index] = Some(gun);
+                        }
+                    }
                     data.write_bool(cmd.shoot).unwrap();
                     data.write_bool(cmd.rotate).unwrap();
                     data.write_bool(m.side).unwrap();
@@ -143,6 +186,9 @@ fn trace(
                             cmd.aim.1,
                         ],
                     );
+                    if siege {
+                        data.write_i(target).unwrap();
+                    }
                     counts[7] += 1;
                     counts[8] += usize::from(cmd.shoot);
                     if tick == TICKS {
@@ -151,8 +197,24 @@ fn trace(
                 }
             }
         }
-        for pos in GUNS {
-            let t = w.tiles.get(&pos).unwrap().clone();
+        for (i, pos) in guns.into_iter().enumerate() {
+            let tile = w
+                .tiles
+                .get(&pos)
+                .filter(|t| t.block == 349)
+                .map(|t| t.clone());
+            if siege {
+                data.write_bool(tile.is_some()).unwrap();
+                if tile.is_none() {
+                    if !destroyed[i] {
+                        counts[5] += shots[i] as usize;
+                        data.write_i(shots[i]).unwrap();
+                        destroyed[i] = true;
+                    }
+                    continue;
+                }
+            }
+            let t = tile.unwrap();
             let c = &t.turret.as_ref().unwrap().control;
             data.write_i(match c.target {
                 Some(store::TurretTarget::Body(ProjectileHit::Unit(id))) => id,
@@ -172,7 +234,7 @@ fn trace(
             data.write_i(c.shots).unwrap();
             if attack {
                 data.write_f(t.health).unwrap();
-                counts[10] += usize::from(t.health < 50000.);
+                counts[10] += usize::from(t.health < hp);
             }
             if tick == TICKS {
                 counts[5] += c.shots as usize;
@@ -208,6 +270,10 @@ fn trace(
             .unwrap();
         }
     }
+    if siege {
+        assert!(destroyed.into_iter().all(|b| b));
+    }
+    switches
 }
 
 #[test]
@@ -216,7 +282,7 @@ fn marching_squads_keep_formation_and_field_pulses_under_turret_fire() {
         let mut data = Vec::new();
         let mut counts = [0; 12];
         for layout in 0..4 {
-            trace(&mut data, version, layout, false, &mut counts);
+            trace(&mut data, version, layout, Engagement::Hold, &mut counts);
         }
         assert_eq!(
             counts,
@@ -226,7 +292,13 @@ fn marching_squads_keep_formation_and_field_pulses_under_turret_fire() {
         );
         let mut firing = [0; 12];
         for layout in 0..4 {
-            trace(&mut data, version, layout, true, &mut firing);
+            trace(
+                &mut data,
+                version,
+                layout,
+                Engagement::ReturnFire,
+                &mut firing,
+            );
         }
         let (hits, damaged, projectiles) = match version {
             SimulationVersion::Current => (374, 7053, 75317),
@@ -251,6 +323,18 @@ fn marching_squads_keep_formation_and_field_pulses_under_turret_fire() {
             "{}",
             version.name()
         );
+        let mut siege = [0; 12];
+        let mut switches = 0;
+        for layout in 0..4 {
+            switches += trace(&mut data, version, layout, Engagement::Siege, &mut siege);
+        }
+        assert_eq!(switches, 16, "{}", version.name());
+        assert_eq!(
+            siege,
+            [34560, 163, 219, 42, 34508, 46, 12, 92160, 8413, 254, 497, 19128],
+            "{}",
+            version.name()
+        );
         if let Some(dir) = std::env::var_os("OXIDE_MARCH_FIXTURES") {
             std::fs::write(
                 std::path::Path::new(&dir).join(format!("march-{}.bin", version.name())),
@@ -259,4 +343,33 @@ fn marching_squads_keep_formation_and_field_pulses_under_turret_fire() {
             .unwrap();
         }
     }
+}
+
+#[test]
+fn retired_wall_neighbors_keep_their_penalty_until_repacked() {
+    use crate::network::buildings::placement::remove_building_from_world;
+    use crate::network::combat::enemy::{build_control_costs, NavigationClass};
+    let (mut w, _) = test_world();
+    w.width = 32;
+    w.height = 32;
+    w.floors = vec![33; 32 * 32];
+    w.base_blocks = vec![0; 32 * 32];
+    let origin = (10 << 16) | 10;
+    let east = (11 << 16) | 10;
+    let around = || {
+        let costs = build_control_costs(&w, NavigationClass::for_control(0), 1);
+        [(9, 10), (11, 10), (10, 9), (10, 11), (9, 9)].map(|(x, y)| costs.terrain[x + y * 32])
+    };
+    assert_eq!(around(), [1; 5]);
+    insert_wall_at_team(&w, origin, 216, 2, 320.);
+    after_placement(&w, origin, &[0]);
+    assert_eq!(around(), [7, 7, 7, 7, 1]);
+    remove_building_from_world(&w, origin).unwrap();
+    assert_eq!(around(), [7, 7, 7, 7, 1]);
+    let conveyor = crate::game::block_names::block_id_from_name("conveyor").unwrap();
+    insert_wall_at_team(&w, east, conveyor, 1, 45.);
+    after_placement(&w, east, &[0]);
+    assert_eq!(around(), [7, 1, 7, 7, 1]);
+    w.strategy.near_solid.write().clear();
+    assert_eq!(around(), [1; 5]);
 }

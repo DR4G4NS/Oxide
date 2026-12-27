@@ -348,6 +348,7 @@ impl NavigationGrid {
 
 #[derive(Clone, Copy, Default)]
 struct PathCell {
+    near_solid: bool,
     solid: bool,
     wall: bool,
     deep: bool,
@@ -387,6 +388,7 @@ fn navigation_cells(world: &DynamicWorld) -> Vec<PathCell> {
     }
     let core_capture = world.wave_rules.read().core_capture;
     let floors_changed = !world.game_state.extras.floor_overrides.is_empty();
+    let remembered = world.strategy.near_solid.read();
     buildings
         .into_iter()
         .enumerate()
@@ -408,6 +410,7 @@ fn navigation_cells(world: &DynamicWorld) -> Vec<PathCell> {
             let nav = block_navigation(block);
             let solid = floor.solid || nav.solid || building_check_solid(block, open);
             PathCell {
+                near_solid: remembered.contains(&i),
                 solid,
                 wall: solid && !nav.team_passable,
                 team_passable: nav.team_passable,
@@ -458,7 +461,7 @@ fn path_cell_cost(
     }
     let x = index as i32 % world.width;
     let y = index as i32 / world.width;
-    let mut near_solid = false;
+    let mut near_solid = cell.near_solid;
     let mut near_water = false;
     let mut near_ground = false;
     let mut near_deep = cell.deep;

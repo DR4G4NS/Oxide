@@ -83,7 +83,12 @@ fn compare(version: SimulationVersion) {
             .iter()
             .filter(|w| mounts::controlled(w) && w.ai_controllable && !w.no_attack)
             .collect();
-        for mode in 0..5 {
+        // Compare both a fully repacked map and the normal incremental
+        // TileChange events when a tank destroys a wall under its tracks.
+        let modes = if (38..=42).contains(&kind) { 6 } else { 5 };
+        for scenario in 0..modes {
+            let live = scenario == 5;
+            let mode = if live { 1 } else { scenario };
             if matches!(mode, 2 | 3)
                 && !matches!(
                     s.wave_ai,
@@ -156,7 +161,7 @@ fn compare(version: SimulationVersion) {
             data.write_s(kind).unwrap();
             data.write_i(id).unwrap();
             data.write_s(floor).unwrap();
-            data.write_i(mode).unwrap();
+            data.write_i(scenario).unwrap();
             data.write_i(other).unwrap();
             data.write_i(buildings.len() as i32).unwrap();
             for (x, y, block, team) in buildings {
@@ -207,6 +212,15 @@ fn compare(version: SimulationVersion) {
                 let u = world.enemies.get(&id).unwrap().clone();
                 let mut lanes = wave::Lanes::new(&world);
                 let detonate = wave::drive(&world, &NOOP, &mut lanes, u, 1.);
+                if mode == 1 && !live {
+                    // The full map probe initializes a fresh Pathfinder
+                    // after a wall falls. Match the map-load invalidation.
+                    let mut removed = world.strategy.near_solid.write();
+                    if !removed.is_empty() {
+                        removed.clear();
+                        world.navigation_revision.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
                 if pulse {
                     crate::network::combat::enemy::apply_enemy_support_abilities(&world, &NOOP, 1.);
                 }
@@ -253,7 +267,7 @@ fn compare(version: SimulationVersion) {
         "wave controllers {} routes={routes} ticks={ticks} shots={shots} triggers={triggers}",
         version.name()
     );
-    assert_eq!((routes, ticks, shots, triggers), (157, 74_947, 99_367, 2));
+    assert_eq!((routes, ticks, shots, triggers), (162, 77_347, 103_277, 2));
     if let Some(dir) = std::env::var_os("OXIDE_WAVE_FIXTURES") {
         std::fs::write(
             std::path::Path::new(&dir).join(format!("wave-ai-{}.bin", version.name())),

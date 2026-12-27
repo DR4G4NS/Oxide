@@ -144,6 +144,16 @@ impl Search<'_> {
         Sight::get(self.world, self.unit.team, lock?, self.dt)
     }
 
+    fn recall_main(&self, tracking: &mut Tracking, now: f32) -> Option<Sight> {
+        let sight = self.recall(tracking.main);
+        if sight.is_none() && tracking.main.is_some() {
+            // AIController.targetInvalidated calls Interval.reset(-1).
+            // At a one-tick step, the next scan runs one interval later.
+            tracking.scan_time = now + 1.;
+        }
+        sight
+    }
+
     fn scan(&self, tracking: &mut Tracking, order: &UnitOrder) -> (bool, Option<Sight>) {
         let u = self.unit;
         let Some(s) = unit_stats(u.unit_type).filter(|s| s.mounts != 0) else {
@@ -167,7 +177,7 @@ impl Search<'_> {
                 None
             }
         } else {
-            self.recall(tracking.main)
+            self.recall_main(tracking, now)
         };
         tracking.main = main.map(|t| t.lock);
         tracking.idle = if main.is_some() {

@@ -647,7 +647,7 @@ def main() -> int:
         ], "CheckVolleys", f"OK wave volleys build={target.build} ticks=3060 shots=325")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "wave_controllers_track_chassis_mounts_flag_priorities_and_escorts",
-        ], "CheckWaveAI", f"OK wave AI build={target.build} routes=157 ticks=74947 shots=99367 triggers=2")
+        ], "CheckWaveAI", f"OK wave AI build={target.build} routes=162 ticks=77347 shots=103277 triggers=2")
         fixture_probe(jar_path, tmp_path, "OXIDE_WAVE_FIXTURES", [
             "mobile_wave_attackers_launch_after_steering_and_apply_instant_damage",
         ], "CheckWaveLive", f"OK mobile volleys build={target.build} routes=45 ticks=16200 launches={1219 if target.build == '160.9' else 1216} missiles=6")
@@ -718,11 +718,11 @@ def main() -> int:
             "woke=222 shots=828 simultaneous=207")
         fixture_probe(jar_path, tmp_path, "OXIDE_MARCH_FIXTURES", [
             "marching_squads_keep_formation_and_field_pulses_under_turret_fire",
-        ], "CheckMarch", f"OK march build={target.build} bodies=69120 healed=358 "
-            f"shielded=476 hurt={749 if target.build == '160.9' else 751} "
-            "moving=69024 shots=818 snapshots=192 mounts=92160 triggered=62750 launched=1836 "
-            f"damaged={7053 if target.build == '160.9' else 7076} "
-            f"projectiles={75317 if target.build == '160.9' else 75913}")
+        ], "CheckMarch", f"OK march build={target.build} bodies=103680 healed=521 "
+            f"shielded=695 hurt={791 if target.build == '160.9' else 793} "
+            "moving=103532 shots=864 snapshots=204 mounts=184320 triggered=71163 launched=2090 "
+            f"damaged={7550 if target.build == '160.9' else 7573} "
+            f"projectiles={94445 if target.build == '160.9' else 95041} destroyed=12 switches=16")
         fixture_probe(jar_path, tmp_path, "OXIDE_SKIRMISH_FIXTURES", [
             "automatic_turrets_predict_moving_groups_across_status_transitions_and_live_impacts",
             "queued_barrels_follow_team_changes_and_expire_with_their_building_instance",
