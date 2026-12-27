@@ -4,7 +4,7 @@ use super::{switch_player_unit, StatusContainer};
 use crate::game::{
     content::unit_movement,
     mounts::weapon_mounts,
-    unit_types::{core_block_unit_type, unit_stats, unit_supports_env},
+    unit_types::{core_block_unit_type, core_unit_dock, unit_stats, unit_supports_env},
 };
 use crate::network::{
     buildings::{construction::building_world_center, plans::detach_player_plans},
@@ -149,25 +149,41 @@ fn next_id(world: &DynamicWorld) -> i32 {
     }
 }
 
+/// Docking creates a new body at the controlled unit, without the core's
+/// launch impulse, initial cooldown or PlayerSpawn packet.
+#[derive(Clone, Copy)]
+enum Origin {
+    Core(TeamCore),
+    Dock { x: f32, y: f32, rotation: f32 },
+}
+
 fn install(
     world: &DynamicWorld,
     mut player: Option<&mut SessionPlayer>,
     mut state: PlayerCombatState,
-    core: TeamCore,
+    origin: Origin,
     kind: i16,
 ) -> i32 {
     let previous = state.unit_id;
     let id = next_id(world);
-    let (x, y) = building_world_center(core.position, core.block);
+    let (x, y, rotation) = match origin {
+        Origin::Core(core) => {
+            let (x, y) = building_world_center(core.position, core.block);
+            (x, y, 90.)
+        }
+        Origin::Dock { x, y, rotation } => (x, y, rotation),
+    };
     if let Some(p) = player.as_deref_mut() {
         switch_player_unit(world, p, None);
         clear_input(p);
         p.unit_id = id;
         p.x = x;
         p.y = y;
-        p.rotation = 90.;
-        let size = unit_movement(kind).hit_size;
-        p.velocity_y = 3. / (size * size * std::f32::consts::PI);
+        p.rotation = rotation;
+        if matches!(origin, Origin::Core(_)) {
+            let size = unit_movement(kind).hit_size;
+            p.velocity_y = 3. / (size * size * std::f32::consts::PI);
+        }
     }
     detach_player_plans(world, previous, state.player_id);
     world.game_state.extras.weapons.remove(&previous);
@@ -185,8 +201,10 @@ fn install(
     state.dead = false;
     state.respawn_timer = 0.;
     let mut guns = Armament::new(kind);
-    for (mount, spec) in guns.mounts.iter_mut().zip(weapon_mounts(kind)) {
-        mount.reload = spec.reload;
+    if matches!(origin, Origin::Core(_)) {
+        for (mount, spec) in guns.mounts.iter_mut().zip(weapon_mounts(kind)) {
+            mount.reload = spec.reload;
+        }
     }
     world.game_state.extras.weapons.insert(id, guns);
     world.players.insert(id, state.clone());
@@ -198,6 +216,58 @@ fn install(
     previous
 }
 
+fn dock_origin(world: &DynamicWorld, player: &SessionPlayer, kind: i16) -> Option<Origin> {
+    match player.controlled_unit {
+        ControlledUnit::Core => None,
+        ControlledUnit::Building(site) => {
+            let rotation = world
+                .tiles
+                .get(&site)
+                .and_then(|b| b.turret.as_deref().map(|t| t.rotation))
+                .unwrap_or(0.);
+            Some(Origin::Dock {
+                x: player.x,
+                y: player.y,
+                rotation,
+            })
+        }
+        ControlledUnit::Standard(id) => {
+            let unit = world.enemies.get(&id)?;
+            let (mut x, mut y, rotation) = (unit.x, unit.y, unit.rotation);
+            let ship = unit_movement(kind);
+            if unit.elevation >= 0.09 && ship.flying {
+                let radius = (unit.hit_size() + ship.hit_size) * 0.5;
+                let angle = (rotation + 180.).to_radians();
+                x += crate::game::arc_cos(angle) * radius;
+                y += crate::game::arc_sin(angle) * radius;
+            }
+            Some(Origin::Dock { x, y, rotation })
+        }
+    }
+}
+
+pub(crate) fn clear(world: &DynamicWorld, player: &mut SessionPlayer) -> Option<i32> {
+    if player.controlled_unit != ControlledUnit::Core {
+        let state = world.players.get(&player.unit_id)?.clone();
+        if state.dead {
+            return None;
+        }
+        // The pilot keeps a docked ship even after losing the last core.
+        // With no recorded type the best surviving core supplies a fallback.
+        let docked = player.docked_type.or_else(|| {
+            let core = best_team_core(world, state.team, player.x, player.y)?;
+            core_block_unit_type(core.block)
+        });
+        if let Some(kind) = docked.filter(|&k| core_unit_dock(k)) {
+            if let Some(origin) = dock_origin(world, player, kind) {
+                install(world, Some(player), state, origin, kind);
+                return None;
+            }
+        }
+    }
+    request(world, player)
+}
+
 pub(crate) fn request(world: &DynamicWorld, player: &mut SessionPlayer) -> Option<i32> {
     let state = world.players.get(&player.unit_id)?.clone();
     if state.dead {
@@ -206,7 +276,13 @@ pub(crate) fn request(world: &DynamicWorld, player: &mut SessionPlayer) -> Optio
     let spawn = best_team_core(world, state.team, player.x, player.y)
         .and_then(|core| spawn_kind(world, core).map(|kind| (core, kind)));
     if let Some((core, kind)) = spawn {
-        return Some(install(world, Some(player), state, core, kind));
+        return Some(install(
+            world,
+            Some(player),
+            state,
+            Origin::Core(core),
+            kind,
+        ));
     }
     // UnitClear leaves the controller even when there is no viable core.
     // Its immediate spawn request remains due on the first eligible tick.
@@ -249,7 +325,7 @@ pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f3
     if let Some(kind) = kind.filter(|_| expired) {
         let mut actor = world.player_sessions.get(&id).map(|s| s.clone());
         let owner = state.player_id;
-        install(world, actor.as_mut(), state, core, kind);
+        install(world, actor.as_mut(), state, Origin::Core(core), kind);
         let mut body = Vec::with_capacity(8);
         if body.write_i(core.position).is_ok() && body.write_i(owner).is_ok() {
             if let Ok(frame) = frame_generated_packet(PLAYER_SPAWN_PACKET_ID, &body, false) {

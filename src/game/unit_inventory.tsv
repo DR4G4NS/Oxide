@@ -68,9 +68,9 @@
 55	disrupt-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	FULL
 56	renale	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	FULL
 57	latum	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	FULL
-58	evoke	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL
-59	incite	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL
-60	emanate	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL
+58	evoke	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	FULL
+59	incite	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	FULL
+60	emanate	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	FULL
 61	block	INTERNAL	CommandAI	ground	none	NONE	NO	none	none	INTERNAL
 62	manifold	NO	CargoAI	flying	none	NONE	NO	none	direct	FULL
 63	assembly-drone	NO	AssemblerAI	flying	none	NONE	NO	none	direct	FULL

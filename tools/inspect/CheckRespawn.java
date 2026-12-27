@@ -153,6 +153,66 @@ public final class CheckRespawn {
         if(!replaced)throw new AssertionError(context+" player never respawned");
         cases++;
     }
+    static int docks;
+    static Unit take(Player actor,int kind,int x,int y){
+        var unit=Vars.content.unit(kind).create(actor.team());
+        unit.set(x,y);
+        unit.add();
+        mindustry.input.InputHandler.unitControl(actor,unit);
+        if(actor.unit()!=unit)throw new AssertionError(context+" possession rejected");
+        return unit;
+    }
+    static void dock(DataInputStream in)throws Exception{
+        Groups.clear();
+        Time.clear();
+        Vars.state=new GameState();
+        Vars.indexer=new BlockIndexer();
+        Vars.state.rules.env=1;
+        for(int y=0;y<40;y++)for(int x=0;x<40;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+        int kind=in.readShort(),mode=in.readUnsignedByte(),target=in.readShort();
+        float angle=in.readFloat(),elevation=in.readFloat();
+        context="ship "+kind+" mode "+mode+" rotation "+angle;
+        var team=Team.sharded;
+        core(team,8,8,kind+284);
+        var actor=Player.create();
+        actor.team(team);
+        var old=Vars.content.unit(kind).create(team);
+        old.spawnedByCore=true;
+        old.add();
+        actor.unit(old);
+        if(mode==4||mode==6)take(actor,0,80,80);
+        Unit left;
+        if(target<0){
+            var tile=Vars.world.tile(20,21);
+            tile.setBlock(Vars.content.block(349),team);
+            left=((ControlBlock)tile.build).unit();
+            mindustry.input.InputHandler.unitControl(actor,left);
+        }else{
+            left=take(actor,target,160,168);
+        }
+        left.rotation=angle;
+        left.elevation=elevation;
+        if(old.isAdded()||actor.unit()!=left||left.dockedType!=old.type)
+            throw new AssertionError(context+" invalid control transfer");
+        if(mode==5||mode>=7)Vars.world.tile(8,8).remove();
+        if(mode>=8)core(team,29,28,342+(kind-57)%3);
+        if(mode==8)left.dockedType=null;
+        mindustry.input.InputHandler.unitClear(actor);
+        var ship=actor.unit();
+        if(actor.dead()||left.isPlayer()||ship.id==old.id||!ship.spawnedByCore||
+           ship.getPlayer()!=actor||Groups.unit.count(u->u.spawnedByCore)!=1)
+            throw new AssertionError(context+" invalid dock");
+        check("type",in.readShort(),ship.type.id);
+        check("x",in.readFloat(),ship.x);
+        check("y",in.readFloat(),ship.y);
+        check("rotation",in.readFloat(),ship.rotation);
+        check("health",in.readFloat(),ship.health);
+        check("vx",in.readFloat(),ship.vel.x);
+        check("vy",in.readFloat(),ship.vel.y);
+        check("guns",in.readUnsignedByte(),ship.mounts.length);
+        for(var gun:ship.mounts)check("reload",in.readFloat(),gun.reload);
+        docks++;
+    }
     public static void main(String[] args)throws Exception{
         Version.init();
         arc.util.Log.level=arc.util.Log.LogLevel.warn;
@@ -166,8 +226,11 @@ public final class CheckRespawn {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"respawn.bin"))))){
             while(in.available()>0)run(in);
         }
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"docking.bin"))))){
+            while(in.available()>0)dock(in);
+        }
         if(spawns==0||second==0||dead==0||buildings==0)throw new AssertionError("missing transitions");
         System.out.println("OK respawn build="+Version.buildString()+" cases="+cases+" ticks="+steps+
-            " buildings="+buildings+" spawns="+spawns+" waiting="+dead+" second="+second+" syncs="+syncs+" rejoins="+rejoins);
+            " buildings="+buildings+" spawns="+spawns+" waiting="+dead+" second="+second+" syncs="+syncs+" rejoins="+rejoins+" docks="+docks);
     }
 }

@@ -144,11 +144,6 @@ pub(crate) fn apply_unit_control(
                 };
                 snapshot
             };
-            if previous == ControlledUnit::Core {
-                player.docked_type = Some(crate::network::combat::avatar::session_kind(
-                    world, player, team,
-                ));
-            }
             player.x = incoming.x;
             player.y = incoming.y;
             player.rotation = incoming.rotation;
@@ -157,6 +152,9 @@ pub(crate) fn apply_unit_control(
         _ => return None,
     }
     if previous == ControlledUnit::Core {
+        player.docked_type = Some(crate::network::combat::avatar::session_kind(
+            world, player, team,
+        ));
         // The old core unit despawns on transfer. Its cargo cannot be
         // recovered by returning to the core or reconnecting later.
         let saved = world.players.get_mut(&player.unit_id).and_then(|mut p| {
@@ -172,6 +170,10 @@ pub(crate) fn apply_unit_control(
                 .persistence_dirty
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    } else {
+        player.docked_type = player
+            .docked_type
+            .filter(|&kind| crate::game::unit_types::core_unit_dock(kind));
     }
     player.shooting = false;
     player.weapon_aim = None;

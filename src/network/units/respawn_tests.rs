@@ -74,6 +74,38 @@ fn respawn_waits_for_the_pilots_own_core_and_releases_replaced_blocks() {
     }
 }
 
+mod docking;
+
+fn register_pilot(
+    world: &DynamicWorld,
+    actor: &crate::network::world::SessionPlayer,
+    team: u8,
+    kind: i16,
+) {
+    let old = actor.unit_id;
+    world.players.insert(
+        old,
+        PlayerCombatState {
+            core_kind: Some(kind),
+            flag: 3.,
+            payloads: vec![],
+            uuid: actor.uuid.clone(),
+            player_id: actor.id,
+            unit_id: old,
+            x: 0.,
+            y: 0.,
+            health: 150.,
+            shield: 2.,
+            status_effect: -1,
+            status_duration: 0.,
+            statuses: vec![],
+            dead: false,
+            respawn_timer: 0.,
+            team,
+        },
+    );
+}
+
 fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: usize) {
     let mut world = authority_world();
     world.floors.fill(33);
@@ -117,27 +149,7 @@ fn run(data: &mut Vec<u8>, counts: &mut [usize; 6], team: u8, block: i16, mode: 
     actor.name = "pilot".into();
     let mut old = actor.unit_id;
     world.next_player_unit_id.store(old, Ordering::Relaxed);
-    world.players.insert(
-        old,
-        PlayerCombatState {
-            core_kind: Some(35),
-            flag: 3.,
-            payloads: vec![],
-            uuid: actor.uuid.clone(),
-            player_id: actor.id,
-            unit_id: old,
-            x: 0.,
-            y: 0.,
-            health: 150.,
-            shield: 2.,
-            status_effect: -1,
-            status_duration: 0.,
-            statuses: vec![],
-            dead: false,
-            respawn_timer: 0.,
-            team,
-        },
-    );
+    register_pilot(&world, &actor, team, 35);
     let tower = DynamicTile {
         position: SITE,
         team,

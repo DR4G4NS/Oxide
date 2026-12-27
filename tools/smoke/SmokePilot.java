@@ -17,7 +17,9 @@ final class SmokePilot {
     private static final int SITE=(45<<16)|100, CORE=(40<<16)|100;
     private final Path folder;
     private final String me,peer,pilot;
-    private final boolean owner,builder,loss,returning;
+    private final boolean owner,builder,loss,returning,dock;
+    private int blocks;
+    private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
     private int afterLoss,departed,disconnects,retired;
     private static final int WORK=(51<<16)|100;
@@ -34,6 +36,7 @@ final class SmokePilot {
         pilot=args[3];
         owner=me.equals(pilot);
         returning=args.length>4 && args[4].equals("return");
+        dock=args.length>4 && args[4].equals("dock");
         loss=returning || args.length>4 && args[4].equals("loss");
         builder=args.length>4 && args[4].equals("builder");
     }
@@ -49,6 +52,32 @@ final class SmokePilot {
             " waiting="+waiting+" spawns="+spawns+" replacement="+replacement,problem);
     }
     synchronized boolean lifecycle(Object packet) {
+        if(dock && replacement!=0){
+            try{
+                if(packet instanceof StateSnapshotCallPacket state){
+                    state.handled();
+                    if(Float.isNaN(first))first=state.waveTime;
+                    elapsed=first-state.waveTime;
+                }else if(packet instanceof BlockSnapshotCallPacket frame){
+                    frame.handled();
+                    var in=new DataInputStream(new ByteArrayInputStream(frame.data));
+                    for(int i=0;i<frame.amount;i++){
+                        int site=in.readInt();
+                        var block=Vars.content.block(in.readShort());
+                        var build=block.newBuilding().create(block,mindustry.game.Team.sharded);
+                        build.readSync(Reads.get(in),build.version());
+                        if(site==SITE){
+                            if(block!=Blocks.duo||build.health!=250||build.team!=mindustry.game.Team.sharded)
+                                throw new AssertionError("wrong tower after undocking");
+                            blocks++;
+                        }
+                    }
+                    if(in.available()!=0)throw new AssertionError("trailing block state");
+                }else return false;
+            }catch(Throwable e){problem=e;}
+            notifyAll();
+            return true;
+        }
         if(!loss)return false;
         try {
             if(packet instanceof SetTileCallPacket set){
@@ -158,12 +187,14 @@ final class SmokePilot {
                 if(ship==null||ship.id!=current.id||!ship.spawnedByCore)throw new AssertionError("invalid player reference");
                 last=ship.type.name+" id="+ship.id+" at="+ship.x+","+ship.y;
                 if(!claimed){
+                    if(dock && ship.type!=mindustry.content.UnitTypes.incite)
+                        throw new AssertionError("wrong initial ship "+last);
                     original=ship.id;
                     started=true;
                 }else if(ship.id!=original){
                     if(ship.type!=((CoreBlock)Vars.world.tile(CORE).block()).unitType ||
                         ship.health!=ship.type.health || ship.stack.amount!=0 ||
-                        !ship.within(Vars.world.tile(CORE).build,8f))
+                        !ship.within(Vars.world.tile(dock?SITE:CORE).build,dock?0.1f:8f))
                         throw new AssertionError("invalid replacement "+last);
                     if(replacement!=0&&replacement!=ship.id)throw new AssertionError("changed ship twice");
                     replacement=ship.id;
@@ -246,6 +277,19 @@ final class SmokePilot {
         }
         until("control",()->claimed);
         meet("control");
+        if(dock){
+            if(owner)client.sendTCP(new UnitClearCallPacket());
+            until("undocked",()->replacement!=0);
+            meet("undocked");
+            if(owner)stale(client,1);
+            until("docked across a normal sync",()->elapsed>361 && blocks>0 && post>10);
+            meet("checked");
+            if(!client.isConnected()||spawns!=0||waiting!=0||problem!=null)
+                throw new AssertionError("unexpected launch while docking",problem);
+            System.out.println("SMOKE_OK dock client="+Version.buildString()+" owner="+pilot+
+                " old="+original+" new="+replacement+" incite ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns);
+            return;
+        }
         if(loss){
             until("still controlling after core loss",()->lost && afterLoss>=4);
             meet("lost");

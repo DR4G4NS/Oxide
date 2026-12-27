@@ -2,7 +2,6 @@
 //! The listener adapter re-exports these through crate::network::listener::*.
 
 use crate::network::economy::*;
-use crate::network::units::*;
 use crate::network::world::*;
 
 use crate::network::protocol::*;
@@ -309,59 +308,11 @@ pub(crate) fn broadcast_player_snapshot(
     emit(world, out, Scope::Single(player, combat.as_ref()))
 }
 
-/// Official `InputHandler.unitClear`: if the possessed unit carries a
-/// `dockedType` with `coreUnitDock`, spawn that core ship at the left unit
-/// instead of `playerSpawn` at the core. Serpulo alpha/beta/gamma do not
-/// dock and fall through to [`respawn_session_player`] (ASTRA C07).
 pub(crate) fn unit_clear_session_player(
     player: &mut SessionPlayer,
     world: &DynamicWorld,
 ) -> Option<i32> {
-    let team = world
-        .players
-        .get(&player.unit_id)
-        .map(|combat| combat.team)
-        .unwrap_or(1);
-    if world.players.get(&player.unit_id).is_some_and(|p| p.dead) {
-        return None;
-    }
-    let possessing = matches!(player.controlled_unit, ControlledUnit::Standard(_));
-    let docked = player
-        .docked_type
-        .unwrap_or_else(|| crate::network::combat::avatar::session_kind(world, player, team));
-    if possessing && crate::game::unit_types::core_unit_dock(docked) {
-        let (x, y, rotation) = match player.controlled_unit {
-            ControlledUnit::Standard(id) => world
-                .enemies
-                .get(&id)
-                .map(|unit| (unit.x, unit.y, unit.rotation))
-                .unwrap_or((player.x, player.y, player.rotation)),
-            _ => (player.x, player.y, player.rotation),
-        };
-        switch_player_unit(world, player, None);
-        player.controlled_unit = ControlledUnit::Core;
-        player.x = x;
-        player.y = y;
-        player.rotation = rotation;
-        player.docked_type = None;
-        if let Some(mut combat) = world.players.get_mut(&player.unit_id) {
-            combat.x = x;
-            combat.y = y;
-            combat.flag = 0.;
-            combat.core_kind = Some(docked);
-            combat.payloads.clear();
-            combat.shield = 0.;
-            crate::network::units::StatusContainer::clear_statuses(&mut *combat);
-            combat.health = enemy_spec(docked)
-                .map(|spec| spec.health)
-                .unwrap_or(combat.health);
-            combat.dead = false;
-        }
-        world.player_sessions.insert(player.unit_id, player.clone());
-        return None;
-    }
-    player.docked_type = None;
-    respawn_session_player(player, world)
+    crate::network::units::respawn::clear(world, player)
 }
 
 pub(crate) fn respawn_session_player(

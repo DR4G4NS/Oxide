@@ -18,6 +18,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--builder", action="store_true")
     mode.add_argument("--core-loss", action="store_true")
+    mode.add_argument("--dock", action="store_true")
     args = parser.parse_args()
     binary, trial, clients = prepare_clients("pilot", args.port)
     save = trial / "world.json"
@@ -28,6 +29,12 @@ def main():
     tower.update(position=pos, occupied=[pos], block=349, health=250.0, team=1,
                  inventory=[], power_links=[], config=[0], enabled=True)
     world.update(tiles=[tower], version=15, wave_time=10000)
+    if args.dock:
+        center = (40 << 16) | 100
+        core = dict(team=1, position=center, block=343, health=16000.0)
+        footprint = [(x << 16) | y for x in range(38, 43) for y in range(98, 103)]
+        world["tiles"].append(dict(tower, **core, occupied=footprint))
+        world.update(core_health=16000.0, core_team_order=[1], team_cores=[dict(core, max_health=16000.0)])
     if args.builder:
         source = (43 << 16) | 100
         tower.update(block=252, occupied=[(x << 16) | y for x in range(44, 47) for y in range(99, 102)],
@@ -57,7 +64,7 @@ stop"""
             dict(tower, block=431, position=switch, occupied=[switch], health=10.0, config=[10, 1]),
         ])
     save.write_text(json.dumps(world))
-    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "sandbox", "--save-file", save]
+    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if args.dock else "sandbox", "--save-file", save]
     pilot = "previous" if args.simulation_version else "target"
     if args.simulation_version:
         command += ["--simulation-version", args.simulation_version]
@@ -69,6 +76,8 @@ stop"""
             peers = []
             for side, (cmd, log, build) in clients.items():
                 cmd.extend([f"pilot-{side}", str(trial), pilot])
+                if args.dock:
+                    cmd.append("dock")
                 if args.builder:
                     cmd.append("builder")
                 if args.core_loss:
@@ -93,6 +102,14 @@ stop"""
                                   r"old=(-?\d+) new=(-?\d+) waiting=(\d+) spawn=1", text)
                     if not m or m[1] == m[2] or int(m[3]) < 8:
                         raise RuntimeError(f"missing core-loss trace for {build}")
+                    evidence.add((m[1], m[2]))
+                    print(text.strip(), flush=True)
+                    continue
+                if args.dock:
+                    m = re.search(rf"SMOKE_OK dock client={re.escape(build)} owner={pilot} "
+                                  r"old=(-?\d+) new=(-?\d+) incite ticks=(\d+) blocks=(\d+) spawns=0", text)
+                    if not m or m[1] == m[2] or int(m[3]) <= 360 or int(m[4]) == 0:
+                        raise RuntimeError(f"incomplete docking trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)
                     continue

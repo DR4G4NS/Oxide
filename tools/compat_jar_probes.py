@@ -841,8 +841,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             f"frames={95630 if args.previous else 95041} reflected={6948 if args.previous else 6814}")
         fixture_probe(jar_path, tmp_path, "OXIDE_RESPAWN_FIXTURES", [
             "respawn_waits_for_the_pilots_own_core_and_releases_replaced_blocks",
+            "docking_replaces_the_erekir_pilot_without_requesting_a_core_launch",
         ], "CheckRespawn", f"OK respawn build={target.build} cases=120 ticks=50400 buildings=72 "
-            "spawns=120 waiting=13948 second=24 syncs=8592 rejoins=24")
+            "spawns=120 waiting=13948 second=24 syncs=8592 rejoins=24 docks=240")
         fixture_probe(jar_path, tmp_path, "OXIDE_DUEL_FIXTURES", [
             "autonomous_pursuit_under_falling_cargo_retains_movement_and_weapon_targets",
         ], "CheckWreckCombat", f"OK wreck combat build={target.build} ticks=9216 falling=2336 moving=27360 "
