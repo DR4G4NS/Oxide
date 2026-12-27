@@ -305,3 +305,80 @@ pub(crate) fn read(value: &Value) -> Arc<Vec<Objective>> {
             .collect(),
     )
 }
+
+pub(super) fn editor_flags(value: &Value) -> Result<BTreeSet<String>, &'static str> {
+    let entries = value
+        .get("values")
+        .unwrap_or(value)
+        .as_array()
+        .ok_or("expected an array of objective flags")?;
+    if entries.len() > MAX_FLAGS || !entries.iter().all(Value::is_string) {
+        return Err("invalid objective flags");
+    }
+    Ok(flags(value))
+}
+
+/// Operator edits are transactional. The tolerant import path may normalize
+/// legacy maps, but an invalid command must keep the live graph intact.
+pub(super) fn editor(value: &Value) -> Result<Arc<Vec<Objective>>, &'static str> {
+    let rows = value
+        .get("all")
+        .unwrap_or(value)
+        .as_array()
+        .ok_or("expected an objective array")?;
+    let graph = read(value);
+    if graph.len() != rows.len() {
+        return Err("invalid objective list");
+    }
+    for (row, o) in rows.iter().zip(graph.iter()) {
+        if matches!(
+            o.kind,
+            MapObjectiveKind::Unknown | MapObjectiveKind::WinWave(_)
+        ) {
+            return Err("unknown objective");
+        }
+        if let Some(parents) = row.get("parents") {
+            if parents
+                .as_array()
+                .is_none_or(|p| p.len() != o.parents.len())
+            {
+                return Err("invalid objective parent");
+            }
+        }
+        for key in ["flagsAdded", "flagsRemoved"] {
+            if let Some(v) = row.get(key) {
+                editor_flags(v)?;
+            }
+        }
+        for key in ["duration", "countup"] {
+            if row
+                .get(key)
+                .is_some_and(|n| !n.as_f64().is_some_and(|v| (v as f32).is_finite()))
+            {
+                return Err("invalid objective timer");
+            }
+        }
+        for key in ["team", "count", "amount"] {
+            if row
+                .get(key)
+                .is_some_and(|v| v.as_i64().and_then(|n| i32::try_from(n).ok()).is_none())
+            {
+                return Err("invalid objective integer");
+            }
+        }
+        if row.get("item").is_some_and(|v| {
+            v.as_str()
+                .and_then(crate::logic::try_item_id_from_name)
+                .is_none()
+        }) || row
+            .get("unit")
+            .is_some_and(|v| v.as_str().and_then(unit_id_from_name).is_none())
+            || row
+                .get("block")
+                .is_some_and(|v| v.as_str().and_then(block_id_from_name).is_none())
+        {
+            return Err("unknown objective content");
+        }
+    }
+    Ok(graph)
+}

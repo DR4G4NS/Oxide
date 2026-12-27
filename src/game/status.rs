@@ -231,6 +231,16 @@ pub const STATUS_DISARMED: i16 = 20;
 pub const STATUS_INVINCIBLE: i16 = 21;
 pub const STATUS_DYNAMIC: i16 = 22;
 
+pub fn status_name(id: i16) -> Option<&'static str> {
+    static NAMES: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
+        include_str!("status_stats.tsv")
+            .lines()
+            .map(|s| s.split('\t').nth(1).unwrap())
+            .collect()
+    });
+    NAMES.get(usize::try_from(id).ok()?).copied()
+}
+
 pub fn status_spec(id: i16) -> StatusSpec {
     static TABLE: std::sync::OnceLock<Vec<StatusSpec>> = std::sync::OnceLock::new();
     let table = TABLE.get_or_init(|| {

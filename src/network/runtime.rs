@@ -97,6 +97,7 @@ pub(crate) fn apply_mode_switch_world_state(
     *world.game_state.mode.write() = game_mode;
     *world.wave_rules.write() = next_rules;
     crate::network::buildings::area::changed(world, previous, next);
+    crate::network::simulation::objectives::restore_flags(world, &[]);
     world.game_state.infinite_resources.store(
         world.wave_rules.read().infinite_resources,
         Ordering::Relaxed,
@@ -662,6 +663,9 @@ pub fn spawn_runtime_commands(
                         (frame, previous_area, next_area)
                     };
                     crate::network::buildings::area::changed(&world, previous_area, next_area);
+                    if key == "objectiveFlags" {
+                        crate::network::simulation::objectives::restore_flags(&world, &[]);
+                    }
                     for connection in connections.iter() {
                         enqueue_outbound(&connection, frame.clone(), true);
                     }

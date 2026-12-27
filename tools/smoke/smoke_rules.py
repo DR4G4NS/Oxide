@@ -46,6 +46,19 @@ def operator_changes():
         ("loadout", [{"item": "lead", "amount": 44}]),
         ("teams", {"1": {"buildSpeedMultiplier": 1.5, "infiniteResources": True}}),
         ("bannedUnits", ["dagger"]), ("bannedBlocks", ["copper-wall"]),
+        ("spawns", []),
+        ("spawns", [{"type": "mega", "amount": 2, "scaling": 1.25, "team": 3,
+                     "payloads": ["dagger", "flare"], "effect": "overdrive",
+                     "items": {"item": "pyratite", "amount": 5}},
+                    {"type": "fortress", "begin": 6, "spacing": 3, "max": 7,
+                     "shields": 10, "shieldScaling": 4, "spawn": 655398}]),
+        ("objectiveFlags", {"values": ["active"]}),
+        ("objectives", [{"class": "Flag", "parents": [], "flag": "depart"},
+                        {"class": "Timer", "parents": [0], "duration": 1800,
+                         "flagsAdded": ["arrived"]}]),
+        ("limitX", 2), ("limitY", 3), ("limitWidth", 160), ("limitHeight", 160),
+        ("disableOutsideArea", False), ("limitMapArea", True),
+        ("limitMapArea", False), ("disableOutsideArea", True),
     ):
         overrides[key] = value
         yield f"rules add {key} {json.dumps(value)}", state()

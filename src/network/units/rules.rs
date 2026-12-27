@@ -2,6 +2,7 @@
 //! Units facade re-exports through crate::network::units::*.
 
 pub(crate) mod objectives;
+mod spawns;
 use crate::network::combat::enemy::spawn_wave;
 use crate::network::world::*;
 use serde_json;
@@ -21,7 +22,10 @@ pub(crate) fn spawn_group_amount(
     if wave < begin || wave > end || !(wave - begin).is_multiple_of(spacing) {
         return 0;
     }
-    (base + (((wave - begin) / spacing) as f32 / scaling.max(0.000_001)) as u32).min(max)
+    // A Java float-to-int conversion saturates before the signed addition.
+    // In particular a zero scaling can overflow the sum to a negative count.
+    let increment = (((wave - begin) / spacing) as f32 / scaling) as i32;
+    ((base as i32).wrapping_add(increment).max(0) as u32).min(max)
 }
 
 #[derive(Clone, Debug)]
@@ -38,98 +42,6 @@ pub(crate) struct WaveSpawn {
     /// SpawnGroup.team; None means Rules.waveTeam.
     pub(crate) team: Option<u8>,
     pub(crate) payloads: Vec<i16>,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn wave_spawn(
-    wave: u32,
-    spec: EnemySpec,
-    begin: u32,
-    end: u32,
-    spacing: u32,
-    scaling: f32,
-    base: u32,
-    max: u32,
-    shields: f32,
-    shield_scaling: f32,
-) -> Option<WaveSpawn> {
-    let amount = spawn_group_amount(wave, begin, end, spacing, scaling, base, max);
-    (amount > 0).then_some(WaveSpawn {
-        spec,
-        amount,
-        shield: (shields + shield_scaling * wave.saturating_sub(begin) as f32).max(0.0),
-        status_effect: -1,
-        spawn: -1,
-        items: Vec::new(),
-        team: None,
-        payloads: Vec::new(),
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn wave_spawn_with_effect(
-    wave: u32,
-    spec: EnemySpec,
-    begin: u32,
-    end: u32,
-    spacing: u32,
-    scaling: f32,
-    base: u32,
-    max: u32,
-    shields: f32,
-    shield_scaling: f32,
-    status_effect: i16,
-) -> Option<WaveSpawn> {
-    wave_spawn(
-        wave,
-        spec,
-        begin,
-        end,
-        spacing,
-        scaling,
-        base,
-        max,
-        shields,
-        shield_scaling,
-    )
-    .map(|mut spawn| {
-        spawn.status_effect = status_effect;
-        spawn
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn wave_spawn_with_effect_and_items(
-    wave: u32,
-    spec: EnemySpec,
-    begin: u32,
-    end: u32,
-    spacing: u32,
-    scaling: f32,
-    base: u32,
-    max: u32,
-    shields: f32,
-    shield_scaling: f32,
-    status_effect: i16,
-    items: Vec<(i16, i32)>,
-) -> Option<WaveSpawn> {
-    wave_spawn_with_effect(
-        wave,
-        spec,
-        begin,
-        end,
-        spacing,
-        scaling,
-        base,
-        max,
-        shields,
-        shield_scaling,
-        status_effect,
-    )
-    .map(|mut spawn| {
-        spawn.items = items;
-        spawn
-    })
 }
 
 fn legacy_unit_id_from_name(name: &str) -> Option<i16> {
@@ -151,85 +63,8 @@ fn legacy_unit_id_from_name(name: &str) -> Option<i16> {
 }
 
 pub(crate) fn initial_official_wave_groups(wave: u32) -> Vec<WaveSpawn> {
-    let mut groups = Vec::new();
-    for group in [
-        // Verbatim mirror of game/Waves.java get() (v159.7 tree, waveVersion
-        // 7). Fields in order: begin, end, spacing, unitScaling, unitAmount,
-        // max, shields, shieldScaling. Java defaults kept explicit: end =
-        // never (u32::MAX), max = 40.
-        wave_spawn(wave, DAGGER, 0, 10, 1, 2.0, 1, 30, 0.0, 0.0),
-        wave_spawn(wave, CRAWLER, 4, 13, 1, 1.5, 2, 40, 0.0, 0.0),
-        wave_spawn(wave, FLARE, 12, 16, 1, 1.0, 1, 40, 0.0, 0.0),
-        wave_spawn(wave, DAGGER, 11, u32::MAX, 2, 1.7, 1, 4, 0.0, 25.0),
-        wave_spawn(wave, PULSAR, 13, u32::MAX, 3, 0.5, 1, 25, 0.0, 0.0),
-        wave_spawn(wave, MACE, 7, 30, 3, 2.0, 1, 40, 0.0, 0.0),
-        wave_spawn(wave, DAGGER, 12, u32::MAX, 2, 1.0, 4, 14, 0.0, 20.0),
-        wave_spawn(wave, MACE, 28, 40, 3, 1.0, 1, 40, 0.0, 20.0),
-        wave_spawn_with_effect(wave, SPIROCT, 45, u32::MAX, 3, 1.0, 1, 10, 100.0, 30.0, 13),
-        // pulsar@120 overdrive: no explicit max (Java default 40).
-        wave_spawn_with_effect(wave, PULSAR, 120, u32::MAX, 2, 3.0, 5, 40, 0.0, 0.0, 13),
-        wave_spawn(wave, FLARE, 16, u32::MAX, 2, 1.0, 1, 20, 0.0, 20.0),
-        wave_spawn_with_effect(wave, QUASAR, 82, u32::MAX, 3, 3.0, 4, 40, 0.0, 30.0, 13),
-        // pulsar@41 carries 640 flat shields and NO status effect.
-        wave_spawn(wave, PULSAR, 41, u32::MAX, 5, 3.0, 1, 25, 640.0, 0.0),
-        wave_spawn(wave, FORTRESS, 40, u32::MAX, 5, 2.0, 2, 20, 0.0, 30.0),
-        // nova@35 / dagger@42 have no unitScaling (Java `never`): constant
-        // amounts, modeled with an effectively infinite scaling. Official
-        // Waves.java also stamps items blastCompound x60 / pyratite x100
-        // (SpawnGroup.items); units carry the stack and drop it on death (M9).
-        wave_spawn_with_effect_and_items(
-            wave,
-            NOVA,
-            35,
-            60,
-            3,
-            1_000_000_000.0,
-            4,
-            40,
-            0.0,
-            0.0,
-            13,
-            vec![(14, 60)],
-        ),
-        wave_spawn_with_effect_and_items(
-            wave,
-            DAGGER,
-            42,
-            130,
-            3,
-            1_000_000_000.0,
-            4,
-            30,
-            0.0,
-            0.0,
-            13,
-            vec![(15, 100)],
-        ),
-        wave_spawn(wave, HORIZON, 40, u32::MAX, 2, 2.0, 2, 40, 0.0, 20.0),
-        wave_spawn_with_effect(wave, FLARE, 50, u32::MAX, 5, 3.0, 4, 20, 100.0, 10.0, 13),
-        wave_spawn(wave, ZENITH, 50, u32::MAX, 5, 3.0, 2, 16, 0.0, 30.0),
-        wave_spawn(wave, NOVA, 53, u32::MAX, 4, 3.0, 2, 40, 0.0, 30.0),
-        wave_spawn(wave, ATRAX, 31, u32::MAX, 3, 1.0, 4, 40, 0.0, 10.0),
-        wave_spawn(wave, SCEPTER, 41, u32::MAX, 30, 1.0, 1, 40, 0.0, 30.0),
-        wave_spawn(wave, REIGN, 81, u32::MAX, 40, 1.0, 1, 40, 0.0, 30.0),
-        wave_spawn(wave, ANTUMBRA, 120, u32::MAX, 40, 1.0, 1, 40, 0.0, 30.0),
-        wave_spawn(wave, VELA, 100, u32::MAX, 30, 1.0, 1, 40, 0.0, 30.0),
-        wave_spawn(wave, CORVUS, 145, u32::MAX, 35, 1.0, 1, 40, 100.0, 30.0),
-        wave_spawn(wave, HORIZON, 90, u32::MAX, 4, 3.0, 2, 40, 40.0, 30.0),
-        wave_spawn(wave, TOXOPID, 210, u32::MAX, 35, 1.0, 1, 40, 1000.0, 35.0),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        groups.push(group);
-    }
-    groups
+    groups_at(wave, spawns::stock())
 }
-
-// ---------------------------------------------------------------------------
-// Wave rules parsed from the loaded map's `Rules` JSON (authority:
-// core/src/mindustry/game/Rules.java + SpawnGroup.java v158.1). When the map
-// defines `spawns`, `spawn_wave` uses these instead of the bundled maze table.
 
 /// Default `Rules.waveSpacing`: 2 * Time.toMinutes = 7200 ticks (2 min).
 pub(crate) const DEFAULT_WAVE_SPACING: f32 = 2.0 * 60.0 * 60.0;
@@ -272,6 +107,8 @@ pub(crate) struct MapSpawnGroup {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaveRules {
     pub(crate) spawn_groups: Vec<MapSpawnGroup>,
+    /// An empty global override removes waves. Empty map tags select stock waves.
+    pub(crate) empty_spawn_override: bool,
     pub(crate) wave_spacing: f32,
     /// Effective first countdown used by the simulation.
     pub(crate) initial_wave_spacing: f32,
@@ -444,6 +281,7 @@ impl Default for WaveRules {
     fn default() -> Self {
         WaveRules {
             spawn_groups: Vec::new(),
+            empty_spawn_override: false,
             wave_spacing: DEFAULT_WAVE_SPACING,
             initial_wave_spacing: DEFAULT_INITIAL_WAVE_SPACING,
             initial_wave_spacing_setting: 0.0,
@@ -702,39 +540,24 @@ impl WaveRules {
     /// Official `Map.rules()`: when the map defines no spawns, fall back to
     /// the bundled default wave table (`Vars.waves.get()`).
     pub(crate) fn is_default(&self) -> bool {
-        self.spawn_groups.is_empty()
+        self.spawn_groups.is_empty() && !self.empty_spawn_override
+    }
+
+    pub(crate) fn apply_map_spawns(&mut self) {
+        if self.spawn_groups.is_empty() {
+            self.spawn_groups = spawns::stock().to_vec();
+        }
+        self.empty_spawn_override = false;
     }
 }
 
-/// Status effect id by official content name (`StatusEffects.java` v158.1,
-/// ids match `src/game/status_effects.tsv`).
 pub(crate) fn status_effect_id_by_name(name: &str) -> i16 {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "burning" => 1,
-        "freezing" => 2,
-        "unmoving" => 3,
-        "slow" => 4,
-        "fast" => 5,
-        "wet" => 6,
-        "muddy" => 7,
-        "melting" => 8,
-        "sapped" => 9,
-        "electrified" => 10,
-        "spore-slowed" => 11,
-        "tarred" => 12,
-        "overdrive" => 13,
-        "overclock" => 14,
-        "shielded" => 15,
-        "boss" => 16,
-        "shocked" => 17,
-        "blasted" => 18,
-        "corroded" => 19,
-        "disarmed" => 20,
-        "invincible" => 21,
-        "dynamic" => 22,
-        // "none" and unknown effects leave the unit without a status.
-        _ => -1,
-    }
+    let name = name.trim();
+    (1..=crate::game::status::STATUS_DYNAMIC)
+        .find(|id| {
+            crate::game::status::status_name(*id).is_some_and(|s| s.eq_ignore_ascii_case(name))
+        })
+        .unwrap_or(-1)
 }
 
 /// Official `Rules.TeamRule` (Rules.java:343) subset that affects server
@@ -979,6 +802,13 @@ impl WaveRules {
             }
             "editor" => self.editor = flag()?,
             "env" => self.env = integer()?,
+            "spawns" => {
+                let groups = spawns::editor(value)?;
+                self.empty_spawn_override = groups.is_empty();
+                self.spawn_groups = groups;
+            }
+            "objectives" => self.objectives = objectives::editor(value)?,
+            "objectiveFlags" => self.objective_flags = objectives::editor_flags(value)?,
             "weather" => self.weather = crate::game::weather::schedules(value, true)?,
             "attributes" => self.attributes = parse_attributes(value)?,
             "unitCostMultiplier" => {
@@ -1290,7 +1120,7 @@ fn parse_item_stack(stack: &serde_json::Value) -> Option<(i16, i32)> {
 
 /// Projects live `WaveRules` onto the map's original Rules JSON.
 ///
-/// Uninterpreted keys (`spawns`, `class` hints, unknown TeamRule fields,
+/// Uninterpreted keys (`class` hints, unknown TeamRule fields,
 /// tags) stay on the original object. Every field the authority interprets
 /// is written from `rules` so join, SetRules and MSAV export share one
 /// document. Nested `teams` objects are merged field-by-field: a partial
@@ -1376,6 +1206,12 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     );
     insert_bool(&mut root, "editor", rules.editor);
     insert_i64(&mut root, "env", i64::from(rules.env));
+    if !rules.is_default() {
+        root.insert(
+            "spawns".into(),
+            serde_json::Value::Array(rules.spawn_groups.iter().map(MapSpawnGroup::json).collect()),
+        );
+    }
     if !rules.objectives.is_empty()
         || root.contains_key("objectives")
         || root.contains_key("mapObjectives")
@@ -1960,6 +1796,10 @@ pub(crate) fn parse_wave_rules_with_defaults(
     (
         WaveRules {
             spawn_groups,
+            empty_spawn_override: value
+                .get("spawns")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(Vec::is_empty),
             wave_spacing: spacing("waveSpacing", defaults.wave_spacing),
             // Logic.play() (Rules.java:151-153, Logic.java:268-273): the value
             // used for the first countdown is
@@ -2229,8 +2069,11 @@ pub(crate) fn map_spawn_group_amount(wave: u32, group: &MapSpawnGroup) -> u32 {
 /// Builds the `WaveSpawn` list for a wave (0-based, like the official
 /// `state.wave - 1`) from the loaded map's spawn groups.
 pub(crate) fn map_wave_spawns(wave: u32, rules: &WaveRules) -> Vec<WaveSpawn> {
+    groups_at(wave, &rules.spawn_groups)
+}
+fn groups_at(wave: u32, definitions: &[MapSpawnGroup]) -> Vec<WaveSpawn> {
     let mut groups = Vec::new();
-    for group in &rules.spawn_groups {
+    for group in definitions {
         let amount = map_spawn_group_amount(wave, group);
         if amount == 0 {
             continue;
@@ -2267,3 +2110,6 @@ mod upstream_oracle_tests;
 
 #[cfg(test)]
 mod operator_rule_tests;
+
+#[cfg(test)]
+mod spawn_tests;

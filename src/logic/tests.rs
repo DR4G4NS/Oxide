@@ -2936,7 +2936,8 @@ fn spawnwave_setrule_explosion_setprop_mutate_world() {
             end: u32::MAX,
             spacing: 1,
             max: 8,
-            scaling: 0.0,
+            // SpawnGroup.never keeps this group at exactly one unit.
+            scaling: i32::MAX as f32,
             shields: 0.0,
             shield_scaling: 0.0,
             unit_amount: 1,

@@ -218,6 +218,7 @@ pub(crate) fn apply_wave_rules_overrides(
     let next = crate::network::buildings::area::Area::from(&*rules);
     drop(rules);
     crate::network::buildings::area::changed(world, previous, next);
+    crate::network::simulation::objectives::restore_flags(world, &[]);
 }
 
 /// P0-7: strict-mode gate for unsupported map spawn groups. In strict mode
@@ -260,7 +261,7 @@ pub(crate) fn mode_transition_rules(
 
 /// The rules JSON a joining client must receive: the map's own rules with
 /// every interpreted live field written from `rules`. Uninterpreted keys
-/// (`spawns`, `class` hints, unknown TeamRule fields) stay on the original
+/// (`class` hints, unknown TeamRule fields) stay on the original
 /// object. Join, SetRules and MSAV export share this helper (ASTRA R01).
 pub(crate) fn client_visible_rules_json(
     world: &DynamicWorld,
@@ -282,6 +283,7 @@ fn hosted_map_rules(
     apply_game_mode_to_wave_rules(&mut preset, mode);
     let (mut rules, warnings) =
         crate::network::units::rules::parse_wave_rules_with_defaults(&metadata.rules, &preset);
+    rules.apply_map_spawns();
     // ServerControl applies its stock global rules on PlayEvent.
     rules.reactor_explosions = false;
     rules.logic_unit_build = false;
