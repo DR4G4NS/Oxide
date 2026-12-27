@@ -1,0 +1,144 @@
+//! Runtime state for unit and turret weapons. The wire format only carries firing,
+//! aiming and rotation requests. Cooldown and burst timing stay local.
+use crate::game::mounts::weapon_mounts;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProjectileHit {
+    Player(i32),
+    Unit(i32),
+    Building(i32),
+    Core(u8, i32),
+}
+
+/// Keep locks on the same building instance even if a different structure
+/// is placed on the old origin between targeting intervals.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lock {
+    pub hit: ProjectileHit,
+    pub generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Tracking {
+    pub main: Option<Lock>,
+    pub scan_time: f32,
+    pub idle: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Command {
+    pub aim: (f32, f32),
+    pub shoot: bool,
+    pub rotate: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Mount {
+    pub command: Command,
+    pub lock: Option<Lock>,
+    pub rotation: f32,
+    pub target_rotation: f32,
+    pub reload: f32,
+    pub idle: f32,
+    pub target: Option<i32>,
+    pub retarget: f32,
+    pub warmup: f32,
+    pub side: bool,
+    pub charging: bool,
+    pub barrel: i32,
+    pub shots: i32,
+    pub continuous: Option<i32>,
+    pub last_length: f32,
+    pub repair_strength: f32,
+    pub repair_end: (f32, f32),
+}
+
+/// Time in the current support controller. The order can be replaced
+/// without resetting weapon reloads or pending projectiles.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Support {
+    pub goal: Option<(f32, f32)>,
+    pub scan_time: f32,
+    pub danger_time: f32,
+    pub threatened: bool,
+    pub retreat: f32,
+    pub idle: f32,
+}
+
+/// Navigation memory belongs to the active wave controller. It also
+/// exists for units that follow an ally without any controllable mounts.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WaveGuidance {
+    pub leader: Option<i32>,
+    pub follow_scan: f32,
+    pub anchor: Option<(f32, f32)>,
+    pub stuck: f32,
+    pub initialized: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Armament {
+    pub kind: i16,
+    pub mounts: Vec<Mount>,
+    pub turning_away: bool,
+    pub tracking: Tracking,
+    pub support: Support,
+    pub guidance: WaveGuidance,
+}
+
+impl Armament {
+    pub fn new(kind: i16) -> Self {
+        let mounts = weapon_mounts(kind)
+            .iter()
+            .map(|w| Mount {
+                rotation: w.base_rotation,
+                ..Mount::default()
+            })
+            .collect();
+        Self {
+            kind,
+            mounts,
+            turning_away: false,
+            tracking: Tracking::default(),
+            support: Support::default(),
+            guidance: WaveGuidance::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ScheduledRound {
+    pub unit: i32,
+    pub kind: i16,
+    pub mount: u8,
+    pub delay: f32,
+    pub offset: f32,
+    pub spread: f32,
+    pub helix: i8,
+}
+
+/// Delayed unit and building callbacks share submission order, including
+/// multiple salvos that become due on the same tick.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ScheduledShot {
+    Unit(ScheduledRound),
+    Turret(ScheduledBarrel),
+    Arc(LaserArc),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScheduledBarrel {
+    pub position: i32,
+    pub generation: u64,
+    pub barrel: crate::game::turrets::BarrelStats,
+    pub ammo: &'static crate::game::turrets::OrdnanceStats,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LaserArc {
+    pub parent: i32,
+    pub kind: i16,
+    pub at: (f32, f32),
+    pub angle: f32,
+    pub delay: f32,
+}

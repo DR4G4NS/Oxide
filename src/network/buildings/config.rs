@@ -40,12 +40,25 @@ pub fn content_selection(
     }
 }
 
+pub(crate) fn integer(bytes: &[u8]) -> Option<i32> {
+    let [1, a, b, c, d] = bytes else { return None };
+    Some(i32::from_be_bytes([*a, *b, *c, *d]))
+}
+
+pub(crate) fn selection(bytes: &[u8]) -> Option<(u8, i16)> {
+    let [TYPEIO_CONTENT, kind, h, l] = bytes else {
+        return None;
+    };
+    let id = i16::from_be_bytes([*h, *l]);
+    crate::game::content::valid_content_id(*kind, id).then_some((*kind, id))
+}
+
 pub fn selected_item(object: &[u8]) -> Option<Option<i16>> {
     content_selection(object, CONTENT_ITEM, 22)
 }
 
 pub fn selected_liquid(object: &[u8]) -> Option<Option<i16>> {
-    // Desktop 158.1 currently registers eleven liquids (IDs 0..10).
+    // The two initialized targets register eleven liquids (IDs 0..10).
     content_selection(object, CONTENT_LIQUID, 11)
 }
 

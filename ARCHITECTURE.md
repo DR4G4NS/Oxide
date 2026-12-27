@@ -1,8 +1,8 @@
 # Architecture
 
-Where gameplay changes belong, and which invariants are non-negotiable. The **compatibility target** is Mindustry desktop **160.5** (`compat/current.toml`). Older smoke/codec artifacts are historical evidence; a 160.5 layout is never inferred from earlier source order.
+Oxide targets **160.9** and retains **160.5** compatibility. Both releases advertise build 160 in the connection packet. They share a wire format and can join the same world. A server runs one set of gameplay rules for everyone. The default is 160.9. Use `--simulation-version 160.5` to select the previous behavior for the whole server.
 
-Read the sections relevant to the changed behaviour. For finding code or probing the target JAR, use [navigation.md](navigation.md); for local checks, use [CONTRIBUTING.md](CONTRIBUTING.md#validation).
+[compat/current.toml](compat/current.toml) pins the reference releases. For packet order and data widths, use the manifests and the matching JAR. See [navigation.md](navigation.md) for tracing a behavior and [CONTRIBUTING.md](CONTRIBUTING.md#validation) for local checks.
 
 ## Authoritative flow
 
@@ -38,6 +38,20 @@ Domains must not import listener, runtime, console, or TUI (**ARCH001–ARCH002*
 
 Valid handler: decode with limits → authenticate → delegate **without** holding a `DashMap::Ref` → persist/broadcast after a valid mutation.
 
+### Combat timing
+
+Delayed unit rounds, turret salvos and laser arcs share `GameState.extras.rounds`. The simulation drains due shots in submission order before the next movement pass. A turret callback retains the position and generation of the building. Its current team, angle and aim determine the outgoing shot.
+
+The physics pass records unit positions and displacements. Turrets use that displacement to predict interception. Projectile contact queries traverse the team trees in the order set by the positions at the start of the tick. The narrow phase uses both moving hitboxes. A beam performs its own line query. See [sweep.rs](src/network/combat/sweep.rs) and [projectiles.rs](src/network/combat/projectiles.rs).
+
+## Time and persistence
+
+The world loop advances [SimulationClock](src/state/clock.rs) only for active simulation frames. It records gameplay ticks separately from the timer clock. The wall-clock scheduler and the dashboard's counters do not supply either gameplay value. Pauses reset the frame baseline so the next update excludes time spent waiting.
+
+[Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map.
+
+[Native saves](src/engine/msav_roundtrip.rs) use the Mindustry format. Starting from a map applies the game preset and map overrides. Resuming a native match preserves its saved rules and wave state. Before publishing a replacement, [world bootstrap](src/network/wire/bootstrap.rs) prepares the candidate and the client stream. The two-client recovery test checks a truncated input and repeated restores on the existing connections.
+
 ## Protocol contract
 
 1. A packet has a fixed ID, direction, variant, priority, and transport. Do not reuse an S→C layout for C→S.
@@ -50,7 +64,7 @@ Valid handler: decode with limits → authenticate → delegate **without** hold
 8. `reliable`/`unreliable` includes channel, ordering, loss, coalescing, and fallback.
 9. Unknown packets are diagnosed (id, peer, phase, length). **This server logs a warning and keeps the session** (official 158.1 closes). Documented operational deviation.
 10. A baseline change needs an explicit version plus new JAR, hash, registry, and fixtures.
-11. `GameMode` is applied **after** map rules; the world-stream `Rules` JSON must match simulation.
+11. On a fresh play, apply the `Gamemode` preset, then the map's explicit fields, then the dedicated server's global overrides. The world stream, `SetRules` and save must expose the same `Rules`. Preserve the configured `initialWaveSpacing` on the wire even when `Logic.play` derives a countdown of twice `waveSpacing`.
 12. Interpolated `writeSync` fields (drill `progress`/`warmup`, conveyor items) are gameplay state.
 13. Cadence: entity snapshots ~50 ms; `blockSyncTime` = **6 s**. Do not speed snapshots to hide rollback.
 14. A loaded building is simulated on one authoritative path only.
@@ -72,19 +86,55 @@ Until subclass-typed state exists:
 | Domain | Field | Meaning |
 |---|---|---|
 | Electrolyzer 200 / AtmosphericConcentrator 201 | `liquid_inventory` | authoritative per-liquid storage; primary fields mirror water (200) or nitrogen (201) |
-| NuclearReactor 315 | `production_progress` | fuel timer |
-| NuclearReactor 315 | `output_liquid_amount` | heat; never cryofluid |
-| ImpactReactor 316 | `output_liquid_amount` | warmup |
+| Turrets 349–376 with a firing pattern | `production_progress` / `ammo_units` / `stored_item` / `stored_amount` | Reload counter, total ammunition and a view of the active stack. `turret.magazine` holds ordered ammunition by item. Rotation and continuous beam length live in `turret`. |
+| All buildings | `modifiers` | Time scale, remaining duration, disabling processor and visibility flags belong to the building instance. Both base codecs write them between the module data and the subclass body. |
+| Parallax 356 and Segment 359 | `turret.rotation` / `production_progress` | Beam heading and the Segment reload counter. Only the angle persists in MSAV. Target locks are transient. |
+| Mend and overdrive projectors 245–248 | `building_data` | `Projector` holds heat, phase heat, charge and the item clock. It reads legacy `transport_progress`, `output_liquid_amount`, `production_progress` and `ammo_units` on first use. Only heat and phase heat enter the subclass body. |
+| Force projector 249 | `building_data` / `production_progress` / `transport_progress` / `ammo_units` / `output_liquid_amount` | `Force` holds the broken flag, sampled consumption and last booster time. The four floats store buildup (including negative remainders), radius scale, warmup and phase heat in wire order. On import, older JSON uses the config tag as the broken flag and the mass driver angle as elapsed boost time. Its default 90° value is ambiguous and treated as unused. |
+| Regen projector 253 | `building_data` / `production_progress` / `transport_progress` / `ammo_units` | `Regen` records the last scan, power eligibility and sampled efficiencies. The three floats hold phase-fabric time, warmup and total progress. Native saves reset these local clocks. Late repairs carry over to the next unsuppressed update in this world. |
+| Shockwave tower 254 | `building_data` / `production_progress` / `transport_progress` | `Shockwave` stores the previous power sample, efficiencies and scan time. The two floats track charge and heat. Native saves contain only the base modules and restart with a randomized charge. JSON checkpoints preserve all three clocks. |
+| MemoryCell 435 / MemoryBank 436 / WorldCell 444 | `memory` / `building_data` | The numeric vector accepts older checkpoints. Each sparse `Memory` entry overrides its address with a typed object, including explicit null. |
+| Reactors 315 and 316 | `building_data` / `production_progress` / `output_liquid_amount` | `LiveGenerator` keeps the last power and efficiency samples. The two legacy slots mirror the fuel clock and the thorium reactor’s temperature or the impact reactor’s warmup. |
 | ItemSource 412 | `transport_progress` / `unloader_offset` | emit counter / round-robin |
-| HeatSource 418 | `mass_driver_rotation` | heat output |
+| HeatSource 418 | `production_progress` / `transport_progress` / `output_liquid_amount` | Craft fraction, warmup and heat output. The heat network also reads the output via `mass_driver_rotation`. |
+| Generic and attribute crafters 181–192, 195–197, 199, 211, 330 and 332 | `building_data` / `production_progress` / `liquid_inventory` | `Craft` retains fractional progress, warmup, sampled efficiency, fractional item output and neighbor selection. Elapsed ticks remain available to older checkpoints. The native tail stores progress and warmup, plus the cultivator padding. |
+| Generators 308–314 and 320–322 | `building_data` / `production_progress` / `liquid_inventory` | `LiveGenerator` retains the last power sample, fuel time, warmup and modifiers. Native saves keep the production factor and signed burn fraction. Legacy saves retain the remaining fuel ticks. |
+| Separators 193 and 194 | `building_data` / `production_progress` | `Separator` preserves fractional progress, warmup, the next weighted draw and the dump cursor. Native saves include the seed from revision 1. Older checkpoints retain elapsed ticks. |
+| Thermal production 200–208, 210 and 212–215 | `building_data` / `mass_driver_rotation` | `Craft` stores heat separately from progress and warmup. `Conductor` records direct inputs for cycle checks and mirrors its output to the legacy field. Shared edges and rotation determine delivery. |
+| Reactors 323 and 324 | `building_data` / `output_liquid_amount` / `transport_progress` / `liquid_inventory` | `LiveGenerator` tracks efficiency, heat, warmup and instability. Separate tanks store coolant and neoplasm. The native tails keep each reactor’s own progress fields. |
+| Pumps 283–285, 295, 329 and 331 | `building_data` / `liquid_inventory` / `power_stored` | Pump efficiency, warmup and the sand consumption clock survive JSON checkpoints. The native body has separate liquid tanks, power status where applicable and no progress tail. |
+| Radar 251 | `production_progress` / `building_data` | Saves and snapshots share the discovery progress. `Radar` retains smoothed power and the last announced radius between updates. |
+| Light 420 | `light_color` | Raw RGBA8888 including transparent black. |
+| LaunchPad 426/427 | `production_progress` / `building_data` | Elapsed launch ticks and sampled efficiency. The launch counter persists from MSAV revision 1. |
+| LandingPad 428 | `building_data` / `config` | Selected item and independent incoming item, arrival clock, water use, priority and cooldown. Older JSON with only a priority starts idle. |
+| Door 228/229 | `building_data` | Last successful manual or logic toggle, in world ticks. |
 | Door 228/229 / AutoDoor 239 | `door_open` | `Building.checkSolid() == !open`; tap-toggle (228/229) and AutoDoor proximity (239) |
-| AutoDoor 239 | `production_progress` | `checkInterval` (20 tick) scan accumulator |
+| AutoDoor 239 | `production_progress` | Time of the last scan on the simulation clock. A disabled door keeps this timestamp. The constructor consumes a random draw before the building replaces the timer. |
+| ShieldWall 244 | `shield` / `production_progress` / `transport_progress` | remaining shield, cooldown ticks and current power efficiency. Only shield is part of the subclass sync tail. |
 | Turret (logic control, H18) | `logic_control` | `Some((aim_x, aim_y, shooting, unit_id))`: `control shoot/shootp` aim state; `None` = automatic targeting |
-| Conveyor | `conveyor_items` | FIFO `(item, progress)`, front at index 0 |
+| Drills 325–328 and 337–338, crushers 333–334 | `production_progress` / `transport_progress` / `building_data` | Progress then warmup. `Drill` stores consumer state, dump cursor and timers. Single floor-ore stacks use `stored_item` and `stored_amount`, mixed stacks use `inventory`. Crushers have no extra native tail. |
+| BeamDrill 335–336 | `transport_progress` / `production_progress` / `liquid_inventory` | Elapsed time then warmup. Separate tanks hold required and optional liquids. `stored_liquid` mirrors the current tank. |
+| Duct 272–276 and router 266/267 | `stored_item` / `stored_amount` | One item from the base ItemModule. Ducts accept `transport_progress` down to −1 on the input tick. |
+| Mass driver 271 | `mass_driver_rotation` / `mass_driver_waiting` / `mass_driver_incoming` / `building_data` | Angle, shooter order and cargo in flight. The driver retains reload fraction, state, output cursor, and release timers. `production_progress` mirrors remaining reload ticks for older checkpoints. |
+| Unloader 270 | `transport_progress` / `building_data` | Accumulated time, next material and neighbor service order. Filters come from the TypeIO config. |
+| Ducts 272–278, 280 and 298 | `building_data` / `duct_rec_dir` / `transport_progress` / `unloader_offset` | Entry side, accumulated time, output cursor and partial stack unloading. Duct bridge 277 retains its timer in `production_progress`. The two directional bridges rebuild feeder slots from live links. |
+| Router and distributor 266, 267 | `building_data` / `stored_item` / `transport_progress` | Each item type has its own output cursor. The last input identifies a returning overflow gate. |
+| Bridges 262, 263, 293, 294 | `building_data` / `inventory` | Link state, warmup, activity, ingress and a separate timed buffer on 262. Older conveyor queues migrate on first use. |
+| Junction 261 | `building_data` / `junction_items` | Four independent queues of absolute entry times, mirrored to relative delays for older JSON readers |
+| Stack conveyor 259/279 | `stack_state` / `stack_link` / `stack_cooldown` / `building_data` | Live dock role, source position, remaining reeling time and the plastanium output cursor. The package lives in `conveyor_items`. The role is derived from adjacent belts. |
+| Cargo loader 281 | `stored_amount` | Tethered manifold ID, or −1 while waiting |
+| Cargo unload point 282 | `config` / `stored_item` / `ammo_units` | Item selection, legacy item ID and stale flag |
+| Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0. `BuildingData::Belt` stores lateral offsets and admission state. Its transient `clog_heat` controls the impulse on grounded units and resets on load. |
+| Payload conveyors / routers 398-401 | `payload_progress` / `payload_rotation` / `stored_amount` | Global clock phase, cargo angle and legacy incoming direction plus one. The lane stores the last step, receipt step, animation and logic override in `building_data`. |
+| Payload facilities 402-409, 416-417 | `building_data` / `payload` / `payload_rotation` | Motion vector, held cargo and angle. The launcher keeps its own queue and turret. Deconstructors distinguish inbound and active payloads, track elapsed work in `payload_progress` and use `payload_accum` for each material’s outstanding refund. |
+| Battery / BeamNode 306-307 and 317-318 | `power_stored` / `building_data` | The graph and diodes update the fractional status and derive the stored energy from it. Direct writes to the legacy energy field are recognized on the next read. |
+| Payload unloader 409 | `output_liquid_amount` | Last energy extraction, the value returned by the unloader's power production query. |
+| Payload loaders 408-409 / constructors 406-407 | `production_progress` | Export flag for loaders or elapsed construction time. |
 | UnitFactory 377-379 / 386-388, Reconstructor 380-383 / 389-392 | `payload` | held `UnitPayload` (incoming or completed); released only after `moveOutPayload` |
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_accum` | official `payVector.x`, `payVector.y` (length 2); empty means the origin |
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_rotation` | official `payRotation` (degrees) |
 | UnitAssembler 393-395 / Module 396 | `payload` / `payload_inventory` | one incoming UnitPayload/BuildPayload sliding to the centre; assembler stores deposited local plan stacks, while powered modules forward to their linked assembler |
+| Liquid-fed Reconstructor 382-383 / 389-392 | `payload_progress` | efficiency of the last consumption pass (0..=1), including the tick that exhausts a tank. The construction timer is independent. |
 | Reconstructor | `stored_amount` | legacy held-unit type + 1 marker; never authoritative for consumption or snapshot efficiency (use `payload`) |
 | ConstructBlock 5..=20 | `production_progress` | `ConstructBuild.progress` (0..=1) |
 | ConstructBlock 5..=20 | `stored_item` | `ConstructBuild.previous.id` (air = 0) |
@@ -116,7 +166,7 @@ Enforced by `tools/dashmap_guard` (DM001–DM005) and `tools/architecture_guard.
 
 - `DynamicTile.config` still shares a physical type with legacy tails.
 - `listener` / `economy` remain large; extraction belongs in an explicit architecture task.
-- StackConveyor: documented quirk on exactly-2-SC chains.
+- A router between existing neighbours can choose a different port than the reference JVM. See [gaps.md](gaps.md).
 - Product gaps (Erekir, units, projectiles, AI): [README.md](README.md).
 
 ## Minimum evidence for a wire change

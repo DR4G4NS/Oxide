@@ -87,7 +87,7 @@ fn assembler_completion_spawns_at_checked_destination_and_consumes_once_all_rota
             ));
             let units = produced_units(&world);
             assert_eq!(units.len(), 1);
-            let (unit_type, _, requirements) = assembler_plan(block, 0).unwrap();
+            let (unit_type, _, _) = assembler_plan(block, 0).unwrap();
             assert_eq!(units[0].unit_type, unit_type);
             let (x, y) = expected_spawn(rotation, 72.0);
             assert!(
@@ -98,7 +98,9 @@ fn assembler_completion_spawns_at_checked_destination_and_consumes_once_all_rota
             );
             let after = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
             assert_eq!(after.production_progress, 0.0);
-            assert_eq!(after.payload_inventory, requirements);
+            // Even a surplus supplied by a checkpoint leaves no outstanding
+            // requirements after the assembled unit has been released.
+            assert!(after.payload_inventory.is_empty());
             let cost = if block == 393 {
                 9.0 / 60.0
             } else {
@@ -124,6 +126,33 @@ fn assembler_spawn_itself_blocks_next_craft_across_snapshot_all_rotations() {
                 1.0,
                 &power
             ));
+            // Restock for a second cycle. Consumption sees the previous tick's
+            // clearance, then progress sees the first unit at the output.
+            let (_, time, requirements) = assembler_plan(block, 0).unwrap();
+            let fuel = {
+                let mut a = world.tiles.get_mut(&ASSEMBLER_POSITION).unwrap();
+                assert!(a.payload_inventory.is_empty());
+                a.payload_inventory = requirements.to_vec();
+                a.liquid_amount
+            };
+            for n in 0..2 {
+                assert!(!simulate_erekir_assemblers(
+                    &world,
+                    &DashMap::new(),
+                    1.,
+                    &power
+                ));
+                let a = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+                assert_eq!(a.production_progress, 0.);
+                assert_eq!(
+                    a.liquid_amount,
+                    fuel - crate::network::economy::erekir::assembler_cyanogen_per_tick(block)
+                );
+                assert_eq!(
+                    crate::network::economy::assembly::sample(&a),
+                    if n == 0 { 1. } else { 0. }
+                );
+            }
             let before = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
             let mut expected_sync = Vec::new();
             crate::network::buildings::snapshot::encode_unit_assembler_sync(
@@ -165,6 +194,16 @@ fn assembler_spawn_itself_blocks_next_craft_across_snapshot_all_rotations() {
             assert_eq!(produced_units(&world).len(), 1);
             let id = produced_units(&world)[0].id;
             world.enemies.get_mut(&id).unwrap().x += 200.0;
+            // The first clear tick reopens consumption. The next advances it.
+            assert!(!simulate_erekir_assemblers(
+                &world,
+                &DashMap::new(),
+                1.,
+                &power
+            ));
+            let clear = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+            assert_eq!(clear.production_progress, 0.);
+            assert_eq!(clear.liquid_amount, before.liquid_amount);
             assert!(!simulate_erekir_assemblers(
                 &world,
                 &DashMap::new(),
@@ -177,7 +216,7 @@ fn assembler_spawn_itself_blocks_next_craft_across_snapshot_all_rotations() {
                     .get(&ASSEMBLER_POSITION)
                     .unwrap()
                     .production_progress,
-                1.0
+                (1.0 / time) * time
             );
         }
     }
@@ -262,7 +301,8 @@ fn reconstructor_handoff_rejects_output_face_all_rotations() {
     for rotation in 0..4 {
         for source_face in 0..4 {
             let world = erekir_test_world();
-            let receiver = erekir_tile(ASSEMBLER_POSITION, 380, rotation);
+            let mut receiver = erekir_tile(ASSEMBLER_POSITION, 380, rotation);
+            receiver.occupied = block_footprint(&world, ASSEMBLER_POSITION, 380).unwrap();
             let source_position = offset_position_by(ASSEMBLER_POSITION, source_face, 3);
             let mut source = erekir_tile(source_position, 398, (source_face + 2) % 4);
             source.payload = Some(Box::new(CarriedPayload::Unit(ground_unit_on_tile(
@@ -424,7 +464,11 @@ fn assembler_positioned_drone_distance_is_strict_and_angle_inclusive() {
         let id = world.assembler_drone_ids(ASSEMBLER_POSITION)[0];
         {
             let mut drone = world.enemies.get_mut(&id).unwrap();
-            drone.x += distance;
+            // Exact first slot from Vec2.trns in a size-five east-facing
+            // assembler at (20,20). Rounding this to (284,212) moves the
+            // origin by more than the boundary offset under test.
+            drone.x = 283.99002 + distance;
+            drone.y = 212.00996;
             drone.rotation += angle;
         }
         let power = HashMap::from([(ASSEMBLER_POSITION, 1.0)]);
@@ -440,7 +484,7 @@ fn assembler_positioned_drone_distance_is_strict_and_angle_inclusive() {
                 .get(&ASSEMBLER_POSITION)
                 .unwrap()
                 .production_progress,
-            if ready { 4.0 } else { 3.0 }
+            (if ready { 4.0 } else { 3.0 } / 3000.0_f32) * 3000.
         );
     }
 }
@@ -452,11 +496,26 @@ fn assembler_drone_construction_restarts_each_240_tick_interval() {
         .tiles
         .insert(ASSEMBLER_POSITION, erekir_tile(ASSEMBLER_POSITION, 393, 0));
     let power = HashMap::from([(ASSEMBLER_POSITION, 1.0)]);
-    crate::network::economy::simulate_repair_and_cargo(&world, 240.0, &power);
+    crate::network::economy::simulate_repair_and_cargo(
+        &world,
+        &crate::network::outbound::NOOP,
+        240.0,
+        &power,
+    );
     assert_eq!(world.assembler_drone_ids(ASSEMBLER_POSITION).len(), 1);
-    crate::network::economy::simulate_repair_and_cargo(&world, 239.0, &power);
+    crate::network::economy::simulate_repair_and_cargo(
+        &world,
+        &crate::network::outbound::NOOP,
+        239.0,
+        &power,
+    );
     assert_eq!(world.assembler_drone_ids(ASSEMBLER_POSITION).len(), 1);
-    crate::network::economy::simulate_repair_and_cargo(&world, 1.0, &power);
+    crate::network::economy::simulate_repair_and_cargo(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.0,
+        &power,
+    );
     assert_eq!(world.assembler_drone_ids(ASSEMBLER_POSITION).len(), 2);
 }
 
@@ -469,7 +528,9 @@ fn assembler_progress_and_typed_payloads_survive_480_tick_snapshot_window() {
         .unwrap()
         .production_progress = 0.0;
     let power = HashMap::from([(ASSEMBLER_POSITION, 1.0)]);
+    let mut normalized = 0.0_f32;
     for tick in 1..=480 {
+        normalized += 1. / 3000.;
         assert!(!simulate_erekir_assemblers(
             &world,
             &DashMap::new(),
@@ -478,7 +539,11 @@ fn assembler_progress_and_typed_payloads_survive_480_tick_snapshot_window() {
         ));
         if tick == 360 || tick == 480 {
             let tile = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
-            assert_eq!(tile.production_progress, tick as f32);
+            assert_eq!(tile.production_progress, normalized * 3000.);
+            assert_eq!(
+                crate::network::economy::assembly::progress(&world, &tile),
+                normalized
+            );
             assert_eq!(tile.payload_inventory, [(38, 8), (238, 20)]);
             let mut bytes = Vec::new();
             encode_dynamic_tile_sync(&mut bytes, &tile, &power, Some(&world)).unwrap();
@@ -541,6 +606,22 @@ fn empty_assembler_with_input(block: i16, tier: usize, rotation: u8) -> (Dynamic
     (world, source_position)
 }
 
+/// All senders in this fixture are reinforced conveyors. A changed
+/// animation does not imply successful delivery. Check actual custody
+/// before and after the next shared 35-tick transfer boundary.
+fn cycle_reinforced_conveyor(world: &DynamicWorld, source: i32) -> bool {
+    for _ in 0..35 {
+        assert!(world.tiles.get(&source).unwrap().payload.is_some());
+        *world.game_state.simulation_time.write() += 1.;
+        crate::network::simulation::simulate_payload_conveyors(
+            world,
+            &crate::network::outbound::NOOP,
+            1.,
+        );
+    }
+    world.tiles.get(&source).unwrap().payload.is_none()
+}
+
 #[test]
 fn assembler_real_conveyor_ingress_feeds_all_six_plans_and_rotations() {
     for block in 393..=395 {
@@ -552,11 +633,7 @@ fn assembler_real_conveyor_ingress_feeds_all_six_plans_and_rotations() {
                     for count in 1..=amount {
                         world.tiles.get_mut(&source).unwrap().payload =
                             Some(Box::new(assembler_input_payload(content, index == 0)));
-                        assert!(crate::network::simulation::simulate_payload_conveyors(
-                            &world,
-                            &DashMap::new(),
-                            35.0
-                        ));
+                        assert!(cycle_reinforced_conveyor(&world, source));
                         assert!(world.tiles.get(&source).unwrap().payload.is_none());
                         assert!(world
                             .tiles
@@ -581,11 +658,7 @@ fn assembler_real_conveyor_ingress_feeds_all_six_plans_and_rotations() {
                     // A full local requirement refuses one more real input.
                     world.tiles.get_mut(&source).unwrap().payload =
                         Some(Box::new(assembler_input_payload(content, index == 0)));
-                    assert!(!crate::network::simulation::simulate_payload_conveyors(
-                        &world,
-                        &DashMap::new(),
-                        35.0
-                    ));
+                    assert!(!cycle_reinforced_conveyor(&world, source));
                     assert!(world.tiles.get(&source).unwrap().payload.is_some());
                     world.tiles.get_mut(&source).unwrap().payload = None;
                 }
@@ -622,33 +695,17 @@ fn assembler_ingress_rejects_enemy_wrong_type_and_occupied_input() {
     world.tiles.get_mut(&source).unwrap().payload =
         Some(Box::new(assembler_input_payload(38, true)));
     world.tiles.get_mut(&source).unwrap().team = 2;
-    assert!(!crate::network::simulation::simulate_payload_conveyors(
-        &world,
-        &DashMap::new(),
-        35.0
-    ));
+    assert!(!cycle_reinforced_conveyor(&world, source));
     world.tiles.get_mut(&source).unwrap().team = 1;
     world.tiles.get_mut(&source).unwrap().payload =
         Some(Box::new(assembler_input_payload(38, false)));
-    assert!(!crate::network::simulation::simulate_payload_conveyors(
-        &world,
-        &DashMap::new(),
-        35.0
-    ));
+    assert!(!cycle_reinforced_conveyor(&world, source));
     world.tiles.get_mut(&source).unwrap().payload =
         Some(Box::new(assembler_input_payload(38, true)));
-    assert!(crate::network::simulation::simulate_payload_conveyors(
-        &world,
-        &DashMap::new(),
-        35.0
-    ));
+    assert!(cycle_reinforced_conveyor(&world, source));
     world.tiles.get_mut(&source).unwrap().payload =
         Some(Box::new(assembler_input_payload(38, true)));
-    assert!(!crate::network::simulation::simulate_payload_conveyors(
-        &world,
-        &DashMap::new(),
-        35.0
-    ));
+    assert!(!cycle_reinforced_conveyor(&world, source));
     assert!(world.tiles.get(&source).unwrap().payload.is_some());
 }
 
@@ -664,20 +721,12 @@ fn assembler_admission_and_consumption_share_unit_cost_scaling() {
         for _ in 0..amount {
             world.tiles.get_mut(&source).unwrap().payload =
                 Some(Box::new(assembler_input_payload(content, index == 0)));
-            assert!(crate::network::simulation::simulate_payload_conveyors(
-                &world,
-                &DashMap::new(),
-                35.0
-            ));
+            assert!(cycle_reinforced_conveyor(&world, source));
             simulate_erekir_assemblers(&world, &DashMap::new(), 30.0, &HashMap::new());
         }
         world.tiles.get_mut(&source).unwrap().payload =
             Some(Box::new(assembler_input_payload(content, index == 0)));
-        assert!(!crate::network::simulation::simulate_payload_conveyors(
-            &world,
-            &DashMap::new(),
-            35.0
-        ));
+        assert!(!cycle_reinforced_conveyor(&world, source));
         world.tiles.get_mut(&source).unwrap().payload = None;
     }
     seed_positioned_assembler_drones(&world, ASSEMBLER_POSITION);
@@ -827,13 +876,11 @@ fn assembler_received_unit_and_block_payloads_have_complete_in_transit_snapshots
     for (content, is_unit, name) in [(38, true, "unit"), (238, false, "block")] {
         world.tiles.get_mut(&source).unwrap().payload =
             Some(Box::new(assembler_input_payload(content, is_unit)));
-        assert!(crate::network::simulation::simulate_payload_conveyors(
-            &world,
-            &DashMap::new(),
-            35.0
-        ));
+        assert!(cycle_reinforced_conveyor(&world, source));
         let snapshot = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
-        assert_eq!(snapshot.payload_accum, [-20.0, 0.0]);
+        // The unit is already moving at handoff. A building uses the source center.
+        let distance = if is_unit { 20.720001 } else { 20. };
+        assert_eq!(snapshot.payload_accum, [-distance, 0.0]);
         assert!(snapshot.payload.is_some());
         let mut bytes = Vec::new();
         encode_dynamic_tile_sync(&mut bytes, &snapshot, &HashMap::new(), Some(&world)).unwrap();
@@ -871,11 +918,7 @@ fn assembler_module_conveyor_ingress_feeds_tier_one_plans_all_rotations() {
                 for count in 1..=amount {
                     world.tiles.get_mut(&source).unwrap().payload =
                         Some(Box::new(assembler_input_payload(content, index == 0)));
-                    assert!(crate::network::simulation::simulate_payload_conveyors(
-                        &world,
-                        &DashMap::new(),
-                        35.0
-                    ));
+                    assert!(cycle_reinforced_conveyor(&world, source));
                     assert!(world.tiles.get(&module).unwrap().payload.is_some());
                     assert!(simulate_erekir_assemblers(
                         &world,
@@ -1002,13 +1045,10 @@ fn assembler_module_in_transit_snapshots_and_actual_json_checkpoint_keep_payload
         conveyor.occupied = block_footprint(&world, source, 400).unwrap();
         conveyor.payload = Some(Box::new(assembler_input_payload(content, is_unit)));
         world.tiles.insert(source, conveyor);
-        assert!(crate::network::simulation::simulate_payload_conveyors(
-            &world,
-            &DashMap::new(),
-            35.0
-        ));
+        assert!(cycle_reinforced_conveyor(&world, source));
         let mut snapshot = world.tiles.get(&module).unwrap().clone();
-        assert_eq!(snapshot.payload_accum, [0.0, 20.0]);
+        let distance = if is_unit { 20.720001 } else { 20. };
+        assert_eq!(snapshot.payload_accum, [0.0, distance]);
         let mut bytes = Vec::new();
         encode_dynamic_tile_sync(&mut bytes, &snapshot, &HashMap::new(), Some(&world)).unwrap();
         if let Ok(directory) = std::env::var("OXIDE_ASSEMBLER_FIXTURE_DIR") {
@@ -1049,7 +1089,107 @@ fn assembler_module_in_transit_snapshots_and_actual_json_checkpoint_keep_payload
             .tiles
             .get(&module)
             .expect("module input survives load validation");
-        assert_eq!(loaded.payload_accum, [0.0, 20.0]);
+        assert_eq!(loaded.payload_accum, [0.0, distance]);
         assert!(loaded.payload.is_some());
+    }
+}
+
+#[test]
+fn msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally() {
+    use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
+    use crate::network::world::BuildingCommand;
+    for block in 393..=395 {
+        for tier in 0..=1 {
+            let (mut world, source) = empty_assembler_with_input(block, tier, 0);
+            world.floors.fill(33);
+            world.tiles.remove(&source);
+            let (_, time, requirements) = assembler_plan(block, tier).unwrap();
+            let (unit, wall) = (requirements[0].0, requirements[1].0);
+            let unit_in_transit = tier == 0;
+            let incoming = if unit_in_transit { unit } else { wall };
+            {
+                let mut tile = world.tiles.get_mut(&ASSEMBLER_POSITION).unwrap();
+                tile.production_progress = time * 0.375;
+                tile.payload_inventory = vec![(unit, 2), (wall, 3)];
+                tile.payload = Some(Box::new(assembler_input_payload(incoming, unit_in_transit)));
+                tile.payload_accum = vec![-13.0, 2.0];
+                tile.payload_rotation = 95.0;
+                tile.stored_liquid = CYANOGEN_LIQUID;
+                tile.liquid_amount = 37.0;
+            }
+            let module = offset_position_by(ASSEMBLER_POSITION, 0, 18);
+            if tier == 1 {
+                let mut tile = world.tiles.get_mut(&module).unwrap();
+                tile.payload = Some(Box::new(assembler_input_payload(unit, true)));
+                tile.payload_accum = vec![4.0, -1.0];
+                tile.payload_rotation = 183.0;
+            }
+            let mut drone = ground_unit_on_tile(803, 63, ASSEMBLER_POSITION, 100.0, 1.0);
+            drone.team = 1;
+            world.enemies.insert(803, drone);
+            world.game_state.extras.assembler_drones.lock().insert(
+                ASSEMBLER_POSITION,
+                crate::state::game_state::AssemblerDroneBind {
+                    unit_ids: vec![803],
+                    progress: 0.0,
+                },
+            );
+            world.building_commands.insert(
+                ASSEMBLER_POSITION,
+                BuildingCommand {
+                    position: ASSEMBLER_POSITION,
+                    target_x: 210.0,
+                    target_y: 75.0,
+                },
+            );
+            let save = save_msav_world(&world).unwrap();
+            if let Ok(directory) = std::env::var("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+                std::fs::write(
+                    std::path::Path::new(&directory).join(format!("assembler-{block}-{tier}.msav")),
+                    &save,
+                )
+                .unwrap();
+            }
+            let loaded = load_msav_world(&save, "oxide-assembler").unwrap();
+            let tile = loaded.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+            assert_eq!(assembler_tier(&loaded, &tile), tier);
+            assert_eq!(
+                tile.production_progress,
+                time * 0.375,
+                "block={block} tier={tier}"
+            );
+            assert_eq!(tile.payload_inventory, [(unit, 2), (wall, 3)]);
+            assert_eq!(tile.payload_accum, [-13.0, 2.0]);
+            assert_eq!(tile.payload_rotation, 95.0);
+            assert_eq!(tile.liquid_amount, 37.0);
+            assert_eq!(loaded.assembler_drone_ids(ASSEMBLER_POSITION), [803]);
+            assert_eq!(loaded.enemies.get(&803).unwrap().unit_type, 63);
+            assert_eq!(loaded.enemies.get(&803).unwrap().entity_class, 36);
+            let target = loaded.building_commands.get(&ASSEMBLER_POSITION).unwrap();
+            assert_eq!((target.target_x, target.target_y), (210.0, 75.0));
+            drop(target);
+            match tile.payload.as_deref().unwrap() {
+                CarriedPayload::Unit(held) => assert_eq!(held.unit_type, incoming),
+                CarriedPayload::Build(held) => assert_eq!(held.tile.block, incoming),
+            }
+            if tier == 1 {
+                let module = loaded.tiles.get(&module).unwrap();
+                assert_eq!(module.payload_accum, [4.0, -1.0]);
+                assert_eq!(module.payload_rotation, 183.0);
+                assert!(
+                    matches!(module.payload.as_deref(), Some(CarriedPayload::Unit(held)) if held.unit_type == unit)
+                );
+            }
+            let power = HashMap::new();
+            let mut before = Vec::new();
+            let mut after = Vec::new();
+            let source = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+            encode_dynamic_tile_sync(&mut before, &source, &power, Some(&world)).unwrap();
+            encode_dynamic_tile_sync(&mut after, &tile, &power, Some(&loaded)).unwrap();
+            assert_eq!(
+                before, after,
+                "snapshot changed after MSAV reload, block={block}, tier={tier}"
+            );
+        }
     }
 }

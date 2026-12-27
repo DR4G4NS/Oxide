@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -16,7 +17,7 @@ from compatlib.atomic import canonical_dumps
 from compatlib.classifier import classify_path
 from compatlib.current import current_build
 from compatlib.diff import diff_builds, diff_packets
-from compatlib.schema import contains_local_path, validate_artifact_file, validate_provenance
+from compatlib.schema import ARTIFACT_KEYS, contains_local_path, validate_artifact_file, validate_provenance
 from compatlib.wrap import provenance, wrap
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -358,6 +359,34 @@ def test_release_jar_resolver() -> None:
                 {"name": "159.7.jar", "browser_download_url": "https://example.test/159.7.jar"}
             ],
         }
+        from compatlib.release_jar import CurrentTarget
+        both = {
+            "previous": {
+                **vars(target),
+                "server_jar_filename": "server-159.7.jar",
+                "server_jar_size_bytes": size + 1,
+                "server_jar_sha256": "a" * 64,
+            }
+        }
+        server = CurrentTarget.from_current(both, "previous", server=True)
+        check("server_release_pins_are_separate", server.jar_sha256 == "a" * 64
+              and server.jar_filename == "server-159.7.jar" and server.jar_size_bytes == size + 1)
+        try:
+            select_release_asset(metadata, server)
+            missing_server = False
+        except ReleaseResolutionError:
+            missing_server = True
+        check("server_release_rejects_desktop_only", missing_server)
+        both_assets = {
+            **metadata,
+            "assets": [*metadata["assets"], {
+                "name": "server-release.jar",
+                "size": size + 1,
+                "browser_download_url": "https://example.test/server-release.jar",
+            }],
+        }
+        check("server_release_exact_edition", select_release_asset(both_assets, server).name == "server-release.jar")
+        check("desktop_release_exact_edition", select_release_asset(both_assets, target).name == "159.7.jar")
         selected = select_release_asset(metadata, target)
         check("release_asset_correct_name_selected", selected.name == "159.7.jar")
 
@@ -388,6 +417,14 @@ def test_release_jar_resolver() -> None:
             fetch_tag_commit(target, opener=tag_opener)
             == "c9686eb5d0ae5dd47ee02c40f99f7d5018ccbc8c",
         )
+
+        def authenticated_tag(request, timeout=60):
+            check("api_read_token_sent", request.get_header("Authorization") == "Bearer test-token")
+            check("api_token_excluded_from_redirects", "Authorization" not in request.headers)
+            return tag_opener(request, timeout)
+
+        with patch.dict("os.environ", MINDUSTRY_GITHUB_TOKEN="test-token"):
+            fetch_tag_commit(target, opener=authenticated_tag)
 
         def wrong_tag_opener(request, timeout=60):
             del request, timeout
@@ -578,17 +615,19 @@ def test_release_jar_resolver() -> None:
 
         def release_asset_opener(request, timeout=60):
             del timeout
+            check("no_api_token_on_download", not request.has_header("Authorization"))
             if request.full_url != "https://example.test/github.jar":
                 raise AssertionError(f"unexpected hermetic URL: {request.full_url}")
             return _BinaryResponse(correct.read_bytes())
 
-        resolved = resolve_current_jar(
-            current_path=current_file,
-            output_dir=root / "cache",
-            tag_metadata=tag_fixture,
-            release_metadata=release_fixture,
-            opener=release_asset_opener,
-        )
+        with patch.dict("os.environ", MINDUSTRY_GITHUB_TOKEN="test-token"):
+            resolved = resolve_current_jar(
+                current_path=current_file,
+                output_dir=root / "cache",
+                tag_metadata=tag_fixture,
+                release_metadata=release_fixture,
+                opener=release_asset_opener,
+            )
         check("github_end_to_end_resolve_download_passes", resolved.is_file())
         check("github_end_to_end_final_identity_passes", verify_current_jar(resolved, target).sha256 == digest)
         check(
@@ -728,8 +767,38 @@ def test_release_jar_resolver() -> None:
 
 
 
+def test_supported_clients() -> None:
+    """Clients sharing an integer build cannot negotiate different registries."""
+    from compatlib.release_jar import target_from_file
+
+    root = REPO_ROOT / "compat"
+    releases = [target_from_file(root / "current.toml", key) for key in ("target", "previous")]
+    check("different pinned revisions", releases[0].build != releases[1].build)
+    check("shared protocol build", len({r.build.split(".")[0] for r in releases}) == 1)
+    for name, key in ARTIFACT_KEYS.items():
+        payloads = []
+        for release in releases:
+            path = root / release.build / name
+            errors = validate_artifact_file(path, expected_build=release.build)
+            check(f"{release.build}/{name} schema", not errors, str(errors))
+            if errors:
+                continue
+            obj = json.loads(path.read_text())
+            identity = (obj["source_ref"], obj["source_commit"], obj.get("jar"))
+            check(f"{release.build}/{name} provenance", identity == (
+                release.source_tag, release.source_commit,
+                {"filename": release.jar_filename, "size_bytes": release.jar_size_bytes,
+                 "sha256": release.jar_sha256},
+            ))
+            if key:
+                payloads.append(obj[key])
+        if key and key != "fingerprints" and len(payloads) == 2:
+            check(f"shared {key} registry", payloads[0] == payloads[1])
+
+
 def main() -> int:
     print("== compat self-tests ==")
+    test_supported_clients()
     test_classifier()
     test_packets_shift()
     test_typeio_and_saves()

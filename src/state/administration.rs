@@ -1,9 +1,25 @@
 #![allow(dead_code)]
 
+pub(crate) mod display;
+mod history;
+mod identity;
+use identity::Identities;
+pub(crate) use identity::{ClientKey, ClientLogin};
+mod limits;
+mod names;
+pub(crate) use limits::ChatDecision;
+use limits::{LastMessage, Limits};
+pub(crate) mod votes;
+
+fn default_votekick_enabled() -> bool {
+    true
+}
+pub(crate) use history::PlayerRecord;
+
 use dashmap::{DashMap, DashSet};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -32,11 +48,17 @@ struct PersistedAdminData {
     banned_uuids: Vec<String>,
     #[serde(default)]
     banned_names: Vec<String>,
+    name_patterns: Vec<String>,
+    player_info: BTreeMap<String, PlayerRecord>,
     dos_banned_ips: Vec<String>,
     subnet_bans: Vec<String>,
     whitelist: Vec<String>,
     whitelist_enabled: bool,
+    #[serde(default = "default_votekick_enabled")]
+    votekick_enabled: bool,
+    limits: Limits,
     admins: Vec<String>,
+    identities: Identities,
     player_limit: u32,
     server_name: String,
     server_description: String,
@@ -95,18 +117,26 @@ fn default_round_wait_ticks() -> u32 {
 pub struct Administration {
     pub banned_ips: Arc<DashSet<String>>,
     pub banned_uuids: Arc<DashSet<String>>,
-    /// Official `Administration.bannedNames` (name bans; the connect check
-    /// `admins.isNameBanned(packet.name)` kicks with `KickReason.banned`).
+    /// Preserve literal entries written before the console accepted regexes.
     pub banned_names: Arc<DashSet<String>>,
+    name_patterns: Arc<RwLock<Vec<regex::Regex>>>,
     pub dos_banned_ips: Arc<DashSet<String>>,
     pub subnet_bans: Arc<DashSet<String>>,
     pub whitelist: Arc<DashSet<String>>,
     pub whitelist_enabled: Arc<AtomicBool>,
+    votekick_enabled: Arc<AtomicBool>,
+    limits: Arc<RwLock<Limits>>,
+    flood_ips: Arc<DashSet<String>>,
+    last_messages: Arc<RwLock<HashMap<String, LastMessage>>>,
+    votes: Arc<parking_lot::Mutex<votes::Votes>>,
     pub admins: Arc<DashSet<String>>,
+    identities: Arc<RwLock<Identities>>,
     pub player_limit: Arc<AtomicU32>,
     /// Connected players keyed by uuid (populated by listener.rs).
     pub connected_players: Arc<DashMap<String, ConnectedPlayer>>,
     file: Arc<RwLock<PathBuf>>,
+    player_info: Arc<RwLock<BTreeMap<String, PlayerRecord>>>,
+    save_lock: Arc<parking_lot::Mutex<()>>,
     server_name: Arc<RwLock<String>>,
     server_description: Arc<RwLock<String>>,
     server_build: Arc<RwLock<i32>>,
@@ -122,6 +152,8 @@ pub struct Administration {
     /// Ordered rotation list of map names (listener.rs populates it from the
     /// map folder; `advance_map` cycles it with wrap-around).
     map_list: Arc<RwLock<Vec<String>>>,
+    /// The operator's next-round override is consumed once, even without a rotation.
+    next_map: Arc<RwLock<Option<String>>>,
     /// Current position in `map_list`; persisted so rotation survives restarts.
     map_index: Arc<RwLock<usize>>,
     /// Game-over wait before loading the next map, in game ticks. Official
@@ -137,6 +169,9 @@ pub struct Administration {
     /// consulted together with `kicked_ips` by `kick_time(uuid, ip)`.
     kicked_ips: Arc<DashMap<String, std::time::Instant>>,
     last_kicked: Arc<DashMap<String, std::time::Instant>>,
+    /// NetServer limits world refreshes per UUID, including reconnects.
+    /// These short, monotonic deadlines are local to this server process.
+    last_sync: Arc<RwLock<HashMap<String, std::time::Instant>>>,
     /// Map shuffle mode (official `shuffle` command: none/all/custom/
     /// builtin). `all` picks a random next map; custom/builtin are stored
     /// but behave like none (no custom/builtin pools in this port).
@@ -161,6 +196,16 @@ impl Default for Administration {
 }
 
 impl Administration {
+    pub(crate) fn allow_world_sync(&self, uuid: &str, now: std::time::Instant) -> bool {
+        let mut recent = self.last_sync.write();
+        recent.retain(|_, last| now.saturating_duration_since(*last).as_secs() < 5);
+        if recent.contains_key(uuid) {
+            return false;
+        }
+        recent.insert(uuid.to_owned(), now);
+        true
+    }
+
     pub fn new() -> Self {
         Self::with_file(PathBuf::from("admin-data.json"))
     }
@@ -171,14 +216,23 @@ impl Administration {
             banned_ips: Arc::new(DashSet::new()),
             banned_uuids: Arc::new(DashSet::new()),
             banned_names: Arc::new(DashSet::new()),
+            name_patterns: Default::default(),
             dos_banned_ips: Arc::new(DashSet::new()),
             subnet_bans: Arc::new(DashSet::new()),
             whitelist: Arc::new(DashSet::new()),
             whitelist_enabled: Arc::new(AtomicBool::new(false)),
+            votekick_enabled: Arc::new(AtomicBool::new(true)),
+            limits: Arc::default(),
+            flood_ips: Arc::default(),
+            last_messages: Arc::default(),
+            votes: Arc::default(),
             admins: Arc::new(DashSet::new()),
+            identities: Default::default(),
             player_limit: Arc::new(AtomicU32::new(0)),
             connected_players: Arc::new(DashMap::new()),
             file: Arc::new(RwLock::new(path)),
+            player_info: Default::default(),
+            save_lock: Default::default(),
             server_name: Arc::new(RwLock::new("Oxide".to_string())),
             server_description: Arc::new(RwLock::new(
                 "Mindustry server written in Rust".to_string(),
@@ -187,6 +241,7 @@ impl Administration {
             server_version_type: Arc::new(RwLock::new("official".to_string())),
             autosave_interval_secs: Arc::new(RwLock::new(300)),
             map_list: Arc::new(RwLock::new(Vec::new())),
+            next_map: Arc::default(),
             map_index: Arc::new(RwLock::new(0)),
             round_wait_ticks: Arc::new(RwLock::new(720)),
             rules_overrides: Arc::new(RwLock::new(HashMap::new())),
@@ -194,6 +249,7 @@ impl Administration {
             interact_rates: Arc::new(DashMap::new()),
             kicked_ips: Arc::new(DashMap::new()),
             last_kicked: Arc::new(DashMap::new()),
+            last_sync: Arc::default(),
             pending_kicks: Arc::new(DashMap::new()),
             pending_warnings: Arc::new(DashMap::new()),
             shuffle_mode: Arc::new(RwLock::new("none".to_string())),
@@ -211,10 +267,15 @@ impl Administration {
     /// checks `player.isLocal()`, which is false for every remote player in
     /// headless (including admins).
     fn install_default_action_filters(&self) {
+        let settings = self.limits.clone();
         let rates = self.interact_rates.clone();
         let kicks = self.pending_kicks.clone();
         let warnings = self.pending_warnings.clone();
         self.add_action_filter(Arc::new(move |action: &PlayerAction| {
+            let policy = *settings.read();
+            if !policy.anti_spam {
+                return true;
+            }
             // Official filter: only non-break/place/commandUnits actions are
             // rate-limited; NO admin exemption (isLocal() is false for all
             // remote players, admins included).
@@ -229,7 +290,7 @@ impl Administration {
                 .entry(action.player_uuid.clone())
                 .or_insert_with(InteractRateState::new);
             let elapsed = now.duration_since(state.window_start).as_millis();
-            if elapsed >= INTERACT_RATE_WINDOW_MILLIS {
+            if elapsed > u128::from(policy.interact_rate_window) * 1000 {
                 // New window: reset occurrences (official Ratekeeper window
                 // rollover).
                 state.window_start = now;
@@ -237,15 +298,15 @@ impl Administration {
                 state.kicked = false;
                 state.warned_at = None;
             }
-            state.occurrences += 1;
+            state.occurrences = state.occurrences.saturating_add(1);
             // Official Ratekeeper.allow(window, 25): first 25 allowed.
-            if state.occurrences <= INTERACT_RATE_LIMIT {
+            if state.occurrences <= policy.interact_rate_limit {
                 return true;
             }
             // Over the limit: kick at >60 occurrences for 30 s
             // (`player.kick("You are interacting with too many blocks.",
-            // 30000)`), otherwise warn every 120 s.
-            if state.occurrences > INTERACT_RATE_KICK {
+            // 30000)`), otherwise warn every 2 s.
+            if state.occurrences > policy.interact_rate_kick {
                 if !state.kicked {
                     state.kicked = true;
                     kicks.insert(action.player_uuid.clone(), now + KICK_DURATION);
@@ -300,10 +361,10 @@ impl Administration {
     }
 
     pub fn find_connected_by_name(&self, name: &str) -> Option<ConnectedPlayer> {
-        let wanted = name.to_lowercase();
+        let wanted = display::strip_colors(name).to_lowercase();
         self.connected_players
             .iter()
-            .find(|entry| entry.value().name.to_lowercase() == wanted)
+            .find(|entry| display::strip_colors(&entry.value().name).to_lowercase() == wanted)
             .map(|entry| entry.value().clone())
     }
 
@@ -316,7 +377,8 @@ impl Administration {
     pub fn is_banned(&self, ip: &str, uuid: &str) -> bool {
         self.banned_ips.contains(ip)
             || self.banned_uuids.contains(uuid)
-            || self.dos_banned_ips.contains(ip)
+            || self.is_dos_blacklisted(ip)
+            || self.is_subnet_banned(ip)
     }
 
     pub fn ban_ip(&self, ip: &str) {
@@ -361,9 +423,19 @@ impl Administration {
         values
     }
 
-    /// Official `Administration.isNameBanned` (Administration.java): a name
-    /// ban is a normalized (trimmed, case-insensitive) substring match.
+    /// Run installed patterns against the original, untrimmed packet name.
     pub fn is_name_banned(&self, name: &str) -> bool {
+        if self
+            .name_patterns
+            .read()
+            .iter()
+            .any(|pattern| pattern.is_match(name))
+        {
+            return true;
+        }
+        if self.banned_names.is_empty() {
+            return false;
+        }
         let normalized = name.trim().to_ascii_lowercase();
         self.banned_names
             .iter()
@@ -419,15 +491,35 @@ impl Administration {
             return; // official: `if (duration > 0) handleKicked(...)`
         }
         let until = std::time::Instant::now() + duration;
-        if let Some(mut entry) = self.kicked_ips.get_mut(ip) {
-            if *entry > until {
-                return;
-            }
-            *entry = until;
-        } else {
-            self.kicked_ips.insert(ip.to_string(), until);
+        // A shorter kick must still count. UUID and shared-IP deadlines
+        // are independent and neither can be shortened by a later request.
+        self.kicked_ips
+            .entry(ip.to_owned())
+            .and_modify(|time| *time = (*time).max(until))
+            .or_insert(until);
+        self.last_kicked
+            .entry(uuid.to_owned())
+            .and_modify(|time| *time = (*time).max(until))
+            .or_insert(until);
+        {
+            let mut history = self.player_info.write();
+            let record = history.entry(uuid.to_owned()).or_default();
+            record.times_kicked = record.times_kicked.saturating_add(1);
         }
-        self.last_kicked.insert(uuid.to_string(), until);
+        self.persist_quiet();
+    }
+
+    /// A name or ID ban is checked before the connection owns a player.
+    /// Apply the address cooldown without creating a fictitious player.
+    pub(crate) fn kick_address(&self, ip: &str, duration: std::time::Duration) {
+        if duration.is_zero() {
+            return;
+        }
+        let until = std::time::Instant::now() + duration;
+        self.kicked_ips
+            .entry(ip.to_owned())
+            .and_modify(|end| *end = (*end).max(until))
+            .or_insert(until);
         self.persist_quiet();
     }
 
@@ -459,7 +551,7 @@ impl Administration {
     // --- dos bans ---
 
     pub fn is_dos_blacklisted(&self, ip: &str) -> bool {
-        self.dos_banned_ips.contains(ip)
+        self.dos_banned_ips.contains(ip) || self.flood_ips.contains(ip)
     }
 
     pub fn add_dos_ban(&self, ip: &str) {
@@ -469,15 +561,24 @@ impl Administration {
     }
 
     pub fn remove_dos_ban(&self, ip: &str) -> bool {
+        let session = self.flood_ips.remove(ip).is_some();
         let removed = self.dos_banned_ips.remove(ip).is_some();
         if removed {
             self.persist_quiet();
             info!(target: "admin", "Removed DOS ban for IP: {}", ip);
         }
-        removed
+        removed || session
     }
 
     pub fn dos_banned_ips_list(&self) -> Vec<String> {
+        let mut values = self.saved_dos_bans();
+        values.extend(self.flood_ips.iter().map(|v| v.clone()));
+        values.sort();
+        values.dedup();
+        values
+    }
+
+    fn saved_dos_bans(&self) -> Vec<String> {
         let mut values: Vec<_> = self.dos_banned_ips.iter().map(|v| v.clone()).collect();
         values.sort();
         values
@@ -530,7 +631,7 @@ impl Administration {
     }
 
     pub fn whitelist_add(&self, uuid: &str) -> bool {
-        let inserted = self.whitelist.insert(uuid.to_string());
+        let inserted = self.update_membership(uuid, false, true);
         if inserted {
             self.persist_quiet();
             info!(target: "admin", "Whitelisted UUID: {}", uuid);
@@ -539,7 +640,7 @@ impl Administration {
     }
 
     pub fn whitelist_remove(&self, uuid: &str) -> bool {
-        let removed = self.whitelist.remove(uuid).is_some();
+        let removed = self.update_membership(uuid, false, false);
         if removed {
             self.persist_quiet();
             info!(target: "admin", "Un-whitelisted UUID: {}", uuid);
@@ -560,7 +661,7 @@ impl Administration {
     }
 
     pub fn add_admin(&self, uuid: &str) -> bool {
-        let inserted = self.admins.insert(uuid.to_string());
+        let inserted = self.update_membership(uuid, true, true);
         if inserted {
             self.persist_quiet();
             info!(target: "admin", "Admin added: {}", uuid);
@@ -569,7 +670,7 @@ impl Administration {
     }
 
     pub fn remove_admin(&self, uuid: &str) -> bool {
-        let removed = self.admins.remove(uuid).is_some();
+        let removed = self.update_membership(uuid, true, false);
         if removed {
             self.persist_quiet();
             info!(target: "admin", "Admin removed: {}", uuid);
@@ -685,12 +786,20 @@ impl Administration {
         self.persist_quiet();
     }
 
-    /// Returns the map name at the current rotation position and advances the
+    pub fn queue_map(&self, name: String) {
+        *self.next_map.write() = Some(name);
+    }
+
+    /// The one-shot override leaves the normal rotation index untouched.
+    /// Otherwise returns the name at the current position and advances the
     /// position by one, wrapping around (sequential deterministic form of the
     /// official `Maps.getNextMap`/`shuffle` behavior). `None` when the list
     /// is empty. A stale persisted index (>= list length, e.g. after the map
     /// list shrank) is clamped to 0 first.
     pub fn advance_map(&self) -> Option<String> {
+        if let Some(name) = self.next_map.write().take() {
+            return Some(name);
+        }
         let maps = self.map_list.read().clone();
         if maps.is_empty() {
             return None;
@@ -755,8 +864,16 @@ impl Administration {
         Ok(())
     }
 
-    /// Removes every global rule override (the official `rules remove <name>`
-    /// per-key form is a console-layer loop over `rules_overrides_snapshot()`).
+    /// Remove a single rule without writing an intermediate empty ruleset.
+    pub fn remove_rules_override(&self, key: &str) -> bool {
+        let removed = self.rules_overrides.write().remove(key).is_some();
+        if removed {
+            self.persist_quiet();
+        }
+        removed
+    }
+
+    /// Removes every global rule override.
     pub fn clear_rules_overrides(&self) {
         self.rules_overrides.write().clear();
         self.persist_quiet();
@@ -790,12 +907,7 @@ impl Administration {
     // - console commands (ServerControl.java): `nextmap <name>` (set
     //   map_list/set_map_index or a one-shot override), `shuffle
     //   <none|all|custom|builtin>` (ShuffleMode), `roundtime <seconds>`,
-    //   `rules [add/remove] <name> <value>` (parse the value as JSON, then
-    //   apply_rules_override; broadcast `Call.setRules` on change),
     //   `autosave <on|off>` + `autosaveSpacing` config.
-    // - apply `rules_overrides_snapshot()` to the live Rules struct on every
-    //   world load (ServerControl `rules` command reads Core.settings
-    //   "globalrules" and calls Call.setRules — ServerControl.java:567-616).
 
     // --- persistence ---
 
@@ -829,6 +941,8 @@ impl Administration {
         for value in data.banned_names {
             self.banned_names.insert(value);
         }
+        self.load_name_patterns(data.name_patterns);
+        *self.player_info.write() = data.player_info;
         self.dos_banned_ips.clear();
         for value in data.dos_banned_ips {
             self.dos_banned_ips.insert(value);
@@ -843,6 +957,13 @@ impl Administration {
         }
         self.whitelist_enabled
             .store(data.whitelist_enabled, Ordering::Relaxed);
+        self.votekick_enabled
+            .store(data.votekick_enabled, Ordering::Relaxed);
+        *self.limits.write() = data.limits;
+        {
+            let mut identities = self.identities.write();
+            identities.restore(data.identities);
+        }
         self.admins.clear();
         for value in data.admins {
             self.admins.insert(value);
@@ -890,16 +1011,24 @@ impl Administration {
 
     /// Atomically writes the current administration state (snapshot first).
     pub fn persist(&self) -> std::io::Result<()> {
+        // Connections and operator commands share one temporary file. Lock
+        // before the snapshot so an older join cannot overwrite a newer one.
+        let _save = self.save_lock.lock();
         // Snapshot every DashSet before serializing (anti-deadlock rule).
         let data = PersistedAdminData {
             banned_ips: self.banned_ips_list(),
             banned_uuids: self.banned_uuids_list(),
             banned_names: self.banned_names_list(),
-            dos_banned_ips: self.dos_banned_ips_list(),
+            name_patterns: self.name_patterns(),
+            player_info: self.player_info.read().clone(),
+            dos_banned_ips: self.saved_dos_bans(),
             subnet_bans: self.subnet_bans_list(),
             whitelist: self.whitelist_list(),
             whitelist_enabled: self.is_whitelist_enabled(),
+            votekick_enabled: self.votekick_enabled(),
+            limits: self.limits(),
             admins: self.admins_list(),
+            identities: self.identities.read().clone(),
             player_limit: self.get_player_limit(),
             server_name: self.server_name(),
             server_description: self.server_description(),
@@ -960,7 +1089,17 @@ impl Administration {
             std::fs::create_dir_all(parent)?;
         }
         let temporary = path.with_extension("tmp");
-        std::fs::write(&temporary, bytes)?;
+        {
+            use std::io::Write;
+            let mut options = std::fs::OpenOptions::new();
+            options.create(true).truncate(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options.open(&temporary)?.write_all(&bytes)?;
+        }
         std::fs::rename(temporary, path)
     }
 
@@ -1098,7 +1237,7 @@ struct InteractRateState {
     occurrences: u32,
     /// Whether the player was already over the kick threshold in this window.
     kicked: bool,
-    /// M11: last warning time (official `PlayerInfo.messageTimer`, 120 s).
+    /// M11: last warning time (official `PlayerInfo.messageTimer`, 2 s).
     warned_at: Option<std::time::Instant>,
 }
 
@@ -1113,22 +1252,16 @@ impl InteractRateState {
     }
 }
 
-/// Official defaults from Administration.java:543-547:
-/// antiSpam=headless(true), interactRateWindow=6s, interactRateLimit=25,
-/// interactRateKick=60.
-const INTERACT_RATE_WINDOW_MILLIS: u128 = 6_000;
-const INTERACT_RATE_LIMIT: u32 = 25;
-const INTERACT_RATE_KICK: u32 = 60;
 /// Official `player.kick(..., 30000)` duration for the anti-spam kick.
 const KICK_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
-/// Official `PlayerInfo.messageTimer.get(120f)` warning interval (seconds).
-const WARNING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
+/// Official `PlayerInfo.messageTimer.get(120f)` warning interval at 60 TPS.
+const WARNING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn temp_file(name: &str) -> PathBuf {
+    pub(super) fn temp_file(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
             "mindustry-admin-test-{}-{}.json",
             name,
@@ -1223,11 +1356,15 @@ mod tests {
         let path = temp_file("subnet");
         let admin = Administration::with_file(path.clone());
         admin.add_subnet_ban("192.168.");
+        let admin = Administration::with_file(path.clone());
+        assert!(admin.is_banned("192.168.1.44", "new-player"));
+        assert!(!admin.is_banned("10.0.0.1", "new-player"));
         assert!(admin.is_subnet_banned("192.168.1.44"));
         assert!(admin.is_subnet_banned("192.168.0.1"));
         assert!(!admin.is_subnet_banned("10.0.0.1"));
         assert!(admin.remove_subnet_ban("192.168."));
         assert!(!admin.is_subnet_banned("192.168.1.44"));
+        assert!(!admin.is_banned("192.168.1.44", "new-player"));
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1309,6 +1446,23 @@ mod tests {
         let reloaded = Administration::with_file(path.clone());
         assert_eq!(reloaded.autosave_interval_secs(), 10);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_named_round_overrides_the_next_selection_once() {
+        let path = temp_file("nextmap");
+        let admin = Administration::with_file(path.clone());
+        admin.queue_map("maze".into());
+        assert_eq!(admin.advance_map().as_deref(), Some("maze"));
+        assert_eq!(admin.advance_map(), None);
+        admin.set_map_list(vec!["frontier".into(), "archipelago".into()]);
+        admin.set_map_index(1);
+        admin.queue_map("maze".into());
+        admin.queue_map("groundZero".into());
+        assert_eq!(admin.advance_map().as_deref(), Some("groundZero"));
+        assert_eq!(admin.map_index(), 1);
+        assert_eq!(admin.advance_map().as_deref(), Some("archipelago"));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -1428,6 +1582,21 @@ mod tests {
     }
 
     #[test]
+    fn world_sync_limit_is_shared_per_uuid_and_expires_at_five_seconds() {
+        let service =
+            Administration::with_file(std::path::PathBuf::from("target/test-sync-rate/admin.json"));
+        let now = std::time::Instant::now();
+        let elapsed = |ms| now + std::time::Duration::from_millis(ms);
+        assert!(service.allow_world_sync("one", now));
+        let rejoined = service.clone();
+        assert!(rejoined.allow_world_sync("two", elapsed(1)));
+        assert!(!rejoined.allow_world_sync("one", elapsed(4999)));
+        assert!(rejoined.allow_world_sync("one", elapsed(5000)));
+        assert!(!service.allow_world_sync("two", elapsed(5000)));
+        assert!(service.allow_world_sync("two", elapsed(5001)));
+    }
+
+    #[test]
     fn allow_action_runs_registered_filters_in_order() {
         let admin = Administration::new();
         // Baseline: no custom filter vetoes a place action (the built-in
@@ -1466,7 +1635,7 @@ mod tests {
                 allowed += 1;
             }
         }
-        assert_eq!(allowed, INTERACT_RATE_LIMIT as usize);
+        assert_eq!(allowed, Limits::default().interact_rate_limit as usize);
         // M11: admins are NOT exempt — the official filter only checks
         // `player.isLocal()`, false for every remote player in headless.
         let mut admin_allowed = 0;
@@ -1476,7 +1645,10 @@ mod tests {
                 admin_allowed += 1;
             }
         }
-        assert_eq!(admin_allowed, INTERACT_RATE_LIMIT as usize);
+        assert_eq!(
+            admin_allowed,
+            Limits::default().interact_rate_limit as usize
+        );
         // Place/break/commandUnits are never rate-limited.
         for _ in 0..40 {
             let action =
@@ -1489,7 +1661,7 @@ mod tests {
     fn anti_spam_kicks_at_sixty_occurrences_and_warns_between() {
         let admin = Administration::new();
         // 25 allowed, 26..60 denied with a pending warning on the first
-        // denial (official messageTimer 120 s).
+        // denial (official messageTimer 2 s).
         for _ in 0..26 {
             let action = PlayerAction::new("uuid-spam".into(), false, ActionType::Configure);
             let _ = admin.allow_action(&action);
@@ -1504,7 +1676,7 @@ mod tests {
         );
         assert!(
             !admin.take_pending_warning("uuid-spam"),
-            "warning is rate-limited to once per 120 s"
+            "warning is rate-limited to once per 2 s"
         );
         // 61st occurrence -> the official kicks for 30 s.
         for _ in 0..35 {

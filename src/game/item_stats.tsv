@@ -1,0 +1,23 @@
+# id	explosiveness	flammability	radioactivity	charge	hardness	cost	health_scaling	low_priority	buildable	serpulo	erekir	sun	removed
+0	0.0	0.0	0.0	0.0	1	0.5	0.0	false	true	true	false	true	false
+1	0.0	0.0	0.0	0.0	1	0.7	0.0	false	true	true	false	true	false
+2	0.0	0.0	0.0	0.0	0	1.5	0.0	false	true	true	false	true	false
+3	0.0	0.0	0.0	0.0	0	1.0	0.0	false	true	true	true	true	false
+4	0.0	0.0	0.0	0.0	0	1.0	0.0	true	false	true	true	true	false
+5	0.2	1.0	0.0	0.0	2	1.0	0.0	false	false	true	false	true	false
+6	0.0	0.0	0.0	0.0	3	1.0	0.0	false	true	true	false	true	false
+7	0.2	0.0	1.0	0.0	4	1.1	0.2	false	true	true	true	true	false
+8	0.0	0.0	0.0	0.0	0	0.5	0.0	false	true	true	false	true	false
+9	0.0	0.0	0.0	0.0	0	0.8	0.0	false	true	true	true	true	false
+10	0.2	0.1	0.0	0.0	0	1.3	0.1	false	true	true	false	true	false
+11	0.0	0.0	0.6	0.0	0	1.3	0.25	false	true	true	true	true	false
+12	0.0	0.0	0.0	0.75	0	1.2	0.25	false	true	true	true	true	false
+13	0.0	1.15	0.0	0.0	0	1.0	0.0	false	false	true	false	true	false
+14	1.2	0.4	0.0	0.0	0	1.0	0.0	false	false	true	false	true	false
+15	0.4	1.4	0.0	0.0	0	1.0	0.0	false	false	true	false	true	false
+16	0.0	0.0	0.0	0.0	3	1.2	0.6	false	true	false	true	true	false
+17	0.0	0.0	0.0	0.0	5	1.5	0.8	false	true	false	true	true	false
+18	0.0	0.0	0.0	0.0	0	1.2	0.5	false	true	false	true	true	false
+19	0.0	0.0	0.0	0.0	0	1.4	1.1	false	true	false	true	true	false
+20	0.0	0.0	1.5	0.0	0	1.0	0.0	false	true	false	false	false	false
+21	0.0	0.1	0.0	0.0	0	1.0	0.0	false	true	false	false	false	false

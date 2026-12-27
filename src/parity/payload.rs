@@ -77,6 +77,10 @@ fn parity_payload_world() -> DynamicWorld {
     let mut world = parity_bare_world("parity-payload-rpc.json");
     world.width = 80;
     world.height = 80;
+    // The drop scenarios require buildable ground and an airborne carrier.
+    let stone = crate::game::block_names::block_id_from_name("stone").unwrap();
+    world.floors = vec![stone; (world.width * world.height) as usize];
+    world.overlays = vec![0; world.floors.len()];
     world.base_blocks = vec![0i16; (world.width * world.height) as usize];
     world.base_centers = vec![false; (world.width * world.height) as usize];
     world
@@ -134,7 +138,7 @@ fn payload_mega(id: i32, x: f32, y: f32) -> EnemyUnit {
         statuses: Vec::new(),
         velocity_x: 0.0,
         velocity_y: 0.0,
-        elevation: 0.0,
+        elevation: 1.0,
         payloads: Vec::new(),
         flag: 0.0,
         items: Vec::new(),
@@ -160,7 +164,12 @@ fn payload_mega(id: i32, x: f32, y: f32) -> EnemyUnit {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: Default::default(),
+        mech_base_rotation: None,
+        tether: None,
+        ability_runtime: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     }
 }
 
@@ -196,12 +205,13 @@ fn payload_player_for(carrier_id: i32) -> SessionPlayer {
         active_plans: std::collections::HashSet::new(),
         mining_position: None,
         mining_progress: 0.0,
-        mining_updated: std::time::Instant::now(),
+
         carried_item: -1,
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now() - std::time::Duration::from_secs(1),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::wire::ChatRateLimiter::new(),
     }
@@ -340,7 +350,9 @@ fn payload_request_drop(world: &DynamicWorld, player: &SessionPlayer, x: f32, y:
         .get(&carrier_id)
         .map(|u| u.payloads.len())
         .unwrap_or(0);
-    !frames.is_empty() || after < before
+    // The server sends PayloadDropped even if the site is occupied.
+    // The historical fixture records a successful inventory transition.
+    !frames.is_empty() && after < before
 }
 
 fn run_payload_scenario(name: &str) -> PayloadScenarioOut {
@@ -576,6 +588,9 @@ fn run_payload_scenario(name: &str) -> PayloadScenarioOut {
             world.players.insert(
                 player.unit_id,
                 PlayerCombatState {
+                    core_kind: None,
+                    flag: 0.,
+                    payloads: Vec::new(),
                     uuid: player.uuid.clone(),
                     player_id: player.id,
                     unit_id: player.unit_id,

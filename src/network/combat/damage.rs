@@ -51,41 +51,6 @@ pub(crate) fn projectile_line_targets(
     collision: crate::game::bullet_catalog::BulletCollision,
 ) -> Vec<(f32, ProjectileHit)> {
     let mut targets = Vec::new();
-    if collision.air {
-        let players: Vec<_> = world
-            .players
-            .iter()
-            .filter(|p| !p.dead && p.team != team)
-            .map(|p| (p.unit_id, p.x, p.y))
-            .collect();
-        for (id, x, y) in players {
-            if possessed_unit_id(world, id).is_some() {
-                continue;
-            }
-            if let Some(t) = segment_hitbox_entry(from, to, (x, y), 4.0 + collision.hit_size * 0.5)
-            {
-                targets.push((t, ProjectileHit::Player(id)));
-            }
-        }
-    }
-    for unit in world.enemies.iter() {
-        if unit.team == team || unit.health <= 0.0 {
-            continue;
-        }
-        let movement = crate::game::content::unit_movement(unit.unit_type);
-        let flying = movement.flying || unit.elevation >= 0.09;
-        if (flying && !collision.air) || (!flying && !collision.ground) {
-            continue;
-        }
-        if let Some(t) = segment_hitbox_entry(
-            from,
-            to,
-            (unit.x, unit.y),
-            (movement.hit_size + collision.hit_size) * 0.5,
-        ) {
-            targets.push((t, ProjectileHit::Unit(unit.id)));
-        }
-    }
     if collision.ground && collision.tiles {
         let mut seen = HashSet::new();
         let mut core_teams = registered_core_teams(world);
@@ -117,7 +82,7 @@ pub(crate) fn projectile_line_targets(
         }
         for tile in world.tiles.iter() {
             if !seen.insert(tile.position)
-                || tile.block == 0
+                || matches!(tile.block, 0 | 419)
                 || (tile.team == team && !collision.team)
             {
                 continue;
@@ -127,7 +92,10 @@ pub(crate) fn projectile_line_targets(
             }
         }
         for tile in world.base_buildings.iter() {
-            if (tile.team == team && !collision.team) || !seen.insert(tile.position) {
+            if tile.block == 419
+                || (tile.team == team && !collision.team)
+                || !seen.insert(tile.position)
+            {
                 continue;
             }
             if let Some(t) = building_line_entry(from, to, tile.position, tile.block) {
@@ -135,6 +103,69 @@ pub(crate) fn projectile_line_targets(
             }
         }
     }
+    targets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    targets
+}
+
+pub(super) fn unit_line_targets(
+    world: &DynamicWorld,
+    team: u8,
+    from: (f32, f32),
+    to: (f32, f32),
+    collision: crate::game::bullet_catalog::BulletCollision,
+) -> Vec<(f32, ProjectileHit)> {
+    let intersect = segment_hitbox_entry;
+    let mut targets = Vec::new();
+    if collision.air {
+        let players: Vec<_> = world
+            .players
+            .iter()
+            .filter(|p| !p.dead && p.team != team)
+            .map(|p| {
+                (
+                    p.unit_id,
+                    crate::network::combat::avatar::core_ship_type(world, &p),
+                    p.x,
+                    p.y,
+                    !p.payloads.is_empty(),
+                )
+            })
+            .collect();
+        for (id, kind, x, y, loaded) in players {
+            if possessed_unit_id(world, id).is_some() {
+                continue;
+            }
+            let Some(size) = super::avatar::hittable_size(kind, loaded) else {
+                continue;
+            };
+            if let Some(t) = intersect(from, to, (x, y), (size + collision.hit_size) * 0.5) {
+                targets.push((t, ProjectileHit::Player(id)));
+            }
+        }
+    }
+    for unit in world.enemies.iter() {
+        if unit.team == team || unit.health <= 0.0 {
+            continue;
+        }
+        if !crate::network::units::unit_check_target(
+            unit.elevation,
+            collision.air,
+            collision.ground,
+        ) || crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
+            !(s.hittable || (s.vulnerable_with_payloads && !unit.payloads.is_empty()))
+        }) {
+            continue;
+        }
+        if let Some(t) = intersect(
+            from,
+            to,
+            (unit.x, unit.y),
+            (unit.hit_size() + collision.hit_size) * 0.5,
+        ) {
+            targets.push((t, ProjectileHit::Unit(unit.id)));
+        }
+    }
+    super::destruction::wrecks::contacts(world, team, from, to, collision, &mut targets);
     targets.sort_by(|a, b| a.0.total_cmp(&b.0));
     targets
 }
@@ -153,6 +184,63 @@ fn building_line_entry(from: (f32, f32), to: (f32, f32), position: i32, block: i
     )
 }
 
+fn apply_bullet_impulse(world: &DynamicWorld, target: ProjectileHit, p: &Projectile) {
+    let Some(m) = p.motion else {
+        return;
+    };
+    let Some(b) =
+        crate::game::bullet_catalog::bullet_stats(p.bullet_id).filter(|s| s.knockback != 0.0)
+    else {
+        return;
+    };
+    let impulse = |kind, size: f32, x: f32, y: f32| {
+        let k = crate::game::unit_types::unit_stats(kind)?.knockback_multiplier;
+        let weight = size.powi(2) * std::f32::consts::PI;
+        let force = b.knockback * 80.0 * k;
+        let (dx, dy) = (x - m.x, y - m.y);
+        let length = (dx * dx + dy * dy).sqrt();
+        if length == 0.0 || k <= 0.0 {
+            return None;
+        }
+        let (fx, fy) = if b.impact {
+            let a = (m.heading().0 + if force < 0.0 { 180.0 } else { 0.0 }).to_radians();
+            (
+                crate::game::arc_cos(a) * force.abs(),
+                crate::game::arc_sin(a) * force.abs(),
+            )
+        } else {
+            (dx / length * force, dy / length * force)
+        };
+        Some((fx / weight, fy / weight))
+    };
+    match target {
+        ProjectileHit::Unit(id) => {
+            if let Some(mut u) = world.enemies.get_mut(&id) {
+                if let Some((x, y)) = impulse(u.unit_type, u.hit_size(), u.x, u.y) {
+                    u.velocity_x += x;
+                    u.velocity_y += y;
+                }
+            } else {
+                super::destruction::wrecks::impulse(world, id, |kind, x, y| {
+                    impulse(kind, unit_hit_size(kind), x, y)
+                });
+            }
+        }
+        ProjectileHit::Player(id) => {
+            let Some(u) = super::avatar::body(world, id) else {
+                return;
+            };
+            if let Some((x, y)) = impulse(u.unit_type, unit_hit_size(u.unit_type), u.x, u.y) {
+                if let Some(mut session) = world.player_sessions.get_mut(&id) {
+                    session.velocity_x += x;
+                    session.velocity_y += y;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn damage_projectile_target(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -160,21 +248,24 @@ pub(crate) fn damage_projectile_target(
     projectile: &Projectile,
 ) -> bool {
     let damage = projectile.damage;
+    apply_bullet_impulse(world, target, projectile);
     match target {
-        ProjectileHit::Player(id) => damage_player(
+        ProjectileHit::Player(id) => super::avatar::damage_avatar(
             world,
             out,
             id,
             damage,
+            projectile.armor_multiplier,
             projectile.status_effect,
             projectile.status_duration,
         ),
         ProjectileHit::Unit(id) => {
-            damage_allied_unit_combat(
+            damage_armored_unit(
                 world,
                 out,
                 id,
-                damage * projectile.armor_multiplier,
+                damage,
+                projectile.armor_multiplier,
                 projectile.status_effect,
                 projectile.status_duration,
             ) > 0.0
@@ -182,6 +273,7 @@ pub(crate) fn damage_projectile_target(
         ProjectileHit::Building(position) => {
             if effective_building_team(world, position) == projectile.team {
                 if let Some(percent) = projectile_direct_heal_percent(projectile.bullet_id) {
+                    world.game_state.extras.destruction.lock().rand.next_float();
                     if let Some(health) =
                         heal_building_for_team(world, position, projectile.team, percent, 0.0)
                     {
@@ -193,10 +285,19 @@ pub(crate) fn damage_projectile_target(
                 }
                 return false;
             }
-            if let Some((destroyed, health)) = damage_building(
+            if let Some(site) =
+                super::targeting::structure(world, ProjectileHit::Building(position))
+            {
+                super::rts::attacked(world, site.team, position, site.block);
+            }
+            let armor_multiplier = projectile.armor_multiplier
+                * crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
+                    .map_or(1.0, |b| b.block_armor_multiplier);
+            if let Some((destroyed, health)) = super::enemy::damage_structure(
                 world,
                 position,
-                damage * projectile_building_damage_multiplier(projectile.bullet_id),
+                damage * projectile.building_multiplier(),
+                armor_multiplier,
             ) {
                 let frame = if destroyed {
                     encode_build_destroyed_frame(position)
@@ -211,13 +312,35 @@ pub(crate) fn damage_projectile_target(
                 false
             }
         }
+        ProjectileHit::Core(team, position) if team == projectile.team => {
+            let Some(percent) = projectile_direct_heal_percent(projectile.bullet_id) else {
+                return false;
+            };
+            world.game_state.extras.destruction.lock().rand.next_float();
+            let maximum = team_core_snapshot(world, team)
+                .into_iter()
+                .find(|c| c.position == position)
+                .map_or(world.core_max_health, |c| c.max_health);
+            if let Some(health) = heal_core_at(world, team, position, maximum * percent / 100.0) {
+                if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
+                    out.broadcast(frame);
+                }
+                return true;
+            }
+            false
+        }
         ProjectileHit::Core(team, position) => {
+            if let Some(site) =
+                super::targeting::structure(world, ProjectileHit::Core(team, position))
+            {
+                super::rts::attacked(world, team, position, site.block);
+            }
             damage_core_at(
                 world,
                 out,
                 team,
                 position,
-                damage * projectile_building_damage_multiplier(projectile.bullet_id),
+                damage * projectile.building_multiplier(),
             );
             true
         }
@@ -245,13 +368,14 @@ pub(crate) fn damage_player(
                 return false;
             };
             if status_effect >= 0 && status_duration > 0.0 {
-                crate::network::units::StatusContainer::apply_status(
+                crate::network::units::apply_status_in_world(
                     &mut *unit,
+                    world,
                     status_effect,
                     status_duration,
                 );
             }
-            unit.health = (unit.health - dealt).max(0.0);
+            unit.raw_damage(dealt);
             unit.health <= 0.0
         };
         if died {
@@ -266,14 +390,15 @@ pub(crate) fn damage_player(
     if player.dead {
         return false;
     }
-    let absorbed = player.shield.min(damage);
+    let absorbed = player.shield.max(0.).min(damage);
     player.shield -= absorbed;
     player.health = (player.health - (damage - absorbed)).max(0.0);
     if status_effect >= 0 && status_duration > 0.0 {
         // A6: players also carry the StatusEntry collection; the legacy
         // fields mirror the first entry (apply_status).
-        crate::network::units::StatusContainer::apply_status(
+        crate::network::units::apply_status_in_world(
             &mut *player,
+            world,
             status_effect,
             status_duration,
         );
@@ -281,11 +406,9 @@ pub(crate) fn damage_player(
     let died = player.health <= 0.0;
     let final_session = if died {
         player.dead = true;
-        player.respawn_timer = 60.0;
-        // UnitDeath invokes MechUnit.destroy() immediately. Send a reliable
-        // final sync with the pair (0, 0) before the RPC; mutating only the
-        // server session is insufficient when the last periodic snapshot is
-        // still queued or was produced by an older server build.
+        player.respawn_timer = crate::network::units::respawn::DELAY;
+        // Send the final body with an empty item stack and the intact
+        // hold. The latter belongs to the falling unit until it lands.
         world
             .player_sessions
             .get_mut(&player.unit_id)
@@ -297,20 +420,23 @@ pub(crate) fn damage_player(
     } else {
         None
     };
-    let profile = player.clone();
+    let mut profile = player.clone();
+    if died {
+        player.payloads.clear();
+    }
     let uuid = profile.uuid.clone();
     let unit_id = profile.unit_id;
     drop(player);
 
     if died {
-        if let Some(session) = final_session {
-            if let Ok(snapshot) = encode_initial_entity_snapshot(&session, Some(&profile)) {
-                if let Ok(frame) =
-                    frame_generated_packet(ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true)
-                {
-                    out.broadcast(frame);
-                }
-            }
+        world.game_state.extras.weapons.remove(&unit_id);
+        if let Some(session) = final_session.as_ref() {
+            use crate::network::wire::visibility::{emit, Scope};
+            // The final reliable body precedes UnitDeath. Normal player
+            // snapshots omit the removed unit until PlayerSpawn.
+            let mut last = profile.clone();
+            last.dead = false;
+            let _ = emit(world, out, Scope::Single(session, Some(&last)));
         }
         let mut payload = Vec::with_capacity(4);
         use crate::network::codec::Writes;
@@ -319,6 +445,12 @@ pub(crate) fn damage_player(
                 out.broadcast(frame);
             }
         }
+        if let Some(session) = final_session.filter(|s| s.controlled_unit == ControlledUnit::Core) {
+            if let Some(body) = super::avatar::body_for(world, &session, profile.clone()) {
+                super::destruction::avatar_death(world, out, &body);
+            }
+        }
+        profile.payloads.clear();
     }
     world.player_profiles.insert(uuid, profile);
     world.persistence_dirty.store(true, Ordering::Relaxed);
@@ -401,27 +533,48 @@ fn damage_allied_unit_combat(
     status_effect: i16,
     status_duration: f32,
 ) -> f32 {
+    damage_armored_unit(
+        world,
+        out,
+        unit_id,
+        damage,
+        1.0,
+        status_effect,
+        status_duration,
+    )
+}
+
+pub(super) fn damage_armored_unit(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    unit_id: i32,
+    damage: f32,
+    armor_multiplier: f32,
+    status_effect: i16,
+    status_duration: f32,
+) -> f32 {
     let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
+        // Wrecks still receive damage but cannot grant lifesteal or die twice.
+        super::destruction::wrecks::damage(world, unit_id, damage, armor_multiplier);
         return 0.0;
     };
     if snapshot.health <= 0.0 {
         return 0.0;
     }
     let health_before = snapshot.health;
-    let dealt = apply_incoming_unit_damage_in_world(world, &snapshot, damage, 1.0);
+    let dealt = apply_incoming_unit_damage_in_world(world, &snapshot, damage, armor_multiplier);
     let died = {
         let Some(mut unit) = world.enemies.get_mut(&unit_id) else {
             return 0.0;
         };
-        let absorbed = unit.shield.min(dealt);
-        unit.shield -= absorbed;
-        unit.health = (unit.health - (dealt - absorbed)).max(0.0);
+        unit.raw_damage(dealt);
         if status_effect >= 0
             && status_duration > 0.0
             && !unit_immune_to_status(unit.unit_type, status_effect)
         {
-            crate::network::units::StatusContainer::apply_status(
+            crate::network::units::apply_status_in_world(
                 &mut *unit,
+                world,
                 status_effect,
                 status_duration,
             );
@@ -555,16 +708,15 @@ pub(crate) fn apply_allied_pierce_damage_for_team(
                 let mut dead = false;
                 if let Some(mut unit) = world.enemies.get_mut(&id) {
                     let dealt = apply_incoming_unit_damage_in_world(world, &unit, damage, 1.0);
-                    let absorbed = unit.shield.min(dealt);
-                    unit.shield -= absorbed;
-                    unit.health = (unit.health - (dealt - absorbed)).max(0.0);
+                    unit.raw_damage(dealt);
                     if status_effect >= 0
                         && status_duration > 0.0
                         && !unit_immune_to_status(unit.unit_type, status_effect)
                     {
                         // A6: stack into the StatusEntry collection.
-                        crate::network::units::StatusContainer::apply_status(
+                        crate::network::units::apply_status_in_world(
                             &mut *unit,
+                            world,
                             status_effect,
                             status_duration,
                         );
@@ -834,250 +986,6 @@ pub(crate) fn point_segment_distance(
     ((point_x - closest_x).hypot(point_y - closest_y), progress)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_reign_fragments(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    team: u8,
-    source_id: i32,
-    parent_source_x: f32,
-    parent_source_y: f32,
-    x: f32,
-    y: f32,
-) {
-    let base_angle = (y - parent_source_y)
-        .atan2(x - parent_source_x)
-        .to_degrees();
-    for (angle_offset, velocity_scale, lifetime_scale) in
-        [(-30.0, 0.4, 0.34), (0.0, 0.7, 0.67), (30.0, 1.0, 1.0)]
-    {
-        let angle = base_angle + angle_offset;
-        let radians = angle.to_radians();
-        let lifetime = 20.0 * lifetime_scale;
-        let distance = 9.0 * velocity_scale * lifetime;
-        let target_x = x + radians.cos() * distance;
-        let target_y = y + radians.sin() * distance;
-        let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-        world.projectiles.insert(
-            id,
-            Projectile {
-                target_id: source_id,
-                shooter_id: source_id,
-                team,
-                bullet_id: 13,
-                damage: 20.0,
-                splash_damage: 15.0,
-                splash_radius: 10.0,
-                status_effect: -1,
-                status_duration: 0.0,
-                pierce_units: 3,
-                pierce_buildings: 3,
-                spawn_reign_frags: false,
-                homing_range: 0.0,
-                homing_power: 0.0,
-                homing_delay: -1.0,
-                collides_air: true,
-                collides_ground: true,
-                heals: false,
-                enemy_target_position: None,
-                enemy_target_core: false,
-                apply_direct_on_impact: false,
-                armor_multiplier: 1.0,
-                remaining_ticks: lifetime,
-                total_ticks: lifetime,
-                source_x: x,
-                source_y: y,
-                target_x,
-                target_y,
-                lifetime_scale,
-                source_position: None,
-                damage_interval: None,
-                damage_timer: 0.0,
-                collided: Vec::new(),
-                aim_x: -1.0,
-                aim_y: -1.0,
-            },
-        );
-        if let Ok(payload) = encode_create_bullet_payload(
-            13,
-            team,
-            x,
-            y,
-            angle,
-            20.0,
-            velocity_scale,
-            lifetime_scale,
-        ) {
-            if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
-            }
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_cyerce_fragments(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    team: u8,
-    source_id: i32,
-    parent_source_x: f32,
-    parent_source_y: f32,
-    x: f32,
-    y: f32,
-) {
-    let base_angle = (y - parent_source_y)
-        .atan2(x - parent_source_x)
-        .to_degrees();
-    for index in 0..7u8 {
-        let fraction = f32::from(index) / 6.0;
-        let angle = base_angle - 60.0 + fraction * 120.0;
-        let velocity_scale = 0.3 + fraction * 0.7;
-        let radians = angle.to_radians();
-        let lifetime = 60.0;
-        let distance = 3.9 * velocity_scale * lifetime;
-        let target_x = x + radians.cos() * distance;
-        let target_y = y + radians.sin() * distance;
-        let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-        world.projectiles.insert(
-            id,
-            Projectile {
-                target_id: source_id,
-                shooter_id: source_id,
-                team,
-                bullet_id: 57,
-                damage: 11.0,
-                splash_damage: 13.0,
-                splash_radius: 20.0,
-                status_effect: -1,
-                status_duration: 0.0,
-                pierce_units: 0,
-                pierce_buildings: 0,
-                spawn_reign_frags: false,
-                homing_range: 50.0,
-                homing_power: 0.2,
-                homing_delay: -1.0,
-                collides_air: true,
-                collides_ground: true,
-                heals: false,
-                enemy_target_position: None,
-                enemy_target_core: false,
-                apply_direct_on_impact: true,
-                armor_multiplier: 1.0,
-                remaining_ticks: lifetime,
-                total_ticks: lifetime,
-                source_x: x,
-                source_y: y,
-                target_x,
-                target_y,
-                lifetime_scale: 1.0,
-                source_position: None,
-                damage_interval: None,
-                damage_timer: 0.0,
-                collided: Vec::new(),
-                aim_x: -1.0,
-                aim_y: -1.0,
-            },
-        );
-        if let Ok(payload) =
-            encode_create_bullet_payload(57, 2, x, y, angle, 11.0, velocity_scale, 1.0)
-        {
-            if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
-            }
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_toxopid_fragments(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    team: u8,
-    target_id: i32,
-    shooter_id: i32,
-    parent_source_x: f32,
-    parent_source_y: f32,
-    x: f32,
-    y: f32,
-) -> bool {
-    // Official toxopid-cannon fragBullet (UnitTypes.java): ArtilleryBulletType
-    // (2.3, 30), lifetime 90, splash 40/70, sapped 600; 9 fragments with
-    // fragRandomSpread 360, fragVelocityMin/Max 0.2..1.0 and fragLifeMin 0.3.
-    // The official per-frag random angle is replaced by a deterministic
-    // full-circle spread (documented deviation).
-    let base_angle = (y - parent_source_y)
-        .atan2(x - parent_source_x)
-        .to_degrees();
-    for index in 0..9u8 {
-        let fraction = f32::from(index) / 9.0;
-        let angle = base_angle + fraction * 360.0;
-        let velocity_scale = 0.2 + fraction * 0.8;
-        let lifetime_scale = 0.3 + fraction * 0.7;
-        let radians = angle.to_radians();
-        let lifetime = 90.0 * lifetime_scale;
-        let distance = 2.3 * velocity_scale * lifetime;
-        let target_x = x + radians.cos() * distance;
-        let target_y = y + radians.sin() * distance;
-        let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-        world.projectiles.insert(
-            id,
-            Projectile {
-                target_id,
-                shooter_id,
-                team,
-                bullet_id: 29,
-                damage: 30.0,
-                splash_damage: 40.0,
-                splash_radius: 70.0,
-                status_effect: 9,
-                status_duration: 600.0,
-                pierce_units: 0,
-                pierce_buildings: 0,
-                spawn_reign_frags: false,
-                homing_range: 0.0,
-                homing_power: 0.0,
-                homing_delay: -1.0,
-                collides_air: true,
-                collides_ground: true,
-                heals: false,
-                enemy_target_position: None,
-                enemy_target_core: false,
-                apply_direct_on_impact: true,
-                armor_multiplier: 1.0,
-                remaining_ticks: lifetime,
-                total_ticks: lifetime,
-                source_x: x,
-                source_y: y,
-                target_x,
-                target_y,
-                lifetime_scale,
-                source_position: None,
-                damage_interval: None,
-                damage_timer: 0.0,
-                collided: Vec::new(),
-                aim_x: -1.0,
-                aim_y: -1.0,
-            },
-        );
-        if let Ok(payload) = encode_create_bullet_payload(
-            29,
-            team,
-            x,
-            y,
-            angle,
-            30.0,
-            velocity_scale,
-            lifetime_scale,
-        ) {
-            if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
-            }
-        }
-    }
-    true
-}
-
 pub(crate) fn building_exists(world: &DynamicWorld, position: i32) -> bool {
     dynamic_at(world, position).is_some_and(|tile| tile.block != 0 && tile.team == 1)
         || world
@@ -1243,9 +1151,7 @@ pub(crate) fn damage_core_at(
                 world,
                 target_position,
             );
-            world
-                .tiles
-                .insert(target_position, dynamic_building_tombstone(&tile));
+            crate::network::buildings::plans::destroyed(world, dynamic_building_tombstone(&tile));
         }
         world.base_buildings.remove(&target_position);
     }
@@ -1258,26 +1164,17 @@ pub(crate) fn damage_core_at(
         out.broadcast(frame);
     }
     world.persistence_dirty.store(true, Ordering::Relaxed);
-    // A destroyed core is removed from the ordered topology. Remaining cores
-    // keep the team active and retain the shared team inventory.
     if destroyed {
-        {
-            crate::network::world::unregister_team_core(world, team, target_position);
-            if team == 1 {
-                *world.game_state.core_health.write() =
-                    crate::network::world::team_core_snapshot(world, 1)
-                        .first()
-                        .map(|core| core.health)
-                        .unwrap_or(0.0);
-            }
-        }
-        apply_core_destroy_clear(world, team, target_position);
+        crate::network::core_inventory::storage::core_destroyed(world, team, target_position);
     }
     if !destroyed {
         return false;
     }
     info!("Core of team {} destroyed", team);
-    if *world.game_state.mode.read() == crate::state::game_state::GameMode::Sandbox {
+    if matches!(
+        *world.game_state.mode.read(),
+        crate::state::game_state::GameMode::Sandbox | crate::state::game_state::GameMode::Editor
+    ) {
         // Round 74d: sandbox has no game over (official Gamemode.sandbox
         // never rotates maps). The legacy port set game_over here, so a
         // sandbox session re-hosted the map every round_wait_ticks (12 s) —
@@ -1285,42 +1182,29 @@ pub(crate) fn damage_core_at(
         // and the world stream encode stalled the tick (ping spikes).
         return true;
     }
-    if *world.game_state.mode.read() == crate::state::game_state::GameMode::Pvp
-        && crate::network::world::team_core_snapshot(world, team).is_empty()
-    {
-        if let Some(winner) = pvp_elimination_winner(world) {
-            if world.wave_rules.read().can_game_over {
-                world.game_state.game_over.store(true, Ordering::Relaxed);
-                emit_game_over_packet_with_winner(world, out, winner);
-            }
-        }
-    } else if !crate::network::world::team_core_snapshot(world, team).is_empty() {
-        // Destroying one of several cores is not team elimination and cannot
-        // trigger game-over (the remaining cores retain TeamData.active).
+    let mode = *world.game_state.mode.read();
+    let (can_end, attack, default_team, wave_team) = {
+        let rules = world.wave_rules.read();
+        (
+            rules.can_game_over,
+            rules.attack_mode,
+            rules.default_team,
+            rules.wave_team,
+        )
+    };
+    if !can_end || !team_core_snapshot(world, team).is_empty() {
         return true;
-    } else if team == 1 {
-        // Player (sharded) is defeated only after its last core is destroyed.
-        if world.wave_rules.read().can_game_over {
-            world.game_state.game_over.store(true, Ordering::Relaxed);
-        }
-        emit_game_over_packet_with_winner(world, out, 2);
-    } else if *world.game_state.mode.read() == crate::state::game_state::GameMode::Attack
-        && !registered_core_teams(world)
-            .into_iter()
-            .any(|t| t != 0 && t != 1 && core_health_for_team(world, t) > 0.0)
-    {
-        // Attack: the last registered enemy core fell -> player victory.
-        if world.wave_rules.read().can_game_over {
-            world.game_state.game_over.store(true, Ordering::Relaxed);
-        }
-        emit_game_over_packet_with_winner(world, out, 1);
+    }
+    use crate::state::game_state::GameMode;
+    let winner = if attack || matches!(mode, GameMode::Pvp | GameMode::Attack) {
+        attack_elimination_winner(world)
     } else {
-        // Any other non-PvP core destruction (including the shared-core
-        // fallback for maps without enemy cores) is the player-side defeat.
-        if world.wave_rules.read().can_game_over {
-            world.game_state.game_over.store(true, Ordering::Relaxed);
+        (team == default_team).then_some(wave_team)
+    };
+    if let Some(winner) = winner {
+        if !world.game_state.game_over.swap(true, Ordering::Relaxed) {
+            emit_game_over_packet_with_winner(world, out, winner);
         }
-        emit_game_over_packet_with_winner(world, out, 2);
     }
     true
 }
@@ -1328,105 +1212,92 @@ pub(crate) fn damage_core_at(
 /// Heals `team`'s core by `amount` (clamped to its maximum). Mirrors
 /// `GameState.core_health` for team 1. Returns whether health changed.
 pub(crate) fn heal_team_core(world: &DynamicWorld, team: u8, amount: f32) -> bool {
-    if amount <= 0.0 {
-        return false;
-    }
-    if team == 1 {
-        let mut health = world.game_state.core_health.write();
-        let previous = *health;
-        *health = (*health + amount).min(world.core_max_health);
-        if let Some(mut entry) = world.cores.get_mut(&1) {
-            entry.health = *health;
-        }
-        *health > previous
-    } else if let Some(mut entry) = world.cores.get_mut(&team) {
-        let previous = entry.health;
-        entry.health = (entry.health + amount).min(entry.max_health);
-        entry.health > previous
-    } else {
-        false
-    }
+    let position = team_core_snapshot(world, team)
+        .first()
+        .map_or(world.core_position, |core| core.position);
+    heal_core_at(world, team, position, amount).is_some()
 }
 
-/// PvP elimination check after a team's core was destroyed: the game is over
-/// when at most one player team still has a live core. The winner is that
-/// surviving team; when no player team survives (shared-core fallback) the
-/// wave team (2) is reported so every client shows the defeat dialog.
-/// Returns `None` while two or more player teams remain alive.
+pub(crate) fn heal_core_at(world: &DynamicWorld, team: u8, pos: i32, amount: f32) -> Option<f32> {
+    if amount <= 0.0 {
+        return None;
+    }
+    let cores = team_core_snapshot(world, team);
+    let primary = team == 1 && cores.first().map_or(world.core_position, |c| c.position) == pos;
+    let (previous, max) = if primary {
+        (
+            *world.game_state.core_health.read(),
+            cores
+                .first()
+                .map_or(world.core_max_health, |core| core.max_health),
+        )
+    } else {
+        let core = cores.iter().find(|c| c.position == pos)?;
+        (core.health, core.max_health)
+    };
+    let health = (previous + amount).min(max);
+    if previous <= 0.0 || health <= previous {
+        return None;
+    }
+    if primary {
+        *world.game_state.core_health.write() = health;
+    }
+    if let Some(mut entry) = world.cores.get_mut(&team) {
+        if entry.position == pos {
+            entry.health = health;
+        }
+    }
+    if let Some(mut list) = world.team_core_lists.get_mut(&team) {
+        if let Some(core) = list.iter_mut().find(|c| c.position == pos) {
+            core.health = health;
+        }
+    }
+    // The dynamic map is also the source for save and join building bodies.
+    if let Some(mut tile) = world
+        .tiles
+        .get_mut(&pos)
+        .filter(|tile| tile.team == team && (339..=344).contains(&tile.block))
+    {
+        tile.health = health;
+    }
+    Some(health)
+}
+
 fn core_world_xy(position: i32) -> (f32, f32) {
     let tx = (position >> 16) as i16 as f32;
     let ty = position as i16 as f32;
     (tx * 8.0, ty * 8.0)
 }
 
-/// Official `Teams.timeDestroy` (Teams.java:362): when an AI core dies with
-/// `Rules.coreDestroyClear`, same-team buildings inside `enemyCoreBuildRadius`
-/// become derelict unless another remaining core still covers them.
-pub(crate) fn apply_core_destroy_clear(world: &DynamicWorld, team: u8, core_position: i32) {
-    let (range, ai) = {
+/// Logic.checkGameState uses TeamData.isAlive (a core), independent of
+/// connected players and wave units. Ignore derelict and count each team once.
+pub(crate) fn attack_elimination_winner(world: &DynamicWorld) -> Option<u8> {
+    let (pvp, default_team, wave_team) = {
         let rules = world.wave_rules.read();
-        (rules.enemy_core_build_radius, rules.is_ai_team(team))
+        (rules.pvp, rules.default_team, rules.wave_team)
     };
-    if !world.wave_rules.read().core_destroy_clear || !ai || range <= 0.0 {
-        return;
-    }
-    let remaining = crate::network::world::team_core_snapshot(world, team);
-    let (cx, cy) = core_world_xy(core_position);
-    let keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| {
-            tile.team == team && !crate::network::buildings::snapshot::is_core_block(tile.block)
-        })
-        .map(|tile| *tile.key())
-        .collect();
-    for key in keys {
-        let Some(tile) = world.tiles.get(&key) else {
-            continue;
-        };
-        let (x, y) = core_world_xy(tile.position);
-        if (x - cx).hypot(y - cy) > range {
-            continue;
-        }
-        let covered = remaining.iter().any(|core| {
-            let (ox, oy) = core_world_xy(core.position);
-            (ox - x).hypot(oy - y) <= range
-        });
-        drop(tile);
-        if covered {
-            continue;
-        }
-        if let Some(mut live) = world.tiles.get_mut(&key) {
-            live.team = 0;
-        }
-    }
-}
-
-pub(crate) fn pvp_elimination_winner(world: &DynamicWorld) -> Option<u8> {
-    let mut teams: HashSet<u8> = world
-        .players
-        .iter()
-        .map(|entry| entry.value().team)
-        .filter(|team| *team != 0)
-        .collect();
+    let pvp = pvp || *world.game_state.mode.read() == crate::state::game_state::GameMode::Pvp;
+    let mut teams = registered_core_teams(world);
+    teams.retain(|&team| {
+        team != 0
+            && team_core_snapshot(world, team)
+                .iter()
+                .any(|c| c.health > 0.0)
+    });
+    // Legacy single-core worlds have only GameState.core_health. When
+    // that shared core falls, keep their wave-team defeat convention.
     if teams.is_empty() {
-        // No connected players: every registered core team counts (the wave
-        // enemy team 2 is excluded — it is not a player team in PvP).
-        teams.extend(
-            registered_core_teams(world)
-                .into_iter()
-                .filter(|team| *team != 0 && *team != 2),
-        );
+        return Some(if *world.game_state.core_health.read() > 0.0 {
+            1
+        } else {
+            wave_team
+        });
     }
-    let alive: Vec<u8> = teams
-        .iter()
-        .copied()
-        .filter(|team| core_health_for_team(world, *team) > 0.0)
-        .collect();
-    if alive.len() > 1 {
-        return None;
+    if teams.len() == 1 || (!pvp && !teams.contains(&default_team)) {
+        Some(teams[0])
+    } else {
+        None
     }
-    alive.first().copied().or(Some(2))
 }
 
 pub(crate) fn apply_enemy_direct_damage(
@@ -1514,6 +1385,7 @@ pub(crate) fn apply_allied_splash_damage_for_team(
         building_damage_multiplier,
         true,
         true,
+        None,
     )
 }
 
@@ -1532,141 +1404,231 @@ pub(crate) fn apply_splash_damage_filtered(
     building_damage_multiplier: f32,
     air: bool,
     ground: bool,
+    bullet: Option<&crate::game::bullet_catalog::BulletStats>,
 ) -> bool {
-    let ids: Vec<_> = world
-        .enemies
-        .iter()
-        .filter(|unit| {
-            let flying = unit.elevation >= 0.09
-                || crate::game::content::unit_movement(unit.unit_type).flying;
-            unit.team != team
-                && (unit.x - x).hypot(unit.y - y) <= radius
-                && if flying { air } else { ground }
-        })
-        .map(|unit| unit.id)
-        .collect();
-    if crate::network::simulation::remaining::force_projector_absorbs_explosion(world, x, y, damage)
-    {
-        return true;
-    }
-    let mut dead = Vec::new();
-    let mut changed = false;
-    for id in ids {
-        if let Some(mut unit) = world.enemies.get_mut(&id) {
-            let scaled = damage * unit_damage_scale;
-            let dealt = apply_incoming_unit_damage_in_world(world, &unit, scaled, 1.0);
-            let absorbed = unit.shield.min(dealt);
-            unit.shield -= absorbed;
-            unit.health = (unit.health - (dealt - absorbed)).max(0.0);
-            if status_effect >= 0
-                && status_duration > 0.0
-                && !unit_immune_to_status(unit.unit_type, status_effect)
-            {
-                // A6: stack into the StatusEntry collection.
-                crate::network::units::StatusContainer::apply_status(
-                    &mut *unit,
-                    status_effect,
-                    status_duration,
-                );
-            }
-            if unit.health <= 0.0 {
-                dead.push(id);
-            }
-            changed = true;
-        }
-    }
-    for id in dead {
-        kill_enemy(world, out, id);
-    }
-    if air {
-        let players: Vec<_> = world
-            .players
-            .iter()
-            .filter(|p| !p.dead && p.team != team && (p.x - x).hypot(p.y - y) <= radius)
-            .map(|p| p.unit_id)
-            .collect();
-        for id in players {
-            if possessed_unit_id(world, id).is_none() {
-                changed |= damage_player(
-                    world,
-                    out,
-                    id,
-                    damage * unit_damage_scale,
-                    status_effect,
-                    status_duration,
-                );
-            }
-        }
-    }
-    if !ground {
+    let hit = AreaDamage {
+        ignore: Some(team),
+        x,
+        y,
+        damage,
+        radius,
+        air,
+        ground,
+    };
+    let changed = hit.units(
+        world,
+        out,
+        unit_damage_scale,
+        (status_effect, status_duration),
+        bullet.is_some_and(|b| b.scaled_splash_damage),
+    );
+    let amount = damage * building_damage_multiplier;
+    if !ground || amount <= 0. || radius <= 0. {
         return changed;
     }
-    let mut seen = HashSet::new();
-    let mut core_teams = registered_core_teams(world);
-    if !core_teams.contains(&1) {
-        core_teams.push(1);
+    // Unit impacts are immediate. Tile damage from ordinary explosives
+    // runs on the next Time.update, even for a direct hit on a building.
+    super::destruction::explosion_structures(
+        world,
+        out,
+        AreaDamage {
+            damage: amount,
+            ..hit
+        },
+        bullet.is_some_and(|b| b.splash_damage_pierce),
+    );
+    true
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AreaDamage {
+    pub ignore: Option<u8>,
+    pub x: f32,
+    pub y: f32,
+    pub damage: f32,
+    pub radius: f32,
+    pub air: bool,
+    pub ground: bool,
+}
+
+impl AreaDamage {
+    /// Spawn shockwaves use the complete, unscaled overload of Damage.damage.
+    /// Every hostile floor cell in range is hit before the first unit spawns.
+    pub(super) fn spawn_zone(
+        self,
+        world: &DynamicWorld,
+        out: &dyn crate::network::outbound::FrameEmit,
+    ) {
+        self.units(world, out, 1., (-1, 0.), false);
+        super::destruction::explosion_structures(world, out, self, true);
     }
-    for core_team in core_teams {
-        if core_team == team {
-            continue;
+
+    /// LExecutor's explosion is scaled by hit size. Piercing changes only
+    /// the building damage algorithm. Unit armor and shields still apply.
+    pub(crate) fn explode(
+        self,
+        world: &DynamicWorld,
+        out: &dyn crate::network::outbound::FrameEmit,
+        pierce: bool,
+    ) {
+        if self.radius < 0. {
+            return;
         }
-        let mut cores = team_core_snapshot(world, core_team);
-        if cores.is_empty() && core_team == 1 && *world.game_state.core_health.read() > 0.0 {
-            cores.push(TeamCore {
-                position: world.core_position,
-                block: 339,
-                health: *world.game_state.core_health.read(),
-                max_health: world.core_max_health,
-            });
+        self.units(world, out, 1., (-1, 0.), true);
+        if self.ground {
+            super::destruction::explosion_structures(world, out, self, pierce);
         }
-        for core in cores {
-            seen.insert(core.position);
-            let (cx, cy) = core_world_xy(core.position);
-            if (cx - x).hypot(cy - y) <= radius {
-                damage_core_at(
-                    world,
-                    out,
-                    core_team,
-                    core.position,
-                    damage * building_damage_multiplier,
-                );
+    }
+
+    fn units(
+        self,
+        world: &DynamicWorld,
+        out: &dyn crate::network::outbound::FrameEmit,
+        unit_damage_scale: f32,
+        (status_effect, status_duration): (i16, f32),
+        scaled_splash: bool,
+    ) -> bool {
+        let Self {
+            ignore,
+            x,
+            y,
+            radius,
+            damage,
+            air,
+            ground,
+        } = self;
+        let scale = |ux: f32, uy: f32, size: f32| {
+            let dx = ux - x;
+            let dy = uy - y;
+            let d2 = dx * dx + dy * dy;
+            let reach = radius + if scaled_splash { size * 0.5 } else { 0. };
+            if d2 >= reach * reach || reach <= 0. {
+                return None;
+            }
+            let distance = d2.sqrt();
+            let edge = if scaled_splash {
+                (distance - size * 0.5).max(0.0)
+            } else {
+                distance
+            };
+            let fraction = if radius > 0.00001 {
+                1.0 - edge / radius
+            } else {
+                1.0
+            };
+            Some(damage * (fraction + (1.0 - fraction) * 0.4))
+        };
+        let ids: Vec<_> = world
+            .enemies
+            .iter()
+            .filter(|unit| {
+                Some(unit.team) != ignore
+                    && unit.health > 0.0
+                    && crate::network::units::unit_check_target(unit.elevation, air, ground)
+                    && crate::game::unit_types::unit_stats(unit.unit_type).is_some_and(|s| {
+                        s.hittable || (s.vulnerable_with_payloads && !unit.payloads.is_empty())
+                    })
+            })
+            .filter_map(|unit| {
+                let size = unit.hit_size();
+                let amount = scale(unit.x, unit.y, size)?;
+                Some((unit.id, amount, size))
+            })
+            .collect();
+        // ExplosionShield is queried by dynamic explosion waves and aircraft
+        // crashes. Bullet splash runs after interception and can reach a body
+        // inside an active shield.
+        let mut dead = Vec::new();
+        let mut changed = air
+            && super::destruction::wrecks::splash(
+                world,
+                ignore,
+                (x, y),
+                radius,
+                unit_damage_scale,
+                scale,
+            );
+        for (id, amount, size) in ids {
+            if let Some(mut unit) = world.enemies.get_mut(&id) {
+                let dealt =
+                    apply_incoming_unit_damage_in_world(world, &unit, amount, unit_damage_scale);
+                let dx = unit.x - x;
+                let dy = unit.y - y;
+                let d2 = dx * dx + dy * dy;
+                let scale = if d2 > 0. && size > 0. {
+                    let fraction = if radius > 0. {
+                        1. - d2.sqrt() / radius
+                    } else {
+                        1.
+                    };
+                    let momentum = fraction * 2. / (size * size * std::f32::consts::PI);
+                    (momentum * momentum / d2).sqrt()
+                } else {
+                    // Vec2.setLength keeps a zero vector. The subsequent
+                    // addition also normalizes negative zero at the center.
+                    1.
+                };
+                unit.velocity_x += dx * scale;
+                unit.velocity_y += dy * scale;
+                unit.raw_damage(dealt);
+                if status_effect >= 0
+                    && status_duration > 0.0
+                    && !unit_immune_to_status(unit.unit_type, status_effect)
+                {
+                    // A6: stack into the StatusEntry collection.
+                    crate::network::units::apply_status_in_world(
+                        &mut *unit,
+                        world,
+                        status_effect,
+                        status_duration,
+                    );
+                }
+                if unit.health <= 0.0 {
+                    dead.push(id);
+                }
                 changed = true;
             }
         }
-    }
-    let mut positions: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block != 0 && tile.team != team && seen.insert(tile.position))
-        .filter_map(|tile| {
-            let tile_x = (tile.position >> 16) as i16 as f32 * 8.0;
-            let tile_y = tile.position as i16 as f32 * 8.0;
-            ((tile_x - x).hypot(tile_y - y) <= radius).then_some(tile.position)
-        })
-        .collect();
-    positions.extend(world.base_buildings.iter().filter_map(|building| {
-        if building.team == team || !seen.insert(building.position) {
-            return None;
+        for id in dead {
+            kill_enemy(world, out, id);
         }
-        let building_x = (building.position >> 16) as i16 as f32 * 8.0;
-        let building_y = building.position as i16 as f32 * 8.0;
-        ((building_x - x).hypot(building_y - y) <= radius).then_some(building.position)
-    }));
-    for position in positions {
-        if let Some((destroyed, health)) =
-            damage_building(world, position, damage * building_damage_multiplier)
-        {
-            if destroyed {
-                if let Ok(frame) = encode_build_destroyed_frame(position) {
-                    out.broadcast(frame);
+        if air {
+            let players: Vec<_> = world
+                .players
+                .iter()
+                .filter(|p| !p.dead && Some(p.team) != ignore)
+                .map(|p| {
+                    (
+                        p.unit_id,
+                        crate::network::combat::avatar::core_ship_type(world, &p),
+                        p.x,
+                        p.y,
+                        !p.payloads.is_empty(),
+                    )
+                })
+                .collect();
+            for (id, kind, px, py, loaded) in players {
+                if possessed_unit_id(world, id).is_some() {
+                    continue;
                 }
-            } else if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
-                out.broadcast(frame);
+                let Some(amount) =
+                    super::avatar::hittable_size(kind, loaded).and_then(|size| scale(px, py, size))
+                else {
+                    continue;
+                };
+                changed |= super::avatar::damage_avatar(
+                    world,
+                    out,
+                    id,
+                    amount,
+                    unit_damage_scale,
+                    status_effect,
+                    status_duration,
+                );
             }
-            changed = true;
         }
+        changed
     }
-    changed
 }
 
 /// Quad compatibility wrapper. BulletType.createSplashDamage heals damaged
@@ -1839,17 +1801,36 @@ pub(crate) fn apply_enemy_splash_damage(
 // Navanax EmpBulletType (158.1): radius = 100, healPercent = 20,
 // timeIncrease = 3, timeDuration = 60 * 20 = 1200, powerDamageScl = 3,
 // damage = 60 (so the power strike deals 60 * 3 = 180).
-pub(crate) const EMP_HEAL_PERCENT: f32 = 20.0;
-pub(crate) const EMP_TIME_INCREASE: f32 = 3.0;
-pub(crate) const EMP_TIME_DURATION: f32 = 1200.0;
-pub(crate) const EMP_POWER_DAMAGE_SCL: f32 = 3.0;
+/// A laser-absorbing structure intercepts the EMP before it reaches a unit
+/// or power building on the other side.
+pub(super) fn first_absorber(
+    world: &DynamicWorld,
+    team: u8,
+    from: (f32, f32),
+    to: (f32, f32),
+) -> Option<i32> {
+    let packed = |(x, y)| (world_to_tile(x) << 16) | i32::from(world_to_tile(y) as u16);
+    let mut hit = None;
+    crate::network::buildings::power::raycast_tiles(packed(from), packed(to), |cell| {
+        let block = crate::network::buildings::effective_block(world, cell);
+        if crate::game::content::block_stats(block).absorb_lasers
+            && effective_building_team(world, cell) != team
+        {
+            hit = Some(cell);
+            true
+        } else {
+            false
+        }
+    });
+    hit
+}
 
-/// Building-side Navanax EMP effects (bullet_id 60), applied once per impact on
-/// top of the regular splash: allied power buildings are healed for
-/// healPercent/100 * maxHealth and boosted timeIncrease x for timeDuration ticks,
-/// while enemy power buildings take damage * powerDamageScl. Mirrors
-/// EmpBulletType.hit; enemy units are already handled by the splash step
-/// (unitDamageScl 0.8 + electrified) and are not touched here.
+fn emp_blocked(world: &DynamicWorld, team: u8, x: f32, y: f32, tx: f32, ty: f32) -> bool {
+    first_absorber(world, team, (x, y), (tx, ty)).is_some()
+}
+
+/// The electrical pulse follows radial damage. Its strength is independent
+/// of distance within the EMP radius, with an additional power-graph test.
 pub(crate) fn apply_emp_bullet_effects(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -1859,7 +1840,85 @@ pub(crate) fn apply_emp_bullet_effects(
     radius: f32,
     damage: f32,
 ) -> bool {
+    let Some(stats) = crate::game::bullet_catalog::bullet_stats(60) else {
+        return false;
+    };
     let mut changed = false;
+    let unshielded = |tx: f32, ty: f32, size: f32| {
+        crate::game::within(x, y, tx, ty, radius + size / 2.0)
+            && !emp_blocked(world, team, x, y, tx, ty)
+    };
+    let targets: Vec<_> = world
+        .enemies
+        .iter()
+        .filter_map(|u| {
+            let body = crate::game::unit_types::unit_stats(u.unit_type)?;
+            (u.team != team
+                && u.health > 0.0
+                && (body.hittable || (body.vulnerable_with_payloads && !u.payloads.is_empty())))
+            .then(|| (u.id, u.x, u.y, u.hit_size()))
+        })
+        .collect();
+    for (id, ux, uy, size) in targets {
+        if unshielded(ux, uy, size) {
+            changed |= damage_allied_unit_combat(
+                world,
+                out,
+                id,
+                damage * stats.emp_unit_damage,
+                stats.status,
+                stats.status_duration,
+            ) > 0.0;
+        }
+    }
+    let players: Vec<_> = world
+        .players
+        .iter()
+        .filter(|p| !p.dead && p.team != team)
+        .map(|p| {
+            (
+                p.unit_id,
+                p.x,
+                p.y,
+                crate::network::combat::avatar::core_ship_type(world, &p),
+                !p.payloads.is_empty(),
+            )
+        })
+        .collect();
+    for (id, px, py, kind, loaded) in players {
+        if super::avatar::hittable_size(kind, loaded).is_none() {
+            continue;
+        }
+        if possessed_unit_id(world, id).is_none()
+            && unshielded(px, py, crate::game::content::unit_movement(kind).hit_size)
+        {
+            changed |= damage_player(
+                world,
+                out,
+                id,
+                damage * stats.emp_unit_damage,
+                stats.status,
+                stats.status_duration,
+            );
+        }
+    }
+    // Read all production before any building is disabled by the pulse.
+    let vertices = power_role_vertices(world);
+    let components = power_graph_components(world, &vertices);
+    let producing: HashSet<_> = vertices
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (tile, _))| {
+            effective_power_role(world, tile, 1.0)
+                .filter(|role| role.production > 0.0)
+                .map(|_| components[i])
+        })
+        .collect();
+    let active: HashSet<_> = vertices
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (tile, _))| producing.contains(&components[i]).then_some(tile.position))
+        .collect();
     let mut seen = HashSet::new();
     let mut positions: Vec<_> = world
         .tiles
@@ -1891,37 +1950,41 @@ pub(crate) fn apply_emp_bullet_effects(
                     .map(|building| (building.team, building.block))
             })
             .unwrap_or((0, 0));
-        if block == 0 || power_role(block).is_none() {
+        if block == 0 || !crate::game::content::block_stats(block).has_power {
             continue;
         }
         if building_team == team {
             if let Some(health) =
-                heal_building_for_team(world, position, team, EMP_HEAL_PERCENT, 0.0)
+                heal_building_for_team(world, position, team, stats.heal_percent, 0.0)
             {
                 if let Ok(frame) = encode_build_health_update_frame(&[(position, health)]) {
                     out.broadcast(frame);
                 }
                 changed = true;
             }
-            if block_can_emp_boost(block)
-                && building_time_scale(world, position) < EMP_TIME_INCREASE
+            if block_can_emp_boost(block) && building_time_scale(world, position) < stats.emp_boost
             {
-                world
-                    .overdrive_boosts
-                    .entry(position)
-                    .and_modify(|boost| {
-                        boost.multiplier = boost.multiplier.max(EMP_TIME_INCREASE);
-                        boost.remaining_ticks = boost.remaining_ticks.max(EMP_TIME_DURATION);
-                    })
-                    .or_insert(TimedBoost {
-                        multiplier: EMP_TIME_INCREASE,
-                        remaining_ticks: EMP_TIME_DURATION,
-                    });
+                if let Some(mut tile) = world.tiles.get_mut(&position) {
+                    tile.modifiers
+                        .apply_boost(stats.emp_boost, stats.emp_duration);
+                }
                 changed = true;
             }
-        } else if let Some((destroyed, health)) =
-            damage_building(world, position, damage * EMP_POWER_DAMAGE_SCL)
-        {
+        } else if active.contains(&position) {
+            let (tx, ty) =
+                crate::network::buildings::construction::building_world_center(position, block);
+            if emp_blocked(world, team, x, y, tx, ty) {
+                continue;
+            }
+            if let Some(mut tile) = world.tiles.get_mut(&position) {
+                tile.modifiers
+                    .apply_slowdown(stats.emp_slowdown, stats.emp_duration);
+            }
+            let Some((destroyed, health)) =
+                damage_building(world, position, damage * stats.emp_power_damage)
+            else {
+                continue;
+            };
             if destroyed {
                 if let Ok(frame) = encode_build_destroyed_frame(position) {
                     out.broadcast(frame);
@@ -1941,183 +2004,45 @@ pub(crate) fn simulate_player_combat(
     delta_ticks: f32,
 ) -> bool {
     let mut changed = false;
-    let burning_players: Vec<_> = world
-        .players
-        .iter()
-        .filter(|player| {
-            !player.dead
-                && (player
-                    .statuses
-                    .iter()
-                    .any(|entry| entry.effect == 1 && entry.time > 0.0)
-                    || (player.statuses.is_empty()
-                        && player.status_effect == 1
-                        && player.status_duration > 0.0))
-        })
-        .map(|player| *player.key())
-        .collect();
-    for id in burning_players {
-        // StatusEffects.burning.damage = 0.167 per tick in desktop 158.1.
-        changed |= damage_player(world, out, id, 0.167 * delta_ticks.max(0.0), -1, 0.0);
-    }
+    // A possessed world unit is already in the normal unit status pass.
+    // Advance only the core avatar here. A fatal effect follows the same
+    // death and respawn path as other player damage after releasing the guard.
+    use crate::network::units::StatusContainer;
     let ids: Vec<_> = world.players.iter().map(|player| *player.key()).collect();
     for id in ids {
-        let Some(mut player) = world.players.get_mut(&id) else {
-            continue;
-        };
-        // A6: tick the StatusEntry collection (expiry + legacy resync)
-        // instead of the legacy single status, so stacked statuses expire
-        // correctly after the apply_status migration in damage_player.
-        if player.status_duration > 0.0 || !player.statuses.is_empty() {
-            changed |=
-                crate::network::units::StatusContainer::tick_statuses(&mut *player, delta_ticks);
-        }
-        let mut respawned = false;
-        let mut replacement_id = id;
-        if player.dead {
-            player.respawn_timer = (player.respawn_timer - delta_ticks).max(0.0);
-            if player.respawn_timer == 0.0 {
-                player.dead = false;
-                player.health = 150.0;
-                player.shield = 0.0;
-                crate::network::units::StatusContainer::clear_statuses(&mut *player);
-                // Respawn on the player's OWN team core (PvP/Attack maps
-                // carry one core per team; fallback: the sharded core).
-                let (core_x, core_y) = core_world_for_team(world, player.team);
-                player.x = core_x;
-                player.y = core_y;
-                replacement_id = world
-                    .next_player_unit_id
-                    .fetch_add(1, Ordering::Relaxed)
-                    .max(2_500_000);
-                player.unit_id = replacement_id;
-                respawned = true;
-            }
-            changed = true;
-        }
-        let profile = player.clone();
-        let uuid = profile.uuid.clone();
-        let player_id = profile.player_id;
-        drop(player);
-        if respawned {
-            world.players.remove(&id);
-            world.players.insert(replacement_id, profile.clone());
-            if let Some((_, mut session)) = world.player_sessions.remove(&id) {
-                // Death/respawn clears Player.unit before the session is
-                // re-keyed to its replacement core avatar.
-                crate::network::units::switch_player_unit(world, &mut session, None);
-                session.unit_id = replacement_id;
-                session.x = profile.x;
-                session.y = profile.y;
-                session.shooting = false;
-                session.boosting = false;
-                session.mining_position = None;
-                session.mining_progress = 0.0;
-                session.carried_item = -1;
-                session.carried_amount = 0;
-                world.player_sessions.insert(replacement_id, session);
-            }
-        }
-        world.player_profiles.insert(uuid, profile);
-        if changed {
-            world.persistence_dirty.store(true, Ordering::Relaxed);
-        }
-        if respawned {
-            let position = world.core_position;
-            let mut payload = Vec::with_capacity(8);
-            use crate::network::codec::Writes;
-            if payload.write_i(position).is_ok() && payload.write_i(player_id).is_ok() {
-                if let Ok(frame) = frame_generated_packet(PLAYER_SPAWN_PACKET_ID, &payload, false) {
-                    out.broadcast(frame);
+        let controlling = world
+            .player_sessions
+            .get(&id)
+            .is_some_and(|s| s.controlled_unit != ControlledUnit::Core);
+        let fatal = !controlling
+            && world.players.get_mut(&id).is_some_and(|mut current| {
+                if current.dead || (current.status_effect < 0 && current.statuses.is_empty()) {
+                    return false;
                 }
+                let kind = crate::network::units::status_kind(&*current, world);
+                let rule = unit_health_rule(world, current.team);
+                changed |= current.tick_statuses_scaled(delta_ticks, kind, rule);
+                current.health <= 0.
+            });
+        if fatal {
+            damage_player(world, out, id, 0., -1, 0.);
+        }
+        if world.players.get(&id).is_some_and(|p| p.dead) {
+            changed |= crate::network::units::respawn::advance(world, out, id, delta_ticks);
+        } else if let Some(profile) = world.players.get(&id).map(|p| p.clone()) {
+            world.player_profiles.insert(profile.uuid.clone(), profile);
+            if changed {
+                world.persistence_dirty.store(true, Ordering::Relaxed);
             }
         }
     }
     changed
 }
 
-/// Unit status immunities (UnitTypes.java `immunities`), verified against
-/// the 159.7 Java source. Guarded at every EnemyUnit status application
-/// site so immune units never carry the status or take its damage-over-time.
-pub(crate) fn unit_immune_to_status(unit_type: i16, status_effect: i16) -> bool {
-    // Immunities (unit id = anonymous class index - 1):
-    // - mace (1) burning: UnitTypes.java `immunities.add(burning)`;
-    // - vela (8) burning: `immunities = ObjectSet.with(burning)`;
-    // - atrax (11) burning+melting;
-    // - navanax (34) burning: `immunities.add(StatusEffects.burning)`
-    //   (UnitTypes.java navanax block);
-    // - precept (40) / vanquish (41) / conquer (42) burning+melting:
-    //   TankUnitType blocks (`immunities.addAll(burning, melting)`);
-    // - renale (56) / latum (57) burning+melting: every NeoplasmUnitType
-    //   adds both in its constructor (NeoplasmUnitType.java).
-    // NOT immune: naval 25-29 — no immunities writes (naval units only get
-    // wet; burning/melting resistance comes from the liquid conversion,
-    // they CAN burn).
-    match (unit_type, status_effect) {
-        (1, 1) => true,           // mace: burning
-        (8, 1) => true,           // vela: burning
-        (11, 1 | 8) => true,      // atrax: burning + melting
-        (34, 1) => true,          // navanax: burning
-        (40..=42, 1 | 8) => true, // precept/vanquish/conquer: burning + melting
-        (56 | 57, 1 | 8) => true, // renale/latum (Neoplasm): burning + melting
-        _ => false,
-    }
-}
+pub(crate) use crate::network::units::immune_to_status as unit_immune_to_status;
 
 pub(crate) fn enemy_armor(unit_type: i16) -> f32 {
-    match unit_type {
-        1 => 4.0,   // mace
-        2 => 9.0,   // fortress
-        3 => 20.0,  // scepter
-        4 => 30.0,  // reign
-        5 => 1.0,   // nova
-        6 => 4.0,   // pulsar
-        7 => 9.0,   // quasar
-        8 => 16.0,  // vela
-        9 => 14.0,  // corvus
-        11 => 3.0,  // atrax
-        12 => 9.0,  // spiroct
-        13 => 14.0, // arkyid
-        14 => 22.0, // toxopid
-        16 => 3.0,  // horizon
-        17 => 5.0,  // zenith
-        18 => 17.0, // antumbra
-        19 => 22.0, // eclipse
-        22 => 3.0,  // mega
-        23 => 10.0, // quad
-        24 => 20.0, // oct
-        25 => 2.0,  // risso
-        26 => 4.0,  // minke
-        27 => 7.0,  // bryde
-        28 => 12.0, // sei
-        29 => 16.0, // omura
-        30 => 3.0,  // retusa
-        31 => 4.0,  // oxynoe
-        32 => 6.0,  // cyerce
-        33 => 12.0, // aegires
-        34 => 20.0, // navanax
-        38 => 6.0,  // stell
-        39 => 8.0,  // locus
-        40 => 11.0, // precept
-        41 => 20.0, // vanquish
-        42 => 26.0, // conquer
-        43 => 4.0,  // merui
-        44 => 5.0,  // cleroi
-        45 => 7.0,  // anthicus
-        47 => 5.0,  // tecta
-        48 => 9.0,  // collaris
-        49 => 1.0,  // elude
-        50 => 3.0,  // avert
-        51 => 6.0,  // obviate
-        52 => 4.0,  // quell
-        54 => 9.0,  // disrupt
-        56 => 2.0,  // renale
-        57 => 12.0, // latum
-        58 => 1.0,  // evoke
-        59 => 2.0,  // incite
-        60 => 3.0,  // emanate
-        _ => 0.0,
-    }
+    crate::game::unit_types::unit_stats(unit_type).map_or(0.0, |stats| stats.armor)
 }
 
 pub(crate) fn apply_unit_armor(damage: f32, armor: f32) -> f32 {
@@ -2125,10 +2050,33 @@ pub(crate) fn apply_unit_armor(damage: f32, armor: f32) -> f32 {
 }
 
 /// Official `ShieldComp` armor: `armorOverride >= 0 ? armorOverride : armor`.
+impl EnemyUnit {
+    /// The normal path consumes shields before health. A target dummy
+    /// replaces rawDamage entirely and reports the post-armor amount.
+    pub(crate) fn raw_damage(&mut self, amount: f32) {
+        if self.unit_type == 64 {
+            if let Some(meter) = self.tether.as_mut().and_then(|t| t.dummy.as_mut()) {
+                meter.hit(amount);
+            }
+            return;
+        }
+        let absorbed = self.shield.max(0.).min(amount);
+        self.shield -= absorbed;
+        if amount > absorbed
+            && crate::game::unit_types::unit_stats(self.unit_type).is_none_or(|s| s.killable)
+        {
+            self.health -= amount - absorbed;
+        }
+    }
+}
+
 pub(crate) fn unit_effective_armor(unit: &EnemyUnit) -> f32 {
     crate::network::units::StatusContainer::status_aggregate(unit)
         .armor_override
-        .unwrap_or_else(|| enemy_armor(unit.unit_type))
+        .unwrap_or_else(|| {
+            unit.dummy()
+                .map_or_else(|| enemy_armor(unit.unit_type), |d| d.armor)
+        })
 }
 
 /// Official `ShieldComp.damage`: armor, then divide by status healthMultiplier
@@ -2139,7 +2087,7 @@ pub(crate) fn apply_incoming_unit_damage(unit: &EnemyUnit, damage: f32, armor_mu
 
 pub(crate) fn unit_health_rule(world: &DynamicWorld, team: u8) -> f32 {
     let rules = world.wave_rules.read();
-    rules.unit_health_multiplier * rules.team_rule(team).unit_health_multiplier
+    (rules.unit_health_multiplier * rules.team_rule(team).unit_health_multiplier).max(0.000_001)
 }
 
 pub(crate) fn apply_incoming_unit_damage_in_world(
@@ -2159,122 +2107,7 @@ fn apply_incoming_unit_damage_scaled(
 ) -> f32 {
     let armored = apply_unit_armor(damage, unit_effective_armor(unit) * armor_mult);
     let status_health = crate::network::units::StatusContainer::status_aggregate(unit).health;
-    let health = status_health * health_rule;
-    if !health.is_finite() {
-        0.0
-    } else if health.abs() < 1e-12 {
-        armored
-    } else {
-        armored / health
-    }
-}
-
-/// Official scathe-family shootOnDeath death explosions (Blocks.java v160.5):
-/// every scathe MissileUnitType carries one weapon with `shootOnDeath = true`
-/// firing an ExplosionBulletType at the death point. The launcher bullets
-/// 186/189/192 deal NO damage themselves, so this table IS the scathe damage
-/// model. Returns (splash damage, splash radius, buildingDamageMultiplier,
-/// lightning roots, lightningLength, lightningDamage).
-pub(crate) fn scathe_death_explosion(unit_type: i16) -> Option<(f32, f32, f32, u8, u8, f32)> {
-    match unit_type {
-        // Other MissileUnitType shootOnDeath explosions use their canonical
-        // weapon data too; they must not fire repeatedly while in flight.
-        46 | 53 | 55 => crate::game::content::unit_weapons(unit_type)
-            .first()
-            .map(|weapon| (weapon.splash_damage, weapon.splash_radius, 1.0, 0, 0, 0.0)),
-        // scathe-missile -> ExplosionBulletType(1000f, 65f).
-        65 => Some((1_000.0, 65.0, 0.1, 0, 0, 0.0)),
-        // scathe-missile-phase -> ExplosionBulletType(320f, 120f).
-        66 => Some((320.0, 120.0, 0.1, 0, 0, 0.0)),
-        // scathe-missile-surge -> ExplosionBulletType(1800f, 40f), lightning
-        // = 10, lightningDamage = 45, lightningLength = 12.
-        67 => Some((1_800.0, 40.0, 0.1, 10, 12, 45.0)),
-        // scathe-missile-surge-split -> ExplosionBulletType(180f, 35f),
-        // lightning = 4, lightningDamage = 25, lightningLength = 6.
-        68 => Some((180.0, 35.0, 0.1, 4, 6, 25.0)),
-        _ => None,
-    }
-}
-
-/// Artillery frags of scathe death explosions 187/190 (Blocks.java 159.7):
-/// 7 shells, fragSpread 30°, collides = false, splash-only.
-#[allow(clippy::too_many_arguments)]
-fn spawn_scathe_artillery_frags(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    dying_id: i32,
-    unit_type: i16,
-    team: u8,
-    x: f32,
-    y: f32,
-    rotation: f32,
-) {
-    let (bullet_id, splash, radius) = match unit_type {
-        65 => (188_i16, 100.0, 40.0),
-        66 => (191_i16, 120.0, 56.0),
-        _ => return,
-    };
-    const SPEED: f32 = 3.4;
-    const LIFETIME: f32 = 20.0;
-    let distance = SPEED * LIFETIME;
-    for index in 0..7u32 {
-        let angle = rotation + (index as f32 - 3.0) * 30.0;
-        let mut rng = DetRand::new((dying_id as u64) << 8 | u64::from(index.wrapping_add(1)));
-        let offset = 1.0 + rng.unit_f32() * 6.0;
-        let radians = angle.to_radians();
-        let spawn_x = x + radians.cos() * offset;
-        let spawn_y = y + radians.sin() * offset;
-        let target_x = spawn_x + radians.cos() * distance;
-        let target_y = spawn_y + radians.sin() * distance;
-        let id = world.next_projectile_id.fetch_add(1, Ordering::Relaxed);
-        world.projectiles.insert(
-            id,
-            Projectile {
-                target_id: dying_id,
-                shooter_id: dying_id,
-                team,
-                bullet_id,
-                damage: 0.0,
-                splash_damage: splash,
-                splash_radius: radius,
-                status_effect: -1,
-                status_duration: 0.0,
-                pierce_units: 0,
-                pierce_buildings: 0,
-                spawn_reign_frags: false,
-                homing_range: 0.0,
-                homing_power: 0.0,
-                homing_delay: -1.0,
-                collides_air: false,
-                collides_ground: false,
-                heals: false,
-                enemy_target_position: None,
-                enemy_target_core: false,
-                apply_direct_on_impact: false,
-                armor_multiplier: 1.0,
-                remaining_ticks: LIFETIME,
-                total_ticks: LIFETIME,
-                source_x: spawn_x,
-                source_y: spawn_y,
-                target_x,
-                target_y,
-                lifetime_scale: 1.0,
-                source_position: None,
-                damage_interval: None,
-                damage_timer: 0.0,
-                collided: Vec::new(),
-                aim_x: -1.0,
-                aim_y: -1.0,
-            },
-        );
-        if let Ok(payload) =
-            encode_create_bullet_payload(bullet_id, team, spawn_x, spawn_y, angle, splash, 1.0, 1.0)
-        {
-            if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-                out.broadcast(frame);
-            }
-        }
-    }
+    crate::network::units::scaled_damage(armored, status_health, health_rule)
 }
 
 pub(crate) fn kill_enemy(
@@ -2285,45 +2118,6 @@ pub(crate) fn kill_enemy(
     if !world.enemies.contains_key(&target_id) {
         return;
     }
-    world.weapon_aims.remove(&(false, target_id));
-    let loot = world
-        .enemies
-        .get(&target_id)
-        .map(|unit| (unit.team, unit.x, unit.y, unit.items.clone()));
-    let crash = world.enemies.get(&target_id).and_then(|unit| {
-        let movement = crate::game::content::unit_movement(unit.unit_type);
-        if !movement.flying
-            || unit.entity_class == 39
-            || matches!(unit.unit_type, 35..=37 | 58..=60)
-        {
-            return None;
-        }
-        Some((unit.team, unit.x, unit.y, movement.hit_size))
-    });
-    let spawn_death = world
-        .enemies
-        .get(&target_id)
-        .and_then(|unit| (unit.unit_type == 57).then_some((unit.team, unit.x, unit.y)));
-    // Snapshot shootOnDeath death-explosion owners (scathe missile family).
-    let death_explosion = world.enemies.get(&target_id).and_then(|unit| {
-        scathe_death_explosion(unit.unit_type).map(|spec| {
-            (
-                unit.unit_type,
-                unit.team,
-                unit.x,
-                unit.y,
-                unit.rotation,
-                spec,
-            )
-        })
-    });
-    // Scathe-missile-surge (67): its shootOnDeath death-explosion (bullet 193)
-    // carries frag 194 whose spawnUnit inserts one scathe-missile-surge-split
-    // (68). The frag spawns at the dying unit's position with its rotation.
-    let surge_split = world.enemies.get(&target_id).and_then(|unit| {
-        (unit.unit_type == 67).then_some((unit.team, unit.x, unit.y, unit.rotation))
-    });
-    world.game_state.game_stats.write().enemy_units_destroyed += 1;
     // Keep the final non-null stack invariant ordered before UnitDeath. This makes the
     // client safe even if its most recent periodic state came from an older or
     // partially decoded snapshot: generated destroy() dereferences item() when
@@ -2340,17 +2134,12 @@ pub(crate) fn kill_enemy(
             }
         }
     }
-    if world.enemies.remove(&target_id).is_none() {
+    let Some(removed) = detach(world, target_id) else {
         return;
+    };
+    if removed.team != world.wave_rules.read().default_team {
+        world.game_state.game_stats.write().enemy_units_destroyed += 1;
     }
-    world.unregister_unit_group(target_id);
-    // P0-01: the order and any possession die with the unit; a session left
-    // pointing at the dead unit returns to its core avatar.
-    crate::network::units::detach_unit_control(world, target_id);
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
     let mut payload = Vec::with_capacity(4);
     use crate::network::codec::Writes;
     if payload.write_i(target_id).is_ok() {
@@ -2358,158 +2147,51 @@ pub(crate) fn kill_enemy(
             out.broadcast(frame);
         }
     }
-    // Latum SpawnDeathAbility(renale, 5, 11): five renal, deterministic
-    // pentagon at spread 11 (Java uses Mathf.random(spread)).
-    if let Some((team, x, y)) = spawn_death {
-        for index in 0..5 {
-            let angle = index as f32 * 72.0;
-            let rad = angle.to_radians();
-            let _ = spawn_unit_world(
-                world,
-                56,
-                team,
-                x + 11.0 * rad.cos(),
-                y + 11.0 * rad.sin(),
-                angle,
-            );
-        }
+    let falling = super::destruction::unit_death(world, out, &removed);
+    super::mounts::on_death(world, out, &removed);
+    super::abilities::spawn_on_death(world, out, &removed);
+    // The last body takes the parent's slot at removal. For an aircraft
+    // this can be many ticks after kill. It is already ineligible for
+    // orders and targeting while the wreck is falling.
+    world.clear_unit_runtime(target_id);
+    if !falling {
+        world.release_unit_slot(target_id);
     }
-    // Scathe-missile-surge split: the death-explosion (bullet 193) fans out
-    // five frags (createFrags: fragBullets=5, fragSpread=20, fragRandomSpread=0,
-    // fragOffset range 1..7 from BulletType defaults), each carrying spawnUnit
-    // -> scathe-missile-surge-split (68). Frag i flies at
-    // deathRotation + {-40, -20, 0, +20, +40} degrees and the unit spawns at
-    // death point + trns(angle, len) with its rotation set to that angle.
-    if let Some((team, x, y, rotation)) = surge_split {
-        for index in 0..5u32 {
-            let angle = rotation - 40.0 + 20.0 * index as f32;
-            // Deterministic per (dying unit, frag index): identical inputs
-            // reproduce identical offsets across ticks and restarts.
-            let mut rng = DetRand::new((target_id as u64) << 8 | u64::from(index.wrapping_add(1)));
-            let len = 1.0 + rng.unit_f32() * (7.0 - 1.0);
-            let radians = angle.to_radians();
-            let _ = spawn_unit_world(
-                world,
-                68,
-                team,
-                x + radians.cos() * len,
-                y + radians.sin() * len,
-                angle,
-            );
-        }
+}
+
+/// Remove a body without triggering its weapons, explosion or death abilities.
+pub(super) fn safe_death(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    id: i32,
+) -> bool {
+    if detach(world, id).is_none() {
+        return false;
     }
-    // Official Weapon.shootOnDeath (scathe missiles): after the UnitDeath
-    // frame the death explosion fires at the death point -- splash with
-    // buildingDamageMultiplier plus the lightning chain of bullet 193/195.
-    if let Some((unit_type, team, x, y, rotation, spec)) = death_explosion {
-        let (splash, radius, building_multiplier, roots, length, lightning_damage) = spec;
-        // Direction follows the missile's owner: hostile missiles (wave /
-        // enemy-held turrets) hit sharded assets, sharded-owned missiles
-        // (player scathe turrets, team 1) hit the opposing side.
-        if team == 1 {
-            apply_allied_splash_damage_for_team(
-                world,
-                out,
-                1,
-                x,
-                y,
-                splash,
-                radius,
-                1.0,
-                -1,
-                0.0,
-                building_multiplier,
-            );
-        } else {
-            apply_enemy_splash_damage(
-                world,
-                out,
-                x,
-                y,
-                splash,
-                radius,
-                1.0,
-                -1,
-                0.0,
-                building_multiplier,
-            );
-        }
-        if roots > 0 {
-            // Vanilla creates the chains from the weapon shot direction; the
-            // port derives it from the dying unit's rotation. Deterministic:
-            // the seed is a pure function of the dying unit id (mixed so the
-            // lightning streams never share seeds with the frag generator).
-            let seed = (target_id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) as u32 as i32;
-            spawn_impact_lightning(
-                world,
-                out,
-                team,
-                LightningSpec {
-                    roots,
-                    length,
-                    length_rand: 0,
-                    damage: lightning_damage,
-                    target: LightningTarget::All,
-                },
-                seed,
-                x - rotation.to_radians().cos(),
-                y - rotation.to_radians().sin(),
-                x,
-                y,
-            );
-        }
-        spawn_scathe_artillery_frags(world, out, target_id, unit_type, team, x, y, rotation);
+    world.unregister_unit_group(id);
+    let mut reference = vec![2];
+    reference.extend_from_slice(&id.to_be_bytes());
+    if let Ok(frame) = frame_generated_packet(UNIT_SAFE_DEATH_PACKET_ID, &reference, false) {
+        out.broadcast(frame);
     }
-    if let Some((team, x, y, hit_size)) = crash {
-        let rules = world.wave_rules.read();
-        let crash_mult = rules.unit_crash_damage_multiplier
-            * rules.team_rule(team).unit_crash_damage_multiplier
-            * rules.unit_damage_multiplier
-            * rules.team_rule(team).unit_damage_multiplier;
-        drop(rules);
-        if crash_mult > 0.0 {
-            let damage = hit_size.powf(0.75) * 2.5 * crash_mult;
-            let radius = hit_size.powf(0.94) * 1.25;
-            apply_allied_splash_damage_for_team(
-                world, out, team, x, y, damage, radius, 1.0, -1, 0.0, 1.0,
-            );
-        }
-    }
-    if let Some((team, x, y, items)) = loot {
-        let rules = world.wave_rules.read();
-        let explode = rules.damage_explosions;
-        drop(rules);
-        let mut explosiveness = 0.0;
-        let mut flammability = 0.0;
-        for (item, amount) in items {
-            if amount <= 0 {
-                continue;
-            }
-            explosiveness += crate::network::economy::item_explosiveness(item) * amount as f32;
-            flammability += crate::network::economy::item_flammability(item) * amount as f32;
-        }
-        // ASTRA E07: UnitComp.destroy feeds stack explosiveness into
-        // Damage.dynamicExplosion. It does not spawn recoverable ground items.
-        if explode && explosiveness > 0.0 {
-            let damage = 14.0 + explosiveness * 5.0;
-            let radius = 8.0 + explosiveness * 3.5;
-            apply_allied_splash_damage_for_team(
-                world, out, team, x, y, damage, radius, 1.0, -1, 0.0, 1.0,
-            );
-        }
-        if explode && flammability > 0.0 {
-            let radius = 8.0 + flammability * 2.5;
-            let burned: Vec<i32> = world
-                .enemies
-                .iter()
-                .filter(|enemy| (enemy.x - x).hypot(enemy.y - y) <= radius)
-                .map(|enemy| enemy.id)
-                .collect();
-            for id in burned {
-                if let Some(mut live) = world.enemies.get_mut(&id) {
-                    crate::network::units::StatusContainer::apply_status(&mut *live, 1, 240.0);
-                }
-            }
-        }
-    }
+    true
+}
+
+fn detach(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
+    let (_, removed) = world.enemies.remove(&target_id)?;
+    world.weapon_aims.remove(&(false, target_id));
+    world.mono_mining_targets.remove(&target_id);
+    world
+        .game_state
+        .extras
+        .logic_transfer_times
+        .remove(&target_id);
+    // P0-01: the order and any possession die with the unit; a session left
+    // pointing at the dead unit returns to its core avatar.
+    crate::network::units::detach_unit_control(world, target_id);
+    world
+        .game_state
+        .enemies_count
+        .store(hostile_unit_count(world), Ordering::Relaxed);
+    Some(removed)
 }

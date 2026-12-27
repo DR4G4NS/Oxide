@@ -65,7 +65,7 @@ if [[ "$SKIP_TESTS" == "1" ]]; then
 fi
 
 step "6 Focused compatibility tests"
-cargo test --lib rust_packet_ids_match_committed_159_7_packets_json -- --test-threads=1
+cargo test --lib rust_packet_ids_match_supported_clients -- --test-threads=1
 for fixture in official_159_7_save13_fixture_reads rust_save12_empty_patches_round_trip_read_map current_personalize_keeps_159_7_data_patch_prefix; do
   cargo test --lib "$fixture" -- --test-threads=1
 done

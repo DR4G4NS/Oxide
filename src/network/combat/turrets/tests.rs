@@ -1,0 +1,358 @@
+mod march;
+mod scathe;
+mod skirmish;
+use super::*;
+use crate::compat_target::SimulationVersion;
+use crate::game::turrets::{turret, ORDNANCE};
+use crate::network::combat::tests::test_world;
+use crate::network::{
+    buildings::{construction::building_world_center, turret as store},
+    outbound::NOOP,
+};
+
+pub(super) fn save(dir: &str, data: Vec<u8>) {
+    if let Some(folder) = std::env::var_os("OXIDE_TURRET_FIXTURES") {
+        std::fs::write(std::path::Path::new(&folder).join(dir), data).unwrap();
+    }
+}
+
+#[test]
+fn all_initialized_turrets_track_live_reload_barrels_consumption_and_launches() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        trace(version);
+    }
+}
+
+fn trace(version: SimulationVersion) {
+    let (mut world, _) = test_world();
+    world.game_state.simulation_version = version;
+    world.core_position = (3 << 16) | 3;
+    let position = (16 << 16) | 16;
+    let mut data = Vec::new();
+    let mut shots = 0;
+    let mut launches = 0;
+    for a in ORDNANCE {
+        let s = turret(a.block).unwrap();
+        world.tiles.clear();
+        world.game_state.extras.rounds.lock().clear();
+        world.enemies.clear();
+        world.projectiles.clear();
+        world.game_state.extras.projectile_order.lock().clear();
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+        let mut tile = DynamicTile {
+            position,
+            block: s.block,
+            team: 1,
+            health: 320.0,
+            occupied: vec![position],
+            ..Default::default()
+        };
+        if s.duration > 0.0 {
+            tile.production_progress = s.reload;
+        }
+        store::ensure(&mut tile, s);
+        world.tiles.insert(position, tile);
+        let (x, y) = building_world_center(position, s.block);
+        data.write_s(s.block).unwrap();
+        data.write_s(a.item).unwrap();
+        data.write_s(a.liquid).unwrap();
+        data.write_s(a.bullet).unwrap();
+        for tick in 1..=840 {
+            *world.game_state.simulation_time.write() = (240 + tick) as f32;
+            crate::network::combat::mounts::advance_scheduled(&world, &NOOP, 1.0);
+            let aim = match tick {
+                90..=160 => (x + 101.0, y + 43.0),
+                161..=218 => (x - 121.0, y + 46.0),
+                348..=380 => (x + 95.0, y - 10.0),
+                _ => (x + 108.0, y),
+            };
+            let shooting = !(101..=110).contains(&tick) && !(226..=281).contains(&tick);
+            let power = if (301..=320).contains(&tick) {
+                0.5
+            } else {
+                1.0
+            };
+            let coolant = if s.block >= 367 || (361..=600).contains(&tick) {
+                0
+            } else {
+                3
+            };
+            let mut tile = world.tiles.get(&position).unwrap().clone();
+            if a.item >= 0 {
+                while store::insert(&mut tile, a.item) {}
+            }
+            if a.liquid >= 0 {
+                store::deliver_liquid(&mut tile, s, a.liquid, 1000.0);
+            }
+            if s.fuel >= 0 {
+                store::deliver_liquid(&mut tile, s, s.fuel, 1000.0);
+            }
+            let cool =
+                s.coolant > 0.0 && (tick < 66 || (361..=499).contains(&tick) || s.duration > 0.0);
+            if cool {
+                store::deliver_liquid(&mut tile, s, coolant, 1000.0);
+            }
+            tile.logic_control = Some((aim.0, aim.1, f32::from(shooting), -1));
+            let control = &mut tile.turret.as_mut().unwrap().control;
+            control.logic_time = 120.0;
+            control.heat = s.heat.max(0.0);
+            data.write_f(aim.0).unwrap();
+            data.write_f(aim.1).unwrap();
+            data.write_bool(shooting).unwrap();
+            data.write_f(power).unwrap();
+            data.write_s(if cool { coolant } else { -1 }).unwrap();
+            driver::step(&world, &NOOP, tile, 1.0, driver::Phase::Building(power));
+            let tile = world.tiles.get(&position).unwrap().clone();
+            let state = tile.turret.as_ref().unwrap();
+            let c = &state.control;
+            for f in [
+                state.rotation,
+                state.last_length,
+                tile.production_progress,
+                c.warmup,
+                c.charge,
+            ] {
+                data.write_f(f).unwrap();
+            }
+            data.write_bool(c.shooting).unwrap();
+            data.write_bool(c.fired).unwrap();
+            data.write_i(c.shots).unwrap();
+            data.write_i(c.pending as i32).unwrap();
+            data.write_s(tile.ammo_units as i16).unwrap();
+            for l in 0..11 {
+                data.write_f(stored_liquid_amount(&tile, l)).unwrap();
+            }
+            let mut bodies: Vec<_> = world
+                .projectiles
+                .iter()
+                .map(|p| (*p.key(), p.clone()))
+                .collect();
+            bodies.sort_by_key(|p| p.0);
+            data.write_s(bodies.len() as i16).unwrap();
+            for (_, p) in bodies {
+                data.write_s(p.bullet_id).unwrap();
+                let m = p.motion.unwrap();
+                for f in [
+                    m.x,
+                    m.y,
+                    m.vx,
+                    m.vy,
+                    m.age,
+                    p.total_ticks,
+                    p.damage,
+                    p.aim_x,
+                    p.aim_y,
+                ] {
+                    data.write_f(f).unwrap();
+                }
+            }
+            let children: Vec<_> = world.enemies.iter().map(|u| u.clone()).collect();
+            data.write_b(children.len() as u8).unwrap();
+            launches += children.len();
+            for u in children {
+                data.write_s(u.unit_type).unwrap();
+                for f in [u.x, u.y, u.rotation, u.velocity_x, u.velocity_y] {
+                    data.write_f(f).unwrap();
+                }
+            }
+            if tick == 840 {
+                shots += c.shots;
+                assert!(c.shots > 0, "no shots block={} ammo={}", s.block, a.bullet);
+            }
+            world.enemies.clear();
+            if s.duration > 0.0 || s.continuous {
+                simulate_projectiles(&world, &NOOP, 1.0);
+            } else {
+                world.projectiles.clear();
+            }
+            let mut rng = world.game_state.extras.destruction.lock().rand.clone();
+            data.write_l(rng.next_long()).unwrap();
+        }
+    }
+    eprintln!("turret rounds={shots} missiles={launches}");
+    save(&format!("firing-{}.bin", version.name()), data);
+}
+
+#[test]
+fn autonomous_turrets_match_damage_coolant_and_power_across_live_hits() {
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        hits(version);
+    }
+}
+
+fn hits(version: SimulationVersion) {
+    let (mut world, _) = test_world();
+    world.game_state.simulation_version = version;
+    world.core_position = (3 << 16) | 3;
+    let position = (16 << 16) | 16;
+    let mut data = Vec::new();
+    let mut cases = 0;
+    for a in ORDNANCE.iter().filter(|a| a.block != 374) {
+        let bullet = a.bullet;
+        let s = turret(a.block).unwrap();
+        let (x, y) = building_world_center(position, s.block);
+        world.tiles.clear();
+        world.game_state.extras.rounds.lock().clear();
+        world.enemies.clear();
+        world.projectiles.clear();
+        world.puddles.clear();
+        world.game_state.extras.projectile_order.lock().clear();
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+        world.game_state.extras.destruction.lock().next_lightning = 0;
+        let mut tile = DynamicTile {
+            position,
+            block: s.block,
+            team: 1,
+            health: 320.0,
+            occupied: vec![position],
+            ..Default::default()
+        };
+        if s.duration > 0.0 {
+            tile.production_progress = s.reload;
+        }
+        store::ensure(&mut tile, s);
+        world.tiles.insert(position, tile);
+        let mut victim = crate::network::combat::tests::enemy_unit(43);
+        if !s.ground {
+            victim.unit_type = 15;
+            victim.elevation = 1.0;
+        }
+        // Bullet-only updates leave the unit's status multipliers fixed.
+        crate::network::units::StatusContainer::refresh_status_aggregate(&mut victim);
+        victim.health = 100000.0;
+        victim.shield = 9.0;
+        victim.x = x + 40.0;
+        victim.y = y;
+        world.enemies.insert(victim.id, victim);
+        data.write_s(s.block).unwrap();
+        data.write_s(a.item).unwrap();
+        data.write_s(a.liquid).unwrap();
+        data.write_s(bullet).unwrap();
+        data.write_s(s.fuel).unwrap();
+        let mut shots = 0;
+        for tick in 1..=540 {
+            *world.game_state.simulation_time.write() = (240 + tick) as f32;
+            crate::network::combat::mounts::advance_scheduled(&world, &NOOP, 1.0);
+            let mut tile = world.tiles.get(&position).unwrap().clone();
+            if a.item >= 0 {
+                while store::insert(&mut tile, a.item) {}
+            }
+            if a.liquid >= 0 {
+                store::deliver_liquid(&mut tile, s, a.liquid, 1000.0);
+            }
+            if s.fuel >= 0 {
+                store::deliver_liquid(&mut tile, s, s.fuel, 1000.0);
+            }
+            if s.duration > 0.0 {
+                store::deliver_liquid(&mut tile, s, 3, 1000.0);
+            }
+            tile.turret.as_mut().unwrap().control.heat = s.heat.max(0.0);
+            let power = if tick <= 30 {
+                0.0
+            } else if tick <= 110 {
+                1.6 / 3.3
+            } else {
+                1.0
+            };
+            let present = !(351..=400).contains(&tick);
+            let tx = x + if present { 40.0 } else { 640.0 };
+            let ty = y + if (191..=250).contains(&tick) {
+                19.0
+            } else {
+                0.0
+            };
+            {
+                let mut u = world.enemies.get_mut(&43).unwrap();
+                u.x = tx;
+                u.y = ty;
+                u.velocity_x = 0.0;
+                u.velocity_y = 0.0;
+            }
+            data.write_f(power).unwrap();
+            data.write_f(tx).unwrap();
+            data.write_f(ty).unwrap();
+            driver::step(&world, &NOOP, tile, 1.0, driver::Phase::Building(power));
+            simulate_projectiles(&world, &NOOP, 1.0);
+            let tile = world.tiles.get(&position).unwrap().clone();
+            let state = tile.turret.as_ref().unwrap();
+            let c = &state.control;
+            let u = world.enemies.get(&43).unwrap();
+            data.write_bool(c.target.is_some()).unwrap();
+            for f in [
+                state.rotation,
+                state.last_length,
+                tile.production_progress,
+                c.warmup,
+                c.efficiency,
+                c.potential,
+                c.aim.0,
+                c.aim.1,
+                u.health,
+                u.shield,
+                tile.liquid_amount,
+            ] {
+                data.write_f(f).unwrap();
+            }
+            data.write_i(c.shots).unwrap();
+            let order = world.game_state.extras.projectile_order.lock().clone();
+            assert_eq!(order.len(), world.projectiles.len());
+            data.write_i(order.len() as i32).unwrap();
+            for id in order {
+                let body = world.projectiles.get(&id).unwrap();
+                let m = body.motion.unwrap();
+                data.write_s(body.bullet_id).unwrap();
+                for value in [m.x, m.y, m.age, m.vx, m.vy] {
+                    data.write_f(value).unwrap();
+                }
+            }
+            data.write_l(
+                world
+                    .game_state
+                    .extras
+                    .destruction
+                    .lock()
+                    .rand
+                    .clone()
+                    .next_long(),
+            )
+            .unwrap();
+            if tick == 1 || tick % 90 == 0 {
+                let mut sync = Vec::new();
+                crate::network::buildings::snapshot::encode_turret_sync(
+                    &mut sync,
+                    &tile,
+                    &std::collections::HashMap::from([(position, power)]),
+                    Some(&world),
+                )
+                .unwrap();
+                assert_eq!(
+                    sync,
+                    crate::engine::save_io::write_building_all_body(&tile).unwrap()
+                );
+                data.write_i(sync.len() as i32).unwrap();
+                data.extend_from_slice(&sync);
+            }
+            shots = c.shots;
+        }
+        assert!(
+            shots > 0,
+            "no firing for block {} ammunition {bullet}",
+            s.block
+        );
+        cases += 1;
+    }
+    assert_eq!(cases, 64);
+    save(&format!("turret-hits-{}.bin", version.name()), data);
+}

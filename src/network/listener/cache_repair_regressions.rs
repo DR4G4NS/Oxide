@@ -19,6 +19,13 @@ fn open_world(width: i32, height: i32) -> DynamicWorld {
 fn repair_world(team: u8, hold_fire: bool, disarmed: bool) -> (DynamicWorld, i32, i32) {
     let world = open_world(20, 20);
     *world.game_state.mode.write() = GameMode::Pvp;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
     let position = (10 << 16) | 10;
     world.tiles.insert(
         position,
@@ -67,7 +74,10 @@ fn f09_oxynoe_repair_keeps_actual_team_and_heals() {
             world.projectiles.iter().all(|p| p.team == team),
             "repair changed team"
         );
-        for _ in 0..20 {
+        // Oxynoe has a ten-degree spread. Include both sides of the
+        // alternating pair over sustained fire against the one-tile wall.
+        for _ in 0..60 {
+            simulate_allied_units(&world, &crate::network::outbound::NOOP, 1.0);
             simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.0);
         }
         assert!(

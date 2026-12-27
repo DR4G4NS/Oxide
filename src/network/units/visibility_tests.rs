@@ -1,0 +1,209 @@
+use super::{authority_tests::session, builder_tests::builder_world};
+use crate::{
+    game::unit_types::unit_stats,
+    network::{
+        codec::Writes,
+        fog,
+        outbound::FrameEmit,
+        protocol::{ENTITY_SNAPSHOT_PACKET_ID, HIDDEN_SNAPSHOT_PACKET_ID},
+        wire::visibility::{emit, frames, Scope},
+        world::{DynamicWorld, EnemyUnit, PlayerCombatState, SessionPlayer},
+    },
+    state::weapons::Armament,
+};
+use std::cell::RefCell;
+
+fn arena() -> DynamicWorld {
+    let w = builder_world();
+    {
+        let mut r = w.wave_rules.write();
+        r.fog = true;
+        r.static_fog = true;
+        r.waves_enabled = false;
+        r.pvp = true;
+    }
+    w
+}
+
+fn scout(w: &DynamicWorld, id: i32, kind: i16, team: u8, x: f32, y: f32, shooting: bool) {
+    let stats = unit_stats(kind).unwrap();
+    w.enemies.insert(
+        id,
+        EnemyUnit {
+            id,
+            team,
+            x,
+            y,
+            health: stats.health,
+            unit_type: kind,
+            entity_class: stats.entity_class,
+            status_effect: -1,
+            ..Default::default()
+        },
+    );
+    let mut arm = Armament::new(kind);
+    arm.mounts[0].command.shoot = shooting;
+    w.game_state.extras.weapons.insert(id, arm);
+}
+
+fn avatar(w: &DynamicWorld, connection: i32, team: u8, x: f32, shooting: bool) -> SessionPlayer {
+    let mut p = session(1_000_000 + connection);
+    p.x = x;
+    p.y = 480.;
+    p.shooting = shooting;
+    w.players.insert(
+        p.unit_id,
+        PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
+            uuid: p.uuid.clone(),
+            player_id: p.id,
+            unit_id: p.unit_id,
+            x,
+            y: p.y,
+            team,
+            health: 100.,
+            shield: 0.,
+            status_effect: -1,
+            status_duration: 0.,
+            statuses: vec![],
+            dead: false,
+            respawn_timer: 0.,
+        },
+    );
+    w.player_sessions.insert(p.unit_id, p.clone());
+    p
+}
+
+#[test]
+fn fog_wire_scouts_and_player_cross_sight_and_shoot_in_darkness() {
+    let w = arena();
+    let mut trace = Vec::new();
+    let mut hidden = 0;
+    for tick in 0i32..180 {
+        let x = 480. + (45 - (tick % 90 - 45).abs()) as f32 * 8.;
+        let units = [
+            (701, 0, 1, 480., 480., false),
+            (702, 0, 2, x, 484., (39..43).contains(&(tick % 90))),
+            (703, 4, 2, x, 500., (44..48).contains(&(tick % 90))),
+        ];
+        for (id, kind, team, x, y, shoot) in units {
+            scout(&w, id, kind, team, x, y, shoot);
+        }
+        let pilot = avatar(&w, 2, 2, x, (48..54).contains(&(tick % 90)));
+        fog::update(&w, 3.);
+        let mut actors = units.to_vec();
+        actors.push((pilot.unit_id, -1, 2, pilot.x, pilot.y, pilot.shooting));
+        for (id, kind, team, x, y, shoot) in actors {
+            trace.write_i(id).unwrap();
+            trace.write_s(kind).unwrap();
+            trace.write_b(team).unwrap();
+            trace.write_f(x).unwrap();
+            trace.write_f(y).unwrap();
+            trace.write_bool(shoot).unwrap();
+        }
+        let packets = frames(&w, Some(1), Scope::All).unwrap();
+        trace.write_b(packets.len() as u8).unwrap();
+        for (kind, bytes) in packets {
+            if kind == HIDDEN_SNAPSHOT_PACKET_ID {
+                hidden += i32::from_be_bytes(bytes[..4].try_into().unwrap());
+            }
+            trace.write_b(kind).unwrap();
+            trace.write_s(bytes.len() as i16).unwrap();
+            trace.extend(bytes);
+        }
+    }
+    assert!(hidden > 180);
+    if let Ok(dir) = std::env::var("OXIDE_FOG_FIXTURES") {
+        std::fs::write(format!("{dir}/fog-wire.bin"), trace).unwrap();
+    }
+}
+
+#[derive(Default)]
+struct Mail {
+    global: RefCell<Vec<Vec<u8>>>,
+    direct: RefCell<Vec<(i32, Vec<u8>)>>,
+}
+impl FrameEmit for Mail {
+    fn broadcast(&self, frame: Vec<u8>) {
+        self.global.borrow_mut().push(frame);
+    }
+    fn enqueue_to(&self, connection_id: i32, frame: Vec<u8>, critical: bool) -> bool {
+        assert!(!critical);
+        self.direct.borrow_mut().push((connection_id, frame));
+        true
+    }
+    fn for_each_connection(&self, _: &mut dyn FnMut(i32)) {
+        panic!("use the live player teams");
+    }
+}
+
+#[test]
+fn fog_wire_immediate_player_control_and_team_routing() {
+    let w = arena();
+    let blue = avatar(&w, 42, 1, 128., false);
+    avatar(&w, 52, 1, 128., false);
+    avatar(&w, 112, 2, 880., false);
+    let combat = w.players.get(&blue.unit_id).unwrap().clone();
+    let scope = Scope::Single(&blue, Some(&combat));
+    let mail = Mail::default();
+    emit(&w, &mail, scope).unwrap();
+    assert!(mail.global.borrow().is_empty());
+    let to = |id| {
+        mail.direct
+            .borrow()
+            .iter()
+            .filter(|p| p.0 == id)
+            .map(|p| p.1.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(to(42), to(52));
+    assert_eq!(to(42).len(), 1);
+    assert_eq!(to(112).len(), 2);
+    let enemy = frames(&w, Some(2), scope).unwrap();
+    assert_eq!(enemy[0].0, ENTITY_SNAPSHOT_PACKET_ID);
+    assert_eq!(&enemy[0].1[..2], &1i16.to_be_bytes());
+    assert_eq!(enemy[1].0, HIDDEN_SNAPSHOT_PACKET_ID);
+    assert_eq!(&enemy[1].1[4..], &blue.unit_id.to_be_bytes());
+    {
+        let mut r = w.wave_rules.write();
+        r.pvp = false;
+        r.waves_enabled = true;
+    }
+    assert_eq!(
+        frames(&w, Some(2), scope).unwrap(),
+        frames(&w, None, scope).unwrap()
+    );
+    w.wave_rules.write().fog = false;
+    emit(&w, &mail, scope).unwrap();
+    assert_eq!(mail.global.borrow().as_slice(), to(42));
+}
+
+#[test]
+fn fog_wire_full_armies_split_removal_packets_without_losing_ids() {
+    let w = arena();
+    for id in 401..811 {
+        scout(&w, id, 0, 2, 552., 484., false);
+    }
+    let batches = frames(&w, Some(1), Scope::Units).unwrap();
+    assert_eq!(batches.len(), 3);
+    let mut all = vec![];
+    for (kind, data) in batches {
+        assert_eq!(kind, HIDDEN_SNAPSHOT_PACKET_ID);
+        assert!(data.len() <= 800);
+        assert_eq!(
+            data.len(),
+            (1 + i32::from_be_bytes(data[..4].try_into().unwrap()) as usize) * 4
+        );
+        all.extend(
+            data[4..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(i32::from_be_bytes),
+        );
+    }
+    assert_eq!(all, (401..811).collect::<Vec<_>>());
+}

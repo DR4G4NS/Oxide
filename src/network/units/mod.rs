@@ -12,25 +12,51 @@ use std::sync::atomic::Ordering;
 
 /// Resolves a console `spawn` unit argument: a lowercase Mindustry unit name
 /// or a raw numeric content id (0..=34, the unit range used by enemy_spec).
+pub(crate) mod cargo;
+pub(crate) mod tether;
 pub(crate) mod unit_orders;
 pub(crate) use unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
-    builder_unit_hit_size, clear_logic_build_order, order_target_building_exists,
-    ordered_opposing_building, ordered_unit_path, ordered_unit_step, place_logic_building,
-    prune_invalid_queued_targets, route_unit_movement, unit_build_range, unit_build_speed,
-    unit_construction_work, unit_has_place_plan, unit_has_stance, unit_logic_building,
-    unit_logic_firing, unit_mining, unit_plan_world, unit_within_build_range, BUILDER_RANGE,
+    builder_unit_hit_size, order_target_building_exists, ordered_opposing_building,
+    ordered_unit_path, prune_invalid_queued_targets, unit_build_range, unit_build_speed,
+    unit_construction_work, unit_has_place_plan, unit_has_stance, unit_logic_firing, unit_mining,
+    unit_plan_world, unit_within_build_range, BUILDER_RANGE,
 };
+#[cfg(test)]
+mod attack_tests;
+#[cfg(test)]
+mod builder_tests;
+#[cfg(test)]
+mod cargo_tests;
+#[cfg(test)]
+mod core_builder_tests;
+pub(crate) mod formation;
+#[cfg(test)]
+mod formation_tests;
+#[cfg(test)]
+mod growth_tests;
+#[cfg(test)]
+mod logic_build_tests;
 pub(crate) mod mining;
+pub(crate) mod nearby;
+pub(crate) mod physics;
+#[cfg(test)]
+mod physics_tests;
+#[cfg(test)]
+mod prebuild_tests;
+#[cfg(test)]
+mod repair_tests;
+pub(crate) mod steering;
+#[cfg(test)]
+mod tower_tests;
+#[cfg(test)]
+pub(crate) use mining::enemy_navigation_target;
 pub(crate) use mining::{
-    build_mineable_ore_index, cell_ring, choose_mining_ore, choose_navigation_step,
-    choose_navigation_step_with, enemy_navigation_target, heal_building, heal_building_for_team,
-    heal_buildings_in_radius, heal_nearest_building, heal_nearest_building_by,
-    heal_nearest_building_flat, move_repair_unit, move_unit_toward, navigation_tile_avoided,
-    nearest_mineable_ore, team_has_damaged_building, unit_avoidance_requests, unit_idle_retreat,
-    UnitAvoidanceRequest, ORE_CELL_TILES,
+    choose_navigation_step, choose_navigation_step_with, heal_building_for_team,
+    navigation_tile_avoided, nearest_mineable_ore, unit_avoidance_requests, UnitAvoidanceRequest,
 };
 pub(crate) mod controller;
+pub(crate) mod unit_fields;
 pub(crate) use controller::{
     apply_controller_snapshot, controlling_player_for_building, controlling_player_for_unit,
     controlling_session_for_building, controlling_session_for_unit, finalize_controller_after_load,
@@ -39,20 +65,42 @@ pub(crate) use controller::{
     write_carried_payload, write_unit_controller_sync, write_unit_payload, ControllerSnapshot,
 };
 mod spawn;
+pub(crate) use spawn::EnemySpec;
 pub(crate) use spawn::{
-    enemy_spec, nearest_enemy_spawn, parse_unit_type, spawn_enemy_units, spawn_unit_world,
-    ANTUMBRA, ATRAX, CORVUS, CRAWLER, DAGGER, FLARE, FORTRESS, HORIZON, MACE, MONO, NOVA, PULSAR,
-    QUASAR, REIGN, RETUSA, RISSO, SCEPTER, SPIROCT, TOXOPID, VELA, ZENITH,
+    carried_body, enemy_spec, nearest_enemy_spawn, new_body, parse_unit_type, reinforce,
+    spawn_enemy_units, spawn_unit_world, ANTUMBRA, ATRAX, CORVUS, CRAWLER, DAGGER, FLARE, FORTRESS,
+    HORIZON, MACE, MONO, NOVA, PULSAR, QUASAR, REIGN, RETUSA, RISSO, SCEPTER, SPIROCT, TOXOPID,
+    VELA, ZENITH,
 };
-pub(crate) use spawn::{repair_field_spec, EnemySpec};
+#[cfg(test)]
+mod belt_tests;
+#[cfg(test)]
+mod death_tests;
+#[cfg(test)]
+mod deployment_tests;
+#[cfg(test)]
+mod radar_tests;
 /// Official `SpawnGroup.getSpawned(wave)` (SpawnGroup.java v158.1):
 /// `min(unitAmount + (int)(((wave - begin) / spacing) / unitScaling), max)`,
 /// where `unitScaling == Integer.MAX_VALUE` (`never`) contributes 0 so the
 /// amount stays at `unitAmount`. No fixed 40 cap: the per-group `max` rules.
 mod status;
+#[cfg(test)]
+mod strategy_tests;
+#[cfg(test)]
+mod team_tests;
+pub(crate) mod terrain;
+#[cfg(test)]
+mod terrain_tests;
+#[cfg(test)]
+mod track_tests;
+#[cfg(test)]
+mod wave_tests;
 pub(crate) use status::{
-    floor_id_under_unit, immune_to_status, reapply_floor_status, status_multipliers_composite,
-    tick_unit_statuses_with_floor, unit_is_grounded, unit_receives_floor_status, StatusContainer,
+    apply_status_in_world, dynamic_status, floor_id_under_unit, immune_to_status,
+    reapply_floor_status, scaled_damage, set_status_duration_in_world, status_kind,
+    status_multipliers_composite, tick_unit_statuses_with_floor, unit_check_target, unit_is_flying,
+    unit_is_grounded, unit_receives_floor_status, StatusContainer,
 };
 
 /// `UnitOrder` that exists without an active target (factory/wave default
@@ -61,9 +109,9 @@ pub(crate) mod rules;
 pub(crate) use rules::{
     arc_json_to_strict, initial_official_wave_groups, map_spawn_group_amount, map_wave_spawns,
     parse_loadout, parse_spawn_group, parse_wave_rules, parse_wave_rules_report,
-    serialize_live_rules_json, spawn_group_amount, status_effect_id_by_name, wave_spawn,
-    wave_spawn_with_effect, MapSpawnGroup, SpawnGroupParse, TeamRule, WaveRules, WaveSpawn,
-    DEFAULT_INITIAL_WAVE_SPACING, DEFAULT_WAVE_SPACING,
+    serialize_live_rules_json, spawn_group_amount, status_effect_id_by_name, MapSpawnGroup,
+    SpawnGroupParse, TeamRule, WaveRules, WaveSpawn, DEFAULT_INITIAL_WAVE_SPACING,
+    DEFAULT_WAVE_SPACING,
 };
 
 /// Official `CommandAI.hasCommand()` (158.1: `targetPos != null`) evaluated
@@ -72,21 +120,27 @@ pub(crate) use rules::{
 /// populated; kinds 6-9 are logic bindings and never RTS commands. A
 mod orders;
 pub(crate) use orders::{
-    acquire_logic_control, block_is_logic_processor, clear_on_first_logic_takeover,
-    clear_order_active_target, clear_transient_logic_orders, default_unit_authority,
-    fresh_command_order, processor_lease_valid, queue_unit_target, refresh_logic_control,
-    release_logic_control, reset_unit_authority, set_order_active_target, targets_equal,
-    unit_bound_to_logic, unit_command_ai_reachable, unit_has_active_rts_command,
+    acquire_logic_control, block_is_logic_processor, check_logic_control,
+    clear_on_first_logic_takeover, clear_order_active_target, clear_transient_logic_orders,
+    default_unit_authority, fresh_command_order, processor_lease_valid, queue_unit_target,
+    refresh_logic_control, release_logic_control, reset_unit_authority, set_order_active_target,
+    targets_equal, unit_bound_to_logic, unit_command_ai_reachable, unit_has_active_rts_command,
     unit_is_logic_controllable, unit_order_has_active_rts_target, LOGIC_CONTROL_TIMEOUT_TICKS,
     MAX_COMMAND_QUEUE_SIZE,
 };
+pub(crate) mod collision;
 mod control;
+pub(crate) mod respawn;
+#[cfg(test)]
+mod respawn_tests;
+#[cfg(test)]
+pub(crate) use control::apply_logic_unit_movement;
 pub(crate) use control::{
-    acquire_command_control, apply_logic_unit_movement, clamp_ground_unit_to_solids,
-    detach_unit_control, integrate_unit_velocity, integrate_unit_velocity_drag,
-    logic_accelerate_toward, logic_move_at, logic_movement_snapshot, release_command_control,
-    switch_player_unit, unit_move_physics, unit_move_toward_angle, unit_possessed_by,
-    LogicMovementSnapshot,
+    acquire_command_control, bound_controlled, detach_unit_control, integrate_unit_velocity,
+    integrate_unit_velocity_drag, integrate_world_velocity, logic_accelerate_toward, logic_move_at,
+    logic_movement_snapshot, release_command_control, switch_player_unit,
+    switch_player_unit_with_snapshot, unit_move_physics, unit_move_toward_angle, unit_possessed_by,
+    update_flight_wobble, update_logic_controller, LogicMovementSnapshot,
 };
 
 /// Official `UnitType` movement constants for LogicAI `moveAt`/`moveTo`.
@@ -138,7 +192,12 @@ mod status_tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: Default::default(),
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 
@@ -334,6 +393,7 @@ mod authority_tests {
             base_blocks: vec![0; 40 * 40],
             base_centers: vec![false; 40 * 40],
             tile_data: Vec::new(),
+            tile_extras: Vec::new(),
             base_building_templates: Vec::new(),
             base_buildings: dashmap::DashMap::new(),
             floors: vec![0; 40 * 40],
@@ -348,26 +408,24 @@ mod authority_tests {
             next_player_unit_id: std::sync::atomic::AtomicI32::new(2_500_000),
             next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100),
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
-            damaged_window: parking_lot::Mutex::new(Vec::new()),
+            strategy: Default::default(),
             projectiles: dashmap::DashMap::new(),
             pending_projectiles: Default::default(),
             weapon_aims: Default::default(),
             next_projectile_id: std::sync::atomic::AtomicI32::new(4_000_000),
-            overdrive_boosts: dashmap::DashMap::new(),
             heal_suppression: dashmap::DashMap::new(),
-            force_fields: dashmap::DashMap::new(),
             tiles: dashmap::DashMap::new(),
             pending_builds: dashmap::DashMap::new(),
             pending_breaks: dashmap::DashMap::new(),
             mineable_ore: std::sync::OnceLock::new(),
             mono_mining_targets: dashmap::DashMap::new(),
-            ai_rebuild_state: Default::default(),
             tile_footprint: dashmap::DashMap::new(),
             navigation_revision: std::sync::atomic::AtomicU64::new(0),
             toward_navigation: Default::default(),
             ground_navigation: parking_lot::Mutex::new(None),
             leg_navigation: parking_lot::Mutex::new(None),
             naval_navigation: parking_lot::Mutex::new(None),
+            hover_navigation: parking_lot::Mutex::new(None),
             save_path: std::env::temp_dir().join("authority-functional-test.json"),
             network_template: std::sync::Arc::new(Vec::new()),
             persistence_dirty: std::sync::atomic::AtomicBool::new(false),
@@ -377,7 +435,6 @@ mod authority_tests {
             logic_display_commands: dashmap::DashMap::new(),
             base_drill_progress: dashmap::DashMap::new(),
             base_factory_progress: dashmap::DashMap::new(),
-            base_turret_progress: dashmap::DashMap::new(),
             base_mender_progress: dashmap::DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new({
@@ -386,13 +443,8 @@ mod authority_tests {
                     ..Default::default()
                 }
             }),
-            votekick_target: parking_lot::RwLock::new(None),
-            votekick_votes: std::sync::atomic::AtomicI32::new(0),
-            votekick_voters: dashmap::DashMap::new(),
-            votekick_cooldowns: dashmap::DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: dashmap::DashMap::new(),
-            repair_beam_strengths: dashmap::DashMap::new(),
         }
     }
 
@@ -438,7 +490,12 @@ mod authority_tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: Default::default(),
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 
@@ -466,12 +523,13 @@ mod authority_tests {
             active_plans: std::collections::HashSet::new(),
             mining_position: None,
             mining_progress: 0.0,
-            mining_updated: std::time::Instant::now(),
+
             carried_item: -1,
             carried_amount: 0,
             preview_plan_group: -1,
             preview_plans: Vec::new(),
-            last_shot: std::time::Instant::now() - std::time::Duration::from_secs(1),
+            weapon_aim: None,
+            selection: Default::default(),
             admin: false,
             chat_rate: crate::network::wire::ChatRateLimiter::new(),
         }
@@ -951,7 +1009,7 @@ mod command_queue_tests {
             .enemies
             .insert(id, unit(id, ACTOR, UnitAuthority::Command));
         let mut order = default_order(id);
-        set_order_active_target(&mut order, position(8.0, 0.0)); // within stop distance
+        set_order_active_target(&mut order, position(4.0, 0.0)); // inside the five-unit arrival radius
         order.queue = vec![position(64.0, 0.0), position(128.0, 0.0)];
         world.unit_orders.insert(id, order);
         let snapshot = world.enemies.get(&id).unwrap().clone();
@@ -988,9 +1046,14 @@ mod command_queue_tests {
             .enemies
             .insert(id, unit(id, ACTOR, UnitAuthority::Command));
         let mut order = default_order(id);
-        set_order_active_target(&mut order, position(8.0, 0.0));
+        set_order_active_target(&mut order, position(5.0, 0.0));
         world.unit_orders.insert(id, order);
         assert!(!unit_is_logic_controllable(&world, id));
+        let at_boundary = world.enemies.get(&id).unwrap().clone();
+        assert!(apply_ordered_unit_movement(&world, &at_boundary, 1.));
+        assert!(!unit_is_logic_controllable(&world, id));
+        assert_eq!(order_of(&world, id).target_x, Some(5.));
+        assert!(world.enemies.get(&id).unwrap().velocity_x > 0.);
         let snapshot = world.enemies.get(&id).unwrap().clone();
         assert!(apply_ordered_unit_movement(&world, &snapshot, 1.0));
         let order = order_of(&world, id);
@@ -1199,14 +1262,22 @@ mod command_queue_tests {
             players: Vec::new(),
             building_commands: Vec::new(),
             unit_orders: vec![order],
+            assembler_drones: Vec::new(),
             team_build_plans: Default::default(),
+            core_team_order: None,
             team_cores: Vec::new(),
             team_items: Vec::new(),
             simulation_time: 0.0,
+            timer_time: None,
             logic_flags: Vec::new(),
             game_stats: Default::default(),
             puddles: Vec::new(),
+            fires: Vec::new(),
+            weather: None,
             rules_json: String::new(),
+            static_fog: None,
+            markers: None,
+            terrain: Default::default(),
         };
         let json = serde_json::to_string(&saved).expect("checkpoint serializes");
         let loaded: PersistedWorld = serde_json::from_str(&json).expect("checkpoint parses");
@@ -1538,6 +1609,9 @@ mod possession_tests {
 
     fn combat(session: &crate::network::world::SessionPlayer, team: u8) -> PlayerCombatState {
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
             unit_id: session.unit_id,
@@ -1599,6 +1673,39 @@ mod possession_tests {
 
     fn order_of(world: &DynamicWorld, id: i32) -> crate::network::world::UnitOrder {
         world.unit_orders.get(&id).unwrap().clone()
+    }
+
+    #[test]
+    fn unit_control_rechecks_an_admitted_target_before_switching() {
+        let world = authority_world();
+        let admin = crate::state::administration::Administration::new();
+        let mut first = session(7);
+        let mut other = session(8);
+        for actor in [&first, &other] {
+            world.players.insert(actor.unit_id, combat(actor, ACTOR));
+        }
+        let id = 3_002_029;
+        world.enemies.insert(id, mono(id));
+        assert!(unit_control_allowed(&world, &admin, &first, 2, id));
+        assert!(unit_control_allowed(&world, &admin, &other, 2, id));
+        assert_eq!(
+            apply_unit_control(&world, &mut first, 2, id),
+            Some(ControlledUnit::Core)
+        );
+        assert_eq!(apply_unit_control(&world, &mut other, 2, id), None);
+        assert_eq!(other.controlled_unit, ControlledUnit::Core);
+        assert_eq!(
+            authority_of(&world, id),
+            UnitAuthority::Player {
+                player_id: first.id
+            }
+        );
+        switch_player_unit(&world, &mut first, None);
+        world.enemies.get_mut(&id).unwrap().health = 0.0;
+        assert_eq!(apply_unit_control(&world, &mut other, 2, id), None);
+        world.enemies.remove(&id);
+        assert_eq!(apply_unit_control(&world, &mut other, 2, id), None);
+        assert_eq!(other.controlled_unit, ControlledUnit::Core);
     }
 
     /// Test 1 — possessing a valid same-team AI unit passes the official
@@ -1887,6 +1994,16 @@ mod possession_tests {
     #[test]
     fn respawn_at_core_releases_possession() {
         let world = authority_world();
+        crate::network::world::register_team_core(
+            &world,
+            1,
+            crate::network::world::TeamCore {
+                position: world.core_position,
+                block: 339,
+                health: 4000.,
+                max_health: 4000.,
+            },
+        );
         let mut player = session(11);
         world.players.insert(player.unit_id, combat(&player, ACTOR));
         let id = 3_002_041;
@@ -1959,8 +2076,9 @@ mod possession_tests {
             let old = unit_clear_session_player(&mut player, &world);
             assert!(old.is_some(), "Serpulo coreUnitDock is false: playerSpawn");
             assert_eq!(player.controlled_unit, ControlledUnit::Core);
-            let (core_x, core_y) = crate::network::world::core_world_for_team(&world, ACTOR);
-            assert!((player.x - core_x).abs() < 0.01 && (player.y - core_y).abs() < 0.01);
+            // Core: Foundation has a four-tile footprint centered between cells.
+            let center = if block == 340 { 164. } else { 160. };
+            assert_eq!((player.x, player.y), (center, center));
             let health = world.players.get(&player.unit_id).unwrap().health;
             assert_eq!(
                 health,
@@ -2076,6 +2194,23 @@ mod possession_tests {
         assert_eq!(authority_of(&world, id), UnitAuthority::Command);
         assert_eq!(unit_possessed_by(&world, id), None);
         assert_eq!(world.enemies.len(), 1, "no orphaned player unit entity");
+        let profile = world.players.get(&player.unit_id).unwrap();
+        assert!(profile.dead);
+        assert_eq!(profile.respawn_timer, 0.);
+        drop(profile);
+        crate::network::world::register_team_core(
+            &world,
+            ACTOR,
+            crate::network::world::TeamCore {
+                position: world.core_position,
+                block: 339,
+                health: 4000.,
+                max_health: 4000.,
+            },
+        );
+        crate::network::combat::simulate_player_combat(&world, &crate::network::outbound::NOOP, 1.);
+        assert!(!world.players.contains_key(&player.unit_id));
+        assert!(!world.player_profiles.get(&player.uuid).unwrap().dead);
     }
 
     /// Test 6 — the possessed unit dying (kill_enemy path) removes the
@@ -2262,6 +2397,7 @@ mod p2b1_unit_ai_breadth_tests {
             base_blocks: vec![0; cells],
             base_centers: vec![false; cells],
             tile_data: vec![0; cells],
+            tile_extras: Vec::new(),
             base_building_templates: Vec::new(),
             base_buildings: DashMap::new(),
             floors: vec![0; cells],
@@ -2276,26 +2412,24 @@ mod p2b1_unit_ai_breadth_tests {
             next_player_unit_id: AtomicI32::new(2_500_000),
             next_enemy_id: AtomicI32::new(1),
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
-            damaged_window: parking_lot::Mutex::new(Vec::new()),
+            strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
             weapon_aims: Default::default(),
             next_projectile_id: AtomicI32::new(4_000_000),
-            overdrive_boosts: DashMap::new(),
             heal_suppression: DashMap::new(),
-            force_fields: DashMap::new(),
             tiles: DashMap::new(),
             pending_builds: DashMap::new(),
             pending_breaks: DashMap::new(),
             mineable_ore: std::sync::OnceLock::new(),
             mono_mining_targets: DashMap::new(),
-            ai_rebuild_state: Default::default(),
             tile_footprint: DashMap::new(),
             navigation_revision: AtomicU64::new(0),
             toward_navigation: Default::default(),
             ground_navigation: parking_lot::Mutex::new(None),
             leg_navigation: parking_lot::Mutex::new(None),
             naval_navigation: parking_lot::Mutex::new(None),
+            hover_navigation: parking_lot::Mutex::new(None),
             save_path: std::env::temp_dir().join("p2b1-nav-test.json"),
             network_template: Arc::new(Vec::new()),
             persistence_dirty: AtomicBool::new(false),
@@ -2305,7 +2439,6 @@ mod p2b1_unit_ai_breadth_tests {
             logic_display_commands: DashMap::new(),
             base_drill_progress: DashMap::new(),
             base_factory_progress: DashMap::new(),
-            base_turret_progress: DashMap::new(),
             base_mender_progress: DashMap::new(),
             team_build_plans: RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: RwLock::new({
@@ -2314,13 +2447,8 @@ mod p2b1_unit_ai_breadth_tests {
                     ..Default::default()
                 }
             }),
-            votekick_target: RwLock::new(None),
-            votekick_votes: AtomicI32::new(0),
-            votekick_voters: DashMap::new(),
-            votekick_cooldowns: DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: dashmap::DashMap::new(),
-            repair_beam_strengths: dashmap::DashMap::new(),
         }
     }
 
@@ -2367,7 +2495,12 @@ mod p2b1_unit_ai_breadth_tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 
@@ -2375,11 +2508,10 @@ mod p2b1_unit_ai_breadth_tests {
     fn p2b1_unit_inventory_tsv_is_well_formed() {
         const SPAWNABLE: &[&str] = &["YES", "CHILD", "NO", "INTERNAL"];
         const CONTROLLERS: &[&str] = &[
-            "GroundAI",
             "CommandAI",
+            "BuilderAI",
             "MissileAI",
-            "NeoplasmAI",
-            "InternalAI",
+            "NoAI",
             "CargoAI",
             "AssemblerAI",
         ];
@@ -2388,17 +2520,21 @@ mod p2b1_unit_ai_breadth_tests {
             "core_buildings",
             "core_direct",
             "nearest_building",
-            "command",
+            "follow",
+            "defend",
+            "guidance",
+            "build",
             "none",
         ];
-        const WEAPONS: &[&str] = &["FULL", "PARTIAL", "REPAIR", "PD", "NONE"];
+        const WEAPONS: &[&str] = &["FULL", "DEATH", "REPAIR", "PD", "NONE"];
         const PAYLOAD: &[&str] = &["YES", "NO"];
-        const MINE_BUILD: &[&str] = &["mine", "build", "repair", "none"];
+        const MINE_BUILD: &[&str] = &["mine", "build", "mine_build", "none"];
         const PATH: &[&str] = &[
             "flow_field",
             "flow_field_legs",
             "direct",
-            "command_astar",
+            "flow_field_naval",
+            "flow_field_hover",
             "none",
         ];
         const STATUS: &[&str] = &["FULL", "PARTIAL", "REJECTED", "INTERNAL"];
@@ -2437,6 +2573,79 @@ mod p2b1_unit_ai_breadth_tests {
     }
 
     #[test]
+    fn inventory_follows_initialized_unit_controllers_mounts_and_capacities() {
+        use crate::game::{
+            content::unit_movement,
+            mounts::weapon_mounts,
+            unit_types::{unit_stats, WaveAI, UNIT_NAMES},
+        };
+        for &(id, name) in UNIT_NAMES {
+            let row = unit_inventory(id).unwrap();
+            let stats = unit_stats(id).unwrap();
+            let movement = unit_movement(id);
+            let ai = stats.wave_ai;
+            let default = if stats.command_ai {
+                "CommandAI".to_string()
+            } else {
+                format!("{ai:?}AI")
+            };
+            assert_eq!(row.default_controller, default, "{name}");
+            assert_eq!(row.rust_status == "INTERNAL", stats.internal, "{name}");
+            assert_eq!(row.spawnable == "INTERNAL", stats.internal, "{name}");
+            assert_eq!(row.spawnable == "CHILD", ai == WaveAI::Missile, "{name}");
+            assert_eq!(
+                row.spawnable == "NO",
+                matches!(ai, WaveAI::Cargo | WaveAI::Assembler),
+                "{name}"
+            );
+            assert_eq!(row.payload == "YES", stats.payload_capacity > 0., "{name}");
+            assert_eq!(
+                row.mine_build.contains("mine"),
+                stats.mine_tier >= 0,
+                "{name}"
+            );
+            assert_eq!(
+                row.mine_build.contains("build"),
+                stats.build_speed > 0.,
+                "{name}"
+            );
+            assert_eq!(row.movement == "naval", movement.naval, "{name}");
+            assert_eq!(
+                matches!(row.movement, "flying" | "missile"),
+                movement.flying,
+                "{name}"
+            );
+            assert_eq!(row.movement == "legs", stats.leg_count > 0, "{name}");
+            let mounts = weapon_mounts(id);
+            let weapons = if mounts.is_empty() {
+                "NONE"
+            } else if mounts.iter().all(|w| w.shoot_on_death) {
+                "DEATH"
+            } else if mounts.iter().any(|w| w.repair_beam) {
+                "REPAIR"
+            } else if mounts.iter().any(|w| w.point_defense) {
+                "PD"
+            } else {
+                "FULL"
+            };
+            assert_eq!(row.weapons, weapons, "{name}");
+            let flow = if stats.internal {
+                "none"
+            } else {
+                match stats.flowfield_path_type {
+                    0 => "flow_field",
+                    1 => "flow_field_legs",
+                    2 => "flow_field_naval",
+                    4 => "direct",
+                    5 => "flow_field_hover",
+                    other => panic!("unclassified path {other} for {name}"),
+                }
+            };
+            assert_eq!(row.path_cost, flow, "{name}");
+        }
+    }
+
+    #[test]
     fn p2b1_inventory_status_matches_enemy_spec() {
         for (id, name) in crate::game::unit_types::UNIT_NAMES {
             let entry = unit_inventory(*id).unwrap();
@@ -2452,8 +2661,8 @@ mod p2b1_unit_ai_breadth_tests {
                     "{name} ({id}) marked REJECTED but has enemy_spec"
                 ),
                 "INTERNAL" => assert!(
-                    matches!(*id, 64 | 69),
-                    "only dummy and build-tower are INTERNAL"
+                    crate::game::unit_types::unit_type_internal(*id),
+                    "{name} must have the internal flag"
                 ),
                 other => panic!("unknown rust_status '{other}' for {name}"),
             }
@@ -2495,27 +2704,17 @@ mod p2b1_unit_ai_breadth_tests {
     #[test]
     fn p2b1_flying_navigation_targets_core_directly() {
         let world = nav_world(5, 5, 0, 0);
-        let core_x = 4.0;
-        let core_y = 4.0;
         let enemy = wave_enemy(1, FLARE.unit_type, 4, 4);
-        let avoidance = unit_avoidance_requests(&world);
-        let nav = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
-        assert!(nav.building.is_none());
-        assert!(
-            (nav.movement.0 - core_x).abs() < 0.01 && (nav.movement.1 - core_y).abs() < 0.01,
-            "flying units fly direct to core, got {:?}",
-            nav.movement
-        );
+        let lock = crate::network::combat::aim::command::wave::first_target(&world, enemy);
+        assert_eq!(lock, Some(crate::network::world::ProjectileHit::Core(1, 0)));
     }
 
     #[test]
     fn p2b1_grounded_flow_field_steps_toward_core() {
         let world = nav_world(5, 5, 0, 2);
-        let core_x = 4.0;
-        let core_y = 20.0;
         let enemy = wave_enemy(1, DAGGER.unit_type, 4, 2);
         let avoidance = unit_avoidance_requests(&world);
-        let nav = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
+        let nav = enemy_navigation_target(&world, &enemy, &avoidance);
         assert!(
             nav.movement.0 < enemy.x,
             "ground unit east of core must step west toward lower cost, got {:?}",
@@ -2529,13 +2728,11 @@ mod p2b1_unit_ai_breadth_tests {
         // Ground cannot traverse the wall; legs treat it as costly but passable.
         let mut world = nav_world(3, 1, 0, 0);
         world.base_blocks[1] = 4;
-        let core_x = 4.0;
-        let core_y = 4.0;
         let avoidance = unit_avoidance_requests(&world);
         let ground = wave_enemy(1, DAGGER.unit_type, 2, 0);
         let legs = wave_enemy(2, ATRAX.unit_type, 2, 0);
-        let ground_nav = enemy_navigation_target(&world, &ground, core_x, core_y, &avoidance);
-        let legs_nav = enemy_navigation_target(&world, &legs, core_x, core_y, &avoidance);
+        let ground_nav = enemy_navigation_target(&world, &ground, &avoidance);
+        let legs_nav = enemy_navigation_target(&world, &legs, &avoidance);
         assert!(
             (ground_nav.movement.0 - ground.x).abs() < 0.01,
             "ground unit blocked by solid base wall, got {:?}",
@@ -2551,11 +2748,9 @@ mod p2b1_unit_ai_breadth_tests {
     #[test]
     fn p2b1_naval_unit_uses_ground_flow_field() {
         let world = nav_world(5, 5, 0, 2);
-        let core_x = 4.0;
-        let core_y = 20.0;
         let enemy = wave_enemy(1, RISSO.unit_type, 4, 2);
         let avoidance = unit_avoidance_requests(&world);
-        let nav = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
+        let nav = enemy_navigation_target(&world, &enemy, &avoidance);
         assert_eq!(
             (nav.movement.0, nav.movement.1),
             (enemy.x, enemy.y),
@@ -2565,10 +2760,8 @@ mod p2b1_unit_ai_breadth_tests {
 
     #[test]
     fn p2b1_horizon_targets_nearest_player_building() {
-        let world = nav_world(7, 5, 0, 2);
-        let core_x = 4.0;
-        let core_y = 20.0;
-        let wall_pos = (3 << 16) | 2;
+        let world = nav_world(60, 5, 0, 2);
+        let wall_pos = (43 << 16) | 2;
         world.tiles.insert(
             wall_pos,
             crate::network::world::DynamicTile {
@@ -2585,15 +2778,12 @@ mod p2b1_unit_ai_breadth_tests {
         world
             .navigation_revision
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut enemy = wave_enemy(1, HORIZON.unit_type, 6, 2);
-        // Core at (4,20) is 48 wu away; vanilla findMainTarget uses the core
-        // when it is inside attack range. Shrink range so flag selection runs.
-        enemy.attack_range = 10.0;
-        let avoidance = unit_avoidance_requests(&world);
-        let nav = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
-        assert!(
-            nav.building.is_some(),
-            "horizon must prefer a nearby player building over the core"
+        // The wall is in range but the core is not.
+        let enemy = wave_enemy(1, HORIZON.unit_type, 46, 2);
+        let lock = crate::network::combat::aim::command::wave::first_target(&world, enemy);
+        assert_eq!(
+            lock,
+            Some(crate::network::world::ProjectileHit::Building(wall_pos))
         );
     }
 
@@ -2654,6 +2844,10 @@ mod p2b1_unit_ai_breadth_tests {
         );
         let snapshot = world.enemies.get(&2).unwrap().clone();
         assert!(apply_ordered_unit_movement(&world, &snapshot, 1.0));
+        let accelerated = world.enemies.get(&2).unwrap().clone();
+        assert_eq!(accelerated.x, cmd_unit.x);
+        assert_eq!(accelerated.velocity_x, 0.5);
+        assert!(apply_ordered_unit_movement(&world, &accelerated, 1.));
         assert!(
             world.enemies.get(&2).unwrap().x > cmd_unit.x,
             "CommandAI unit must move toward its order target"
@@ -2703,3 +2897,29 @@ mod p2b1_unit_ai_breadth_tests {
         assert!(result.next.is_none());
     }
 }
+
+#[cfg(test)]
+mod avatar_status_tests;
+
+#[cfg(test)]
+mod site_tests;
+
+#[cfg(test)]
+mod replacement_tests;
+#[cfg(test)]
+mod storage_tests;
+
+#[cfg(test)]
+mod fog_tests;
+#[cfg(test)]
+mod player_build_tests;
+#[cfg(test)]
+mod queue_tests;
+
+#[cfg(test)]
+mod visibility_tests;
+
+#[cfg(test)]
+mod input_tests;
+#[cfg(test)]
+mod mining_tests;

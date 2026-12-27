@@ -6,261 +6,180 @@ on:
   pull_request:
   workflow_dispatch:
 
-# paths-filter needs to read the changed-file list on pull requests. Keep the
-# workflow token least-privileged: no write access is required by CI.
 permissions:
   contents: read
   pull-requests: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
-  CARGO_TERM_COLOR: always
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
   RUSTFLAGS: "-D warnings"
 
 jobs:
-  gates:
-    name: fmt / clippy / tests
+  checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy, rust-src
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      # Each gate runs even if an earlier one failed (`!cancelled()`), so a
-      # fmt failure cannot skip clippy/tests. `Require every gate` then
-      # fails the job if any step was skipped or failed — the job cannot
-      # go green with a skipped clippy/test.
-      #
-      # Architecture self-tests + scan run before DashMap/fmt/clippy so a
-      # capability-guard failure is cheap and independent of the low-core suite.
-      - name: compatibility schema / current.toml
-        id: compat
-        if: ${{ !cancelled() }}
-        run: |
-          python3 tools/compat_selftest.py
-          python3 tools/mindustry_manifest.py
-
-      - name: architecture_guard self-tests
-        id: archself
-        run: python3 tools/archguard/selftest.py
-
-      - name: architecture_guard
-        id: arch
-        if: ${{ !cancelled() }}
-        env:
-          # Self-tests ran in the previous step; DashMap G0 runs in the next.
-          ARCHITECTURE_GUARD_SKIP_SELFTEST: "1"
-          ARCHITECTURE_GUARD_SKIP_G0: "1"
-        run: bash tools/architecture_guard.sh
-
-      # Deterministic DashMap guard analyzer (DM001-DM005). Mandatory on every
-      # PR: crate self-tests plus a strict scan (`--deny-warnings`). Frozen
-      # migration infrastructure — not expanded by architecture-guard work.
-      - name: dashmap_guard (deterministic DashMap guard analysis)
-        id: guard
-        if: ${{ !cancelled() }}
-        run: |
-          cargo test --quiet --manifest-path tools/dashmap_guard/Cargo.toml
-          cargo run --quiet --manifest-path tools/dashmap_guard/Cargo.toml \
-            -- check . --paths src,tests --deny-warnings
-
-      - name: cargo fmt
-        id: fmt
-        if: ${{ !cancelled() }}
-        run: cargo fmt --all -- --check
-
-      - name: cargo clippy
-        id: clippy
-        if: ${{ !cancelled() }}
-        run: cargo clippy --all-targets -- -D warnings
-
-      # Watchdog self-test: proves tools/low_core_test.py's timeout + process
-      # group kill works on THIS runner before we trust it with the suite.
-      - name: low-core watchdog self-test
-        id: watchdog
-        if: ${{ !cancelled() }}
-        run: python3 tools/low_core_test.py --self-test --cpus 0,1
-
-      # The full suite runs under the low-core watchdog: pinned to 2 CPUs so
-      # DashMap shard collisions reproduce like on minimal runners, bounded by
-      # a timeout that kills the whole test process tree. A hang is a hard
-      # failure with diagnostics; there are NO flaky retries to turn a hang
-      # green. (No lib/bin duplication: --test-threads=1.)
-      - name: cargo test (low-core, watchdog-bounded)
-        id: test
-        if: ${{ !cancelled() }}
-        run: |
-          python3 tools/low_core_test.py \
-            --cpus 0,1 \
-            --timeout-seconds 1800 \
-            -- cargo test --all-targets -- --test-threads=1
-
-      # JAR-less world-entity framing fixtures (v4–v11). Must actually run:
-      # an ignored/skipped result would hide the archipelago short-chunk bug.
-      - name: MSAV world-entity framing (JAR-less)
-        id: framing
-        if: ${{ !cancelled() }}
-        env:
-          CARGO_TERM_COLOR: never
-        run: |
-          python3 - <<'PY'
-          import re, subprocess, sys
-          proc = subprocess.run(
-              ["cargo", "test", "--test", "msav_world_entity_framing", "--", "--test-threads=1"],
-              capture_output=True,
-              text=True,
-          )
-          sys.stdout.write(proc.stdout)
-          sys.stderr.write(proc.stderr)
-          ansi = re.compile(r"\x1b\[[0-9;]*m")
-          text = ansi.sub("", proc.stdout + "\n" + proc.stderr)
-          match = re.search(
-              r"test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored",
-              text,
-          )
-          if match is None:
-              sys.exit("could not parse msav_world_entity_framing result")
-          passed, failed, ignored = (int(value) for value in match.groups())
-          if proc.returncode != 0 or failed or ignored or passed < 4:
-              sys.exit(
-                  f"framing gate must run (not skip): passed={passed} failed={failed} ignored={ignored}"
-              )
-          print("msav_world_entity_framing OK")
-          PY
-
-      - name: git diff check
-        id: diff
-        if: ${{ !cancelled() }}
-        run: git diff --check
-
-      - name: Worktree clean
-        id: clean
-        if: ${{ !cancelled() }}
-        run: |
-          if [ -n "$(git status --porcelain)" ]; then
-            echo "Working tree is dirty after the gates:" >&2
-            git status --porcelain >&2
-            exit 1
-          fi
-
-      - name: Manifest sanity (JAR-less current target)
-        id: manifest
-        if: ${{ !cancelled() }}
-        run: python3 tools/mindustry_manifest.py
-
-      - name: Require every gate
-        if: ${{ !cancelled() }}
-        env:
-          COMPAT: ${{ steps.compat.outcome }}
-          ARCHSELF: ${{ steps.archself.outcome }}
-          ARCH: ${{ steps.arch.outcome }}
-          GUARD: ${{ steps.guard.outcome }}
-          FMT: ${{ steps.fmt.outcome }}
-          CLIPPY: ${{ steps.clippy.outcome }}
-          WATCHDOG: ${{ steps.watchdog.outcome }}
-          TEST: ${{ steps.test.outcome }}
-          FRAMING: ${{ steps.framing.outcome }}
-          DIFF: ${{ steps.diff.outcome }}
-          CLEAN: ${{ steps.clean.outcome }}
-          MANIFEST: ${{ steps.manifest.outcome }}
-        run: |
-          set -euo pipefail
-          ok=1
-          for name in COMPAT ARCHSELF ARCH GUARD FMT CLIPPY WATCHDOG TEST FRAMING DIFF CLEAN MANIFEST; do
-            eval "outcome=\$$name"
-            echo "$name=$outcome"
-            if [ "$outcome" != "success" ]; then
-              ok=0
-            fi
-          done
-          if [ "$ok" -ne 1 ]; then
-            echo "A gate was skipped or failed; the job cannot succeed." >&2
-            exit 1
-          fi
-
-  # Resolve the current-target JAR from the exact official GitHub release tag
-  # and verify it against compat/current.toml. This avoids mutable "latest"
-  # download pages advancing underneath a pinned target.
-  current-jar-checks:
-    name: current-target JAR checks
-    runs-on: ubuntu-latest
-    needs: gates
-    steps:
-      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
         with:
-          fetch-depth: 0
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-      - name: Setup Temurin Java 17
-        uses: actions/setup-java@v4
+          workspaces: |
+            . -> target
+            tools/dashmap_guard -> target
+      - name: Validate both GitHub workflows
+        shell: bash
+        run: |
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+      - run: cargo fmt --all -- --check
+      - run: python3 tools/compat_selftest.py
+      - run: python3 tools/mindustry_manifest.py
+      - run: cargo test --locked --quiet --manifest-path tools/dashmap_guard/Cargo.toml -- --test-threads=1
+      # Includes the architecture self-tests and the strict DashMap scan.
+      - run: bash tools/architecture_guard.sh
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: &clean |
+          git diff --check
+          git status --short
+          test -z "$(git status --porcelain)"
+
+  gates:
+    name: Rust tests on two CPUs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 tools/low_core_test.py --self-test --cpus 0,1
+      - name: Run all targets serially with the watchdog
+        run: |
+          python3 tools/low_core_test.py --cpus 0,1 --timeout-seconds 1800 \
+            -- cargo test --locked --all-targets -- --test-threads=1
+      - name: Require at least four MSAV framing tests with none skipped
+        run: |
+          log=target/dashmap-lowcore-logs/suite.log
+          grep '^test result:' "$log"
+          awk '/Running tests\/msav_world_entity_framing\.rs / { framing = 1 }
+               framing && /^test result:/ {
+                 ok = /^test result: ok\. ([4-9]|[1-9][0-9]+) passed; 0 failed; 0 ignored;/
+                 exit
+               }
+               END { exit !ok }' "$log"
+      - run: *clean
+
+  fixtures:
+    name: Build Rust fixture runner
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.build.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - id: build
+        shell: bash
+        run: |
+          binary="$(cargo test --locked --lib --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.target.name == "oxide" and .executable != null) | .executable')"
+          cp "$binary" target/oxide-tests
+          shards="$(python3 tools/compat_jar_probes.py --list-shards)"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oxide-tests
+          path: target/oxide-tests
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+
+  current-jar-checks:
+    name: JAR ${{ matrix.profile }} / ${{ matrix.shard }}
+    needs: fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [current, previous]
+        shard: ${{ fromJSON(needs.fixtures.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+      - &java
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - name: Read current target identity
-        id: target
-        run: |
-          python3 - <<'PY'
-          import os
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, "tools")
-          from compatlib.release_jar import target_from_file
-
-          target = target_from_file(Path("compat/current.toml"))
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"tag={target.source_tag}\n")
-              output.write(f"sha={target.jar_sha256}\n")
-              output.write(f"filename={target.jar_filename}\n")
-          PY
-      - name: Cache official current-target JAR
-        uses: actions/cache@v4
+      - uses: actions/download-artifact@v8
+        with:
+          name: oxide-tests
+          path: target
+      - uses: actions/cache@v6
         with:
           path: .cache/mindustry
-          key: mindustry-${{ steps.target.outputs.tag }}-${{ steps.target.outputs.sha }}
-      - name: Resolve and verify official current-target JAR
-        id: resolve
-        run: |
-          set -euo pipefail
-          jar_path="$(python3 tools/fetch_current_mindustry.py \
-            --output-dir .cache/mindustry --quiet)"
-          test -f "$jar_path"
-          echo "MINDUSTRY_CURRENT_JAR=$jar_path" >> "$GITHUB_ENV"
-          echo "path=$jar_path" >> "$GITHUB_OUTPUT"
-      - name: Official current-target compatibility gate
-        run: bash tools/compat_jar_gate.sh
-      - name: Survival unit production and factory deselection
-        timeout-minutes: 10
+          key: jars-${{ matrix.profile }}-${{ hashFiles('compat/current.toml') }}
+      - name: Compare the same fixtures with the desktop and server JARs
+        shell: bash
         env:
-          MINDUSTRY_CURRENT_JAR: ${{ steps.resolve.outputs.path }}
-          OXIDE_SMOKE_PROFILE: debug
-          OXIDE_SMOKE_SCENARIO: survival-cycle
+          # Each short probe starts a fresh JVM. The full catalog benefits from the JIT.
+          JAVA_TOOL_OPTIONS: ${{ matrix.shard != 'maps' && '-XX:TieredStopAtLevel=1' || '' }}
+          PYTHONUNBUFFERED: '1'
+          OXIDE_FIXTURE_RUNNER: ./target/oxide-tests
+          MINDUSTRY_GITHUB_TOKEN: ${{ github.token }}
+          PROFILE: ${{ matrix.profile }}
+          SHARD: ${{ matrix.shard }}
         run: |
-          test -f "$MINDUSTRY_CURRENT_JAR"
-          bash tools/smoke/smoke_unit_payload_1597.sh 6599
+          chmod +x "$OXIDE_FIXTURE_RUNNER"
+          flags=()
+          if [[ "$PROFILE" == previous ]]; then flags+=(--previous); fi
+          desktop="$(python3 tools/fetch_current_mindustry.py "${flags[@]}" --quiet)"
+          server="$(python3 tools/fetch_current_mindustry.py "${flags[@]}" --quiet --server)"
+          unset MINDUSTRY_GITHUB_TOKEN
+          export "MINDUSTRY_${PROFILE^^}_JAR=$desktop"
+          bash tools/compat_jar_gate.sh "${flags[@]}" --server-jar "$server" --shard "$SHARD"
 
-  # Path-filter the frozen upstream oracle so unrelated Rust/docs PRs do not
-  # pay its Gradle cost.  The aggregate below accepts `skipped` only when this
-  # detector says the oracle was not applicable; a relevant failing oracle
-  # therefore cannot leave compatibility-required green.
+  smoke:
+    name: Live clients / ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [current, previous, shared]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: smoke
+      - *java
+      - uses: actions/cache@v6
+        with:
+          path: .cache/mindustry
+          key: clients-${{ hashFiles('compat/current.toml') }}
+      - run: bash tools/ci_smoke.sh ${{ matrix.group }}
+        env:
+          MINDUSTRY_GITHUB_TOKEN: ${{ github.token }}
+
   compatibility-scope:
-    name: compatibility scope detection
     runs-on: ubuntu-latest
     outputs:
-      run-upstream: ${{ steps.scope.outputs.run-upstream }}
+      upstream: ${{ steps.scope.outputs.upstream }}
     steps:
-      - name: Detect compatibility-sensitive PR paths
-        id: paths
+      - id: paths
         if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@v4
         with:
           filters: |
             compatibility:
-              - 'compat/current.toml'
               - 'compat/**'
               - 'tools/compat*'
               - 'tools/compatlib/**'
@@ -268,155 +187,85 @@ jobs:
               - 'tools/mindustry_manifest.py'
               - '.github/workflows/**'
               - 'THIRD_PARTY.md'
-      - name: Set upstream applicability
-        id: scope
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          COMPATIBILITY_CHANGED: ${{ steps.paths.outputs.compatibility }}
-        run: |
-          set -euo pipefail
-          run_upstream=false
-          if [ "$EVENT_NAME" = pull_request ] && [ "$COMPATIBILITY_CHANGED" = true ]; then
-            run_upstream=true
-          elif [ "$EVENT_NAME" = workflow_dispatch ]; then
-            run_upstream=true
-          fi
-          echo "run-upstream=$run_upstream" >> "$GITHUB_OUTPUT"
+      - id: scope
+        run: echo "upstream=${{ github.event_name == 'workflow_dispatch' || steps.paths.outputs.compatibility == 'true' }}" >> "$GITHUB_OUTPUT"
 
   upstream-current-reference:
-    name: upstream-current-reference
-    runs-on: ubuntu-latest
     needs: compatibility-scope
-    if: needs.compatibility-scope.outputs.run-upstream == 'true'
+    if: needs.compatibility-scope.outputs.upstream == 'true'
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout compatibility repository
-        uses: actions/checkout@v4
-      - name: Read exact upstream identity
-        id: target
+      - uses: actions/checkout@v7
+      - id: target
         run: |
-          python3 - <<'PY'
-          import os
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, "tools")
-          from compatlib.release_jar import target_from_file
-
-          target = target_from_file(Path("compat/current.toml"))
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"tag={target.source_tag}\n")
-              output.write(f"commit={target.source_commit}\n")
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import tomllib
+          with open("compat/current.toml", "rb") as config:
+              target = tomllib.load(config)["target"]
+          print("tag=" + target["source_tag"])
+          print("commit=" + target["source_commit"])
           PY
-      - name: Checkout exact upstream source tag
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Anuken/Mindustry
           ref: ${{ steps.target.outputs.tag }}
           path: upstream
-          fetch-depth: 1
-      - name: Verify upstream commit and read Arc authority
-        working-directory: upstream
-        env:
-          EXPECTED_COMMIT: ${{ steps.target.outputs.commit }}
+          persist-credentials: false
+      - name: Verify Mindustry and resolve the pinned Arc revision
         id: arc
-        run: |
-          set -euo pipefail
-          actual_commit="$(git rev-parse HEAD)"
-          test "$actual_commit" = "$EXPECTED_COMMIT"
-          archash="$(sed -n 's/^archash=//p' gradle.properties | head -n 1 | tr -d '[:space:]')"
-          if ! [[ "$archash" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-            echo "gradle.properties archash is not a valid commit prefix: $archash" >&2
-            exit 1
-          fi
-          python3 - "$archash" <<'PY'
-          import json
-          import os
-          import re
-          import sys
-          import urllib.request
-
-          prefix = sys.argv[1].lower()
-          request = urllib.request.Request(
-              f"https://api.github.com/repos/Anuken/Arc/commits/{prefix}",
-              headers={"Accept": "application/vnd.github+json", "User-Agent": "mindustry-upstream-reference"},
-          )
-          with urllib.request.urlopen(request, timeout=60) as response:
-              payload = json.load(response)
-          commit = str(payload.get("sha", "")).lower()
-          if not re.fullmatch(r"[0-9a-f]{40}", commit) or not commit.startswith(prefix):
-              raise SystemExit(f"Arc API commit does not match gradle.properties archash={prefix}: {commit!r}")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"arc_prefix={prefix}\n")
-              output.write(f"arc_commit={commit}\n")
-          PY
-          echo "upstream=$actual_commit archash=$archash"
-
-      - name: Checkout exact Arc dependency beside upstream
+        shell: bash
         env:
-          ARC_COMMIT: ${{ steps.arc.outputs.arc_commit }}
-          ARC_PREFIX: ${{ steps.arc.outputs.arc_prefix }}
+          EXPECTED: ${{ steps.target.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          arc_dir="$GITHUB_WORKSPACE/Arc"
-          git init -q "$arc_dir"
-          git -C "$arc_dir" remote add origin https://github.com/Anuken/Arc.git
-          git -C "$arc_dir" fetch --depth=1 origin "$ARC_COMMIT"
-          git -C "$arc_dir" checkout --detach "$ARC_COMMIT"
-          actual_arc="$(git -C "$arc_dir" rev-parse HEAD)"
-          test "$actual_arc" = "$ARC_COMMIT"
-          test "${actual_arc:0:${#ARC_PREFIX}}" = "$ARC_PREFIX"
-          echo "Arc checkout=$actual_arc (gradle.properties prefix=$ARC_PREFIX)"
-      - name: Setup Temurin Java 17
-        uses: actions/setup-java@v4
+          test "$(git -C upstream rev-parse HEAD)" = "$EXPECTED"
+          prefix="$(sed -n 's/^archash=//p' upstream/gradle.properties | tr -d '[:space:]')"
+          [[ "$prefix" =~ ^[0-9a-f]{7,40}$ ]]
+          sha="$(gh api "repos/Anuken/Arc/commits/$prefix" --jq .sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ && "$sha" == "$prefix"* ]]
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: Anuken/Arc
+          ref: ${{ steps.arc.outputs.commit }}
+          path: Arc
+          persist-credentials: false
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Run exact upstream JUnit reference suite
+      - name: Run the upstream JUnit suite
         working-directory: upstream
         env:
-          CI: "true"
           JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
-        run: ./gradlew tests:test --stacktrace --rerun
-
-  # Branch protection should require this one stable check, not the internal
-  # names of the two jobs above.  `always()` makes skipped dependencies fail
-  # closed instead of allowing a skipped gate to look green.
-  compatibility-required:
-    name: compatibility-required
-    runs-on: ubuntu-latest
-    if: ${{ always() }}
-    needs:
-      - gates
-      - current-jar-checks
-      - compatibility-scope
-      - upstream-current-reference
-    steps:
-      - name: Require normal gates and current-target JAR checks
-        env:
-          GATES_RESULT: ${{ needs.gates.result }}
-          CURRENT_JAR_RESULT: ${{ needs.current-jar-checks.result }}
-          SCOPE_RESULT: ${{ needs.compatibility-scope.result }}
-          RUN_UPSTREAM: ${{ needs.compatibility-scope.outputs.run-upstream }}
-          UPSTREAM_RESULT: ${{ needs.upstream-current-reference.result }}
+          ARC_COMMIT: ${{ steps.arc.outputs.commit }}
         run: |
-          set -euo pipefail
-          printf 'gates=%s\ncurrent-jar-checks=%s\nscope=%s (%s)\nupstream=%s\n' \
-            "$GATES_RESULT" "$CURRENT_JAR_RESULT" "$SCOPE_RESULT" "$RUN_UPSTREAM" "$UPSTREAM_RESULT"
-          if [ "$GATES_RESULT" != success ] || [ "$CURRENT_JAR_RESULT" != success ] || [ "$SCOPE_RESULT" != success ]; then
-            echo "Required compatibility jobs did not both succeed" >&2
-            exit 1
-          fi
-          if [ "$RUN_UPSTREAM" = true ] && [ "$UPSTREAM_RESULT" != success ]; then
-            echo "Compatibility-sensitive change requires a passing upstream reference suite" >&2
-            exit 1
-          fi
+          test "$(git -C ../Arc rev-parse HEAD)" = "$ARC_COMMIT"
+          ./gradlew tests:test --stacktrace --rerun
+
+  # Stable branch protection check. Only an explicitly out-of-scope oracle can skip.
+  compatibility-required:
+    if: always()
+    runs-on: ubuntu-latest
+    needs: [checks, gates, fixtures, current-jar-checks, smoke, compatibility-scope, upstream-current-reference]
+    steps:
+      - name: Require every applicable job
+        env:
+          PASSED: >-
+            ${{ needs.checks.result == 'success' && needs.gates.result == 'success' &&
+                needs.fixtures.result == 'success' && needs.current-jar-checks.result == 'success' &&
+                needs.smoke.result == 'success' && needs.compatibility-scope.result == 'success' &&
+                ((needs.compatibility-scope.outputs.upstream == 'true' && needs.upstream-current-reference.result == 'success') ||
+                 (needs.compatibility-scope.outputs.upstream == 'false' && needs.upstream-current-reference.result == 'skipped')) }}
+        run: test "$PASSED" = true
 
   historical-158-smokes:
     name: desktop-158.1 regression smokes (manual, not current target)
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Download the official 158.1 desktop JAR
@@ -432,7 +281,7 @@ jobs:
           echo "MINDUSTRY_DESKTOP_JAR=$JAR" >> "$GITHUB_ENV"
       - name: VerifyProtocol158 (full, no --construct-only)
         run: |
-          cargo test --lib export_desktop_158_post_join_fixtures -- --ignored
+          cargo test --lib export_desktop_158_post_join_fixtures -- --ignored --test-threads=1
           mkdir -p target/protocol-158-classes
           javac -d target/protocol-158-classes -cp "$MINDUSTRY_DESKTOP_JAR" tools/smoke/VerifyProtocol158.java
           java -cp "target/protocol-158-classes:$MINDUSTRY_DESKTOP_JAR" \

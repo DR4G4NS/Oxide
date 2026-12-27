@@ -82,7 +82,7 @@ public final class SmokeUnitPayload1597 {
 
     public static void main(String[] args) throws Exception {
         int port = args.length == 0 ? 6599 : Integer.parseInt(args[0]);
-        Version.build = Integer.getInteger("oxide.smoke.build", 160);
+        Version.init();
         Vars.headless = true;
         Core.settings = new arc.Settings();
         Vars.content = new ContentLoader();
@@ -139,7 +139,7 @@ public final class SmokeUnitPayload1597 {
             @Override
             public void connected(Connection connection) {
                 Packets.ConnectPacket packet = new Packets.ConnectPacket();
-                packet.versionType = "official";
+                packet.versionType = Version.type;
                 packet.mods = new Seq<>();
                 packet.name = "smoke-unit-payload-1597";
                 packet.locale = "en";

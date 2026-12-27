@@ -11,9 +11,9 @@ use crate::network::world::*;
 use crate::network::buildings::plans::assist_visual_plan;
 use crate::network::buildings::snapshot::{
     encode_dynamic_tile_sync, encode_factory_snapshot_tiles, is_batch_snapshot_supported,
-    is_block_snapshot_supported, is_core_block, is_snapshot_item_turret,
+    is_block_snapshot_supported, is_core_block,
 };
-use crate::network::economy::spec::{storage_capacity, MONO_MINE_RANGE};
+use crate::network::economy::spec::storage_capacity;
 use crate::network::units::controller::{controlling_session_for_unit, valid_item_stack};
 use crate::network::wire::persistence::outbound_typeio_object;
 use crate::network::wire::transfer::enemy_weapon_mount_count;
@@ -53,7 +53,9 @@ pub(crate) fn encode_block_snapshots_with_threshold(
         .tiles
         .iter()
         .filter(|tile| {
-            is_batch_snapshot_supported(tile.block) && !breaking_origins.contains(&tile.position)
+            is_batch_snapshot_supported(tile.block)
+                && (!breaking_origins.contains(&tile.position)
+                    || crate::network::buildings::construction::is_construct_block(tile.block))
         })
         .map(|tile| tile.value().clone())
         .collect();
@@ -90,9 +92,8 @@ pub(crate) fn encode_block_snapshots_with_threshold(
         })
         .collect::<std::io::Result<_>>()?;
 
-    // Vanilla ConstructBlock.sync = true. Timed deconstruct keeps the original
-    // tile so inventory is not lost; emit a ConstructBuild snapshot instead of
-    // the live block (an id mismatch would abort the whole client batch).
+    // The live ConstructBlock above carries every refund accumulator.
+    // A break awaiting its first update still needs a matching snapshot.
     let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
     let mut breaks: Vec<_> = world
         .pending_breaks
@@ -101,6 +102,13 @@ pub(crate) fn encode_block_snapshots_with_threshold(
         .collect();
     breaks.sort_unstable_by_key(|pending| pending.position);
     for pending in breaks {
+        if world
+            .tiles
+            .get(&pending.position)
+            .is_some_and(|t| crate::network::buildings::construction::is_construct_block(t.block))
+        {
+            continue;
+        }
         let rotation = world
             .tiles
             .get(&pending.position)
@@ -150,9 +158,8 @@ pub(crate) fn encode_block_snapshots_with_threshold(
 pub(crate) fn block_snapshot_requires_world(block: i16) -> bool {
     matches!(
         block,
-        261 | 262 | 263 | 271 | 293 | 294 | 302..=304 | 377..=383 | 386..=395 | 402 | 403 | 410
-    ) || is_snapshot_item_turret(block)
-        || matches!(block, 353 | 354 | 355 | 360 | 366 | 369 | 372 | 373 | 376)
+        261 | 262 | 263 | 271 | 293 | 294 | 302..=304 | 377..=383 | 386..=395 | 402 | 403 | 410 | 416
+    ) || crate::game::turrets::turret(block).is_some()
         || storage_capacity(block).is_some()
 }
 
@@ -360,15 +367,7 @@ pub(crate) fn encode_state_snapshot_for(
     core_data.write_b(u8::try_from(active_teams.len()).map_err(Error::other)?)?;
     for team in active_teams {
         core_data.write_b(team)?;
-        let team_items: Vec<i32> = if team == 1 {
-            state.core_items.read().clone()
-        } else {
-            state
-                .team_items
-                .get(&team)
-                .map(|items| items.clone())
-                .unwrap_or_else(|| vec![0; 22])
-        };
+        let team_items = crate::network::economy::inventory::items_for_owner(state, team);
         let team_present = team_items.iter().filter(|amount| **amount > 0).count();
         core_data.write_s(i16::try_from(team_present).map_err(Error::other)?)?;
         for (id, amount) in team_items
@@ -422,21 +421,30 @@ pub(crate) fn state_snapshot_teams(state: &GameState, world: Option<&DynamicWorl
 }
 
 /// Server copy of the Alpha's `BuilderComp.plans` for `writePlansQueueNet`.
-/// Official NetServer copies ClientSnapshot plans onto `player.unit()`;
-/// Oxide keeps them as `pending_builds` / `pending_breaks`.
-fn player_builder_plans(
+/// Live plans keep the order selected by the controlled unit. A server
+/// without a client queue may also expose pending scripted construction.
+pub(crate) fn player_builder_plans(
     player: &SessionPlayer,
     world: Option<&DynamicWorld>,
 ) -> Vec<UnitBuildPlan> {
     let Some(world) = world else {
         return Vec::new();
     };
+    if let Some(queue) = world.strategy.player_plans.get(&player.unit_id) {
+        return if queue.player == player.id && queue.body == BuilderRef::Unit(player.unit_id) {
+            queue.plans.clone()
+        } else {
+            Vec::new()
+        };
+    }
     let mut plans: Vec<UnitBuildPlan> = world
         .pending_builds
         .iter()
-        .filter(|build| build.builder.id == player.id)
+        .filter(|build| build.builder.id == player.id && build.activity != BuildActivity::Idle)
         .map(|build| UnitBuildPlan {
-            breaking: false,
+            breaking: player.active_plans.iter().any(|(breaking, position, _)| {
+                *breaking && (*position == build.position || build.occupied.contains(position))
+            }) || build.activity == BuildActivity::Deconstruct,
             position: build.position,
             block: build.block,
             rotation: build.rotation,
@@ -476,6 +484,68 @@ pub(crate) fn encode_initial_entity_snapshot_in(
     combat: Option<&PlayerCombatState>,
     world: Option<&DynamicWorld>,
 ) -> std::io::Result<Vec<u8>> {
+    player_for_view(
+        player,
+        combat,
+        world,
+        &mut super::visibility::View::default(),
+    )
+}
+
+/// Player.write and Player.writeSync share the layout except for
+/// lastCommand, which is only saved in full world transfers.
+pub(crate) fn write_player_body(
+    entities: &mut Vec<u8>,
+    player: &SessionPlayer,
+    team: u8,
+    health: f32,
+    (world_x, world_y): (f32, f32),
+    full: bool,
+) -> std::io::Result<()> {
+    entities.write_bool(player.admin)?; // admin
+    entities.write_bool(player.boosting)?;
+    entities.write_i(player.color)?;
+    if full {
+        entities.write_b(player.last_command.unwrap_or(255))?;
+    }
+    entities.write_f(player.mouse_x)?;
+    entities.write_f(player.mouse_y)?;
+    entities.write_typeio_string(Some(&player.name))?;
+    entities.write_s(player.selection.block.unwrap_or(-1))?;
+    entities.write_i(player.selection.rotation)?;
+    entities.write_bool(player.shooting && health > 0.0)?;
+    entities.write_b(team)?; // player team
+    entities.write_bool(player.selection.typing)?;
+    match player.controlled_unit {
+        ControlledUnit::Core if health <= 0. => {
+            entities.write_b(0)?;
+            entities.write_i(0)?;
+        }
+        ControlledUnit::Core => {
+            entities.write_b(2)?;
+            entities.write_i(player.unit_id)?;
+        }
+        ControlledUnit::Standard(unit_id) => {
+            entities.write_b(2)?;
+            entities.write_i(unit_id)?;
+        }
+        ControlledUnit::Building(position) => {
+            entities.write_b(1)?;
+            entities.write_i(position)?;
+        }
+    }
+    entities.write_f(world_x)?;
+    entities.write_f(world_y)?;
+
+    Ok(())
+}
+
+pub(super) fn player_for_view(
+    player: &SessionPlayer,
+    combat: Option<&PlayerCombatState>,
+    world: Option<&DynamicWorld>,
+    viewer: &mut super::visibility::View,
+) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
 
@@ -494,42 +564,75 @@ pub(crate) fn encode_initial_entity_snapshot_in(
     } else {
         player.y
     };
-    let health = combat.map_or(150.0, |state| state.health);
     let shield = combat.map_or(0.0, |state| state.shield);
     // PvP: the unit and player syncs carry the player's real team
     // (NetServer.assignTeam), not the hardcoded sharded team 1.
     let team = combat.map_or(1, |state| state.team);
     let (core_class_id, core_content_id) = world
         .map(|world| {
-            let content = crate::network::wire::unit_control::player_core_unit_content_id(
-                world, team, world_x, world_y,
+            let content = combat.map_or_else(
+                || {
+                    crate::network::wire::unit_control::player_core_unit_content_id(
+                        world, team, world_x, world_y,
+                    )
+                },
+                |c| crate::network::combat::avatar::core_ship_type(world, c),
             );
             core_unit_sync_ids(content)
         })
         .unwrap_or((ALPHA_CLASS_ID, ALPHA_CONTENT_ID));
+    let health = combat.map_or_else(
+        || {
+            crate::game::unit_types::unit_stats(core_content_id)
+                .expect("registered core unit")
+                .health
+        },
+        |state| state.health,
+    );
     let mut entities = Vec::new();
 
     // UnitEntityLegacyAlpha/Beta/Gamma share UnitEntity.writeSync (ASTRA C07).
-    if core_controlled {
+    let send_avatar = core_controlled
+        && combat.is_none_or(|s| !s.dead)
+        && !viewer.hide_avatar(
+            world,
+            player,
+            team,
+            core_content_id,
+            (world_x, world_y),
+            player.shooting && health > 0.0,
+        );
+    if send_avatar {
         entities.write_i(player.unit_id)?;
         entities.write_b(core_class_id)?;
         entities.write_b(0)?; // abilities
-        entities.write_f(player.mouse_x)?; // aim X
-        entities.write_f(player.mouse_y)?; // aim Y
+        let aim = player
+            .weapon_aim
+            .unwrap_or((player.mouse_x, player.mouse_y));
+        entities.write_f(aim.0)?;
+        entities.write_f(aim.1)?;
         entities.write_b(0)?; // player controller
         entities.write_i(player.id)?;
         entities.write_f(1.0)?; // elevation
-        entities.write_l(0)?; // flag (double 0 has the same wire representation)
+        entities.write_l(combat.map_or(0, |c| c.flag.to_bits() as i64))?;
         entities.write_f(health)?;
         entities.write_bool(player.shooting && health > 0.0)?;
         entities.write_i(player.mining_position.unwrap_or(-1))?;
-        entities.write_b(1)?; // weapon mounts
-        entities.write_b(0)?; // mount flags
-        entities.write_f(player.mouse_x)?;
-        entities.write_f(player.mouse_y)?;
+        write_unit_mounts(
+            &mut entities,
+            world,
+            player.unit_id,
+            core_content_id,
+            aim,
+            player.shooting && health > 0.0,
+        )?;
         if core_class_id == PAYLOAD_UNIT_CLASS_ID {
-            // PayloadUnit.writeSync: payload count after mounts, before plans.
-            entities.write_i(0)?;
+            // PayloadUnit.writeSync carries complete building bodies after the mounts.
+            let hold = combat.map_or(&[][..], |state| state.payloads.as_slice());
+            entities.write_i(hold.len() as i32)?;
+            for carried in hold {
+                write_carried_payload(&mut entities, carried)?;
+            }
         }
         write_unit_plans_queue(&mut entities, &player_builder_plans(player, world), true)?;
         entities.write_f(player.rotation)?;
@@ -539,10 +642,13 @@ pub(crate) fn encode_initial_entity_snapshot_in(
             valid_item_stack(player.carried_item, player.carried_amount);
         entities.write_s(carried_item)?;
         entities.write_i(carried_amount)?;
-        if let Some(state) = combat.filter(|state| state.status_effect >= 0) {
-            entities.write_i(1)?;
-            entities.write_s(state.status_effect)?;
-            entities.write_f(state.status_duration)?;
+        if let Some(state) = combat {
+            crate::network::units::unit_fields::write_statuses(
+                &mut entities,
+                &state.statuses,
+                state.status_effect,
+                state.status_duration,
+            )?;
         } else {
             entities.write_i(0)?;
         }
@@ -558,38 +664,19 @@ pub(crate) fn encode_initial_entity_snapshot_in(
     // Player / Syncc.writeSync.
     entities.write_i(player.id)?;
     entities.write_b(PLAYER_CLASS_ID)?;
-    entities.write_bool(player.admin)?; // admin
-    entities.write_bool(player.boosting)?;
-    entities.write_i(player.color)?;
-    entities.write_f(player.mouse_x)?;
-    entities.write_f(player.mouse_y)?;
-    entities.write_typeio_string(Some(&player.name))?;
-    entities.write_s(-1)?; // selected block
-    entities.write_i(0)?; // selected rotation
-    entities.write_bool(player.shooting && health > 0.0)?;
-    entities.write_b(team)?; // player team
-    entities.write_bool(false)?; // typing
-    match player.controlled_unit {
-        ControlledUnit::Core => {
-            entities.write_b(2)?;
-            entities.write_i(player.unit_id)?;
-        }
-        ControlledUnit::Standard(unit_id) => {
-            entities.write_b(2)?;
-            entities.write_i(unit_id)?;
-        }
-        ControlledUnit::Building(position) => {
-            entities.write_b(1)?;
-            entities.write_i(position)?;
-        }
-    }
-    entities.write_f(world_x)?;
-    entities.write_f(world_y)?;
+    write_player_body(
+        &mut entities,
+        player,
+        team,
+        health,
+        (world_x, world_y),
+        false,
+    )?;
 
     let data_len = i16::try_from(entities.len())
         .map_err(|_| Error::new(ErrorKind::InvalidData, "entity snapshot is too large"))?;
     let mut payload = Vec::with_capacity(entities.len() + 4);
-    payload.write_s(if core_controlled { 2 } else { 1 })?;
+    payload.write_s(if send_avatar { 2 } else { 1 })?;
     payload.write_s(data_len)?; // TypeIO.writeBytes
     payload.extend_from_slice(&entities);
     Ok(payload)
@@ -617,6 +704,13 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
     world: &DynamicWorld,
     viewer_team: Option<u8>,
 ) -> std::io::Result<Vec<Vec<u8>>> {
+    units_for_view(world, &mut super::visibility::View::new(world, viewer_team))
+}
+
+pub(super) fn units_for_view(
+    world: &DynamicWorld,
+    viewer: &mut super::visibility::View,
+) -> std::io::Result<Vec<Vec<u8>>> {
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
 
@@ -638,73 +732,46 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
     // Authoritative fires (audit H10): same stream, classId 10,
     // `Fire.writeSync` = f lifetime, TypeIO.writeTile (i packed pos), f time,
     // f x, f y (JAR-verified via javap on the official desktop.jar).
-    let fires: Vec<_> = {
-        let mut list: Vec<_> = world
-            .puddles
-            .fires
-            .iter()
-            .map(|entry| (*entry.key(), entry.value().clone()))
-            .collect();
-        list.sort_unstable_by_key(|(position, _)| *position);
-        list
-    };
-    if enemies.is_empty() && puddles.is_empty() && fires.is_empty() {
+    let fires = world.puddles.fire_snapshot();
+    let weather = world.game_state.extras.weather.read().entries.clone();
+    if enemies.is_empty() && puddles.is_empty() && fires.is_empty() && weather.is_empty() {
         return Ok(Vec::new());
     }
     let (core_x, core_y) = core_world(world);
     let mut payloads = Vec::new();
     let mut entities = Vec::with_capacity(96);
     let mut batch_count = 0usize;
-    let fog_on = world.wave_rules.read().fog;
     for enemy in enemies {
-        if fog_on {
-            if let Some(team) = viewer_team {
-                if enemy.team != team {
-                    let tx = (enemy.x / 8.0).floor() as i32;
-                    let ty = (enemy.y / 8.0).floor() as i32;
-                    let packed = (tx << 16) | ty;
-                    if !world
-                        .game_state
-                        .extras
-                        .fog_visible
-                        .contains_key(&(team, packed))
-                    {
-                        continue;
-                    }
-                }
-            }
-        }
-        let is_mono_miner = enemy.team == 1 && enemy.unit_type == MONO.unit_type;
-        // Round 74: the mining beam target comes from the CACHED mining
-        // target (world.mono_mining_targets) and only while the mono is
-        // within its mineRange (70 u). The official MinerAI sets
-        // unit.mineTile only then — the client draws the mining laser
-        // whenever mineTile != null, so the legacy port (which always aimed
-        // at the nearest ore, however far) showed a beam stretching across
-        // the map. Reusing the cache also removes a per-snapshot ore scan.
-        let mining_position = if is_mono_miner && enemy.secondary_attack_reload < 30.0 {
-            world.mono_mining_targets.get(&enemy.id).and_then(|entry| {
-                let (position, _) = *entry;
-                if position == 0 {
-                    return None;
-                }
-                let target_x = (position >> 16) as i16 as f32 * 8.0;
-                let target_y = position as i16 as f32 * 8.0;
-                ((target_x - enemy.x).hypot(target_y - enemy.y) <= MONO_MINE_RANGE)
-                    .then_some(position)
-            })
-        } else {
-            None
-        };
         let controlling_player = controlling_session_for_unit(world, enemy.id);
+        if viewer.hide_unit(world, &enemy, controlling_player.as_ref()) {
+            continue;
+        }
+        let mining_position = crate::network::units::mining::active_mine_tile(
+            world,
+            &enemy,
+            controlling_player.as_ref(),
+        );
         let (aim_x, aim_y) = if let Some(player) = controlling_player.as_ref() {
-            (player.mouse_x, player.mouse_y)
+            player
+                .weapon_aim
+                .unwrap_or((player.mouse_x, player.mouse_y))
+        } else if let Some(aim) = world
+            .game_state
+            .extras
+            .logic_controls
+            .get(&enemy.id)
+            .and_then(|c| c.aim)
+        {
+            world
+                .weapon_aims
+                .get(&(false, enemy.id))
+                .map_or((aim.x, aim.y), |aim| *aim)
         } else if let Some(position) = mining_position {
             (
                 (position >> 16) as i16 as f32 * 8.0,
                 position as i16 as f32 * 8.0,
             )
-        } else if is_mono_miner {
+        } else if enemy.unit_type == MONO.unit_type {
             // Traveling/depositing mono: MineWeapon.update's non-mining
             // branch points the mount forward along the unit's rotation.
             let rotation = (enemy.rotation - 90.0).to_radians();
@@ -749,8 +816,7 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
     // Puddles ride the same batched stream after the units (official
     // Groups.sync iteration; entity order is irrelevant to the client).
     for (position, puddle) in &puddles {
-        let x = ((position >> 16) as f32 * 8.0) + 4.0;
-        let y = ((position & 0xFFFF) as f32 * 8.0) + 4.0;
+        let (x, y) = puddle.center;
         entities.write_i(puddle.entity_id)?;
         entities.write_b(PUDDLE_ENTITY_CLASS_ID)?;
         write_puddle_sync(&mut entities, puddle, *position, x, y)?;
@@ -770,15 +836,28 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
         }
     }
     for (position, fire) in &fires {
-        let x = ((position >> 16) as f32 * 8.0) + 4.0;
-        let y = ((position & 0xFFFF) as f32 * 8.0) + 4.0;
         entities.write_i(fire.entity_id)?;
         entities.write_b(FIRE_ENTITY_CLASS_ID)?;
-        entities.write_f(fire.lifetime)?;
-        entities.write_i(*position)?;
-        entities.write_f(fire.time)?;
-        entities.write_f(x)?;
-        entities.write_f(y)?;
+        write_fire_sync(&mut entities, *position, fire)?;
+        batch_count += 1;
+        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
+            let data_len = i16::try_from(entities.len())
+                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
+            let amount = i16::try_from(batch_count)
+                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
+            let mut payload = Vec::with_capacity(entities.len() + 4);
+            payload.write_s(amount)?;
+            payload.write_s(data_len)?;
+            payload.extend_from_slice(&entities);
+            payloads.push(payload);
+            entities.clear();
+            batch_count = 0;
+        }
+    }
+    for entry in &weather {
+        entities.write_i(entry.entity_id)?;
+        entities.write_b(super::weather::CLASS_ID)?;
+        super::weather::write_sync(&mut entities, entry)?;
         batch_count += 1;
         if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
             let data_len = i16::try_from(entities.len())
@@ -814,6 +893,20 @@ pub(crate) const PUDDLE_ENTITY_CLASS_ID: u8 = 13;
 /// `mindustry.gen.Fire` entity class id (compat/159.7/entities.json).
 pub(crate) const FIRE_ENTITY_CLASS_ID: u8 = 10;
 
+/// Fire.writeSync is also the payload of Fire.write after the revision.
+pub(crate) fn write_fire_sync(
+    output: &mut Vec<u8>,
+    position: i32,
+    fire: &crate::network::buildings::puddles::FireState,
+) -> std::io::Result<()> {
+    use crate::network::codec::Writes;
+    output.write_f(fire.lifetime)?;
+    output.write_i(position)?;
+    output.write_f(fire.time)?;
+    output.write_f(fire.center.0)?;
+    output.write_f(fire.center.1)
+}
+
 /// Official `Puddle.writeSync(Writes)` (158.1): `f amount, s liquid.id
 /// (null = -1), TypeIO.writeTile (i packed pos), f x, f y`.
 pub(crate) fn write_puddle_sync(
@@ -831,6 +924,17 @@ pub(crate) fn write_puddle_sync(
     output.write_f(x)?;
     output.write_f(y)?;
     Ok(())
+}
+
+/// WaveSpawner.spawnEffect carries world coordinates and the short TypeIO
+/// UnitType reference. The full unit state follows through the normal sync.
+pub(crate) fn encode_spawn_effect(unit: &EnemyUnit) -> std::io::Result<Vec<u8>> {
+    let mut payload = Vec::with_capacity(14);
+    payload.write_f(unit.x)?;
+    payload.write_f(unit.y)?;
+    payload.write_f(unit.rotation)?;
+    payload.write_s(unit.unit_type)?;
+    frame_generated_packet(SPAWN_EFFECT_PACKET_ID, &payload, false)
 }
 
 pub(crate) fn encode_unit_spawn_payload(
@@ -925,6 +1029,19 @@ pub(crate) fn encode_info_message_frame(message: &str) -> std::io::Result<Vec<u8
     frame_generated_packet(INFO_MESSAGE_PACKET_ID, &payload, false)
 }
 
+pub(crate) fn player_message_frame(
+    formatted: &str,
+    raw: Option<&str>,
+    sender_id: Option<i32>,
+) -> std::io::Result<Vec<u8>> {
+    use crate::network::codec::Writes;
+    let mut payload = Vec::new();
+    payload.write_typeio_string(Some(formatted))?;
+    payload.write_typeio_string(raw)?;
+    payload.write_i(sender_id.unwrap_or(-1))?;
+    frame_generated_packet(SEND_MESSAGE_2_PACKET_ID, &payload, false)
+}
+
 pub(crate) fn encode_info_toast_frame(message: &str, duration: f32) -> std::io::Result<Vec<u8>> {
     let mut payload = Vec::new();
     payload.write_typeio_string(Some(message))?;
@@ -932,16 +1049,35 @@ pub(crate) fn encode_info_toast_frame(message: &str, duration: f32) -> std::io::
     frame_generated_packet(INFO_TOAST_PACKET_ID, &payload, false)
 }
 
-/// `AssemblerDroneSpawnedCallPacket` (id 9): TypeIO.writeTile (packed i32) +
-/// int unit id. Official `Call.assemblerDroneSpawned(tile, unit.id)`.
+/// The two building spawn calls use the same TypeIO tile and unit fields
+/// and distinct reliable packet IDs.
+fn building_spawn(packet: u8, position: i32, unit_id: i32) -> std::io::Result<Vec<u8>> {
+    let mut payload = Vec::with_capacity(8);
+    payload.write_i(position)?;
+    payload.write_i(unit_id)?;
+    frame_generated_packet(packet, &payload, false)
+}
+
+pub(crate) fn encode_unit_tether_block_spawned_frame(
+    position: i32,
+    unit_id: i32,
+) -> std::io::Result<Vec<u8>> {
+    building_spawn(UNIT_TETHER_BLOCK_SPAWNED_PACKET_ID, position, unit_id)
+}
+
+pub(crate) fn encode_assembler_unit_spawned_frame(position: i32) -> std::io::Result<Vec<u8>> {
+    frame_generated_packet(
+        ASSEMBLER_UNIT_SPAWNED_PACKET_ID,
+        &position.to_be_bytes(),
+        false,
+    )
+}
+
 pub(crate) fn encode_assembler_drone_spawned_frame(
     position: i32,
     unit_id: i32,
 ) -> std::io::Result<Vec<u8>> {
-    let mut payload = Vec::with_capacity(8);
-    payload.write_i(position)?;
-    payload.write_i(unit_id)?;
-    frame_generated_packet(ASSEMBLER_DRONE_SPAWNED_PACKET_ID, &payload, false)
+    building_spawn(ASSEMBLER_DRONE_SPAWNED_PACKET_ID, position, unit_id)
 }
 
 /// `AutoDoorToggleCallPacket` (id 10): TypeIO.writeTile (packed i32) + bool open.
@@ -1068,6 +1204,38 @@ pub(crate) fn max_synced_plans(plans: &[crate::network::world::UnitBuildPlan]) -
     used
 }
 
+/// TypeIO.writeMounts is a byte count followed by the trigger/rotation
+/// bits and two aim coordinates for every initialized mount.
+pub(crate) fn write_unit_mounts(
+    output: &mut Vec<u8>,
+    world: Option<&DynamicWorld>,
+    id: i32,
+    kind: i16,
+    aim: (f32, f32),
+    attacking: bool,
+) -> std::io::Result<()> {
+    let count = enemy_weapon_mount_count(kind);
+    output.write_b(count)?;
+    let state = world
+        .and_then(|w| w.game_state.extras.weapons.get(&id))
+        .filter(|s| s.kind == kind);
+    for i in 0..count {
+        let (flags, point) = state
+            .as_ref()
+            .and_then(|s| s.mounts.get(usize::from(i)))
+            .map_or((if attacking { 3 } else { 0 }, aim), |m| {
+                (
+                    u8::from(m.command.shoot) | (u8::from(m.command.rotate) << 1),
+                    m.command.aim,
+                )
+            });
+        output.write_b(flags)?;
+        output.write_f(point.0)?;
+        output.write_f(point.1)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn write_unit_sync(
     output: &mut Vec<u8>,
     world: Option<&DynamicWorld>,
@@ -1080,41 +1248,43 @@ pub(crate) fn write_unit_sync(
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
 
-    let support_ai = world.is_some_and(|world| {
-        matches!(unit.unit_type, 21 | 22)
-            && controlling_session_for_unit(world, unit.id).is_none()
-            && !crate::network::units::unit_bound_to_logic(world, unit.id)
-    });
-    let support_target = world
-        .filter(|_| support_ai)
-        .and_then(|world| crate::network::combat::unit_combat::support_weapon_target(world, unit));
-    let (aim_x, aim_y) = if support_ai {
-        support_target
-            .map(|target| (target.x, target.y))
-            .unwrap_or((unit.x, unit.y))
-    } else {
-        (aim_x, aim_y)
-    };
+    // Replication must not pick a new target independently of the
+    // controller. A repair bolt can remain aimed at a just-healed wall.
+    let command_state = world
+        .filter(|world| {
+            controlling_session_for_unit(world, unit.id).is_none()
+                && !crate::network::units::unit_bound_to_logic(world, unit.id)
+                && crate::network::units::unit_uses_command_ai(Some(world), unit)
+        })
+        .and_then(|world| {
+            let firing = world
+                .game_state
+                .extras
+                .weapons
+                .get(&unit.id)
+                .filter(|w| w.kind == unit.unit_type)
+                .map(|w| w.mounts.iter().any(|m| m.command.shoot))?;
+            let point = world
+                .weapon_aims
+                .get(&(false, unit.id))
+                .map_or((0., 0.), |p| *p);
+            Some((point, firing))
+        });
+    let (aim_x, aim_y) = command_state.map_or((aim_x, aim_y), |s| s.0);
     let timed_kill_lifetime = if unit.entity_class == 39 {
-        // TimedKillUnit (all MissileUnitType content): the JAR emits
-        // `lifetime` after isShooting and `time` after the team byte. The
-        // port does not age missiles yet, so `time` mirrors `lifetime`
-        // (residual gap: no self-expiry simulation).
+        // Network and save codecs carry lifetime and elapsed time.
         crate::game::unit_types::unit_missile_lifetime(unit.unit_type).unwrap_or(102.0)
     } else {
         0.0
     };
-    output.write_b(0)?; // abilities
+    crate::network::units::unit_fields::write_abilities(output, unit)?;
     output.write_f(aim_x)?;
     output.write_f(aim_y)?;
-    if unit.entity_class == 36 {
-        // BuildingTetherPayloadUnit (manifold/assembly-drone) writes a
-        // TypeIO building reference between aimY and the controller; the
-        // port does not model the tether, so it stays null (-1).
-        output.write_i(-1)?;
+    if matches!(unit.entity_class, 36 | 49) {
+        output.write_i(crate::network::units::tether::position(world, unit))?;
     }
     if matches!(unit.entity_class, 4 | 17 | 19 | 32) {
-        output.write_f(unit.rotation)?; // mech base rotation
+        output.write_f(unit.mech_base_rotation.unwrap_or(unit.rotation))?; // mech base rotation
     }
     write_unit_controller_sync(output, world, unit)?;
     output.write_f(if unit.entity_class == 3 {
@@ -1122,41 +1292,31 @@ pub(crate) fn write_unit_sync(
     } else {
         unit.elevation.clamp(0.0, 1.0)
     })?;
-    output.write_l(0)?; // flag
+    output.write_d(unit.flag)?; // flag
     output.write_f(unit.health)?;
     let attacking = world
-        .and_then(|world| controlling_session_for_unit(world, unit.id))
-        .map_or_else(
-            || {
-                if support_ai {
-                    support_target.is_some()
-                        && crate::network::combat::unit_combat::unit_can_shoot(unit)
-                        && world.is_some_and(|world| {
-                            !crate::network::units::unit_orders::unit_has_stance(world, unit.id, 1)
-                        })
-                } else {
-                    unit.attack_damage > 0.0
-                        && (unit.x - aim_x).hypot(unit.y - aim_y) > 0.001
-                        && (unit.x - aim_x).hypot(unit.y - aim_y) <= unit.attack_range
-                }
-            },
-            |player| player.shooting,
-        );
+        .map(|world| {
+            let controller = controlling_session_for_unit(world, unit.id);
+            super::visibility::firing(world, unit, controller.as_ref())
+        })
+        .unwrap_or_else(|| {
+            unit.attack_damage > 0.0
+                && (unit.x - aim_x).hypot(unit.y - aim_y) > 0.001
+                && (unit.x - aim_x).hypot(unit.y - aim_y) <= unit.attack_range
+        });
     output.write_bool(attacking)?;
     if unit.entity_class == 39 {
         output.write_f(timed_kill_lifetime)?; // TimedKillUnit.lifetime
     }
     output.write_i(mining_position.unwrap_or(-1))?;
-    let weapon_mounts = enemy_weapon_mount_count(unit.unit_type);
-    output.write_b(weapon_mounts)?;
-    for _ in 0..weapon_mounts {
-        // TypeIO.writeMounts (159.7): bit 0 shoots, bit 1 rotates toward
-        // aimX/aimY. Shooting without rotation leaves Mega's rotating
-        // mounts pointing in unrelated directions on the client.
-        output.write_b(if attacking { 3 } else { 0 })?;
-        output.write_f(aim_x)?;
-        output.write_f(aim_y)?;
-    }
+    write_unit_mounts(
+        output,
+        world,
+        unit.id,
+        unit.unit_type,
+        (aim_x, aim_y),
+        attacking,
+    )?;
     if matches!(unit.entity_class, 5 | 23 | 26 | 36) {
         output.write_i(i32::try_from(unit.payloads.len()).unwrap_or(i32::MAX))?;
         for carried in &unit.payloads {
@@ -1180,49 +1340,25 @@ pub(crate) fn write_unit_sync(
     output.write_f(unit.rotation)?;
     output.write_f(unit.shield)?;
     output.write_bool(false)?; // spawned by core
-    let (carried_item, carried_amount) = if unit.unit_type == MONO.unit_type {
-        valid_item_stack(
-            unit.tertiary_attack_reload.round() as i16 - 1,
-            unit.secondary_attack_reload.max(0.0).round() as i32,
-        )
-    } else {
-        (0, 0)
-    };
+    let (carried_item, carried_amount) = crate::network::units::unit_fields::stack_record(unit);
     output.write_s(carried_item)?;
     output.write_i(carried_amount)?;
-    // B14: official UnitEntity.write revision 9 (JAR offsets 147-191)
-    // emits the StatusEntry COLLECTION (`i count + [s id + f duration]`),
-    // falling back to the legacy single status only when the collection is
-    // empty (mirrors the MSAV body in save_io.rs).
-    if !unit.statuses.is_empty() {
-        output.write_i(i32::try_from(unit.statuses.len()).unwrap_or(i32::MAX))?;
-        for entry in &unit.statuses {
-            output.write_s(entry.effect)?;
-            output.write_f(entry.time.max(0.0))?;
-        }
-    } else if unit.status_effect >= 0 {
-        output.write_i(1)?;
-        output.write_s(unit.status_effect)?;
-        output.write_f(unit.status_duration.max(0.0))?;
-    } else {
-        output.write_i(0)?;
-    }
+    crate::network::units::unit_fields::write_statuses(
+        output,
+        &unit.statuses,
+        unit.status_effect,
+        unit.status_duration,
+    )?;
     output.write_b(unit.team)?;
     if unit.entity_class == 39 {
-        // TimedKillUnit.time: the live self-destruct countdown (aged each
-        // tick by simulate_waves_and_enemies); units from older checkpoints
-        // without an aged countdown mirror the full lifetime.
-        let remaining = if unit.missile_time > 0.0 {
-            unit.missile_time
-        } else {
-            timed_kill_lifetime
-        };
-        output.write_f(remaining)?;
+        output.write_f(crate::network::units::controller::missile_age(
+            unit,
+            timed_kill_lifetime,
+        ))?;
     }
     output.write_s(unit.unit_type)?;
-    output.write_bool(
-        unit.update_building && (!unit.build_plans.is_empty() || build_plan.is_some()),
-    )?;
+    // BuilderComp syncs the update toggle even when the queue is empty.
+    output.write_bool(unit.update_building)?;
     output.write_f(unit.velocity_x)?;
     output.write_f(unit.velocity_y)?;
     output.write_f(unit.x)?;

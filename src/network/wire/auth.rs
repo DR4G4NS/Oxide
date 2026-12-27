@@ -1,9 +1,10 @@
 //! Action-policy gates and unit-control admission. The listener adapter
 //! re-exports these through crate::network::listener::*.
 
+use crate::network::protocol::connection_for_player;
 use crate::network::protocol::KICK_PACKET_ID;
-use crate::network::protocol::SEND_MESSAGE_PACKET_ID;
 use crate::network::wire::encode::frame_generated_packet;
+use crate::network::wire::encode::player_message_frame;
 use crate::network::wire::persistence::encode_typeio_string;
 use crate::network::world::{DynamicWorld, SessionPlayer};
 
@@ -66,7 +67,7 @@ fn kick_message_frame(message: &str) -> std::io::Result<Vec<u8>> {
 /// M11: after a rejected action, applies the official anti-spam aftermath
 /// (`Administration.lambda$new$1` + `NetConnection.kick`): a 30 s kick
 /// (frame + `handleKicked(uuid, ip, 30000)` + persist, returned as the
-/// frame to write) or the 120 s warning message. Returns the kick frame for
+/// frame to write) or the two-second warning message. Returns the kick frame for
 /// the session to deliver and close the connection; None when only a
 /// warning (already sent) or nothing.
 pub(crate) fn rejected_action_aftermath(
@@ -75,18 +76,18 @@ pub(crate) fn rejected_action_aftermath(
     out: &dyn crate::network::outbound::FrameEmit,
 ) -> Option<Vec<u8>> {
     if let Some(until) = admin.take_pending_kick(&player.uuid) {
-        let ip = out.connection_ip(player.id - 1_000_000);
+        let ip = out.connection_ip(connection_for_player(player.id));
         let duration = until.saturating_duration_since(std::time::Instant::now());
         admin.handle_kicked(&player.uuid, &ip, duration);
         return kick_message_frame("You are interacting with too many blocks.").ok();
     }
     if admin.take_pending_warning(&player.uuid) {
-        if let Ok(payload) =
-            encode_typeio_string("[scarlet]You are interacting with blocks too quickly.")
-        {
-            if let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) {
-                out.enqueue_to(player.id - 1_000_000, frame, false);
-            }
+        if let Ok(frame) = player_message_frame(
+            "[scarlet]You are interacting with blocks too quickly.",
+            None,
+            None,
+        ) {
+            out.enqueue_to(connection_for_player(player.id), frame, false);
         }
     }
     None

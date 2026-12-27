@@ -1,0 +1,153 @@
+use super::{ducts::record, erekir_test_world, erekir_tile};
+use crate::{
+    game::content::{block_health, block_stats},
+    network::{
+        buildings::{base, block_footprint, payload_loader, turret},
+        codec::{Reads, Writes},
+        economy::{effective_power_role, initialize_received_unit_payload},
+        outbound::NOOP,
+        simulation::simulate_payload_loaders,
+        units::controller::write_carried_payload,
+        world::{CarriedBuildPayload, CarriedPayload, DynamicTile},
+    },
+};
+use std::collections::HashMap;
+const AT: i32 = (16 << 16) | 16;
+
+fn held(mut inner: DynamicTile) -> CarriedPayload {
+    inner.health = block_health(inner.block);
+    CarriedPayload::Build(CarriedBuildPayload {
+        tile: inner,
+        version: 0,
+        sync: vec![],
+    })
+}
+
+fn sample(data: &mut Vec<u8>, loader: i16, id: i16, mode: i32) {
+    let world = erekir_test_world();
+    let mut t = erekir_tile(AT, loader, (mode % 4) as u8);
+    t.occupied = block_footprint(&world, AT, loader).unwrap();
+    let mut inner = erekir_tile(0, id, 0);
+    let s = block_stats(id);
+    if s.buffered_power {
+        base::read_battery(&mut inner, if loader == 408 { 0.875 } else { 0.125 });
+    } else if s.has_items {
+        if loader == 408 {
+            t.inventory = vec![(9, 45), (3, 39)];
+            inner.inventory = vec![(3, s.item_capacity - 31)];
+        } else {
+            inner.inventory = vec![(9, 45), (3, 39)];
+        }
+    } else if s.has_liquids {
+        if loader == 408 {
+            turret::set_liquid(&mut t, 0, 83.);
+            turret::set_liquid(&mut inner, 0, s.liquid_capacity - 65.);
+        } else {
+            turret::set_liquid(&mut inner, 0, 83.);
+        }
+    }
+    t.payload = Some(Box::new(held(inner)));
+    initialize_received_unit_payload(&mut t, 120., 112., 0.);
+    data.write_s(id).unwrap();
+    data.write_b(t.rotation).unwrap();
+    world.tiles.insert(AT, t);
+    let mut now = 240.;
+    let mut exported = false;
+    for tick in 1..=600 {
+        let dt = [0.5, 1., 1.25, 1.5, 2.][(tick + mode) as usize % 5];
+        now += dt;
+        *world.game_state.simulation_time.write() = now;
+        let supply = match (tick + mode * 11) % 133 {
+            0..=13 => 0.,
+            14..=49 => 0.5,
+            _ => 1.,
+        };
+        let enabled = (tick + mode * 13) % 157 > 19;
+        let boost = (tick + mode * 7) % 117 >= 73;
+        {
+            let mut t = world.tiles.get_mut(&AT).unwrap();
+            t.power_stored = supply;
+            t.enabled = enabled;
+            if boost && block_stats(loader).can_overdrive {
+                t.modifiers.apply_boost(1.5, 2.);
+            }
+            t.modifiers.update(dt);
+        }
+        let power = HashMap::from([(AT, supply)]);
+        simulate_payload_loaders(&world, &NOOP, dt, &power);
+        let t = world.tiles.get(&AT).unwrap().clone();
+        exported |= payload_loader::should_export(&t);
+        data.write_f(dt).unwrap();
+        data.write_f(supply).unwrap();
+        data.write_bool(enabled).unwrap();
+        data.write_bool(boost).unwrap();
+        data.write_bool(payload_loader::should_export(&t)).unwrap();
+        data.write_f(t.output_liquid_amount).unwrap();
+        let role = effective_power_role(&world, &t, dt).unwrap();
+        data.write_f(role.demand).unwrap();
+        record(data, &world, AT, tick);
+        if tick % 139 == 0 {
+            let chunk =
+                crate::engine::save_io::write_msav_building_chunk_for_version(&t, 13).unwrap();
+            let mut body = vec![];
+            crate::network::buildings::snapshot::encode_dynamic_tile_sync(
+                &mut body,
+                &t,
+                &power,
+                Some(&world),
+            )
+            .unwrap();
+            assert_eq!(body, chunk[5..]);
+            let checkpoint = serde_json::to_vec(&t).unwrap();
+            world
+                .tiles
+                .insert(AT, serde_json::from_slice(&checkpoint).unwrap());
+        }
+    }
+    assert!(exported, "loader {loader} inner {id}");
+}
+
+#[test]
+fn payload_loaders_handle_materials_and_preserve_the_power_fraction_on_roundtrip() {
+    let mut data = Vec::new();
+    for loader in [408, 409] {
+        for id in 0..447 {
+            if block_stats(id).has_building {
+                let item = held(erekir_tile(0, id, 0));
+                data.write_bool(payload_loader::accepts(loader, &item))
+                    .unwrap();
+            }
+        }
+        for (i, id) in [290, 291, 300, 301, 306, 307, 317, 318, 345, 346, 347, 348]
+            .into_iter()
+            .enumerate()
+        {
+            sample(&mut data, loader, id, i as i32);
+        }
+    }
+    for id in [306, 307, 317, 318] {
+        for n in 0..=257 {
+            let mut item = erekir_tile(0, id, 0);
+            let fraction = n as f32 / 257.;
+            base::read_battery(&mut item, fraction);
+            let mut raw = vec![];
+            write_carried_payload(&mut raw, &held(item)).unwrap();
+            let mut cursor = std::io::Cursor::new(raw.as_slice());
+            let value = crate::engine::save_io::read_carried_payload(&mut cursor)
+                .unwrap()
+                .unwrap();
+            let CarriedPayload::Build(b) = value else {
+                unreachable!()
+            };
+            assert_eq!(
+                b.tile.power_stored,
+                fraction * block_stats(id).power_capacity
+            );
+            assert_eq!(base::battery_status(&b.tile), fraction);
+            assert!(cursor.read_b().is_err());
+        }
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("payload-loaders.bin"), data).unwrap();
+    }
+}

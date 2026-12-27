@@ -28,6 +28,7 @@ fn block_limit_world() -> DynamicWorld {
         base_blocks: vec![0i16; (width * height) as usize],
         base_centers: vec![false; (width * height) as usize],
         tile_data: Vec::new(),
+        tile_extras: Vec::new(),
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: vec![0i16; (width * height) as usize],
@@ -42,26 +43,24 @@ fn block_limit_world() -> DynamicWorld {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_000),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("block-limit-test.json"),
         network_template: Arc::new(Vec::new()),
         persistence_dirty: AtomicBool::new(false),
@@ -71,17 +70,11 @@ fn block_limit_world() -> DynamicWorld {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     }
 }
 
@@ -283,6 +276,7 @@ fn block_limit_at_capacity_rejects_third() {
 #[test]
 fn block_limit_ai_team_bypass() {
     let world = block_limit_world();
+    world.wave_rules.write().waves_enabled = true;
     let block = 257;
     world.wave_rules.write().block_limits.insert(block, 1);
     world.base_buildings.insert(
@@ -300,6 +294,13 @@ fn block_limit_ai_team_bypass() {
         .wave_rules
         .read()
         .is_over_placement_limit(block, 99, 2));
+    let mut rules = world.wave_rules.write();
+    assert!(!rules.is_over_placement_limit(block, 99, 4));
+    rules.pvp = true;
+    assert!(rules.is_over_placement_limit(block, 99, 2));
+    rules.pvp = false;
+    rules.waves_enabled = false;
+    assert!(rules.is_over_placement_limit(block, 99, 2));
 }
 
 #[test]
@@ -390,12 +391,13 @@ fn block_limit_rechecked_at_construct_finish() {
             active_plans: std::collections::HashSet::new(),
             mining_position: None,
             mining_progress: 0.0,
-            mining_updated: std::time::Instant::now(),
+
             carried_item: -1,
             carried_amount: 0,
             preview_plan_group: -1,
             preview_plans: Vec::new(),
-            last_shot: std::time::Instant::now(),
+            weapon_aim: None,
+            selection: Default::default(),
             admin: false,
             // Architecture rule: tests must construct domain-owned types
             // (SessionPlayer::chat_rate is owned by network::wire, not listener).
@@ -404,6 +406,7 @@ fn block_limit_rechecked_at_construct_finish() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(origin, pending.clone());

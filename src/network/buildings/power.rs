@@ -5,7 +5,7 @@
 //! create them. Keeping this lifecycle out of packet handling lets player,
 //! logic-unit and future plugin placement paths share the same invariant.
 
-use crate::network::economy::{power_connected, power_role, PowerRole};
+use crate::network::economy::{power_graph_components, power_role, PowerRole};
 use crate::network::world::{DynamicTile, DynamicWorld};
 
 pub fn node_spec(block: i16) -> Option<(f32, usize)> {
@@ -110,14 +110,18 @@ fn block_at(world: &DynamicWorld, position: i32) -> i16 {
 }
 
 pub(crate) fn is_insulated_block(block: i16) -> bool {
-    // block_power.tsv generated from the local 158.1 JAR: plastanium walls
-    // and PowerDiode are the only vanilla blocks with Block.insulated=true.
-    matches!(block, 220 | 221 | 305)
+    crate::game::content::block_stats(block).insulated
 }
 
 /// Exact integer Bresenham used by `World.raycast`/`PowerNode.insulated`.
 /// Both endpoints are visited, matching the Java implementation.
 pub(crate) fn insulated_between(world: &DynamicWorld, left: i32, right: i32) -> bool {
+    raycast_tiles(left, right, |position| {
+        is_insulated_block(block_at(world, position))
+    })
+}
+
+pub(crate) fn raycast_tiles(left: i32, right: i32, mut visit: impl FnMut(i32) -> bool) -> bool {
     let mut x = (left >> 16) as i16 as i32;
     let mut y = left as i16 as i32;
     let target_x = (right >> 16) as i16 as i32;
@@ -129,7 +133,7 @@ pub(crate) fn insulated_between(world: &DynamicWorld, left: i32, right: i32) -> 
     let mut error = dx - dy;
     loop {
         let position = (x << 16) | (y as u16 as i32);
-        if is_insulated_block(block_at(world, position)) {
+        if visit(position) {
             return true;
         }
         if x == target_x && y == target_y {
@@ -360,30 +364,6 @@ pub fn sync_node_config_with_links(world: &DynamicWorld, position: i32) -> bool 
     }
 }
 
-fn graph_components(world: &DynamicWorld, vertices: &[(DynamicTile, PowerRole)]) -> Vec<usize> {
-    let mut components = vec![usize::MAX; vertices.len()];
-    let mut component = 0;
-    for start in 0..vertices.len() {
-        if components[start] != usize::MAX {
-            continue;
-        }
-        components[start] = component;
-        let mut stack = vec![start];
-        while let Some(index) = stack.pop() {
-            for candidate in 0..vertices.len() {
-                if components[candidate] == usize::MAX
-                    && power_connected(world, &vertices[index], &vertices[candidate])
-                {
-                    components[candidate] = component;
-                    stack.push(candidate);
-                }
-            }
-        }
-        component += 1;
-    }
-    components
-}
-
 fn add_bidirectional(world: &DynamicWorld, left: i32, right: i32) {
     if let Some(mut tile) = world.tiles.get_mut(&left) {
         if !tile.power_links.contains(&right) {
@@ -431,9 +411,8 @@ pub fn autolink_after_placement(world: &DynamicWorld, position: i32) -> bool {
 /// Self-healing relink for power nodes/sources (round 74): prunes stale
 /// links (targets that were deconstructed or lost their power role) and
 /// tops the link list up from nearby buildings, mirroring the official
-/// placement autolink. Runs periodically from the world loop so links
-/// missed by a placement path repair themselves instead of leaving the
-/// graph split (drills without power, sandbox sources that never connect).
+/// placement autolink. Only placement or a repair request should trigger
+/// this search. A deliberate disconnect must outlive subsequent ticks.
 pub fn relink_power_node(world: &DynamicWorld, position: i32) -> bool {
     let Some(placed) = tile_at(world, position) else {
         return false;
@@ -610,6 +589,24 @@ pub fn relink_after_insulated_removed(
     relink_autolink_nodes_near(world, &cells)
 }
 
+/// Restore a saved graph without running PowerNode.placed. Reconnecting a
+/// deliberately isolated node could start a factory or discharge a battery.
+/// An invalid coordinate cannot belong to this map. Keep link order intact.
+pub(crate) fn restore_saved_links(world: &DynamicWorld) {
+    let mut nodes = Vec::new();
+    for mut tile in world.tiles.iter_mut() {
+        tile.power_links.retain(|pos| {
+            (0..world.width).contains(&(pos >> 16)) && (0..world.height).contains(&(pos & 0xffff))
+        });
+        if is_power_node(tile.block) {
+            nodes.push(tile.position);
+        }
+    }
+    for node in nodes {
+        sync_node_config_with_links(world, node);
+    }
+}
+
 /// Repairs persisted PowerNode state before a loaded world is published.
 /// Links are canonical, bidirectional, within the node's capacity and mirrored
 /// by the TypeIO Point2[] config that activates the client-side graph.
@@ -722,7 +719,7 @@ fn autolink_candidates(world: &DynamicWorld, placed: &DynamicTile) -> bool {
     else {
         return false;
     };
-    let components = graph_components(world, &vertices);
+    let components = power_graph_components(world, &vertices);
     let placed_component = components[placed_index];
     let mut candidates: Vec<usize> = vertices
         .iter()

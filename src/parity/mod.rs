@@ -219,11 +219,14 @@ fn tile_at_pos(position: i32, block: i16) -> DynamicTile {
         health: f32::MAX,
         door_open: false,
         shield: 0.0,
-        light_color: -1_900_545,
+        light_color: crate::network::world::default_light_color(),
+        modifiers: Default::default(),
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: 0,
@@ -233,8 +236,10 @@ fn tile_at_pos(position: i32, block: i16) -> DynamicTile {
 }
 
 fn parity_bare_world(save_name: &str) -> DynamicWorld {
-    let width = 16i32;
-    let height = 16i32;
+    parity_world_sized(save_name, 16, 16)
+}
+
+fn parity_world_sized(save_name: &str, width: i32, height: i32) -> DynamicWorld {
     DynamicWorld {
         game_state: GameState::new(),
         width,
@@ -247,6 +252,7 @@ fn parity_bare_world(save_name: &str) -> DynamicWorld {
         base_blocks: vec![0i16; (width * height) as usize],
         base_centers: vec![false; (width * height) as usize],
         tile_data: Vec::new(),
+        tile_extras: Vec::new(),
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: Vec::new(),
@@ -261,26 +267,24 @@ fn parity_bare_world(save_name: &str) -> DynamicWorld {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_000),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: PathBuf::from(format!("/tmp/{save_name}")),
         network_template: Arc::new(Vec::new()),
         persistence_dirty: AtomicBool::new(false),
@@ -290,17 +294,11 @@ fn parity_bare_world(save_name: &str) -> DynamicWorld {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     }
 }
 

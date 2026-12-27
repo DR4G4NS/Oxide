@@ -1,6 +1,8 @@
 //! Wave spawn tables and map Rules parsing (SpawnGroup/WaveRules/TeamRule).
 //! Units facade re-exports through crate::network::units::*.
 
+pub(crate) mod objectives;
+mod spawns;
 use crate::network::combat::enemy::spawn_wave;
 use crate::network::world::*;
 use serde_json;
@@ -9,18 +11,23 @@ use super::*;
 
 pub(crate) fn spawn_group_amount(
     wave: u32,
-    begin: u32,
-    end: u32,
+    begin: i32,
+    end: i32,
     spacing: u32,
     scaling: f32,
     base: u32,
     max: u32,
 ) -> u32 {
-    let spacing = spacing.max(1); // official: `if(spacing == 0) spacing = 1;`
-    if wave < begin || wave > end || !(wave - begin).is_multiple_of(spacing) {
+    let wave = wave as i32;
+    let elapsed = wave.wrapping_sub(begin);
+    let spacing = (spacing as i32).max(1);
+    if wave < begin || wave > end || elapsed % spacing != 0 {
         return 0;
     }
-    (base + (((wave - begin) / spacing) as f32 / scaling.max(0.000_001)) as u32).min(max)
+    // A Java float-to-int conversion saturates before the signed addition.
+    // In particular a zero scaling can overflow the sum to a negative count.
+    let increment = ((elapsed / spacing) as f32 / scaling) as i32;
+    ((base as i32).wrapping_add(increment).max(0) as u32).min(max)
 }
 
 #[derive(Clone, Debug)]
@@ -37,98 +44,6 @@ pub(crate) struct WaveSpawn {
     /// SpawnGroup.team; None means Rules.waveTeam.
     pub(crate) team: Option<u8>,
     pub(crate) payloads: Vec<i16>,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn wave_spawn(
-    wave: u32,
-    spec: EnemySpec,
-    begin: u32,
-    end: u32,
-    spacing: u32,
-    scaling: f32,
-    base: u32,
-    max: u32,
-    shields: f32,
-    shield_scaling: f32,
-) -> Option<WaveSpawn> {
-    let amount = spawn_group_amount(wave, begin, end, spacing, scaling, base, max);
-    (amount > 0).then_some(WaveSpawn {
-        spec,
-        amount,
-        shield: (shields + shield_scaling * wave.saturating_sub(begin) as f32).max(0.0),
-        status_effect: -1,
-        spawn: -1,
-        items: Vec::new(),
-        team: None,
-        payloads: Vec::new(),
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn wave_spawn_with_effect(
-    wave: u32,
-    spec: EnemySpec,
-    begin: u32,
-    end: u32,
-    spacing: u32,
-    scaling: f32,
-    base: u32,
-    max: u32,
-    shields: f32,
-    shield_scaling: f32,
-    status_effect: i16,
-) -> Option<WaveSpawn> {
-    wave_spawn(
-        wave,
-        spec,
-        begin,
-        end,
-        spacing,
-        scaling,
-        base,
-        max,
-        shields,
-        shield_scaling,
-    )
-    .map(|mut spawn| {
-        spawn.status_effect = status_effect;
-        spawn
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn wave_spawn_with_effect_and_items(
-    wave: u32,
-    spec: EnemySpec,
-    begin: u32,
-    end: u32,
-    spacing: u32,
-    scaling: f32,
-    base: u32,
-    max: u32,
-    shields: f32,
-    shield_scaling: f32,
-    status_effect: i16,
-    items: Vec<(i16, i32)>,
-) -> Option<WaveSpawn> {
-    wave_spawn_with_effect(
-        wave,
-        spec,
-        begin,
-        end,
-        spacing,
-        scaling,
-        base,
-        max,
-        shields,
-        shield_scaling,
-        status_effect,
-    )
-    .map(|mut spawn| {
-        spawn.items = items;
-        spawn
-    })
 }
 
 fn legacy_unit_id_from_name(name: &str) -> Option<i16> {
@@ -150,85 +65,8 @@ fn legacy_unit_id_from_name(name: &str) -> Option<i16> {
 }
 
 pub(crate) fn initial_official_wave_groups(wave: u32) -> Vec<WaveSpawn> {
-    let mut groups = Vec::new();
-    for group in [
-        // Verbatim mirror of game/Waves.java get() (v159.7 tree, waveVersion
-        // 7). Fields in order: begin, end, spacing, unitScaling, unitAmount,
-        // max, shields, shieldScaling. Java defaults kept explicit: end =
-        // never (u32::MAX), max = 40.
-        wave_spawn(wave, DAGGER, 0, 10, 1, 2.0, 1, 30, 0.0, 0.0),
-        wave_spawn(wave, CRAWLER, 4, 13, 1, 1.5, 2, 40, 0.0, 0.0),
-        wave_spawn(wave, FLARE, 12, 16, 1, 1.0, 1, 40, 0.0, 0.0),
-        wave_spawn(wave, DAGGER, 11, u32::MAX, 2, 1.7, 1, 4, 0.0, 25.0),
-        wave_spawn(wave, PULSAR, 13, u32::MAX, 3, 0.5, 1, 25, 0.0, 0.0),
-        wave_spawn(wave, MACE, 7, 30, 3, 2.0, 1, 40, 0.0, 0.0),
-        wave_spawn(wave, DAGGER, 12, u32::MAX, 2, 1.0, 4, 14, 0.0, 20.0),
-        wave_spawn(wave, MACE, 28, 40, 3, 1.0, 1, 40, 0.0, 20.0),
-        wave_spawn_with_effect(wave, SPIROCT, 45, u32::MAX, 3, 1.0, 1, 10, 100.0, 30.0, 13),
-        // pulsar@120 overdrive: no explicit max (Java default 40).
-        wave_spawn_with_effect(wave, PULSAR, 120, u32::MAX, 2, 3.0, 5, 40, 0.0, 0.0, 13),
-        wave_spawn(wave, FLARE, 16, u32::MAX, 2, 1.0, 1, 20, 0.0, 20.0),
-        wave_spawn_with_effect(wave, QUASAR, 82, u32::MAX, 3, 3.0, 4, 40, 0.0, 30.0, 13),
-        // pulsar@41 carries 640 flat shields and NO status effect.
-        wave_spawn(wave, PULSAR, 41, u32::MAX, 5, 3.0, 1, 25, 640.0, 0.0),
-        wave_spawn(wave, FORTRESS, 40, u32::MAX, 5, 2.0, 2, 20, 0.0, 30.0),
-        // nova@35 / dagger@42 have no unitScaling (Java `never`): constant
-        // amounts, modeled with an effectively infinite scaling. Official
-        // Waves.java also stamps items blastCompound x60 / pyratite x100
-        // (SpawnGroup.items); units carry the stack and drop it on death (M9).
-        wave_spawn_with_effect_and_items(
-            wave,
-            NOVA,
-            35,
-            60,
-            3,
-            1_000_000_000.0,
-            4,
-            40,
-            0.0,
-            0.0,
-            13,
-            vec![(14, 60)],
-        ),
-        wave_spawn_with_effect_and_items(
-            wave,
-            DAGGER,
-            42,
-            130,
-            3,
-            1_000_000_000.0,
-            4,
-            30,
-            0.0,
-            0.0,
-            13,
-            vec![(15, 100)],
-        ),
-        wave_spawn(wave, HORIZON, 40, u32::MAX, 2, 2.0, 2, 40, 0.0, 20.0),
-        wave_spawn_with_effect(wave, FLARE, 50, u32::MAX, 5, 3.0, 4, 20, 100.0, 10.0, 13),
-        wave_spawn(wave, ZENITH, 50, u32::MAX, 5, 3.0, 2, 16, 0.0, 30.0),
-        wave_spawn(wave, NOVA, 53, u32::MAX, 4, 3.0, 2, 40, 0.0, 30.0),
-        wave_spawn(wave, ATRAX, 31, u32::MAX, 3, 1.0, 4, 40, 0.0, 10.0),
-        wave_spawn(wave, SCEPTER, 41, u32::MAX, 30, 1.0, 1, 40, 0.0, 30.0),
-        wave_spawn(wave, REIGN, 81, u32::MAX, 40, 1.0, 1, 40, 0.0, 30.0),
-        wave_spawn(wave, ANTUMBRA, 120, u32::MAX, 40, 1.0, 1, 40, 0.0, 30.0),
-        wave_spawn(wave, VELA, 100, u32::MAX, 30, 1.0, 1, 40, 0.0, 30.0),
-        wave_spawn(wave, CORVUS, 145, u32::MAX, 35, 1.0, 1, 40, 100.0, 30.0),
-        wave_spawn(wave, HORIZON, 90, u32::MAX, 4, 3.0, 2, 40, 40.0, 30.0),
-        wave_spawn(wave, TOXOPID, 210, u32::MAX, 35, 1.0, 1, 40, 1000.0, 35.0),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        groups.push(group);
-    }
-    groups
+    groups_at(wave, spawns::stock())
 }
-
-// ---------------------------------------------------------------------------
-// Wave rules parsed from the loaded map's `Rules` JSON (authority:
-// core/src/mindustry/game/Rules.java + SpawnGroup.java v158.1). When the map
-// defines `spawns`, `spawn_wave` uses these instead of the bundled maze table.
 
 /// Default `Rules.waveSpacing`: 2 * Time.toMinutes = 7200 ticks (2 min).
 pub(crate) const DEFAULT_WAVE_SPACING: f32 = 2.0 * 60.0 * 60.0;
@@ -243,8 +81,8 @@ pub(crate) const DEFAULT_INITIAL_WAVE_SPACING: f32 = DEFAULT_WAVE_SPACING * 2.0;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MapSpawnGroup {
     pub(crate) unit_type: i16,
-    pub(crate) begin: u32,
-    pub(crate) end: u32,
+    pub(crate) begin: i32,
+    pub(crate) end: i32,
     pub(crate) spacing: u32,
     pub(crate) max: u32,
     pub(crate) scaling: f32,
@@ -271,8 +109,14 @@ pub(crate) struct MapSpawnGroup {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaveRules {
     pub(crate) spawn_groups: Vec<MapSpawnGroup>,
+    /// An empty global override removes waves. Empty map tags select stock waves.
+    pub(crate) empty_spawn_override: bool,
     pub(crate) wave_spacing: f32,
+    /// Effective first countdown used by the simulation.
     pub(crate) initial_wave_spacing: f32,
+    /// Preserve the wire sentinel. Java resolves non-positive values only
+    /// when it initializes the countdown, without rewriting Rules.
+    pub(crate) initial_wave_spacing_setting: f32,
     /// Official Rules.java gameplay multipliers applied by the server.
     pub(crate) build_speed_multiplier: f32,
     pub(crate) unit_mine_speed_multiplier: f32,
@@ -326,6 +170,8 @@ pub(crate) struct WaveRules {
     /// content bans that gate placement. `isBanned(block)` is
     /// `blockWhitelist != bannedBlocks.contains(block)`.
     pub(crate) banned_blocks: Vec<i16>,
+    pub(crate) revealed_blocks: Vec<i16>,
+    pub(crate) hide_banned_blocks: bool,
     pub(crate) block_whitelist: bool,
     /// Rules.bannedUnits + Rules.unitWhitelist (Rules.java:189/146): content
     /// bans that gate wave spawns and unit production.
@@ -364,6 +210,9 @@ pub(crate) struct WaveRules {
     pub(crate) editor: bool,
     /// Rules.env (Rules.java): map environment flags for core compatibility.
     pub(crate) env: i32,
+    pub(crate) planet: String,
+    pub(crate) weather: Vec<crate::game::weather::Schedule>,
+    pub(crate) attributes: std::collections::BTreeMap<String, f32>,
     pub(crate) unit_cost_multiplier: f32,
     pub(crate) build_cost_multiplier: f32,
     pub(crate) deconstruct_refund_multiplier: f32,
@@ -372,10 +221,16 @@ pub(crate) struct WaveRules {
     pub(crate) air_use_spawns: bool,
     pub(crate) random_wave_ai: bool,
     pub(crate) limit_map_area: bool,
+    pub(crate) disable_outside_area: bool,
+    pub(crate) border_darkness: bool,
     pub(crate) limit_x: i32,
     pub(crate) limit_y: i32,
     pub(crate) limit_width: i32,
     pub(crate) limit_height: i32,
+    pub(crate) allow_environment_deconstruct: bool,
+    pub(crate) allow_edit_world_processors: bool,
+    pub(crate) disable_world_processors: bool,
+    pub(crate) world_processor_player_link: bool,
     pub(crate) logic_unit_control: bool,
     pub(crate) logic_unit_build: bool,
     pub(crate) logic_unit_deconstruct: bool,
@@ -387,14 +242,23 @@ pub(crate) struct WaveRules {
     pub(crate) waves_spawn_at_cores: bool,
     /// Rules.onlyDepositCore (Rules.java:131, default false).
     pub(crate) only_deposit_core: bool,
+    /// Includes storage blocks belonging to the shared team inventory.
+    pub(crate) allow_core_unloaders: bool,
+    /// Per-player deposit cooldown in seconds, including live Rules updates.
+    pub(crate) item_deposit_cooldown: f32,
+    /// Neutralize the eliminated team after it loses the last PvP core.
+    pub(crate) cleanup_dead_teams: bool,
     /// Rules.coreDestroyClear (Rules.java:137, default false).
     pub(crate) core_destroy_clear: bool,
+    pub(crate) core_capture: bool,
     /// Rules.damageExplosions (Rules.java:65, default true).
     pub(crate) damage_explosions: bool,
     /// Rules.derelictRepair (Rules.java:53, default true).
     pub(crate) derelict_repair: bool,
     /// Rules.objectiveTimerMultiplier (Rules.java:121, default 1).
     pub(crate) objective_timer_multiplier: f32,
+    pub(crate) objectives: std::sync::Arc<Vec<objectives::Objective>>,
+    pub(crate) objective_flags: std::collections::BTreeSet<String>,
     /// Rules.unitCapVariable (Rules.java:75, default true).
     pub(crate) unit_cap_variable: bool,
     /// Rules.polygonCoreProtection (Rules.java:127, default false).
@@ -403,6 +267,10 @@ pub(crate) struct WaveRules {
     pub(crate) place_range_check: bool,
     /// Rules.lighting (Rules.java:207, default false).
     pub(crate) lighting: bool,
+    /// Absent colors preserve the native default's exact 0.99 alpha.
+    pub(crate) ambient_light: Option<[f32; 4]>,
+    pub(crate) pause_disabled: bool,
+    pub(crate) music_volume: f32,
     /// Rules.unitLight (v160.5, default true).
     pub(crate) unit_light: bool,
     /// Rules.coreBuildAndConfig (v160.5, default false).
@@ -417,8 +285,10 @@ impl Default for WaveRules {
     fn default() -> Self {
         WaveRules {
             spawn_groups: Vec::new(),
+            empty_spawn_override: false,
             wave_spacing: DEFAULT_WAVE_SPACING,
             initial_wave_spacing: DEFAULT_INITIAL_WAVE_SPACING,
+            initial_wave_spacing_setting: 0.0,
             build_speed_multiplier: 1.0,
             unit_mine_speed_multiplier: 1.0,
             block_health_multiplier: 1.0,
@@ -444,6 +314,8 @@ impl Default for WaveRules {
             default_team: 1,
             possession_allowed: true,
             banned_blocks: Vec::new(),
+            revealed_blocks: Vec::new(),
+            hide_banned_blocks: false,
             block_whitelist: false,
             banned_units: Vec::new(),
             unit_whitelist: false,
@@ -458,6 +330,9 @@ impl Default for WaveRules {
             block_limits: std::collections::HashMap::new(),
             editor: false,
             env: crate::game::unit_types::RULES_ENV_DEFAULT,
+            planet: String::from("serpulo"),
+            weather: Vec::new(),
+            attributes: Default::default(),
             unit_cost_multiplier: 1.0,
             build_cost_multiplier: 1.0,
             deconstruct_refund_multiplier: 0.5,
@@ -466,10 +341,16 @@ impl Default for WaveRules {
             air_use_spawns: false,
             random_wave_ai: false,
             limit_map_area: false,
+            disable_outside_area: true,
+            border_darkness: true,
             limit_x: 0,
             limit_y: 0,
-            limit_width: 0,
-            limit_height: 0,
+            limit_width: 1,
+            limit_height: 1,
+            allow_environment_deconstruct: false,
+            allow_edit_world_processors: false,
+            disable_world_processors: false,
+            world_processor_player_link: true,
             logic_unit_control: true,
             logic_unit_build: true,
             logic_unit_deconstruct: false,
@@ -478,14 +359,23 @@ impl Default for WaveRules {
             drag_multiplier: 1.0,
             waves_spawn_at_cores: true,
             only_deposit_core: false,
+            allow_core_unloaders: true,
+            item_deposit_cooldown: 0.5,
+            cleanup_dead_teams: true,
             core_destroy_clear: false,
+            core_capture: false,
             damage_explosions: true,
             derelict_repair: true,
             objective_timer_multiplier: 1.0,
+            objectives: Default::default(),
+            objective_flags: Default::default(),
             unit_cap_variable: true,
             polygon_core_protection: false,
             place_range_check: false,
             lighting: false,
+            ambient_light: None,
+            pause_disabled: false,
+            music_volume: 1.,
             unit_light: true,
             core_build_and_config: false,
             static_fog: true,
@@ -495,7 +385,7 @@ impl Default for WaveRules {
 }
 
 /// Shared default TeamRule instance (all official defaults).
-pub(crate) static DEFAULT_TEAM_RULE: TeamRule = TeamRule {
+const DEFAULT_TEAM_RULE: TeamRule = TeamRule {
     protect_cores: true,
     check_placement: true,
     cheat: false,
@@ -504,6 +394,7 @@ pub(crate) static DEFAULT_TEAM_RULE: TeamRule = TeamRule {
     prebuild_ai: false,
     build_ai: false,
     build_ai_tier: 1.0,
+    ai_core_spawn: true,
     rts_ai: false,
     rts_min_squad: 4,
     rts_max_squad: 50,
@@ -521,10 +412,46 @@ pub(crate) static DEFAULT_TEAM_RULE: TeamRule = TeamRule {
     unit_crash_damage_multiplier: 1.0,
 };
 
+fn parse_attributes(
+    value: &serde_json::Value,
+) -> Result<std::collections::BTreeMap<String, f32>, &'static str> {
+    let mut result = std::collections::BTreeMap::new();
+    for (name, v) in value.as_object().ok_or("expected an attribute object")? {
+        if !matches!(
+            name.as_str(),
+            "heat" | "spores" | "water" | "oil" | "light" | "sand" | "steam"
+        ) {
+            return Err("unknown attribute");
+        }
+        let amount = v
+            .as_f64()
+            .map(|x| x as f32)
+            .filter(|x| x.is_finite())
+            .ok_or("expected a finite attribute")?;
+        if amount != 0.0 {
+            result.insert(name.clone(), amount);
+        }
+    }
+    Ok(result)
+}
+
 impl WaveRules {
+    pub(crate) fn attribute(&self, name: &str) -> f32 {
+        self.attributes.get(name).copied().unwrap_or_default()
+    }
+
     /// Official `Rules.teams.get(team)` — the per-team rule or the default.
     pub(crate) fn team_rule(&self, team: u8) -> &TeamRule {
-        self.team_rules.get(&team).unwrap_or(&DEFAULT_TEAM_RULE)
+        const DERELICT: TeamRule = TeamRule {
+            protect_cores: false,
+            check_placement: false,
+            ..DEFAULT_TEAM_RULE
+        };
+        self.team_rules.get(&team).unwrap_or(if team == 0 {
+            &DERELICT
+        } else {
+            &DEFAULT_TEAM_RULE
+        })
     }
 
     /// Official `Rules.enemyCoreBuildRadius(team)`
@@ -569,7 +496,9 @@ impl WaveRules {
         if pvp {
             return false;
         }
-        (self.waves_enabled || mode == crate::state::game_state::GameMode::Attack)
+        (self.waves_enabled
+            || self.attack_mode
+            || mode == crate::state::game_state::GameMode::Attack)
             && team != self.default_team
     }
 
@@ -606,9 +535,9 @@ impl WaveRules {
         false
     }
 
-    /// Official `Team.isAI()` (Team.java:112): derelict (0) or wave AI team.
+    /// Team.isAI depends on live Rules, including a change to PvP.
     pub(crate) fn is_ai_team(&self, team: u8) -> bool {
-        team == 0 || team == 2 || (self.wave_team == team && self.wave_team != self.default_team)
+        (self.waves_enabled || self.attack_mode) && team != self.default_team && !self.pvp
     }
 }
 
@@ -616,39 +545,24 @@ impl WaveRules {
     /// Official `Map.rules()`: when the map defines no spawns, fall back to
     /// the bundled default wave table (`Vars.waves.get()`).
     pub(crate) fn is_default(&self) -> bool {
-        self.spawn_groups.is_empty()
+        self.spawn_groups.is_empty() && !self.empty_spawn_override
+    }
+
+    pub(crate) fn apply_map_spawns(&mut self) {
+        if self.spawn_groups.is_empty() {
+            self.spawn_groups = spawns::stock().to_vec();
+        }
+        self.empty_spawn_override = false;
     }
 }
 
-/// Status effect id by official content name (`StatusEffects.java` v158.1,
-/// ids match `src/game/status_effects.tsv`).
 pub(crate) fn status_effect_id_by_name(name: &str) -> i16 {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "burning" => 1,
-        "freezing" => 2,
-        "unmoving" => 3,
-        "slow" => 4,
-        "fast" => 5,
-        "wet" => 6,
-        "muddy" => 7,
-        "melting" => 8,
-        "sapped" => 9,
-        "electrified" => 10,
-        "spore-slowed" => 11,
-        "tarred" => 12,
-        "overdrive" => 13,
-        "overclock" => 14,
-        "shielded" => 15,
-        "boss" => 16,
-        "shocked" => 17,
-        "blasted" => 18,
-        "corroded" => 19,
-        "disarmed" => 20,
-        "invincible" => 21,
-        "dynamic" => 22,
-        // "none" and unknown effects leave the unit without a status.
-        _ => -1,
-    }
+    let name = name.trim();
+    (1..=crate::game::status::STATUS_DYNAMIC)
+        .find(|id| {
+            crate::game::status::status_name(*id).is_some_and(|s| s.eq_ignore_ascii_case(name))
+        })
+        .unwrap_or(-1)
 }
 
 /// Official `Rules.TeamRule` (Rules.java:343) subset that affects server
@@ -661,17 +575,13 @@ pub(crate) struct TeamRule {
     pub(crate) cheat: bool,
     pub(crate) fill_items: bool,
     pub(crate) infinite_resources: bool,
-    /// Official `TeamRule.prebuildAi` (Rules.java:357).
-    /// P1-E1: **DEFERRED BREADTH** — BlockIndexer / BuilderAI / Logic core
-    /// spawn; no prebuild subsystem in the server port.
+    /// Creates one flagged construction unit for each core.
     pub(crate) prebuild_ai: bool,
-    /// Official `TeamRule.buildAi` (Rules.java:360).
-    /// P1-E1: **DEFERRED BREADTH** — BaseBuilderAI (gated by `!pvp` in
-    /// Logic.java:555); no builder-AI tick in the server port.
+    /// Enables resource replenishment and base design outside PvP.
     pub(crate) build_ai: bool,
-    /// Official `TeamRule.buildAiTier` default 1 (Rules.java:362).
-    /// P1-E1: **DEFERRED BREADTH** — BaseBuilderAI place interval.
+    /// Interpolates the base design interval between twelve and two ticks.
     pub(crate) build_ai_tier: f32,
+    pub(crate) ai_core_spawn: bool,
     /// Official `TeamRule.rtsAi` (Rules.java:365).
     /// **PARITY** — `UnitType.controller` plus `assignSquads`/`handleSquad`
     /// when this flag is set; GroundAI/FlyingAI otherwise.
@@ -709,6 +619,7 @@ impl Default for TeamRule {
             prebuild_ai: false,
             build_ai: false,
             build_ai_tier: 1.0,
+            ai_core_spawn: true,
             rts_ai: false,
             rts_min_squad: 4,
             rts_max_squad: 50,
@@ -754,6 +665,7 @@ impl TeamRule {
             prebuild_ai: flag("prebuildAi", false),
             build_ai: flag("buildAi", false),
             build_ai_tier: mult("buildAiTier", 1.0),
+            ai_core_spawn: flag("aiCoreSpawn", true),
             rts_ai: flag("rtsAi", false),
             rts_min_squad: value
                 .get("rtsMinSquad")
@@ -778,6 +690,271 @@ impl TeamRule {
             extra_core_build_radius: mult("extraCoreBuildRadius", 0.0),
             unit_crash_damage_multiplier: mult("unitCrashDamageMultiplier", 1.0),
         }
+    }
+}
+
+fn ambient_color(value: &serde_json::Value) -> Option<[f32; 4]> {
+    if let Some(hex) = value.as_str() {
+        let hex = hex.strip_prefix('#').unwrap_or(hex);
+        if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let n = u32::from_str_radix(hex, 16).ok()?;
+        let rgba = if hex.len() == 6 { n << 8 | 255 } else { n };
+        return Some(rgba.to_be_bytes().map(|v| f32::from(v) / 255.));
+    }
+    let rgb = value.as_object()?;
+    let mut color = [0.; 4];
+    for (i, name) in ["r", "g", "b", "a"].iter().enumerate() {
+        if let Some(v) = rgb.get(*name) {
+            let component = v.as_f64()? as f32;
+            if !(0. ..=1.).contains(&component) {
+                return None;
+            }
+            color[i] = component;
+        }
+    }
+    Some(color)
+}
+
+impl WaveRules {
+    /// The runtime and persisted operator paths share one typed assignment.
+    /// Validation completes before replacing even an array or nested team map.
+    pub(crate) fn set_global_rule(
+        &mut self,
+        key: &str,
+        value: &serde_json::Value,
+    ) -> Result<(), &'static str> {
+        let flag = || value.as_bool().ok_or("expected a boolean");
+        let number = || value.as_f64().map(|n| n as f32).filter(|n| n.is_finite());
+        let integer = || {
+            value
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or("expected a 32-bit integer")
+        };
+        let team = || {
+            value
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or("expected a team ID")
+        };
+        let names = || value.as_array().ok_or("expected an array of content names");
+        match key {
+            "waveSpacing" => {
+                self.wave_spacing = number()
+                    .filter(|v| *v > 0.0 && (*v * 2.0).is_finite())
+                    .ok_or("expected a positive wave interval")?
+            }
+            "initialWaveSpacing" => {
+                self.initial_wave_spacing_setting = number().ok_or("expected a finite number")?
+            }
+            "buildSpeedMultiplier" => {
+                self.build_speed_multiplier = number().ok_or("expected a finite number")?
+            }
+            "unitMineSpeedMultiplier" => {
+                self.unit_mine_speed_multiplier = number().ok_or("expected a finite number")?
+            }
+            "blockHealthMultiplier" => {
+                self.block_health_multiplier = number().ok_or("expected a finite number")?
+            }
+            "blockDamageMultiplier" => {
+                self.block_damage_multiplier = number().ok_or("expected a finite number")?
+            }
+            "unitDamageMultiplier" => {
+                self.unit_damage_multiplier = number().ok_or("expected a finite number")?
+            }
+            "unitHealthMultiplier" => {
+                self.unit_health_multiplier = number().ok_or("expected a finite number")?
+            }
+            "infiniteResources" => self.infinite_resources = flag()?,
+            "coreIncinerates" => self.core_incinerates = flag()?,
+            "reactorExplosions" => self.reactor_explosions = flag()?,
+            "fire" => self.fires_enabled = flag()?,
+            "canGameOver" => self.can_game_over = flag()?,
+            "instantBuild" => self.instant_build = flag()?,
+            "allowEditRules" => self.allow_edit_rules = flag()?,
+            "pvp" => self.pvp = flag()?,
+            "waves" => self.waves_enabled = flag()?,
+            "waveTimer" => self.wave_timer = flag()?,
+            "waveSending" => self.wave_sending = flag()?,
+            "waitEnemies" => self.wait_enemies = flag()?,
+            "attackMode" => self.attack_mode = flag()?,
+            "unitBuildSpeedMultiplier" => {
+                self.unit_build_speed_multiplier = number().ok_or("expected a finite number")?
+            }
+            "winWave" => self.win_wave = integer()?,
+            "waveTeam" => self.wave_team = team()?,
+            "defaultTeam" => self.default_team = team()?,
+            "possessionAllowed" => self.possession_allowed = flag()?,
+            "blockWhitelist" => self.block_whitelist = flag()?,
+            "unitWhitelist" => self.unit_whitelist = flag()?,
+            "enemyCoreBuildRadius" => {
+                self.enemy_core_build_radius = number()
+                    .filter(|v| *v >= 0.0)
+                    .ok_or("expected a non-negative radius")?
+            }
+            "dropZoneRadius" => {
+                self.drop_zone_radius = number()
+                    .filter(|v| *v >= 0.0)
+                    .ok_or("expected a non-negative radius")?
+            }
+            "fog" => self.fog = flag()?,
+            "unitCap" => self.unit_cap = integer()?,
+            "disableUnitCap" => self.disable_unit_cap = flag()?,
+            "unitFactoryActivationDelay" => {
+                self.unit_factory_activation_delay = number().ok_or("expected a finite number")?
+            }
+            "editor" => self.editor = flag()?,
+            "env" => self.env = integer()?,
+            "spawns" => {
+                let groups = spawns::editor(value)?;
+                self.empty_spawn_override = groups.is_empty();
+                self.spawn_groups = groups;
+            }
+            "objectives" => self.objectives = objectives::editor(value)?,
+            "objectiveFlags" => self.objective_flags = objectives::editor_flags(value)?,
+            "weather" => self.weather = crate::game::weather::schedules(value, true)?,
+            "attributes" => self.attributes = parse_attributes(value)?,
+            "unitCostMultiplier" => {
+                self.unit_cost_multiplier = number().ok_or("expected a finite number")?
+            }
+            "buildCostMultiplier" => {
+                self.build_cost_multiplier = number().ok_or("expected a finite number")?
+            }
+            "deconstructRefundMultiplier" => {
+                self.deconstruct_refund_multiplier = number().ok_or("expected a finite number")?
+            }
+            "solarMultiplier" => {
+                self.solar_multiplier = number().ok_or("expected a finite number")?
+            }
+            "unitCrashDamageMultiplier" => {
+                self.unit_crash_damage_multiplier = number().ok_or("expected a finite number")?
+            }
+            "airUseSpawns" => self.air_use_spawns = flag()?,
+            "randomWaveAI" => self.random_wave_ai = flag()?,
+            "borderDarkness" => self.border_darkness = flag()?,
+            "limitMapArea" => self.limit_map_area = flag()?,
+            "disableOutsideArea" => self.disable_outside_area = flag()?,
+            "limitX" => self.limit_x = integer()?,
+            "limitY" => self.limit_y = integer()?,
+            "limitWidth" => self.limit_width = integer()?,
+            "limitHeight" => self.limit_height = integer()?,
+            "allowEnvironmentDeconstruct" => self.allow_environment_deconstruct = flag()?,
+            "allowEditWorldProcessors" => self.allow_edit_world_processors = flag()?,
+            "disableWorldProcessors" => self.disable_world_processors = flag()?,
+            "worldProcessorPlayerLink" => self.world_processor_player_link = flag()?,
+            "logicUnitControl" => self.logic_unit_control = flag()?,
+            "logicUnitBuild" => self.logic_unit_build = flag()?,
+            "logicUnitDeconstruct" => self.logic_unit_deconstruct = flag()?,
+            "unitPayloadUpdate" => self.unit_payload_update = flag()?,
+            "unitPayloadsExplode" => self.unit_payload_explode = flag()?,
+            "dragMultiplier" => {
+                self.drag_multiplier = number().ok_or("expected a finite number")?
+            }
+            "wavesSpawnAtCores" => self.waves_spawn_at_cores = flag()?,
+            "onlyDepositCore" => self.only_deposit_core = flag()?,
+            "allowCoreUnloaders" => self.allow_core_unloaders = flag()?,
+            "itemDepositCooldown" => {
+                self.item_deposit_cooldown = number().ok_or("expected a finite number")?
+            }
+            "cleanupDeadTeams" => self.cleanup_dead_teams = flag()?,
+            "coreDestroyClear" => self.core_destroy_clear = flag()?,
+            "coreCapture" => self.core_capture = flag()?,
+            "damageExplosions" => self.damage_explosions = flag()?,
+            "derelictRepair" => self.derelict_repair = flag()?,
+            "objectiveTimerMultiplier" => {
+                self.objective_timer_multiplier = number().ok_or("expected a finite number")?
+            }
+            "unitCapVariable" => self.unit_cap_variable = flag()?,
+            "polygonCoreProtection" => self.polygon_core_protection = flag()?,
+            "placeRangeCheck" => self.place_range_check = flag()?,
+            "lighting" => self.lighting = flag()?,
+            "ambientLight" => {
+                self.ambient_light =
+                    Some(ambient_color(value).ok_or("expected an RGB or RGBA color")?)
+            }
+            "pauseDisabled" => self.pause_disabled = flag()?,
+            "musicVolume" => self.music_volume = number().ok_or("expected a finite number")?,
+            "unitLight" => self.unit_light = flag()?,
+            "coreBuildAndConfig" => self.core_build_and_config = flag()?,
+            "staticFog" => self.static_fog = flag()?,
+            "ghostBlocks" => self.ghost_blocks = flag()?,
+            "loadout" => self.loadout = parse_loadout(value).ok_or("invalid item stacks")?,
+            "hideBannedBlocks" => self.hide_banned_blocks = flag()?,
+            "bannedBlocks" | "revealedBlocks" => {
+                let blocks = names()?
+                    .iter()
+                    .map(|v| {
+                        v.as_str()
+                            .and_then(crate::game::block_names::block_id_from_name)
+                            .ok_or("unknown block")
+                    })
+                    .collect::<Result<_, _>>()?;
+                if key == "bannedBlocks" {
+                    self.banned_blocks = blocks;
+                } else {
+                    self.revealed_blocks = blocks;
+                }
+            }
+            "bannedUnits" => {
+                self.banned_units = names()?
+                    .iter()
+                    .map(|v| v.as_str().and_then(parse_unit_type).ok_or("unknown unit"))
+                    .collect::<Result<_, _>>()?
+            }
+            "blockLimits" => {
+                self.block_limits = value
+                    .as_object()
+                    .ok_or("expected block limits")?
+                    .iter()
+                    .map(|(name, count)| {
+                        let id = crate::game::block_names::block_id_from_name(name)
+                            .ok_or("unknown block")?;
+                        let limit = count
+                            .as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .ok_or("invalid block limit")?;
+                        Ok((id, limit))
+                    })
+                    .collect::<Result<_, &'static str>>()?
+            }
+            "teams" => {
+                let mut updated = self.team_rules.clone();
+                for (id, fields) in value.as_object().ok_or("expected team rules")? {
+                    let id = id.parse::<u8>().map_err(|_| "invalid team ID")?;
+                    let mut merged = serde_json::Map::new();
+                    overlay_team_rule(&mut merged, self.team_rule(id));
+                    for (field, input) in fields.as_object().ok_or("invalid team rule")? {
+                        let Some(current) = merged.get_mut(field) else {
+                            return Err("unknown team rule");
+                        };
+                        let valid = if current.is_boolean() {
+                            input.is_boolean()
+                        } else if current.is_i64() {
+                            input.as_i64().is_some_and(|n| i32::try_from(n).is_ok())
+                        } else {
+                            input.as_f64().is_some_and(|n| (n as f32).is_finite())
+                        };
+                        if !valid {
+                            return Err("invalid team rule value");
+                        }
+                        *current = input.clone();
+                    }
+                    updated.insert(id, TeamRule::from_json(&serde_json::Value::Object(merged)));
+                }
+                self.team_rules = updated;
+            }
+            _ => return Err("unsupported rule"),
+        }
+        if matches!(key, "initialWaveSpacing" | "waveSpacing") {
+            self.initial_wave_spacing = if self.initial_wave_spacing_setting > 0.0 {
+                self.initial_wave_spacing_setting
+            } else {
+                self.wave_spacing * 2.0
+            };
+        }
+        Ok(())
     }
 }
 
@@ -856,20 +1033,23 @@ pub(crate) fn parse_spawn_group(value: &serde_json::Value) -> SpawnGroupParse {
     let unit_amount = integer("unitAmount", integer("amount", 1)).max(0) as u32;
     SpawnGroupParse::Supported(MapSpawnGroup {
         unit_type,
-        begin: integer("begin", 0).max(0) as u32,
-        end: if end >= i32::MAX as i64 {
-            u32::MAX
-        } else {
-            end.max(0) as u32
-        },
+        // Generated campaign groups can start before wave zero. The
+        // negative offset still affects spacing, counts and shields.
+        begin: integer("begin", 0).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        end: end.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
         spacing: integer("spacing", 1).max(1) as u32,
         // ASTRA W04: max=0 is a valid "spawn nobody" value; do not raise it.
         max: integer("max", 40).max(0) as u32,
         scaling: value
             .get("scaling")
             .or_else(|| value.get("unitScaling"))
-            .and_then(serde_json::Value::as_f64)
-            .map(|scaling| scaling as f32)
+            .and_then(|v| match v.as_str() {
+                // Arc reads these strings with JsonValue.getFloat. A group
+                // with infinite scaling keeps the initial amount forever.
+                Some("Infinity") => Some(f32::INFINITY),
+                Some("-Infinity") => Some(f32::NEG_INFINITY),
+                _ => v.as_f64().map(|n| n as f32),
+            })
             .unwrap_or(i32::MAX as f32),
         shields: value
             .get("shields")
@@ -908,11 +1088,9 @@ pub(crate) fn parse_spawn_group(value: &serde_json::Value) -> SpawnGroupParse {
 fn parse_spawn_effect(value: Option<&serde_json::Value>) -> i16 {
     match value {
         Some(serde_json::Value::String(name)) => status_effect_id_by_name(name),
-        Some(serde_json::Value::Number(n)) => match n.as_i64() {
-            Some(8) => 16, // historical boss id
-            Some(id) => i16::try_from(id).unwrap_or(-1),
-            None => -1,
-        },
+        // SpawnGroup.read recognizes only the historical boss number.
+        // Other old ordinals are unrelated to the current content IDs.
+        Some(serde_json::Value::Number(n)) if n.as_i64() == Some(8) => 16,
         _ => -1,
     }
 }
@@ -949,7 +1127,7 @@ fn parse_item_stack(stack: &serde_json::Value) -> Option<(i16, i32)> {
 
 /// Projects live `WaveRules` onto the map's original Rules JSON.
 ///
-/// Uninterpreted keys (`spawns`, `class` hints, unknown TeamRule fields,
+/// Uninterpreted keys (`class` hints, unknown TeamRule fields,
 /// tags) stay on the original object. Every field the authority interprets
 /// is written from `rules` so join, SetRules and MSAV export share one
 /// document. Nested `teams` objects are merged field-by-field: a partial
@@ -960,7 +1138,11 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
         _ => serde_json::Map::new(),
     };
     insert_f32(&mut root, "waveSpacing", rules.wave_spacing);
-    insert_f32(&mut root, "initialWaveSpacing", rules.initial_wave_spacing);
+    insert_f32(
+        &mut root,
+        "initialWaveSpacing",
+        rules.initial_wave_spacing_setting,
+    );
     insert_f32(
         &mut root,
         "buildSpeedMultiplier",
@@ -1031,6 +1213,41 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     );
     insert_bool(&mut root, "editor", rules.editor);
     insert_i64(&mut root, "env", i64::from(rules.env));
+    if !rules.is_default() {
+        root.insert(
+            "spawns".into(),
+            serde_json::Value::Array(rules.spawn_groups.iter().map(MapSpawnGroup::json).collect()),
+        );
+    }
+    if !rules.objectives.is_empty()
+        || root.contains_key("objectives")
+        || root.contains_key("mapObjectives")
+    {
+        root.remove("mapObjectives");
+        root.insert(
+            "objectives".into(),
+            serde_json::Value::Array(rules.objectives.iter().map(|entry| entry.json()).collect()),
+        );
+    }
+    if !rules.objective_flags.is_empty() || root.contains_key("objectiveFlags") {
+        root.insert(
+            "objectiveFlags".into(),
+            serde_json::json!({"values":&rules.objective_flags}),
+        );
+    }
+    if !rules.weather.is_empty() || root.contains_key("weather") {
+        root.insert(
+            "weather".into(),
+            serde_json::Value::Array(rules.weather.iter().map(|w| w.json()).collect()),
+        );
+    }
+    if !rules.attributes.is_empty() || root.contains_key("attributes") {
+        let mut values = serde_json::Map::new();
+        for (name, amount) in &rules.attributes {
+            insert_f32(&mut values, name, *amount);
+        }
+        root.insert("attributes".to_string(), serde_json::Value::Object(values));
+    }
     insert_f32(&mut root, "unitCostMultiplier", rules.unit_cost_multiplier);
     insert_f32(
         &mut root,
@@ -1050,11 +1267,28 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     );
     insert_bool(&mut root, "airUseSpawns", rules.air_use_spawns);
     insert_bool(&mut root, "randomWaveAI", rules.random_wave_ai);
+    insert_bool(&mut root, "borderDarkness", rules.border_darkness);
     insert_bool(&mut root, "limitMapArea", rules.limit_map_area);
+    insert_bool(&mut root, "disableOutsideArea", rules.disable_outside_area);
     insert_i64(&mut root, "limitX", i64::from(rules.limit_x));
     insert_i64(&mut root, "limitY", i64::from(rules.limit_y));
     insert_i64(&mut root, "limitWidth", i64::from(rules.limit_width));
     insert_i64(&mut root, "limitHeight", i64::from(rules.limit_height));
+    insert_bool(
+        &mut root,
+        "allowEditWorldProcessors",
+        rules.allow_edit_world_processors,
+    );
+    insert_bool(
+        &mut root,
+        "disableWorldProcessors",
+        rules.disable_world_processors,
+    );
+    insert_bool(
+        &mut root,
+        "worldProcessorPlayerLink",
+        rules.world_processor_player_link,
+    );
     insert_bool(&mut root, "logicUnitControl", rules.logic_unit_control);
     insert_bool(&mut root, "logicUnitBuild", rules.logic_unit_build);
     insert_bool(
@@ -1067,7 +1301,15 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     insert_f32(&mut root, "dragMultiplier", rules.drag_multiplier);
     insert_bool(&mut root, "wavesSpawnAtCores", rules.waves_spawn_at_cores);
     insert_bool(&mut root, "onlyDepositCore", rules.only_deposit_core);
+    insert_bool(&mut root, "allowCoreUnloaders", rules.allow_core_unloaders);
+    insert_f32(
+        &mut root,
+        "itemDepositCooldown",
+        rules.item_deposit_cooldown,
+    );
+    insert_bool(&mut root, "cleanupDeadTeams", rules.cleanup_dead_teams);
     insert_bool(&mut root, "coreDestroyClear", rules.core_destroy_clear);
+    insert_bool(&mut root, "coreCapture", rules.core_capture);
     insert_bool(&mut root, "damageExplosions", rules.damage_explosions);
     insert_bool(&mut root, "derelictRepair", rules.derelict_repair);
     insert_f32(
@@ -1083,22 +1325,41 @@ pub(crate) fn serialize_live_rules_json(map_rules: &str, rules: &WaveRules) -> S
     );
     insert_bool(&mut root, "placeRangeCheck", rules.place_range_check);
     insert_bool(&mut root, "lighting", rules.lighting);
+    insert_bool(&mut root, "pauseDisabled", rules.pause_disabled);
+    insert_f32(&mut root, "musicVolume", rules.music_volume);
+    if let Some(color) = rules.ambient_light {
+        let packed = u32::from_be_bytes(color.map(|v| (v.clamp(0., 1.) * 255.) as u8));
+        root.insert(
+            "ambientLight".into(),
+            serde_json::Value::String(format!("{packed:08x}")),
+        );
+    }
     insert_bool(&mut root, "unitLight", rules.unit_light);
     insert_bool(&mut root, "coreBuildAndConfig", rules.core_build_and_config);
     insert_bool(&mut root, "staticFog", rules.static_fog);
     insert_bool(&mut root, "ghostBlocks", rules.ghost_blocks);
     root.insert("loadout".into(), serialize_loadout(&rules.loadout));
-    root.insert(
-        "bannedBlocks".into(),
-        serde_json::Value::Array(
-            rules
-                .banned_blocks
-                .iter()
-                .filter_map(|id| crate::game::block_names::block_name_from_id(*id))
-                .map(|name| serde_json::Value::String(name.to_string()))
-                .collect(),
-        ),
+    insert_bool(
+        &mut root,
+        "allowEnvironmentDeconstruct",
+        rules.allow_environment_deconstruct,
     );
+    insert_bool(&mut root, "hideBannedBlocks", rules.hide_banned_blocks);
+    for (key, blocks) in [
+        ("bannedBlocks", &rules.banned_blocks),
+        ("revealedBlocks", &rules.revealed_blocks),
+    ] {
+        root.insert(
+            key.into(),
+            serde_json::Value::Array(
+                blocks
+                    .iter()
+                    .filter_map(|id| crate::game::block_names::block_name_from_id(*id))
+                    .map(|name| serde_json::Value::String(name.to_owned()))
+                    .collect(),
+            ),
+        );
+    }
     root.insert(
         "bannedUnits".into(),
         serde_json::Value::Array(
@@ -1201,6 +1462,7 @@ fn overlay_team_rule(team: &mut serde_json::Map<String, serde_json::Value>, rule
     insert_bool(team, "prebuildAi", rule.prebuild_ai);
     insert_bool(team, "buildAi", rule.build_ai);
     insert_f32(team, "buildAiTier", rule.build_ai_tier);
+    insert_bool(team, "aiCoreSpawn", rule.ai_core_spawn);
     insert_bool(team, "rtsAi", rule.rts_ai);
     insert_i64(team, "rtsMinSquad", i64::from(rule.rts_min_squad));
     insert_i64(team, "rtsMaxSquad", i64::from(rule.rts_max_squad));
@@ -1434,25 +1696,33 @@ pub(crate) fn arc_json_to_strict(input: &str) -> String {
                 i += 1;
             }
             _ => {
+                // Arc's minimal format permits spaces, colons and even
+                // internal quotes in values. The writer escapes backslashes
+                // and line breaks before deciding whether it needs quotes.
                 let start = i;
                 while i < bytes.len()
-                    && !matches!(
-                        bytes[i] as char,
-                        '{' | '}' | '[' | ']' | ':' | ',' | '"' | ' ' | '\t' | '\n' | '\r'
-                    )
+                    && !matches!(bytes[i], b'}' | b']' | b',' | b'\n' | b'\r')
+                    && !(expecting_key && bytes[i] == b':')
                 {
                     i += 1;
                 }
-                let token = &input[start..i];
-                let literal =
-                    token.parse::<f64>().is_ok() || matches!(token, "true" | "false" | "null");
+                let token = input[start..i].trim_end();
+                // Only emit valid JSON numbers verbatim. Hex colors such as
+                // 00000000 and the Arc float Infinity must stay strings.
+                let literal = matches!(token, "true" | "false" | "null")
+                    || (matches!(bytes[start], b'-' | b'0'..=b'9')
+                        && serde_json::from_str::<serde_json::Number>(token).is_ok());
                 if expecting_key || !literal {
                     output.push('"');
-                    for ch in token.chars() {
-                        if ch == '"' || ch == '\\' {
+                    let mut chars = token.chars();
+                    while let Some(ch) = chars.next() {
+                        if ch == '"' {
                             output.push('\\');
                         }
                         output.push(ch);
+                        if ch == '\\' {
+                            output.extend(chars.next());
+                        }
                     }
                     output.push('"');
                 } else {
@@ -1479,10 +1749,19 @@ pub(crate) fn parse_wave_rules(rules_json: &str) -> WaveRules {
 /// log a warning); strict callers reject the map with the full diagnostic
 /// list instead of silently losing waves.
 pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<String>) {
+    parse_wave_rules_with_defaults(rules_json, &WaveRules::default())
+}
+
+/// Map.applyRules starts with the selected Gamemode and overlays fields
+/// explicitly present in the map, including explicit false and zero values.
+pub(crate) fn parse_wave_rules_with_defaults(
+    rules_json: &str,
+    defaults: &WaveRules,
+) -> (WaveRules, Vec<String>) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&arc_json_to_strict(rules_json))
     else {
         return (
-            WaveRules::default(),
+            defaults.clone(),
             vec!["rules JSON does not parse".to_string()],
         );
     };
@@ -1533,15 +1812,20 @@ pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<Strin
     (
         WaveRules {
             spawn_groups,
-            wave_spacing: spacing("waveSpacing", DEFAULT_WAVE_SPACING),
+            empty_spawn_override: value
+                .get("spawns")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(Vec::is_empty),
+            wave_spacing: spacing("waveSpacing", defaults.wave_spacing),
             // Logic.play() (Rules.java:151-153, Logic.java:268-273): the value
             // used for the first countdown is
             // `(initialWaveSpacing <= 0 ? waveSpacing * 2 : initialWaveSpacing)`
             // (a missing key is the Java default 0f, so maps that omit it also get
             // waveSpacing * 2). Resolve the EFFECTIVE value here so every runtime
             // consumer uses the same first-wave delay as the official server.
+            initial_wave_spacing_setting: mult("initialWaveSpacing", 0.0),
             initial_wave_spacing: {
-                let base = spacing("waveSpacing", DEFAULT_WAVE_SPACING);
+                let base = spacing("waveSpacing", defaults.wave_spacing);
                 let raw = spacing("initialWaveSpacing", base * 2.0);
                 if raw <= 0.0 {
                     base * 2.0
@@ -1549,7 +1833,7 @@ pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<Strin
                     raw
                 }
             },
-            build_speed_multiplier: mult("buildSpeedMultiplier", 1.0),
+            build_speed_multiplier: mult("buildSpeedMultiplier", defaults.build_speed_multiplier),
             unit_mine_speed_multiplier: mult("unitMineSpeedMultiplier", 1.0),
             block_health_multiplier: mult("blockHealthMultiplier", 1.0),
             block_damage_multiplier: mult("blockDamageMultiplier", 1.0),
@@ -1557,20 +1841,23 @@ pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<Strin
             unit_health_multiplier: mult("unitHealthMultiplier", 1.0),
             // Global factory speed multiplier (Rules.unitBuildSpeed);
             // Gamemode.pvp overrides it to 2.
-            unit_build_speed_multiplier: mult("unitBuildSpeedMultiplier", 1.0),
-            infinite_resources: flag("infiniteResources", false),
+            unit_build_speed_multiplier: mult(
+                "unitBuildSpeedMultiplier",
+                defaults.unit_build_speed_multiplier,
+            ),
+            infinite_resources: flag("infiniteResources", defaults.infinite_resources),
             core_incinerates: flag("coreIncinerates", true),
             reactor_explosions: flag("reactorExplosions", true),
             fires_enabled: flag("fire", true),
             can_game_over: flag("canGameOver", true),
-            instant_build: flag("instantBuild", false),
-            allow_edit_rules: flag("allowEditRules", false),
-            pvp: flag("pvp", false),
-            waves_enabled: flag("waves", false),
-            wave_timer: flag("waveTimer", true),
+            instant_build: flag("instantBuild", defaults.instant_build),
+            allow_edit_rules: flag("allowEditRules", defaults.allow_edit_rules),
+            pvp: flag("pvp", defaults.pvp),
+            waves_enabled: flag("waves", defaults.waves_enabled),
+            wave_timer: flag("waveTimer", defaults.wave_timer),
             wave_sending: flag("waveSending", true),
             wait_enemies: flag("waitEnemies", false),
-            attack_mode: flag("attackMode", false),
+            attack_mode: flag("attackMode", defaults.attack_mode),
             win_wave: value
                 .get("winWave")
                 .and_then(serde_json::Value::as_i64)
@@ -1591,6 +1878,19 @@ pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<Strin
                         .collect()
                 })
                 .unwrap_or_default(),
+            revealed_blocks: value
+                .get("revealedBlocks")
+                .and_then(serde_json::Value::as_array)
+                .map(|bans| {
+                    bans.iter()
+                        .filter_map(|ban| {
+                            ban.as_str()
+                                .and_then(crate::game::block_names::block_id_from_name)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            hide_banned_blocks: flag("hideBannedBlocks", false),
             block_whitelist: flag("blockWhitelist", false),
             banned_units: value
                 .get("bannedUnits")
@@ -1607,7 +1907,7 @@ pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<Strin
                 .and_then(serde_json::Value::as_f64)
                 .filter(|value| value.is_finite() && *value >= 0.0)
                 .map(|value| value as f32)
-                .unwrap_or(400.0),
+                .unwrap_or(defaults.enemy_core_build_radius),
             drop_zone_radius: value
                 .get("dropZoneRadius")
                 .and_then(serde_json::Value::as_f64)
@@ -1647,7 +1947,20 @@ pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<Strin
                 .max(0),
             disable_unit_cap: flag("disableUnitCap", false),
             unit_factory_activation_delay: mult("unitFactoryActivationDelay", 0.0),
-            editor: flag("editor", false),
+            editor: flag("editor", defaults.editor),
+            weather: value
+                .get("weather")
+                .and_then(|v| crate::game::weather::schedules(v, false).ok())
+                .unwrap_or_else(|| defaults.weather.clone()),
+            attributes: value
+                .get("attributes")
+                .and_then(|v| parse_attributes(v).ok())
+                .unwrap_or_default(),
+            planet: match value.get("planet") {
+                Some(serde_json::Value::Null) => "sun".into(),
+                Some(serde_json::Value::String(planet)) => planet.clone(),
+                _ => defaults.planet.clone(),
+            },
             env: value
                 .get("env")
                 .and_then(serde_json::Value::as_i64)
@@ -1669,13 +1982,15 @@ pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<Strin
                 })
                 .unwrap_or_default(),
             unit_cost_multiplier: mult("unitCostMultiplier", 1.0),
-            build_cost_multiplier: mult("buildCostMultiplier", 1.0),
+            build_cost_multiplier: mult("buildCostMultiplier", defaults.build_cost_multiplier),
             deconstruct_refund_multiplier: mult("deconstructRefundMultiplier", 0.5),
             solar_multiplier: mult("solarMultiplier", 1.0),
             unit_crash_damage_multiplier: mult("unitCrashDamageMultiplier", 1.0),
             air_use_spawns: flag("airUseSpawns", false),
             random_wave_ai: flag("randomWaveAI", false),
+            border_darkness: flag("borderDarkness", true),
             limit_map_area: flag("limitMapArea", false),
+            disable_outside_area: flag("disableOutsideArea", true),
             limit_x: value
                 .get("limitX")
                 .and_then(serde_json::Value::as_i64)
@@ -1690,12 +2005,25 @@ pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<Strin
                 .get("limitWidth")
                 .and_then(serde_json::Value::as_i64)
                 .and_then(|v| i32::try_from(v).ok())
-                .unwrap_or(0),
+                .unwrap_or(1),
             limit_height: value
                 .get("limitHeight")
                 .and_then(serde_json::Value::as_i64)
                 .and_then(|v| i32::try_from(v).ok())
-                .unwrap_or(0),
+                .unwrap_or(1),
+            allow_environment_deconstruct: flag("allowEnvironmentDeconstruct", false),
+            allow_edit_world_processors: flag(
+                "allowEditWorldProcessors",
+                defaults.allow_edit_world_processors,
+            ),
+            disable_world_processors: flag(
+                "disableWorldProcessors",
+                defaults.disable_world_processors,
+            ),
+            world_processor_player_link: flag(
+                "worldProcessorPlayerLink",
+                defaults.world_processor_player_link,
+            ),
             logic_unit_control: flag("logicUnitControl", true),
             logic_unit_build: flag("logicUnitBuild", true),
             logic_unit_deconstruct: flag("logicUnitDeconstruct", false),
@@ -1705,14 +2033,33 @@ pub(crate) fn parse_wave_rules_report(rules_json: &str) -> (WaveRules, Vec<Strin
             drag_multiplier: mult("dragMultiplier", 1.0),
             waves_spawn_at_cores: flag("wavesSpawnAtCores", true),
             only_deposit_core: flag("onlyDepositCore", false),
+            allow_core_unloaders: flag("allowCoreUnloaders", defaults.allow_core_unloaders),
+            item_deposit_cooldown: mult("itemDepositCooldown", defaults.item_deposit_cooldown),
+            cleanup_dead_teams: flag("cleanupDeadTeams", true),
             core_destroy_clear: flag("coreDestroyClear", false),
+            core_capture: flag("coreCapture", false),
             damage_explosions: flag("damageExplosions", true),
             derelict_repair: flag("derelictRepair", true),
             objective_timer_multiplier: mult("objectiveTimerMultiplier", 1.0),
+            objectives: value
+                .get("objectives")
+                .or_else(|| value.get("mapObjectives"))
+                .map(objectives::read)
+                .unwrap_or_default(),
+            objective_flags: value
+                .get("objectiveFlags")
+                .map(objectives::flags)
+                .unwrap_or_default(),
             unit_cap_variable: flag("unitCapVariable", true),
             polygon_core_protection: flag("polygonCoreProtection", false),
             place_range_check: flag("placeRangeCheck", false),
             lighting: flag("lighting", false),
+            ambient_light: value
+                .get("ambientLight")
+                .and_then(ambient_color)
+                .or(defaults.ambient_light),
+            pause_disabled: flag("pauseDisabled", defaults.pause_disabled),
+            music_volume: mult("musicVolume", defaults.music_volume),
             unit_light: flag("unitLight", true),
             core_build_and_config: flag("coreBuildAndConfig", false),
             static_fog: flag("staticFog", true),
@@ -1739,8 +2086,11 @@ pub(crate) fn map_spawn_group_amount(wave: u32, group: &MapSpawnGroup) -> u32 {
 /// Builds the `WaveSpawn` list for a wave (0-based, like the official
 /// `state.wave - 1`) from the loaded map's spawn groups.
 pub(crate) fn map_wave_spawns(wave: u32, rules: &WaveRules) -> Vec<WaveSpawn> {
+    groups_at(wave, &rules.spawn_groups)
+}
+fn groups_at(wave: u32, definitions: &[MapSpawnGroup]) -> Vec<WaveSpawn> {
     let mut groups = Vec::new();
-    for group in &rules.spawn_groups {
+    for group in definitions {
         let amount = map_spawn_group_amount(wave, group);
         if amount == 0 {
             continue;
@@ -1754,7 +2104,7 @@ pub(crate) fn map_wave_spawns(wave: u32, rules: &WaveRules) -> Vec<WaveSpawn> {
             spec,
             amount,
             shield: (group.shields
-                + group.shield_scaling * wave.saturating_sub(group.begin) as f32)
+                + group.shield_scaling * (wave as i32).wrapping_sub(group.begin) as f32)
                 .max(0.0),
             status_effect: group.effect,
             spawn: group.spawn,
@@ -1767,275 +2117,16 @@ pub(crate) fn map_wave_spawns(wave: u32, rules: &WaveRules) -> Vec<WaveSpawn> {
 }
 
 #[cfg(test)]
-mod patch_rules_json_tests {
-    use super::*;
-
-    #[test]
-    fn overwrites_existing_bare_arc_key_in_place() {
-        let patched = patch_rules_json(
-            "{alwaysPlayMusic:true,infiniteResources:false,waveSpacing:7200.0}",
-            &[("infiniteResources", "true".into())],
-        );
-        assert_eq!(
-            patched,
-            "{alwaysPlayMusic:true,infiniteResources:true,waveSpacing:7200.0}"
-        );
-        assert!(parse_wave_rules(&patched).infinite_resources);
-    }
-
-    #[test]
-    fn inserts_absent_key_and_handles_the_empty_object() {
-        let patched = patch_rules_json("{waves:true}", &[("infiniteResources", "true".into())]);
-        assert_eq!(patched, "{\"infiniteResources\":true,waves:true}");
-        assert!(parse_wave_rules(&patched).infinite_resources);
-        assert_eq!(
-            patch_rules_json("{}", &[("attackMode", "true".into())]),
-            "{\"attackMode\":true}"
-        );
-        assert_eq!(
-            patch_rules_json("", &[("attackMode", "true".into())]),
-            "{\"attackMode\":true}"
-        );
-    }
-
-    #[test]
-    fn never_touches_nested_team_rules_or_spawn_groups() {
-        // `teams:{1:{infiniteResources:...}}` is a TeamRule, not the global
-        // flag; spawn groups must survive byte for byte.
-        let source = "{spawns:[{type:dagger,effect:sapped,end:1}],teams:{1:{infiniteResources:false}},infiniteResources:false}";
-        let patched = patch_rules_json(source, &[("infiniteResources", "true".into())]);
-        assert_eq!(
-            patched,
-            "{spawns:[{type:dagger,effect:sapped,end:1}],teams:{1:{infiniteResources:false}},infiniteResources:true}"
-        );
-        let rules = parse_wave_rules(&patched);
-        assert!(rules.infinite_resources, "global flag patched");
-        assert_eq!(rules.spawn_groups.len(), 1, "spawn group preserved");
-        assert!(
-            !rules.team_rule(1).infinite_resources,
-            "nested TeamRule untouched"
-        );
-    }
-
-    #[test]
-    fn quoted_keys_and_string_values_that_look_like_keys_are_safe() {
-        let patched = patch_rules_json(
-            "{\"tags\":\"infiniteResources\",\"waveTimer\":true}",
-            &[("waveTimer", "false".into())],
-        );
-        assert_eq!(
-            patched,
-            "{\"tags\":\"infiniteResources\",\"waveTimer\":false}"
-        );
-        assert!(!parse_wave_rules(&patched).wave_timer);
-    }
-
-    #[test]
-    fn applies_every_override_in_one_pass() {
-        let patched = patch_rules_json(
-            "{waveSpacing:7200.0,waveTimer:true}",
-            &[
-                ("waveTimer", "false".into()),
-                ("waveSpacing", "120".into()),
-                ("attackMode", "true".into()),
-            ],
-        );
-        let rules = parse_wave_rules(&patched);
-        assert!(!rules.wave_timer);
-        assert_eq!(rules.wave_spacing, 120.0);
-        assert!(rules.attack_mode);
-    }
-}
+mod patch_rules_json_tests;
 
 #[cfg(test)]
-mod live_rules_json_tests {
-    use super::*;
-
-    #[test]
-    fn loadout_uses_vanilla_item_stack_arrays_including_explicit_empty() {
-        for (map, expected) in [
-            ("{}", vec![(0, 100)]),
-            ("{loadout:[]}", vec![]),
-            (
-                "{loadout:[{item:lead,amount:50},{item:surge-alloy,amount:7}]}",
-                vec![(1, 50), (12, 7)],
-            ),
-            (
-                r#"{"loadout":"copper-20/surge-alloy-7"}"#,
-                vec![(0, 20), (12, 7)],
-            ),
-        ] {
-            let rules = parse_wave_rules(map);
-            assert_eq!(rules.loadout, expected, "{map}");
-            let live = serialize_live_rules_json(map, &rules);
-            let value: serde_json::Value = serde_json::from_str(&live).unwrap();
-            assert!(value["loadout"].is_array(), "{live}");
-            assert_eq!(parse_wave_rules(&live).loadout, expected);
-        }
-        let mut rules = parse_wave_rules("{}");
-        rules.loadout.clear();
-        assert!(parse_wave_rules(&serialize_live_rules_json("{}", &rules))
-            .loadout
-            .is_empty());
-    }
-
-    #[test]
-    fn r01_preserves_uninterpreted_keys_and_writes_live_interpreted_fields() {
-        // ASTRA R01: join/SetRules/save share one document. Custom spawns and
-        // unknown TeamRule keys survive; a live setrule is visible.
-        let map = "{alwaysPlayMusic:true,spawns:[{type:dagger,begin:0,end:2,unitAmount:3,items:{item:pyratite,amount:7}}],waveSpacing:3600,waitEnemies:false,winWave:40,defaultTeam:1,waveTeam:2,unitCap:8,unitCapVariable:true,unitBuildSpeedMultiplier:1,teams:{1:{rtsAi:true,unitDamageMultiplier:2,customHint:true}}}";
-        let mut rules = parse_wave_rules(map);
-        rules.wait_enemies = true;
-        rules.unit_cap = 20;
-        rules
-            .team_rules
-            .entry(1)
-            .or_default()
-            .unit_health_multiplier = 3.0;
-        let live = serialize_live_rules_json(map, &rules);
-        assert!(
-            live.contains("alwaysPlayMusic"),
-            "uninterpreted map key kept: {live}"
-        );
-        assert!(
-            live.contains("customHint"),
-            "unknown TeamRule field kept: {live}"
-        );
-        assert!(
-            live.contains("pyratite"),
-            "spawn group items object kept: {live}"
-        );
-        let parsed = parse_wave_rules(&live);
-        assert!(parsed.wait_enemies, "live waitEnemies");
-        assert_eq!(parsed.unit_cap, 20);
-        assert_eq!(parsed.win_wave, 40);
-        assert_eq!(parsed.wave_spacing, 3600.0);
-        assert_eq!(parsed.default_team, 1);
-        assert_eq!(parsed.wave_team, 2);
-        assert!(parsed.unit_cap_variable);
-        assert_eq!(parsed.spawn_groups.len(), 1, "custom spawns preserved");
-        assert_eq!(parsed.team_rule(1).unit_health_multiplier, 3.0);
-        assert_eq!(parsed.team_rule(1).unit_damage_multiplier, 2.0);
-        assert!(parsed.team_rule(1).rts_ai);
-    }
-
-    #[test]
-    fn r01_does_not_replace_a_team_object_with_a_partial_rule() {
-        let map = "{teams:{1:{unitDamageMultiplier:2,buildAi:true,mystery:1}}}";
-        let mut rules = parse_wave_rules(map);
-        rules.team_rules.entry(1).or_default().unit_cost_multiplier = 4.0;
-        let live = serialize_live_rules_json(map, &rules);
-        let value: serde_json::Value = serde_json::from_str(&live).unwrap();
-        assert_eq!(value["teams"]["1"]["mystery"], 1);
-        assert_eq!(value["teams"]["1"]["buildAi"], true);
-        assert_eq!(value["teams"]["1"]["unitCostMultiplier"], 4.0);
-        assert_eq!(value["teams"]["1"]["unitDamageMultiplier"], 2.0);
-    }
-
-    #[test]
-    fn w04_parses_item_object_team_payloads_legacy_type_and_max_zero() {
-        let parsed = parse_wave_rules(
-            "{spawns:[{type:draug,items:{item:pyratite,amount:7},team:5,payloads:[dagger],max:0,effect:8}]}",
-        );
-        assert_eq!(parsed.spawn_groups.len(), 1);
-        let group = &parsed.spawn_groups[0];
-        assert_eq!(group.unit_type, 20, "draug remaps to mono");
-        assert_eq!(group.items, vec![(15, 7)]);
-        assert_eq!(group.team, Some(5));
-        assert_eq!(group.payloads, vec![0]);
-        assert_eq!(group.max, 0);
-        assert_eq!(group.effect, 16, "historical effect 8 is boss");
-        assert_eq!(map_spawn_group_amount(0, group), 0);
-        let omitted = parse_wave_rules("{spawns:[{begin:0}]}");
-        assert_eq!(
-            omitted.spawn_groups[0].unit_type, 0,
-            "missing type is dagger"
-        );
-    }
-}
+mod live_rules_json_tests;
 
 #[cfg(test)]
-mod upstream_oracle_tests {
-    use super::*;
+mod upstream_oracle_tests;
 
-    /// Independent behavioral subset of v159.7 `ApplicationTests.writeRules`.
-    ///
-    /// Rust does not expose the desktop-only `TypeIO.writeRules` object codec;
-    /// map rules arrive as the Rules JSON embedded in MSAV metadata.  This
-    /// test therefore checks the represented contract (global multiplier,
-    /// team multiplier, flags, and tags that affect server authority) rather
-    /// than serializing a Rust struct against itself.
-    #[test]
-    fn upstream_application_write_rules_1597_behavioral_subset() {
-        let (rules, diagnostics) = parse_wave_rules_report(
-            r#"{
-                "buildSpeedMultiplier": 99.0,
-                "infiniteResources": true,
-                "waves": true,
-                "waveTeam": 2,
-                "defaultTeam": 1,
-                "teams": {"1": {"buildSpeedMultiplier": 2.0}}
-            }"#,
-        );
-        assert!(diagnostics.is_empty());
-        assert!((rules.build_speed_multiplier - 99.0).abs() < f32::EPSILON);
-        assert!((rules.build_speed_for(1) - 198.0).abs() < f32::EPSILON);
-        assert!(rules.infinite_resources);
-        assert!(rules.waves_enabled);
-        assert_eq!(rules.wave_team, 2);
-        assert_eq!(rules.default_team, 1);
-    }
+#[cfg(test)]
+mod operator_rule_tests;
 
-    #[test]
-    fn java_defaults_for_deconstruct_payloads_and_drag() {
-        let (rules, _) = parse_wave_rules_report("{}");
-        assert!(
-            !rules.logic_unit_deconstruct,
-            "Rules.logicUnitDeconstruct defaults to false"
-        );
-        assert!(!rules.unit_payload_update);
-        assert!(!rules.unit_payload_explode);
-        assert!((rules.drag_multiplier - 1.0).abs() < f32::EPSILON);
-        assert!(rules.waves_spawn_at_cores);
-        assert!(rules.derelict_repair);
-        assert!(rules.damage_explosions);
-        let (payloads, _) = parse_wave_rules_report(r#"{"unitPayloadExplode":true}"#);
-        assert!(payloads.unit_payload_explode);
-        let (official, _) = parse_wave_rules_report(r#"{"unitPayloadsExplode":true}"#);
-        assert!(official.unit_payload_explode);
-    }
-
-    #[test]
-    fn official_waves_stamp_nova_blast_compound_and_dagger_pyratite() {
-        let nova = initial_official_wave_groups(35)
-            .into_iter()
-            .find(|group| group.spec.unit_type == NOVA.unit_type)
-            .expect("nova group at wave 35");
-        assert_eq!(nova.items, vec![(14, 60)]);
-        let dagger = initial_official_wave_groups(42)
-            .into_iter()
-            .find(|group| group.spec.unit_type == DAGGER.unit_type && !group.items.is_empty())
-            .expect("dagger group at wave 42 with items");
-        assert_eq!(dagger.items, vec![(15, 100)]);
-        assert!(
-            initial_official_wave_groups(34)
-                .iter()
-                .all(|group| group.spec.unit_type != NOVA.unit_type),
-            "nova items group begins at wave 35"
-        );
-    }
-
-    /// The upstream `Rules.attackMode` and arbitrary `Rules.tags` fields are
-    /// intentionally not claimed here: game mode is selected by the host and
-    /// tags have no Rust authority consumer.  This test records the exact
-    /// defaulting behavior for those out-of-scope fields while guarding the
-    /// fields that are represented.
-    #[test]
-    fn upstream_application_write_rules_1597_unrepresented_fields_are_ignored() {
-        let (rules, diagnostics) = parse_wave_rules_report(r#"{}"#);
-        assert!(diagnostics.is_empty());
-        assert_eq!(rules.build_speed_multiplier, 1.0);
-        assert_eq!(rules.default_team, 1);
-        assert_eq!(rules.wave_team, 2);
-    }
-}
+#[cfg(test)]
+mod spawn_tests;

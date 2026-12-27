@@ -3,7 +3,7 @@
 //! re-exports these through crate::network::listener::*.
 
 use crate::network::codec::Writes;
-use crate::network::combat::unit_combat::unit_hit_size;
+use crate::network::economy::payload::unit_cargo_area;
 use crate::network::world::*;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -23,7 +23,88 @@ use tracing::{debug, info, warn};
 
 use crate::network::buildings::construction::block_footprint_in;
 use crate::network::decoders::{read_typeio_object_raw, BuildPlan};
+
+pub(crate) fn apply_loaded_fires(
+    world: &DynamicWorld,
+    fires: &[(i32, crate::network::buildings::puddles::FireState)],
+) {
+    for (position, fire) in fires {
+        world.puddles.restore_fire(*position, fire.clone());
+    }
+}
+
+pub(crate) fn apply_loaded_puddles(world: &DynamicWorld, puddles: &[PersistedPuddle]) {
+    use crate::network::buildings::puddles::{puddle_world_center, PuddleState};
+    for p in puddles {
+        world.puddles.restore(
+            p.position,
+            PuddleState {
+                center: p.center.unwrap_or_else(|| puddle_world_center(p.position)),
+                entity_id: p.entity_id,
+                liquid: p.liquid,
+                amount: p.amount,
+                accepting: 0.0,
+                spread_mask: 0b1111,
+                update_time: 0.0,
+            },
+        );
+    }
+}
+
+/// Reinstall the complete dynamic map for new snapshots. Legacy saves
+/// only contain changes to the template, including explicit empty cells.
+pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
+    let extras = &world.game_state.extras;
+    extras.floor_overrides.clear();
+    extras.overlay_overrides.clear();
+    for &(pos, floor) in &loaded.terrain.floors {
+        extras.floor_overrides.insert(pos, floor);
+    }
+    for &(pos, ore) in &loaded.terrain.overlays {
+        extras.overlay_overrides.insert(pos, ore);
+    }
+    world.navigation_revision.fetch_add(1, Ordering::Relaxed);
+    world.strategy.near_solid.write().clear();
+    *world.strategy.indexed_deletions.write() = None;
+    world.tile_footprint.clear();
+    if loaded.core_team_order.is_some() {
+        world.tiles.clear();
+    } else {
+        let covered: Vec<_> = loaded
+            .tiles
+            .iter()
+            .flat_map(|t| t.occupied.clone())
+            .collect();
+        for p in covered {
+            world.tiles.remove(&p);
+        }
+    }
+    for tile in loaded.tiles.iter() {
+        note_building_generation(tile.generation);
+        world.tiles.insert(tile.position, tile.value().clone());
+    }
+    for tile in world.tiles.iter() {
+        if tile.block != 0 {
+            for &p in &tile.occupied {
+                world.tile_footprint.insert(p, tile.position);
+            }
+        }
+    }
+    crate::network::combat::enemy::restore_base_buildings(world, &loaded.base_building_health);
+    if loaded.core_team_order.is_some() {
+        crate::network::buildings::power::restore_saved_links(world);
+    } else {
+        crate::network::buildings::power::normalize_power_links(world);
+    }
+    crate::network::units::mining::reload_ores(world);
+}
+
 pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld) {
+    if let Some(order) = &loaded.core_team_order {
+        world.team_core_lists.clear();
+        world.cores.clear();
+        world.strategy.core_order.reset(order);
+    }
     for core in &loaded.team_cores {
         crate::network::world::register_team_core(
             world,
@@ -32,13 +113,27 @@ pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld
                 position: core.position,
                 block: core.block,
                 health: core.health,
-                max_health: core.max_health,
+                max_health: crate::game::content::block_health(core.block),
             },
         );
     }
-    if let Some(health) = loaded.core_health {
-        if let Some(mut entry) = world.cores.get_mut(&1) {
-            entry.health = health;
+    if let Some(health) = loaded
+        .core_health
+        .filter(|_| loaded.core_team_order.is_none())
+    {
+        let primary = crate::network::world::team_core_snapshot(world, 1)
+            .first()
+            .copied();
+        if let Some(mut first) = primary {
+            first.health = health.min(first.max_health);
+            if let Some(mut tile) = world
+                .tiles
+                .get_mut(&first.position)
+                .filter(|t| t.team == 1 && t.block == first.block)
+            {
+                tile.health = first.health;
+            }
+            crate::network::world::register_team_core(world, 1, first);
         } else {
             // Map without a sharded core (custom): synthesize the legacy one.
             crate::network::world::register_team_core(
@@ -46,15 +141,18 @@ pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld
                 1,
                 TeamCore {
                     position: world.core_position,
-                    block: 339,
-                    health,
+                    block: (339..=344)
+                        .find(|&id| crate::game::content::block_health(id) == world.core_max_health)
+                        .unwrap_or(339),
+                    health: health.min(world.core_max_health),
                     max_health: world.core_max_health,
                 },
             );
         }
     }
-    if let Some(entry) = world.cores.get(&1) {
-        *world.game_state.core_health.write() = entry.health;
+    if loaded.core_team_order.is_some() || loaded.core_health.is_some() {
+        let health = world.cores.get(&1).map_or(0., |entry| entry.health);
+        *world.game_state.core_health.write() = health;
     }
 }
 
@@ -63,6 +161,7 @@ pub(crate) fn apply_loaded_team_cores(world: &DynamicWorld, loaded: &LoadedWorld
 /// legacy field), so only the OTHER teams are inserted into
 /// `GameState.team_items` (a fresh save from a v<=10 file has none).
 pub(crate) fn apply_loaded_team_items(world: &DynamicWorld, loaded: &LoadedWorld) {
+    world.game_state.extras.legacy_core_links.write().clear();
     world.game_state.team_items.clear();
     for entry in &loaded.team_items {
         world
@@ -76,15 +175,16 @@ pub(crate) fn apply_loaded_team_items(world: &DynamicWorld, loaded: &LoadedWorld
 /// (pre-revision-15 saves) keeps the map-derived `WaveRules`. Operator
 /// overrides still apply after this in `host_map` / listener start.
 pub(crate) fn apply_loaded_wave_rules(world: &DynamicWorld, loaded: &LoadedWorld) {
-    if loaded.rules_json.is_empty() {
-        return;
+    if !loaded.rules_json.is_empty() {
+        let parsed = parse_wave_rules(&loaded.rules_json);
+        world
+            .game_state
+            .infinite_resources
+            .store(parsed.infinite_resources, Ordering::Relaxed);
+        *world.wave_rules.write() = parsed;
     }
-    let parsed = parse_wave_rules(&loaded.rules_json);
-    world
-        .game_state
-        .infinite_resources
-        .store(parsed.infinite_resources, Ordering::Relaxed);
-    *world.wave_rules.write() = parsed;
+    crate::network::buildings::area::loaded(world);
+    crate::network::simulation::objectives::restore_flags(world, &loaded.logic_flags);
 }
 
 pub(crate) fn checkpoint_rules_json(world: &DynamicWorld) -> String {
@@ -111,15 +211,22 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 players: Vec::new(),
                 building_commands: Vec::new(),
                 unit_orders: Vec::new(),
+                assembler_drones: Vec::new(),
                 map_name: None,
                 team_build_plans: crate::engine::typeio::TeamBlocks::default(),
                 team_cores: Vec::new(),
+                core_team_order: None,
                 team_items: Vec::new(),
                 simulation_time: None,
                 logic_flags: Vec::new(),
                 game_stats: crate::state::game_state::GameStats::default(),
                 puddles: Vec::new(),
+                fires: Vec::new(),
+                weather: None,
                 rules_json: String::new(),
+                static_fog: None,
+                markers: None,
+                terrain: TerrainEdits::default(),
             })
         }
         Err(err) => return Err(err),
@@ -137,42 +244,77 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_players,
         saved_building_commands,
         saved_unit_orders,
+        assembler_drones,
         map_name,
         team_build_plans,
+        core_team_order,
         saved_team_cores,
         saved_team_items,
         saved_simulation_time,
         saved_logic_flags,
         saved_game_stats,
         saved_puddles,
+        saved_fires,
+        saved_weather,
         saved_rules_json,
+        static_fog,
+        markers,
+        terrain,
     ) = match saved {
         PersistedWorldCompat::Current(mut saved) => {
+            let health_limit = (339..=344)
+                .map(crate::game::content::block_health)
+                .fold(initial_core_health(), f32::max);
             if !matches!(saved.version, 1..=15)
+                || saved
+                    .core_team_order
+                    .as_ref()
+                    .is_some_and(|order| order.len() > 256)
+                || saved.team_cores.len()
+                    > (map_width.max(0) as usize).saturating_mul(map_height.max(0) as usize)
+                || saved.team_items.len() > 256
                 || saved.core_items.len() > 256
                 || saved.core_items.iter().any(|amount| *amount < 0)
                 || saved.wave == 0
                 || !saved.wave_time.is_finite()
                 || saved.wave_time < 0.0
                 || !saved.core_health.is_finite()
-                || !(0.0..=6000.0).contains(&saved.core_health)
+                || !(0.0..=health_limit).contains(&saved.core_health)
                 || saved.base_building_health.len() > 4096
                 || saved
                     .base_building_health
                     .iter()
                     .any(|entry| !entry.health.is_finite() || entry.health <= 0.0)
-                || !saved.simulation_time.is_finite()
+                || !(saved.simulation_time as f32).is_finite()
                 || saved.simulation_time < 0.0
+                || saved
+                    .timer_time
+                    .is_some_and(|v| !v.is_finite() || v < 0. || v > saved.simulation_time)
                 || saved.logic_flags.len() > 4096
                 || saved
                     .logic_flags
                     .iter()
                     .any(|(name, value)| name.len() > 64 || !value.is_finite())
+                || saved.weather.as_ref().is_some_and(|v| {
+                    !v.valid()
+                        || v.entries
+                            .iter()
+                            .any(|entry| saved.enemies.iter().any(|u| u.id == entry.entity_id))
+                })
+                || saved.fires.len() > 65536
+                || saved.fires.iter().any(|(position, fire)| {
+                    !fire.valid()
+                        || !(0..map_width).contains(&(position >> 16))
+                        || !(0..map_height).contains(&i32::from(*position as i16))
+                })
                 || saved.puddles.len() > 65536
                 || saved.puddles.iter().any(|puddle| {
                     !puddle.amount.is_finite()
                         || !(0.0..=70.0).contains(&puddle.amount)
-                        || !(0..12).contains(&puddle.liquid)
+                        || crate::game::content::liquid_stats(puddle.liquid).is_none()
+                        || puddle
+                            .center
+                            .is_some_and(|(x, y)| !x.is_finite() || !y.is_finite())
                         || puddle.entity_id < 0
                 })
                 || saved.rules_json.len() > 1_048_576
@@ -230,15 +372,33 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.players,
                 saved.building_commands,
                 saved.unit_orders,
+                saved.assembler_drones,
                 (!saved.map_name.is_empty()).then_some(saved.map_name),
                 saved.team_build_plans,
+                saved.core_team_order,
                 saved.team_cores,
                 saved.team_items,
-                Some(saved.simulation_time),
+                Some(crate::state::clock::ClockValue {
+                    tick: saved.simulation_time,
+                    timers: saved.timer_time.unwrap_or(saved.simulation_time),
+                }),
                 saved.logic_flags,
                 saved.game_stats,
                 saved.puddles,
+                saved.fires,
+                saved.weather,
                 saved.rules_json,
+                saved
+                    .static_fog
+                    .as_deref()
+                    .map(|bytes| crate::game::fog::Fog::decode(bytes, map_width, map_height))
+                    .transpose()?,
+                saved
+                    .markers
+                    .as_deref()
+                    .map(crate::engine::world_stream::markers::Map::decode)
+                    .transpose()?,
+                saved.terrain,
             )
         }
         PersistedWorldCompat::Legacy(tiles) => (
@@ -252,26 +412,75 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             None,
             crate::engine::typeio::TeamBlocks::default(),
+            None,
             Vec::new(),
             Vec::new(),
             None,
             Vec::new(),
             crate::state::game_state::GameStats::default(),
             Vec::new(),
+            Vec::new(),
+            None,
             String::new(),
+            None,
+            None,
+            TerrainEdits::default(),
         ),
     };
+    let within_map = |p: i32| {
+        (0..map_width).contains(&(p >> 16)) && (0..map_height).contains(&i32::from(p as i16))
+    };
+    use crate::game::content::block_navigation;
+    if !terrain.floors.is_sorted_by(|a, b| a.0 < b.0)
+        || !terrain.overlays.is_sorted_by(|a, b| a.0 < b.0)
+        || terrain
+            .floors
+            .iter()
+            .any(|&(pos, floor)| !within_map(pos) || !block_navigation(floor).placeable_floor)
+        || terrain
+            .overlays
+            .iter()
+            .any(|&(pos, ore)| !within_map(pos) || (ore != 0 && !block_navigation(ore).overlay))
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid terrain layer or position",
+        ));
+    }
     let tiles = DashMap::new();
     for mut tile in saved {
+        // Empty overrides use no health. Old checkpoints can contain
+        // the former sentinel, zero or Air's content health (-1).
+        if tile.block == 0 && matches!(tile.health, -1.0 | f32::MAX) {
+            tile.health = 0.;
+        }
+        crate::network::buildings::logic_io::restore_canvas(&mut tile);
+        crate::network::combat::force::restore_legacy(
+            &mut tile,
+            saved_simulation_time.map_or(0., |t| t.timers as f32),
+        );
+        if !tile.modifiers.valid()
+            || !tile.valid_building_data()
+            || !crate::network::buildings::turret::restore(&mut tile)
+        {
+            continue;
+        }
         let x = (tile.position >> 16) as i16 as i32;
         let y = tile.position as i16 as i32;
         let payload_valid = tile.payload.as_deref_mut().is_none_or(|payload| {
-            let accepted = if matches!(tile.block, 406 | 407) {
+            let accepted = if tile.block == 416 {
+                let (kind, id) = match &*payload {
+                    CarriedPayload::Unit(u) => (6, u.unit_type),
+                    CarriedPayload::Build(b) => (1, b.tile.block),
+                };
+                crate::network::buildings::payload_source::selected(&tile.config)
+                    .is_some_and(|s| s.kind == kind && s.content == id)
+            } else if matches!(tile.block, 406 | 407) {
                 matches!(payload, CarriedPayload::Build(build)
-                    if decode_constructor_recipe(tile.block, &tile.config)
-                        == Some(build.tile.block))
+                    if crate::game::building::construction(tile.block,build.tile.block).is_some())
             } else if is_unit_payload_block(tile.block) {
                 // A save holds an existing input OR completed output. Incoming
                 // acceptPayload rejects factory output and upgraded units.
@@ -283,38 +492,59 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             };
             accepted && sanitize_standalone_payload(payload, tile.team)
         });
-        let payload_accum_valid = if matches!(tile.block, 404 | 405) {
-            tile.payload.as_deref().map_or_else(
-                || tile.payload_accum.is_empty(),
-                |payload| {
+        // ConstructBuild uses the legacy slots for two *block* IDs and
+        // per-requirement triples, not a carried item or payload progress.
+        let construct = (5..=20).contains(&tile.block);
+        let payload_accum_valid = if construct {
+            let current = i16::try_from(tile.stored_amount).unwrap_or(-1);
+            (1..447).contains(&current)
+                && !(5..=20).contains(&current)
+                && crate::network::buildings::construct_block_id(current) == tile.block
+                && (0..447).contains(&tile.stored_item)
+                && tile.production_progress <= 1.0
+                && (tile.payload_accum.is_empty()
+                    || (tile.payload_accum.len()
+                        == crate::game::content::block_requirements(current).len() * 3
+                        && tile
+                            .payload_accum
+                            .iter()
+                            .all(|v| v.is_finite() && (0.0..=1_000_000.0).contains(v))
+                        && tile
+                            .payload_accum
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .all(|row| row[2].fract() == 0.0)))
+        } else if matches!(tile.block, 404 | 405) {
+            tile.payload
+                .as_deref()
+                .map_or(tile.payload_accum.is_empty(), |payload| {
                     carried_payload_requirements(payload).is_some_and(|(_, requirements)| {
                         (tile.payload_accum.is_empty()
                             || tile.payload_accum.len() == requirements.len())
-                            && tile
-                                .payload_accum
-                                .iter()
-                                .all(|value| value.is_finite() && (0.0..1.0002).contains(value))
+                            && tile.payload_accum.iter().all(|value| {
+                                value.is_finite() && (0.0..=1_000_000.).contains(value)
+                            })
                     })
-                },
-            )
+                })
         } else if is_unit_payload_block(tile.block) || matches!(tile.block, 393..=396) {
             tile.payload_accum.is_empty()
                 || (tile.payload_accum.len() == 2
                     && tile.payload_accum.iter().all(|value| {
                         value.is_finite()
                             && value.abs()
-                                <= f32::from(crate::game::content::block_size(tile.block)) * 4.0
-                                    + 0.5
+                                <= crate::network::economy::payload::entry_limit(&tile) + 0.5
                     }))
         } else {
             tile.payload_accum.is_empty()
         };
         let payload_progress_limit = match tile.block {
+            382 | 383 | 389..=392 => 1.0,
             398 | 399 => 45.0,
             400 | 401 => 35.0,
             402 => 220.0,
             403 => 230.0,
-            404 | 405 => 1.0,
+            404 | 405 => 1_000_000.0,
             408 | 409 => 1.0,
             _ => 0.0,
         };
@@ -322,12 +552,19 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (0..map_height).contains(&y)
             && (0..447).contains(&tile.block)
             && tile.rotation < 4
-            && (-1..22).contains(&tile.stored_item)
-            && (0..=1_000_000).contains(&tile.stored_amount)
+            && (construct || (-1..22).contains(&tile.stored_item))
+            && if tile.block == 281 {
+                // A manifold unit ID, or -1 until the loader is tethered.
+                tile.stored_amount >= -1
+            } else {
+                (0..=1_000_000).contains(&tile.stored_amount)
+            }
             && tile.production_progress.is_finite()
-            && tile.production_progress >= 0.0
+            && (tile.production_progress >= 0.0
+                || tile.block == 366 && tile.production_progress >= -100.0)
             && tile.transport_progress.is_finite()
-            && tile.transport_progress >= 0.0
+            && (tile.transport_progress >= 0.0
+                || (matches!(tile.block, 272..=276 | 280) && tile.transport_progress >= -1.0))
             && tile.ammo_units.is_finite()
             && (0.0..=1000.0).contains(&tile.ammo_units)
             && tile.inventory.len() <= 64
@@ -367,7 +604,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 })
             && (tile.block == 271 || tile.mass_driver_incoming.is_empty())
             && tile.mass_driver_rotation.is_finite()
-            && (0.0..360.0).contains(&tile.mass_driver_rotation)
+            && (if tile.block == 271 {
+                crate::network::buildings::driver::valid_angle(tile.mass_driver_rotation)
+            } else {
+                (0.0..360.0).contains(&tile.mass_driver_rotation)
+            })
             && tile.mass_driver_waiting.len() <= 64
             && tile
                 .mass_driver_waiting
@@ -379,7 +620,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && tile.payload_rotation.is_finite()
             && payload_valid
             && payload_accum_valid
-            && (matches!(tile.block, 398..=409)
+            && (matches!(tile.block, 398..=409 | 416 | 417)
                 || matches!(tile.block, 393..=396)
                 || is_unit_payload_block(tile.block)
                 || (tile.payload.is_none() && tile.payload_progress == 0.0))
@@ -387,7 +628,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (tile.health == 0.0
                 || (0.0..=crate::game::content::block_health(tile.block)).contains(&tile.health))
         {
-            if tile.health == 0.0 {
+            if tile.block != 0 && tile.health == 0.0 {
                 tile.health = crate::game::content::block_health(tile.block);
             }
             // Round 74: legacy saves can hold hundreds of items in one stack
@@ -423,7 +664,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     tile.stack_link = tile.position;
                 }
             }
-            if tile.stored_amount == 0 {
+            if tile.stored_amount == 0 && tile.block != 282 {
                 tile.stored_item = -1;
             }
             if tile.liquid_amount <= 0.0001 {
@@ -501,6 +742,15 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
     }
     let mut player_uuids = HashSet::new();
     let mut players = Vec::with_capacity(saved_players.len());
+    let max_core_health = (339..=344)
+        .filter_map(crate::game::unit_types::core_block_unit_type)
+        .filter_map(crate::game::unit_types::unit_stats)
+        .map(|s| s.health)
+        .fold(0.0, f32::max);
+    let max_hold = (339..=344)
+        .filter_map(crate::game::unit_types::core_block_unit_type)
+        .map(payload_capacity)
+        .fold(0., f32::max);
     for mut player in saved_players {
         let valid = !player.uuid.is_empty()
             && player.uuid.len() <= 256
@@ -509,13 +759,24 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && player.y.is_finite()
             && (-128.0..=(map_width as f32 * 8.0 + 128.0)).contains(&player.x)
             && (-128.0..=(map_height as f32 * 8.0 + 128.0)).contains(&player.y)
+            && player.flag.is_finite()
+            && player.core_kind.is_none_or(|kind| {
+                (339..=344).any(|b| crate::game::unit_types::core_block_unit_type(b) == Some(kind))
+            })
             && player.health.is_finite()
-            && (0.0..=150.0).contains(&player.health)
+            && (0.0..=max_core_health).contains(&player.health)
             && player.shield.is_finite()
             && (0.0..=10_000.0).contains(&player.shield)
-            && matches!(player.status_effect, -1 | 1 | 8 | 9 | 10 | 14 | 18)
+            && (-1..=crate::game::status::STATUS_DYNAMIC).contains(&player.status_effect)
             && player.status_duration.is_finite()
-            && (0.0..=360_000.0).contains(&player.status_duration)
+            && ((0.0..=360_000.0).contains(&player.status_duration)
+                || (player.status_effect == crate::game::status::STATUS_DYNAMIC
+                    && player.status_duration == f32::MAX
+                    && player.statuses.first().is_some_and(|s| {
+                        s.effect == player.status_effect
+                            && s.time == f32::MAX
+                            && s.dynamic.is_some()
+                    })))
             && player.respawn_timer.is_finite()
             && (0.0..=3600.0).contains(&player.respawn_timer);
         if !valid {
@@ -524,6 +785,23 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         }
         if player.health <= 0.0 {
             player.dead = true;
+        }
+        let capacity = player.core_kind.map_or(max_hold, payload_capacity);
+        // Keep a valid login profile even when an old save holds invalid cargo.
+        if player.dead
+            || player.payloads.len() > crate::engine::save_io::MAX_CARRIED_PAYLOADS
+            || !player.payloads.iter_mut().all(|payload| {
+                matches!(payload, CarriedPayload::Build(_))
+                    && sanitize_standalone_payload(payload, player.team)
+            })
+            || player
+                .payloads
+                .iter()
+                .map(crate::network::economy::payload::payload_used_of)
+                .sum::<f32>()
+                > capacity + 0.001
+        {
+            player.payloads.clear();
         }
         if player.status_duration == 0.0 {
             player.status_effect = -1;
@@ -577,14 +855,13 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 }
         })
         .collect();
-    // Persisted per-team cores: valid teams (1..=250, 0/2 excluded), packed
-    // positions inside the map and finite health within the block maximum.
+    // Team IDs are unsigned bytes. Crux and custom teams can own live
+    // cores and items even when the map uses a different wave team.
+    let mut centers = HashSet::new();
     let team_cores: Vec<PersistedTeamCore> = saved_team_cores
         .into_iter()
         .filter(|core| {
-            (1..=250).contains(&core.team)
-                && core.team != 2
-                && (core.position >> 16) as i16 as i32 >= 0
+            (core.position >> 16) >= 0
                 && core.position as i16 as i32 >= 0
                 && ((core.position >> 16) as i16 as i32) < map_width
                 && (core.position as i16 as i32) < map_height
@@ -593,15 +870,15 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 && (0.0..=core.max_health).contains(&core.health)
                 && core.max_health.is_finite()
                 && core.max_health > 0.0
+                && core.max_health <= crate::game::content::block_health(core.block)
+                && centers.insert(core.position)
         })
         .collect();
-    // Persisted per-team item inventories: valid teams (1..=250, 0/2
-    // excluded — team 1 lives in `core_items`), sane lengths and amounts.
+    // The legacy core_items field owns sharded inventory exclusively.
     let team_items: Vec<PersistedTeamItems> = saved_team_items
         .into_iter()
         .filter(|entry| {
-            (1..=250).contains(&entry.team)
-                && entry.team != 2
+            entry.team > 1
                 && entry.items.len() <= 256
                 && entry.items.iter().all(|amount| *amount >= 0)
         })
@@ -617,15 +894,22 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         players,
         building_commands,
         unit_orders,
+        assembler_drones,
         map_name,
         team_build_plans,
         team_cores,
+        core_team_order,
         team_items,
         simulation_time: saved_simulation_time,
         logic_flags: saved_logic_flags,
         game_stats: saved_game_stats,
         puddles: saved_puddles,
+        fires: saved_fires,
+        weather: saved_weather,
         rules_json: saved_rules_json,
+        static_fog,
+        markers,
+        terrain,
     })
 }
 
@@ -666,7 +950,7 @@ pub(crate) fn sanitize_unit_payloads(
     ids: &mut HashSet<i32>,
     depth: u8,
 ) -> bool {
-    if depth >= 4 || unit.payloads.len() > 32 {
+    if depth >= 4 || unit.payloads.len() > crate::engine::save_io::MAX_CARRIED_PAYLOADS {
         return unit.payloads.is_empty();
     }
     if !unit.payloads.is_empty() && payload_capacity(unit.unit_type) <= 0.0 {
@@ -692,7 +976,7 @@ pub(crate) fn sanitize_unit_payloads(
         let Some(spec) = enemy_spec(payload.unit_type) else {
             return false;
         };
-        used += unit_hit_size(payload.unit_type).powi(2);
+        used += unit_cargo_area(payload.unit_type);
         if payload.id <= 0
             || !ids.insert(payload.id)
             || payload.team != unit.team
@@ -719,7 +1003,35 @@ pub(crate) fn sanitize_unit_payloads(
 }
 
 pub trait CorePersistenceSource {
+    fn marker_data(&self) -> Option<Vec<u8>> {
+        None
+    }
+    fn exploration(&self) -> Option<Vec<u8>> {
+        None
+    }
     fn snapshot(&self) -> Vec<PersistedTeamCore>;
+    fn team_order(&self) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+impl CorePersistenceSource for &DynamicWorld {
+    fn marker_data(&self) -> Option<Vec<u8>> {
+        self.strategy.markers.read().as_ref().map(|m| m.encode())
+    }
+    fn exploration(&self) -> Option<Vec<u8>> {
+        crate::network::fog::capture(self, &self.wave_rules.read()).unwrap_or_else(|e| {
+            tracing::warn!("Could not serialize static fog: {e}");
+            None
+        })
+    }
+    fn snapshot(&self) -> Vec<PersistedTeamCore> {
+        (&self.cores, &self.team_core_lists).snapshot()
+    }
+
+    fn team_order(&self) -> Option<Vec<u8>> {
+        Some(self.strategy.core_order.snapshot())
+    }
 }
 
 impl CorePersistenceSource for &DashMap<u8, TeamCore> {
@@ -748,10 +1060,13 @@ impl CorePersistenceSource for (&DashMap<u8, TeamCore>, &DashMap<u8, Vec<TeamCor
                 max_health: core.max_health,
             }));
         }
-        // Legacy-only worlds may not have initialized the list map.
-        if result.is_empty() {
-            result.extend(self.0.snapshot());
-        }
+        // Some legacy or partially migrated teams have no list yet.
+        result.extend(
+            self.0
+                .snapshot()
+                .into_iter()
+                .filter(|row| !self.1.contains_key(&row.team)),
+        );
         result
     }
 }
@@ -806,17 +1121,18 @@ pub fn snapshot_persisted_world(
         .collect();
     unit_order_snapshot.sort_unstable_by_key(|order| order.unit_id);
     let mut team_cores = cores.snapshot();
-    team_cores.sort_unstable_by_key(|core| core.team);
+    // Equal teams retain registration order, even for many-core maps.
+    team_cores.sort_by_key(|core| core.team);
     // Per-team item inventories (revision 11): team 1 stays in the legacy
     // `core_items` field above; every other team is snapshotted here. Sorted
     // snapshot first, no DashMap guards held on the serialized data.
-    let mut team_items: Vec<PersistedTeamItems> = state
-        .team_items
-        .iter()
-        .filter(|entry| *entry.key() != 1)
-        .map(|entry| PersistedTeamItems {
-            team: *entry.key(),
-            items: entry.value().clone(),
+    let owners: Vec<_> = state.team_items.iter().map(|entry| *entry.key()).collect();
+    let mut team_items: Vec<PersistedTeamItems> = owners
+        .into_iter()
+        .filter(|&team| team != 1)
+        .map(|team| PersistedTeamItems {
+            team,
+            items: crate::network::economy::inventory::items_for_owner(state, team),
         })
         .collect();
     team_items.sort_unstable_by_key(|entry| entry.team);
@@ -831,6 +1147,7 @@ pub fn snapshot_persisted_world(
         .puddles
         .iter()
         .map(|entry| PersistedPuddle {
+            center: Some(entry.value().center),
             position: *entry.key(),
             liquid: entry.value().liquid,
             amount: entry.value().amount,
@@ -838,6 +1155,15 @@ pub fn snapshot_persisted_world(
         })
         .collect();
     puddle_snapshot.sort_unstable_by_key(|puddle| puddle.position);
+    let mut assembler_drones: Vec<_> = state
+        .extras
+        .assembler_drones
+        .lock()
+        .iter()
+        .map(|(pos, bind)| (*pos, bind.clone()))
+        .collect();
+    assembler_drones.sort_unstable_by_key(|(position, _)| *position);
+    let clock = state.simulation_time.snapshot();
     let saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
@@ -853,13 +1179,21 @@ pub fn snapshot_persisted_world(
         players,
         building_commands: building_command_snapshot,
         unit_orders: unit_order_snapshot,
+        assembler_drones,
         team_build_plans: team_build_plans.clone(),
+        core_team_order: cores.team_order(),
         team_cores,
         team_items,
-        simulation_time: *state.simulation_time.read(),
+        simulation_time: clock.tick,
+        timer_time: (clock.timers != clock.tick).then_some(clock.timers),
         logic_flags,
         game_stats: state.game_stats.read().clone(),
         puddles: puddle_snapshot,
+        fires: puddles.fire_snapshot(),
+        weather: Some(state.extras.weather.read().clone()),
+        static_fog: cores.exploration(),
+        markers: cores.marker_data(),
+        terrain: TerrainEdits::capture(state),
         rules_json,
     };
     saved
@@ -891,13 +1225,13 @@ pub fn persist_world_sync(path: &Path, saved: &PersistedWorld) -> std::io::Resul
         TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     );
     let temporary = path.with_file_name(unique);
-    std::fs::write(&temporary, &bytes)?;
-    // Durable atomicity: flush the file contents before the rename...
-    {
-        let file = std::fs::File::open(&temporary)?;
-        file.sync_all()?;
+    let mut file = std::fs::File::create_new(&temporary)?;
+    let result = std::io::Write::write_all(&mut file, &bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(err) = result.and_then(|()| std::fs::rename(&temporary, path)) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(err);
     }
-    std::fs::rename(&temporary, path)?;
     // ...and flush the directory entry after it (Unix). Best-effort on
     // platforms without directory fsync.
     #[cfg(unix)]
@@ -919,6 +1253,27 @@ pub struct PersistJob {
     pub world: PersistedWorld,
 }
 
+impl PersistJob {
+    pub(crate) fn capture(world: &DynamicWorld, path: PathBuf) -> Self {
+        let _guard = world.persistence_lock.lock();
+        let saved = snapshot_persisted_world(
+            &world.tiles,
+            &world.game_state,
+            &world.enemies,
+            &world.base_buildings,
+            &world.player_profiles,
+            &world.building_commands,
+            &world.unit_orders,
+            &world.team_build_plans.read(),
+            world,
+            &world.logic_flags,
+            &world.puddles,
+            checkpoint_rules_json(world),
+        );
+        Self { path, world: saved }
+    }
+}
+
 /// P0-8: dedicated persistence worker that keeps serialization and file I/O
 /// OFF the world tick. Snapshots are built on the tick (consistent, under
 /// the world lock) and submitted here; the single worker serializes writes
@@ -926,17 +1281,20 @@ pub struct PersistJob {
 /// written concurrently. The worker is detached: a failed save logs a
 /// warning and the next periodic save retries.
 pub struct PersistenceWorker {
-    sender: std::sync::mpsc::Sender<PersistJob>,
+    sender: std::sync::mpsc::Sender<(PersistJob, Option<ShutdownReply>)>,
 }
 
 impl PersistenceWorker {
     pub fn spawn() -> Self {
-        let (sender, receiver) = std::sync::mpsc::channel::<PersistJob>();
+        let (sender, receiver) = std::sync::mpsc::channel::<(PersistJob, Option<ShutdownReply>)>();
         std::thread::Builder::new()
             .name("persistence-worker".into())
             .spawn(move || {
-                while let Ok(job) = receiver.recv() {
-                    if let Err(err) = persist_world_sync(&job.path, &job.world) {
+                while let Ok((job, completion)) = receiver.recv() {
+                    let result = persist_world_sync(&job.path, &job.world);
+                    if let Some(reply) = completion {
+                        let _ = reply.send(result);
+                    } else if let Err(err) = result {
                         warn!(
                             "Persistence worker could not save {}: {}",
                             job.path.display(),
@@ -952,7 +1310,13 @@ impl PersistenceWorker {
     /// Submits a snapshot for durable persistence. Returns false when the
     /// worker has stopped (channel closed); the caller logs and retries.
     pub fn submit(&self, job: PersistJob) -> bool {
-        self.sender.send(job).is_ok()
+        self.sender.send((job, None)).is_ok()
+    }
+
+    /// The writer owns the acknowledgement. Older queued saves complete
+    /// first and consuming the worker prevents any later submission.
+    pub(crate) fn finish(self, job: PersistJob, reply: ShutdownReply) {
+        let _ = self.sender.send((job, Some(reply)));
     }
 }
 
@@ -1005,16 +1369,13 @@ pub(crate) fn valid_build_position(world: &DynamicWorld, position: i32) -> bool 
 }
 
 pub(crate) fn encode_construct_finish(
-    player: &SessionPlayer,
+    builder: impl Into<BuilderRef>,
     plan: &BuildPlan,
     rotation: u8,
     team: u8,
 ) -> std::io::Result<Vec<u8>> {
     encode_construct_finish_for_unit(
-        player
-            .controlled_unit
-            .standard_id()
-            .unwrap_or(player.unit_id),
+        builder,
         plan.position,
         plan.block,
         rotation,
@@ -1023,8 +1384,24 @@ pub(crate) fn encode_construct_finish(
     )
 }
 
+/// A restored job or historical building has no living author. TypeIO
+/// reserves a complete five-byte null reference for that case.
+pub(crate) fn write_builder_ref(
+    payload: &mut Vec<u8>,
+    unit: impl Into<BuilderRef>,
+) -> std::io::Result<()> {
+    use crate::network::codec::Writes;
+    let (kind, id) = match unit.into() {
+        BuilderRef::None => (0, 0),
+        BuilderRef::Building(pos) => (1, pos),
+        BuilderRef::Unit(id) => (2, id),
+    };
+    payload.write_b(kind)?;
+    payload.write_i(id)
+}
+
 pub(crate) fn encode_construct_finish_for_unit(
-    unit_id: i32,
+    unit_id: impl Into<BuilderRef>,
     position: i32,
     block: i16,
     rotation: u8,
@@ -1035,8 +1412,7 @@ pub(crate) fn encode_construct_finish_for_unit(
     let mut payload = Vec::new();
     payload.write_i(position)?;
     payload.write_s(block)?;
-    payload.write_b(2)?; // normal unit reference
-    payload.write_i(unit_id)?;
+    write_builder_ref(&mut payload, unit_id)?;
     payload.write_b(rotation)?;
     payload.write_b(team)?;
     payload.extend_from_slice(&outbound_typeio_object(config));

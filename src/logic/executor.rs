@@ -19,16 +19,23 @@ pub(crate) const MAX_DISPLAY_BUFFER: usize = 1024;
 /// append past it.
 const MAX_TEXT_BUFFER: usize = 400;
 
-/// Object value carried by a variable. Phase 1 knows buildings and strings.
+/// Object value carried by a logic variable.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LObject {
     Null,
+    Query(super::query::Results),
+    Bullet(i32),
     /// Building position (packed (x << 16) | y).
     Building(i32),
     /// Unit id (logic-bound units).
     Unit(i32),
     /// UnitType content reference (`SpawnUnitI.type.obj()` instanceof UnitType).
     UnitType(i16),
+    Item(i16),
+    Block(i16),
+    Liquid(i16),
+    Weather(i16),
+    Status(i16),
     /// Team content reference (`LVar.team()` instanceof Team).
     Team(u8),
     /// String value (print/printflush and set).
@@ -47,6 +54,18 @@ pub struct LVar {
 }
 
 impl LVar {
+    pub(crate) fn in_executor_pool(&self) -> bool {
+        !self.constant || !self.name.starts_with(['_', '@'])
+    }
+
+    fn set_from(&mut self, value: &LVar) {
+        if !self.constant {
+            self.isobj = value.isobj;
+            self.objval = value.objval.clone();
+            self.numval = value.numval;
+        }
+    }
+
     /// Official `LVar.num()` (v159.7): non-null object -> 1, null object -> 0,
     /// numeric NaN/Inf -> 0, otherwise `numval`.
     pub fn num(&self) -> f64 {
@@ -171,6 +190,7 @@ pub enum Instr {
     Wait(Expr),
     GetLink(usize, Expr),
     Sensor(usize, Expr, LAccess),
+    SensorContent(usize, Expr, Expr),
     Print(Vec<Expr>),
     PrintChar(Expr),
     /// `draw <type> x y p1 p2 p3 p4`.
@@ -192,6 +212,8 @@ pub enum Instr {
     /// (LExecutor.java:1932-1936).
     FlushMessage(crate::logic::MessageType, Expr, Option<usize>),
     ControlEnabled(Expr, Expr),
+    ControlConfig(Expr, Expr),
+    ControlColor(Expr, Expr),
     /// control shoot x y shoot — official ControlI with LAccess.shoot:
     /// aims the building at (x, y), firing while `shoot` is non-zero.
     ControlShoot(Expr, Expr, Expr, Expr),
@@ -199,6 +221,7 @@ pub enum Instr {
     /// aims at the unit object, firing while `shoot` is non-zero.
     ControlShootp(Expr, Expr, Expr),
     SetRate(Expr),
+    Sync(usize),
     /// bind the executor to a unit of the given type (compile-time `@type`).
     Ubind(i16),
     /// `ubind <expr>`: the operand is evaluated at RUNTIME (official
@@ -209,7 +232,7 @@ pub enum Instr {
     UbindExpr(Expr),
     /// unit control subcommand (phase 2 subset).
     Ucontrol(UcOp),
-    /// radar from t1 t2 t3 order sort output.
+    /// radar t1 t2 t3 sort from order output.
     Radar(RadarSpec),
     /// ulocate find group enemy ore building x y.
     Ulocate(UlocSpec),
@@ -219,6 +242,10 @@ pub enum Instr {
     /// 158.1): `fetch <type> <result> <team> <index> [extra]`, privileged
     /// only (FetchStatement.privileged() == true).
     Fetch(crate::logic::ops::FetchKind, usize, Expr, Expr, Expr),
+    Query(Box<super::query::QuerySpec>),
+    Bullet(Box<super::bullet::Spec>),
+    LocalePrint(Expr),
+    Marker(Box<super::markers::Spec>),
     /// format value — official FormatI: substitute the LAST `{n}` in the
     /// runtime textBuffer with the formatted value.
     Format(Expr),
@@ -371,12 +398,15 @@ pub struct ExplosionSpec {
     pub air: Expr,
     pub ground: Expr,
     pub pierce: Expr,
+    pub effect: Expr,
 }
 
 /// Official SetPropI `type` operand: an `LAccess.settable` property or an
 /// item/liquid content key.
 #[derive(Clone, Debug)]
 pub enum SetPropKey {
+    Runtime(Expr),
+    Status(i16),
     Access(LAccess),
     Item(i16),
     Liquid(i16),
@@ -403,7 +433,8 @@ pub struct UlocSpec {
     pub kind: UlocKind,
     pub group: UlocGroup,
     pub enemy: Expr,
-    pub ore: Option<String>,
+    pub ore: Option<Expr>,
+    pub found: Option<usize>,
     pub building: usize,
     pub x: usize,
     pub y: usize,
@@ -416,8 +447,8 @@ pub enum UcOp {
     Stop,
     /// within x y radius result — pure distance check.
     Within(Expr, Expr, Expr, usize),
-    /// getBlock x y building floor — read the tile at (x, y).
-    GetBlock(Expr, Expr, usize, usize),
+    /// getBlock x y type building floor. Older Oxide programs omit type.
+    GetBlock(Expr, Expr, Option<usize>, usize, usize),
     /// flag value — set the bound unit's flag.
     Flag(Expr),
     /// boost enabled — toggle the boosting stance.
@@ -427,13 +458,13 @@ pub enum UcOp {
     /// itemDrop to amount — transfer items from the unit to a building.
     ItemDrop(Expr, Expr),
     /// itemTake from item amount — take items from a building into the unit.
-    ItemTake(Expr, i16, Expr),
+    ItemTake(Expr, Expr, Expr),
     /// shoot x y shoot — force the bound unit to aim and fire at a point.
     Shoot(Expr, Expr, Expr),
     /// target x y shoot — aim at a point (fires when shoot is non-zero).
     Target(Expr, Expr, Expr),
     /// build x y block rotation [config] — construct a block (progress-based).
-    Build(Expr, Expr, i16, Expr, Expr),
+    Build(Expr, Expr, Expr, Expr, Expr),
     /// deconstruct x y — break the building at (x, y).
     Deconstruct(Expr, Expr),
     /// pathfind x y — ControlPathfinder PathfindResult (v159.7 LogicAI).
@@ -583,12 +614,20 @@ impl UlocGroup {
     }
 }
 
-/// Per-tile executor state (not persisted; recompiled from config on load).
+/// Compiled tile program and live execution state. Processor snapshots
+/// persist the named variables and clocks independently of the compiler.
 pub struct ExecutorState {
     pub program: Arc<Program>,
     pub vars: Vec<LVar>,
     pub counter: usize,
-    pub wait: Vec<f64>,
+    pub wait: Vec<f32>,
+    pub(crate) accumulator: f32,
+    pub(crate) link_targets: Vec<(String, i32)>,
+    pub(crate) strict: bool,
+    pub(crate) generation: u64,
+    pub(crate) tick_delta: f32,
+    last_sync: std::collections::HashMap<usize, std::time::Instant>,
+    pub(super) radar: std::collections::HashMap<usize, super::radar::History>,
     pub yield_flag: bool,
     /// Resolved link building positions (from the config link list).
     pub links: Vec<i32>,
@@ -597,7 +636,7 @@ pub struct ExecutorState {
     pub rate: f64,
     /// Clamp ceiling for `setrate` (official `SetRateI`:
     /// `clamp(amount.numi(), 1, privileged ? maxInstructionsPerTick :
-    /// instructionsPerTick)`): privileged processors may rise to 40,
+    /// instructionsPerTick)`): world processors may rise to 1000,
     /// ordinary ones are capped at their own per-block ipt.
     pub ipt_cap: u32,
     /// print/printflush text buffer.
@@ -606,6 +645,8 @@ pub struct ExecutorState {
     pub graphics_buffer: Vec<u64>,
     /// Hash of the config bytes this executor was compiled from.
     pub config_hash: u64,
+    /// Per-compilation identity for the LogicAI instruction cache.
+    pub(super) instance_id: u64,
     /// Unit bound by `ubind` (id), if any.
     pub bound_unit: Option<i32>,
     /// Per-unit-type round-robin cursors (`LExecutor.binds`, indexed by
@@ -621,12 +662,7 @@ pub struct ExecutorState {
     /// malformed statements). A rejected executor never runs, so the server
     /// fails loudly instead of executing a silently-degraded program.
     pub rejected: bool,
-    /// Official `LExecutor.unitTimeouts` (payDrop/payTake transfer delay),
-    /// keyed by unit id: last transfer time in executor ticks. A fresh
-    /// LExecutor starts with an empty map; recompiling a processor resets it.
-    pub unit_timeouts: std::collections::HashMap<i32, f64>,
-    /// Monotonic clock backing [`ExecutorState::unit_timeouts`]
-    /// (`Time.time`): +1 per `run_tick` call, which is one game tick.
+    /// Local elapsed ticks for standalone execution and sync cadence.
     pub exec_time: f64,
 }
 
@@ -638,6 +674,13 @@ impl ExecutorState {
             program,
             counter: 0,
             wait: vec![0.0; instruction_count],
+            accumulator: 0.,
+            link_targets: Vec::new(),
+            strict: false,
+            generation: 0,
+            tick_delta: 1.,
+            last_sync: Default::default(),
+            radar: Default::default(),
             yield_flag: false,
             links,
             rate: 0.0,
@@ -645,11 +688,14 @@ impl ExecutorState {
             text_buffer: String::new(),
             graphics_buffer: Vec::new(),
             config_hash: 0,
+            instance_id: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            },
             bound_unit: None,
             bind_cursors: Vec::new(),
             privileged: false,
             rejected: false,
-            unit_timeouts: std::collections::HashMap::new(),
             exec_time: 0.0,
         }
     }
@@ -674,12 +720,28 @@ impl ExecutorState {
         }
     }
 
+    fn write_sensor(&mut self, dest: usize, value: SensorValue) {
+        let Some(v) = self.vars.get_mut(dest).filter(|v| !v.constant) else {
+            return;
+        };
+        if let SensorValue::Num(n) = value {
+            v.isobj = !n.is_finite();
+            v.numval = if v.isobj { 0.0 } else { n };
+            v.objval = LObject::Null;
+        } else if let SensorValue::Obj(o) = value {
+            v.isobj = true;
+            v.numval = 0.0;
+            v.objval = o;
+        }
+    }
+
     fn var_num(&self, idx: usize) -> f64 {
         self.vars.get(idx).map(LVar::num).unwrap_or(0.0)
     }
 
     fn eval(&self, expr: &Expr) -> LVar {
         match expr {
+            Expr::Content(value) => LVar::new_obj("___content", value.clone()),
             Expr::Num(v) => LVar::new_num("___const", *v),
             Expr::Str(s) => LVar::new_obj("___str", LObject::Str(s.clone())),
             Expr::UnitType(id) => LVar::new_obj("___unit_type", LObject::UnitType(*id)),
@@ -741,6 +803,12 @@ fn display_cmd(kind: DrawType, x: i32, y: i32, p1: i32, p2: i32, p3: i32, p4: i3
 /// variable names/strings; these registries use the official v158.1 IDs.
 fn image_content_packed(value: &LVar) -> i32 {
     let name = match (&value.isobj, &value.objval) {
+        (true, LObject::Item(id)) => return i32::from(*id) << 5,
+        (true, LObject::Block(id)) => return (i32::from(*id) << 5) | 1,
+        (true, LObject::Liquid(id)) => return (i32::from(*id) << 5) | 4,
+        (true, LObject::Status(id)) => return (i32::from(*id) << 5) | 5,
+        (true, LObject::Weather(id)) => return (i32::from(*id) << 5) | 7,
+        (true, LObject::UnitType(id)) => return (i32::from(*id) << 5) | 6,
         (true, LObject::Str(name)) => name.as_str(),
         (true, LObject::Unit(id)) => {
             return unit_name_from_id(*id as i16)
@@ -899,24 +967,32 @@ pub fn run_instruction(
         }
         Instr::Read(dest, cell, addr) => {
             let cell_obj = state.eval(cell);
-            let addr = state.eval(addr).num() as i64;
-            let value = world
-                .map(|w| w.read_memory(&cell_obj, addr, state.privileged))
-                .unwrap_or(None);
-            if let Some(v) = state.vars.get_mut(*dest) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = value.unwrap_or(0.0);
-                    v.objval = LObject::Null;
+            let position = state.eval(addr);
+            let value = match &cell_obj.objval {
+                LObject::Query(results) => {
+                    Some(SensorValue::Obj(results.at(position.num() as i32)))
                 }
-            }
+                LObject::Str(text) => usize::try_from(position.num() as i32)
+                    .ok()
+                    .and_then(|index| text.encode_utf16().nth(index))
+                    .map(|c| SensorValue::Num(f64::from(c))),
+                LObject::Building(pos) if world.is_some_and(|w| w.processor_pos == *pos) => {
+                    state.read_processor(&position)
+                }
+                _ => world.and_then(|w| w.read_value(&cell_obj, &position, state.privileged)),
+            };
+            state.write_sensor(*dest, value.unwrap_or(SensorValue::Obj(LObject::Null)));
         }
         Instr::Write(cell, addr, value) => {
             let cell_obj = state.eval(cell);
-            let addr = state.eval(addr).num() as i64;
-            let value = state.eval(value).num();
+            let position = state.eval(addr);
+            let value = state.eval(value);
             if let Some(w) = world {
-                w.write_memory(&cell_obj, addr, value, state.privileged);
+                if cell_obj.objval == LObject::Building(w.processor_pos) {
+                    state.write_processor(&position, &value);
+                } else {
+                    w.write_value(&cell_obj, &position, &value, state.privileged);
+                }
             }
         }
         Instr::Jump(target, cond, a, b) => {
@@ -932,29 +1008,32 @@ pub fn run_instruction(
             if ticks <= 0.0 {
                 state.wait[slot] = 0.0;
                 state.yield_flag = true;
-            } else if state.wait[slot] >= ticks {
+            } else if f64::from(state.wait[slot]) >= ticks {
                 state.wait[slot] = 0.0;
             } else {
                 state.counter = slot;
                 state.yield_flag = true;
-                state.wait[slot] += 1.0 / 60.0; // one game tick per run
+                state.wait[slot] += state.tick_delta / 60.0;
             }
         }
         Instr::GetLink(dest, index) => {
-            let index = state.eval(index).num() as i64;
-            if index >= 0 && (index as usize) < state.links.len() {
-                if let Some(v) = state.vars.get_mut(*dest) {
-                    if !v.constant {
-                        v.isobj = true;
-                        v.numval = 0.0;
-                        v.objval = LObject::Building(state.links[index as usize]);
-                    }
-                }
-            }
+            let value = usize::try_from(state.eval(index).num() as i32)
+                .ok()
+                .and_then(|i| state.links.get(i).copied())
+                .map_or(LObject::Null, LObject::Building);
+            state.write_sensor(*dest, SensorValue::Obj(value));
         }
         Instr::Sensor(dest, target, item) => {
             let target = state.eval(target);
             let value = match item {
+                LAccess::Size | LAccess::BufferSize
+                    if matches!(target.objval, LObject::Query(_)) =>
+                {
+                    let LObject::Query(results) = &target.objval else {
+                        unreachable!()
+                    };
+                    SensorValue::Num(results.len() as f64)
+                }
                 LAccess::Counter => SensorValue::Num(state.counter as f64),
                 LAccess::Links => SensorValue::Num(state.links.len() as f64),
                 LAccess::Ipt => SensorValue::Num(state.var_num(state.program.ipt_var)),
@@ -962,38 +1041,38 @@ pub fn run_instruction(
                     .map(|w| w.sensor(&target, *item))
                     .unwrap_or(SensorValue::Num(0.0)),
             };
-            if let Some(v) = state.vars.get_mut(*dest) {
-                if !v.constant {
-                    match value {
-                        SensorValue::Num(n) => {
-                            v.isobj = false;
-                            v.numval = n;
-                            v.objval = LObject::Null;
-                        }
-                        SensorValue::Obj(o) => {
-                            v.isobj = true;
-                            v.numval = 0.0;
-                            v.objval = o;
-                        }
-                    }
-                }
-            }
+            state.write_sensor(*dest, value);
+        }
+        Instr::SensorContent(dest, target, content) => {
+            let target = state.eval(target);
+            let content = state.eval(content);
+            let value = world.map_or(SensorValue::Obj(LObject::Null), |w| {
+                w.content_sensor(&target.objval, &content.objval)
+            });
+            state.write_sensor(*dest, value);
         }
         Instr::Print(exprs) => {
-            let mut text = String::new();
+            let mut space =
+                MAX_TEXT_BUFFER.saturating_sub(state.text_buffer.encode_utf16().count());
             for e in exprs {
+                if space == 0 {
+                    break;
+                }
                 let v = state.eval(e);
                 if v.isobj {
-                    if let LObject::Str(s) = &v.objval {
-                        text.push_str(s);
-                    } else {
-                        text.push_str("null");
+                    for c in printi_to_string(&v, world).chars() {
+                        if c.len_utf16() > space {
+                            break;
+                        }
+                        space -= c.len_utf16();
+                        state.text_buffer.push(c);
                     }
                 } else {
-                    text.push_str(&format_number(v.numval));
+                    let text = format_number(v.numval);
+                    state.text_buffer.push_str(&text);
+                    space = space.saturating_sub(text.len());
                 }
             }
-            state.text_buffer.push_str(&text);
         }
         Instr::Draw(spec) => {
             // Java's DrawI checks the command bound before doing any work,
@@ -1057,18 +1136,28 @@ pub fn run_instruction(
             state.graphics_buffer.clear();
         }
         Instr::PrintChar(value) => {
-            // Official PrintCharI: objects only append when they are
-            // UnlockableContent (emoji); this port has no content objects, so
-            // object values are ignored. Numbers append (char)floor(value).
-            if state.text_buffer.len() >= MAX_TEXT_BUFFER {
+            if state.text_buffer.encode_utf16().count() >= MAX_TEXT_BUFFER {
                 return !state.yield_flag;
             }
             let v = state.eval(value);
-            if !v.isobj {
+            if v.isobj {
+                // The headless runtime never loads the client font atlas.
+                if matches!(
+                    v.objval,
+                    LObject::Item(_)
+                        | LObject::Block(_)
+                        | LObject::UnitType(_)
+                        | LObject::Liquid(_)
+                        | LObject::Status(_)
+                        | LObject::Weather(_)
+                ) {
+                    state.text_buffer.push('\0');
+                }
+            } else {
                 // Java narrows double -> int (truncate) then int -> char
                 // (mod 2^16); lone surrogates cannot be represented in a Rust
                 // String and are dropped.
-                let code = (v.num().floor() as i64) & 0xFFFF;
+                let code = (v.num().floor() as i32) & 0xFFFF;
                 if let Some(c) = char::from_u32(code as u32) {
                     state.text_buffer.push(c);
                 }
@@ -1127,9 +1216,22 @@ pub fn run_instruction(
         }
         Instr::ControlEnabled(target, value) => {
             let target = state.eval(target);
-            let value = state.eval(value).num() != 0.0;
             if let Some(w) = world {
-                w.set_enabled(&target, value, state.privileged);
+                w.control_enabled(&target, &state.eval(value), state.privileged);
+            }
+        }
+        Instr::ControlConfig(target, value) => {
+            if let Some(w) = world {
+                w.control_config(&state.eval(target), &state.eval(value), state.privileged);
+            }
+        }
+        Instr::ControlColor(target, value) => {
+            if let Some(w) = world {
+                w.control_color(
+                    &state.eval(target),
+                    state.eval(value).num(),
+                    state.privileged,
+                );
             }
         }
         Instr::FlushMessage(kind, _duration, out_success) => {
@@ -1151,7 +1253,7 @@ pub fn run_instruction(
                 let target = state.eval(target);
                 let xv = state.eval(x).num() as f32;
                 let yv = state.eval(y).num() as f32;
-                let shooting = state.eval(shoot).num() != 0.0;
+                let shooting = lvar_bool(&state.eval(shoot));
                 w.set_logic_shoot(&target, Some((xv, yv)), shooting, -1, state.privileged);
             }
         }
@@ -1163,14 +1265,35 @@ pub fn run_instruction(
                     LObject::Unit(id) => id,
                     _ => -1,
                 };
-                let shooting = state.eval(shoot).num() != 0.0 && unit_id >= 0;
+                let shooting = lvar_bool(&state.eval(shoot)) && unit_id >= 0;
                 w.set_logic_shoot(&target, None, shooting, unit_id, state.privileged);
+            }
+        }
+        Instr::Sync(index) => {
+            let index = *index;
+            if let (Some(w), Some(var)) = (world, state.vars.get(index)) {
+                let now = std::time::Instant::now();
+                if state.privileged
+                    && !var.constant
+                    && state
+                        .last_sync
+                        .get(&index)
+                        .is_none_or(|last| now.duration_since(*last).as_millis() > 50)
+                {
+                    let id = state.vars[..index]
+                        .iter()
+                        .filter(|v| v.in_executor_pool())
+                        .count();
+                    if w.sync_variable(id as i32, var) {
+                        state.last_sync.insert(index, now);
+                    }
+                }
             }
         }
         Instr::SetRate(value) => {
             // Official SetRateI (LExecutor.java:1218-1227): the RAW amount
             // is clamped to [1, block cap] with no /60 and no rounding;
-            // privileged processors may rise to maxInstructionsPerTick(40),
+            // privileged processors may rise to the block-specific maximum,
             // ordinary ones to their own instructionsPerTick. The @ipt
             // constant reflects the new value immediately.
             let raw = state.eval(value).num() as i32;
@@ -1209,25 +1332,24 @@ pub fn run_instruction(
             sync_bound_unit_var(state);
         }
         Instr::Ucontrol(op) => {
-            // P0-03: official UnitControlI.run (desktop 158.1
-            // LExecutor.java:344-349) runs `checkLogicAI` BEFORE the switch
-            // and skips the WHOLE instruction when it fails. Every op except
-            // `unbind` therefore goes through the central acquisition +
-            // 600-tick lease refresh (`WorldView::refresh_logic_control`):
-            // ubind alone never controls a unit, the first valid ucontrol
-            // takes it over (clearing the old mining/build state), and every
-            // further valid one re-points/refreshes the lease.
-            if matches!(op, UcOp::Unbind) {
-                // `unbind`: checkLogicAI still runs first in Java (it may
-                // install a fresh LogicAI with the takeover cleanup), then
-                // `unit.resetController()` (LExecutor.java:366-369). @unit is
-                // NOT cleared — the executor keeps pointing at the same unit
-                // and the per-type bind cursor is untouched.
-                if let Some(w) = world {
-                    w.ucontrol_unbind(state);
+            if let Some(w) = world {
+                if !state.privileged && !w.world.wave_rules.read().logic_unit_control {
+                    return !state.yield_flag;
                 }
-            } else if let Some(w) = world {
-                if w.refresh_logic_control(state) {
+                // Within and unbind can observe an existing LogicAI but
+                // must never install one or discard an active RTS order.
+                if matches!(op, UcOp::Unbind) {
+                    w.ucontrol_unbind(state);
+                } else if let UcOp::Within(x, y, radius, dest) = op {
+                    if let Some(inside) = w.ucontrol_within(
+                        state,
+                        state.eval(x).num(),
+                        state.eval(y).num(),
+                        state.eval(radius).num(),
+                    ) {
+                        state.write_sensor(*dest, SensorValue::Num(f64::from(inside)));
+                    }
+                } else if w.refresh_logic_control(state) {
                     match op {
                         UcOp::Move(x, y) => {
                             w.ucontrol_move(state, state.eval(x).num(), state.eval(y).num());
@@ -1235,43 +1357,23 @@ pub fn run_instruction(
                         UcOp::Stop => {
                             w.ucontrol_stop(state);
                         }
-                        UcOp::Within(x, y, radius, dest) => {
-                            let x = state.eval(x).num();
-                            let y = state.eval(y).num();
-                            let radius = state.eval(radius).num();
-                            let result = w.ucontrol_within(state, x, y, radius);
-                            if let Some(v) = state.vars.get_mut(*dest) {
-                                if !v.constant {
-                                    v.isobj = false;
-                                    v.numval = result as i64 as f64;
-                                    v.objval = LObject::Null;
-                                }
+                        UcOp::GetBlock(x, y, block, building, floor) => {
+                            let values = w.ucontrol_getblock(
+                                state,
+                                state.eval(x).num(),
+                                state.eval(y).num(),
+                            );
+                            if let Some(dest) = block {
+                                state.write_sensor(*dest, SensorValue::Obj(values.0));
                             }
-                        }
-                        UcOp::GetBlock(x, y, building, floor) => {
-                            let x = state.eval(x).num();
-                            let y = state.eval(y).num();
-                            let (building_obj, floor_id) = w.ucontrol_getblock(x, y);
-                            if let Some(v) = state.vars.get_mut(*building) {
-                                if !v.constant {
-                                    v.isobj = building_obj != LObject::Null;
-                                    v.numval = 0.0;
-                                    v.objval = building_obj;
-                                }
-                            }
-                            if let Some(v) = state.vars.get_mut(*floor) {
-                                if !v.constant {
-                                    v.isobj = false;
-                                    v.numval = floor_id;
-                                    v.objval = LObject::Null;
-                                }
-                            }
+                            state.write_sensor(*building, SensorValue::Obj(values.1));
+                            state.write_sensor(*floor, SensorValue::Obj(values.2));
                         }
                         UcOp::Flag(value) => {
                             w.ucontrol_flag(state, state.eval(value).num());
                         }
                         UcOp::Boost(enabled) => {
-                            w.ucontrol_boost(state, state.eval(enabled).num() != 0.0);
+                            w.ucontrol_boost(state, lvar_bool(&state.eval(enabled)));
                         }
                         UcOp::Mine(x, y) => {
                             w.ucontrol_mine(state, state.eval(x).num(), state.eval(y).num());
@@ -1282,19 +1384,21 @@ pub fn run_instruction(
                         }
                         UcOp::ItemTake(from, item, amount) => {
                             let from = state.eval(from);
-                            w.ucontrol_itemtake(
-                                state,
-                                &from,
-                                *item,
-                                state.eval(amount).num() as i32,
-                            );
+                            if let LObject::Item(item) = state.eval(item).objval {
+                                w.ucontrol_itemtake(
+                                    state,
+                                    &from,
+                                    item,
+                                    state.eval(amount).num() as i32,
+                                );
+                            }
                         }
                         UcOp::Shoot(x, y, shoot) => {
                             w.ucontrol_shoot(
                                 state,
                                 state.eval(x).num(),
                                 state.eval(y).num(),
-                                state.eval(shoot).num() != 0.0,
+                                lvar_bool(&state.eval(shoot)),
                             );
                         }
                         UcOp::Target(x, y, shoot) => {
@@ -1302,18 +1406,21 @@ pub fn run_instruction(
                                 state,
                                 state.eval(x).num(),
                                 state.eval(y).num(),
-                                state.eval(shoot).num() != 0.0,
+                                lvar_bool(&state.eval(shoot)),
                             );
                         }
                         UcOp::Build(x, y, block, rotation, config) => {
-                            w.ucontrol_build(
-                                state,
-                                state.eval(x).num(),
-                                state.eval(y).num(),
-                                *block,
-                                state.eval(rotation).num(),
-                                state.eval(config).num(),
-                            );
+                            let value = state.eval(block);
+                            if let (true, LObject::Block(id)) = (value.isobj, value.objval) {
+                                w.ucontrol_build(
+                                    state,
+                                    state.eval(x).num(),
+                                    state.eval(y).num(),
+                                    id,
+                                    state.eval(rotation).num(),
+                                    &state.eval(config),
+                                );
+                            }
                         }
                         UcOp::Deconstruct(x, y) => {
                             w.ucontrol_deconstruct(state, state.eval(x).num(), state.eval(y).num());
@@ -1338,7 +1445,7 @@ pub fn run_instruction(
                         UcOp::Targetp(unit, shoot) => {
                             let target = state.eval(unit);
                             let target = target.objval.clone();
-                            w.ucontrol_targetp(state, &target, state.eval(shoot).num() != 0.0);
+                            w.ucontrol_targetp(state, &target, lvar_bool(&state.eval(shoot)));
                         }
                         UcOp::PayDrop => {
                             w.ucontrol_paydrop(state);
@@ -1352,95 +1459,99 @@ pub fn run_instruction(
                         }
                         // Handled by the unbind branch above; a gate-passing
                         // execution never reaches this arm.
-                        UcOp::Unbind => {}
+                        UcOp::Unbind | UcOp::Within(..) => {}
                     }
                 }
             }
         }
         Instr::Radar(spec) => {
             let from = state.eval(&spec.from);
-            let order = state.eval(&spec.order).num();
-            let found = world.and_then(|w| w.radar_find(&from, &spec.targets, spec.sort, order));
-            if let Some(v) = state.vars.get_mut(spec.output) {
-                if !v.constant {
-                    match found {
-                        Some(unit_id) => {
-                            v.isobj = true;
-                            v.numval = 0.0;
-                            v.objval = LObject::Unit(unit_id);
-                        }
-                        None => {
-                            v.isobj = false;
-                            v.numval = 0.0;
-                            v.objval = LObject::Null;
-                        }
-                    }
-                }
-            }
+            let forward = lvar_bool(&state.eval(&spec.order));
+            let found = world.and_then(|w| w.radar_instruction(state, &from, spec, forward));
+            state.write_sensor(
+                spec.output,
+                SensorValue::Obj(found.map_or(LObject::Null, LObject::Unit)),
+            );
         }
         Instr::Ulocate(spec) => {
-            let enemy = state.eval(&spec.enemy).num() != 0.0;
-            // Official UnitLocateI scans the bound unit's team; a processor
-            // without a bound unit falls back to its own team.
-            let team = world
-                .and_then(|w| w.bound_unit_team(state))
-                .unwrap_or_else(|| world.map(|w| w.processor_team()).unwrap_or(1));
-            // P0-03: UnitLocateI runs checkLogicAI first
-            // (LExecutor.java:235-238) — a valid bound unit refreshes the
-            // Logic lease BEFORE the locate; when the gate fails Java only
-            // writes outFound=false and never scans, which the port mirrors
-            // by treating the instruction as "not found".
-            let controlled = world.is_some_and(|w| w.refresh_logic_control(state));
-            let found = if controlled {
-                world.and_then(|w| w.ulocate_find(spec, enemy, team))
-            } else {
-                None
-            };
-            let (building_obj, x, y) = found.unwrap_or((LObject::Null, 0.0, 0.0));
-            if let Some(v) = state.vars.get_mut(spec.building) {
-                if !v.constant {
-                    v.isobj = building_obj != LObject::Null;
-                    v.numval = 0.0;
-                    v.objval = building_obj;
+            if let Some(w) = world {
+                if !state.privileged && !w.world.wave_rules.read().logic_unit_control {
+                    return !state.yield_flag;
                 }
-            }
-            if let Some(v) = state.vars.get_mut(spec.x) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = x;
-                    v.objval = LObject::Null;
+                if !w.refresh_logic_control(state) {
+                    if let Some(found) = spec.found {
+                        state.write_sensor(found, SensorValue::Num(0.0));
+                    }
+                    return !state.yield_flag;
                 }
-            }
-            if let Some(v) = state.vars.get_mut(spec.y) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = y;
-                    v.objval = LObject::Null;
+                let enemy = lvar_bool(&state.eval(&spec.enemy));
+                let ore = spec
+                    .ore
+                    .as_ref()
+                    .and_then(|expr| match state.eval(expr).objval {
+                        LObject::Item(id) => Some(id),
+                        _ => None,
+                    });
+                let located = w.ulocate_find(state, spec, enemy, ore);
+                if let Some(found) = spec.found {
+                    state.write_sensor(found, SensorValue::Num(f64::from(located.is_some())));
                 }
+                let building = if let Some((object, x, y)) = located {
+                    state.write_sensor(spec.x, SensorValue::Num(x));
+                    state.write_sensor(spec.y, SensorValue::Num(y));
+                    object
+                } else {
+                    LObject::Null
+                };
+                state.write_sensor(spec.building, SensorValue::Obj(building));
             }
         }
         Instr::Lookup(kind, index, result) => {
-            let index = state.eval(index).num() as i16;
-            let name = match kind {
-                LookupKind::Block => crate::game::block_names::block_name_from_id(index),
-                LookupKind::Unit => unit_name_from_id(index),
-                LookupKind::Item => item_name_from_id(index),
-                LookupKind::Liquid => liquid_name_from_id(index),
-            };
-            if let Some(v) = state.vars.get_mut(*result) {
-                if !v.constant {
-                    match name {
-                        Some(name) => {
-                            v.isobj = true;
-                            v.numval = 0.0;
-                            v.objval = LObject::Str(name.to_string());
-                        }
-                        None => {
-                            v.isobj = false;
-                            v.numval = 0.0;
-                            v.objval = LObject::Null;
-                        }
-                    }
+            let object = kind.lookup(state.eval(index).num() as i32);
+            state.write_sensor(*result, SensorValue::Obj(object));
+        }
+        Instr::Marker(spec) => {
+            if let Some(view) = world.filter(|_| state.privileged) {
+                let id = state.eval(&spec.id).num() as i32;
+                let args = std::array::from_fn(|i| state.eval(&spec.operands[i]));
+                view.marker(spec.action, id, &args, &mut state.text_buffer);
+            }
+        }
+        Instr::LocalePrint(key) => {
+            if let Some(view) = world.filter(|_| state.privileged) {
+                let name = state.eval(key);
+                if name.isobj && state.text_buffer.encode_utf16().count() < MAX_TEXT_BUFFER {
+                    let key = printi_to_string(&name, Some(view));
+                    state.text_buffer.push_str(&view.localize(&key));
+                }
+            }
+        }
+        Instr::Bullet(spec) => {
+            if let Some(view) = world.filter(|_| state.privileged) {
+                let args = std::array::from_fn(|i| state.eval(&spec.operands[i]));
+                if let Some(obj) = view.spawn_bullet(&args) {
+                    state.write_sensor(spec.result, SensorValue::Obj(obj));
+                }
+            }
+        }
+        Instr::Query(spec) => {
+            if state.privileged {
+                if let Some(w) = world {
+                    let team = lvar_team(&state.eval(&spec.team));
+                    let bounds = spec
+                        .bounds
+                        .each_ref()
+                        .map(|v| state.eval(v).num() as f32 * 8.);
+                    let hits = w.query(spec.kind, spec.circle, team, bounds);
+                    let slot = &mut state.vars[spec.result];
+                    let results = if let LObject::Query(existing) = &slot.objval {
+                        existing.clone()
+                    } else {
+                        super::query::Results::default()
+                    };
+                    results.replace(hits);
+                    slot.objval = LObject::Query(results);
+                    slot.isobj = true;
                 }
             }
         }
@@ -1460,142 +1571,8 @@ pub fn run_instruction(
                 return !state.yield_flag;
             };
             let index = state.eval(index).num() as i32;
-            let filter = lvar_content_filter(&state.eval(extra));
-            let mut value = LObject::Null;
-            let mut numeric = 0.0f64;
-            match kind {
-                crate::logic::ops::FetchKind::Unit => {
-                    // TeamData.units: AI units + player units, in iteration
-                    // order; optional UnitType filter via `extra`.
-                    let mut seen = 0i32;
-                    let mut found = false;
-                    for unit in w.world.enemies.iter() {
-                        if unit.team == team && unit_matches(filter, unit.unit_type) {
-                            if seen == index {
-                                value = LObject::Unit(unit.id);
-                                found = true;
-                                break;
-                            }
-                            seen += 1;
-                        }
-                    }
-                    if !found && filter.is_none() {
-                        // Filtered queries never match the campaign alpha
-                        // (see UnitCount below).
-                        for player in w.world.players.iter() {
-                            if player.team == team {
-                                if seen == index {
-                                    value = LObject::Unit(player.unit_id);
-                                    break;
-                                }
-                                seen += 1;
-                            }
-                        }
-                    }
-                }
-                crate::logic::ops::FetchKind::UnitCount => {
-                    // Official `unitCount` with a filter uses
-                    // `unitCache(type).size`; the port's player units are
-                    // the campaign alpha (content id 35), which never
-                    // matches a Serpulo unit-type filter (0..=68), so a
-                    // filtered count excludes them like the official cache.
-                    let mut count = 0i32;
-                    for unit in w.world.enemies.iter() {
-                        if unit.team == team && unit_matches(filter, unit.unit_type) {
-                            count += 1;
-                        }
-                    }
-                    if matches!(filter, None | Some(ContentFilter::Block(_))) {
-                        for player in w.world.players.iter() {
-                            if player.team == team {
-                                count += 1;
-                            }
-                        }
-                    }
-                    numeric = f64::from(count);
-                    value = LObject::Null;
-                }
-                crate::logic::ops::FetchKind::Player => {
-                    // Official: teamData.players.get(index).unit() (BlockUnitc
-                    // -> its tile building); the port returns the unit id.
-                    let mut seen = 0i32;
-                    for player in w.world.players.iter() {
-                        if player.team == team {
-                            if seen == index {
-                                value = LObject::Unit(player.unit_id);
-                                break;
-                            }
-                            seen += 1;
-                        }
-                    }
-                }
-                crate::logic::ops::FetchKind::PlayerCount => {
-                    let mut count = 0i32;
-                    for player in w.world.players.iter() {
-                        if player.team == team {
-                            count += 1;
-                        }
-                    }
-                    numeric = f64::from(count);
-                    value = LObject::Null;
-                }
-                crate::logic::ops::FetchKind::Core => {
-                    // TeamData.cores: core buildings of the team.
-                    let mut seen = 0i32;
-                    for tile in w.world.tiles.iter() {
-                        if tile.team == team && (339..=344).contains(&tile.block) {
-                            if seen == index {
-                                value = LObject::Building(tile.position);
-                                break;
-                            }
-                            seen += 1;
-                        }
-                    }
-                }
-                crate::logic::ops::FetchKind::CoreCount => {
-                    let mut count = 0i32;
-                    for tile in w.world.tiles.iter() {
-                        if tile.team == team && (339..=344).contains(&tile.block) {
-                            count += 1;
-                        }
-                    }
-                    numeric = f64::from(count);
-                    value = LObject::Null;
-                }
-                crate::logic::ops::FetchKind::Build => {
-                    // TeamData.buildings (all blocks of the team, cores
-                    // included); optional Block filter via `extra`.
-                    let mut seen = 0i32;
-                    for tile in w.world.tiles.iter() {
-                        if tile.team == team && tile.block != 0 && block_matches(filter, tile.block)
-                        {
-                            if seen == index {
-                                value = LObject::Building(tile.position);
-                                break;
-                            }
-                            seen += 1;
-                        }
-                    }
-                }
-                crate::logic::ops::FetchKind::BuildCount => {
-                    let mut count = 0i32;
-                    for tile in w.world.tiles.iter() {
-                        if tile.team == team && tile.block != 0 && block_matches(filter, tile.block)
-                        {
-                            count += 1;
-                        }
-                    }
-                    numeric = f64::from(count);
-                    value = LObject::Null;
-                }
-            }
-            if let Some(v) = state.vars.get_mut(*result) {
-                if !v.constant {
-                    v.isobj = value != LObject::Null;
-                    v.numval = numeric;
-                    v.objval = value;
-                }
-            }
+            let filter = state.eval(extra);
+            state.write_sensor(*result, w.fetch(*kind, team, index, &filter.objval));
         }
         Instr::Format(value) => {
             // Official FormatI.run (JAR offsets 0-292): scan the runtime
@@ -1646,118 +1623,41 @@ pub fn run_instruction(
             }
         }
         Instr::GetBlock(layer, result, x, y) => {
-            // Official GetBlockI.run (JAR): tile = world.tile(Mathf.round(x),
-            // Mathf.round(y)); null tile -> null result; the layer selects
-            // floor/ore/block/building. Privileged-only (GetBlockStatement.
-            // privileged() == true).
-            if !state.privileged {
-                return !state.yield_flag;
-            }
-            let x = state.eval(x).num();
-            let y = state.eval(y).num();
-            let tile_x = (x as f32 + 0.5).floor() as i32;
-            let tile_y = (y as f32 + 0.5).floor() as i32;
-            let result_obj = if let Some(w) = world {
-                if tile_x < 0 || tile_y < 0 || tile_x >= w.world.width || tile_y >= w.world.height {
-                    LObject::Null
-                } else {
-                    let pos = (tile_x << 16) | tile_y;
-                    let tile = w.world.tiles.get(&pos);
-                    match layer {
-                        crate::logic::ops::TileLayer::Floor => {
-                            let floor =
-                                crate::network::combat::floor_at_tile(w.world, tile_x, tile_y);
-                            if let Some(v) = state.vars.get_mut(*result) {
-                                if !v.constant {
-                                    v.isobj = false;
-                                    v.numval = f64::from(floor);
-                                    v.objval = LObject::Null;
-                                }
-                            }
-                            return !state.yield_flag;
-                        }
-                        crate::logic::ops::TileLayer::Ore => {
-                            let overlay =
-                                crate::network::combat::overlay_at_tile(w.world, tile_x, tile_y);
-                            if let Some(v) = state.vars.get_mut(*result) {
-                                if !v.constant {
-                                    v.isobj = false;
-                                    v.numval = f64::from(overlay);
-                                    v.objval = LObject::Null;
-                                }
-                            }
-                            return !state.yield_flag;
-                        }
-                        crate::logic::ops::TileLayer::Block => match tile {
-                            Some(tile) if tile.block != 0 => LObject::Building(pos),
-                            _ => LObject::Null,
-                        },
-                        crate::logic::ops::TileLayer::Building => match tile {
-                            Some(tile) if tile.block != 0 => LObject::Building(pos),
-                            _ => LObject::Null,
-                        },
-                    }
-                }
-            } else {
-                LObject::Null
-            };
-            if let Some(v) = state.vars.get_mut(*result) {
-                if !v.constant {
-                    v.isobj = result_obj != LObject::Null;
-                    v.numval = 0.0;
-                    v.objval = result_obj;
-                }
+            if state.privileged {
+                let x = (state.eval(x).num() as f32 + 0.5).floor() as i32;
+                let y = (state.eval(y).num() as f32 + 0.5).floor() as i32;
+                let value = world.map_or(LObject::Null, |w| w.tile_layer(x, y, *layer));
+                state.write_sensor(*result, SensorValue::Obj(value));
             }
         }
         Instr::SetBlock(layer, block, x, y, team, rotation) => {
-            // Official SetBlockI.run (JAR offsets 0-242): server only,
-            // privileged only, tile = world.tile(x.numi(), y.numi()); the
-            // layer switch covers floor/ore/block (settable; building is
-            // never settable).
-            if !state.privileged {
-                log::debug!("setblock ignored: processor is not privileged");
-                return !state.yield_flag;
-            }
-            if let Some(w) = world {
-                let block = state.eval(block).num() as i16;
+            if let Some(w) = world.filter(|_| state.privileged) {
+                let LObject::Block(block) = state.eval(block).objval else {
+                    return !state.yield_flag;
+                };
                 let x = state.eval(x).num();
                 let y = state.eval(y).num();
-                let team = state.eval(team).num() as u8;
+                let team = lvar_team(&state.eval(team)).unwrap_or(0);
                 let rotation = state.eval(rotation).num();
                 w.setblock(*layer, block, x, y, team, rotation);
             }
         }
         Instr::SetFlag(flag, value) => {
-            if let Some(w) = world {
-                let key = match state.eval(flag) {
-                    LVar {
-                        objval: LObject::Str(s),
-                        ..
-                    } => s,
-                    v => v.name.clone(),
-                };
-                let value = state.eval(value).num();
-                w.set_flag(&key, value);
+            if state.privileged {
+                if let (Some(w), LObject::Str(key)) = (world, state.eval(flag).objval) {
+                    w.set_flag(&key, lvar_bool(&state.eval(value)));
+                }
             }
         }
         Instr::GetFlag(dest, flag) => {
-            let value = match world {
-                Some(w) => {
-                    let key = match state.eval(flag) {
-                        LVar {
-                            objval: LObject::Str(s),
-                            ..
-                        } => s,
-                        v => v.name.clone(),
-                    };
-                    w.get_flag(&key)
-                }
-                None => 0.0,
-            };
-            if let Some(v) = state.vars.get_mut(*dest) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = value;
+            if state.privileged {
+                let value = match state.eval(flag).objval {
+                    LObject::Str(key) => Some(world.map_or(0., |w| w.get_flag(&key))),
+                    _ => None,
+                };
+                if let Some(v) = state.vars.get_mut(*dest).filter(|v| !v.constant) {
+                    v.isobj = value.is_none();
+                    v.numval = value.unwrap_or(0.);
                     v.objval = LObject::Null;
                 }
             }
@@ -1791,7 +1691,7 @@ pub fn run_instruction(
             }
             if let Some(w) = world {
                 let id = weather_id_from_lvar(&state.eval(weather));
-                let on = state.eval(enabled).num() != 0.0;
+                let on = lvar_bool(&state.eval(enabled));
                 w.set_weather(id, on);
             }
         }
@@ -1873,7 +1773,7 @@ pub fn run_instruction(
                 if damage < 0.0 {
                     return !state.yield_flag;
                 }
-                let team = lvar_team(&state.eval(&spec.team)).unwrap_or(0);
+                let team = lvar_team(&state.eval(&spec.team));
                 w.logic_explosion(
                     team,
                     state.eval(&spec.x).num(),
@@ -1883,6 +1783,7 @@ pub fn run_instruction(
                     lvar_bool(&state.eval(&spec.air)),
                     lvar_bool(&state.eval(&spec.ground)),
                     lvar_bool(&state.eval(&spec.pierce)),
+                    lvar_bool(&state.eval(&spec.effect)),
                 );
             }
         }
@@ -1893,7 +1794,17 @@ pub fn run_instruction(
             if let Some(w) = world {
                 let of = state.eval(&spec.of);
                 let value = state.eval(&spec.value);
-                w.set_prop(&spec.key, &of, &value);
+                if let SetPropKey::Runtime(key) = &spec.key {
+                    let key = match state.eval(key).objval {
+                        LObject::Item(id) => SetPropKey::Item(id),
+                        LObject::Liquid(id) => SetPropKey::Liquid(id),
+                        LObject::Status(id) => SetPropKey::Status(id),
+                        _ => return !state.yield_flag,
+                    };
+                    w.set_prop(&key, &of, &value);
+                } else {
+                    w.set_prop(&spec.key, &of, &value);
+                }
             }
         }
         Instr::End => {
@@ -1986,8 +1897,21 @@ pub fn java_double_to_string(value: f64) -> String {
 /// through the world when available), Enum/Team -> name, else "[object]".
 pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
     match &value.objval {
+        LObject::Item(id) => item_name_from_id(*id).unwrap_or("[object]").to_string(),
+        LObject::Status(id) => crate::game::status::status_name(*id)
+            .unwrap_or("[object]")
+            .to_string(),
+        LObject::Weather(id) => crate::game::weather::get(*id)
+            .map_or("[object]", |w| w.name)
+            .to_string(),
+        LObject::Liquid(id) => liquid_name_from_id(*id).unwrap_or("[object]").to_string(),
+        LObject::Block(id) => crate::game::block_names::block_name_from_id(*id)
+            .unwrap_or("[object]")
+            .to_string(),
         LObject::Str(s) => s.clone(),
-        LObject::Unit(id) => crate::logic::ops::unit_name_from_id(*id as i16)
+        LObject::Unit(id) => world
+            .and_then(|w| w.world.enemies.get(id))
+            .and_then(|unit| unit_name_from_id(unit.unit_type))
             .unwrap_or("[object]")
             .to_string(),
         LObject::Building(pos) => world
@@ -1999,15 +1923,17 @@ pub fn printi_to_string(value: &LVar, world: Option<&WorldView>) -> String {
             .unwrap_or("[object]")
             .to_string(),
         LObject::Team(id) => match *id {
+            0 => "derelict",
             1 => "sharded",
             2 => "crux",
             3 => "malis",
             4 => "green",
             5 => "blue",
             6 => "neoplastic",
-            other => return other.to_string(),
+            other => return format!("team#{other}"),
         }
         .to_string(),
+        LObject::Query(_) | LObject::Bullet(_) => "[object]".to_string(),
         LObject::Null => "null".to_string(),
     }
 }
@@ -2028,31 +1954,12 @@ pub fn lvar_bool(value: &LVar) -> bool {
     }
 }
 
-/// Resolve a weather content id from a logic operand (`@rain`, numeric id).
+/// LExecutor checks the actual Weather object. Numbers, strings and
+/// undefined variables are not weather, even if their value looks like an ID.
 fn weather_id_from_lvar(value: &LVar) -> i16 {
-    if value.isobj {
-        if let LObject::Str(name) = &value.objval {
-            return weather_id_from_name(name);
-        }
-    }
-    let named = weather_id_from_name(&value.name);
-    if named >= 0 {
-        named
-    } else {
-        value.numval as i16
-    }
-}
-
-fn weather_id_from_name(name: &str) -> i16 {
-    let key = name.trim().trim_start_matches('@').to_ascii_lowercase();
-    match key.as_str() {
-        "snow" | "snowing" => 0,
-        "rain" => 1,
-        "sandstorm" => 2,
-        "sporestorm" | "spores" => 3,
-        "fog" => 4,
-        "suspendparticles" | "suspend-particles" => 5,
-        _ => key.parse().unwrap_or(-1),
+    match value.objval {
+        LObject::Weather(id) if value.isobj => id,
+        _ => -1,
     }
 }
 
@@ -2083,22 +1990,6 @@ pub fn lvar_team(value: &LVar) -> Option<u8> {
 pub enum ContentFilter {
     Unit(i16),
     Block(i16),
-}
-
-/// Unit query filter semantics (FetchI: only a UnitType extra filters).
-fn unit_matches(filter: Option<ContentFilter>, unit_type: i16) -> bool {
-    match filter {
-        None | Some(ContentFilter::Block(_)) => true,
-        Some(ContentFilter::Unit(id)) => id == unit_type,
-    }
-}
-
-/// Build query filter semantics (FetchI: only a Block extra filters).
-fn block_matches(filter: Option<ContentFilter>, block: i16) -> bool {
-    match filter {
-        None | Some(ContentFilter::Unit(_)) => true,
-        Some(ContentFilter::Block(id)) => id == block,
-    }
 }
 
 #[allow(dead_code)]
@@ -2133,6 +2024,8 @@ pub fn lvar_unit_type_object(value: &LVar) -> Option<i16> {
 
 pub fn lvar_content_filter(value: &LVar) -> Option<ContentFilter> {
     match &value.objval {
+        LObject::Block(id) => Some(ContentFilter::Block(*id)),
+        LObject::UnitType(id) => Some(ContentFilter::Unit(*id)),
         LObject::Str(name) => {
             let name = name.trim().trim_start_matches('@').trim_matches('"');
             if let Some(unit_id) = crate::network::units::parse_unit_type(name) {
@@ -2163,14 +2056,67 @@ pub fn format_number(value: f64) -> String {
 impl ExecutorState {
     /// Runs up to `budget` instructions (or until yield). Applies side
     /// effects via `view`. Returns whether anything may have changed.
+    #[cfg(test)]
     pub fn run_tick(&mut self, view: Option<&WorldView>, budget: usize) {
-        // P0-7: rejected programs never execute.
-        if self.rejected {
+        self.run_steps(view, self.current_rate(budget));
+    }
+
+    fn current_rate(&self, default: usize) -> usize {
+        if self.rate > 0.0 {
+            self.rate.min(self.ipt_cap as f64) as usize
+        } else {
+            default
+        }
+    }
+
+    pub(crate) fn update_processor(
+        &mut self,
+        view: &WorldView,
+        stats: crate::game::logic_blocks::LogicStats,
+        delta: f32,
+        efficiency: f32,
+    ) {
+        if self.rejected || self.program.instructions.is_empty() {
             return;
         }
-        // One run_tick == one game tick of `Time.time` for the executor's
-        // payDrop/payTake transfer timeouts (LogicAI.transferDelay).
-        self.exec_time += 1.0;
+        let default = stats.ipt as usize;
+        self.tick_delta = delta;
+        let rate = self.current_rate(default);
+        let ipt = &mut self.vars[self.program.ipt_var];
+        ipt.isobj = false;
+        ipt.numval = rate as f64;
+        self.accumulator = self.accumulator.min((stats.scale * rate) as f32);
+        let ran = self.run_steps(Some(view), self.accumulator as usize);
+        self.accumulator -= ran as f32;
+        // setrate can change the amount deposited for the next tick.
+        self.accumulator += delta * efficiency * self.current_rate(default) as f32;
+    }
+
+    fn run_steps(&mut self, view: Option<&WorldView>, effective_budget: usize) -> usize {
+        self.execute(view, effective_budget, false)
+    }
+
+    /// Map objectives use a single privileged run without a backing building.
+    /// A jump inside the program may loop, but falling off the end stops it.
+    pub(crate) fn run_script(view: &WorldView, source: &str) {
+        let Some(program) = super::compile(source) else {
+            return;
+        };
+        let mut state = Self::new(program, vec![]);
+        state.privileged = true;
+        state.execute(Some(view), 99_999, true);
+    }
+
+    fn execute(
+        &mut self,
+        view: Option<&WorldView>,
+        effective_budget: usize,
+        script: bool,
+    ) -> usize {
+        if self.rejected {
+            return 0;
+        }
+        self.exec_time += f64::from(self.tick_delta);
         self.yield_flag = false;
         // Runtime constants.
         if let Some(v) = self.vars.get_mut(self.program.links_var) {
@@ -2178,18 +2124,11 @@ impl ExecutorState {
             v.numval = self.links.len() as f64;
             v.objval = LObject::Null;
         }
-        // Official LogicBuild.updateTile runs `executor.ipt = build.ipt`
-        // per game tick: a setrate value persists until changed; without one
-        // the budget is the block default.
-        let effective_budget = if self.rate > 0.0 {
-            self.rate.min(self.ipt_cap as f64) as usize
-        } else {
-            budget
-        };
         // @this points at the processor (when a world view is available).
         if let Some(v) = self.vars.get_mut(self.program.this_var) {
             v.isobj = true;
             v.objval = view
+                .filter(|_| !script)
                 .map(|w| LObject::Building(w.processor_pos))
                 .unwrap_or(LObject::Null);
         }
@@ -2202,9 +2141,7 @@ impl ExecutorState {
         // @time derives from @tick, waves come from game state, and the
         // server flag is always 1 on a dedicated host.
         if !self.program.runtime_globals.is_empty() {
-            let tick = view
-                .map(|w| w.world.game_state.world_ticks.load(Ordering::Relaxed))
-                .unwrap_or(0) as f64;
+            let tick = view.map_or(0.0, |w| w.world.game_state.simulation_time.tick());
             for (idx, kind) in &self.program.runtime_globals {
                 let Some(v) = self.vars.get_mut(*idx) else {
                     continue;
@@ -2214,12 +2151,12 @@ impl ExecutorState {
                     RuntimeGlobal::Time => tick / 60.0 * 1000.0,
                     RuntimeGlobal::Tick => tick,
                     RuntimeGlobal::Second => tick / 60.0,
-                    RuntimeGlobal::Minute => tick / 3600.0,
+                    RuntimeGlobal::Minute => tick / 60.0 / 60.0,
                     RuntimeGlobal::WaveNumber => view
                         .map(|w| w.world.game_state.wave.load(Ordering::Relaxed))
                         .unwrap_or(0) as f64,
                     RuntimeGlobal::WaveTime => view
-                        .map(|w| *w.world.game_state.wave_time.read() as f64 / 60.0)
+                        .map(|w| f64::from(*w.world.game_state.wave_time.read() / 60.0))
                         .unwrap_or(0.0),
                     RuntimeGlobal::MapW => view.map(|w| w.world.width as f64).unwrap_or(0.0),
                     RuntimeGlobal::MapH => view.map(|w| w.world.height as f64).unwrap_or(0.0),
@@ -2234,19 +2171,71 @@ impl ExecutorState {
             if len == 0 {
                 break;
             }
-            if self.counter >= len {
-                self.counter = 0;
+            let index = self.program.counter_var;
+            let saved = self.vars[index].numval;
+            if script && (self.counter >= len || saved < 0.) {
+                break;
             }
-            // Clone the instruction so run_instruction can borrow `self`
-            // mutably without a conflict with the program borrow.
-            let instr = self.program.instructions[self.counter].clone();
-            // Advance the counter before running (official runOnce).
-            self.counter += 1;
+            let next = if self.counter >= len || saved < 0. {
+                0.
+            } else if saved as usize == self.counter {
+                saved
+            } else {
+                self.counter as f64
+            };
+            let instr = self.program.instructions[next as usize].clone();
+            self.vars[index].isobj = false;
+            self.vars[index].objval = LObject::Null;
+            self.vars[index].numval = next + 1.;
+            self.counter = next as usize + 1;
+            let advanced = self.counter;
             let keep = run_instruction(self, view, &instr);
+            if self.counter != advanced {
+                self.vars[index].numval = self.counter as f64;
+            } else {
+                self.counter = self.vars[index].numval as usize;
+            }
+            // Yielding instructions leave the current token unspent.
             if !keep {
                 break;
             }
             ran += 1;
+        }
+        ran
+    }
+
+    pub(crate) fn read_processor(&self, position: &LVar) -> Option<SensorValue> {
+        if let LObject::Str(name) = &position.objval {
+            let var = self
+                .vars
+                .iter()
+                .find(|v| v.name == *name && v.in_executor_pool())?;
+            return Some(if var.isobj {
+                SensorValue::Obj(var.objval.clone())
+            } else {
+                SensorValue::Num(var.numval)
+            });
+        }
+        let index = usize::try_from(position.num() as i32).ok()?;
+        self.links
+            .get(index)
+            .copied()
+            .map(|pos| SensorValue::Obj(LObject::Building(pos)))
+    }
+
+    pub(crate) fn write_processor(&mut self, position: &LVar, value: &LVar) {
+        let LObject::Str(name) = &position.objval else {
+            return;
+        };
+        if let Some(var) = self
+            .vars
+            .iter_mut()
+            .find(|v| v.name == *name && !v.constant)
+        {
+            var.set_from(value);
+            if name == "@counter" {
+                self.counter = var.numval as usize;
+            }
         }
     }
 }

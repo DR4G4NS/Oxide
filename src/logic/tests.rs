@@ -1,6 +1,17 @@
-use super::view::{
-    mathf_range, mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER,
-};
+mod area;
+mod bullet;
+mod clock;
+mod control;
+mod detonations;
+mod io;
+mod layers;
+mod markers;
+mod memory;
+mod processor;
+mod queries;
+mod radars;
+mod terrain_save;
+use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
 use super::*;
 
 fn var_num(state: &ExecutorState, name: &str) -> f64 {
@@ -43,6 +54,7 @@ fn logic_test_world(save_name: &str) -> crate::network::world::DynamicWorld {
         base_blocks: vec![0i16; cells],
         base_centers: vec![false; cells],
         tile_data: Vec::new(),
+        tile_extras: Vec::new(),
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: vec![0i16; cells],
@@ -57,26 +69,24 @@ fn logic_test_world(save_name: &str) -> crate::network::world::DynamicWorld {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_000),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir()
             .join(format!("logic-{save_name}-{}.json", std::process::id())),
         network_template: Arc::new(Vec::new()),
@@ -87,17 +97,11 @@ fn logic_test_world(save_name: &str) -> crate::network::world::DynamicWorld {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     }
 }
 
@@ -406,8 +410,14 @@ fn config_container_round_trip() {
     encoder.write_all(&container).unwrap();
     let config = encoder.finish().unwrap();
 
-    assert_eq!(source_from_config(&config).as_deref(), Some(source));
-    assert_eq!(parse_links(&config), vec![(-3, 4)]);
+    let parsed = parse_logic_container(&config).unwrap();
+    assert_eq!(parsed.source, source);
+    assert_eq!(parsed.links, vec![(-3, 4)]);
+    assert_eq!(parsed.names, vec!["cell"]);
+    assert_eq!(
+        parse_logic_container(&parsed.compress().unwrap()),
+        Some(parsed)
+    );
 }
 
 #[test]
@@ -454,15 +464,10 @@ fn noop_compiles_silently() {
 fn vanilla_client_statements_compile_as_silent_noops() {
     for source in [
         "sync 1",
-        "bullet @flare 0 0 0 0 0 0 0",
         "cutscene pan 0 0 0 0",
         "effect warn 0 0 0 @copper",
         "playsound shoot 0 0 1 1 0",
         "playmusic menu 1",
-        "makemarker shape m 0 0",
-        "setmarker text m hello",
-        "localeprint hello",
-        "query unitCount result @sharded @dagger",
         "clientdata id 0 0",
     ] {
         let (program, diagnostics) = compile_report(source);
@@ -498,7 +503,7 @@ fn ucontrol_subcommands_compile() {
     let program = compile("ucontrol getBlock 1 2 b f").unwrap();
     assert!(matches!(
         program.instructions[0],
-        Instr::Ucontrol(UcOp::GetBlock(_, _, _, _))
+        Instr::Ucontrol(UcOp::GetBlock(_, _, _, _, _))
     ));
     // Malformed arities still compile to NoOp without killing the program.
     let program = compile("set x 1\nucontrol approach 1 2").unwrap();
@@ -673,7 +678,12 @@ fn fetch_resolves_units_buildings_and_count_in_world() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     world.enemies.insert(
@@ -719,12 +729,20 @@ fn fetch_resolves_units_buildings_and_count_in_world() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     world.players.insert(
         2_000_001,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "p".into(),
             player_id: 1_000_001,
             unit_id: 2_000_001,
@@ -802,7 +820,7 @@ fn getblock_and_setblock_compile_and_execute() {
     let world = Arc::new(world);
     // JAR 158.1 grammar: getblock <layer> <result> <x> <y> — the
     // coordinates are TILE coordinates (GetBlockI uses Mathf.round
-    // directly, unlike ucontrol getBlock which takes pixels).
+    // directly, and returns the typed block for the block layer).
     let program = compile("getblock block b 10 10").unwrap();
     let mut state = ExecutorState::new(program, vec![]);
     state.privileged = true;
@@ -815,8 +833,8 @@ fn getblock_and_setblock_compile_and_execute() {
     let b_idx = state.program.var_index("b").unwrap();
     assert_eq!(
         state.vars[b_idx].objval,
-        LObject::Building(pos),
-        "getblock finds the building"
+        LObject::Block(349),
+        "getblock returns the block type"
     );
     // getblock is privileged-only: an unprivileged processor no-ops.
     let program = compile("getblock block b 10 10").unwrap();
@@ -867,13 +885,26 @@ fn getblock_and_setblock_compile_and_execute() {
     assert!(matches!(program.instructions[0], Instr::Set(_, _)));
     assert!(matches!(program.instructions[1], Instr::NoOp));
     assert!(matches!(program.instructions[2], Instr::NoOp));
-    // The bare-name official form (`setblock block conveyor ...`) also
-    // resolves to the conveyor content id.
-    let program = compile("setblock block conveyor 12 13 @sharded 0").unwrap();
+    // Bare names refer to variables. The official processor requires a
+    // Block object and never treats a number or an unbound variable as one.
+    let program =
+        compile("setblock block conveyor 12 13 @sharded 0\nsetblock floor 22 14 14 @sharded 0")
+            .unwrap();
     let mut state = ExecutorState::new(program, vec![]);
     state.privileged = true;
     state.run_tick(Some(&view), 8);
     let placed = (12 << 16) | 13;
+    assert!(!world.tiles.contains_key(&placed));
+    assert!(!world
+        .game_state
+        .extras
+        .floor_overrides
+        .contains_key(&((14 << 16) | 14)));
+    let program =
+        compile("set conveyor @conveyor\nsetblock block conveyor 12 13 @sharded 0").unwrap();
+    let mut state = ExecutorState::new(program, vec![]);
+    state.privileged = true;
+    state.run_tick(Some(&view), 8);
     assert_eq!(world.tiles.get(&placed).unwrap().block, 257);
     // Rotation is clamped 0..3 (SetBlockI.run 206-242).
     let program = compile("setblock block @conveyor 13 13 @sharded 9").unwrap();
@@ -885,7 +916,7 @@ fn getblock_and_setblock_compile_and_execute() {
         let tile = world.tiles.get(&placed).unwrap();
         assert_eq!(tile.rotation, 3, "rotation clamped to 3");
     }
-    let program = compile("setblock floor 22 14 14 @sharded 0").unwrap();
+    let program = compile("setblock floor @shallow-water 14 14 @sharded 0").unwrap();
     let mut state = ExecutorState::new(program, vec![]);
     state.privileged = true;
     state.run_tick(Some(&view), 8);
@@ -898,7 +929,10 @@ fn getblock_and_setblock_compile_and_execute() {
     let mut state = ExecutorState::new(program, vec![]);
     state.privileged = true;
     state.run_tick(Some(&view), 8);
-    assert_eq!(var_num(&state, "f"), 22.0);
+    assert_eq!(
+        state.vars[state.program.var_index("f").unwrap()].objval,
+        LObject::Block(22)
+    );
     let calls = world.game_state.extras.take_calls();
     assert!(
         calls.iter().any(|frame| !frame.is_empty()),
@@ -932,16 +966,17 @@ fn flags_and_spawn_compile() {
 }
 
 #[test]
-fn flag_key_strips_quotes_and_at() {
-    let asm = Assembler::new();
+fn flag_key_keeps_runtime_variables_content_and_string_types() {
+    let mut asm = Assembler::new();
     match asm.flag_key("\"my flag\"") {
         Expr::Str(s) => assert_eq!(s, "my flag"),
         _ => panic!("expected string"),
     }
-    match asm.flag_key("@wave") {
-        Expr::Str(s) => assert_eq!(s, "wave"),
-        _ => panic!("expected string"),
-    }
+    assert!(
+        matches!(asm.flag_key("@wave"), Expr::Content(LObject::Block(id)) if Some(id)==crate::game::block_names::block_id_from_name("wave"))
+    );
+    assert!(matches!(asm.flag_key("4"), Expr::Num(n) if n==4.));
+    assert!(matches!(asm.flag_key("flagName"), Expr::Var(_)));
 }
 
 #[test]
@@ -968,12 +1003,12 @@ fn ucontrol_inventory_subcommands_compile() {
     ));
     let program = compile("ucontrol itemTake core @copper 1").unwrap();
     match &program.instructions[0] {
-        Instr::Ucontrol(UcOp::ItemTake(_, item, _)) => assert_eq!(*item, 0),
+        Instr::Ucontrol(UcOp::ItemTake(_, Expr::Content(LObject::Item(0)), _)) => {}
         _ => panic!("expected ItemTake"),
     }
     let program = compile("ucontrol itemTake core @thorium 1").unwrap();
     match &program.instructions[0] {
-        Instr::Ucontrol(UcOp::ItemTake(_, item, _)) => assert_eq!(*item, 7),
+        Instr::Ucontrol(UcOp::ItemTake(_, Expr::Content(LObject::Item(7)), _)) => {}
         _ => panic!("expected ItemTake"),
     }
     // approach is implemented (LogicAI moveTo with the approach band).
@@ -996,8 +1031,10 @@ fn item_id_registry_matches_official() {
     assert_eq!(item_id_from_name("thorium"), 7);
     assert_eq!(item_id_from_name("surge-alloy"), 12);
     assert_eq!(item_id_from_name("dormant-cyst"), 21);
-    assert_eq!(ore_item_id(73), Some(0)); // oreCopper
-    assert_eq!(ore_item_id(80), Some(17)); // oreTungsten
+    let ore_item_id = |id| crate::game::content::ore_drop(id).map(|drop| drop.item);
+    assert_eq!(ore_item_id(167), Some(0)); // oreCopper
+    assert_eq!(ore_item_id(174), Some(17)); // oreTungsten
+    assert_eq!(ore_item_id(80), None); // stone-wall
     assert_eq!(ore_item_id(999), None);
 }
 
@@ -1024,12 +1061,24 @@ fn ucontrol_shoot_and_unbind_compile() {
 fn ucontrol_build_and_lookup_compile() {
     let program = compile("ucontrol build 100 200 @conveyor 0").unwrap();
     match &program.instructions[0] {
-        Instr::Ucontrol(UcOp::Build(_, _, block, _, _)) => assert_eq!(*block, 257),
+        Instr::Ucontrol(UcOp::Build(
+            _,
+            _,
+            super::compiler::Expr::Content(LObject::Block(block)),
+            _,
+            _,
+        )) => assert_eq!(*block, 257),
         _ => panic!("expected Build"),
     }
     let program = compile("ucontrol build 100 200 \"duo\" 1").unwrap();
     match &program.instructions[0] {
-        Instr::Ucontrol(UcOp::Build(_, _, block, _, _)) => assert_eq!(*block, 349),
+        Instr::Ucontrol(UcOp::Build(
+            _,
+            _,
+            super::compiler::Expr::Content(LObject::Block(block)),
+            _,
+            _,
+        )) => assert_eq!(*block, 349),
         _ => panic!("expected Build"),
     }
     let program = compile("lookup block 257 result").unwrap();
@@ -1171,7 +1220,12 @@ fn ubind_insert_unit(
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     world.register_unit_group(id);
@@ -2898,10 +2952,11 @@ fn spawnwave_setrule_explosion_setprop_mutate_world() {
         rules.spawn_groups = vec![crate::network::units::MapSpawnGroup {
             unit_type: 0,
             begin: 0,
-            end: u32::MAX,
+            end: i32::MAX,
             spacing: 1,
             max: 8,
-            scaling: 0.0,
+            // SpawnGroup.never keeps this group at exactly one unit.
+            scaling: i32::MAX as f32,
             shields: 0.0,
             shield_scaling: 0.0,
             unit_amount: 1,
@@ -3000,27 +3055,17 @@ fn spawnwave_setrule_explosion_setprop_mutate_world() {
         "unprivileged setprop is a no-op"
     );
 
-    privileged_tick(
-        &world,
-        pos,
-        "explosion @crux 10 10 5 50 true true true false",
-        true,
-    );
-    let health_after = world.enemies.get(&unit_id).unwrap().health;
-    assert!(
-        health_after < 10.0,
-        "explosion damages units of other teams"
-    );
-    privileged_tick(
-        &world,
-        pos,
-        "explosion @crux 10 10 5 50 true true true false",
-        false,
-    );
+    let code = "explosion @crux 10 10 5 50 true true true false";
+    privileged_tick(&world, pos, code, false);
     assert_eq!(
         world.enemies.get(&unit_id).unwrap().health,
-        health_after,
+        10.0,
         "unprivileged explosion is a no-op"
+    );
+    privileged_tick(&world, pos, code, true);
+    assert!(
+        !world.enemies.contains_key(&unit_id),
+        "lethal explosions run unit death"
     );
 }
 
@@ -3339,8 +3384,9 @@ fn logic_spawn_position_has_official_jitter_bound() {
             "unit={u} → jitter={j} outside [-0.01, 0.01)"
         );
     }
+    let mut rng = crate::engine::arc_rand::ArcRand::new(112);
     for _ in 0..256 {
-        let j = mathf_range(SPAWN_POSITION_JITTER);
+        let j = mathf_range_from_unit(rng.next_float(), SPAWN_POSITION_JITTER);
         assert!(
             band.contains(&j),
             "runtime Mathf.range sample {j} outside [-0.01, 0.01)"
@@ -3901,7 +3947,8 @@ fn globalvars_runtime_constants_reflect_world_state() {
     world
         .game_state
         .world_ticks
-        .store(9000, std::sync::atomic::Ordering::Relaxed);
+        .store(137, std::sync::atomic::Ordering::Relaxed);
+    *world.game_state.simulation_time.write() = 9000.0;
     world
         .game_state
         .wave
@@ -4042,13 +4089,22 @@ fn unit_max_health_and_speed_sensors_use_official_specs() {
         view.unit_sensor(110, LAccess::MaxHealth),
         SensorValue::Num(150.0)
     );
-    assert_eq!(view.unit_sensor(110, LAccess::Speed), SensorValue::Num(0.5));
+    assert_eq!(
+        view.unit_sensor(110, LAccess::Speed),
+        SensorValue::Num(3.75)
+    );
     assert_eq!(
         view.unit_sensor(110, LAccess::VelocityX),
-        SensorValue::Num(1.5)
+        SensorValue::Num(11.25)
     );
-    assert_eq!(view.unit_sensor(110, LAccess::Type), SensorValue::Num(0.0));
-    assert_eq!(view.unit_sensor(110, LAccess::Id), SensorValue::Num(110.0));
+    assert_eq!(
+        view.unit_sensor(110, LAccess::Type),
+        SensorValue::Obj(LObject::UnitType(0))
+    );
+    assert_eq!(
+        view.unit_sensor(110, LAccess::Id),
+        SensorValue::Obj(LObject::Null)
+    );
 }
 
 /// Audit H18: `control shoot x y shoot` stores the logic aim state on the
@@ -4162,4 +4218,273 @@ fn message_statement_sets_success_and_clears_buffer() {
             "message {kind} must not degrade: {diagnostics:?}"
         );
     }
+}
+
+#[test]
+fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
+    use crate::network::codec::Writes;
+    use crate::network::economy::inventory_count;
+    use crate::network::world::DynamicTile;
+    let mut data = Vec::new();
+    let mut cases = 0;
+    let pos = (14 << 16) | 14;
+    // tick, operation (take copper, take lead, drop, discard), quantity,
+    // distance relative to the exclusive boundary, enemy and onlyDepositCore.
+    let steps = [
+        (89, 0, 999, -1., false, false),
+        (90, 0, 999, -1., true, false),
+        (90, 0, 999, 0.25, false, false),
+        (90, 0, 999, 0., false, false),
+        (90, 0, 999, -0.25, false, false),
+        (120, 2, 10, -1., false, false),
+        (179, 2, 10, -1., false, false),
+        (180, 2, 10, -1., false, true),
+        (180, 2, 10, -1., false, false),
+        (270, 1, 5, -1., false, false),
+        (270, 3, 0, 100., false, false),
+        (270, 1, 5, -1., false, false),
+        (300, 3, 0, 100., false, false),
+        (340, 0, 3, -1., false, false),
+        (360, 0, 10, -1., false, true),
+        (450, 2, 7, -1., false, false),
+        (540, 0, -1, -1., false, false),
+        (540, 0, 1, -1., false, false),
+    ];
+    for block in [345, 346, 339] {
+        for id in [0, 20, 21, 22, 35, 38, 44, 47, 50, 54, 58, 60] {
+            let (world, processor_pos) = ubind_world(1);
+            let view = WorldView {
+                world: &world,
+                processor_pos,
+                out: &crate::network::outbound::NOOP,
+            };
+            ubind_insert_unit(&world, 77, 1, id, 0.);
+            world.tiles.insert(
+                pos,
+                DynamicTile {
+                    position: pos,
+                    block,
+                    team: 1,
+                    occupied: vec![pos],
+                    inventory: vec![(0, 200), (1, 298)],
+                    enabled: true,
+                    ..Default::default()
+                },
+            );
+            let mut store = vec![0; 22];
+            store[0] = 200;
+            store[1] = 298;
+            *world.game_state.core_items.write() = store;
+            let size = crate::game::content::block_size(block);
+            let center = 112. + if size % 2 == 0 { 4. } else { 0. };
+            let range = 45. + f32::from(size) * 4.;
+            data.write_s(block).unwrap();
+            data.write_s(id).unwrap();
+            data.write_i(steps.len() as i32).unwrap();
+            for (tick, op, amount, dx, enemy, only_core) in steps {
+                let x = center + range + dx;
+                {
+                    let mut unit = world.enemies.get_mut(&77).unwrap();
+                    unit.x = x;
+                    unit.y = center;
+                }
+                *world.game_state.simulation_time.write() = tick as f32;
+                world.wave_rules.write().only_deposit_core = only_core;
+                world.tiles.get_mut(&pos).unwrap().team = if enemy { 2 } else { 1 };
+                let code = match op {
+                    0 => format!("set resource @copper\nucontrol itemTake stash resource {amount}"),
+                    1 => format!("ucontrol itemTake stash @lead {amount}"),
+                    2 => format!("ucontrol itemDrop stash {amount}"),
+                    _ => format!("ucontrol itemDrop @air {amount}"),
+                };
+                // Recompile at every instruction to exercise the shared
+                // transfer clock across processor programs.
+                let program = compile(&code).unwrap();
+                let mut state = ExecutorState::new(program.clone(), vec![]);
+                state.bound_unit = Some(77);
+                if let Some(index) = program.var_index("stash") {
+                    state.vars[index] = LVar::new_obj("stash", LObject::Building(pos));
+                }
+                for instr in &program.instructions {
+                    run_instruction(&mut state, Some(&view), instr);
+                }
+                data.write_i(tick).unwrap();
+                data.write_b(op).unwrap();
+                data.write_i(amount).unwrap();
+                data.write_f(x).unwrap();
+                data.write_f(center).unwrap();
+                data.write_bool(enemy).unwrap();
+                data.write_bool(only_core).unwrap();
+                let unit = world.enemies.get(&77).unwrap().clone();
+                for item in 0..=1 {
+                    data.write_i(inventory_count(&unit.items, item)).unwrap();
+                    let stored = if block == 339 {
+                        world.game_state.core_items.read()[item as usize]
+                    } else {
+                        inventory_count(&world.tiles.get(&pos).unwrap().inventory, item)
+                    };
+                    data.write_i(stored).unwrap();
+                }
+                if tick == 90 && !enemy && dx < 0. {
+                    let capacity = crate::game::unit_types::unit_stats(id)
+                        .unwrap()
+                        .item_capacity;
+                    assert_eq!(inventory_count(&unit.items, 0), capacity.min(200));
+                }
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 648);
+    if let Some(dir) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
+        std::fs::write(std::path::PathBuf::from(dir).join("logic-items.bin"), data).unwrap();
+    }
+}
+
+#[test]
+fn lookup_uses_stable_logic_indices_and_typed_sensor_results() {
+    let world = logic_test_world("logic-ids");
+    let view = WorldView {
+        world: &world,
+        processor_pos: 0,
+        out: &crate::network::outbound::NOOP,
+    };
+    let program = compile(
+        "lookup block b 0
+sensor bname b @name
+sensor bidx b @id
+lookup liquid l 5
+sensor lidx l @id
+lookup team t 2
+sensor tid t @id
+lookup unit u 55
+sensor uidx u @id
+lookup item i @itemCount
+sensor missing i @dead
+set q 5
+lookup liquid la q
+print b
+print l
+print u
+print t
+end",
+    )
+    .unwrap();
+    let mut state = ExecutorState::new(program, vec![]);
+    state.run_tick(Some(&view), 18);
+    let obj = |name: &str| &state.vars[state.program.var_index(name).unwrap()].objval;
+    assert_eq!(obj("b"), &LObject::Block(181));
+    assert_eq!(obj("bname"), &LObject::Str("graphite-press".to_owned()));
+    assert_eq!(obj("l"), &LObject::Liquid(8));
+    assert_eq!(obj("la"), obj("l"));
+    assert_eq!(obj("u"), &LObject::UnitType(60));
+    assert_eq!(obj("t"), &LObject::Team(2));
+    assert_eq!(obj("i"), &LObject::Null);
+    assert_eq!(var_num(&state, "bidx"), 0.0);
+    assert_eq!(var_num(&state, "lidx"), 5.0);
+    assert_eq!(var_num(&state, "uidx"), 55.0);
+    assert_eq!(var_num(&state, "tid"), 2.0);
+    assert_eq!(var_num(&state, "missing"), 1.0);
+    assert_eq!(state.text_buffer, "graphite-presshydrogenemanatecrux");
+    for kind in [
+        LookupKind::Item,
+        LookupKind::Unit,
+        LookupKind::Block,
+        LookupKind::Liquid,
+        LookupKind::Team,
+    ] {
+        for id in 0..kind.count() as i32 {
+            let obj = kind.lookup(id);
+            assert_eq!(
+                view.sensor(&LVar::new_obj("", obj), LAccess::Id),
+                SensorValue::Num(f64::from(id))
+            );
+        }
+        assert_eq!(kind.lookup(-1), LObject::Null);
+        assert_eq!(kind.lookup(kind.count() as i32), LObject::Null);
+        assert_eq!(kind.lookup(65536), LObject::Null);
+    }
+}
+
+#[path = "property_tests.rs"]
+mod property_tests;
+
+#[path = "sensor_tests.rs"]
+mod sensor_tests;
+
+#[path = "locate_tests.rs"]
+mod locate_tests;
+
+#[path = "controller_tests.rs"]
+mod controller_tests;
+
+#[test]
+fn weather_instructions_require_privilege_and_preserve_weather_objects() {
+    use crate::network::simulation::weather::advance;
+    let world = Arc::new(logic_test_world("weather"));
+    let pos = 10 << 16 | 10;
+    let code="set kind @rain\nweathersense prior kind\nweatherset kind true\nweathersense result @rain\nweathersense numeric 1\nweathersense string \"rain\"";
+    privileged_tick(&world, pos, code, false);
+    assert!(world.game_state.extras.weather.read().entries.is_empty());
+    let state = privileged_tick(&world, pos, code, true);
+    assert_eq!(var_num(&state, "prior"), 0.);
+    assert_eq!(var_num(&state, "result"), 1.);
+    assert_eq!(var_num(&state, "numeric"), 0.);
+    assert_eq!(var_num(&state, "string"), 0.);
+    let original = world.game_state.extras.weather.read().entries[0].clone();
+    assert_eq!((original.weather_id, original.remaining), (1, 240.));
+    assert_eq!(world.game_state.extras.take_calls().len(), 1);
+    advance(&world, 1.);
+    privileged_tick(
+        &world,
+        pos,
+        "weatherset @rain false\nweatherset 2 true\nweatherset @missing true",
+        true,
+    );
+    assert_eq!(
+        world.game_state.extras.weather.read().entries[0].remaining,
+        239.
+    );
+    let state = privileged_tick(&world, pos, code, true);
+    assert_eq!(var_num(&state, "prior"), 1.);
+    let refreshed = world.game_state.extras.weather.read().entries[0].clone();
+    assert_eq!(refreshed.remaining, 240.);
+    assert_eq!(refreshed.entity_id, original.entity_id);
+    assert_eq!(refreshed.wind, original.wind);
+    assert!(world.game_state.extras.take_calls().is_empty());
+    advance(&world, 240.);
+    assert_eq!(
+        var_num(
+            &privileged_tick(&world, pos, "weathersense result @rain", true),
+            "result"
+        ),
+        1.
+    );
+    advance(&world, 1.);
+    assert_eq!(
+        var_num(
+            &privileged_tick(&world, pos, "weathersense result @rain", true),
+            "result"
+        ),
+        0.
+    );
+}
+
+#[test]
+fn objective_flag_instructions_filter_operands_privilege_and_duplicates() {
+    let world = Arc::new(logic_test_world("flags"));
+    let pos = (3 << 16) | 2;
+    let program="setflag \"gate\" 3\nsetflag 4 1\nsetflag @rain 1\ngetflag yes \"gate\"\ngetflag invalid 4\ngetflag missing \"none\"";
+    privileged_tick(&world, pos, program, false);
+    assert!(world.wave_rules.read().objective_flags.is_empty());
+    let state = privileged_tick(&world, pos, program, true);
+    assert_eq!(var_num(&state, "yes"), 1.);
+    assert_eq!(var_num(&state, "missing"), 0.);
+    let invalid = &state.vars[state.program.var_index("invalid").unwrap()];
+    assert!(invalid.isobj && invalid.objval == LObject::Null);
+    assert_eq!(world.wave_rules.read().objective_flags.len(), 1);
+    assert_eq!(*world.logic_flags.get("gate").unwrap(), 1.);
+    privileged_tick(&world, pos, "setflag \"gate\" 0", true);
+    assert!(!world.wave_rules.read().objective_flags.contains("gate"));
+    assert!(!world.logic_flags.contains_key("gate"));
 }

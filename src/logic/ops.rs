@@ -222,23 +222,6 @@ fn simplex_fastfloor(x: f64) -> i32 {
     }
 }
 
-#[cfg(test)]
-mod simplex_tests {
-    use super::simplex_raw2d_seeded;
-
-    #[test]
-    fn raw2d_is_deterministic_and_bounded() {
-        let a = simplex_raw2d_seeded(0, 12.0, 34.0);
-        let b = simplex_raw2d_seeded(0, 12.0, 34.0);
-        assert_eq!(a, b);
-        assert!(a.abs() <= 1.0001);
-        assert_ne!(
-            simplex_raw2d_seeded(0, 0.5, 0.25),
-            simplex_raw2d_seeded(0, 1.5, 0.25)
-        );
-    }
-}
-
 /// Jump conditions (ConditionOp.java).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cond {
@@ -283,6 +266,8 @@ pub enum LAccess {
     Health,
     Team,
     Block,
+    Config,
+    Color,
     Enabled,
     TotalItems,
     TotalLiquids,
@@ -376,6 +361,8 @@ impl LAccess {
             "team" => LAccess::Team,
             "block" => LAccess::Block,
             "enabled" => LAccess::Enabled,
+            "config" => LAccess::Config,
+            "color" => LAccess::Color,
             "totalItems" => LAccess::TotalItems,
             "totalLiquids" => LAccess::TotalLiquids,
             "x" => LAccess::X,
@@ -468,6 +455,7 @@ pub enum LookupKind {
     Unit,
     Item,
     Liquid,
+    Team,
 }
 
 /// `fetch <type> <result> <team> <index> [extra]` — official FetchType
@@ -548,6 +536,7 @@ impl LookupKind {
             "unit" => LookupKind::Unit,
             "item" => LookupKind::Item,
             "liquid" => LookupKind::Liquid,
+            "team" => LookupKind::Team,
             _ => return None,
         })
     }
@@ -666,17 +655,19 @@ pub fn liquid_name_from_id(id: i16) -> Option<&'static str> {
     })
 }
 
-/// Ore overlay floor id -> item id (Serpulo ores).
-pub fn ore_item_id(overlay: i16) -> Option<i16> {
-    Some(match overlay {
-        73 => 0,  // oreCopper
-        74 => 1,  // oreLead
-        75 => 8,  // oreScrap
-        76 => 5,  // oreCoal
-        77 => 6,  // oreTitanium
-        78 => 7,  // oreThorium
-        79 => 16, // oreBeryllium
-        80 => 17, // oreTungsten
-        _ => return None,
-    })
+#[cfg(test)]
+mod simplex_tests {
+    use super::simplex_raw2d_seeded;
+
+    #[test]
+    fn raw2d_is_deterministic_and_bounded() {
+        let a = simplex_raw2d_seeded(0, 12.0, 34.0);
+        let b = simplex_raw2d_seeded(0, 12.0, 34.0);
+        assert_eq!(a, b);
+        assert!(a.abs() <= 1.0001);
+        assert_ne!(
+            simplex_raw2d_seeded(0, 0.5, 0.25),
+            simplex_raw2d_seeded(0, 1.5, 0.25)
+        );
+    }
 }

@@ -3,22 +3,266 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+/// The same packed RGBA values drive Logic sensing and team chat.
+pub(crate) struct ColorStats {
+    pub block: u32,
+    pub item: u32,
+    pub liquid: u32,
+    pub team: u32,
+}
+
+pub(crate) static COLORS: &[ColorStats] = &include!(concat!(env!("OUT_DIR"), "/color_stats.rs"));
+
 static BLOCK_REQUIREMENTS: OnceLock<HashMap<i16, Vec<(usize, i32)>>> = OnceLock::new();
 static BLOCK_SIZES: OnceLock<HashMap<i16, u8>> = OnceLock::new();
 static BLOCK_BUILD_TIMES: OnceLock<HashMap<i16, f32>> = OnceLock::new();
 static BLOCK_BEAM_RANGES: OnceLock<HashMap<i16, i32>> = OnceLock::new();
 static BLOCK_COMBAT: OnceLock<HashMap<i16, (f32, f32)>> = OnceLock::new();
-static BLOCK_NAVIGATION: OnceLock<HashMap<i16, BlockNavigation>> = OnceLock::new();
-static BLOCK_PATHING: OnceLock<HashMap<i16, BlockPathing>> = OnceLock::new();
-static BLOCK_PLACEMENT: OnceLock<HashMap<i16, BlockPlacement>> = OnceLock::new();
+static BLOCK_NAVIGATION: OnceLock<Vec<BlockNavigation>> = OnceLock::new();
+static BLOCK_PATHING: &[BlockPathing] =
+    &include!(concat!(env!("OUT_DIR"), "/block_pathing_stats.rs"));
+static BLOCK_PLACEMENT: &[BlockPlacement] =
+    &include!(concat!(env!("OUT_DIR"), "/block_placement_stats.rs"));
 static UNIT_MOVEMENT: OnceLock<HashMap<i16, UnitMovement>> = OnceLock::new();
-static FLOOR_STATUS: OnceLock<HashMap<i16, (i16, f32)>> = OnceLock::new();
-static UNIT_HOVERING: OnceLock<HashMap<i16, ()>> = OnceLock::new();
 type UnitRequirement = (i16, i32);
 type UnitRecipe = (f32, Vec<UnitRequirement>);
 static UNIT_REQUIREMENTS: OnceLock<HashMap<i16, UnitRecipe>> = OnceLock::new();
 static UNIT_WEAPONS: OnceLock<HashMap<i16, Vec<UnitWeapon>>> = OnceLock::new();
 static UNIT_INVENTORY: OnceLock<HashMap<i16, UnitInventoryEntry>> = OnceLock::new();
+
+/// Initialized values exported by ExportBlockStats. Storage and logic
+/// consumers still apply any building-specific overrides.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BlockStats {
+    pub flags: u32,
+    pub items: i32,
+    pub liquids: f32,
+    pub always_allow_deposit: bool,
+    /// Raw content capacities are also exposed for blocks lacking a module.
+    pub item_capacity: i32,
+    pub liquid_capacity: f32,
+    pub power_capacity: f32,
+    pub range: f32,
+    pub liquid_filter: u32,
+    pub item_filter: u32,
+    pub has_building: bool,
+    pub has_items: bool,
+    pub has_liquids: bool,
+    /// The first output of a generic crafter, or -1.
+    pub output_liquid: i16,
+    /// -2 selects a floor drop, -1 is not a pump, otherwise the fixed output.
+    pub pump_liquid: i16,
+    pub floor_speed: f32,
+    pub floor_drag: f32,
+    pub drown_time: f32,
+    pub shallow: bool,
+    pub is_liquid: bool,
+    pub floor_damage: f32,
+    pub floor_status: i16,
+    pub floor_status_duration: f32,
+    pub liquid_drop: i16,
+    pub liquid_multiplier: f32,
+    pub size: u8,
+    pub insulated: bool,
+    pub base_explosiveness: f32,
+    pub explosiveness_scale: f32,
+    pub flammability_scale: f32,
+    pub explosion_item_cap: i32,
+    pub buffered_power: bool,
+    pub targetable: bool,
+    pub target_priority: f32,
+    pub deflect_chance: f32,
+    pub lightning_chance: f32,
+    pub lightning_damage: f32,
+    pub lightning_length: i32,
+    pub shield_health: f32,
+    pub break_cooldown: f32,
+    pub regen_speed: f32,
+    pub absorb_lasers: bool,
+    pub can_overdrive: bool,
+    pub has_power: bool,
+    pub power_usage: f32,
+    /// Building.version for MSAV, BuildPayload and world streams.
+    pub revision: u8,
+    pub unloadable: bool,
+    pub is_duct: bool,
+    pub no_update_disabled: bool,
+    pub liquid_pressure: f32,
+    pub instant_transfer: bool,
+    pub output_items: bool,
+    /// Size of the initialized subclass data without any variable-length contents.
+    pub empty_tail: usize,
+    pub separate_item_capacity: bool,
+    pub instant_deconstruct: bool,
+    /// Logic-configurable item, block, liquid, unit type and clear handlers.
+    pub logic_config: u8,
+    pub fuel_duration: f32,
+    pub power_production: f32,
+    pub craft_time: f32,
+    pub warmup_speed: f32,
+    pub heat_output: f32,
+    pub heat_rate: f32,
+    pub suppressable: bool,
+    pub unit_move_breakable: bool,
+    pub rebuildable: bool,
+    pub conveyor_or_conduit: bool,
+    pub crush_fragile: bool,
+    pub crush_damage_multiplier: f32,
+    pub base_score: f32,
+    pub category: u8,
+    pub drill: bool,
+    pub resource_anchor: bool,
+    pub sandbox_only: bool,
+    pub payload_path: bool,
+    pub solidifies: bool,
+    pub placeable_floor: bool,
+    pub floating: bool,
+    pub placeable_liquid: bool,
+    pub requires_water: bool,
+    pub env_enabled: i32,
+    pub env_required: i32,
+    pub env_disabled: i32,
+    pub attack_range: f32,
+    pub auto_reset_enabled: bool,
+    pub update: bool,
+    pub creates_block_unit: bool,
+    pub core_merge: bool,
+    pub incinerate_non_buildable: bool,
+    pub unbuffered_consumer: bool,
+    /// consumesPower with neither outputsPower nor conductivePower.
+    pub power_consumer_only: bool,
+}
+
+static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));
+
+pub(crate) const BLOCK_COUNT: usize = BLOCK_STATS.len();
+
+pub fn block_stats(id: i16) -> BlockStats {
+    BLOCK_STATS.get(id as usize).copied().unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ItemStats {
+    pub explosiveness: f32,
+    pub flammability: f32,
+    pub radioactivity: f32,
+    pub charge: f32,
+    pub hardness: u8,
+    pub cost: f32,
+    pub health_scaling: f32,
+    pub low_priority: bool,
+    pub buildable: bool,
+    pub serpulo: bool,
+    pub erekir: bool,
+    pub sun: bool,
+    pub removed: bool,
+}
+
+pub fn item_stats(id: i16) -> Option<&'static ItemStats> {
+    static DATA: &[ItemStats] = &include!(concat!(env!("OUT_DIR"), "/item_stats.rs"));
+    DATA.get(id as usize)
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LiquidStats {
+    pub explosiveness: f32,
+    pub flammability: f32,
+    pub temperature: f32,
+    pub heat_capacity: f32,
+    pub viscosity: f32,
+    pub gas: bool,
+    pub coolant: bool,
+    pub block_reactive: bool,
+    pub move_through_blocks: bool,
+    pub incinerable: bool,
+    pub boil_point: f32,
+    pub cap_puddles: bool,
+    /// Liquid ids on whose surface this liquid pools instead of reacting.
+    pub can_stay_on: u32,
+    pub spread_target: i16,
+    pub max_spread: f32,
+    pub spread_conversion: f32,
+    pub spread_damage: f32,
+    pub remove_scaling: f32,
+    pub effect: i16,
+}
+
+pub fn liquid_stats(id: i16) -> Option<&'static LiquidStats> {
+    static DATA: &[LiquidStats] = &include!(concat!(env!("OUT_DIR"), "/liquid_stats.rs"));
+    DATA.get(id as usize)
+}
+
+/// Initialized Block.itemDrop and Floor.wallOre. A natural solid block
+/// can expose its own item (graphitic wall) or its wall ore overlay.
+#[derive(Clone, Copy)]
+pub struct OreDrop {
+    pub item: i16,
+    pub hardness: u8,
+    pub wall_ore: bool,
+}
+
+pub fn ore_drop(block: i16) -> Option<OreDrop> {
+    static DROPS: OnceLock<HashMap<i16, OreDrop>> = OnceLock::new();
+    DROPS
+        .get_or_init(|| {
+            include_str!("ore_drops.tsv")
+                .lines()
+                .skip(1)
+                .map(|line| {
+                    let mut fields = line.split('\t');
+                    let id = fields.next().unwrap().parse().unwrap();
+                    let item = fields.next().unwrap().parse().unwrap();
+                    let hardness = fields.next().unwrap().parse().unwrap();
+                    let wall_ore = fields.next().unwrap().parse().unwrap();
+                    (
+                        id,
+                        OreDrop {
+                            item,
+                            hardness,
+                            wall_ore,
+                        },
+                    )
+                })
+                .collect()
+        })
+        .get(&block)
+        .copied()
+}
+
+pub fn floor_drop(floor: i16, overlay: i16) -> Option<(i16, u8)> {
+    let drop = ore_drop(overlay).or_else(|| ore_drop(floor))?;
+    Some((drop.item, drop.hardness))
+}
+
+pub fn wall_drop(block: i16, overlay: i16) -> Option<(i16, u8)> {
+    if !block_navigation(block).solid {
+        return None;
+    }
+    let drop = ore_drop(block)
+        .or_else(|| ore_drop(overlay).filter(|d| d.wall_ore && !block_pathing(block).synthetic))?;
+    Some((drop.item, drop.hardness))
+}
+
+/// ContentType ordinal and ID in the initialized vanilla registry.
+pub(crate) fn valid_content_id(kind: u8, id: i16) -> bool {
+    static COUNTS: OnceLock<Vec<i16>> = OnceLock::new();
+    let counts = COUNTS.get_or_init(|| {
+        include_str!("content_counts.tsv")
+            .lines()
+            .skip(1)
+            .enumerate()
+            .map(|(index, line)| {
+                let mut fields = line.split('\t');
+                assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), index);
+                fields.nth(1).unwrap().parse().unwrap()
+            })
+            .collect()
+    });
+    id >= 0
+        && counts
+            .get(usize::from(kind))
+            .is_some_and(|&limit| id < limit)
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct BlockNavigation {
@@ -27,6 +271,11 @@ pub struct BlockNavigation {
     pub floor: bool,
     pub deep: bool,
     pub damages: bool,
+    pub liquid: bool,
+    pub overlay: bool,
+    pub placeable_floor: bool,
+    pub save_data: bool,
+    pub forced_team: Option<u8>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -37,30 +286,22 @@ pub struct BlockPathing {
 }
 
 pub fn block_pathing(block: i16) -> BlockPathing {
-    *BLOCK_PATHING
-        .get_or_init(|| {
-            include_str!("block_pathing.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let id = fields.next().unwrap().parse().unwrap();
-                    let synthetic = fields.next().unwrap().parse().unwrap();
-                    let fills_tile = fields.next().unwrap().parse().unwrap();
-                    let force_dark = fields.next().unwrap().parse().unwrap();
-                    (
-                        id,
-                        BlockPathing {
-                            synthetic,
-                            fills_tile,
-                            force_dark,
-                        },
-                    )
-                })
-                .collect()
-        })
-        .get(&block)
-        .unwrap_or(&BlockPathing::default())
+    BLOCK_PATHING
+        .get(block as usize)
+        .copied()
+        .unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Replacement {
+    #[default]
+    Ordinary,
+    Core,
+    Conveyor,
+    Stack,
+    StaticWall,
+    ClearWall,
+    ClearOre,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -72,76 +313,69 @@ pub struct BlockPlacement {
     pub rotate: bool,
     pub quick_rotate: bool,
     pub privileged: bool,
+    any_replace: bool,
+    family: i16,
+    kind: Replacement,
+    synthetic: bool,
+    pub allow_repair: bool,
+    pub instant_build: bool,
+    pub breakable: bool,
+    pub overlap: f32,
+    /// Initialized whole-building pickup permission before checking a
+    /// live storage link, carrier capacity, reach and team.
+    pub can_pick_up: bool,
+    /// Processor payload creation checks synthetic blocks regardless of visibility.
+    pub can_create_payload: bool,
+}
+
+/// BuildPlan applies the block's rotation policy after wrapping the
+/// signed direction byte. Break plans carry no serialized direction.
+pub fn plan_rotation(block: i16, raw: u8) -> u8 {
+    if block_placement(block).rotate {
+        raw % 4
+    } else {
+        0
+    }
+}
+
+pub fn is_core(block: i16) -> bool {
+    block_placement(block).kind == Replacement::Core
 }
 
 pub fn block_placement(block: i16) -> BlockPlacement {
-    *BLOCK_PLACEMENT
-        .get_or_init(|| {
-            include_str!("block_placement.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let id = fields.next().unwrap().parse().unwrap();
-                    let size = fields.next().unwrap().parse().unwrap();
-                    let group = match fields.next().unwrap() {
-                        "none" => 0,
-                        "walls" => 1,
-                        "projectors" => 2,
-                        "turrets" => 3,
-                        "transportation" => 4,
-                        "power" => 5,
-                        "liquids" => 6,
-                        "drills" => 7,
-                        "units" => 8,
-                        "logic" => 9,
-                        "payloads" => 10,
-                        "heat" => 11,
-                        other => panic!("unknown official block group {other}"),
-                    };
-                    let replaceable = fields.next().unwrap().parse().unwrap();
-                    let always_replace = fields.next().unwrap().parse().unwrap();
-                    let rotate = fields.next().unwrap().parse().unwrap();
-                    let quick_rotate = fields.next().unwrap().parse().unwrap();
-                    let privileged = fields.next().unwrap().parse().unwrap();
-                    (
-                        id,
-                        BlockPlacement {
-                            size,
-                            group,
-                            replaceable,
-                            always_replace,
-                            rotate,
-                            quick_rotate,
-                            privileged,
-                        },
-                    )
-                })
-                .collect()
-        })
-        .get(&block)
-        .unwrap_or(&BlockPlacement::default())
+    BLOCK_PLACEMENT
+        .get(block as usize)
+        .copied()
+        .unwrap_or_default()
 }
 
-fn group_any_replace(group: u8) -> bool {
-    matches!(group, 1 | 2 | 3 | 4 | 6 | 9 | 10 | 11)
-}
-
-/// Exact data-driven equivalent of `Block.canReplace` for vanilla 158.1.
+/// Vanilla replacement groups plus the block-specific exceptions. The
+/// family is the first content ID sharing a non-anonymous base class.
 pub fn block_can_replace(new_block: i16, existing_block: i16) -> bool {
+    use Replacement::*;
     let new = block_placement(new_block);
-    let existing = block_placement(existing_block);
-    if existing.always_replace {
+    let old = block_placement(existing_block);
+    match (new.kind, old.kind) {
+        (ClearOre, _) | (StaticWall, StaticWall) => return true,
+        (ClearWall, _) => return existing_block != 0 && !old.synthetic,
+        (Core, Core) if new_block != existing_block && new.size >= old.size => return true,
+        (Conveyor, Stack) => return false,
+        _ => {}
+    }
+    if old.always_replace {
         return true;
     }
-    if existing.privileged || !existing.replaceable {
+    if old.privileged || !old.replaceable {
         return false;
     }
-    let same_or_group =
-        new_block == existing_block || (new.group != 0 && new.group == existing.group);
-    same_or_group
-        && (new.size == existing.size
-            || (new.size >= existing.size && group_any_replace(new.group)))
+    if new_block == existing_block {
+        return new.rotate && new.quick_rotate;
+    }
+    new.group != 0
+        && new.group == old.group
+        && (new.size == old.size
+            || (new.size > old.size
+                && (new.any_replace || new.family >= 0 && new.family == old.family)))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -293,41 +527,16 @@ pub fn unit_movement(unit: i16) -> UnitMovement {
 
 /// Official `Floor.status` / `statusDuration` for environment floors.
 pub fn floor_status(floor: i16) -> (i16, f32) {
-    FLOOR_STATUS
-        .get_or_init(|| {
-            include_str!("floor_status.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let block = fields.next().unwrap().parse().unwrap();
-                    let _name = fields.next().unwrap();
-                    let status: i16 = fields.next().unwrap().parse().unwrap();
-                    let duration = fields.next().unwrap().parse().unwrap();
-                    (block, (status, duration))
-                })
-                .collect()
-        })
-        .get(&floor)
-        .copied()
-        .unwrap_or((-1, 0.0))
+    let stats = block_stats(floor);
+    if stats.floor_status_duration > 0.0 {
+        (stats.floor_status, stats.floor_status_duration)
+    } else {
+        (-1, 0.0)
+    }
 }
 
-/// Official `UnitType.hovering` (158.1).
 pub fn unit_hovering(unit: i16) -> bool {
-    UNIT_HOVERING
-        .get_or_init(|| {
-            include_str!("unit_hovering.tsv")
-                .lines()
-                .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
-                    let mut fields = line.split('\t');
-                    let id = fields.next().unwrap().parse().unwrap();
-                    (id, ())
-                })
-                .collect()
-        })
-        .contains_key(&unit)
+    super::unit_types::unit_stats(unit).is_some_and(|stats| stats.hovering)
 }
 
 /// P2-B1: one row from `unit_inventory.tsv` classifying vanilla AI support.
@@ -521,77 +730,35 @@ pub fn block_armor(block: i16) -> f32 {
     block_combat(block).1
 }
 
-/// Floor speed multipliers differing from 1.0, probed from the official
-/// 159.7 desktop.jar (`Floor.speedMultiplier`, probe ParFloors159). Applied
-/// to unit movement on that floor (`Floor.speedMultiplier` in official
-/// movement; audit H13/H4).
+/// Floor movement values are initialized by the content loader. Treat
+/// unknown terrain in old saves as neutral ground.
 pub fn floor_speed_multiplier(floor: i16) -> f32 {
-    match floor {
-        21 => 0.2,  // deep-water
-        22 => 0.5,  // shallow-water
-        23 => 0.5,  // tainted-water
-        24 => 0.18, // deep-tainted-water
-        25 => 0.75, // darksand-tainted-water
-        26 => 0.8,  // sand-water
-        27 => 0.8,  // darksand-water
-        28 => 0.19, // tar
-        29 => 0.5,  // pooled-cryofluid
-        30 => 0.19, // molten-slag
-        42 => 0.6,  // mud
-        58 => 0.9,  // red-ice
-        59 => 0.3,  // arkycite-floor
-        74 => 0.9,  // ice
-        _ => 1.0,
-    }
+    BLOCK_STATS
+        .get(floor as usize)
+        .map_or(1.0, |s| s.floor_speed)
 }
 
-/// Official `Floor.dragMultiplier` (Blocks.java 159.7). Applied to grounded
-/// unit drag together with `Rules.dragMultiplier` (UnitComp.java:789).
 pub fn floor_drag_multiplier(floor: i16) -> f32 {
-    match floor {
-        58 => 0.4,  // red-ice
-        74 => 0.35, // ice
-        75 => 0.6,  // ice-snow
-        _ => 1.0,
-    }
+    BLOCK_STATS
+        .get(floor as usize)
+        .map_or(1.0, |s| s.floor_drag)
 }
 
-/// Official `Floor.drownTime` (ticks to drown). 0 disables drowning.
 pub fn floor_drown_time(floor: i16) -> f32 {
-    match floor {
-        21 | 24 => 200.0, // deep-water / deep-tainted-water
-        28 | 30 => 230.0, // tar / molten-slag
-        29 => 150.0,      // pooled-cryofluid
-        59 => 200.0,      // arkycite-floor
-        _ => 0.0,
-    }
+    block_stats(floor).drown_time
 }
 
-/// Official `UnitType.drownTimeMultiplier`. Higher values drown more slowly.
 pub fn drown_time_multiplier(unit: i16) -> f32 {
-    match unit {
-        3 => 1.5,       // scepter
-        4 => 1.6,       // reign
-        8 => 1.3,       // vela
-        9 => 1.6,       // corvus
-        40 => 1.2,      // precept
-        41 => 1.25,     // vanquish
-        47 | 48 => 0.5, // tecta / collaris
-        56 => 1.75,     // renale
-        _ => 1.0,
-    }
+    super::unit_types::unit_stats(unit).map_or(1.0, |s| s.drown_time_multiplier)
 }
 
 /// Floor attributes used by AttributeCrafter / SolidPump (heat / water / spores).
 pub fn floor_attribute(floor: i16, attribute: FloorAttribute) -> f32 {
-    match (attribute, floor) {
-        (FloorAttribute::Water, 21..=27 | 59) => 1.0,
-        (FloorAttribute::Heat, 37) => 0.5,  // hotrock
-        (FloorAttribute::Heat, 38) => 0.75, // magmarock
-        (FloorAttribute::Heat, 30) => 1.0,  // molten-slag
-        (FloorAttribute::Spores, 23..=25) => 0.15,
-        (FloorAttribute::Spores, 43) => 1.0, // spore-moss
-        _ => 0.0,
+    let data = super::environment::environment(floor);
+    match attribute {
+        FloorAttribute::Water => data.water,
+        FloorAttribute::Heat => data.heat,
+        FloorAttribute::Spores => data.spores,
     }
 }
 
@@ -631,7 +798,7 @@ pub enum FloorAttribute {
 /// Liquid floors per official 159.7 desktop.jar (`Floor.isLiquid`). Shallow
 /// water is a high-cost ground tile, not a wall (`Pathfinder.costGround`).
 pub fn floor_is_liquid(floor: i16) -> bool {
-    matches!(floor, 21..=30 | 59)
+    block_navigation(floor).liquid
 }
 
 pub fn block_navigation(block: i16) -> BlockNavigation {
@@ -640,24 +807,28 @@ pub fn block_navigation(block: i16) -> BlockNavigation {
             include_str!("block_navigation.tsv")
                 .lines()
                 .filter(|line| !line.starts_with('#') && !line.is_empty())
-                .map(|line| {
+                .enumerate()
+                .map(|(id, line)| {
                     let mut fields = line.split('\t');
-                    let block = fields.next().unwrap().parse().unwrap();
-                    let parse_bool = |field: Option<&str>| field == Some("true");
-                    (
-                        block,
-                        BlockNavigation {
-                            solid: parse_bool(fields.next()),
-                            team_passable: parse_bool(fields.next()),
-                            floor: parse_bool(fields.next()),
-                            deep: parse_bool(fields.next()),
-                            damages: parse_bool(fields.next()),
-                        },
-                    )
+                    assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), id);
+                    let mut flag = || fields.next().unwrap().parse::<bool>().unwrap();
+                    BlockNavigation {
+                        solid: flag(),
+                        team_passable: flag(),
+                        floor: flag(),
+                        deep: flag(),
+                        damages: flag(),
+                        liquid: flag(),
+                        overlay: flag(),
+                        placeable_floor: flag(),
+                        save_data: flag(),
+                        forced_team: u8::try_from(fields.next().unwrap().parse::<i16>().unwrap())
+                            .ok(),
+                    }
                 })
                 .collect()
         })
-        .get(&block)
+        .get(block as usize)
         .unwrap_or(&BlockNavigation::default())
 }
 

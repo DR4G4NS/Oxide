@@ -494,6 +494,8 @@ fn test_network_world_map_is_authoritatively_decoded() {
     assert_eq!(
         map.buildings,
         vec![oxide::engine::world_stream::NetworkBuilding {
+            modifiers: Default::default(),
+            revision: 1,
             position: (40 << 16) | 100,
             block: 341,
             health: 6000.0,
@@ -589,7 +591,7 @@ fn test_cli_accepts_an_official_msav_map_path() {
         config.save_file,
         std::path::PathBuf::from("archipelago.json")
     );
-    assert_eq!(config.build, 159);
+    assert_eq!(config.build, oxide::compat_target::CURRENT_PROTOCOL_BUILD);
     assert_eq!(config.version_type, "official");
 }
 

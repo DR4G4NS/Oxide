@@ -1,14 +1,14 @@
 //! Unit content registry (SOL-AUDIT P1: unified UnitTypes registry).
 //!
 //! This module is the single owner of the unit content table for the
-//! 160.5 target. The id<->name pairs were dumped from the pinned desktop JAR
+//! 160.9 target. The id<->name pairs were dumped from the pinned desktop JAR
 //! by enumerating `Vars.content.units()` (70 UnitTypes, including Erekir
 //! units and internal missiles) — IDs are never inferred from source order.
 //!
 //! Per ARCHITECTURE.md, domain modules (logic, network/units, save_io)
 //! delegate here instead of keeping their own unit tables.
 
-/// Official v160.5 unit content ids and names (JAR dump, 70 entries).
+/// Official v160.9 unit content ids and names (JAR dump, 70 entries).
 pub const UNIT_NAMES: &[(i16, &str)] = &[
     (0, "dagger"),
     (1, "mace"),
@@ -82,40 +82,192 @@ pub const UNIT_NAMES: &[(i16, &str)] = &[
     (69, "turret-unit-build-tower"),
 ];
 
-/// Number of registered unit content ids in the v160.5 target.
+/// Number of registered unit content ids in the v160.9 target.
 pub const UNIT_COUNT: usize = UNIT_NAMES.len();
+
+/// Controller assigned to a unit spawned on the wave team.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaveAI {
+    Ground,
+    Flying,
+    FlyingFollow,
+    Defender,
+    Suicide,
+    Hug,
+    Builder,
+    Missile,
+    Cargo,
+    Assembler,
+    No,
+}
+
+/// Values after content initialization, including mirrored weapons. Regenerate
+/// with tools/inspect/ExportUnitStats.java. Both pinned JARs verify the TSV.
+#[derive(Clone, Copy, Debug)]
+pub struct UnitStats {
+    pub entity_class: u8,
+    pub health: f32,
+    pub speed: f32,
+    pub armor: f32,
+    pub mounts: u8,
+    pub build_speed: f32,
+    pub mine_tier: i8,
+    pub mine_speed: f32,
+    pub item_capacity: i32,
+    pub range: f32,
+    pub accel: f32,
+    pub drag: f32,
+    pub rotate_speed: f32,
+    pub omni_movement: bool,
+    pub abilities: u8,
+    pub mine_range: f32,
+    pub build_range: f32,
+    pub mine_walls: bool,
+    pub mine_floor: bool,
+    pub mine_hardness_scaling: bool,
+    pub flowfield_path_type: u8,
+    pub control_path_type: u8,
+    pub can_drown: bool,
+    pub drown_time_multiplier: f32,
+    pub use_unit_cap: bool,
+    pub logic_controllable: bool,
+    pub player_controllable: bool,
+    pub can_boost: bool,
+    pub internal: bool,
+    pub is_enemy: bool,
+    pub ground_solidity: bool,
+    pub allowed_in_payloads: bool,
+    pub payload_capacity: f32,
+    pub default_command: u8,
+    pub commands: u32,
+    pub stances: u32,
+    pub env_enabled: i32,
+    pub env_disabled: i32,
+    pub env_required: i32,
+    pub command_ai: bool,
+    pub mine_items: u32,
+    pub boost_when_mining: bool,
+    pub max_range: f32,
+    /// UnitComp.sense reads the raw content value even without Payloadc.
+    pub type_payload_capacity: f32,
+    pub boost_multiplier: f32,
+    pub rise_speed: f32,
+    pub descent_speed: f32,
+    pub wobble: bool,
+    pub floor_multiplier: f32,
+    pub hovering: bool,
+    pub mech: bool,
+    pub tank: bool,
+    pub crawl: bool,
+    pub water_move: bool,
+    pub leg_count: u8,
+    pub leg_length: f32,
+    pub leg_base_offset: f32,
+    pub leg_straightness: f32,
+    pub base_leg_straightness: f32,
+    pub leg_straight_length: f32,
+    pub lock_leg_base: bool,
+    pub crawl_slowdown: f32,
+    pub crawl_slowdown_frac: f32,
+    pub rotate_move_first: bool,
+    pub strafe_penalty: f32,
+    pub leg_groups: u8,
+    pub leg_forward_scale: f32,
+    pub leg_move_space: f32,
+    pub leg_pair_offset: f32,
+    pub leg_length_scale: f32,
+    pub leg_min_length: f32,
+    pub leg_max_length: f32,
+    pub leg_continuous: bool,
+    pub immunities: u32,
+    pub create_wreck: bool,
+    pub crash_damage_multiplier: f32,
+    pub fall_speed: f32,
+    pub wreck_health_multiplier: f32,
+    pub hittable: bool,
+    pub killable: bool,
+    pub vulnerable_with_payloads: bool,
+    pub targetable: bool,
+    pub knockback_multiplier: f32,
+    pub target_air: bool,
+    pub target_ground: bool,
+    pub face_target: bool,
+    pub auto_drop_bombs: bool,
+    pub single_target: bool,
+    pub target_under_blocks: bool,
+    pub circle_target: bool,
+    pub aim_dst: f32,
+    pub auto_find_target: bool,
+    pub circle_target_radius: f32,
+    pub initial_shield: f32,
+    pub initial_ability: f32,
+    pub base_rotate_speed: f32,
+    pub leg_splash_damage: f32,
+    pub leg_splash_range: f32,
+    pub boost_when_building: bool,
+    pub rotate_to_building: bool,
+    pub can_attack: bool,
+    pub wave_ai: WaveAI,
+    /// Ordered BlockFlag ordinals plus one, least significant first.
+    /// Byte 255 invokes the regular local search and zero terminates the list.
+    pub target_flags: u32,
+    pub bounded: bool,
+    pub crush_damage: f32,
+    pub crush_fragile: bool,
+    pub death_spawn: i16,
+    pub death_count: u32,
+    pub death_extra: u32,
+    pub death_spread: f32,
+    pub death_facing: bool,
+    pub death_liquid: i16,
+    pub death_amount: f32,
+    pub death_rad_scale: f32,
+    pub death_amount_scale: f32,
+    pub death_noise_mag: f32,
+    pub death_noise_scl: f32,
+    pub walk_sound: bool,
+    pub dps_estimate: f32,
+}
+
+impl UnitStats {
+    /// Only the first ability can start with nonzero data in the stock tables.
+    /// The extractor checks that condition when regenerating the registry.
+    pub(crate) fn initial_abilities(&self, unit_health: f32) -> Vec<f32> {
+        if self.initial_ability == 0.0 {
+            Vec::new()
+        } else {
+            vec![self.initial_ability * unit_health]
+        }
+    }
+}
+
+pub static UNIT_STATS: [UnitStats; UNIT_COUNT] =
+    include!(concat!(env!("OUT_DIR"), "/unit_stats.rs"));
+
+pub fn unit_stats(id: i16) -> Option<&'static UnitStats> {
+    UNIT_STATS.get(id as usize)
+}
 
 /// Official `Vars.defaultEnv` (v160.5): terrestrial + spores + groundOil +
 /// groundWater + oxygen.
 pub const RULES_ENV_DEFAULT: i32 = 1 | 8 | 32 | 64 | 128;
 
-/// Exact v160.5 `UnitType.commands` membership used by CommandAI.
-/// Move (0) is universal. Mine (4) is mining units. Payload loop commands
-/// (6-9) require payloadCapacity. enterPayload (5) is issued to reconstructors
-/// by every player-commandable type.
+/// Initialized command membership is independent of movement class.
+/// A unit must also expose a player controller to receive RTS orders.
 pub fn unit_type_allows_command(id: i16, command: u8) -> bool {
-    if !unit_player_controllable_like(id) {
-        return false;
-    }
-    match command {
-        0 | 5 => true,
-        1 => matches!(id, 22 | 31),
-        2 => matches!(id, 21 | 22 | 23 | 24 | 35..=37),
-        3 => matches!(id, 21 | 22),
-        4 => matches!(id, 6 | 7 | 20 | 21),
-        6..=9 => matches!(id, 22..=24),
-        _ => false,
-    }
+    unit_stats(id).is_some_and(|stats| {
+        stats.command_ai && command < 32 && (stats.commands & (1 << command)) != 0
+    })
 }
 
-fn unit_player_controllable_like(id: i16) -> bool {
-    !matches!(id, 46 | 53 | 55 | 62..=68)
+pub fn unit_player_controllable(id: i16) -> bool {
+    unit_stats(id).is_some_and(|stats| stats.player_controllable)
 }
 
 /// Official v160.5 internal UnitTypes: hidden `block`, `dummy`, and the generated
 /// `turret-unit-build-tower` created by `BuildTurret.init()`.
 pub fn unit_type_internal(id: i16) -> bool {
-    matches!(id, 61 | 64 | 69)
+    unit_stats(id).is_some_and(|stats| stats.internal)
 }
 
 /// Exact v160.5 `UnitType.useUnitCap` metadata.
@@ -124,17 +276,14 @@ pub fn unit_type_internal(id: i16) -> bool {
 /// for all seven vanilla missile content types, and `UnitTypes.assemblyDrone`
 /// overrides it to false. Unknown IDs retain the default true value.
 pub fn unit_type_use_unit_cap(id: i16) -> bool {
-    !matches!(id, 46 | 53 | 55 | 63..=68)
+    unit_stats(id).is_none_or(|stats| stats.use_unit_cap)
 }
 
 /// Official `UnitType.isEnemy` (desktop 160.5 dump). Default is true.
 /// `hostile_unit_count` / `waitEnemies` / wave victory use this, not team
 /// membership alone (ASTRA W06): mono, mega and core units are not enemies.
 pub fn unit_type_is_enemy(id: i16) -> bool {
-    !matches!(
-        id,
-        20 | 22 | 35 | 36 | 37 | 46 | 53 | 55 | 58 | 59 | 60 | 62 | 63 | 64 | 65 | 66 | 67 | 68
-    )
+    unit_stats(id).is_none_or(|stats| stats.is_enemy)
 }
 
 /// Exact v160.5 `MissileUnitType.lifetime` values, emitted as
@@ -244,38 +393,20 @@ pub struct UnitEnvFlags {
     pub required: i32,
 }
 
-/// Exact v160.5 `UnitType.supportsEnv` flag triple for vanilla core units.
-///
-/// Verified against tag `v160.5` (`067c720a…`):
-/// - `UnitType` defaults: `envEnabled=terrestrial(1)`, `envDisabled=scorching(16)`,
-///   `envRequired=0`; `init()` adds `Env.space` when `flying`.
-/// - `ErekirUnitType` sets `envDisabled=space`, then evoke/incite/emanate override
-///   `envDisabled=0`.
-/// - Serpulo cores alpha/beta/gamma (35–37): flying → enabled=`terrestrial|space`,
-///   disabled=`scorching`.
-/// - Erekir cores evoke/incite/emanate (58–60): flying → enabled=`terrestrial|space`,
-///   disabled=`0`.
+/// Planet filters after the initialized unit type has applied its defaults.
 pub fn unit_env_flags(id: i16) -> UnitEnvFlags {
-    match id {
-        // evoke / incite / emanate
-        58..=60 => UnitEnvFlags {
-            enabled: 1 | 2,
-            disabled: 0,
-            required: 0,
-        },
-        // alpha / beta / gamma
-        35..=37 => UnitEnvFlags {
-            enabled: 1 | 2,
+    unit_stats(id).map_or(
+        UnitEnvFlags {
+            enabled: 1,
             disabled: 16,
             required: 0,
         },
-        // Non-core callers: UnitType flying defaults after init().
-        _ => UnitEnvFlags {
-            enabled: 1 | 2,
-            disabled: 16,
-            required: 0,
+        |stats| UnitEnvFlags {
+            enabled: stats.env_enabled,
+            disabled: stats.env_disabled,
+            required: stats.env_required,
         },
-    }
+    )
 }
 
 pub fn unit_supports_env(id: i16, env: i32) -> bool {
@@ -286,8 +417,8 @@ pub fn unit_supports_env(id: i16, env: i32) -> bool {
 }
 
 /// Official v160.5 `UnitType.logicControllable`: true unless
-/// explicitly disabled. False for exactly nine content ids:
-/// - `manifold` (62) and `assembly-drone` (63) — UnitTypes.java 4572/4613;
+/// explicitly disabled. False for the following content ids:
+/// - `manifold` (62), `assembly-drone` (63) and `dummy` (64).
 /// - every `MissileUnitType` (MissileUnitType.java 18 sets the flag false):
 ///   anthicus-missile (46), quell-missile (53), disrupt-missile (55),
 ///   and the scathe missiles (65-68).
@@ -295,7 +426,7 @@ pub fn unit_supports_env(id: i16, env: i32) -> bool {
 /// `ubind` refuses these types (`type.logicControllable` gate in
 /// LExecutor.UnitBindI) — the type never reaches the round-robin cache.
 pub fn unit_type_logic_controllable(id: i16) -> bool {
-    !matches!(id, 46 | 53 | 55 | 62..=68)
+    unit_stats(id).is_none_or(|stats| stats.logic_controllable)
 }
 
 /// Official unit content name by id (None for unregistered ids).

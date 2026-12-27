@@ -42,25 +42,66 @@ import mindustry.net.Packets;
 import mindustry.world.Tile;
 
 /**
- * Real-socket smoke client using Mindustry desktop 158.1's exact serializer.
+ * Exercises the official JAR on real ArcNet TCP/UDP sockets.
  */
 public final class SmokeJoin1597 {
-    private static void validateStreamedRules(byte[] compressed) {
-        try (var input = new java.io.DataInputStream(new java.util.zip.InflaterInputStream(
-                new java.io.ByteArrayInputStream(compressed)))) {
-            if (input.readInt() != 2 || input.readInt() != 0) {
-                throw new AssertionError("unexpected current-target data-patch header");
+    private static Host discover(int port, RuleTrace trace) throws Exception {
+        var request = ByteBuffer.allocate(64);
+        new ArcNetProvider.PacketSerializer().write(request, arc.net.FrameworkMessage.discoverHost);
+        try (var socket = new java.net.DatagramSocket()) {
+            socket.connect(java.net.InetAddress.getByName("127.0.0.1"), port);
+            socket.setSoTimeout(5000);
+            socket.send(new java.net.DatagramPacket(request.array(), request.position()));
+            var reply = new java.net.DatagramPacket(new byte[500], 500);
+            socket.receive(reply);
+            var bytes = ByteBuffer.wrap(reply.getData(), 0, reply.getLength());
+            Host host = mindustry.net.NetworkIO.readServerData(0, "127.0.0.1", bytes);
+            if (bytes.hasRemaining() || host.version != Version.build || host.port != port
+                    || !host.versionType.equals(Version.type) || host.name.isEmpty()
+                    || host.mapname.isEmpty() || host.playerLimit <= 0
+                    || trace != null && !host.mode.name().equals(trace.states[0].split(":", 2)[0])) {
+                throw new AssertionError("discovery version=" + host.version + " " + host.versionType
+                    + " port=" + host.port + " mode=" + host.mode.name());
             }
-            // A generic JSON parser accepts a string loadout; the real client cannot.
-            mindustry.game.Rules rules = mindustry.io.JsonIO.read(
-                mindustry.game.Rules.class, input.readUTF());
-            if (rules.loadout == null) throw new AssertionError("null loadout");
-            System.out.println("SMOKE_OK typed-rules loadout=" + rules.loadout);
-        } catch (Exception error) {
-            throw new AssertionError("client cannot deserialize streamed Rules", error);
+            System.out.println("SMOKE_OK discovery client=" + Version.buildString()
+                + " build=" + host.version + " mode=" + host.mode.name() + " trailing=0");
+            return host;
         }
     }
-    private static final Field ENTITY_PACKET_DATA;
+
+    private static void checkPlayers(int port, int expected, String phase) {
+        try {
+            Host host = discover(port, null);
+            if (host.players!=expected)
+                throw new AssertionError(phase+" roster expected="+expected+" actual="+host.players);
+            System.out.println("SMOKE_OK roster client="+Version.buildString()
+                +" phase="+phase+" players="+host.players);
+        } catch (Exception ex) {
+            throw new AssertionError(phase+" discovery", ex);
+        }
+    }
+
+    private static void loadWorld(byte[] compressed, String expectedName) {
+        // NetworkIO closes its input. Keep the inflated bytes available to
+        // ensure the client's reader consumed the entire world stream.
+        try (var input = new java.util.zip.InflaterInputStream(
+                new java.io.ByteArrayInputStream(compressed))) {
+            var world = new java.io.ByteArrayInputStream(input.readAllBytes());
+            mindustry.net.NetworkIO.loadWorld(world);
+            if (world.available() != 0 || Vars.world.width() <= 0 || Vars.world.height() <= 0
+                    || !expectedName.equals(Vars.player.name) || Vars.state.rules.loadout == null) {
+                throw new AssertionError("invalid streamed world, player=" + Vars.player.name
+                    + " trailing=" + world.available());
+            }
+            System.out.println("SMOKE_OK load-world client=" + Version.buildString()
+                + " map=" + Vars.world.width() + "x" + Vars.world.height()
+                + " player=" + Vars.player.name + " trailing=0");
+            System.out.println("SMOKE_OK typed-rules loadout=" + Vars.state.rules.loadout);
+        } catch (Exception error) {
+            throw new AssertionError("client cannot load the complete world", error);
+        }
+    }
+    static final Field ENTITY_PACKET_DATA;
 
     static {
         try {
@@ -85,7 +126,660 @@ public final class SmokeJoin1597 {
         }
     }
 
-    private static ClientSnapshotCallPacket snapshot(
+    private static boolean movedAfterRespawn(EntitySnapshotCallPacket packet, int id) {
+        try {
+            var bytes = (byte[])ENTITY_PACKET_DATA.get(packet);
+            var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+            if (in.readUnsignedShort() != 2 || in.readUnsignedShort() != in.available()
+                    || in.readInt() != id) return false;
+            if (!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Unit unit))
+                return false;
+            unit.id = id;
+            unit.readSync(arc.util.io.Reads.get(in));
+            unit.snapSync();
+            int playerId = in.readInt();
+            if (Boolean.getBoolean("smoke.events")) System.out.println("replacement " + id + " at " + unit.x + "," + unit.y + " player " + playerId + " expected " + Vars.player.id);
+            return playerId == Vars.player.id && unit.x == 328f && unit.y == 800f;
+        } catch (Exception error) {
+            throw new AssertionError("invalid respawn snapshot", error);
+        }
+    }
+
+    /** Read the same per-team modules the original client receives while paused. */
+    private static final class ResumeTrace {
+        final CountDownLatch done=new CountDownLatch(1);
+        volatile Throwable failure;
+        int stage;
+        int[] opening;
+        double tick;
+        float timer;
+
+        void loaded(){
+            try{
+                int[] stock=null;
+                int capacity=0;
+                for(var tile:Vars.world.tiles){
+                    if(tile.build instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild core
+                        && core.team==mindustry.game.Team.sharded && tile==core.tile){
+                        capacity+=core.block.itemCapacity;
+                        stock=new int[Vars.content.items().size];
+                        for(var item:Vars.content.items())stock[item.id]=core.items.get(item);
+                    }
+                }
+                if(stock==null || capacity<=0 || stock.length!=22)throw new AssertionError("missing core");
+                if(stage==0){
+                    tick=Vars.state.tick;
+                    timer=Vars.state.wavetime;
+                    opening=stock;
+                    if(java.util.Arrays.stream(opening).sum()<=0 || opening[0]>=capacity)
+                        throw new AssertionError("expected starting resources, got "+java.util.Arrays.toString(stock));
+                }
+                boolean full=stage==2;
+                // Joins carry a double. SaveVersion.readMeta restores tick via
+                // StringMap.getFloat. Check the exact resulting value.
+                double expectedTick=stage==0 ? tick : (double)(float)tick;
+                if(Vars.state.tick!=expectedTick || Vars.state.wave!=(full?2:1)
+                    || Vars.state.wavetime!=(full?Vars.state.rules.waveSpacing:timer))
+                    throw new AssertionError("stage="+stage+" wave="+Vars.state.wave+" wait="+Vars.state.wavetime+" tick="+Vars.state.tick+" expected="+expectedTick);
+                if(full){
+                    for(int amount:stock)if(amount!=capacity)throw new AssertionError("incomplete restored stock "+java.util.Arrays.toString(stock));
+                }else if(!java.util.Arrays.equals(opening,stock)){
+                    throw new AssertionError("loadout changed "+java.util.Arrays.toString(stock));
+                }
+                System.out.println("RESUME_MATCH "+stage+" "+Version.buildString()+" wave="+Vars.state.wave+" copper="+stock[0]);
+                if(++stage==4)done.countDown();
+            }catch(Throwable error){
+                failure=error;
+                done.countDown();
+            }
+        }
+    }
+
+    private static final class OperatorTrace {
+        final CountDownLatch done = new CountDownLatch(1);
+        volatile Throwable failure;
+        int stage;
+        int capacity;
+        int[] original;
+        int roleStage;
+
+        void roles(EntitySnapshotCallPacket packet) {
+            if (roleStage == 3 || failure != null) return;
+            try {
+                var bytes = (byte[]) ENTITY_PACKET_DATA.get(packet);
+                var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+                if (in.readUnsignedShort() != 2 || in.readUnsignedShort() != in.available()) return;
+                int id = in.readInt();
+                if (!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Unit unit)) return;
+                unit.id = id;
+                var read = arc.util.io.Reads.get(in);
+                unit.readSync(read);
+                int playerId = in.readInt();
+                if (playerId != Vars.player.id) return;
+                if (!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Player player)) return;
+                player.id = playerId;
+                player.readSync(read);
+                if (in.available() != 0) throw new AssertionError("extra player data");
+                if (player.admin == (roleStage == 1)) {
+                    System.out.println("ROLE_MATCH " + roleStage + " admin=" + player.admin);
+                    roleStage++;
+                }
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
+        }
+
+        void check(StateSnapshotCallPacket packet) {
+            if (done.getCount() == 0) return;
+            try {
+                packet.handled();
+                if (!packet.paused || packet.gameOver) throw new AssertionError("expected a paused game");
+                var input = new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.coreData));
+                var reads = arc.util.io.Reads.get(input);
+                int[] items = null;
+                for (int n = input.readUnsignedByte(); n > 0; n--) {
+                    int team = input.readUnsignedByte();
+                    var module = new mindustry.world.modules.ItemModule();
+                    module.read(reads);
+                    if (team != mindustry.game.Team.sharded.id) continue;
+                    items = new int[Vars.content.items().size];
+                    for (var item : Vars.content.items()) items[item.id] = module.get(item);
+                }
+                if (input.available() != 0 || items == null || items.length != 22) {
+                    throw new AssertionError("incomplete core data");
+                }
+                if (stage == 0) {
+                    // Maze has one sharded core, with no connected storage.
+                    for (var tile : Vars.world.tiles) {
+                        if (tile.build instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild b
+                                && b.team == mindustry.game.Team.sharded && tile == b.tile) {
+                            capacity += b.block.itemCapacity;
+                        }
+                    }
+                    original = items;
+                    if (capacity <= 0 || packet.wave != 1 || java.util.Arrays.stream(items).allMatch(x -> x == capacity)) {
+                        throw new AssertionError("initial wave=" + packet.wave + " capacity=" + capacity);
+                    }
+                    System.out.println("OPERATOR_READY " + Version.buildString());
+                    stage = 1;
+                } else if (stage == 1 && packet.wave == 2) {
+                    if (packet.waveTime != Vars.state.rules.waveSpacing || !java.util.Arrays.equals(original, items)) {
+                        throw new AssertionError("wave reset=" + packet.waveTime + " core=" + java.util.Arrays.toString(items));
+                    }
+                    System.out.println("OPERATOR_WAVE " + Version.buildString());
+                    stage = 2;
+                } else if (stage == 2 && !java.util.Arrays.equals(original, items)) {
+                    if (packet.wave != 2 || java.util.Arrays.stream(items).anyMatch(x -> x != capacity)) {
+                        throw new AssertionError("wave=" + packet.wave + " capacity=" + capacity
+                            + " core=" + java.util.Arrays.toString(items));
+                    }
+                    done.countDown();
+                }
+            } catch (Throwable error) {
+                failure = error;
+                done.countDown();
+            }
+        }
+    }
+
+    /** Compare the complete official Rules serializer output to the live
+     * client state. Build expectations from the map tags, not the server's
+     * top-level live rules, so preset and global override ordering matters. */
+    private static final class RuleTrace {
+        final String[] states;
+        final CountDownLatch updates;
+        int next;
+        volatile Throwable failure;
+
+        RuleTrace(String[] args) {
+            states = java.util.Arrays.copyOfRange(args, 2, args.length);
+            updates = new CountDownLatch(states.length);
+        }
+
+        private static void compare(String key, arc.util.serialization.JsonValue want,
+                                    arc.util.serialization.JsonValue got, java.util.List<String> errors) {
+            if (want == null || got == null) {
+                if (want != got) errors.add(key + " expected=" + want + " got=" + got);
+            } else if (want.isObject() && got.isObject()) {
+                for (var entry : want) compare(key + "." + entry.name, entry, got.get(entry.name), errors);
+                for (var entry : got) if (!want.has(entry.name)) compare(key + "." + entry.name, null, entry, errors);
+            } else if (want.isArray() && got.isArray()) {
+                if (want.size != got.size) errors.add(key + " length " + want.size + " != " + got.size);
+                for (int i = 0; i < Math.min(want.size, got.size); i++) {
+                    compare(key + "[" + i + "]", want.get(i), got.get(i), errors);
+                }
+            } else if (!(want.isNumber() && got.isNumber() && want.asDouble() == got.asDouble())
+                    && (want.type() != got.type() || !want.toString().equals(got.toString()))) {
+                errors.add(key + " expected=" + want + " got=" + got);
+            }
+        }
+
+        void check(mindustry.game.Rules live) {
+            try {
+                String[] spec = states[next].split(":", 2);
+                // Gamemode.attack looks at Team.rules() through Vars.state.
+                // Keep the observed object separate from the reference run.
+                var saved = Vars.state.rules;
+                mindustry.game.Rules expected;
+                try {
+                    Vars.state.rules = new mindustry.game.Rules();
+                    expected = Vars.state.map.applyRules(mindustry.game.Gamemode.valueOf(spec[0]));
+                    expected.reactorExplosions = false;
+                    expected.logicUnitBuild = false;
+                    expected.logicUnitDeconstruct = false;
+                    if (spec.length > 1) mindustry.io.JsonIO.read(expected, spec[1]);
+                } finally {
+                    Vars.state.rules = saved;
+                }
+                // TeamRules is lazily allocated. Compare each team's actual
+                // values regardless of which teams the client has touched.
+                for (var team : mindustry.game.Team.all) {
+                    expected.teams.get(team);
+                    live.teams.get(team);
+                }
+                var reader = new arc.util.serialization.JsonReader();
+                var errors = new java.util.ArrayList<String>();
+                var want = reader.parse(mindustry.io.JsonIO.write(expected));
+                var got = reader.parse(mindustry.io.JsonIO.write(live));
+                compare("rules", want, got, errors);
+                if (!errors.isEmpty()) {
+                    throw new AssertionError(states[next] + " differences=" + errors.size()
+                        + " " + errors.subList(0, Math.min(12, errors.size())));
+                }
+                System.out.println("RULES_MATCH " + next + " " + states[next]
+                    + " teams=" + mindustry.game.Team.all.length + " client=" + Version.buildString());
+                next++;
+                updates.countDown();
+            } catch (Throwable error) {
+                failure = error;
+                while (updates.getCount() > 0) updates.countDown();
+            }
+        }
+    }
+
+    /** The seeded processor takes a Dagger through ubind/ucontrol, including
+     * a flag that cannot be produced by the default controller. */
+    private static final class Possession {
+        final CountDownLatch playerFrames = new CountDownLatch(4);
+        final boolean delayed;
+        final CountDownLatch settled = new CountDownLatch(6), returned = new CountDownLatch(6);
+        volatile boolean requested, releasing, finalPosition;
+        volatile int movingFrames;
+
+        Possession(boolean delayed) {
+            this.delayed = delayed;
+        }
+
+        // Keep sending input across both controller changes. The position of
+        // the wrong body or a stale sequence must never reach the Dagger.
+        void input(Connection client, int id, boolean core, float x) {
+            var order = snapshot(client, id, 0);
+            if (!core) order.unitID = 3_000_000;
+            order.x = x;
+            client.sendUDP(order);
+        }
+
+        void handoff(Connection client) throws Exception {
+            for (int id=13; id<=60; id++) {
+                boolean old = id%7==0;
+                input(client,id,old,old?520f:392f+Math.min(id-12,24));
+                Thread.sleep(40);
+            }
+            // The earlier ID still refers to the current body.
+            for (int n=0; n<10; n++) input(client,22,false,510f);
+            finalPosition=true;
+            if (!settled.await(6, TimeUnit.SECONDS) || failure!=null || movingFrames<3)
+                throw new AssertionError("orders "+movingFrames+" last="+observed,failure);
+            releasing=true;
+            client.sendTCP(new mindustry.gen.UnitClearCallPacket());
+            Thread.sleep(150);
+            for (int id=61; id<=80; id++) {
+                input(client,id,false,470f);
+                Thread.sleep(40);
+            }
+            if (!returned.await(6,TimeUnit.SECONDS) || !client.isConnected() || failure!=null)
+                throw new AssertionError("return to logic "+observed,failure);
+            System.out.println("SMOKE_OK handoff client="+Version.buildString()
+                +" LogicAI->Player->LogicAI x=416 retainedLead=3 moving="+movingFrames);
+        }
+
+        volatile Throwable failure;
+        volatile String observed = "no unit frame";
+
+        void accept(Connection connection, EntitySnapshotCallPacket packet) {
+            try {
+                var bytes = (byte[])ENTITY_PACKET_DATA.get(packet);
+                var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+                int count = in.readUnsignedShort();
+                int length = in.readUnsignedShort();
+                if (count != 1 || length != in.available() || in.readInt() != 3_000_000) return;
+                int classId = in.readUnsignedByte();
+                var unit = mindustry.content.UnitTypes.dagger.create(mindustry.game.Team.sharded);
+                if (classId != unit.classId()) throw new AssertionError("unexpected unit class " + classId);
+                unit.id = 3_000_000;
+                unit.readSync(arc.util.io.Reads.get(in));
+                unit.snapSync();
+                observed = unit.controller().getClass().getSimpleName() + " flag=" + unit.flag
+                    + " player=" + Vars.player.id + " team=" + unit.team + " x=" + unit.x;
+                if (in.available() != 0 || unit.type != mindustry.content.UnitTypes.dagger)
+                    throw new AssertionError("incomplete Dagger frame");
+                if (delayed && requested) {
+                    if (!(unit.x>=392f && unit.x<=416f && unit.y==800f) || unit.flag!=37d)
+                        throw new AssertionError("stale position "+observed);
+                    if (unit.stack.amount!=3 || unit.stack.item!=mindustry.content.Items.lead)
+                        throw new AssertionError("inventory changed "+observed);
+                }
+                if (!requested) {
+                    if (!(unit.controller() instanceof mindustry.ai.types.LogicAI) || unit.flag != 37d) return;
+                    System.out.println("SMOKE_OK logic-before-possession " + observed);
+                    var rpc = new mindustry.gen.UnitControlCallPacket();
+                    rpc.unit = unit;
+                    requested = true;
+                    if (delayed) {
+                        for (int id=1; id<=12; id++) input(connection,id,true,520f);
+                    }
+                    connection.sendTCP(rpc);
+                } else if (unit.controller() == Vars.player && unit.flag == 37d) {
+                    if (unit.stack.amount != 3 || unit.stack.item != mindustry.content.Items.lead)
+                        throw new AssertionError("possessed stack changed");
+                    playerFrames.countDown();
+                    if (unit.x>392f && unit.x<416f) movingFrames++;
+                    if (finalPosition && unit.x==416f) settled.countDown();
+                } else if (releasing && unit.controller() instanceof mindustry.ai.types.LogicAI
+                           && unit.flag==37d && unit.x==416f) {
+                    returned.countDown();
+                }
+            } catch (Throwable error) {
+                failure = error;
+                for (var latch : new CountDownLatch[]{playerFrames,settled,returned}) {
+                    while (latch.getCount()>0) latch.countDown();
+                }
+            }
+        }
+    }
+
+    /** Two world resets on the same connection, with a rejected request
+     * between them. The server must keep the existing unit and sequence. */
+    private static final class Refresh {
+        int playerID=-1,starts;
+        volatile int loads;
+        final CountDownLatch cooldown=new CountDownLatch(1);
+        final CountDownLatch[] traffic={new CountDownLatch(1),new CountDownLatch(1)};
+        void begin(){
+            if(starts>=2||++starts!=loads)throw new AssertionError("unexpected world reset "+starts);
+            mindustry.gen.Groups.clear();
+        }
+        void loaded(){
+            if(starts!=loads)throw new AssertionError("unsolicited world stream");
+            if(loads==0)playerID=Vars.player.id;
+            if(Vars.player.id!=playerID)throw new AssertionError("player changed during sync");
+            if(loads>0 && (Vars.player.x!=324f||Vars.player.y!=800f))
+                throw new AssertionError("lost position "+Vars.player.x+","+Vars.player.y);
+            loads++;
+        }
+        void entity(Connection connection,EntitySnapshotCallPacket packet){
+            Integer unit=firstUnitId(packet);
+            if(loads>1 && unit!=null && unit==2_000_000+connection.getID())traffic[loads-2].countDown();
+        }
+        void request(Connection connection,int id){
+            connection.sendTCP(snapshot(connection,id,0));
+            var chat=new SendChatMessageCallPacket();
+            chat.message="/sync";
+            connection.sendTCP(chat);
+        }
+        void check(Connection connection,AtomicInteger spawns)throws Exception{
+            request(connection,60);
+            if(!traffic[0].await(10,TimeUnit.SECONDS))throw new AssertionError("first world did not resume");
+            request(connection,61);
+            if(!cooldown.await(4,TimeUnit.SECONDS)||loads!=2)throw new AssertionError("missing sync cooldown");
+            Thread.sleep(5100);
+            request(connection,62);
+            if(!traffic[1].await(10,TimeUnit.SECONDS)||!connection.isConnected()||loads!=3||spawns.get()!=1)
+                throw new AssertionError("second world did not resume, loads="+loads+" spawns="+spawns);
+            System.out.println("SMOKE_OK sync client="+Version.buildString()+" worlds="+loads+
+                " cooldown=true reconnect=false spawns="+spawns);
+        }
+    }
+
+    /** Move one real Erekir wall and then ask the server for a fresh map. */
+    private static final class Cargo {
+        final CountDownLatch built=new CountDownLatch(1), picked=new CountDownLatch(1),
+            dropped=new CountDownLatch(1), loaded=new CountDownLatch(1), empty=new CountDownLatch(1),
+            verified=new CountDownLatch(1), ready=new CountDownLatch(1);
+        volatile Tile from,to;
+        volatile int id,frames;
+        volatile Throwable failed;
+        volatile boolean refresh;
+        volatile mindustry.gen.Unit last;
+
+        void entity(EntitySnapshotCallPacket packet){
+            if(id==0 || refresh)return;
+            try{
+                var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream((byte[])ENTITY_PACKET_DATA.get(packet)));
+                if(in.readUnsignedShort()!=2 || in.readUnsignedShort()!=in.available() || in.readInt()!=id)return;
+                var unit=(mindustry.gen.Unit)mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get();
+                unit.id=id;
+                unit.readSync(arc.util.io.Reads.get(in));
+                unit.snapSync();
+                if(unit.type!=mindustry.content.UnitTypes.evoke || !unit.spawnedByCore || unit.team!=Vars.player.team())
+                    throw new AssertionError("unexpected ship "+unit);
+                if(mindustry.gen.Groups.unit.getByID(id)==null)mindustry.gen.Groups.unit.add(unit);
+                frames++;
+                last=unit;
+                ready.countDown();
+                var hold=(mindustry.gen.Payloadc)unit;
+                if(hold.hasPayload()){
+                    if(hold.payloads().size!=1 || !(hold.payloads().first() instanceof mindustry.world.blocks.payloads.BuildPayload b)
+                        || b.build.block!=mindustry.content.Blocks.berylliumWall || b.build.team!=unit.team
+                        || !unit.type.hittable(unit))throw new AssertionError("incorrect carried wall");
+                    loaded.countDown();
+                }else if(loaded.getCount()==0 && !unit.type.hittable(unit)){
+                    empty.countDown();
+                }
+            }catch(Throwable e){failed=e;}
+        }
+
+        void waitFor(CountDownLatch latch,String stage)throws Exception{
+            if(!latch.await(10,TimeUnit.SECONDS) || failed!=null)
+                throw new AssertionError("cargo stage="+stage+" ship="+last+" frames="+frames+" source="+from+" dest="+to,failed);
+        }
+
+        void check(Client client)throws Exception{
+            id=2_000_000+client.getID();
+            waitFor(ready,"spawn");
+            var wall=mindustry.content.Blocks.berylliumWall;
+            for(Tile tile:Vars.world.tiles){
+                if(tile.block()!=mindustry.content.Blocks.air || !last.within(tile,30f)
+                    || !mindustry.world.Build.validPlace(wall,Vars.player.team(),tile.x,tile.y,0))continue;
+                if(from==null)from=tile;
+                else{to=tile;break;}
+            }
+            if(to!=null && from.pos()>to.pos()){
+                Tile swap=from;
+                from=to;
+                to=swap;
+            }
+            if(to==null)throw new AssertionError("no adjacent sites "+last+" "+from);
+            int seq=0;
+            while(seq<40 && built.getCount()>0){
+                var start=snapshot(client,++seq,0);
+                start.x=start.viewX=last.x;
+                start.y=start.viewY=last.y;
+                start.selectedBlock=wall;
+                start.building=true;
+                start.plans.add(new BuildPlan(from.x,from.y,0,wall,null));
+                client.sendTCP(start);
+                Thread.sleep(80);
+            }
+            waitFor(built,"construct");
+            var stop=snapshot(client,++seq,0);
+            stop.x=stop.viewX=last.x;
+            stop.y=stop.viewY=last.y;
+            client.sendTCP(stop);
+            var take=new mindustry.gen.RequestBuildPayloadCallPacket();
+            take.build=from.build;
+            client.sendTCP(take);
+            waitFor(picked,"pickup RPC");
+            waitFor(loaded,"loaded sync");
+            var drop=new mindustry.gen.RequestDropPayloadCallPacket();
+            drop.x=to.worldx();
+            drop.y=to.worldy();
+            client.sendTCP(drop);
+            waitFor(dropped,"drop RPC");
+            waitFor(empty,"empty sync");
+            refresh=true;
+            var message=new SendChatMessageCallPacket();
+            message.message="/sync";
+            client.sendTCP(message);
+            waitFor(verified,"world replay");
+            if(!client.isConnected())throw new AssertionError("lost connection after drop");
+            System.out.println("SMOKE_OK cargo client="+Version.buildString()+" unit="+last.type.name+" wall="+wall.name
+                +" from="+from.pos()+" to="+to.pos()+" frames="+frames+" replay=verified");
+        }
+
+        static void checkMap(int from,int to){
+            var source=Vars.world.tile(from);
+            var target=Vars.world.tile(to);
+            if(source.block()!=mindustry.content.Blocks.air || source.build!=null
+                || target.block()!=mindustry.content.Blocks.berylliumWall
+                || target.build==null || target.build.team!=Vars.player.team())
+                throw new AssertionError("transferred "+source+" -> "+target);
+        }
+        void replay(){
+            if(!refresh)return;
+            try{checkMap(from.pos(),to.pos());}
+            catch(Throwable e){failed=e;}
+            verified.countDown();
+        }
+    }
+
+    /** Hold each mining order without sending more movement snapshots. */
+    private static final class Mining {
+        final CountDownLatch cargo=new CountDownLatch(1), deposits=new CountDownLatch(3);
+        volatile Tile far, near;
+        volatile int unitId, high;
+        volatile Throwable failure;
+        volatile String last="waiting for a unit";
+        volatile mindustry.world.blocks.storage.CoreBlock.CoreBuild core;
+
+        void entity(EntitySnapshotCallPacket packet) {
+            if(far==null || cargo.getCount()==0)return;
+            try{
+                var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(
+                    (byte[])ENTITY_PACKET_DATA.get(packet)));
+                if(in.readUnsignedShort()!=2 || in.readUnsignedShort()!=in.available() || in.readInt()!=unitId)return;
+                var u=(mindustry.gen.Unit)mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get();
+                u.id=unitId;
+                u.readSync(arc.util.io.Reads.get(in));
+                u.snapSync();
+                if(mindustry.gen.Groups.unit.getByID(u.id)==null)mindustry.gen.Groups.unit.add(u);
+                last=u.type+" pos="+u.x+","+u.y+" tile="+u.mineTile+" stack="+u.stack;
+                if(u.mineTile==far && u.stack.item==far.drop()){
+                    high=Math.max(high,u.stack.amount);
+                    if(high>=3)cargo.countDown();
+                }
+            }catch(Throwable error){
+                failure=error;
+                cargo.countDown();
+            }
+        }
+
+        void transfer(mindustry.gen.TransferItemToCallPacket rpc){
+            if(near==null)return;
+            rpc.handled();
+            if(rpc.unit!=null && rpc.unit.id==unitId && rpc.item==near.drop() && rpc.amount==1
+                && Math.abs(rpc.x-near.worldx())<=4f && Math.abs(rpc.y-near.worldy())<=4f && rpc.build==core)
+                deposits.countDown();
+        }
+
+        void check(Client client)throws Exception {
+            unitId=2_000_000+client.getID();
+            for(var tile:Vars.world.tiles){
+                if(tile.build instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild b
+                    && b.team==Vars.player.team()){core=b;break;}
+            }
+            if(core==null)throw new AssertionError("no core in streamed world");
+            Tile closest=null, distant=null;
+            for(var t:Vars.world.tiles){
+                if(t.block()!=mindustry.content.Blocks.air || t.drop()==null || t.drop().hardness>1)continue;
+                float d=core.dst(t.worldx(),t.worldy());
+                if(d<210f && (closest==null || d<core.dst(closest.worldx(),closest.worldy())))closest=t;
+                if(d>265f && d<470f && distant==null)distant=t;
+            }
+            if(closest==null || distant==null)throw new AssertionError("ore pair "+closest+"/"+distant);
+            far=distant;
+            var order=snapshot(client,1,0);
+            order.mining=far;
+            order.x=order.viewX=far.worldx();
+            order.y=order.viewY=far.worldy();
+            client.sendUDP(order);
+            if(!cargo.await(12,TimeUnit.SECONDS) || failure!=null)
+                throw new AssertionError("missing ore in transit: "+last,failure);
+            near=closest;
+            var offload=snapshot(client,2,0);
+            offload.mining=near;
+            offload.x=offload.viewX=near.worldx();
+            offload.y=offload.viewY=near.worldy();
+            client.sendUDP(offload);
+            if(!deposits.await(12,TimeUnit.SECONDS))throw new AssertionError("missing core transfers="+deposits.getCount());
+            System.out.println("SMOKE_OK mining client="+Version.buildString()+" orders=2 cargo="+high
+                +" coreTransfers=3 far="+far.drop()+" near="+near.drop());
+        }
+    }
+
+    /** Both peers must decode the same firing builder and chat message
+     * before the older client is allowed to break the completed wall. */
+    private static final class Mixed {
+        final CountDownLatch building = new CountDownLatch(1), chat = new CountDownLatch(1);
+        final CountDownLatch ready = new CountDownLatch(1), builderReleased = new CountDownLatch(1);
+        int firingUnit;
+        final boolean sandbox;
+        final java.util.Map<Integer,mindustry.gen.Unit> units=new java.util.HashMap<>();
+        Mixed(boolean sandbox){this.sandbox=sandbox;}
+        volatile Throwable failure;
+        volatile String last = "no player snapshot";
+        static final String text = "Ωxide 🌋";
+
+        void accept(EntitySnapshotCallPacket packet) {
+            if (builderReleased.getCount()==0) return;
+            try {
+                var bytes=(byte[])ENTITY_PACKET_DATA.get(packet);
+                var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+                if(in.readUnsignedShort()!=2 || in.readUnsignedShort()!=in.available()) return;
+                int id=in.readInt();
+                var read=arc.util.io.Reads.get(in);
+                int kind=in.readUnsignedByte();
+                var unit=units.get(id);
+                if(unit==null){
+                    if(!(mindustry.gen.EntityMapping.map(kind).get() instanceof mindustry.gen.Unit next)) return;
+                    unit=next;
+                    units.put(id,unit);
+                }
+                // Local prediction deliberately ignores incoming mount and
+                // queue fields. On the sender, inspect the same bytes as an
+                // initialized observer with no local controller attached.
+                if(unit.isLocal())unit=unit.type.create(unit.team);
+                if(unit.classId()!=kind)throw new AssertionError("changed unit class");
+                unit.id=id;
+                unit.readSync(read);
+                unit.snapSync();
+                int playerId=in.readInt();
+                if(!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Player player)) return;
+                player.id=playerId;
+                player.readSync(read);
+                if(in.available()!=0) throw new AssertionError("extra player data "+in.available());
+                if(building.getCount()==0){
+                    if(id==firingUnit && !player.shooting && !unit.updateBuilding && unit.plans.isEmpty()){
+                        builderReleased.countDown();
+                    }
+                    return;
+                }
+                if(!player.shooting) return;
+                last=player.name+" firing="+unit.isShooting+" active="+unit.updateBuilding
+                    +" queue="+unit.plans.size+" aim="+unit.aimX+","+unit.aimY
+                    +" chat="+player.typing+" rotation="+player.selectedRotation
+                    +" selected="+player.selectedBlock+" cursor="+player.mouseX+","+player.mouseY
+                    +" type="+unit.type+" mounts="+unit.mounts.length;
+                if(!unit.plans.isEmpty())last+=" plan="+unit.plans.first();
+                for(var m:unit.mounts)last+=" mount="+m.shoot+","+m.aimX+","+m.aimY;
+                if(!player.typing || player.selectedBlock!=Vars.content.block(216) || player.selectedRotation!=3
+                    || player.mouseX!=400f || player.mouseY!=800f || !unit.isShooting
+                    || unit.aimX!=400f || unit.aimY!=800f || unit.updateBuilding==sandbox || unit.plans.isEmpty()) return;
+                var plan=unit.plans.first();
+                if(plan.breaking || plan.block.id!=216 || plan.x!=45 || plan.y!=100) return;
+                for(var mount:unit.mounts) if(mount.shoot && mount.aimX==400f && mount.aimY==800f){
+                    firingUnit=id;
+                    building.countDown();
+                    return;
+                }
+            } catch(Throwable error){
+                failure=error;
+                building.countDown();
+            }
+        }
+
+        void accept(SendMessageCallPacket2 packet){
+            packet.handled();
+            if("ready-to-build".equals(packet.unformatted))ready.countDown();
+            if(text.equals(packet.unformatted) && packet.message.endsWith("[coral]]:[white] "+text)
+                && packet.message.contains("oxide-")) chat.countDown();
+        }
+
+        void verify() throws Exception {
+            // The first client becomes ready before the other JVM starts.
+            // Start the snapshot deadline when its peer is connected.
+            if(!chat.await(30,TimeUnit.SECONDS)) throw new AssertionError("missing builder chat");
+            if(!building.await(10,TimeUnit.SECONDS) || failure!=null)
+                throw new AssertionError("missing firing builder: "+last, failure);
+        }
+    }
+
+    // The normal battle test builds off the line between the Dagger and
+    // the core. A hostile shot must not interrupt a successful demolition.
+    static int wallY = 100;
+
+    static ClientSnapshotCallPacket snapshot(
             Connection connection, int snapshotId, int planMode) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
         snapshot.snapshotID = snapshotId;
@@ -111,11 +805,11 @@ public final class SmokeJoin1597 {
         if (planMode == 1 || planMode == 5) {
             int buildX = planMode == 1 ? 45 : 46;
             snapshot.plans.add(
-                new BuildPlan(buildX, 100, 0, Vars.content.block(216), null));
+                new BuildPlan(buildX, wallY, 0, Vars.content.block(216), null));
         } else if (planMode == 2) {
             BuildPlan breaking = new BuildPlan();
             breaking.x = 45;
-            breaking.y = 100;
+            breaking.y = wallY;
             breaking.breaking = true;
             snapshot.plans.add(breaking);
         } else if (planMode == 3) {
@@ -145,33 +839,109 @@ public final class SmokeJoin1597 {
         });
     }
 
+    static void awaitGate(String file) throws InterruptedException {
+        var gate = java.nio.file.Path.of(file);
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (!java.nio.file.Files.exists(gate)) {
+            if (System.nanoTime() > end) throw new AssertionError("timeout waiting for " + gate);
+            Thread.sleep(20);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         int port = args.length == 0 ? 6567 : Integer.parseInt(args[0]);
-        boolean joinOnly = args.length > 1 && args[1].equals("join-only");
+        Mining mining=args.length>1 && args[1].equals("mining")?new Mining():null;
+        Refresh refresh=args.length>1 && args[1].equals("sync")?new Refresh():null;
+        String role = args.length > 1 ? args[1] : "";
+        Cargo cargo=role.equals("cargo")?new Cargo():null;
+        boolean returning = role.startsWith("return-");
+        ResumeTrace resume=role.startsWith("resume-")?new ResumeTrace():null;
+        if (role.isEmpty()) wallY = 104;
+        var pending = new java.util.concurrent.ArrayBlockingQueue<Packets.ConnectPacket>(1);
+        boolean cargoJoin = role.equals("cargo-join");
+        boolean loading = role.equals("hold-stream");
+        boolean replaced = loading || role.equals("hold-session");
+        boolean takeover = role.equals("takeover");
+        boolean duplicate = role.equals("duplicate");
+        CountDownLatch loaded = new CountDownLatch(1);
+        boolean joinOnly = returning || role.equals("join-only") || cargoJoin || replaced || takeover;
         boolean consoleMode = args.length > 1 && args[1].equals("console");
-        Version.build = 160;
+        boolean builder = args.length > 1 && args[1].equals("mixed-builder");
+        boolean breaker = args.length > 1 && args[1].equals("mixed-breaker");
+        boolean mixed = builder || breaker;
+        boolean sandbox=mixed && args[2].equals("sandbox");
+        Mixed peers = mixed ? new Mixed(sandbox) : null;
+        SmokeContest contest = role.startsWith("contest-") ? new SmokeContest(args) : null;
+        SmokePilot pilot = role.startsWith("pilot-") ? new SmokePilot(args) : null;
+        boolean delayed = args.length>1 && args[1].equals("handoff");
+        int connectPort = contest != null ? Integer.parseInt(args[4])
+            : delayed ? Integer.parseInt(args[2]) : port;
+        Possession possession = delayed || (args.length>1 && args[1].equals("possession"))
+            ? new Possession(delayed) : null;
+        OperatorTrace operator = args.length > 1 && args[1].startsWith("operator-") ? new OperatorTrace() : null;
+        boolean foreign = role.startsWith("foreign-");
+        boolean blocked = duplicate || foreign || role.startsWith("banned-") || role.startsWith("recent-");
+        Packets.KickReason expectedKick = replaced || duplicate ? Packets.KickReason.idInUse
+            : foreign ? Packets.KickReason.whitelist
+            : role.startsWith("recent-") ? Packets.KickReason.recentKick
+            : blocked ? Packets.KickReason.banned : Packets.KickReason.kick;
+        boolean oldClient = role.endsWith("-previous");
+        CountDownLatch rejected = new CountDownLatch(1);
+        CountDownLatch disconnected = new CountDownLatch(1);
+        AtomicBoolean correctReason = new AtomicBoolean();
+        RuleTrace trace = args.length > 2 && role.startsWith("rules-")
+            ? new RuleTrace(args) : null;
+        Version.init();
+        String name = resume != null || mixed || contest != null || pilot != null || trace != null || operator != null || blocked || returning ? "oxide-" + Version.buildString() : "smoke-join";
+        Vars.headless = true;
+        arc.Core.app = new arc.mock.MockApplication();
+        arc.Core.settings = new arc.Settings();
         Vars.content = new ContentLoader();
         Vars.content.createBaseContent();
+        Vars.state = new mindustry.core.GameState();
+        Vars.content.init();
         Vars.world = new mindustry.core.World();
-        Vars.world.resize(300, 300).fill();
-        mindustry.gen.Groups.init();
+        Vars.waves = new mindustry.game.Waves();
+        Vars.player = mindustry.gen.Player.create();
         Vars.net = clientNet();
+        Vars.net.setClientConnected();
+        Vars.netClient = new mindustry.core.NetClient();
+        Vars.customMapDirectory = new arc.files.Fi("target");
+        mindustry.gen.Groups.init();
+        Vars.indexer = new mindustry.ai.BlockIndexer();
+        if(resume!=null)Vars.logic=new mindustry.core.Logic();
+        if(cargo!=null){
+            Vars.fogControl=new mindustry.game.FogControl();
+            arc.Core.audio=new arc.mock.MockAudio();
+            arc.Core.camera=new arc.graphics.Camera();
+        }
+        Vars.controlPath = new mindustry.ai.ControlPathfinder();
+        Vars.pathfinder = new mindustry.ai.Pathfinder();
 
+        discover(port, trace);
         Client client = new Client(16384, 16384, new ArcNetProvider.PacketSerializer());
         CountDownLatch joinedTraffic = new CountDownLatch(3);
         CountDownLatch interactionResponses = new CountDownLatch(2);
         CountDownLatch constructionResponses = new CountDownLatch(2);
         CountDownLatch deconstructionResponses = new CountDownLatch(2);
+        AtomicBoolean beginPlaceSeen = new AtomicBoolean();
+        AtomicBoolean constructFinishSeen = new AtomicBoolean();
         AtomicBoolean beginBreakSeen = new AtomicBoolean();
         AtomicBoolean deconstructFinishSeen = new AtomicBoolean();
         CountDownLatch combatResponses = new CountDownLatch(2);
+        AtomicBoolean sawCoreBullet = new AtomicBoolean();
+        AtomicInteger coreBullet = new AtomicInteger(-1);
+        AtomicBoolean sawEnemyDeath = new AtomicBoolean();
+        AtomicBoolean sawPlayerDeath = new AtomicBoolean();
         CountDownLatch playerLifecycle = new CountDownLatch(2);
         CountDownLatch consolePackets = new CountDownLatch(4);
         AtomicBoolean confirmed = new AtomicBoolean();
         AtomicBoolean breakingStarted = new AtomicBoolean();
         AtomicBoolean miningStarted = new AtomicBoolean();
         AtomicBoolean deadBuildSent = new AtomicBoolean();
-        AtomicBoolean postRespawnMovementSent = new AtomicBoolean();
+        AtomicBoolean deadBuildAccepted = new AtomicBoolean();
+        AtomicInteger replacementUnit = new AtomicInteger(-1);
+        CountDownLatch respawnMovement = new CountDownLatch(1);
         AtomicInteger playerSpawns = new AtomicInteger();
         AtomicInteger streamId = new AtomicInteger(-1);
         AtomicInteger streamTotal = new AtomicInteger(-1);
@@ -181,21 +951,42 @@ public final class SmokeJoin1597 {
             @Override
             public void connected(Connection connection) {
                 Packets.ConnectPacket packet = new Packets.ConnectPacket();
-                packet.version = 158;
-                packet.versionType = "official";
+                packet.versionType = Version.type;
                 packet.mods = new Seq<>();
-                packet.name = "smoke-158";
+                // The streamed Player must contain the display name after trimming
+                // whitespace and discarding transparent markup.
+                packet.name = operator == null ? name : " \t[clear]" + name + "  ";
                 packet.locale = "en";
-                packet.uuid = "AQIDBAUGBwg=";
-                packet.usid = "";
+                packet.uuid = breaker || oldClient ? "CAcGBQQDAgE=" : "AQIDBAUGBwg=";
+                // Two independent clients must also have independent per-server IDs.
+                packet.usid = (foreign ? "other-" : "smoke-") + Version.buildString();
                 packet.mobile = false;
                 packet.color = 0xffa665ff;
-                connection.sendTCP(packet);
+                if (returning) pending.add(packet);
+                else connection.sendTCP(packet);
             }
 
             @Override
             public synchronized void received(Connection connection, Object object) {
-                if (object instanceof Packets.StreamBegin begin) {
+                if (object instanceof mindustry.gen.KickCallPacket2 kick) {
+                    kick.handled();
+                    correctReason.set(kick.reason == expectedKick);
+                    if (consoleMode && correctReason.get()) consolePackets.countDown();
+                    rejected.countDown();
+                    return;
+                }
+                if((cargo!=null || resume!=null) && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                    if(resume!=null){
+                        // NetClient.worldDataBegin recreates TeamData via Logic.reset.
+                        Vars.logic.reset();
+                    }else{
+                        mindustry.gen.Groups.clear();
+                    }
+                    confirmed.set(false);
+                } else if(refresh!=null && object instanceof mindustry.gen.WorldDataBeginCallPacket){
+                    refresh.begin();
+                    confirmed.set(false);
+                } else if (object instanceof Packets.StreamBegin begin) {
                     streamId.set(begin.id);
                     streamTotal.set(begin.total);
                     world.reset();
@@ -204,11 +995,40 @@ public final class SmokeJoin1597 {
                     world.writeBytes(chunk.data);
                     if (world.size() == streamTotal.get()
                             && confirmed.compareAndSet(false, true)) {
-                        validateStreamedRules(world.toByteArray());
-                        connection.sendTCP(new ConnectConfirmCallPacket());
-                        if (joinOnly || consoleMode) {
+                        loadWorld(world.toByteArray(), name);
+                        if (loading) {
+                            loaded.countDown();
                             return;
                         }
+                        if (returning) {
+                            if (!Vars.player.admin) throw new AssertionError("missing admin after reconnect");
+                            checkPlayers(port,Integer.parseInt(args[4]),"loaded");
+                        }
+                        if(refresh!=null)refresh.loaded();
+                        // Inspect the map as loaded, before any post-confirm RPCs.
+                        if(cargo!=null)cargo.replay();
+                        if(cargoJoin)Cargo.checkMap(Integer.parseInt(args[2]),Integer.parseInt(args[3]));
+                        connection.sendTCP(new ConnectConfirmCallPacket());
+                        if(cargo!=null)return;
+                        if(resume!=null){
+                            resume.loaded();
+                            return;
+                        }
+                        if ((possession != null || contest != null || pilot != null) && mindustry.gen.Groups.player.getByID(Vars.player.id) == null) {
+                            mindustry.gen.Groups.player.add(Vars.player);
+                        }
+                        if (trace != null) {
+                            trace.check(Vars.state.rules);
+                            return;
+                        }
+                        if (operator != null || joinOnly || consoleMode || mixed || contest != null || pilot != null
+                                || possession != null || refresh != null || mining != null) {
+                            return;
+                        }
+                        var core = (mindustry.world.blocks.storage.CoreBlock)Vars.world.tile(40, 100).block();
+                        coreBullet.set(core.unitType.weapons.first().bullet.id);
+                        System.out.println("SMOKE_OK spawn core=" + core.name + " ship=" + core.unitType.name
+                            + " bullet=" + coreBullet.get());
                         connection.sendUDP(snapshot(connection, 1, 1));
                         Thread buildUpdates = new Thread(() -> {
                             try {
@@ -219,7 +1039,7 @@ public final class SmokeJoin1597 {
                             } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                             }
-                        }, "smoke-158-build-updates");
+                        }, "smoke-join-build-updates");
                         buildUpdates.setDaemon(true);
                         buildUpdates.start();
 
@@ -227,30 +1047,71 @@ public final class SmokeJoin1597 {
                         ping.time = 123_456_789L;
                         connection.sendTCP(ping);
 
-                        SendChatMessageCallPacket chat = new SendChatMessageCallPacket();
-                        chat.message = "smoke-chat-158";
-                        connection.sendTCP(chat);
                     }
-                } else if (object instanceof PlayerSpawnCallPacket) {
+                } else if (trace != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
+                    rpc.handled();
+                    trace.check(rpc.rules);
+                } else if (object instanceof PlayerSpawnCallPacket spawn) {
+                    if (pilot != null) pilot.spawn(spawn);
                     joinedTraffic.countDown();
-                    if (playerSpawns.incrementAndGet() >= 2) {
+                    if (playerSpawns.incrementAndGet() == 2) {
                         playerLifecycle.countDown();
                     }
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
                     joinedTraffic.countDown();
+                    if (trace != null) return;
+                    if (operator != null && confirmed.get()) {
+                        operator.roles(entities);
+                        return;
+                    }
+                    if (pilot != null) {pilot.entity(entities);return;}
+                    if(cargo!=null){cargo.entity(entities);return;}
+                    if(mining!=null){
+                        mining.entity(entities);
+                        return;
+                    }
+                    if(peers!=null){
+                        peers.accept(entities);
+                        return;
+                    }
+                    if(refresh!=null){
+                        refresh.entity(connection,entities);
+                        return;
+                    }
+                    if (contest != null) {
+                        contest.accept(entities);
+                        return;
+                    }
+                    if (possession != null) {
+                        possession.accept(connection, entities);
+                        return;
+                    }
                     Integer id = firstUnitId(entities);
-                    if (id != null && id >= 2_500_000 && id < 3_000_000
-                            && postRespawnMovementSent.compareAndSet(false, true)) {
+                    if (id == null || !sawPlayerDeath.get() || id == 2_000_000 + connection.getID()
+                            || id < 2_500_000 || id >= 3_000_000) return;
+                    if (replacementUnit.compareAndSet(-1, id)) {
                         ClientSnapshotCallPacket moved = snapshot(connection, 500, 0);
                         moved.unitID = id;
                         moved.x = 328f;
                         moved.viewX = 328f;
                         connection.sendUDP(moved);
+                    } else if (replacementUnit.get() == id && respawnMovement.getCount() > 0
+                            && movedAfterRespawn(entities, id)) {
+                        respawnMovement.countDown();
                     }
-                } else if (object instanceof StateSnapshotCallPacket) {
+                } else if (object instanceof StateSnapshotCallPacket state) {
+                    if (operator != null && confirmed.get()) operator.check(state);
                     joinedTraffic.countDown();
                 } else if (object instanceof PingResponseCallPacket) {
                     interactionResponses.countDown();
+                } else if(mining!=null && object instanceof mindustry.gen.TransferItemToCallPacket item){
+                    mining.transfer(item);
+                } else if(peers!=null && object instanceof SendMessageCallPacket2 chat){
+                    peers.accept(chat);
+                } else if(refresh!=null && object instanceof SendMessageCallPacket2 notice){
+                    notice.handled();
+                    if (notice.playersender == null && notice.unformatted == null
+                            && notice.message.contains("only /sync every 5 seconds")) refresh.cooldown.countDown();
                 } else if (object instanceof SendMessageCallPacket
                         || object instanceof SendMessageCallPacket2) {
                     if (consoleMode) {
@@ -264,12 +1125,31 @@ public final class SmokeJoin1597 {
                     consolePackets.countDown();
                 } else if (object instanceof BeginPlaceCallPacket packet) {
                     packet.handled();
-                    if (packet.x != 45 || packet.y != 100 || packet.result.id != 216) return;
-                    constructionResponses.countDown();
+                    if (packet.x == 46 && packet.y == wallY) deadBuildAccepted.set(true);
+                    if (packet.x != 45 || packet.y != wallY || packet.result.id != 216) return;
+                    if (beginPlaceSeen.compareAndSet(false, true)) constructionResponses.countDown();
+                } else if(cargo!=null && object instanceof mindustry.gen.PickedBuildPayloadCallPacket packet){
+                    packet.handled();
+                    if(packet.onGround && packet.unit!=null && packet.unit.id==cargo.id && packet.build==cargo.from.build)
+                        cargo.picked.countDown();
+                } else if(cargo!=null && object instanceof mindustry.gen.PayloadDroppedCallPacket packet){
+                    packet.handled();
+                    if(packet.unit!=null && packet.unit.id==cargo.id && packet.x==cargo.to.worldx() && packet.y==cargo.to.worldy())
+                        cargo.dropped.countDown();
                 } else if (object instanceof ConstructFinishCallPacket packet) {
                     packet.handled();
-                    if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != 100 || packet.block.id != 216) return;
-                    constructionResponses.countDown();
+                    if (pilot != null) {pilot.rebuilt(packet);return;}
+                    if(cargo!=null){
+                        if(!cargo.refresh && packet.tile==cargo.from && packet.block==mindustry.content.Blocks.berylliumWall){
+                            packet.handleClient();
+                            cargo.built.countDown();
+                        }
+                        return;
+                    }
+                    if (packet.tile != null && packet.tile.x == 46 && packet.tile.y == wallY) deadBuildAccepted.set(true);
+                    if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != wallY || packet.block.id != 216) return;
+                    if (constructFinishSeen.compareAndSet(false, true)) constructionResponses.countDown();
+                    if (mixed) return;
                     if (breakingStarted.compareAndSet(false, true)) {
                         Thread breakUpdates = new Thread(() -> {
                             try {
@@ -280,20 +1160,20 @@ public final class SmokeJoin1597 {
                             } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                             }
-                        }, "smoke-158-break-updates");
+                        }, "smoke-join-break-updates");
                         breakUpdates.setDaemon(true);
                         breakUpdates.start();
                     }
                 } else if (object instanceof BeginBreakCallPacket packet) {
                     packet.handled();
-                    if (packet.x != 45 || packet.y != 100) return;
-                    beginBreakSeen.set(true);
-                    deconstructionResponses.countDown();
+                    if (packet.x != 45 || packet.y != wallY) return;
+                    if (beginBreakSeen.compareAndSet(false, true)) deconstructionResponses.countDown();
                 } else if (object instanceof DeconstructFinishCallPacket packet) {
                     packet.handled();
-                    if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != 100 || packet.block.id != 216) return;
-                    deconstructFinishSeen.set(true);
-                    deconstructionResponses.countDown();
+                    if (pilot != null) {pilot.removed(packet);return;}
+                    if (packet.tile == null || packet.tile.x != 45 || packet.tile.y != wallY || packet.block.id != 216) return;
+                    if (deconstructFinishSeen.compareAndSet(false, true)) deconstructionResponses.countDown();
+                    if (mixed) return;
                     if (miningStarted.compareAndSet(false, true)) {
                         Thread miningUpdates = new Thread(() -> {
                             try {
@@ -305,23 +1185,36 @@ public final class SmokeJoin1597 {
                                     connection.sendUDP(snapshot(connection, id, 4));
                                     Thread.sleep(100);
                                 }
+                                // Leave the core's footprint so a surviving anti-air
+                                // attacker has a clear shot at the flying player.
+                                for (int id = 309; id <= 324 && !sawPlayerDeath.get(); id++) {
+                                    var exposed = snapshot(connection, id, 0);
+                                    exposed.x = exposed.viewX = 324f + (id - 308) * 5f;
+                                    connection.sendUDP(exposed);
+                                    Thread.sleep(100);
+                                }
                             } catch (InterruptedException interrupted) {
                                 Thread.currentThread().interrupt();
                             }
-                        }, "smoke-158-mining-updates");
+                        }, "smoke-join-mining-updates");
                         miningUpdates.setDaemon(true);
                         miningUpdates.start();
                     }
                 } else if (object instanceof CreateBulletCallPacket bullet) {
                     bullet.handled();
-                    if (bullet.type != null && bullet.type.id == 65) {
+                    if (Boolean.getBoolean("smoke.events"))
+                        System.out.println("bullet " + bullet.type.id + " team " + bullet.team.id + " at " + bullet.x + "," + bullet.y);
+                    if (bullet.type != null && bullet.type.id == coreBullet.get() && bullet.team == mindustry.game.Team.sharded
+                            && sawCoreBullet.compareAndSet(false, true)) {
                         combatResponses.countDown();
                     }
                 } else if (object instanceof UnitDeathCallPacket death) {
                     death.handled();
-                    if (death.uid == 3_000_000) {
+                    if (Boolean.getBoolean("smoke.events"))
+                        System.out.println("death " + death.uid + " player " + (2_000_000 + connection.getID()));
+                    if (death.uid == 3_000_000 && sawEnemyDeath.compareAndSet(false, true)) {
                         combatResponses.countDown();
-                    } else if (death.uid == 2_000_000 + connection.getID()) {
+                    } else if (death.uid == 2_000_000 + connection.getID() && sawPlayerDeath.compareAndSet(false, true)) {
                         playerLifecycle.countDown();
                         if (deadBuildSent.compareAndSet(false, true)) {
                             Thread deadBuild = new Thread(() -> {
@@ -333,7 +1226,7 @@ public final class SmokeJoin1597 {
                                 } catch (InterruptedException interrupted) {
                                     Thread.currentThread().interrupt();
                                 }
-                            }, "smoke-158-dead-build");
+                            }, "smoke-join-dead-build");
                             deadBuild.setDaemon(true);
                             deadBuild.start();
                         }
@@ -343,7 +1236,8 @@ public final class SmokeJoin1597 {
 
             @Override
             public void disconnected(Connection connection, DcReason reason) {
-                if (joinedTraffic.getCount() != 0) {
+                disconnected.countDown();
+                if (!blocked && !loading && joinedTraffic.getCount() != 0) {
                     System.err.println(
                         "disconnected before post-join traffic: " + reason
                             + " protocolError=" + connection.getLastProtocolError());
@@ -353,7 +1247,33 @@ public final class SmokeJoin1597 {
 
         client.start();
         try {
-            client.connect(5000, "127.0.0.1", port, port);
+            client.connect(5000, "127.0.0.1", connectPort, connectPort);
+            if (returning) {
+                var packet = pending.poll(5, TimeUnit.SECONDS);
+                if (packet == null) throw new AssertionError("missing ArcNet connection");
+                System.out.println("REGISTERED " + Version.buildString());
+                awaitGate(args[2]);
+                checkPlayers(port,Integer.parseInt(args[4]),"registered");
+                client.sendTCP(packet);
+            }
+            if (blocked) {
+                if (!rejected.await(10, TimeUnit.SECONDS) || !disconnected.await(5, TimeUnit.SECONDS)
+                        || streamTotal.get() >= 0 || !correctReason.get()) {
+                    throw new AssertionError("expected " + expectedKick + " before the world stream and disconnect");
+                }
+                System.out.println("SMOKE_OK rejected client=" + Version.buildString() + " reason=" + expectedKick.name());
+                return;
+            }
+            if (replaced) {
+                if (!(loading ? loaded : joinedTraffic).await(12, TimeUnit.SECONDS))
+                    throw new AssertionError("old client did not reach " + role);
+                System.out.println("HOLDING " + role + " id=" + Vars.player.id);
+                if (!rejected.await(40, TimeUnit.SECONDS) || !correctReason.get()
+                        || !disconnected.await(5, TimeUnit.SECONDS))
+                    throw new AssertionError("old connection remained live or got wrong kick reason");
+                System.out.println("SMOKE_OK displaced client=" + Version.buildString() + " reason=idInUse");
+                return;
+            }
             if (!joinedTraffic.await(10, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "timed out: world=" + world.size() + "/" + streamTotal.get()
@@ -361,7 +1281,132 @@ public final class SmokeJoin1597 {
                         + " missingPostJoinPackets=" + joinedTraffic.getCount()
                         + " protocolError=" + client.getLastProtocolError());
             }
+            if (operator != null) {
+                if (!operator.done.await(60, TimeUnit.SECONDS) || operator.failure != null
+                        || operator.roleStage != 3 || !client.isConnected()) {
+                    throw new AssertionError("operator stage=" + operator.stage, operator.failure);
+                }
+                System.out.println("SMOKE_OK operator client=" + Version.buildString()
+                    + " paused=true wave=2 items=22 capacity=" + operator.capacity);
+                if (!rejected.await(15, TimeUnit.SECONDS) || !disconnected.await(5, TimeUnit.SECONDS)
+                        || !correctReason.get()) {
+                    throw new AssertionError("expected kick and TCP close after fillitems");
+                }
+                System.out.println("SMOKE_OK expelled client=" + Version.buildString() + " reason=kick");
+                return;
+            }
+            if(resume!=null){
+                if(!resume.done.await(70,TimeUnit.SECONDS) || resume.failure!=null || !client.isConnected())
+                    throw new AssertionError("resume stage="+resume.stage,resume.failure);
+                System.out.println("SMOKE_OK resume client="+Version.buildString()+" loads="+resume.stage+" reconnects=0");
+                return;
+            }
+            if(cargo!=null){
+                cargo.check(client);
+                java.nio.file.Files.writeString(java.nio.file.Path.of(args[2]),cargo.from.pos()+" "+cargo.to.pos()+"\n");
+                return;
+            }
+            if(mining!=null){
+                mining.check(client);
+                return;
+            }
+            if(refresh!=null){
+                Thread.sleep(550);
+                refresh.check(client,playerSpawns);
+                return;
+            }
+            if (trace != null) {
+                if (trace.failure != null) throw new AssertionError("initial rules", trace.failure);
+                System.out.println("RULES_READY " + Version.buildString());
+                if (!trace.updates.await(60, TimeUnit.SECONDS) || trace.failure != null || !client.isConnected()) {
+                    throw new AssertionError("rules stage=" + trace.next, trace.failure);
+                }
+                System.out.println("SMOKE_OK rules client=" + Version.buildString() + " states=" + trace.next);
+                return;
+            }
+            if (pilot != null) {
+                pilot.run(client);
+                return;
+            }
+            if (contest != null) {
+                contest.run(client);
+                return;
+            }
+            if (possession != null) {
+                if (!possession.playerFrames.await(12, TimeUnit.SECONDS) || !client.isConnected()
+                        || possession.failure != null) {
+                    throw new AssertionError("possession requested=" + possession.requested
+                        + " last=" + possession.observed, possession.failure);
+                }
+                System.out.println("SMOKE_OK possession client=" + Version.buildString()
+                    + " LogicAI->Player snapshots=4 retainedLead=3");
+                if (delayed) possession.handoff(client);
+                return;
+            }
+            if (mixed) {
+                Thread.sleep(550);
+                if (Vars.state.rules.infiniteResources!=sandbox) throw new AssertionError("unexpected game mode");
+                System.out.println("MIXED_READY " + Version.buildString());
+                if (builder) {
+                    var input=snapshot(client, 1, 1);
+                    // Sandbox completes a wall in one tick. Keep the plan
+                    // queued until both peers acknowledge the firing builder.
+                    input.building=!sandbox;
+                    input.shooting=true;
+                    input.chatting=true;
+                    input.selectedRotation=3;
+                    client.sendUDP(input);
+                    var chat=new SendChatMessageCallPacket();
+                    chat.message=Mixed.text;
+                    client.sendTCP(chat);
+                    if(sandbox){
+                        peers.verify();
+                        if(!peers.ready.await(15,TimeUnit.SECONDS))throw new AssertionError("peer was not ready");
+                        input.building=true;
+                        input.snapshotID=2;
+                        client.sendUDP(input);
+                    }
+                } else if(sandbox){
+                    peers.verify();
+                    var ready=new SendChatMessageCallPacket();
+                    ready.message="ready-to-build";
+                    client.sendTCP(ready);
+                }
+                if (!constructionResponses.await(30, TimeUnit.SECONDS)) {
+                    throw new AssertionError("missing place events, begin=" + beginPlaceSeen
+                        + " finish=" + constructFinishSeen);
+                }
+                peers.verify();
+                // Release the build button and clear the plan before the second
+                // player starts a conflicting order on this tile. Both clients
+                // must see this transition, whichever unit updates first.
+                if (builder) client.sendUDP(snapshot(client, 3, 0));
+                if (!peers.builderReleased.await(10, TimeUnit.SECONDS) || peers.failure!=null) {
+                    throw new AssertionError("missing idle builder after placement",peers.failure);
+                }
+                if (breaker) client.sendUDP(snapshot(client, 1, 2));
+                if (!deconstructionResponses.await(10, TimeUnit.SECONDS) || !client.isConnected()) {
+                    throw new AssertionError("missing break events, begin=" + beginBreakSeen
+                        + " finish=" + deconstructFinishSeen);
+                }
+                System.out.println("SMOKE_OK mixed client=" + Version.buildString()
+                    + " role=" + args[1] + " place=true idle=true break=true mode=" + args[2] + " firingBuilder=true chat=true");
+                return;
+            }
             if (joinOnly) {
+                if (takeover) {
+                    System.out.println("REPLACEMENT id=" + Vars.player.id);
+                    awaitGate(args[2]);
+                    checkPlayers(port, 1, "replaced");
+                    if (playerSpawns.get() != 1) throw new AssertionError("unexpected avatar count");
+                }
+                if(cargoJoin)System.out.println("SMOKE_OK cargo reconnect from="+args[2]+" to="+args[3]);
+                if (returning) {
+                    System.out.println("REJOINED " + Version.buildString() + " admin=true");
+                    awaitGate(args[3]);
+                    client.sendTCP(new ConnectConfirmCallPacket());
+                    checkPlayers(port,2,"confirmed");
+                }
                 Thread.sleep(1200);
                 if (!client.isConnected()) {
                     throw new AssertionError(
@@ -383,6 +1428,11 @@ public final class SmokeJoin1597 {
                     "ok consoleSay=true consoleGameOver=true consoleKick=true");
                 return;
             }
+            // NetClient discards chat received in a connection's first 500 ms.
+            Thread.sleep(550);
+            SendChatMessageCallPacket chat = new SendChatMessageCallPacket();
+            chat.message = "smoke-chat-158";
+            client.sendTCP(chat);
             if (!interactionResponses.await(5, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "missing ping/chat responses=" + interactionResponses.getCount()
@@ -403,14 +1453,22 @@ public final class SmokeJoin1597 {
             if (!combatResponses.await(5, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "missing combat responses=" + combatResponses.getCount()
+                        + " coreBullet=" + sawCoreBullet + " enemyDeath=" + sawEnemyDeath
                         + " protocolError=" + client.getLastProtocolError());
             }
             if (!playerLifecycle.await(10, TimeUnit.SECONDS)) {
                 throw new AssertionError(
                     "missing player death/respawn=" + playerLifecycle.getCount()
+                        + " playerDeath=" + sawPlayerDeath + " spawns=" + playerSpawns
                         + " protocolError=" + client.getLastProtocolError());
             }
+            if (!respawnMovement.await(4, TimeUnit.SECONDS)) {
+                throw new AssertionError("missing movement for replacement unit=" + replacementUnit);
+            }
             Thread.sleep(1200);
+            if (!deadBuildSent.get() || deadBuildAccepted.get()) {
+                throw new AssertionError("dead build sent=" + deadBuildSent + " accepted=" + deadBuildAccepted);
+            }
             if (!client.isConnected()) {
                 throw new AssertionError(
                     "connection closed after post-join packets: "
@@ -423,7 +1481,7 @@ public final class SmokeJoin1597 {
                     + " beginPlace=true constructFinish=true"
                     + " beginBreak=true deconstructFinish=true"
                     + " mining=true createBullet=true unitDeath=true"
-                    + " playerDeath=true respawn=true deadBuildBlocked=true");
+                    + " playerDeath=true respawn=true respawnMovement=true deadBuildBlocked=true");
         } finally {
             client.stop();
         }

@@ -4,7 +4,7 @@
 //! de-collided wrapper (the authoritative is_power_node lives in
 //! buildings::power).
 
-use crate::network::buildings::construction::{block_footprint, dynamic_at};
+use crate::network::buildings::construction::dynamic_at;
 use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::*;
 use crate::network::economy::spec::{
@@ -15,9 +15,28 @@ use crate::state::game_state::GameState;
 use dashmap::DashMap;
 
 use super::*;
+mod batteries;
+pub(super) mod carried;
+mod graph;
+use batteries::Bank;
 
 pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
     let (production, demand, node_range, battery_capacity) = match block {
+        id if crate::game::turrets::turret(id).is_some_and(|s| s.power > 0.0) => {
+            (0.0, crate::game::turrets::turret(id)?.power, 0.0, 0.0)
+        }
+        199..=203 | 210 | 212..=214 => (
+            0.,
+            crate::game::content::block_stats(block).power_usage,
+            0.,
+            0.,
+        ),
+        327 | 328 | 333..=338 => (
+            0.,
+            crate::game::content::block_stats(block).power_usage,
+            0.,
+            0.,
+        ),
         302 => (0.0, 0.0, 6.0 * 8.0, 0.0),
         303 => (0.0, 0.0, 15.0 * 8.0, 0.0),
         304 => (0.0, 0.0, 40.0 * 8.0, 0.0),
@@ -33,39 +52,31 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         // and PowerVoid consumes Float.MAX_VALUE.
         410 => (1_000_000.0 / 60.0, 0.0, 6.0 * 8.0, 0.0),
         411 => (0.0, f32::MAX, 0.0, 0.0),
-        // Reactors: production depends on fuel (checked in
-        // calculate_power_network); demand for impact is its 25 power draw.
-        311 => (18.0, 0.0, 0.0, 0.0),
-        320 => (20.0 / 60.0, 0.0, 0.0, 0.0),
-        321 => (550.0 / 60.0, 0.0, 0.0, 0.0),
-        322 => (1_400.0 / 60.0, 0.0, 0.0, 0.0),
-        315 => (15.0, 0.0, 0.0, 0.0),
-        316 => (130.0, 25.0, 0.0, 0.0),
-        199 => (0.0, 5.0, 0.0, 0.0),
-        200 => (0.0, 1.0, 0.0, 0.0),
-        201 => (0.0, 2.0, 0.0, 0.0),
-        202 => (0.0, 0.5, 0.0, 0.0),
-        210 => (0.0, 2.0, 0.0, 0.0),
-        212 => (0.0, 1.5, 0.0, 0.0),
-        213 => (0.0, 2.0, 0.0, 0.0),
-        214 => (0.0, 8.0, 0.0, 0.0),
-        308 => (1.0, 0.0, 0.0, 0.0),
-        313 => (0.12, 0.0, 0.0, 0.0),
-        314 => (1.6, 0.0, 0.0, 0.0),
+        id if super::generators::handles(id) => (
+            crate::game::content::block_stats(id).power_production,
+            crate::game::content::block_stats(id).power_usage,
+            0.,
+            0.,
+        ),
         284 => (0.0, 0.3, 0.0, 0.0),
         285 => (0.0, 1.3, 0.0, 0.0),
-        294 => (0.0, 0.3, 0.0, 0.0),
-        263 => (0.0, 0.3, 0.0, 0.0),
+        249 | 263 | 279 | 280 | 294 => (
+            0.0,
+            crate::game::content::block_stats(block).power_usage,
+            0.0,
+            0.0,
+        ),
         271 => (0.0, 1.75, 0.0, 0.0),
         329 => (0.0, 1.5, 0.0, 0.0),
         330 => (0.0, 80.0 / 60.0, 0.0, 0.0), // consumePower(80f/60f)
-        245 => (0.0, 0.3, 0.0, 0.0),
-        246 => (0.0, 1.5, 0.0, 0.0),
-        247 => (0.0, 3.5, 0.0, 0.0),
-        248 => (0.0, 10.0, 0.0, 0.0),
-        249 => (0.0, 4.0, 0.0, 0.0),
-        253 => (0.0, 1.0, 0.0, 0.0),
-        254 => (0.0, 100.0 / 60.0, 0.0, 0.0),
+        id if crate::game::building::projector(id).is_some() => (
+            0.,
+            crate::game::content::block_stats(id).power_usage,
+            0.,
+            0.,
+        ),
+        REGEN_PROJECTOR_BLOCK => (0., crate::game::building::REGEN.power, 0., 0.),
+        SHOCKWAVE_TOWER_BLOCK => (0., crate::game::building::SHOCKWAVE.power, 0., 0.),
         182 => (0.0, 1.8, 0.0, 0.0),
         183 => (0.0, 0.5, 0.0, 0.0),
         184 => (0.0, 4.0, 0.0, 0.0),
@@ -80,20 +91,8 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         194 => (0.0, 4.0, 0.0, 0.0),
         252 => (0.0, 3.0, 0.0, 0.0),
         281 => (0.0, 8.0 / 60.0, 0.0, 0.0),
-        327 => (0.0, 1.1, 0.0, 0.0),
-        328 => (0.0, 3.0, 0.0, 0.0),
         331 => (0.0, 3.0, 0.0, 0.0),
         332 => (0.0, 0.5, 0.0, 0.0),
-        334 => (0.0, 1.0, 0.0, 0.0),
-        336 => (0.0, 0.8, 0.0, 0.0),
-        337 => (0.0, 2.666_666_7, 0.0, 0.0),
-        338 => (0.0, 6.0, 0.0, 0.0),
-        354 => (0.0, 6.0, 0.0, 0.0),
-        355 => (0.0, 3.3, 0.0, 0.0),
-        364 => (0.0, 10.0, 0.0, 0.0),
-        366 => (0.0, 17.0, 0.0, 0.0),
-        372 => (0.0, 5.0, 0.0, 0.0),
-        373 => (0.0, 200.0 / 60.0, 0.0, 0.0),
         377..=379 => (0.0, 1.2, 0.0, 0.0),
         380 => (0.0, 3.0, 0.0, 0.0),
         381 => (0.0, 6.0, 0.0, 0.0),
@@ -102,38 +101,44 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         386..=388 => (0.0, 1.5, 0.0, 0.0),
         389 => (0.0, 3.0, 0.0, 0.0),
         390 | 391 => (0.0, 2.5, 0.0, 0.0),
-        404 => (0.0, 1.0, 0.0, 0.0),
-        405 => (0.0, 3.0, 0.0, 0.0),
-        406 => (0.0, 2.5, 0.0, 0.0),
-        407 => (0.0, 3.0, 0.0, 0.0),
-        408 | 409 => (0.0, 2.0, 0.0, 0.0),
-        427 => (0.0, 8.0, 0.0, 0.0),
-        426 => (0.0, 4.0, 0.0, 0.0),
+        404..=407 => (
+            0.,
+            crate::game::content::block_stats(block).power_usage,
+            0.,
+            0.,
+        ),
+        408 | 409 => (
+            0.,
+            crate::game::building::payload(block)?.base_power,
+            0.,
+            0.,
+        ),
+        426 | 427 => (
+            0.,
+            crate::game::content::block_stats(block).power_usage,
+            0.,
+            0.,
+        ),
         429 => (0.0, 10.0, 0.0, 0.0),
-        309 => (1.8, 0.0, 0.0, 0.0),
-        310 => (5.5, 0.0, 0.0, 0.0),
-        312 => (4.5, 0.0, 0.0, 0.0),
-        323 => (300.0, 0.0, 0.0, 0.0),
-        324 => (140.0, 0.0, 0.0, 0.0),
-        203 => (0.0, 100.0 / 60.0, 0.0, 0.0),
         192 => (0.0, 1.0, 0.0, 0.0),
         195 => (0.0, 0.7, 0.0, 0.0),
         197 => (0.0, 0.7, 0.0, 0.0),
         211 => (0.0, 2.0 / 60.0, 0.0, 0.0),
         251 => (0.0, 0.6, 0.0, 0.0),
-        279 => (0.0, 1.0 / 60.0, 0.0, 0.0),
-        280 => (0.0, 3.0 / 60.0, 0.0, 0.0),
-        333 => (0.0, 11.0 / 60.0, 0.0, 0.0),
-        335 => (0.0, 0.15, 0.0, 0.0),
-        356 => (0.0, 3.3, 0.0, 0.0),
-        359 => (0.0, 8.0, 0.0, 0.0),
-        384 => (0.0, 1.0, 0.0, 0.0),
-        385 => (0.0, 5.0, 0.0, 0.0),
+
+        id if crate::game::turrets::support(id).is_some() => (
+            0.0,
+            crate::game::content::block_stats(id).power_usage,
+            0.0,
+            0.0,
+        ),
+        id if crate::game::building::repair_station(id).is_some() => {
+            (0., crate::game::building::repair_station(id)?.power, 0., 0.)
+        }
         392 => (0.0, 4.5, 0.0, 0.0),
         393 | 394 => (0.0, 2.5, 0.0, 0.0),
         395 => (0.0, 3.0, 0.0, 0.0),
         396 => (0.0, 3.5, 0.0, 0.0),
-        397 => (0.0, 1.0, 0.0, 0.0),
         420 => (0.0, 0.05, 0.0, 0.0),
         // Round 74f: every official hasPower block (JAR 158.1 probe) must
         // have a role — the relink sweep and link_valid_for_node reject
@@ -142,10 +147,9 @@ pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
         // (factories without power). Values: 158.1-era consumePower.
         193 => (0.0, 1.1, 0.0, 0.0),  // separator
         198 => (0.0, 0.5, 0.0, 0.0),  // incinerator
-        244 => (0.0, 0.2, 0.0, 0.0),  // shielded-wall
+        244 => (0.0, 0.05, 0.0, 0.0), // shielded-wall
         255 => (0.0, 0.15, 0.0, 0.0), // shield-projector
         256 => (0.0, 0.15, 0.0, 0.0), // large-shield-projector
-        376 => (0.0, 3.0, 0.0, 0.0),  // malign
         402 => (0.0, 1.75, 0.0, 0.0), // payload-mass-driver
         403 => (0.0, 2.5, 0.0, 0.0),  // large-payload-mass-driver
         421 => (0.0, 1.0, 0.0, 0.0),  // legacy-mech-pad
@@ -185,31 +189,7 @@ pub(crate) fn continuous_liquid_efficiency(
 }
 
 pub(crate) fn item_explosiveness(item: i16) -> f32 {
-    match item {
-        14 => 1.2,  // blast-compound
-        15 => 0.4,  // pyratite
-        12 => 0.24, // surge-alloy
-        _ => 0.0,
-    }
-}
-
-pub(crate) fn item_flammability(item: i16) -> f32 {
-    match item {
-        5 => 1.0,   // coal
-        13 => 1.15, // spore-pod
-        14 => 0.4,  // blast-compound
-        15 => 1.4,  // pyratite
-        _ => 0.0,
-    }
-}
-
-pub(crate) fn item_radioactivity(item: i16) -> f32 {
-    match item {
-        7 => 1.0,  // thorium
-        11 => 0.6, // phase-fabric
-        20 => 1.5, // fissile-matter
-        _ => 0.0,
-    }
+    crate::game::content::item_stats(item).map_or(0.0, |stats| stats.explosiveness)
 }
 
 pub(crate) fn active_cycle_item(tile: &DynamicTile, accepted: impl Fn(i16) -> bool) -> Option<i16> {
@@ -221,114 +201,15 @@ pub(crate) fn active_cycle_item(tile: &DynamicTile, accepted: impl Fn(i16) -> bo
         .find_map(|(item, amount)| (*amount > 0 && accepted(*item)).then_some(*item))
 }
 
-pub(crate) fn floor_power_attribute(world: &DynamicWorld, tile: &DynamicTile, steam: bool) -> f32 {
-    let footprint = if tile.occupied.is_empty() {
-        block_footprint(world, tile.position, tile.block).unwrap_or_else(|| vec![tile.position])
-    } else {
-        tile.occupied.clone()
-    };
-    footprint
-        .into_iter()
-        .filter_map(|position| {
-            let x = (position >> 16) as i16 as i32;
-            let y = position as i16 as i32;
-            (x >= 0 && y >= 0 && x < world.width && y < world.height)
-                .then(|| crate::network::combat::floor_at_tile(world, x, y))
-        })
-        .map(|floor| {
-            if steam {
-                f32::from(matches!(floor, 61..=68))
-            } else {
-                match floor {
-                    30 => 0.85, // molten-slag
-                    37 => 0.5,  // hotrock
-                    38 => 0.75, // magmarock
-                    _ => 0.0,
-                }
-            }
-        })
-        .sum()
-}
-
-/// Real per-tick production multiplier for every vanilla generator whose
-/// nominal value is registered in `power_role`. Values and consumers mirror
-/// the local 158.1 JAR (`PowerGenerator`, `ConsumeGenerator`,
-/// `ThermalGenerator`, `VariableReactor`, `HeaterGenerator`).
+/// Keep a single production sample for the entire power graph update.
 pub(crate) fn generator_efficiency(
     world: &DynamicWorld,
     tile: &DynamicTile,
     scaled_delta: f32,
 ) -> f32 {
     match tile.block {
-        308 | 310 => {
-            let fuel = active_cycle_item(tile, |item| item_flammability(item) >= 0.2);
-            let fuel_efficiency = fuel.map(item_flammability).unwrap_or(0.0);
-            if tile.block == 310 {
-                fuel_efficiency * continuous_liquid_efficiency(tile, 0, 0.1, scaled_delta)
-            } else {
-                fuel_efficiency
-            }
-        }
-        309 => floor_power_attribute(world, tile, false),
-        311 => {
-            let fuel = active_cycle_item(tile, |item| item == 15).is_some() as u8 as f32;
-            fuel * continuous_liquid_efficiency(tile, 3, 0.1, scaled_delta)
-        }
-        312 => active_cycle_item(tile, |item| item_radioactivity(item) >= 0.2)
-            .map(item_radioactivity)
-            .unwrap_or(0.0),
-        313 | 314 => {
-            let solar = world.wave_rules.read().solar_multiplier.max(0.0);
-            let light_env: f32 = world
-                .game_state
-                .extras
-                .weather
-                .read()
-                .iter()
-                .map(|entry| {
-                    let attr = match entry.weather_id {
-                        0 => -0.15, // snow
-                        1 => -0.2,  // rain
-                        2 => -0.1,  // sandstorm
-                        3 => -0.25, // sporestorm
-                        _ => 0.0,
-                    };
-                    attr * entry.intensity.clamp(0.0, 1.0)
-                })
-                .sum();
-            solar * (1.0 + light_env).max(0.0)
-        }
-        315 => (inventory_count(&tile.inventory, 7).max(0) as f32
-            / crate::network::buildings::reactor::ITEM_CAPACITY as f32)
-            .clamp(0.0, 1.0),
-        316 => {
-            let fuel = active_cycle_item(tile, |item| item == 14).is_some() as u8 as f32;
-            fuel * continuous_liquid_efficiency(tile, 3, 0.25, scaled_delta)
-                * tile.output_liquid_amount.clamp(0.0, 1.0).powi(5)
-        }
-        320 => floor_power_attribute(world, tile, true),
-        321 => continuous_liquid_efficiency(tile, 7, 2.0 / 60.0, scaled_delta).min(
-            continuous_liquid_efficiency(tile, 5, 40.0 / 60.0, scaled_delta),
-        ),
-        322 => continuous_liquid_efficiency(tile, 1, 20.0 / 60.0, scaled_delta).min(
-            continuous_liquid_efficiency(tile, 5, 40.0 / 60.0, scaled_delta),
-        ),
-        323 => {
-            // VariableReactor multiplies liquid efficiency by
-            // clamp(receivedHeat/maxHeat). DynamicTile persists its current
-            // heat in output_liquid_amount; the heat network value is used
-            // when available.
-            let heat = tile
-                .output_liquid_amount
-                .max(erekir_heat_at(world, tile.position));
-            continuous_liquid_efficiency(tile, 10, 9.0 / 60.0, scaled_delta)
-                * (heat / 150.0).clamp(0.0, 1.0)
-        }
-        324 => {
-            let item = active_cycle_item(tile, |item| item == 11).is_some() as u8 as f32;
-            item * continuous_liquid_efficiency(tile, 5, 80.0 / 60.0, scaled_delta).min(
-                continuous_liquid_efficiency(tile, 0, 10.0 / 60.0, scaled_delta),
-            )
+        id if super::generators::handles(id) => {
+            super::generators::production(world, tile, scaled_delta)
         }
         409 => tile.output_liquid_amount.max(0.0),
         410 => 1.0,
@@ -352,70 +233,86 @@ pub(crate) fn output_item_fits(
 /// liquid consumers used by the implemented simulations are included; ammo
 /// and optional boosters intentionally do not gate ordinary idle demand.
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
+    // BuildTurret queries the queue and the previous supply sample.
+    // Disabling clears that sample during updateConsumption.
+    if tile.block == 252 {
+        return crate::network::buildings::build_tower::requests_power(world, tile);
+    }
     if !tile.enabled {
         return false;
     }
-    if tile.block == 200 {
-        return stored_liquid_amount(tile, 0) > 0.000_001
-            && (stored_liquid_amount(tile, 7) < 50.0 - 0.001
-                || stored_liquid_amount(tile, 8) < 50.0 - 0.001);
+    if crate::game::building::repair_station(tile.block).is_some() {
+        return super::stations::requests_power(tile);
     }
-    if tile.block == 201 {
-        return stored_liquid_amount(tile, 9) < 60.0 - 0.001;
+    if tile.block == 281 {
+        return tile.stored_amount <= 0 && super::loader::supplied(world, tile);
+    }
+    if tile.block == REGEN_PROJECTOR_BLOCK {
+        return super::regen::requests_power(tile);
+    }
+    if tile.block == SHOCKWAVE_TOWER_BLOCK {
+        return crate::network::combat::shockwave::requests_power(tile);
+    }
+    if is_pump(tile.block) {
+        return super::pumps::requests_power(world, tile);
+    }
+    if matches!(tile.block, 426 | 427) {
+        return crate::network::buildings::landing::requests_power(tile);
+    }
+    if matches!(tile.block, 263 | 294) {
+        return crate::network::buildings::bridge::consumes_power(tile);
+    }
+    if let Some(s) = crate::game::building::projector(tile.block) {
+        return s.has_boost || crate::network::buildings::projector::supplied(tile, s);
+    }
+    if crate::game::turrets::support(tile.block).is_some() {
+        return tile
+            .turret
+            .as_ref()
+            .is_some_and(|s| s.control.target.is_some() || s.control.threat.is_some());
+    }
+    if let Some(stats) = crate::game::turrets::turret(tile.block) {
+        let control = tile.turret.as_ref().map(|state| &state.control);
+        let shooting = control.is_some_and(|c| c.shooting);
+        if stats.continuous {
+            return shooting && (stats.fuel < 0 || stored_liquid_amount(tile, stats.fuel) > 0.0);
+        }
+        if stats.duration > 0.0 {
+            return shooting
+                || control.is_some_and(|c| c.fired || c.beam.is_some() || c.target.is_some());
+        }
+        return (shooting || tile.production_progress < stats.reload)
+            && (!stats.item_turret() || tile.ammo_units >= f32::from(stats.ammo_per_shot));
+    }
+    if super::drilling::handles(tile.block) {
+        return super::drilling::requests_power(world, tile);
+    }
+    if matches!(tile.block, 404 | 405) {
+        return tile.payload.is_some()
+            && !crate::network::buildings::payload::Motion::get(tile).inbound;
+    }
+    if matches!(tile.block, 406 | 407) {
+        return crate::network::buildings::payload_production::recipe(world, tile).is_some();
     }
     if matches!(tile.block, 408 | 409) {
         return tile.payload.is_some();
     }
     if tile.block == 316 {
-        return active_cycle_item(tile, |item| item == 14).is_some()
-            && stored_liquid_amount(tile, 3) > 0.000_001;
+        return world.wave_rules.read().team_rule(tile.team).cheat
+            || ((inventory_count(&tile.inventory, 14) > 0
+                || (tile.stored_item == 14
+                    && tile.production_progress > 0.
+                    && super::generators::Run::get(tile).is_none()))
+                && stored_liquid_amount(tile, 3) > 0.000_000_025);
     }
-    if let Some(recipe) = factory_recipe(tile.block) {
-        return recipe
-            .inputs
-            .iter()
-            .all(|(item, amount)| inventory_count(&tile.inventory, *item) >= *amount)
-            && output_item_fits(tile, recipe.inputs, recipe.output, recipe.capacity);
+    if super::crafting::handles(tile.block) {
+        return super::crafting::requests_power(world, tile);
     }
-    if let Some(recipe) = separator_spec(tile.block) {
-        return recipe
-            .item_input
-            .is_none_or(|item| inventory_count(&tile.inventory, item) > 0)
-            && stored_liquid_amount(tile, recipe.liquid_input.0) > 0.000_001;
-    }
-    if let Some(recipe) = liquid_factory_recipe(tile.block) {
-        let has_items = recipe
-            .item_inputs
-            .iter()
-            .all(|(item, amount)| inventory_count(&tile.inventory, *item) >= *amount);
-        let has_liquid = recipe.liquid_input.1 <= 0.0
-            || stored_liquid_amount(tile, recipe.liquid_input.0) > 0.000_001;
-        let output_fits = recipe.item_output.is_none_or(|output| {
-            output_item_fits(tile, recipe.item_inputs, output, recipe.item_capacity)
-        });
-        return has_items && has_liquid && output_fits;
-    }
-    if let Some(spec) = heat_block_spec(tile.block) {
-        if spec.power_demand > 0.0 {
-            let has_items = spec
-                .item_inputs
-                .iter()
-                .all(|(item, amount)| inventory_count(&tile.inventory, *item) >= *amount);
-            let has_liquid = spec
-                .liquid_input
-                .is_none_or(|(liquid, _)| stored_liquid_amount(tile, liquid) > 0.000_001);
-            let output_fits = spec.item_output.is_none_or(|output| {
-                output_item_fits(tile, spec.item_inputs, output, spec.item_capacity)
-            });
-            return has_items && has_liquid && output_fits;
-        }
+    if matches!(tile.block, 193 | 194) {
+        return super::separation::requests_power(world, tile);
     }
     match tile.block {
-        199 => {
-            inventory_count(&tile.inventory, 3) >= 1
-                && inventory_count(&tile.inventory, 4) >= 4
-                && inventory_total(&tile.inventory) - 5 + 4 <= 30
-        }
+        393..=395 => super::assembly::requests_power(world, tile),
         377..=383 | 386..=392 => unit_block_consumption_ready(
             tile,
             &world.wave_rules.read(),
@@ -430,8 +327,16 @@ pub(crate) fn effective_power_role(
     tile: &DynamicTile,
     delta_ticks: f32,
 ) -> Option<PowerRole> {
-    let mut role = power_role(tile.block)?;
-    if !tile.enabled {
+    sample_role(world, tile, delta_ticks, power_role(tile.block)?)
+}
+
+fn sample_role(
+    world: &DynamicWorld,
+    tile: &DynamicTile,
+    delta_ticks: f32,
+    mut role: PowerRole,
+) -> Option<PowerRole> {
+    if !tile.enabled && tile.block != 252 {
         role.production = 0.0;
         role.demand = 0.0;
         role.battery_capacity = 0.0;
@@ -441,28 +346,27 @@ pub(crate) fn effective_power_role(
         role.demand = 0.0;
     }
     if tile.block == 408 {
-        role.demand = if tile.payload.is_none() {
-            0.0
-        } else if tile.production_progress < 1.0
-            && tile.payload.as_deref().is_some_and(|payload| {
-                matches!(payload, CarriedPayload::Build(build)
-                    if power_role(build.tile.block)
-                        .is_some_and(|inner| inner.battery_capacity > 0.0))
-            })
-        {
-            42.0
+        let stats = crate::game::building::payload(408)?;
+        role.demand = if let Some(value) = tile.payload.as_deref() {
+            let battery = matches!(value,CarriedPayload::Build(b) if crate::game::content::block_stats(b.tile.block).buffered_power);
+            stats.base_power
+                + if battery && tile.production_progress < 1. {
+                    stats.power_rate
+                } else {
+                    0.
+                }
         } else {
-            2.0
+            0.
         };
     }
     if tile.block == 409 {
         role.production = tile.output_liquid_amount.max(0.0);
     } else if role.production > 0.0 {
-        let scaled_delta = delta_ticks.max(0.000_001) * building_time_scale(world, tile.position);
+        let scaled_delta = delta_ticks.max(0.000_001) * tile.modifiers.time_scale;
         role.production *= generator_efficiency(world, tile, scaled_delta);
     }
     if role.production > 0.0 {
-        role.production *= building_time_scale(world, tile.position);
+        role.production *= tile.modifiers.time_scale;
     }
     Some(role)
 }
@@ -493,24 +397,10 @@ pub(crate) fn power_graph_components(
     vertices: &[(DynamicTile, PowerRole)],
 ) -> Vec<usize> {
     let mut components = vec![usize::MAX; vertices.len()];
-    let mut next_component = 0usize;
-    for start in 0..vertices.len() {
-        if components[start] != usize::MAX {
-            continue;
+    for (id, group) in graph::components(world, vertices).into_iter().enumerate() {
+        for member in group {
+            components[member] = id;
         }
-        components[start] = next_component;
-        let mut stack = vec![start];
-        while let Some(index) = stack.pop() {
-            for candidate in 0..vertices.len() {
-                if components[candidate] == usize::MAX
-                    && power_connected(world, &vertices[index], &vertices[candidate])
-                {
-                    components[candidate] = next_component;
-                    stack.push(candidate);
-                }
-            }
-        }
-        next_component += 1;
     }
     components
 }
@@ -525,11 +415,13 @@ pub(crate) struct PowerComponentSnapshot {
 }
 
 pub(crate) fn power_role_vertices(world: &DynamicWorld) -> Vec<(DynamicTile, PowerRole)> {
-    world
+    let mut vertices: Vec<_> = world
         .tiles
         .iter()
         .filter_map(|tile| power_role(tile.block).map(|role| (tile.clone(), role)))
-        .collect()
+        .collect();
+    vertices.sort_unstable_by_key(|(t, _)| (t.generation, t.position));
+    vertices
 }
 
 pub(crate) fn snapshot_for_component(
@@ -587,21 +479,21 @@ pub(crate) fn power_component_at(
 /// graphs touching the back/front ports, then use PowerGraph.transferPower on
 /// every enabled battery in those components. Only flows back -> front.
 pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
-    let diodes: Vec<(i32, i32, i32, u8)> = world
+    let mut diodes: Vec<_> = world
         .tiles
         .iter()
-        .filter(|tile| tile.block == 305)
+        .filter(|tile| tile.block == 305 && tile.enabled)
         .map(|tile| {
             let back = offset_position(tile.position, (tile.rotation + 2) % 4);
             let front = offset_position(tile.position, tile.rotation);
-            (tile.position, back, front, tile.team)
+            (tile.generation, tile.position, back, front, tile.team)
         })
         .collect();
-    let vertices: Vec<(DynamicTile, PowerRole)> = world
-        .tiles
-        .iter()
-        .filter_map(|tile| power_role(tile.block).map(|role| (tile.clone(), role)))
-        .collect();
+    if diodes.is_empty() {
+        return;
+    }
+    diodes.sort_unstable();
+    let vertices = power_role_vertices(world);
     let components = power_graph_components(world, &vertices);
     let index_by_position: HashMap<i32, usize> = vertices
         .iter()
@@ -609,7 +501,7 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
         .map(|(index, (tile, _))| (tile.position, index))
         .collect();
 
-    for (_diode, back, front, team) in diodes {
+    for (_, _, back, front, team) in diodes {
         let Some(back_tile) = dynamic_at(world, back) else {
             continue;
         };
@@ -630,30 +522,19 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
         if back_component == front_component {
             continue;
         }
-        let back_batteries: Vec<(i32, f32)> = vertices
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (tile, role))| {
-                (components[index] == back_component && tile.enabled && role.battery_capacity > 0.0)
-                    .then_some((tile.position, role.battery_capacity))
-            })
-            .collect();
-        let front_batteries: Vec<(i32, f32)> = vertices
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (tile, role))| {
-                (components[index] == front_component
-                    && tile.enabled
-                    && role.battery_capacity > 0.0)
-                    .then_some((tile.position, role.battery_capacity))
-            })
-            .collect();
-        let back_snapshot = snapshot_for_component(world, &vertices, &components, back_component);
-        let front_snapshot = snapshot_for_component(world, &vertices, &components, front_component);
-        let back_capacity = back_snapshot.battery_capacity;
-        let back_stored = back_snapshot.battery_stored;
-        let front_capacity = front_snapshot.battery_capacity;
-        let front_stored = front_snapshot.battery_stored;
+        let bank = |id| {
+            Bank::collect(
+                world,
+                vertices
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, member)| (components[index] == id).then_some(member)),
+            )
+        };
+        let back_bank = bank(back_component);
+        let front_bank = bank(front_component);
+        let (back_capacity, back_stored) = (back_bank.capacity, back_bank.stored);
+        let (front_capacity, front_stored) = (front_bank.capacity, front_bank.stored);
         if back_capacity <= 0.0 || front_capacity <= 0.0 {
             continue;
         }
@@ -663,29 +544,46 @@ pub(crate) fn apply_power_diode_transfers(world: &DynamicWorld) {
         }
         let target_percentage = (front_stored + back_stored) / (front_capacity + back_capacity);
         let amount = (target_percentage * front_capacity - front_stored) / 2.0;
-        let amount = amount.clamp(0.0, front_capacity - front_stored);
-        if amount <= 0.0001 {
-            continue;
+        let amount = amount.clamp(0., (front_capacity - front_stored).max(0.));
+        back_bank.transfer(Some(world), -amount);
+        front_bank.transfer(Some(world), amount);
+    }
+}
+
+/// A consumer with missing inputs gets a hypothetical power level. It
+/// draws no current until those inputs are present on another update.
+struct Supply {
+    demand: f32,
+    available: f32,
+    status: f32,
+}
+
+impl Supply {
+    fn resolve(produced: f32, demand: f32, stored: f32, transfer: impl FnOnce(f32) -> f32) -> Self {
+        let diff = produced - demand;
+        let transferred = if diff.abs() > 1e-6 {
+            transfer(diff)
+        } else {
+            0.
+        };
+        let available = produced - transferred;
+        let status = if demand.abs() <= 0.000001 {
+            f32::from(diff > 1e-6 || available.abs() > 0.000001 || stored.abs() > 0.000001)
+        } else {
+            (available / demand).clamp(0., 1.)
+        };
+        Self {
+            demand,
+            available,
+            status,
         }
-        // PowerGraph.useBatteries multiplies every enabled battery by the
-        // same remaining-charge fraction.
-        let use_fraction = (amount / back_stored).clamp(0.0, 1.0);
-        for (position, capacity) in &back_batteries {
-            if let Some(mut battery) = world.tiles.get_mut(position) {
-                let stored = battery.power_stored.clamp(0.0, *capacity);
-                battery.power_stored = (stored * (1.0 - use_fraction)).clamp(0.0, *capacity);
-            }
-        }
-        // PowerGraph.chargeBatteries fills the same fraction of every
-        // battery's missing capacity.
-        let missing = (front_capacity - front_stored).max(0.0);
-        let charge_fraction = (amount / missing.max(0.000_001)).clamp(0.0, 1.0);
-        for (position, capacity) in &front_batteries {
-            if let Some(mut battery) = world.tiles.get_mut(position) {
-                let stored = battery.power_stored.clamp(0.0, *capacity);
-                battery.power_stored =
-                    (stored + (capacity - stored).max(0.0) * charge_fraction).clamp(0.0, *capacity);
-            }
+    }
+
+    fn estimate(&self, extra: f32) -> f32 {
+        if self.demand + extra > 0. {
+            (self.available / (self.demand + extra)).clamp(0., 1.)
+        } else {
+            0.
         }
     }
 }
@@ -695,84 +593,68 @@ pub(crate) fn calculate_power_network(
     delta_ticks: Option<f32>,
 ) -> std::collections::HashMap<i32, f32> {
     let role_delta = delta_ticks.unwrap_or(1.0).max(0.000_001);
-    let vertices: Vec<_> = world
-        .tiles
-        .iter()
-        .filter_map(|tile| {
-            effective_power_role(world, &tile, role_delta).map(|role| (tile.clone(), role))
+    // Sampling demand or heat can inspect another tile. Own the building
+    // snapshots and release every map guard before any of those queries.
+    let vertices: Vec<_> = power_role_vertices(world)
+        .into_iter()
+        .filter_map(|(tile, base)| {
+            sample_role(world, &tile, role_delta, base).map(|role| (tile, role))
         })
         .collect();
     let mut efficiency = std::collections::HashMap::new();
-    let mut visited = HashSet::new();
-    for start in 0..vertices.len() {
-        if !visited.insert(start) {
+    for mut component in graph::components(world, &vertices) {
+        let start = component[0];
+        let delta = delta_ticks.unwrap_or(1.);
+        if world
+            .wave_rules
+            .read()
+            .team_rule(vertices[start].0.team)
+            .cheat
+            && component
+                .iter()
+                .any(|&i| crate::game::content::block_stats(vertices[i].0.block).power_usage > 0.)
+        {
+            for i in component {
+                efficiency.insert(vertices[i].0.position, 1.);
+            }
             continue;
         }
-        let mut stack = vec![start];
-        let mut component = Vec::new();
-        while let Some(index) = stack.pop() {
-            component.push(index);
-            for candidate in 0..vertices.len() {
-                if !visited.contains(&candidate)
-                    && power_connected(world, &vertices[index], &vertices[candidate])
-                {
-                    visited.insert(candidate);
-                    stack.push(candidate);
-                }
-            }
-        }
-        let production: f32 = component
+        // Vertices follow placement order. The graph walk may visit a
+        // consumer via several links, which must not reorder float sums.
+        component.sort_unstable();
+        let produced_energy: f32 = component
             .iter()
-            .map(|index| vertices[*index].1.production)
+            .map(|&i| vertices[i].1.production * delta)
             .sum();
-        let demand: f32 = component
+        // ConsumePower charges usage times Building.delta(), including
+        // a local boost or slowdown, for each consumer separately.
+        let demanded_energy: f32 = component
             .iter()
-            .map(|index| vertices[*index].1.demand)
+            .map(|&i| vertices[i].1.demand * (delta * vertices[i].0.modifiers.time_scale))
             .sum();
-        let stored: f32 = component
-            .iter()
-            .filter(|index| vertices[**index].1.battery_capacity > 0.0)
-            .map(|index| vertices[*index].0.power_stored)
-            .sum();
-        let delta = delta_ticks.unwrap_or(1.0);
-        let produced_energy = production * delta;
-        let demanded_energy = demand * delta;
-        let discharge = (demanded_energy - produced_energy).max(0.0).min(stored);
-        let status = if demanded_energy <= 0.0 {
-            1.0
-        } else {
-            ((produced_energy + discharge) / demanded_energy).clamp(0.0, 1.0)
-        };
-        if delta_ticks.is_some() {
-            let capacity: f32 = component
-                .iter()
-                .map(|index| vertices[*index].1.battery_capacity)
-                .sum();
-            let missing = (capacity - stored).max(0.0);
-            let charge = (produced_energy - demanded_energy).max(0.0).min(missing);
-            for index in component.iter().copied() {
-                let role = vertices[index].1;
-                if role.battery_capacity <= 0.0 {
-                    continue;
-                }
-                if let Some(mut tile) = world.tiles.get_mut(&vertices[index].0.position) {
-                    if discharge > 0.0 && stored > 0.0 {
-                        tile.power_stored -= discharge * (tile.power_stored / stored);
-                    }
-                    if charge > 0.0 && missing > 0.0 {
-                        let tile_missing = (role.battery_capacity - tile.power_stored).max(0.0);
-                        tile.power_stored += charge * (tile_missing / missing);
-                    }
-                    tile.power_stored = tile.power_stored.clamp(0.0, role.battery_capacity);
-                }
-            }
-        }
+        let bank = Bank::collect(world, component.iter().map(|&i| &vertices[i]));
+        let supply = Supply::resolve(produced_energy, demanded_energy, bank.stored, |diff| {
+            bank.transfer(delta_ticks.map(|_| world), diff)
+        });
         for index in component {
-            // PowerModule.status is graph-wide. Publish it for every member
-            // so writeSync (impact reactor, factories, generators) does not
-            // default a live tile to 0/1 just because it is missing from
-            // the map. ConsumePower on the client reads this field.
-            efficiency.insert(vertices[index].0.position, status);
+            let tile = &vertices[index].0;
+            let mut supplied = supply.status;
+            // Unavailable consumers estimate the coverage they would
+            // receive if they started drawing power now.
+            if (super::drilling::handles(tile.block)
+                && !super::drilling::ready_for_power(tile, delta))
+                || (tile.block == 281 && !super::loader::supplied(world, tile))
+                || (tile.block == REGEN_PROJECTOR_BLOCK && !super::regen::supplied(tile))
+                || (crate::game::building::repair_station(tile.block).is_some()
+                    && !super::stations::supplied(tile))
+                || (tile.block == SHOCKWAVE_TOWER_BLOCK
+                    && !crate::network::combat::shockwave::supplied(tile))
+            {
+                let extra = crate::game::content::block_stats(tile.block).power_usage
+                    * (delta * tile.modifiers.time_scale);
+                supplied = supply.estimate(extra);
+            }
+            efficiency.insert(tile.position, supplied);
         }
     }
     efficiency
@@ -1003,26 +885,11 @@ pub(crate) fn power_connected(
     if beam_nodes_connected(world, &left.0, &right.0) {
         return true;
     }
-    // BuildingComp.getPowerConnections rejects an adjacent consumer-consumer
-    // pair when neither endpoint outputs nor conducts power. Without this gate
-    // two idle factories/turrets can become an unintended wire that merges
-    // otherwise separate graphs. Explicit PowerNode links above remain valid.
-    let connection_flags = |block: i16, role: PowerRole| {
-        let consumes = role.demand > 0.0 || matches!(block, 306 | 307 | 316 | 317 | 318 | 409);
-        let outputs = matches!(block, 306..=318 | 320..=324 | 409 | 410);
-        let conductive = matches!(block, 244 | 279 | 280);
-        (consumes, outputs, conductive)
-    };
-    let (left_consumes, left_outputs, left_conductive) = connection_flags(left.0.block, left.1);
-    let (right_consumes, right_outputs, right_conductive) =
-        connection_flags(right.0.block, right.1);
-    if left_consumes
-        && right_consumes
-        && !left_outputs
-        && !right_outputs
-        && !left_conductive
-        && !right_conductive
-    {
+    // Eligibility depends on the block definitions, even when disabled
+    // buildings have no demand this tick. Direct links bypass proximity.
+    let a = crate::game::content::block_stats(left.0.block);
+    let b = crate::game::content::block_stats(right.0.block);
+    if a.insulated || b.insulated || (a.power_consumer_only && b.power_consumer_only) {
         return false;
     }
     // Generic proximity edge after the output/conduction gate, including
@@ -1053,21 +920,3 @@ pub(crate) fn power_connected(
     (left.1.node_range > 0.0 && distance <= left.1.node_range)
         || (right.1.node_range > 0.0 && distance <= right.1.node_range)
 }
-
-// ===========================================================================
-// EREKIR: DUCTS (272-278, 280) — item transport
-// ===========================================================================
-// Official semantics (core/src/mindustry/world/blocks/distribution/):
-//   Duct/DuctRouter/OverflowDuct keep a single `current` item with a progress
-//   that advances `edelta()/speed*2f` per tick and is handed off when it
-//   reaches `1 - 1/speed` (DuctBuild.updateTile). DuctBridge uses a 4-slot
-//   buffer and moves one item every `speed` ticks to a linked bridge ahead.
-//   StackConveyor (surge-conveyor) stacks up to 10 items and reels them as a
-//   block; SOL-010 implements the official link/cooldown/state machine
-//   (stateLoad docks, stateMove line conveyors, stateUnload front-only
-//   unload) on top of per-item progress at `5/60` tiles per tick.
-//   StackRouter (surge-router) stacks 10 and unloads the whole
-//   stack once its offload timer reaches `speed` (6).
-// Speeds from Blocks.java v158.1: duct/armoredDuct/ductRouter/overflowDuct/
-// underflowDuct/ductBridge/ductUnloader all `speed = 4f`; surgeRouter 6f;
-// surgeConveyor `speed = 5f/60f`.

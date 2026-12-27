@@ -168,9 +168,22 @@ fn parity_navanax_lasers_keep_independent_mounts_and_live_beam_reload() {
     let mut previous = [None; 4];
     let mut trace = Vec::new();
     for tick in 1..=400 {
+        *world.game_state.simulation_time.write() = tick as f32;
         simulate_projectiles(&world, &out, 1.0);
-        if tick == 8 {
-            assert_eq!(world.enemies.get(&43).unwrap().health, 999_946.0);
+        // Both pairs read the world clock, including a new pair created
+        // after the first damage interval has already elapsed.
+        if tick <= 10 {
+            let health = match tick {
+                1..=4 => 1_000_000.,
+                5..=6 => 999_946.,
+                7..=9 => 999_892.,
+                _ => 999_838.,
+            };
+            assert_eq!(
+                world.enemies.get(&43).unwrap().health,
+                health,
+                "tick {tick}"
+            );
         }
         let shooter = world.enemies.get(&42).unwrap();
         for (mount, state) in shooter.navanax_lasers.iter().enumerate() {
@@ -324,15 +337,23 @@ fn parity_missile_follows_owner_aim_after_delay_and_keeps_heading_after_owner_lo
         &world, &out, 42, -1, None, volley, 100.0, 100.0, 300.0, 100.0, 0.0, 0, 1,
     );
     world.weapon_aims.insert((false, 42), (100.0, 500.0));
-    for _ in 0..9 {
+    for _ in 0..10 {
         unit_combat::simulate_missile_units(&world, &out, 1.0);
     }
-    assert_eq!(world.enemies.get(&id).unwrap().rotation, 0.0);
+    let straight = crate::game::arc_angle(1., 0.);
+    assert_eq!(world.enemies.get(&id).unwrap().rotation, straight);
     unit_combat::simulate_missile_units(&world, &out, 1.0);
-    assert!((world.enemies.get(&id).unwrap().rotation - 2.5).abs() < 0.001);
+    assert_eq!(
+        world.enemies.get(&id).unwrap().rotation,
+        crate::game::turn(straight, 90., 2.5)
+    );
     world.enemies.remove(&42);
+    let heading = {
+        let missile = world.enemies.get(&id).unwrap();
+        crate::game::arc_angle(missile.velocity_x, missile.velocity_y)
+    };
     unit_combat::simulate_missile_units(&world, &out, 1.0);
-    assert!((world.enemies.get(&id).unwrap().rotation - 2.5).abs() < 0.001);
+    assert!((world.enemies.get(&id).unwrap().rotation - heading).abs() < 0.001);
 }
 
 #[test]
@@ -343,7 +364,7 @@ fn parity_scathe_acceleration_uses_elapsed_age_squared() {
     );
     {
         let mut missile = world.enemies.get_mut(&id).unwrap();
-        missile.missile_time = 321.0;
+        missile.missile_time = 320.0;
     }
     unit_combat::simulate_missile_units(&world, &out, 1.0);
     let missile = world.enemies.get(&id).unwrap();
@@ -442,6 +463,7 @@ fn parity_missile_proximity_detonation_matches_official_acquisition_and_layers()
                     .unwrap();
             let mut target = tests::enemy_unit(42);
             target.unit_type = target_type;
+            target.elevation = if target_type == 15 { 1. } else { 0. };
             target.team = team;
             target.x = 100.0 + distance;
             target.y = 100.0;
@@ -455,6 +477,8 @@ fn parity_missile_proximity_detonation_matches_official_acquisition_and_layers()
                 "missile{missile_type} target{target_type} distance{distance} team{team}"
             );
             if expected {
+                assert_eq!(world.enemies.get(&42).unwrap().health, 10_000.0);
+                simulate_projectiles(&world, &out, 1.0);
                 assert!(world.enemies.get(&42).unwrap().health < 10_000.0);
             }
         }
@@ -532,6 +556,9 @@ fn parity_missile_player_target_uses_current_core_body_size_and_priority() {
     world.players.insert(
         42,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "missile-target".into(),
             player_id: 1,
             unit_id: 42,
@@ -552,6 +579,29 @@ fn parity_missile_player_target_uses_current_core_body_size_and_priority() {
     missile.x = 100.0;
     missile.y = 100.0;
     let spec = crate::game::unit_types::unit_missile_spec(46).unwrap();
+    assert_eq!(
+        unit_combat::missile_proximity_target(&world, &missile, spec, None),
+        None,
+        "An empty Emanate is immune to acquisition"
+    );
+    // A loaded ship becomes targetable. Keep the range and priority
+    // checks on the same body so its size remains the only variable.
+    use crate::network::world::{CarriedBuildPayload, CarriedPayload};
+    world
+        .players
+        .get_mut(&42)
+        .unwrap()
+        .payloads
+        .push(CarriedPayload::Build(CarriedBuildPayload {
+            tile: crate::network::world::DynamicTile {
+                team: 2,
+                block: 216,
+                health: 320.,
+                ..Default::default()
+            },
+            version: 0,
+            sync: Vec::new(),
+        }));
     assert_eq!(
         unit_combat::missile_proximity_target(&world, &missile, spec, None),
         Some(ProjectileHit::Player(42)),

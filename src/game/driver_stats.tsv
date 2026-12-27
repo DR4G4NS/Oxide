@@ -1,0 +1,4 @@
+# id block range rotate_speed reload capacity minimum translation bullet_speed bullet_lifetime charge_time knockback max_payload_size payload_speed payload_rotate_speed delay
+0	271	440.0	5.0	200.0	120	10	7.0	5.5	200.0	0.0	4.0	0.0	0.0	0.0	0.0
+1	402	700.0	5.0	45.0	0	0	11.125	0.0	0.0	70.0	5.0	2.5	0.7	3.0	11.0
+2	403	2100.0	5.0	130.0	0	0	11.125	0.0	0.0	100.0	5.0	4.0	0.7	3.0	11.0

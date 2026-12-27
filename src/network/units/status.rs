@@ -1,93 +1,179 @@
-//! Unit status container: StatusContainer trait, status application/ticking
-//! and floor-status integration. Units facade re-exports through
-//! crate::network::units::*.
+//! Apply status transitions and periodic damage to both world units and
+//! player avatars. StatusEntry order is significant for damage scaling.
 
-use crate::network::world::*;
-use dashmap::DashMap;
+use crate::game::status::{ActiveStatus, StatusAggregate, StatusImpact};
+use crate::game::unit_types::unit_stats;
+use crate::network::buildings::dummy::Counter;
+use crate::network::{
+    combat::{apply_unit_armor, unit_health_rule},
+    world::*,
+};
 
-use super::*;
+/// Local copy separates the mutable borrow of the effect list from updates
+/// to health and shields. No event can move ahead of another effect.
+struct Vitals {
+    meter: Option<Counter>,
+    credited: bool,
+    health: f32,
+    shield: f32,
+    maximum: f32,
+    armor: f32,
+    killable: bool,
+    rule: f32,
+}
 
-/// of the first entry.
+impl Vitals {
+    fn new(kind: i16, unit: &mut (impl StatusContainer + ?Sized), rule: f32) -> Self {
+        let stats = unit_stats(kind);
+        let meter = unit.status_meter().cloned();
+        let (health, shield) = unit.status_vitals();
+        let (health, shield) = (*health, *shield);
+        let armor = meter
+            .as_ref()
+            .map_or_else(|| stats.map_or(0., |s| s.armor), |d| d.read().armor);
+        Self {
+            meter,
+            credited: false,
+            health,
+            shield,
+            maximum: stats.map_or(health, |s| s.health),
+            armor,
+            killable: stats.is_none_or(|s| s.killable),
+            rule,
+        }
+    }
+
+    fn commit(self, unit: &mut (impl StatusContainer + ?Sized)) -> bool {
+        let (health, shield) = unit.status_vitals();
+        let changed = *health != self.health || *shield != self.shield;
+        *health = self.health;
+        *shield = self.shield;
+        changed || self.credited
+    }
+
+    fn apply(&mut self, agg: StatusAggregate, impact: StatusImpact) {
+        let raw = match impact {
+            StatusImpact::Heal(amount) => {
+                if self.health > 0. {
+                    self.health = (self.health + amount).min(self.maximum);
+                }
+                return;
+            }
+            StatusImpact::Pierce(n) => n,
+            StatusImpact::Normal(n) => {
+                apply_unit_armor(n, agg.armor_override.unwrap_or(self.armor))
+            }
+        };
+        let scaled = scaled_damage(raw, agg.health, self.rule);
+        if let Some(meter) = self.meter.as_mut() {
+            meter.hit(scaled);
+            self.credited = true;
+            return;
+        }
+        let absorbed = self.shield.max(0.).min(scaled);
+        self.shield -= absorbed;
+        if self.killable && scaled > absorbed {
+            self.health = (self.health - (scaled - absorbed)).max(0.);
+        }
+    }
+}
+
+/// Keep the divisions separate to preserve the official f32 rounding.
+pub(crate) fn scaled_damage(amount: f32, health: f32, rule: f32) -> f32 {
+    if amount <= 0. || amount.is_nan() || health.is_nan() || rule.is_nan() {
+        return 0.;
+    }
+    let damage = amount / health / rule.max(0.000_001);
+    damage.max(0.)
+}
+
 pub(crate) trait StatusContainer {
     fn status_effect(&self) -> i16;
-    fn status_fields(
-        &mut self,
-    ) -> (
-        &mut i16,
-        &mut f32,
-        &mut Vec<crate::game::status::ActiveStatus>,
-    );
-    fn statuses_ref(&self) -> &[crate::game::status::ActiveStatus];
-    fn unit_type_id(&self) -> i16 {
-        -1
+    fn status_fields(&mut self) -> (&mut i16, &mut f32, &mut Vec<ActiveStatus>);
+    fn statuses_ref(&self) -> &[ActiveStatus];
+    fn unit_type_id(&self) -> i16;
+    fn avatar_position(&self) -> Option<(f32, f32)> {
+        None
     }
-    fn take_status_damage(&mut self, pierce: f32, normal: f32) {
-        let _ = (pierce, normal);
+    fn status_team(&self) -> u8;
+    fn status_vitals(&mut self) -> (&mut f32, &mut f32);
+    fn status_meter(&self) -> Option<&Counter> {
+        None
     }
 
     fn apply_status(&mut self, status: i16, duration: f32) {
-        let immune = immune_to_status(self.unit_type_id(), status);
+        self.apply_status_scaled(status, duration, self.unit_type_id(), 1.);
+    }
+
+    fn apply_status_scaled(&mut self, status: i16, duration: f32, kind: i16, rule: f32) {
+        self.change_status_scaled(status, duration, kind, rule, false)
+    }
+
+    fn change_status_scaled(
+        &mut self,
+        status: i16,
+        duration: f32,
+        kind: i16,
+        rule: f32,
+        shorten: bool,
+    ) {
+        if !(1..=crate::game::status::STATUS_DYNAMIC).contains(&status)
+            || immune_to_status(kind, status)
+        {
+            return;
+        }
         let reaction = {
-            let (effect, duration_field, statuses) = self.status_fields();
+            let (effect, time, statuses) = self.status_fields();
             if statuses.is_empty() && *effect >= 0 {
-                statuses.push(crate::game::status::ActiveStatus::simple(
-                    *effect,
-                    *duration_field,
-                ));
+                statuses.push(ActiveStatus::simple(*effect, *time));
             }
-            let reaction = crate::game::status::apply_status(statuses, status, duration, immune);
-            let (legacy, time) = crate::game::status::sync_legacy_view(statuses);
-            *effect = legacy;
-            *duration_field = time;
+            let reaction = crate::game::status::change_status(statuses, status, duration, shorten);
+            (*effect, *time) = crate::game::status::sync_legacy_view(statuses);
             reaction
         };
-        self.take_status_damage(reaction.pierce_damage, reaction.damage.max(0.0));
+        if reaction.pierce_damage > 0. || reaction.damage > 0. {
+            let agg = self.status_aggregate_cached().unwrap_or_default();
+            let mut vitals = Vitals::new(kind, self, rule);
+            if reaction.pierce_damage > 0. {
+                vitals.apply(agg, StatusImpact::Pierce(reaction.pierce_damage));
+            }
+            if reaction.damage > 0. {
+                vitals.apply(agg, StatusImpact::Normal(reaction.damage));
+            }
+            vitals.commit(self);
+        }
     }
 
     fn clear_statuses(&mut self) {
-        let (effect, duration_field, statuses) = self.status_fields();
+        let (effect, time, statuses) = self.status_fields();
         statuses.clear();
         *effect = -1;
-        *duration_field = 0.0;
+        *time = 0.;
+        self.set_status_aggregate_cache(StatusAggregate::default());
     }
 
-    fn tick_statuses(&mut self, delta_ticks: f32) -> bool {
-        let tick = {
-            let (effect, duration_field, statuses) = self.status_fields();
-            if statuses.is_empty() && *effect >= 0 {
-                statuses.push(crate::game::status::ActiveStatus::simple(
-                    *effect,
-                    *duration_field,
-                ));
-            }
-            let tick = crate::game::status::tick_statuses(statuses, delta_ticks);
-            let (legacy, time) = crate::game::status::sync_legacy_view(statuses);
-            *effect = legacy;
-            *duration_field = time;
-            tick
-        };
-        let mut normal = tick.normal;
-        if normal > 0.0 {
-            let armor = match self.unit_type_id() {
-                1 => 4.0,
-                2 => 9.0,
-                3 => 10.0,
-                4 => 18.0,
-                5 => 1.0,
-                6 => 4.0,
-                7 | 8 => 9.0,
-                11 => 3.0,
-                12 => 5.0,
-                16 => 3.0,
-                17 => 5.0,
-                18 => 9.0,
-                _ => 0.0,
-            };
-            normal = (normal - armor).max(normal * 0.1);
+    #[cfg(test)]
+    fn tick_statuses(&mut self, delta: f32) -> bool {
+        self.tick_statuses_scaled(delta, self.unit_type_id(), 1.)
+    }
+
+    fn tick_statuses_scaled(&mut self, delta: f32, kind: i16, rule: f32) -> bool {
+        if self.status_effect() < 0 && self.statuses_ref().is_empty() {
+            self.set_status_aggregate_cache(StatusAggregate::default());
+            return false;
         }
-        self.take_status_damage(tick.pierce, normal);
-        self.refresh_status_aggregate();
-        tick.changed
+        let mut vitals = Vitals::new(kind, self, rule);
+        let (effect, time, statuses) = self.status_fields();
+        if statuses.is_empty() && *effect >= 0 {
+            statuses.push(ActiveStatus::simple(*effect, *time));
+        }
+        let (agg, changed) =
+            crate::game::status::advance_statuses(statuses, delta, |agg, event| {
+                vitals.apply(agg, event)
+            });
+        (*effect, *time) = crate::game::status::sync_legacy_view(statuses);
+        self.set_status_aggregate_cache(agg);
+        vitals.commit(self) || changed
     }
 
     fn status_multipliers_composite(&self) -> (f32, f32, f32) {
@@ -122,6 +208,72 @@ pub(crate) trait StatusContainer {
     }
 }
 
+/// The concrete world lookups are separate from the trait's local updates.
+/// Neither lookup needs a second handle to the unit or player map.
+pub(crate) fn status_kind(unit: &(impl StatusContainer + ?Sized), world: &DynamicWorld) -> i16 {
+    if let Some((x, y)) = unit.avatar_position() {
+        crate::network::wire::unit_control::player_core_unit_content_id(
+            world,
+            unit.status_team(),
+            x,
+            y,
+        )
+    } else {
+        unit.unit_type_id()
+    }
+}
+
+pub(crate) fn set_status_duration_in_world(
+    unit: &mut (impl StatusContainer + ?Sized),
+    world: &DynamicWorld,
+    status: i16,
+    seconds: f32,
+) {
+    let ticks = (seconds * 60.).clamp(-f32::MAX, f32::MAX);
+    unit.change_status_scaled(
+        status,
+        ticks,
+        status_kind(unit, world),
+        unit_health_rule(world, unit.status_team()),
+        true,
+    );
+}
+
+/// Keep permanent durations finite in JSON and translate the sentinel at
+/// the TypeIO boundary. Multiple overrides share the same StatusEntry.
+pub(crate) fn dynamic_status(
+    unit: &mut impl StatusContainer,
+) -> &mut crate::game::status::DynamicStatus {
+    use crate::game::status::{sync_legacy_view, STATUS_DYNAMIC};
+    let (effect, time, statuses) = unit.status_fields();
+    if statuses.is_empty() && *effect > 0 {
+        statuses.push(ActiveStatus::simple(*effect, *time));
+    }
+    let index = statuses
+        .iter()
+        .position(|s| s.effect == STATUS_DYNAMIC)
+        .unwrap_or_else(|| {
+            statuses.push(ActiveStatus::simple(STATUS_DYNAMIC, f32::MAX));
+            statuses.len() - 1
+        });
+    (*effect, *time) = sync_legacy_view(statuses);
+    statuses[index].dynamic.get_or_insert_default()
+}
+
+pub(crate) fn apply_status_in_world(
+    unit: &mut (impl StatusContainer + ?Sized),
+    world: &DynamicWorld,
+    status: i16,
+    duration: f32,
+) {
+    unit.apply_status_scaled(
+        status,
+        duration,
+        status_kind(unit, world),
+        unit_health_rule(world, unit.status_team()),
+    );
+}
+
 pub(crate) fn status_multipliers_composite(
     legacy_effect: i16,
     statuses: &[crate::game::status::ActiveStatus],
@@ -134,13 +286,19 @@ pub(crate) fn unit_is_grounded(elevation: f32) -> bool {
     elevation < 0.001
 }
 
-/// Official `StatusComp.update` floor gate: grounded and not hovering/flying.
+pub(crate) fn unit_is_flying(elevation: f32) -> bool {
+    elevation >= 0.09
+}
+
+/// Unit.checkTarget uses two separate tests. During part of a boost,
+/// neither ground nor air projectiles can hit the body.
+pub(crate) fn unit_check_target(elevation: f32, air: bool, ground: bool) -> bool {
+    (ground && unit_is_grounded(elevation)) || (air && unit_is_flying(elevation))
+}
+
+/// Official `StatusComp.update` floor gate: grounded and not hovering.
 pub(crate) fn unit_receives_floor_status(unit_type: i16, elevation: f32) -> bool {
     if !unit_is_grounded(elevation) {
-        return false;
-    }
-    let movement = crate::game::content::unit_movement(unit_type);
-    if movement.flying {
         return false;
     }
     !crate::game::content::unit_hovering(unit_type)
@@ -153,27 +311,13 @@ pub(crate) fn floor_id_under_unit(
     x: f32,
     y: f32,
 ) -> i16 {
-    let tile_x = (x / 8.0).round() as i32;
-    let tile_y = (y / 8.0).round() as i32;
-    if tile_x < 0 || tile_y < 0 || tile_x >= world.width || tile_y >= world.height {
-        return 0;
+    use crate::network::combat::world_to_tile;
+    let (tx, ty) = (world_to_tile(x), world_to_tile(y));
+    if super::terrain::surface_block(world, tx, ty).is_some_and(|(block, _)| block == 0) {
+        crate::network::combat::floor_at_tile(world, tx, ty)
+    } else {
+        0
     }
-    let pos = (tile_x << 16) | tile_y;
-    if world
-        .tiles
-        .get(&pos)
-        .is_some_and(|tile| tile.block != 0 && tile.health > 0.0)
-    {
-        return 0;
-    }
-    if world
-        .base_buildings
-        .get(&pos)
-        .is_some_and(|building| building.block != 0 && building.health > 0.0)
-    {
-        return 0;
-    }
-    crate::network::combat::floor_at_tile(world, tile_x, tile_y)
 }
 
 /// Reapply the tile floor's status through the normal `apply_status` path.
@@ -193,7 +337,7 @@ pub(crate) fn reapply_floor_status<T: StatusContainer>(
     if status < 0 || duration <= 0.0 {
         return false;
     }
-    unit.apply_status(status, duration);
+    apply_status_in_world(unit, world, status, duration);
     true
 }
 
@@ -203,15 +347,15 @@ pub(crate) fn tick_unit_statuses_with_floor(
     delta_ticks: f32,
 ) -> bool {
     reapply_floor_status(unit, world, unit.x, unit.y, unit.unit_type, unit.elevation);
-    StatusContainer::tick_statuses(unit, delta_ticks)
+    unit.tick_statuses_scaled(
+        delta_ticks,
+        unit.unit_type,
+        unit_health_rule(world, unit.team),
+    )
 }
 
 pub(crate) fn immune_to_status(unit_type: i16, status_effect: i16) -> bool {
-    // Mirrors combat::damage::unit_immune_to_status (UnitTypes.java
-    // `immunities`, 159.7 source): navanax (34) burning; renale (56) /
-    // latum (57) burning+melting via NeoplasmUnitType.
-    matches!(
-        (unit_type, status_effect),
-        (1, 1) | (8, 1) | (11, 1 | 8) | (34, 1) | (40..=42, 1 | 8) | (56 | 57, 1 | 8)
-    )
+    (0..32).contains(&status_effect)
+        && crate::game::unit_types::unit_stats(unit_type)
+            .is_some_and(|s| s.immunities & (1 << status_effect) != 0)
 }

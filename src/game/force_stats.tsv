@@ -1,0 +1,2 @@
+# id	block	sides	rotation	radius	health	phase_radius	phase_health	phase_period	phase_item	cooldown	broken_cooldown	coolant_boost	coolant_rate	crash_multiplier
+0	249	6	0.0	101.7	750.0	80.0	400.0	350.0	11	1.5	0.35	1.2	0.1	2.0

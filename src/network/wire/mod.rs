@@ -3,6 +3,8 @@
 
 pub(crate) mod calls;
 pub(crate) mod encode;
+pub(crate) mod visibility;
+pub(crate) mod weather;
 pub(crate) use encode::{
     batch_block_snapshot_entries, block_snapshot_requires_world, coalesce_build_health,
     encode_block_snapshot, encode_block_snapshot_entry, encode_block_snapshots,
@@ -40,7 +42,7 @@ pub(crate) use tile_config::{
 pub(crate) mod client_snapshot;
 pub(crate) use client_snapshot::{
     apply_client_snapshot, apply_client_snapshot_with_speed, apply_controlled_client_snapshot,
-    mine_result, raw_mine_result, update_mining,
+    mine_result, raw_mine_result,
 };
 pub(crate) mod unit_control;
 pub(crate) use unit_control::{

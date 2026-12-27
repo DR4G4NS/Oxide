@@ -12,9 +12,6 @@ use crate::network::buildings::construction::remove_team_plan;
 use crate::network::codec::{
     read_packet, write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE,
 };
-use crate::network::combat::encode_create_bullet_payload;
-use crate::network::combat::projectile_armor_multiplier;
-use crate::network::combat::spawn_projectile;
 use crate::network::economy::compute_power_efficiency;
 use crate::network::economy::payload::{
     apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,
@@ -32,25 +29,21 @@ use crate::network::listener::encode_rotate_block_frame;
 use crate::network::listener::encode_take_items_frame;
 use crate::network::listener::encode_tile_config_frame;
 use crate::network::listener::encode_transfer_item_to_frame;
-use crate::network::listener::handle_client_command;
 use crate::network::listener::player_team;
 use crate::network::listener::request_block_snapshot_target;
 use crate::network::listener::respawn_session_player;
-use crate::network::listener::send_message_to_player;
 use crate::network::listener::unit_control_allowed;
-use crate::network::listener::update_mining;
 use crate::network::listener::valid_client_noop_payload;
 use crate::network::listener::withdraw_items_to_player;
 use crate::network::listener::SnapshotTarget;
 use crate::network::listener::*;
-use crate::network::packets::Packet;
+use crate::network::packets::{KickReason, Packet};
 use crate::network::protocol::*;
-use crate::network::world::core_position_for_team;
 use crate::network::world::{
     core_world_for_team, DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection,
-    PlayerCombatState, Projectile, SessionPlayer, WorldStore,
+    PlayerCombatState, Projectile, SessionPlayer, StreamMap, WorldStore,
 };
-use crate::state::administration::Administration;
+use crate::state::administration::{Administration, ClientKey, ClientLogin};
 use dashmap::DashMap;
 use std::collections::HashSet;
 use std::io::{Error, ErrorKind};
@@ -62,8 +55,6 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
 use tracing::{debug, info, warn};
 
-mod combat;
-pub use combat::{spawn_team_projectile, update_player_combat};
 mod replay;
 pub(crate) use replay::replay_active_projectiles;
 pub use replay::{
@@ -74,38 +65,28 @@ pub use replay::{
 };
 pub(crate) use replay::{framework_ping, framework_ping_reply, packet_id_label};
 
-use crate::network::buildings::construction::{
-    dynamic_at, effective_building_team, network_template_with_plans,
-};
+use crate::network::buildings::construction::{dynamic_at, effective_building_team, project_world};
 
-/// Drop a live session that already owns `uuid` on a different connection.
-/// Vanilla only rejects this under `admins.isStrict()` (`idInUse`); without
-/// that, a reconnect during the 12 s ArcNet TCP timeout leaves a ghost
-/// player entity and a second `players_count` slot.
-pub(crate) fn replace_stale_uuid_session(
+/// A socket can finish after its replacement has already joined. Only the
+/// task that removed the matching session may release control or notify peers.
+pub(crate) fn release_player(
     world: &DynamicWorld,
     connections: &DashMap<i32, PendingConnection>,
     admin: &Administration,
-    uuid: &str,
-    incoming_connection_id: i32,
+    player_id: i32,
+    unit_id: i32,
 ) {
-    let stale: Vec<(i32, SessionPlayer)> = world
+    if let Some((_, mut session)) = world
         .player_sessions
-        .iter()
-        .filter(|session| session.uuid == uuid)
-        .map(|session| (*session.key(), session.value().clone()))
-        .collect();
-    for (unit_id, mut session) in stale {
-        let old_connection = session.id.wrapping_sub(1_000_000);
-        if old_connection == incoming_connection_id {
-            continue;
-        }
-        world.player_sessions.remove(&unit_id);
+        .remove_if(&unit_id, |_, player| player.id == player_id)
+    {
+        crate::network::units::formation::disconnected(world, session.id);
         if let Ok(frames) = encode_player_disconnect_frames(&session) {
             for frame in frames {
                 broadcast(connections, frame);
             }
         }
+        admin.unregister_session(&session.uuid, player_id);
         crate::network::buildings::plans::pause_player_build_queue(world, &session);
         if matches!(
             session.controlled_unit,
@@ -113,14 +94,48 @@ pub(crate) fn replace_stale_uuid_session(
         ) {
             crate::network::units::switch_player_unit(world, &mut session, None);
         }
-        world.players.remove(&unit_id);
-        connections.remove(&old_connection);
-        if admin
-            .find_connected_by_uuid(&session.uuid)
-            .is_some_and(|connected| connected.player_id == session.id)
-        {
-            admin.unregister_connection(&session.uuid);
+    }
+    // A client can disconnect during the world stream, before ConnectConfirm.
+    if world
+        .players
+        .remove_if(&unit_id, |_, player| player.player_id == player_id)
+        .is_some()
+    {
+        world.game_state.extras.weapons.remove(&unit_id);
+        world.persistence_dirty.store(true, Ordering::Relaxed);
+    }
+}
+
+/// In relaxed mode a returning client may arrive before the old socket times
+/// out. The TCP task owns a channel handle, so removing the map entry alone
+/// leaves it able to submit commands and confirm the old world.
+pub(crate) fn replace_stale_uuid_session(
+    world: &DynamicWorld,
+    connections: &DashMap<i32, PendingConnection>,
+    admin: &Administration,
+    uuid: &str,
+    incoming_connection_id: i32,
+) {
+    let mut stale = HashSet::new();
+    for session in &world.player_sessions {
+        if session.uuid == uuid {
+            stale.insert((*session.key(), session.id));
         }
+    }
+    for player in &world.players {
+        if player.uuid == uuid {
+            stale.insert((*player.key(), player.player_id));
+        }
+    }
+    for (unit_id, player_id) in stale {
+        let old_connection = connection_for_player(player_id);
+        if old_connection == incoming_connection_id {
+            continue;
+        }
+        if let Some((_, old)) = connections.remove(&old_connection) {
+            old.disconnect(KickReason::IdInUse);
+        }
+        release_player(world, connections, admin, player_id, unit_id);
     }
 }
 
@@ -136,13 +151,19 @@ pub async fn handle_tcp(
     store: WorldStore,
     udp_socket: Arc<UdpSocket>,
 ) -> std::io::Result<()> {
+    let opened = std::time::Instant::now();
     socket.set_nodelay(true)?;
     let (mut reader, mut writer) = socket.into_split();
+    let mut inbound = replay::FrameReader::default();
     writer
         .write_all(&framework_registration(REGISTER_TCP, connection_id))
         .await?;
     let mut joined = false;
+    let mut refreshing = false;
+    let mut awaiting_confirm = false;
+    let mut transferred: Option<Arc<StreamMap>> = None;
     let mut session_player: Option<SessionPlayer> = None;
+    let mut login: Option<ClientLogin> = None;
     // P1 anticheat: wall-clock baseline of the last accepted ClientSnapshot
     // (official NetConnection.lastReceivedClientTime).
     let mut last_client_snapshot_time = std::time::Instant::now();
@@ -170,6 +191,7 @@ pub async fn handle_tcp(
     let mut last_tcp_read = std::time::Instant::now();
     let mut last_udp_comm = std::time::Instant::now();
     let mut packet_rate = crate::network::listener::ChatRateLimiter::new();
+    let mut deposit_rate = crate::network::listener::ChatRateLimiter::new();
     let connection_state = connections
         .get(&connection_id)
         .map(|connection| connection.value().clone())
@@ -178,6 +200,12 @@ pub async fn handle_tcp(
             // diagnostics degrade gracefully.
             None
         });
+
+    let disconnect = connection_state
+        .as_ref()
+        .map(|connection| connection.disconnect.clone())
+        .unwrap_or_else(|| tokio::sync::watch::Sender::new(None));
+    let mut close = disconnect.subscribe();
 
     let mut last_host_maps = store
         .load()
@@ -192,6 +220,9 @@ pub async fn handle_tcp(
         let host_maps = world.game_state.host_map_events.load(Ordering::Relaxed);
         if host_maps != last_host_maps {
             last_host_maps = host_maps;
+            refreshing = false;
+            awaiting_confirm = joined;
+            transferred = world.strategy.host_map.get().cloned();
             if let Some(player) = session_player.as_mut() {
                 if let Some(fresh) = world.player_sessions.get(&player.unit_id) {
                     player.x = fresh.x;
@@ -214,14 +245,40 @@ pub async fn handle_tcp(
                     player.x = profile.x;
                     player.y = profile.y;
                     player.shooting = false;
+                    player.weapon_aim = None;
                     player.boosting = false;
+                }
+            }
+        }
+        // Grants and revocations apply to active sessions, including the
+        // player snapshots consumed by everyone else in the same world.
+        if let (Some(active), Some(player)) = (login.as_ref(), session_player.as_mut()) {
+            let authorized = active.is_admin();
+            if player.admin != authorized {
+                player.admin = authorized;
+                if let Some(mut live) = world.player_sessions.get_mut(&player.unit_id) {
+                    if live.id == player.id {
+                        live.admin = authorized;
+                    }
                 }
             }
         }
         let tcp_deadline = tokio::time::Instant::now()
             + crate::network::listener::TCP_TIMEOUT.saturating_sub(last_tcp_read.elapsed());
         let frame = tokio::select! {
-            result = read_frame(&mut reader) => {
+            // The writer owns socket closure. Read a pre-existing request as
+            // well as new ones and release the watch guard before any await.
+            reason = async {
+                close.wait_for(Option::is_some).await.ok().and_then(|value|value.clone())
+            } => {
+                if let Some(reason)=reason {
+                    let message=kick_reason_frame(&reason)?;
+                    tokio::time::timeout(crate::network::listener::TCP_TIMEOUT,writer.write_all(&message)).await??;
+                }
+                return Ok(());
+            }
+
+            result = inbound.read_next_frame(&mut reader) => {
                 last_tcp_read = std::time::Instant::now();
                 result.map_err(|err| {
                     if err.kind() == ErrorKind::UnexpectedEof {
@@ -300,32 +357,18 @@ pub async fn handle_tcp(
                     true,
                 )
                 .await?;
-                for snapshot in encode_all_player_snapshots(&world)? {
-                    send_generated_packet_prefer_udp(
-                        &udp_socket,
-                        udp_endpoint,
-                        &mut writer,
-                        ENTITY_SNAPSHOT_PACKET_ID,
-                        &snapshot,
-                        true,
-                    )
-                    .await?;
-                }
-                let viewer_team = session_player.as_ref().map(|player| player_team(&world, player));
-                for payload in encode_enemy_entity_snapshots_visible_to(&world, viewer_team)? {
-                    send_generated_packet_prefer_udp(
-                        &udp_socket,
-                        udp_endpoint,
-                        &mut writer,
-                        ENTITY_SNAPSHOT_PACKET_ID,
-                        &payload,
-                        true,
-                    )
-                    .await?;
+                let team=session_player.as_ref().map(|p|player_team(&world,p));
+                use crate::network::wire::visibility::{frames,Scope};
+                for (id,payload) in frames(&world,team,Scope::All)? {
+                    send_generated_packet_prefer_udp(&udp_socket,udp_endpoint,&mut writer,id,&payload,true).await?;
                 }
                 continue;
             }
         };
+        // A queued packet and a disconnect may become ready together.
+        if close.borrow().is_some() {
+            continue;
+        }
         let received_at = std::time::Instant::now();
         if let Some(connection) = &connection_state {
             connection.last_packet_epoch_ms.store(
@@ -362,13 +405,17 @@ pub async fn handle_tcp(
             }
             continue;
         }
-        if !record_inbound_game_packet(&mut packet_rate, &packet_data) {
+        if !record_inbound_game_packet(
+            &mut packet_rate,
+            &packet_data,
+            admin.limits().packet_spam_limit,
+        ) {
             let ip = peer.ip().to_string();
             warn!(
                 "Blacklisting IP {} as potential DOS attack - packet spam",
                 ip
             );
-            admin.add_dos_ban(&ip);
+            admin.blacklist_flood(&ip);
             return Err(Error::new(
                 ErrorKind::ConnectionAborted,
                 "packet spam limit exceeded",
@@ -390,7 +437,14 @@ pub async fn handle_tcp(
         match Packet::read(std::io::Cursor::new(&packet_data[1..]), id)
             .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")))
         {
-            Ok(Packet::ConnectPacket(connect)) => {
+            Ok(Packet::MissingIdentity) => {
+                writer
+                    .write_all(&kick_reason_frame(&KickReason::IdInUse)?)
+                    .await?;
+                return Ok(());
+            }
+            Ok(Packet::ConnectPacket(mut connect)) => {
+                use crate::state::administration::display::{display_name, raw_name, strip_colors};
                 // P0-11: the 158.1 client does not send ConnectPacket until
                 // RegisterUDP completes. Reject an early ConnectPacket so a
                 // session is never promoted from TCP-only.
@@ -401,42 +455,33 @@ pub async fn handle_tcp(
                     );
                     continue;
                 }
-                // Official NetServer.connect (158.1) validation order:
-                // idInUse null ids, id/name ban, recent kick, player limit
-                // (admin bypass), mods incompatibility, whitelist,
-                // version/type, strict duplicates, empty name, locale, build.
-                let ip = peer.ip().to_string();
-                // 1. uuid/usid null -> idInUse (the port always decodes a
-                //    uuid; the usid is not tracked per connection yet).
-                // 2. id ban (Administration.isIDBanned) and name ban
-                //    (Administration.isNameBanned) -> banned.
-                if admin.is_banned(&ip, &connect.uuid) {
-                    // Official NetServer sends KickCallPacket(58/59) with
-                    // reason banned(3) BEFORE closing. Writing the frame
-                    // directly to the TCP writer (round-73 A1): frames
-                    // enqueued on the outbound channel were dropped when the
-                    // session task exited, so the client only saw EOF.
-                    if let Ok(frame) = kick_reason_frame(3) {
-                        writer.write_all(&frame).await?;
-                    }
-                    return Err(Error::new(ErrorKind::PermissionDenied, "client is banned"));
+                if session_player.is_some() || joined || awaiting_confirm {
+                    writer
+                        .write_all(&kick_reason_frame(&KickReason::IdInUse)?)
+                        .await?;
+                    return Ok(());
                 }
-                if admin.is_name_banned(&connect.name) {
-                    if let Ok(frame) = kick_reason_frame(3) {
-                        // banned (direct write, round-73 A1)
-                        writer.write_all(&frame).await?;
-                    }
+                let ip = peer.ip().to_string();
+                connect.name = raw_name(
+                    &connect.name,
+                    world.game_state.simulation_version
+                        == crate::compat_target::SimulationVersion::Current,
+                );
+                if admin.is_banned(&ip, &connect.uuid) || admin.is_name_banned(&connect.name) {
+                    let reason = KickReason::Banned;
+                    admin.kick_address(&ip, reason.cooldown());
+                    writer.write_all(&kick_reason_frame(&reason)?).await?;
                     return Ok(());
                 }
                 // 3. recent kick: `Time.millis() < getKickTime(uuid, ip)`
-                //    -> KickReason.recentKick (4) (M4: consulted by
+                //    -> KickReason.recentKick (5) (M4: consulted by
                 //    uuid+ip like Administration.getKickTime). Expired
                 //    cooldowns are cleared so the maps stay bounded.
                 if admin
                     .kick_time(&connect.uuid, &ip)
                     .is_some_and(|until| std::time::Instant::now() < until)
                 {
-                    if let Ok(frame) = kick_reason_frame(4) {
+                    if let Ok(frame) = kick_reason_frame(&KickReason::RecentKick) {
                         // recentKick (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
                     }
@@ -445,8 +490,9 @@ pub async fn handle_tcp(
                 admin.clear_kick_time(&connect.uuid, &ip);
                 // 4. player limit (admin bypass).
                 let current_players = world.player_sessions.len() as u32;
-                if admin.is_at_player_limit(current_players, &connect.uuid) {
-                    if let Ok(frame) = kick_reason_frame(14) {
+                let client_key = ClientKey::new(&connect.usid);
+                if admin.client_at_limit(current_players, &connect.uuid, client_key) {
+                    if let Ok(frame) = kick_reason_frame(&KickReason::PlayerLimit) {
                         // playerLimit (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
                     }
@@ -472,41 +518,39 @@ pub async fn handle_tcp(
                     );
                     return Ok(());
                 }
-                // 6. whitelist (uuid; the usid is not tracked per player).
-                if !admin.is_whitelisted(&connect.uuid) {
-                    if let Ok(frame) = kick_reason_frame(13) {
+                // 6. Whitelist admission is bound to both identity fields.
+                if !admin.allowed_client(&connect.uuid, client_key) {
+                    if let Ok(frame) = kick_reason_frame(&KickReason::Whitelist) {
                         // whitelist (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
                     }
                     return Ok(());
                 }
-                // 7. version/type + empty name (order matches the JAR).
+                // 7. Version type and custom-client policy precede strict duplicate checks.
                 const SERVER_BUILD: i32 = crate::compat_target::CURRENT_PROTOCOL_BUILD;
                 const SERVER_TYPE: &str = "official";
-                let mut kick_reason: Option<u8> = None;
+                let mut kick_reason: Option<KickReason> = None;
                 if connect.version_type != SERVER_TYPE {
-                    kick_reason = Some(12); // typeMismatch
+                    kick_reason = Some(KickReason::TypeMismatch); // typeMismatch
                 } else if connect.version == -1 {
-                    kick_reason = Some(9); // customClient
-                } else if connect.version != SERVER_BUILD {
-                    kick_reason = Some(if connect.version > SERVER_BUILD { 2 } else { 1 });
-                } else if connect.name.trim().is_empty() {
-                    kick_reason = Some(8); // nameEmpty
+                    kick_reason = Some(KickReason::CustomClient); // customClient
                 }
                 // 8. strict duplicates (official `preventDuplicates =
                 //    headless && admins.isStrict()`): duplicate names ->
                 //    nameInUse (6), duplicate uuid/usid -> idInUse (7).
-                let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
-                let duplicate_name = strict
-                    && world.player_sessions.iter().any(|session| {
-                        session
-                            .value()
-                            .name
-                            .trim()
-                            .eq_ignore_ascii_case(connect.name.trim())
-                    });
-                if kick_reason.is_none() && duplicate_name {
-                    kick_reason = Some(6); // nameInUse
+                let strict = admin.strict_connections();
+                if kick_reason.is_none() && strict {
+                    let wanted = strip_colors(&connect.name)
+                        .trim_matches(|ch| ch <= ' ')
+                        .to_lowercase();
+                    if world.player_sessions.iter().any(|session| {
+                        strip_colors(&session.name)
+                            .trim_matches(|ch| ch <= ' ')
+                            .to_lowercase()
+                            == wanted
+                    }) {
+                        kick_reason = Some(KickReason::NameInUse);
+                    }
                 }
                 if kick_reason.is_none() && strict {
                     let duplicate_id = world
@@ -514,17 +558,38 @@ pub async fn handle_tcp(
                         .iter()
                         .any(|session| session.value().uuid == connect.uuid);
                     if duplicate_id {
-                        kick_reason = Some(7); // idInUse
+                        kick_reason = Some(KickReason::IdInUse); // idInUse
+                    }
+                }
+                if kick_reason.is_none() {
+                    connect.name = display_name(&connect.name);
+                    if connect.name.trim_matches(|ch| ch <= ' ').is_empty() {
+                        kick_reason = Some(KickReason::NameEmpty);
+                    } else if connect.version != SERVER_BUILD {
+                        kick_reason = Some(if connect.version > SERVER_BUILD {
+                            KickReason::ServerOutdated
+                        } else {
+                            KickReason::ClientOutdated
+                        });
                     }
                 }
                 if let Some(reason) = kick_reason {
-                    if let Ok(frame) = kick_reason_frame(reason) {
+                    if let Ok(frame) = kick_reason_frame(&reason) {
                         // version/type/nameEmpty/nameInUse/idInUse
                         // (direct write, round-73 A1)
                         writer.write_all(&frame).await?;
                     }
                     return Ok(());
                 }
+                let player_id = player_id_for_connection(connection_id);
+                let Some(active) = admin.begin_login(player_id, &connect.uuid, client_key) else {
+                    writer
+                        .write_all(&kick_reason_frame(&KickReason::IdInUse)?)
+                        .await?;
+                    return Ok(());
+                };
+                let is_admin_player = active.is_admin();
+                login = Some(active);
                 info!(
                     "Mindustry client connected: name={}, uuid={}, build={}",
                     connect.name, connect.uuid, connect.version
@@ -532,10 +597,17 @@ pub async fn handle_tcp(
                 if let Some(connection) = connections.get(&connection_id) {
                     *connection.player_name.write() = Some(connect.name.clone());
                 }
+                admin.player_joined(
+                    &connect.uuid,
+                    &ip,
+                    &connect.name,
+                    &connect.locale,
+                    connect.mobile,
+                    world.game_state.simulation_version,
+                );
                 let uuid = connect.uuid.clone();
                 replace_stale_uuid_session(&world, &connections, &admin, &uuid, connection_id);
-                let player_id = 1_000_000i32.wrapping_add(connection_id);
-                let unit_id = 2_000_000i32.wrapping_add(connection_id);
+                let unit_id = initial_unit_for_connection(connection_id);
                 // Official NetServer.assignTeam runs on ConnectPacket (before
                 // sendWorldData) so the world stream and core spawn already
                 // use the PvP team. ConnectConfirm only finishes the join.
@@ -545,53 +617,93 @@ pub async fn handle_tcp(
                     .map(|profile| profile.team)
                     .unwrap_or(1);
                 let team = assign_team_for_join(&world, &uuid, persisted_team);
-                let (spawn_x, spawn_y) = core_world_for_team(&world, team);
+                let origin = core_world_for_team(&world, team);
+                let (spawn_x, spawn_y) =
+                    crate::network::units::respawn::ready_core(&world, team, origin.0, origin.1)
+                        .map(|core| {
+                            crate::network::buildings::construction::building_world_center(
+                                core.position,
+                                core.block,
+                            )
+                        })
+                        .unwrap_or(origin);
                 let mut combat = world
                     .player_profiles
                     .get(&uuid)
                     .map(|profile| profile.clone())
                     .unwrap_or(PlayerCombatState {
+                        core_kind: None,
+                        flag: 0.,
+                        payloads: Vec::new(),
                         uuid: uuid.clone(),
                         player_id,
                         unit_id,
                         x: spawn_x,
                         y: spawn_y,
-                        health: 150.0,
+                        health: crate::network::combat::avatar::spawn_health(
+                            &world, team, spawn_x, spawn_y,
+                        ),
                         shield: 0.0,
                         status_effect: -1,
                         status_duration: 0.0,
                         statuses: Vec::new(),
                         dead: false,
                         respawn_timer: 0.0,
-                        team: 1,
+                        team,
                     });
                 combat.player_id = player_id;
                 combat.unit_id = unit_id;
+                if combat.team != team {
+                    combat.core_kind = None;
+                    combat.payloads.clear();
+                }
                 combat.team = team;
+                let kind = crate::network::combat::avatar::core_ship_type(&world, &combat);
+                combat.core_kind = Some(kind);
+                if !combat.payloads.is_empty() {
+                    let used: f32 = combat
+                        .payloads
+                        .iter()
+                        .map(crate::network::economy::payload::payload_used_of)
+                        .sum();
+                    if combat.dead
+                        || used > crate::network::economy::payload::payload_capacity(kind) + 0.001
+                    {
+                        combat.payloads.clear();
+                    }
+                }
                 world.players.insert(unit_id, combat.clone());
                 world.player_profiles.insert(uuid.clone(), combat.clone());
                 world.persistence_dirty.store(true, Ordering::Relaxed);
-                let template = network_template_with_plans(&world)?;
-                let world_stream =
-                    crate::engine::world_stream::personalize_current_with_state_mode_and_rand(
-                        &template,
-                        player_id,
-                        &connect.name,
-                        connect.color,
-                        (combat.x, combat.y),
+                let projection = project_world(&world)?;
+                transferred = Some(projection.map);
+                let template = projection.template;
+
+                let world_stream = crate::engine::world_stream::personalize_for_session(
+                    &template,
+                    crate::engine::world_stream::StreamPlayer {
+                        id: player_id,
+                        name: &connect.name,
+                        color: connect.color | 0xff,
+                        position: Some((combat.x, combat.y)),
+                        team,
+                        admin: is_admin_player,
+                    },
+                    (
                         world.game_state.wave.load(Ordering::Relaxed),
                         *world.game_state.wave_time.read(),
-                        f64::from(*world.game_state.simulation_time.read()),
-                        world.game_state.extras.rand_seeds(),
-                    )?;
-                let is_admin_player = admin.is_admin(&connect.uuid);
+                        world.game_state.simulation_time.tick(),
+                    ),
+                    world.game_state.extras.rand_seeds(),
+                    Some(&world),
+                )?;
                 let session = SessionPlayer {
                     id: player_id,
                     controlled_unit: crate::network::world::ControlledUnit::Core,
                     unit_id,
                     uuid,
                     name: connect.name,
-                    color: connect.color,
+                    color: connect.color | 0xff,
                     last_snapshot: -1,
                     x: combat.x,
                     y: combat.y,
@@ -608,34 +720,37 @@ pub async fn handle_tcp(
                     active_plans: HashSet::new(),
                     mining_position: None,
                     mining_progress: 0.0,
-                    mining_updated: std::time::Instant::now(),
+
                     carried_item: -1,
                     carried_amount: 0,
                     preview_plan_group: -1,
                     preview_plans: Vec::new(),
-                    last_shot: std::time::Instant::now() - std::time::Duration::from_secs(1),
+                    weapon_aim: None,
+                    selection: Default::default(),
                     admin: is_admin_player,
                     chat_rate: crate::network::listener::ChatRateLimiter::new(),
                 };
                 session_player = Some(session);
-                // Track the connected player for console `players`/`ban <name>`
-                // (impl-console Administration registry; unregistered in teardown).
-                admin.register_connection(crate::state::administration::ConnectedPlayer {
-                    uuid: session_player.as_ref().unwrap().uuid.clone(),
-                    name: session_player.as_ref().unwrap().name.clone(),
-                    ip: peer.ip().to_string(),
-                    player_id: session_player.as_ref().unwrap().id,
-                    unit_id: session_player.as_ref().unwrap().unit_id,
-                });
                 send_world_stream(&mut writer, &world_stream).await?;
+                awaiting_confirm = true;
             }
             Ok(Packet::Unknown {
                 id: CONNECT_CONFIRM_PACKET_ID,
                 ..
             }) => {
+                if joined && !awaiting_confirm {
+                    continue;
+                }
+                let active = login.as_mut().ok_or_else(|| {
+                    Error::new(ErrorKind::InvalidData, "ConnectConfirm before admission")
+                })?;
                 joined = true;
+                awaiting_confirm = false;
+                let refreshed = std::mem::take(&mut refreshing);
                 info!("Client {} finished loading the world", peer);
-                if let Some(player) = session_player.as_mut() {
+                // A /sync clears the client's world without resetting its
+                // outgoing sequence, possession, unit or active builder.
+                if let Some(player) = session_player.as_mut().filter(|_| !refreshed) {
                     // WorldDataBegin (host hot-swap) reloads the client. Accept
                     // the next ClientSnapshot even if lastSent restarted at 0.
                     player.last_snapshot = -1;
@@ -652,31 +767,21 @@ pub async fn handle_tcp(
                         "ConnectConfirm before ConnectPacket",
                     )
                 })?;
+                active.confirm(
+                    &world.game_state.players_count,
+                    &player.name,
+                    &peer.ip().to_string(),
+                    player.unit_id,
+                );
                 world.player_sessions.insert(player.unit_id, player.clone());
-                send_player_spawn(&mut writer, player, &world).await?;
-                send_all_player_snapshots(&mut writer, &world).await?;
-                replay_dynamic_tiles(&mut writer, player, &world.tiles).await?;
-                let mut damaged_buildings: Vec<_> = world
-                    .tiles
-                    .iter()
-                    .filter(|tile| tile.block != 0)
-                    .filter_map(|tile| {
-                        let health = dynamic_tile_health(&tile);
-                        (health < crate::game::content::block_health(tile.block))
-                            .then_some((tile.position, health))
-                    })
-                    .collect();
-                damaged_buildings.extend(world.base_buildings.iter().filter_map(|building| {
-                    let maximum = crate::game::content::block_health(building.block);
-                    (building.health < maximum).then_some((building.position, building.health))
-                }));
-                if !damaged_buildings.is_empty() {
-                    writer
-                        .write_all(&encode_build_health_update_frame(&damaged_buildings)?)
-                        .await?;
+                if !refreshed {
+                    send_player_spawn(&mut writer, player, &world).await?;
                 }
-                replay_pending_builds(&mut writer, player, &world.pending_builds).await?;
-                replay_pending_breaks(&mut writer, player, &world.pending_breaks).await?;
+                send_all_player_snapshots(&mut writer, &world, player_team(&world, player)).await?;
+                let baseline = transferred.take();
+                replay::reconcile_tiles(&mut writer, &world, baseline.as_deref()).await?;
+                drop(baseline);
+                replay_pending_breaks(&mut writer, &world).await?;
                 send_state_snapshot(&mut writer, &world.game_state, &world).await?;
                 let power = compute_power_efficiency(&world);
                 for frame in encode_block_snapshots(&world, &power)? {
@@ -730,7 +835,7 @@ pub async fn handle_tcp(
                 // snapshot unit is not Player.writeSync's unit (possessed
                 // Mono, or a stale id). The live Alpha path uses the same
                 // apply_build_plans. Motion still requires a matching unit.
-                if !crate::network::wire::client_snapshot::client_snapshot_id_is_new(
+                if !crate::network::wire::client_snapshot::client_snapshot_is_current(
                     player, &snapshot,
                 ) {
                     crate::network::buildings::construction::record_snapshot_rejected();
@@ -739,47 +844,41 @@ pub async fn handle_tcp(
                         .players
                         .get(&player.unit_id)
                         .is_none_or(|combat| !combat.dead);
-                    let unit_matches =
-                        crate::network::wire::client_snapshot::client_snapshot_unit_matches(
+                    // The control sample and build queue precede the unit-ID
+                    // check. Ignore displacement when the client reports a
+                    // different body, and keep range checks on the live one.
+                    let now = std::time::Instant::now();
+                    let elapsed_ms = now
+                        .duration_since(last_client_snapshot_time)
+                        .as_millis()
+                        .min(1500) as u64;
+                    last_client_snapshot_time = now;
+                    if alive {
+                        if let Some(combat) = world.players.get(&player.unit_id) {
+                            player.x = combat.x;
+                            player.y = combat.y;
+                        }
+                        let motion = crate::network::wire::client_snapshot::client_snapshot_applies(
                             player, &snapshot,
                         );
-                    if alive {
-                        if unit_matches {
-                            if let Some(combat) = world.players.get(&player.unit_id) {
-                                player.x = combat.x;
-                                player.y = combat.y;
+                        let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
+                        // M3: a correction beyond the official 112-unit
+                        // threshold returns the authoritative position to
+                        // push back to this client via SetPosition(110).
+                        let correction = apply_controlled_client_snapshot(
+                            player, &snapshot, &world, strict, elapsed_ms,
+                        );
+                        if let Some((x, y)) = correction {
+                            let mut payload = Vec::new();
+                            crate::network::codec::Writes::write_f(&mut payload, x)?;
+                            crate::network::codec::Writes::write_f(&mut payload, y)?;
+                            let frame =
+                                frame_generated_packet(SET_POSITION_PACKET_ID, &payload, false)?;
+                            if let Some(connection) = connections.get(&connection_id) {
+                                enqueue_outbound(&connection, frame, true);
                             }
-                            // P1 anticheat: official NetServer.clientSnapshot
-                            // measures the elapsed wall time since the previous
-                            // snapshot (`lastReceivedClientTime`, capped at
-                            // 1500 ms) and limits the applied movement to
-                            // `elapsed/1000*60*speed*1.1` in strict mode.
-                            let now = std::time::Instant::now();
-                            let elapsed_ms = now
-                                .duration_since(last_client_snapshot_time)
-                                .as_millis()
-                                .min(1500) as u64;
-                            last_client_snapshot_time = now;
-                            let strict = world.game_state.strict_mode.load(Ordering::Relaxed);
-                            // M3: a correction beyond the official 112-unit
-                            // threshold returns the authoritative position to
-                            // push back to this client via SetPosition(110).
-                            let correction = apply_controlled_client_snapshot(
-                                player, &snapshot, &world, strict, elapsed_ms,
-                            );
-                            if let Some((x, y)) = correction {
-                                let mut payload = Vec::new();
-                                crate::network::codec::Writes::write_f(&mut payload, x)?;
-                                crate::network::codec::Writes::write_f(&mut payload, y)?;
-                                let frame = frame_generated_packet(
-                                    SET_POSITION_PACKET_ID,
-                                    &payload,
-                                    false,
-                                )?;
-                                if let Some(connection) = connections.get(&connection_id) {
-                                    enqueue_outbound(&connection, frame, true);
-                                }
-                            }
+                        }
+                        if motion {
                             if let Some(mut combat) = world.players.get_mut(&player.unit_id) {
                                 combat.x = player.x;
                                 combat.y = player.y;
@@ -789,32 +888,27 @@ pub async fn handle_tcp(
                                 world.player_profiles.insert(uuid, profile);
                                 world.persistence_dirty.store(true, Ordering::Relaxed);
                             }
-                        } else {
-                            player.last_snapshot = snapshot.snapshot_id;
-                            player.building = !snapshot.dead && snapshot.building;
-                            // Build-range for simulate_constructions follows
-                            // the reporting unit (the Mono on screen), not the
-                            // last Alpha combat cell. Do not write this into
-                            // world.players: that row is still the Alpha.
-                            player.x = snapshot.x;
-                            player.y = snapshot.y;
                         }
                     } else {
-                        // Motion stays gated on a live combat row. Plans still
-                        // apply (NetServer copies them before the dead check),
-                        // so BeginPlace is not skipped while the client Alpha
-                        // is already flying with the build beam on.
                         player.last_snapshot = snapshot.snapshot_id;
-                        player.building = !snapshot.dead && snapshot.building;
-                        player.x = snapshot.x;
-                        player.y = snapshot.y;
+                        player.selection = snapshot.selection;
+                        player.building = false;
+                        player.shooting = false;
+                        player.weapon_aim = None;
+                        player.boosting = false;
+                        player.mouse_x = snapshot.mouse_x;
+                        player.mouse_y = snapshot.mouse_y;
                     }
-                    world.player_sessions.insert(player.unit_id, player.clone());
-                    if matches!(
-                        player.controlled_unit,
-                        crate::network::world::ControlledUnit::Core
-                            | crate::network::world::ControlledUnit::Standard(_)
-                    ) {
+                    crate::network::wire::client_snapshot::publish_input(&world, player);
+                    if alive
+                        && player
+                            .controlled_unit
+                            .building_position()
+                            .is_none_or(|pos| {
+                                crate::network::buildings::build_tower::pilot(&world, pos, player)
+                                    .is_some()
+                            })
+                    {
                         if snapshot.plans.iter().any(|plan| plan.breaking) {
                             crate::network::buildings::construction::record_break_plan_seen();
                         }
@@ -827,24 +921,13 @@ pub async fn handle_tcp(
                             snapshot.building,
                         )?;
                     }
-                    if alive
-                        && unit_matches
-                        && player.controlled_unit == crate::network::world::ControlledUnit::Core
+                    if let Some(mut live) =
+                        world.player_sessions.get_mut(&player.unit_id).filter(|s| {
+                            s.id == player.id && s.controlled_unit == player.controlled_unit
+                        })
                     {
-                        update_mining(player, &snapshot, &world, &connections)?;
+                        live.active_plans.clone_from(&player.active_plans);
                     }
-                    // Possessed standard units and BlockUnit turret
-                    // proxies fire through their own authoritative mount
-                    // simulation. Running Alpha's 17-tick bullet here as
-                    // well produced a duplicate, wrong weapon on every
-                    // controlled-unit snapshot.
-                    if alive
-                        && unit_matches
-                        && player.controlled_unit == crate::network::world::ControlledUnit::Core
-                    {
-                        update_player_combat(player, &world, &connections)?;
-                    }
-                    world.player_sessions.insert(player.unit_id, player.clone());
                 }
             }
             Ok(Packet::Unknown {
@@ -921,7 +1004,9 @@ pub async fn handle_tcp(
                         ));
                     }
                 }
-                if apply_command_units_for_team(&world, actor_team, &request) {
+                if crate::network::decoders::apply_player_commands(
+                    &world, player.id, actor_team, &request,
+                ) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
                 broadcast_except(
@@ -980,9 +1065,6 @@ pub async fn handle_tcp(
                 use crate::network::codec::{
                     read_packet, write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE,
                 };
-                use crate::network::combat::encode_create_bullet_payload;
-                use crate::network::combat::projectile_armor_multiplier;
-                use crate::network::combat::spawn_projectile;
                 use crate::network::economy::compute_power_efficiency;
                 use crate::network::economy::payload::{
                     apply_request_build_payload, apply_request_drop_payload,
@@ -1002,13 +1084,10 @@ pub async fn handle_tcp(
                 use crate::network::listener::encode_take_items_frame;
                 use crate::network::listener::encode_tile_config_frame;
                 use crate::network::listener::encode_transfer_item_to_frame;
-                use crate::network::listener::handle_client_command;
                 use crate::network::listener::player_team;
                 use crate::network::listener::request_block_snapshot_target;
                 use crate::network::listener::respawn_session_player;
-                use crate::network::listener::send_message_to_player;
                 use crate::network::listener::unit_control_allowed;
-                use crate::network::listener::update_mining;
                 use crate::network::listener::valid_client_noop_payload;
                 use crate::network::listener::withdraw_items_to_player;
                 use crate::network::listener::SnapshotTarget;
@@ -1032,30 +1111,40 @@ pub async fn handle_tcp(
                 let actor_team = player_team(&world, player);
                 match request_block_snapshot_target(&world, position, actor_team) {
                     SnapshotTarget::PendingBuild(build) => {
-                        let progress =
-                            crate::network::buildings::construction::pending_construct_progress(
-                                &world, &build,
-                            );
-                        let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-                        let previous = world
+                        let live = world
                             .tiles
                             .get(&build.position)
                             .filter(|tile| {
-                                crate::network::buildings::construction::is_construct_block(
-                                    tile.block,
-                                )
+                                tile.team == actor_team
+                                    && crate::network::buildings::is_construct_block(tile.block)
                             })
-                            .map(|tile| tile.stored_item.max(0))
-                            .unwrap_or(build.previous_block.max(0));
-                        let frame = encode_construct_block_snapshot_with_previous(
-                            build.position,
-                            build.block,
-                            build.rotation,
-                            build.team,
-                            previous,
-                            progress,
-                            cost_mult,
-                        )?;
+                            .map(|tile| tile.clone());
+                        let frame = if let Some(tile) = live {
+                            // Preserve the actual per-item balances, just like
+                            // the periodic snapshot and the save writer.
+                            encode_block_snapshot(&world, &tile, &std::collections::HashMap::new())?
+                                .ok_or_else(|| {
+                                    Error::new(
+                                        ErrorKind::InvalidData,
+                                        "unrecognized ConstructBlock",
+                                    )
+                                })?
+                        } else {
+                            let progress =
+                                crate::network::buildings::construction::pending_construct_progress(
+                                    &world, &build,
+                                );
+                            let cost = world.wave_rules.read().build_cost_multiplier.max(0.0);
+                            encode_construct_block_snapshot_with_previous(
+                                build.position,
+                                build.block,
+                                build.rotation,
+                                build.team,
+                                build.previous_block.max(0),
+                                progress,
+                                cost,
+                            )?
+                        };
                         writer.write_all(&frame).await?;
                     }
                     SnapshotTarget::PendingBreak(build) => {
@@ -1122,7 +1211,15 @@ pub async fn handle_tcp(
                     world.player_sessions.insert(player.unit_id, player.clone());
                     broadcast(
                         &connections,
-                        encode_take_items_frame(origin, item, taken, player.unit_id)?,
+                        encode_take_items_frame(
+                            origin,
+                            item,
+                            taken,
+                            player
+                                .controlled_unit
+                                .standard_id()
+                                .unwrap_or(player.unit_id),
+                        )?,
                     );
                     broadcast_player_snapshot(player, &world, &connections)?;
                     let tile_snapshot = world.tiles.get(&origin).map(|t| t.clone());
@@ -1210,13 +1307,16 @@ pub async fn handle_tcp(
                     }
                 }
                 if let Some((origin, item, transferred)) =
-                    deposit_player_inventory(player, &world, position)
+                    deposit_player_inventory(player, &world, position, &mut deposit_rate)
                 {
                     world.player_sessions.insert(player.unit_id, player.clone());
                     broadcast(
                         &connections,
                         encode_transfer_item_to_frame(
-                            player.unit_id,
+                            player
+                                .controlled_unit
+                                .standard_id()
+                                .unwrap_or(player.unit_id),
                             item,
                             transferred,
                             player.x,
@@ -1335,48 +1435,44 @@ pub async fn handle_tcp(
             Ok(Packet::Unknown {
                 id: SEND_CHAT_PACKET_ID,
                 payload,
-            }) => {
-                if let Ok(message) = decode_typeio_string(&payload) {
-                    // Official chat (NetClient.chat): rate limit
-                    // `chatRate.allow(2000, chatSpamLimit)`, then commands
-                    // starting with '/' are handled by netServer.clientCommands;
-                    // plain messages broadcast via SendMessageCallPacket2.
-                    let sender = session_player.as_ref().cloned();
-                    if let Some(mut player) = sender {
-                        if !player.chat_rate.allow(2000, 2) {
-                            send_message_to_player(
-                                &connections,
-                                player.id,
-                                "[scarlet]You are sending messages too quickly.",
-                            );
-                            continue;
+            }) if joined && !awaiting_confirm => {
+                let Some(player) = session_player.as_mut() else {
+                    continue;
+                };
+                player.admin = login.as_ref().is_some_and(ClientLogin::is_admin);
+                match receive_chat(
+                    &world,
+                    &connections,
+                    player,
+                    &payload,
+                    &admin,
+                    opened.elapsed(),
+                )? {
+                    ChatAction::Handled => {}
+                    ChatAction::Refresh => {
+                        transferred = Some(
+                            replay::refresh_world(&mut writer, &world, player, player.admin)
+                                .await?,
+                        );
+                        refreshing = true;
+                        awaiting_confirm = true;
+                    }
+                    ChatAction::Disconnect {
+                        reason,
+                        duration,
+                        blacklist,
+                        warning,
+                    } => {
+                        let ip = peer.ip().to_string();
+                        if blacklist {
+                            admin.blacklist_flood(&ip);
                         }
-                        info!("<{}> {}", player.name, message);
-                        if message.starts_with('/') {
-                            handle_client_command(
-                                &world,
-                                &connections,
-                                &mut player,
-                                &message,
-                                &admin,
-                            );
-                            if let Some(updated) = session_player.as_mut() {
-                                *updated = player;
-                            }
-                            continue;
+                        admin.handle_kicked(&player.uuid, &ip, duration);
+                        if let Some(frame) = warning {
+                            writer.write_all(&frame).await?;
                         }
-                        let frame = encode_chat_message2_frame(&player, &message)?;
-                        broadcast(&connections, frame);
-                    } else {
-                        info!("<{}> {}", peer, message);
-                        let response = encode_typeio_string(&format!(
-                            "[accent]<{}>[] {}",
-                            peer.ip(),
-                            message
-                        ))?;
-                        let frame =
-                            frame_generated_packet(SEND_MESSAGE_PACKET_ID, &response, false)?;
-                        broadcast(&connections, frame);
+                        writer.write_all(&kick_reason_frame(&reason)?).await?;
+                        return Ok(());
                     }
                 }
             }
@@ -1393,6 +1489,7 @@ pub async fn handle_tcp(
                 if player.carried_item >= 0 && player.carried_amount > 0 {
                     player.carried_item = -1;
                     player.carried_amount = 0;
+                    crate::network::wire::transfer::store_controlled_stack(&world, player);
                     world.player_sessions.insert(player.unit_id, player.clone());
                     broadcast_player_snapshot(player, &world, &connections)?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);
@@ -1431,47 +1528,12 @@ pub async fn handle_tcp(
                         ));
                     }
                 }
-                // Official InputHandler.deletePlans (158.1) removes only the
-                // acting player's OWN team plans (`player.team().data().plans`);
-                // packet positions are untrusted, so every removal below is
-                // scoped to the session's team. Snapshot the shared maps
-                // before mutating (anti-deadlock) and drop the guards before
-                // removal so no DashMap/parking_lot lock is held across writes.
+                // InputHandler.deletePlans targets the team's rebuild list.
+                // Active unit queues and paid ConstructBlocks are independent.
                 let team = player_team(&world, player);
-                let pending_build_keys: Vec<_> = world
-                    .pending_builds
-                    .iter()
-                    .map(|entry| (entry.position, entry.team, entry.occupied.clone()))
-                    .collect();
-                // PendingBreak has no team ownership field, so ownership cannot
-                // be proved safely; leave pending breaks untouched rather than
-                // guess. The snapshot below only feeds the actor's own plan
-                // list cleanup.
-                let pending_break_keys: Vec<_> = world
-                    .pending_breaks
-                    .iter()
-                    .map(|entry| (entry.position, entry.occupied.clone()))
-                    .collect();
                 for position in &positions {
-                    player.active_plans.retain(|(_, plan_position, _)| {
-                        *plan_position != *position
-                            && !pending_build_keys
-                                .iter()
-                                .any(|(_, _, occupied)| occupied.contains(position))
-                            && !pending_break_keys
-                                .iter()
-                                .any(|(_, occupied)| occupied.contains(position))
-                    });
-                    for (build_position, build_team, occupied) in &pending_build_keys {
-                        if *build_team == team
-                            && (build_position == position || occupied.contains(position))
-                        {
-                            world.pending_builds.remove(build_position);
-                        }
-                    }
                     remove_team_plan(&world, team, (position >> 16) as i16, *position as i16);
                 }
-                world.persistence_dirty.store(true, Ordering::Relaxed);
                 let frame = encode_delete_plans_forward(player.id, &positions)?;
                 broadcast_except(&connections, player.id, frame);
             }
@@ -1519,8 +1581,10 @@ pub async fn handle_tcp(
                 let (control_type, id) = decode_unit_control(&payload)?;
                 let valid = unit_control_allowed(&world, &admin, player, control_type, id);
                 if valid {
-                    let previous = apply_unit_control(&world, player, control_type, id)
-                        .expect("validated UnitControl target disappeared");
+                    let Some(previous) = apply_unit_control(&world, player, control_type, id)
+                    else {
+                        continue;
+                    };
                     let controlled_id = match player.controlled_unit {
                         crate::network::world::ControlledUnit::Building(position) => position,
                         crate::network::world::ControlledUnit::Standard(unit_id) => unit_id,
@@ -1536,15 +1600,8 @@ pub async fn handle_tcp(
                     // The controlled unit's controller tag changes from
                     // CommandAI to Player immediately; do not wait for the
                     // next 50 ms periodic entity batch.
-                    let viewer_team = player_team(&world, player);
-                    for snapshot in
-                        encode_enemy_entity_snapshots_visible_to(&world, Some(viewer_team))?
-                    {
-                        broadcast(
-                            &connections,
-                            frame_generated_packet(ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true)?,
-                        );
-                    }
+                    use crate::network::wire::visibility::{emit, Scope};
+                    emit(&world, &connections, Scope::Units)?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
             }
@@ -1708,18 +1765,15 @@ pub async fn handle_tcp(
                 let (target_id, action, params) = decode_admin_request(&payload)?;
                 // Official NetServer.adminRequest (158.1): only admins may
                 // act, and the target must exist and not be another admin.
-                if !player.admin {
+                if !login.as_ref().is_some_and(ClientLogin::is_admin) {
                     warn!(
                         "ACCESS DENIED: player {} attempted admin action {} without admin",
                         player.name, action
                     );
                     continue;
                 }
-                let target_connection_id = target_id - 1_000_000;
-                // Clone the connection and DROP the DashMap Ref immediately:
-                // the kick/ban branch removes the entry from the same map,
-                // and a live Ref would deadlock the shard write lock
-                // (project rule: never hold a Ref while mutating the map).
+                let target_connection_id = connection_for_player(target_id);
+                // Release the connection map before sending or persisting.
                 let Some(target_connection) = connections
                     .get(&target_connection_id)
                     .map(|connection| connection.clone())
@@ -1739,7 +1793,8 @@ pub async fn handle_tcp(
                     warn!("Admin action {} on unknown session {}", action, target_id);
                     continue;
                 };
-                if target_session.admin && target_session.uuid != player.uuid {
+                if admin.connected_admin(&target_session.uuid) && target_session.uuid != player.uuid
+                {
                     warn!("Admin action {} on another admin is denied", action);
                     continue;
                 }
@@ -1750,22 +1805,19 @@ pub async fn handle_tcp(
                             admin.ban_uuid(&target_session.uuid);
                             admin.ban_ip(&target_connection.ip.to_string());
                         }
-                        let reason = if action == 1 { 3 } else { 0 }; // banned / kick
-                        if let Ok(frame) = kick_reason_frame(reason) {
-                            enqueue_outbound(&target_connection, frame, true);
+                        let reason = if action == 1 {
+                            KickReason::Banned
+                        } else {
+                            KickReason::Kick
+                        };
+                        let duration = reason.cooldown();
+                        if target_connection.disconnect(reason) {
+                            admin.handle_kicked(
+                                &target_session.uuid,
+                                &target_connection.ip.to_string(),
+                                duration,
+                            );
                         }
-                        // M4: every production kick path goes through
-                        // `handleKicked(uuid, ip, duration)`; the official
-                        // AdminRequest kick uses `player.kick(reason)` with
-                        // duration 0, so no cooldown is registered.
-                        admin.handle_kicked(
-                            &target_session.uuid,
-                            &target_connection.ip.to_string(),
-                            std::time::Duration::ZERO,
-                        );
-                        let _ = admin.persist();
-                        // Dropping the sender makes the connection task exit.
-                        connections.remove(&target_connection_id);
                         info!(
                             "Admin {} {} player {}",
                             player.name,
@@ -1778,7 +1830,7 @@ pub async fn handle_tcp(
                         let trace =
                             encode_trace_info_frame(&target_session, &target_connection, &admin)?;
                         if let Some(connection) = connections
-                            .get(&(player.id - 1_000_000))
+                            .get(&connection_for_player(player.id))
                             .map(|connection| connection.clone())
                         {
                             enqueue_outbound(&connection, trace, false);
@@ -1817,16 +1869,7 @@ pub async fn handle_tcp(
                                 unit.team = team;
                             }
                         }
-                        if let Ok(snapshot) = encode_initial_entity_snapshot(
-                            &target_session,
-                            world.players.get(&target_session.unit_id).as_deref(),
-                        ) {
-                            if let Ok(frame) =
-                                frame_generated_packet(ENTITY_SNAPSHOT_PACKET_ID, &snapshot, true)
-                            {
-                                broadcast(&connections, frame);
-                            }
-                        }
+                        broadcast_player_snapshot(&target_session, &world, &connections)?;
                         world.persistence_dirty.store(true, Ordering::Relaxed);
                         info!(
                             "Admin {} switched {} to team {}",
@@ -1999,28 +2042,12 @@ pub async fn handle_tcp(
                     packet_type, peer
                 );
             }
+            // RequestWorld finishes the pre-join asset handshake. Connected
+            // clients already have a world and use the rate-limited /sync.
             Ok(Packet::Unknown {
                 id: REQUEST_WORLD_PACKET_ID,
                 ..
-            }) if joined => {
-                let template = network_template_with_plans(&world)?;
-                let player = session_player.as_ref().ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "RequestWorld before ConnectPacket")
-                })?;
-                let world_stream =
-                    crate::engine::world_stream::personalize_current_with_state_mode_and_rand(
-                        &template,
-                        player.id,
-                        &player.name,
-                        player.color,
-                        (player.x, player.y),
-                        world.game_state.wave.load(Ordering::Relaxed),
-                        *world.game_state.wave_time.read(),
-                        f64::from(*world.game_state.simulation_time.read()),
-                        world.game_state.extras.rand_seeds(),
-                    )?;
-                send_world_stream(&mut writer, &world_stream).await?;
-            }
+            }) if joined => {}
             Ok(Packet::Unknown {
                 id: REQUEST_ASSETS_PACKET_ID,
                 ..

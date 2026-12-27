@@ -2,6 +2,15 @@
 //! footprint helpers and the build/break scheduler + finish envelopes.
 //! The listener adapter re-exports these through crate::network::listener::*.
 
+pub(crate) mod cores;
+mod dismantle;
+mod player;
+mod queue;
+pub(crate) mod replacement;
+mod resources;
+pub(crate) mod sites;
+pub(crate) mod work;
+
 use crate::network::codec::Writes;
 use crate::network::economy::*;
 use crate::network::protocol::*;
@@ -21,16 +30,16 @@ use crate::network::buildings::placement as building_placement;
 use crate::network::buildings::plans::sync_unit_build_plans;
 use crate::network::combat::enemy::reregister_team_core;
 use crate::network::combat::unit_combat::invalidate_navigation_for_block;
-use crate::network::economy::TeamItemsMut;
+use crate::network::economy::inventory::owner_items_mut;
 use crate::network::units::unit_orders::unit_has_place_plan;
 use crate::network::units::unit_orders::{unit_construction_work, unit_within_build_range};
 use crate::network::wire::auth::{actor_action_allowed, player_team};
 use crate::network::wire::encode::frame_generated_packet;
 use crate::network::wire::persistence::{
-    encode_construct_finish, outbound_typeio_object, valid_build_position,
+    encode_construct_finish, outbound_typeio_object, valid_build_position, write_builder_ref,
 };
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
-use crate::state::game_state::{GameMode, GameState};
+use crate::state::game_state::GameState;
 use dashmap::DashMap;
 use std::time::Instant;
 
@@ -83,20 +92,10 @@ fn record_finish_enqueued() {
     tracing::trace!(target: "oxide::break_timing", "DeconstructFinish enqueued");
 }
 
-/// Official ConstructBlock.construct/deconstruct finish immediately when
-/// `state.rules.infiniteResources` or `team.rules().infiniteResources`
-/// holds (159.7 javap). `instantBuild` is the BuilderComp client drain
-/// (`instant && infiniteResources`), not this server-side finish gate —
-/// it is still honoured here so an explicit rules override can match
-/// editor-like placement. `GameMode::Sandbox` is not a short-circuit:
-/// the preset seeds these flags via `apply_game_mode_to_wave_rules`,
-/// and an admin with `allowEditRules` can turn `infiniteResources` off.
-pub(crate) fn construction_is_instant(world: &DynamicWorld, team: u8) -> bool {
-    let rules = world.wave_rules.read();
-    rules.instant_build
-        || rules.infinite_resources
-        || world.game_state.infinite_resources.load(Ordering::Relaxed)
-        || rules.team_rule(team).infinite_resources
+/// Only the global infinite-resources flag immediately finishes a live
+/// ConstructBuild. A team with free materials still works at its normal rate.
+fn construction_is_instant(world: &DynamicWorld) -> bool {
+    work::unrestricted(world)
 }
 
 /// Official `ConstructBlock` content ids: `build1`..`build16` are 5..=20.
@@ -148,31 +147,66 @@ fn upsert_construct_tile(
     previous: i16,
     progress: f32,
 ) {
+    install_construct(world, &work::Site::from(pending), previous, progress);
+}
+
+impl From<&PendingBuild> for work::Site {
+    fn from(p: &PendingBuild) -> Self {
+        Self {
+            position: p.position,
+            block: p.block,
+            rotation: p.rotation,
+            team: p.team,
+            occupied: p.occupied.clone(),
+            config: p.config.clone(),
+        }
+    }
+}
+
+/// Old checkpoints may contain queued requests without materialized sites.
+/// A save or join must not mutate tile state or advance building identities.
+pub(crate) fn pending_tile_snapshot(world: &DynamicWorld, p: &PendingBuild) -> DynamicTile {
+    construct_tile(
+        world,
+        &work::Site::from(p),
+        p.previous_block,
+        pending_construct_progress(world, p),
+    )
+}
+
+fn construct_tile(
+    world: &DynamicWorld,
+    pending: &work::Site,
+    previous: i16,
+    progress: f32,
+) -> DynamicTile {
     let progress = progress.clamp(0.0, 1.0);
     let previous = construct_previous_id(previous, pending.block);
     let construct = construct_block_id(pending.block);
     let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    if let Some(existing) = dynamic_at(world, pending.position) {
-        if !is_construct_block(existing.block) && existing.position == pending.position {
-            building_placement::remove_building_from_world(world, existing.position);
-        }
-    }
-    let mut tile = DynamicTile {
+    DynamicTile {
         position: pending.position,
         block: construct,
         rotation: pending.rotation % 4,
         team: pending.team,
+        config: pending.config.clone(),
         occupied: pending.occupied.clone(),
         health: crate::game::content::block_health(construct).max(1.0),
         production_progress: progress,
         stored_item: previous,
         stored_amount: i32::from(pending.block),
         payload_accum: construct_items_left(pending.block, progress, cost_mult),
-        generation: crate::network::world::next_building_generation(),
         ..DynamicTile::default()
-    };
-    tile.enabled = true;
+    }
+}
+
+fn install_construct(world: &DynamicWorld, pending: &work::Site, previous: i16, progress: f32) {
+    let mut tile = construct_tile(world, pending, previous, progress);
+    replacement::clear_covered(world, &pending.occupied);
+    tile.generation = crate::network::world::next_building_generation();
+    let construct = tile.block;
     world.tiles.insert(pending.position, tile);
+    crate::network::units::mining::update_ore_index(world, &pending.occupied, construct);
     for cell in &pending.occupied {
         world.tile_footprint.insert(*cell, pending.position);
     }
@@ -181,13 +215,11 @@ fn upsert_construct_tile(
 
 fn sync_construct_tile_progress(world: &DynamicWorld, position: i32, current: i16, progress: f32) {
     let progress = progress.clamp(0.0, 1.0);
-    let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    let accum = construct_items_left(current, progress, cost_mult);
     if let Some(mut tile) = world.tiles.get_mut(&position) {
         if is_construct_block(tile.block) {
             tile.production_progress = progress;
             tile.stored_amount = i32::from(current);
-            tile.payload_accum = accum;
+            world.persistence_dirty.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -201,46 +233,61 @@ fn remove_construct_tile(world: &DynamicWorld, position: i32, occupied: &[i32]) 
         return;
     }
     world.tiles.remove(&position);
+    replacement::mark_vacant(world, occupied);
+    crate::network::units::mining::update_ore_index(world, occupied, 0);
     for cell in occupied {
         world.tile_footprint.remove(cell);
     }
 }
 
-/// Returns the network template with the CURRENT live team build plans
-/// spliced into the team-blocks section. The official server writes the
-/// current `TeamData.plans` of every active team on each connection, so a
-/// late joiner must see ghost builds that appeared after hosting, not just
-/// the plans baked into the template at host time.
-///
-/// NOTE: must NOT take `persistence_lock` — `host_map` re-streams while
-/// already holding it (parking_lot mutexes are not reentrant). The plans are
-pub fn network_template_with_plans(world: &DynamicWorld) -> std::io::Result<Arc<Vec<u8>>> {
-    let rules = world.wave_rules.read().clone();
-    network_template_with_plans_and_rules(world, &rules)
+/// A map and the tile identities it contains. The stream can be reused
+/// when changing maps for all connected players.
+pub(crate) struct WorldProjection {
+    pub template: Arc<Vec<u8>>,
+    pub map: Arc<StreamMap>,
 }
 
-/// Like `network_template_with_plans`, but projects `rules` instead of the
-/// live `world.wave_rules`. Host-map restreams use this so a failure can
-/// abort before the first mutation without sending the old mode's Rules
-/// JSON. Live `SetMode` sends `Call.setRules` instead of rebuilding the
-/// world stream.
+pub fn network_template_with_plans(world: &DynamicWorld) -> std::io::Result<Arc<Vec<u8>>> {
+    Ok(project_world(world)?.template)
+}
+
+pub(crate) fn project_world(world: &DynamicWorld) -> std::io::Result<WorldProjection> {
+    let rules = world.wave_rules.read().clone();
+    project_with_rules(world, &rules)
+}
+
 pub(crate) fn network_template_with_plans_and_rules(
     world: &DynamicWorld,
     rules: &crate::network::units::WaveRules,
 ) -> std::io::Result<Arc<Vec<u8>>> {
+    Ok(project_with_rules(world, rules)?.template)
+}
+
+/// Read-only projection. Host changes can already hold the persistence
+/// mutex and block codecs can access other buildings.
+fn project_with_rules(
+    world: &DynamicWorld,
+    rules: &crate::network::units::WaveRules,
+) -> std::io::Result<WorldProjection> {
+    let (map, baseline) = crate::engine::save_io::network_map(world)?;
     let plans = world.team_build_plans.read().clone();
-    let patched =
-        crate::engine::world_stream::replace_team_blocks(&world.network_template, &plans)?;
-    // The Gamemode preset and the `rules` overrides only ever reached the
-    // authority's own WaveRules; the streamed template still carried the map
-    // file's rules, so a sandbox client kept `infiniteResources = false` and
-    // never predicted instant construction (ConstructBlock.construct only
-    // short-circuits under that flag).
-    let patched = crate::engine::world_stream::replace_rules(
+    let discovery = crate::network::fog::capture(world, rules)?;
+    let markers = world.strategy.markers.read().as_ref().map(|m| m.encode());
+    let patched = crate::engine::world_stream::replace_team_state(
+        &world.network_template,
+        &plans,
+        markers,
+        Some(map),
+        |raw| crate::engine::world_stream::exploration::replace(raw, discovery.as_deref()),
+    )?;
+    let template = crate::engine::world_stream::replace_rules(
         &patched,
         &crate::network::wire::bootstrap::client_visible_rules_json(world, rules)?,
     )?;
-    Ok(Arc::new(patched))
+    Ok(WorldProjection {
+        template: Arc::new(template),
+        map: Arc::new(baseline),
+    })
 }
 
 /// Mirrors the official `TeamData.plans.addFirst` when a construction begins
@@ -256,11 +303,8 @@ pub(crate) fn add_team_plan(
     let mut plans = world.team_build_plans.write();
     let teams = &mut plans.teams;
     if let Some(entry) = teams.iter_mut().find(|entry| entry.team == i32::from(team)) {
-        if !entry.plans.iter().any(|existing| {
-            existing.x == plan.x && existing.y == plan.y && existing.block == plan.block
-        }) {
-            entry.plans.push(plan);
-        }
+        entry.plans.retain(|b| b.x != plan.x || b.y != plan.y);
+        entry.plans.insert(0, plan);
     } else {
         teams.push(crate::engine::typeio::TeamPlans {
             team: i32::from(team),
@@ -292,19 +336,44 @@ pub(crate) fn remove_team_plan_from(
     entry.plans.len() != before
 }
 
-/// Mirrors the official removal of a `BlockPlan` once its building completes
-/// (BuildingComp.java:355-361) or the tile is broken (InputHandler break).
-/// The removal is scoped to a single `team`: every official caller iterates
-/// `player.team().data().plans` (InputHandler.deletePlans deletes only the
-/// acting player's own team plans), so one actor must never be able to erase
-/// another team's ghost plans.
+/// Player deletion and breaking refer to a single plan anchor. Placement
+/// has a separate overlap check that can retire several blueprints.
 pub(crate) fn remove_team_plan(world: &DynamicWorld, team: u8, x: i16, y: i16) {
     let mut plans = world.team_build_plans.write();
     let removed = remove_team_plan_from(&mut plans, team, x, y);
     drop(plans);
     if removed {
+        super::plans::clear_marker(world, team, x, y);
         world.persistence_dirty.store(true, Ordering::Relaxed);
     }
+}
+
+/// Only the currently controlled builder can lead another worker.
+/// Queued orders outside the pilot's range are inactive.
+pub(crate) fn active_player_plan(
+    world: &DynamicWorld,
+    team: u8,
+    pilot: &SessionPlayer,
+) -> Option<UnitBuildPlan> {
+    if player_team(world, pilot) != team
+        || (pilot.controlled_unit == ControlledUnit::Core
+            && world.players.get(&pilot.unit_id).is_some_and(|p| p.dead))
+    {
+        return None;
+    }
+    let body = player::Builder::resolve(world, pilot, team)?;
+    let plan = {
+        let queue = world.strategy.player_plans.get(&pilot.unit_id)?;
+        if queue.player != pilot.id
+            || queue.team != team
+            || !queue.updating
+            || queue.body != session_builder_ref(pilot)
+        {
+            return None;
+        }
+        queue.plans.first()?.clone()
+    };
+    (construction_is_instant(world) || body.distance(&plan).1).then_some(plan)
 }
 
 pub(crate) fn apply_build_plans(
@@ -316,6 +385,14 @@ pub(crate) fn apply_build_plans(
     update_building: bool,
 ) -> std::io::Result<()> {
     let _persistence_guard = world.persistence_lock.lock();
+    let tower = if let ControlledUnit::Building(pos) = player.controlled_unit {
+        let Some(t) = super::build_tower::pilot(world, pos, player) else {
+            return Ok(());
+        };
+        Some(t)
+    } else {
+        None
+    };
     player.building = update_building;
     let current: HashSet<_> = plans
         .iter()
@@ -330,57 +407,34 @@ pub(crate) fn apply_build_plans(
     if current.is_empty() {
         abort_dropped_player_plans(world, player, &current, out)?;
     }
+    let team = player_team(world, player);
+    let mut accepted = Vec::with_capacity(plans.len());
     for plan in plans {
-        let key = (plan.breaking, plan.position, plan.block);
-        let mut covered = false;
-        if plan.breaking {
-            if let Some(mut pending) = world.pending_breaks.iter_mut().find(|pending| {
-                pending.position == plan.position || pending.occupied.contains(&plan.position)
-            }) {
-                pending.last_seen = std::time::Instant::now();
-                pending.builder = player.clone();
-                covered = true;
+        if tower
+            .as_ref()
+            .is_some_and(|t| t.position == plan.position || t.occupied.contains(&plan.position))
+        {
+            continue;
+        }
+        if !valid_build_position(world, plan.position)
+            || (!plan.breaking && !(1..447).contains(&plan.block))
+        {
+            continue;
+        }
+        if !replacement::pending(world, team, plan) {
+            player
+                .active_plans
+                .remove(&(plan.breaking, plan.position, plan.block));
+            if !plan.breaking {
+                remove_team_plan(
+                    world,
+                    team,
+                    (plan.position >> 16) as i16,
+                    plan.position as i16,
+                );
             }
-        } else if let Some(mut pending) = world.pending_builds.get_mut(&plan.position) {
-            if pending.block == plan.block {
-                pending.rotation = plan.rotation % 4;
-                pending.config = plan.config.clone();
-                pending.last_seen = std::time::Instant::now();
-                pending.builder = player.clone();
-                covered = true;
-            }
-        }
-        if covered {
             continue;
         }
-        // A completed plan may remain in one or more late ClientSnapshots.
-        // NetServer skips it silently: ConstructFinish was already sent by
-        // finish_pending_build. Re-broadcasting a reliable finish on every
-        // snapshot creates an O(plans * snapshot-rate) queue storm that also
-        // delays the framework ping handled by this same connection task.
-        let tile_done = !plan.breaking
-            && world
-                .tiles
-                .get(&plan.position)
-                .is_some_and(|tile| tile.block == plan.block && tile.rotation == plan.rotation % 4);
-        if tile_done {
-            player.active_plans.remove(&key);
-            remove_team_plan(
-                world,
-                player_team(world, player),
-                (plan.position >> 16) as i16,
-                plan.position as i16,
-            );
-            continue;
-        }
-        if player.active_plans.contains(&key) {
-            // Not covered and not done: re-register below.
-            player.active_plans.remove(&key);
-        }
-        if !valid_build_position(world, plan.position) {
-            continue;
-        }
-
         // Official InputHandler.build/beginBreak run
         // `admins.allowAction(player, ActionType.placeBlock/breakBlock)`
         // before any plan is accepted (P0-4). The action carries the packed
@@ -415,37 +469,106 @@ pub(crate) fn apply_build_plans(
                 if let Ok(frame) =
                     frame_generated_packet(REMOVE_QUEUE_BLOCK_PACKET_ID, &payload, false)
                 {
-                    out.enqueue_to(player.id - 1_000_000, frame, true);
+                    out.enqueue_to(connection_for_player(player.id), frame, true);
                 }
             }
             continue;
         }
 
+        accepted.push(plan.clone());
+    }
+    sync_unit_build_plans(world, player, &accepted, update_building);
+    if world.player_sessions.contains_key(&player.unit_id) {
+        queue::receive(world, player, team, accepted, update_building);
+        return Ok(());
+    }
+    // A synchronous operation without a session has no future updates
+    // from a player controller. It can only start a site right now.
+    apply_authorized(world, player, &accepted, out, update_building)
+}
+
+fn apply_authorized(
+    world: &DynamicWorld,
+    player: &mut SessionPlayer,
+    plans: &[BuildPlan],
+    out: &dyn crate::network::outbound::FrameEmit,
+    update_building: bool,
+) -> std::io::Result<()> {
+    let team = player_team(world, player);
+    let body = player::Builder::resolve(world, player, team);
+    let unlimited = construction_is_instant(world);
+    for plan in plans {
+        let key = (plan.breaking, plan.position, plan.block);
+        if !update_building || !body.is_some_and(|body| unlimited || body.reaches(plan.position)) {
+            continue;
+        }
         if plan.breaking {
-            // Vanilla BuilderComp (UnitEntity, 159.7): if tile.build is already
-            // a ConstructBuild (BeginPlace), the unit calls ConstructBuild.deconstruct
-            // and does NOT Call.beginBreak. At progress <= deconstructThreshold
-            // (Block default 0f) or infiniteResources that immediately
-            // Call.deconstructFinish → tile.remove(). Skipping the breaking
-            // plan left the client's striped ConstructBlock in place with the
-            // red beam stuck on it.
-            if let Some(pending) = pending_build_covering(world, plan.position) {
-                abort_pending_construct(world, out, pending)?;
+            // BuilderComp works the existing ConstructBuild backwards. A
+            // second BeginBreak would replace it and reset its progress.
+            if let Some(mut pending) = pending_build_covering(world, plan.position) {
+                if pending.team != team {
+                    continue;
+                }
+                // Unpaid overlays in older checkpoints can have a pending
+                // record but still expose the previous building. There is
+                // no ConstructBuild to work backwards in that case.
+                let has_construct = world
+                    .tiles
+                    .get(&pending.position)
+                    .is_some_and(|tile| is_construct_block(tile.block));
+                if !has_construct
+                    || construction_is_instant(world)
+                    || pending_construct_progress(world, &pending) <= 0.0
+                {
+                    pending.builder = player.clone();
+                    abort_pending_construct(
+                        world,
+                        out,
+                        session_builder_ref(&pending.builder),
+                        pending,
+                    )?;
+                } else {
+                    player.active_plans.insert(key);
+                    pending.builder = player.clone();
+                    pending.last_seen = Instant::now();
+                    resources::direction(world, pending.position, true);
+                    pending.activity = BuildActivity::Deconstruct;
+                    pending.applied_assist = pending.assist_progress;
+                    world.pending_builds.insert(pending.position, pending);
+                }
                 continue;
             }
-            if world.pending_breaks.iter().any(|pending| {
+            if let Some(mut pending) = world.pending_breaks.iter_mut().find(|pending| {
                 pending.position == plan.position || pending.occupied.contains(&plan.position)
             }) {
+                if pending.team == team {
+                    player.active_plans.insert(key);
+                    pending.last_seen = Instant::now();
+                    pending.builder = player.clone();
+                }
                 continue;
             }
-            let removed_block = effective_block(world, plan.position);
+            let mut removed_block = effective_block(world, plan.position);
             if removed_block != 0 {
-                // SOL-002: only the owning team may demolish a building.
-                let owner = effective_building_team(world, plan.position);
-                if owner != 0 && owner != player_team(world, player) {
+                if !replacement::break_allowed(world, team, plan.position) {
                     continue;
                 }
                 let dynamic = dynamic_at(world, plan.position);
+                let mut resumed = false;
+                if let Some(t) = dynamic.as_ref().filter(|t| is_construct_block(t.block)) {
+                    let Ok(target) = i16::try_from(t.stored_amount) else {
+                        continue;
+                    };
+                    if t.team != team
+                        || !(1..447).contains(&target)
+                        || construct_block_id(target) != t.block
+                    {
+                        continue;
+                    }
+                    removed_block = target;
+                    resumed = true;
+                    resources::direction(world, t.position, true);
+                }
                 let origin = dynamic
                     .as_ref()
                     .map_or_else(|| base_origin(world, plan.position), |tile| tile.position);
@@ -470,14 +593,19 @@ pub(crate) fn apply_build_plans(
                 // Official Build.beginBreak always creates a ConstructBlock on
                 // the client before deconstructFinish. Skipping it leaves the
                 // local plan/beam stuck with no ConstructBuild to complete.
-                let payload = encode_begin_break(player, origin)?;
-                out.broadcast_critical(frame_generated_packet(
-                    BEGIN_BREAK_PACKET_ID,
-                    &payload,
-                    false,
-                )?);
+                if !resumed {
+                    let payload =
+                        encode_begin_break(session_builder_ref(player), pending.team, origin)?;
+                    out.broadcast_critical(frame_generated_packet(
+                        BEGIN_BREAK_PACKET_ID,
+                        &payload,
+                        false,
+                    )?);
+                }
                 record_break_plan_seen();
-                if construction_is_instant(world, pending.team) {
+                if construction_is_instant(world)
+                    || crate::game::content::block_stats(pending.block).instant_deconstruct
+                {
                     if let Err(err) = finish_pending_break(world, out, pending) {
                         warn!("Could not finish instant sandbox deconstruction: {}", err);
                     }
@@ -494,17 +622,28 @@ pub(crate) fn apply_build_plans(
                 );
                 player.active_plans.insert(key);
             }
-        } else if world.wave_rules.read().block_banned(plan.block) {
-            debug!(
-                "Rejected banned block {} at {:?}",
-                plan.block,
-                (plan.position >> 16, plan.position as i16)
-            );
-            continue;
-        } else if crate::game::content::is_player_buildable(
-            plan.block,
-            *world.game_state.mode.read() == GameMode::Sandbox,
-        ) {
+        } else if let Some(mut pending) = world.pending_builds.get_mut(&plan.position) {
+            if pending.team == team && pending.block == plan.block {
+                player.active_plans.insert(key);
+                pending.rotation = plan.rotation % 4;
+                pending.config = plan.config.clone();
+                pending.last_seen = Instant::now();
+                pending.builder = player.clone();
+                pending.activity = BuildActivity::Place;
+                drop(pending);
+                resources::direction(world, plan.position, false);
+                if let Some(mut tile) = world.tiles.get_mut(&plan.position) {
+                    if is_construct_block(tile.block) {
+                        tile.rotation = plan.rotation % 4;
+                        tile.config = plan.config.clone();
+                    }
+                }
+            }
+        } else if sites::visible(world, team, plan.block) {
+            if player::resume(world, player, team, plan) {
+                player.active_plans.insert(key);
+                continue;
+            }
             let Some(occupied) = block_footprint(world, plan.position, plan.block) else {
                 continue;
             };
@@ -512,22 +651,17 @@ pub(crate) fn apply_build_plans(
             // `TeamData.plans`); the finished tile, the consumed build cost
             // and the ghost plan all use this team (survival/attack == 1).
             let placing_team = player_team(world, player);
-            let mut team_building_count = live_team_building_count(world, placing_team, plan.block);
-            let replacing_same = occupied.iter().any(|&pos| {
-                world
-                    .tiles
-                    .get(&pos)
-                    .is_some_and(|t| t.block == plan.block && t.team == placing_team)
-            }) || occupied.iter().any(|&pos| {
-                let origin = base_origin(world, pos);
-                world
-                    .base_buildings
-                    .get(&origin)
-                    .is_some_and(|b| b.block == plan.block && b.team == placing_team)
-            });
-            if replacing_same && team_building_count > 0 {
-                team_building_count -= 1;
+            if !sites::terrain(
+                world,
+                placing_team,
+                plan.block,
+                plan.position,
+                plan.rotation % 4,
+                &occupied,
+            ) {
+                continue;
             }
+            let team_building_count = live_team_building_count(world, placing_team, plan.block);
             if world.wave_rules.read().is_over_placement_limit(
                 plan.block,
                 team_building_count,
@@ -547,117 +681,31 @@ pub(crate) fn apply_build_plans(
                 continue;
             }
             let rotation = plan.rotation % 4;
-            let existing_block = effective_block(world, plan.position);
-            let existing_team = effective_building_team(world, plan.position);
-            let same_block_and_team = existing_block == plan.block && existing_team == placing_team;
-            if same_block_and_team && crate::game::content::block_placement(plan.block).quick_rotate
-            {
-                let existing_rotation = dynamic_at(world, plan.position)
-                    .map(|t| t.rotation)
-                    .or_else(|| {
-                        let x = (plan.position >> 16) as i16 as i32;
-                        let y = plan.position as i16 as i32;
-                        if x >= 0 && y >= 0 && x < world.width && y < world.height {
-                            let index = (y * world.width + x) as usize;
-                            world.tile_data.get(index).map(|d| d & 3)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(0);
-                if existing_rotation != rotation {
-                    if let Some(mut tile) = world.tiles.get_mut(&plan.position) {
-                        tile.rotation = rotation;
-                    } else {
-                        let origin = base_origin(world, plan.position);
-                        world.base_buildings.remove(&origin);
-                        let generation = crate::network::world::assign_new_building_generation(
-                            world,
-                            plan.position,
-                        );
-                        world.tiles.insert(
-                            plan.position,
-                            DynamicTile {
-                                logic_control: None,
-                                payload_inventory: Vec::new(),
-                                position: plan.position,
-                                block: plan.block,
-                                rotation,
-                                team: placing_team,
-                                config: plan.config.clone(),
-                                enabled: true,
-                                message: None,
-                                occupied: occupied.clone(),
-                                stored_item: -1,
-                                stored_amount: 0,
-                                production_progress: 0.0,
-                                transport_progress: 0.0,
-                                ammo_units: 0.0,
-                                inventory: Vec::new(),
-                                power_stored: 0.0,
-                                power_links: Vec::new(),
-                                liquid_inventory: Vec::new(),
-                                stored_liquid: -1,
-                                liquid_amount: 0.0,
-                                output_liquid_amount: 0.0,
-                                junction_items: Vec::new(),
-                                mass_driver_incoming: Vec::new(),
-                                mass_driver_rotation: 90.0,
-                                mass_driver_waiting: Vec::new(),
-                                payload: None,
-                                payload_progress: 0.0,
-                                payload_rotation: 0.0,
-                                payload_accum: Vec::new(),
-                                health: crate::game::content::block_health(plan.block),
-                                door_open: false,
-                                shield: 0.0,
-                                light_color: -1_900_545,
-                                memory: Vec::new(),
-                                duct_rec_dir: 0,
-                                unloader_offset: 0,
-                                conveyor_items: Vec::new(),
-                                factory_command: None,
-                                stack_state: 0,
-                                stack_link: -1,
-                                stack_cooldown: 0.0,
-                                generation,
-                            },
-                        );
-                    }
-                    building_placement::after_placement(world, plan.position, &plan.config);
-                    let payload = encode_begin_place_for_unit(
-                        session_builder_unit_id(player),
-                        plan.position,
-                        plan.block,
-                        rotation,
-                        placing_team,
-                        &[0],
-                    )?;
-                    out.broadcast_critical(frame_generated_packet(
-                        BEGIN_PLACE_PACKET_ID,
-                        &payload,
-                        false,
-                    )?);
-                    remove_team_plan(
-                        world,
-                        placing_team,
-                        (plan.position >> 16) as i16,
-                        plan.position as i16,
-                    );
-                    world.persistence_dirty.store(true, Ordering::Relaxed);
-                }
+            if !replacement::fits(
+                world,
+                placing_team,
+                plan.position,
+                plan.block,
+                rotation,
+                &occupied,
+            ) {
                 continue;
             }
-            let replaceable =
-                placement_footprint_is_replaceable(world, &occupied, plan.block, placing_team);
-            if !replaceable {
-                let existing = dynamic_at(world, plan.position);
-                debug!(
-                    "Rejected non-replaceable placement: requested={}, dynamic={:?}, base={}",
-                    plan.block,
-                    existing,
-                    base_block(world, plan.position)
-                );
+            if work::occupied_by_ground_unit(world, plan.position, plan.block) {
+                continue;
+            }
+            if replacement::reuse(
+                world,
+                out,
+                session_builder_ref(player),
+                placing_team,
+                plan.position,
+                plan.block,
+                rotation,
+            )? {
+                continue;
+            }
+            if !player::stocked(world, placing_team, plan.block, &world.wave_rules.read()) {
                 continue;
             }
             let previous_block = effective_block(world, plan.position);
@@ -680,11 +728,12 @@ pub(crate) fn apply_build_plans(
                 last_seen: std::time::Instant::now(),
                 assist_progress: 0.0,
                 remaining_ticks: 0.0,
+                activity: crate::network::world::BuildActivity::Place,
                 applied_assist: 0.0,
             };
             world.pending_builds.insert(plan.position, pending.clone());
             // Official Build.beginPlace always places a ConstructBlock, even
-            // when rules.instantBuild finishes the same tick. The client
+            // when infinite resources finish it the same tick. The client
             // BuilderComp waits for that tile; ConstructFinish alone leaves
             // the build beam stuck on a plan that never initializes.
             let payload = encode_begin_place(player, &pending)?;
@@ -693,7 +742,9 @@ pub(crate) fn apply_build_plans(
                 &payload,
                 false,
             )?);
-            if construction_is_instant(world, placing_team) {
+            if construction_is_instant(world)
+                || crate::game::content::block_placement(plan.block).instant_build
+            {
                 if let Err(err) = finish_pending_build(world, out, pending) {
                     warn!("Could not finish instant sandbox placement: {}", err);
                 }
@@ -717,7 +768,6 @@ pub(crate) fn apply_build_plans(
             player.active_plans.insert(key);
         }
     }
-    sync_unit_build_plans(world, player, plans, update_building);
     Ok(())
 }
 
@@ -777,14 +827,12 @@ fn pending_build_covering(world: &DynamicWorld, position: i32) -> Option<Pending
     })
 }
 
-/// Cancel an in-progress / stuck ConstructBlock the way vanilla
-/// `ConstructBuild.deconstruct` does when progress is already at or below
-/// `deconstructThreshold` (0): `Call.deconstructFinish(tile, current, unit)`
-/// then `tile.remove()`. Items were never consumed (`checkRequired` failed
-/// or the plan never finished), so there is no refund.
+/// Finalize a reverse build at zero progress. Only the ConstructBlock
+/// belongs to this operation, never a previous building at the same origin.
 fn abort_pending_construct(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
+    by: BuilderRef,
     pending: PendingBuild,
 ) -> std::io::Result<()> {
     if world.pending_builds.remove(&pending.position).is_none() {
@@ -799,7 +847,7 @@ fn abort_pending_construct(
     world.persistence_dirty.store(true, Ordering::Relaxed);
     remove_construct_tile(world, pending.position, &pending.occupied);
     let payload = encode_deconstruct_finish(
-        &pending.builder,
+        by,
         &PendingBreak {
             position: pending.position,
             block: pending.block,
@@ -839,6 +887,16 @@ fn abort_dropped_player_plans(
         let Some((_, dropped)) = world.pending_builds.remove(&position) else {
             continue;
         };
+        if pending_construct_progress(world, &dropped) > 0.0 {
+            world.pending_builds.insert(
+                position,
+                PendingBuild {
+                    activity: BuildActivity::Idle,
+                    ..dropped
+                },
+            );
+            continue;
+        }
         remove_construct_tile(world, position, &dropped.occupied);
         remove_team_plan(
             world,
@@ -866,9 +924,7 @@ fn abort_dropped_player_plans(
         .map(|pending| pending.position)
         .collect();
     for position in dropped_breaks {
-        // The server tile is still the original block (BeginBreak only
-        // creates a ConstructBuild on the client). Dropping the pending
-        // without DeconstructFinish leaves the building in place.
+        // A materialized site keeps its partial work when this worker leaves.
         world.pending_breaks.remove(&position);
     }
     Ok(())
@@ -924,11 +980,7 @@ pub(crate) fn consume_requirements_impl(
             )
         })
         .collect();
-    let mut items = if team == 1 {
-        TeamItemsMut::Legacy(state.core_items.write())
-    } else {
-        TeamItemsMut::Team(state.team_items.entry(team).or_insert_with(|| vec![0; 22]))
-    };
+    let mut items = owner_items_mut(state, team);
     if scaled
         .iter()
         .any(|(item, amount)| items.get(*item).is_none_or(|stored| stored < amount))
@@ -955,12 +1007,9 @@ pub(crate) fn refund_requirements_for(world: &DynamicWorld, team: u8, block: i16
     {
         return;
     }
+    let refund_multiplier =
+        rules.deconstruct_refund_multiplier.max(0.0) * rules.build_cost_multiplier.max(0.0);
     drop(rules);
-    let refund_multiplier = world
-        .wave_rules
-        .read()
-        .deconstruct_refund_multiplier
-        .max(0.0);
     for (item, amount) in crate::game::content::block_requirements(block) {
         crate::network::core_inventory::deposit_core_items(
             world,
@@ -987,15 +1036,14 @@ pub(crate) fn refund_requirements_impl(
     {
         return;
     }
-    let mut items = if team == 1 {
-        TeamItemsMut::Legacy(state.core_items.write())
-    } else {
-        TeamItemsMut::Team(state.team_items.entry(team).or_insert_with(|| vec![0; 22]))
-    };
+    let mut items = owner_items_mut(state, team);
     for (item, amount) in crate::game::content::block_requirements(block) {
         if let Some(stored) = items.get_mut(*item) {
             let refund_multiplier = rules
-                .map(|rules| rules.deconstruct_refund_multiplier.max(0.0))
+                .map(|rules| {
+                    rules.deconstruct_refund_multiplier.max(0.0)
+                        * rules.build_cost_multiplier.max(0.0)
+                })
                 .unwrap_or(0.5);
             *stored =
                 stored.saturating_add((*amount as f32 * refund_multiplier).round().max(0.0) as i32);
@@ -1068,23 +1116,67 @@ pub(crate) fn block_footprint_in(
     Some(positions)
 }
 
-pub(crate) fn dynamic_at(world: &DynamicWorld, position: i32) -> Option<DynamicTile> {
-    // Round 74d: O(1) path — exact origin first, then the per-tick
-    // footprint index. The linear scan only remains as a fallback for
-    // worlds that were never ticked (unit tests) or for tiles placed since
-    // the last index rebuild. The legacy version scanned every live tile
-    // per lookup, which made the logistics tick 20-32 ms with ~360 tiles.
-    if let Some(tile) = world.tiles.get(&position) {
-        // Exact origin match (pass 1 and pass 2 of the legacy scan both
-        // returned it, live or destroyed).
-        return Some(tile.clone());
-    }
-    if let Some(origin) = world.tile_footprint.get(&position) {
-        if let Some(tile) = world.tiles.get(&origin) {
-            if tile.block != 0 {
-                return Some(tile.clone());
+/// Publish a complete origin index before simulating any building. Keep
+/// deletions separate since they hide the original map but do not occupy
+/// a placement site. A checkpoint load can temporarily leave the index
+/// incomplete while the new tiles are installed.
+pub(crate) fn rebuild_footprints(world: &DynamicWorld) {
+    *world.strategy.indexed_deletions.write() = None;
+    world.tile_footprint.clear();
+    let mut removed = std::collections::HashMap::new();
+    for tile in world.tiles.iter() {
+        if tile.block == 0 {
+            for &cell in &tile.occupied {
+                if cell != tile.position {
+                    removed.insert(cell, tile.position);
+                }
+            }
+        } else {
+            for &cell in &tile.occupied {
+                world.tile_footprint.insert(cell, tile.position);
             }
         }
+    }
+    *world.strategy.indexed_deletions.write() = Some(removed);
+}
+
+pub(super) fn index_deletion(world: &DynamicWorld, origin: i32, cells: &[i32]) {
+    if cells.len() <= 1 {
+        return;
+    }
+    if let Some(removed) = world.strategy.indexed_deletions.write().as_mut() {
+        for &cell in cells {
+            if cell != origin {
+                removed.insert(cell, origin);
+            }
+        }
+    }
+}
+
+pub(crate) fn dynamic_at(world: &DynamicWorld, position: i32) -> Option<DynamicTile> {
+    if let Some(tile) = world.tiles.get(&position) {
+        return Some(tile.clone());
+    }
+    let origin = world.tile_footprint.get(&position).map(|p| *p);
+    if let Some(origin) = origin {
+        if let Some(tile) = world.tiles.get(&origin).filter(|t| t.block != 0) {
+            return Some(tile.clone());
+        }
+    }
+    // After publication an absent cell is a genuine miss. Resolve a
+    // removed proxy only if its tombstone still covers the queried cell.
+    let indexed = world
+        .strategy
+        .indexed_deletions
+        .read()
+        .as_ref()
+        .map(|m| m.get(&position).copied());
+    if let Some(deleted) = indexed {
+        return world
+            .tiles
+            .get(&deleted?)
+            .filter(|t| t.block == 0 && t.occupied.contains(&position))
+            .map(|t| t.clone());
     }
     world.tiles.iter().find_map(|tile| {
         (tile.position == position || tile.occupied.contains(&position))
@@ -1113,6 +1205,11 @@ pub(crate) fn effective_building_team(world: &DynamicWorld, position: i32) -> u8
                 .base_buildings
                 .get(&origin)
                 .map(|building| building.team)
+                .or_else(|| {
+                    matches!(base_block(world, origin), 339..=344)
+                        .then(|| core_team_at_position(world, origin))
+                        .flatten()
+                })
         })
         .unwrap_or(0)
 }
@@ -1142,26 +1239,7 @@ pub(crate) fn live_team_building_count(world: &DynamicWorld, team: u8, block: i1
     count
 }
 
-pub(crate) fn placement_footprint_is_replaceable(
-    world: &DynamicWorld,
-    occupied: &[i32],
-    new_block: i16,
-    team: u8,
-) -> bool {
-    let derelict_repair = world.wave_rules.read().derelict_repair;
-    occupied.iter().all(|position| {
-        if dynamic_at(world, *position).is_some_and(|tile| is_construct_block(tile.block)) {
-            return true;
-        }
-        let existing = effective_block(world, *position);
-        let existing_team = effective_building_team(world, *position);
-        existing == 0
-            || ((existing_team == team || (existing_team == 0 && derelict_repair))
-                && crate::game::content::block_can_replace(new_block, existing))
-    })
-}
-
-fn building_world_center(position: i32, block: i16) -> (f32, f32) {
+pub(crate) fn building_world_center(position: i32, block: i16) -> (f32, f32) {
     let tx = (position >> 16) as i16 as f32;
     let ty = position as i16 as f32;
     let size = f32::from(crate::game::content::block_size(block));
@@ -1183,13 +1261,17 @@ pub(crate) fn placement_blocked_by_cores(
     let (px, py) = building_world_center(position, block);
     if rules.polygon_core_protection {
         let mut closest: Option<(u8, f32)> = None;
-        for other in crate::network::world::registered_core_teams(world) {
+        let mut owners = crate::network::world::registered_core_teams(world);
+        world.strategy.core_order.sort(&mut owners);
+        for other in owners {
             if !rules.team_rule(other).protect_cores {
                 continue;
             }
             for core in crate::network::world::team_core_snapshot(world, other) {
                 let (cx, cy) = building_world_center(core.position, core.block);
-                let dist2 = (cx - px).hypot(cy - py);
+                let dx = cx - px;
+                let dy = cy - py;
+                let dist2 = dx * dx + dy * dy;
                 if closest.is_none_or(|(_, best)| dist2 < best) {
                     closest = Some((other, dist2));
                 }
@@ -1204,30 +1286,46 @@ pub(crate) fn placement_blocked_by_cores(
                 continue;
             }
             let radius = rules.enemy_core_radius_for(other);
-            if radius <= 0.0 {
+            if !rules.team_rule(other).protect_cores {
                 continue;
             }
             for core in crate::network::world::team_core_snapshot(world, other) {
                 let (cx, cy) = building_world_center(core.position, core.block);
-                if (cx - px).hypot(cy - py) <= radius + 8.0 {
+                if crate::game::within(cx, cy, px, py, radius + 8.) {
                     return true;
                 }
             }
         }
     }
     if rules.place_range_check {
-        const PLACE_OVERLAP: f32 = 54.0;
-        for tile in world.tiles.iter() {
-            if tile.team == team || tile.team == 0 || tile.block == 0 {
-                continue;
+        let spec = crate::game::content::block_placement(block);
+        let x = (position >> 16) as f32 * 8. + f32::from(spec.size);
+        let y = f32::from(position as i16) * 8. + f32::from(spec.size);
+        let conflicts = |owner: u8, pos: i32, kind: i16| {
+            if owner == team
+                || (owner == 0 && !rules.core_capture)
+                || kind <= 0
+                || !rules.team_rule(owner).check_placement
+                || !crate::game::content::block_stats(kind).targetable
+            {
+                return false;
             }
-            if !rules.team_rule(tile.team).check_placement {
-                continue;
-            }
-            let (ex, ey) = building_world_center(tile.position, tile.block);
-            if (ex - px).hypot(ey - py) <= PLACE_OVERLAP {
-                return true;
-            }
+            let (cx, cy) = building_world_center(pos, kind);
+            let half = f32::from(crate::game::content::block_size(kind)) * 4.;
+            let dx = cx - x;
+            let dy = cy - y;
+            (dx * dx + dy * dy).sqrt() - half < spec.overlap + 4.
+        };
+        if world
+            .tiles
+            .iter()
+            .any(|t| conflicts(t.team, t.position, t.block))
+            || world
+                .base_buildings
+                .iter()
+                .any(|t| conflicts(t.team, t.position, t.block))
+        {
+            return true;
         }
     }
     false
@@ -1258,20 +1356,14 @@ pub(crate) fn effective_block(world: &DynamicWorld, position: i32) -> i16 {
 
 /// Registers a construction plan whose work is advanced by the world loop
 /// (SOL-003). Official BuilderComp.update: progress scales with
-/// `state.rules.buildSpeed(team)`; instantBuild completes immediately.
+/// `state.rules.buildSpeed(team)` and the unit currently doing the work.
 /// The build only advances while the placing player is active
 /// (`last_seen` refreshed by their updates) or builder units assist.
 pub(crate) fn schedule_build(world: &DynamicWorld, pending: &PendingBuild) {
-    const ALPHA_BUILD_SPEED: f32 = 0.5;
-    // Vanilla `ConstructBuild.buildCost = block.buildTime * buildCostMultiplier`.
-    // `simulate_constructions` applies `Rules.buildSpeed(team)` as work per
-    // tick, so remaining must NOT be pre-divided by that multiplier.
-    let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    let remaining = if construction_is_instant(world, pending.team) {
+    let remaining = if construction_is_instant(world) {
         0.0
     } else {
-        (crate::game::content::block_build_time(pending.block) * cost_mult / ALPHA_BUILD_SPEED)
-            .max(1.0)
+        construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier)
     };
     if let Some(mut build) = world.pending_builds.get_mut(&pending.position) {
         build.remaining_ticks = remaining;
@@ -1282,7 +1374,16 @@ pub(crate) fn schedule_build(world: &DynamicWorld, pending: &PendingBuild) {
 /// `BuilderComp` drops the plan when `cb.current != plan.block`; the
 /// snapshot must therefore carry the target id and a 0..=1 progress.
 pub(crate) fn pending_construct_progress(world: &DynamicWorld, pending: &PendingBuild) -> f32 {
-    construct_progress_from_remaining(world, pending.block, pending.remaining_ticks)
+    world
+        .tiles
+        .get(&pending.position)
+        .filter(|tile| {
+            is_construct_block(tile.block) && tile.stored_amount == i32::from(pending.block)
+        })
+        .map_or_else(
+            || construct_progress_from_remaining(world, pending.block, pending.remaining_ticks),
+            |tile| tile.production_progress,
+        )
 }
 
 fn construct_progress_from_remaining(
@@ -1290,25 +1391,33 @@ fn construct_progress_from_remaining(
     block: i16,
     remaining_ticks: f32,
 ) -> f32 {
-    const ALPHA_BUILD_SPEED: f32 = 0.5;
-    let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    let total =
-        (crate::game::content::block_build_time(block) * cost_mult / ALPHA_BUILD_SPEED).max(1.0);
+    let total = construction_ticks(block, world.wave_rules.read().build_cost_multiplier);
     (1.0 - remaining_ticks / total).clamp(0.0, 1.0)
+}
+
+/// Remaining work is measured in Alpha ticks. Team speed scales the
+/// work performed per tick and must not also scale the initial cost.
+pub(crate) fn construction_ticks(block: i16, cost_multiplier: f32) -> f32 {
+    const ALPHA_BUILD_SPEED: f32 = 0.5;
+    (crate::game::content::block_build_time(block) * cost_multiplier.max(0.0) / ALPHA_BUILD_SPEED)
+        .max(1.0)
 }
 
 /// Deconstruct progress starts at 1 and falls as `remaining_ticks` drops.
 pub(crate) fn pending_break_progress(world: &DynamicWorld, pending: &PendingBreak) -> f32 {
-    const ALPHA_BUILD_SPEED: f32 = 0.5;
-    let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-    let total = (crate::game::content::block_build_time(pending.block) * cost_mult
-        / ALPHA_BUILD_SPEED)
-        .max(1.0);
-    (pending.remaining_ticks / total).clamp(0.0, 1.0)
+    let total = construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier);
+    world
+        .tiles
+        .get(&pending.position)
+        .filter(|t| is_construct_block(t.block) && t.stored_amount == i32::from(pending.block))
+        .map_or_else(
+            || (pending.remaining_ticks / total).clamp(0.0, 1.0),
+            |t| t.production_progress,
+        )
 }
 
 /// Advances every registered construction by `delta` game ticks (SOL-003):
-/// the placing player's active presence (`last_seen` within 300 ms) and any
+/// the placing player's active presence and any
 /// builder-unit assist both contribute. Completed plans finish through
 /// `finish_pending_build`. Runs inside the world loop, so pause and --tps
 /// govern construction like the official server.
@@ -1317,82 +1426,152 @@ pub(crate) fn simulate_constructions(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
+    let rules = world.wave_rules.read().clone();
+    let mut changed = queue::advance(world, out, &rules, delta_ticks);
     let keys: Vec<i32> = world
         .pending_builds
         .iter()
         .map(|build| *build.key())
         .collect();
-    let mut changed = false;
-    let rules = world.wave_rules.read().clone();
+
     for key in keys {
-        let any_unit_plan = world
-            .enemies
-            .iter()
-            .any(|unit| unit.update_building && unit_has_place_plan(&unit, key));
-        let unit_work: f32 = world
-            .enemies
-            .iter()
-            .filter(|unit| {
-                unit.update_building
-                    && unit_has_place_plan(unit, key)
-                    && unit_within_build_range(unit, key)
-            })
-            .map(|unit| unit_construction_work(&unit, delta_ticks))
-            .sum();
-        let mut ready = false;
-        let Some((build_team, builder, last_seen)) = world
-            .pending_builds
-            .get(&key)
-            .map(|build| (build.team, build.builder.clone(), build.last_seen))
-        else {
+        let Some(mut pending) = world.pending_builds.get(&key).map(|entry| entry.clone()) else {
             continue;
         };
-        let infinite_now = construction_is_instant(world, build_team);
-        let speed = delta_ticks.max(0.0) * rules.build_speed_for(build_team).max(0.0);
-        let player_work = player_plan_work(world, &builder, key, last_seen, infinite_now, speed);
-        if let Some(mut build) = world.pending_builds.get_mut(&key) {
-            if infinite_now {
-                build.remaining_ticks = 0.0;
-            }
-            let mut work = if any_unit_plan {
-                unit_work + player_work
-            } else {
-                player_work
-            };
-            let assist_work = (build.assist_progress - build.applied_assist).max(0.0);
-            build.applied_assist += assist_work;
-            work += assist_work;
-            build.remaining_ticks = (build.remaining_ticks - work).max(0.0);
-            changed = true;
-            if build.remaining_ticks <= 0.0 {
-                ready = true;
-            }
-            let remaining = build.remaining_ticks;
-            let current = build.block;
-            drop(build);
-            sync_construct_tile_progress(
-                world,
-                key,
-                current,
-                construct_progress_from_remaining(world, current, remaining),
-            );
+        if pending.activity == BuildActivity::Idle {
+            continue;
         }
-        if ready {
-            if let Some(pending) = world.pending_builds.get(&key).map(|b| b.clone()) {
-                if let Err(err) = finish_pending_build(world, out, pending) {
-                    warn!("Could not finish pending construction: {}", err);
-                }
-            }
+        let reverse = pending.activity == BuildActivity::Deconstruct;
+        let instant = construction_is_instant(world);
+        let speed = delta_ticks.max(0.0) * rules.build_speed_for(pending.team).max(0.0);
+        let managed = world
+            .strategy
+            .player_plans
+            .contains_key(&pending.builder.unit_id);
+        let contribution = if managed {
+            0.
+        } else {
+            player_plan_work(
+                world,
+                &pending.builder,
+                key,
+                pending.last_seen,
+                instant,
+                speed,
+            )
+        };
+        let mut help = 0.;
+        if !reverse {
+            help += world
+                .enemies
+                .iter()
+                .filter(|unit| {
+                    unit.team == pending.team
+                        && pending.builder.controlled_unit.standard_id() != Some(unit.id)
+                        && !matches!(unit.authority, UnitAuthority::Player { .. })
+                        && unit.update_building
+                        // A command builder already credited this ghost during
+                        // its construction phase, before selecting a new plan.
+                        && !world.game_state.extras.builders.contains_key(&unit.id)
+                        && unit_has_place_plan(unit, key)
+                        && unit_within_build_range(unit, key)
+                })
+                .map(|unit| unit_construction_work(&unit, delta_ticks))
+                .sum::<f32>()
+                * rules.build_speed_for(pending.team);
+            help += (pending.assist_progress - pending.applied_assist).max(0.0);
+        }
+        pending.applied_assist = pending.assist_progress;
+        if !managed || help > 0. {
+            changed |= advance_site(
+                world,
+                out,
+                pending,
+                &rules,
+                work::Turn::Player(contribution),
+                help,
+            );
         }
     }
     changed
 }
 
-/// Work the placing player contributes this tick. A live `player_sessions`
-/// row used to zero this when `ClientSnapshot.isBuilding` decoded false while
-/// the plan was still in the queue — the Alpha beam stayed on a conveyor
-/// ghost. `last_seen` is refreshed by every snapshot that still carries the
-/// plan. A live row must not be stricter than the no-session fallback.
+/// All contributors use the same fractional progress, payment and finish
+/// path. A builder acts once for its own turn. Helpers supply only the
+/// work that their controllers left on this site.
+fn advance_site(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    mut pending: PendingBuild,
+    rules: &WaveRules,
+    turn: work::Turn,
+    help: f32,
+) -> bool {
+    let key = pending.position;
+    let mut changed = false;
+    let reverse = pending.activity == BuildActivity::Deconstruct;
+    let instant = construction_is_instant(world);
+    let (by, body, contribution) = turn.resolve(world, &pending.builder, pending.team, rules);
+    let total = construction_ticks(pending.block, rules.build_cost_multiplier);
+    let before = pending.remaining_ticks;
+    let work = body.map_or(0., |u| u.rate() * contribution) + help;
+    let progress = if instant {
+        pending.remaining_ticks = if reverse { total } else { 0.0 };
+        if reverse {
+            0.
+        } else {
+            1.
+        }
+    } else {
+        let cost =
+            crate::game::content::block_build_time(pending.block) * rules.build_cost_multiplier;
+        let increment = if contribution > 0. {
+            body.map_or(0., |u| u.increment(cost, contribution))
+        } else {
+            0.
+        } + help / total;
+        if let Some(value) = resources::advance(world, &pending, rules, increment) {
+            pending.remaining_ticks = total * (1. - value);
+            value
+        } else {
+            // Compatibility for pre-materialized scheduler rows.
+            pending.remaining_ticks = if reverse {
+                (before + work).min(total)
+            } else {
+                (before - work).max(0.)
+            };
+            (1. - pending.remaining_ticks / total).clamp(0., 1.)
+        }
+    };
+    let ready = if reverse {
+        progress <= 0.0
+    } else {
+        pending.remaining_ticks <= 0.0
+    };
+    if before != pending.remaining_ticks {
+        if let Some(mut build) = world.pending_builds.get_mut(&key) {
+            build.remaining_ticks = pending.remaining_ticks;
+            build.applied_assist = pending.applied_assist;
+        }
+        sync_construct_tile_progress(world, key, pending.block, progress);
+        changed = true;
+    }
+    if ready {
+        let result = if reverse {
+            abort_pending_construct(world, out, by, pending)
+        } else {
+            finish_pending_build_as(world, out, pending, by)
+        };
+        if let Err(err) = result {
+            warn!("Could not finish construction at {}: {}", key, err);
+        }
+        changed = true;
+    }
+    changed
+}
+
+/// A legacy pending operation may predate the client queue or come from
+/// a stand-alone world. Live queues account for their own individual turns.
 fn player_plan_work(
     world: &DynamicWorld,
     builder: &SessionPlayer,
@@ -1438,6 +1617,16 @@ pub(crate) fn finish_pending_build(
     out: &dyn crate::network::outbound::FrameEmit,
     pending: PendingBuild,
 ) -> std::io::Result<()> {
+    let by = session_builder_ref(&pending.builder);
+    finish_pending_build_as(world, out, pending, by)
+}
+
+fn finish_pending_build_as(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    pending: PendingBuild,
+    by: BuilderRef,
+) -> std::io::Result<()> {
     // No persistence_lock here: every caller (the world loop, apply_build_plans)
     // already holds it, and parking_lot mutexes are not reentrant — taking it
     // again deadlocked the loop the first time a plan completed (SOL-003).
@@ -1468,51 +1657,23 @@ pub(crate) fn finish_pending_build(
         world.pending_builds.insert(pending.position, pending);
         return Ok(());
     }
-    let replaceable =
-        placement_footprint_is_replaceable(world, &pending.occupied, pending.block, pending.team);
-    if !replaceable
-        || !consume_requirements_for(
-            &world.game_state,
-            &world.wave_rules.read(),
-            pending.team,
-            pending.block,
-        )
-    {
+    let replaceable = replacement::fits(
+        world,
+        pending.team,
+        pending.position,
+        pending.block,
+        pending.rotation,
+        &pending.occupied,
+    );
+    if !replaceable || !resources::settle(world, &pending, &world.wave_rules.read()) {
         // Official ConstructBuild stays on the tile when checkRequired
         // fails (`canFinish = false`); REMOVE_TILE here destroyed the
         // client's ConstructBlock and left the beam on a ghost.
         world.pending_builds.insert(pending.position, pending);
         return Ok(());
     }
-    let mut dynamic_origins = HashSet::new();
-    let mut base_origins = HashSet::new();
-    for position in &pending.occupied {
-        if effective_block(world, *position) == 0 {
-            continue;
-        }
-        if let Some(tile) = dynamic_at(world, *position).filter(|tile| tile.block != 0) {
-            dynamic_origins.insert(tile.position);
-        } else {
-            base_origins.insert(base_origin(world, *position));
-        }
-    }
     let generation = crate::network::world::assign_new_building_generation(world, pending.position);
-    for origin in dynamic_origins {
-        building_placement::remove_building_from_world(world, origin);
-    }
-    for origin in base_origins {
-        world.base_buildings.remove(&origin);
-        world.building_commands.remove(&origin);
-    }
-
-    let mut initial_config = pending.config.clone();
-    if pending.block == FORCE_PROJECTOR_BLOCK {
-        if initial_config.is_empty() {
-            initial_config.push(1);
-        } else {
-            initial_config[0] = 1;
-        }
-    }
+    replacement::clear_covered(world, &pending.occupied);
     world.tiles.insert(
         pending.position,
         DynamicTile {
@@ -1522,7 +1683,7 @@ pub(crate) fn finish_pending_build(
             block: pending.block,
             rotation: pending.rotation,
             team: pending.team,
-            config: initial_config,
+            config: pending.config.clone(),
             enabled: true,
             message: None,
             occupied: pending.occupied,
@@ -1548,12 +1709,15 @@ pub(crate) fn finish_pending_build(
             payload_accum: Vec::new(),
             health: crate::game::content::block_health(pending.block),
             door_open: false,
-            shield: 0.0,
-            light_color: -1_900_545,
+            shield: crate::game::content::block_stats(pending.block).shield_health,
+            light_color: crate::network::world::default_light_color(),
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -1569,15 +1733,7 @@ pub(crate) fn finish_pending_build(
         .map(|tile| tile.config.clone())
         .unwrap_or_else(|| pending.config.clone());
     invalidate_navigation_for_block(world, pending.block);
-    // The construction completed; the ghost plan disappears (official
-    // BuildingComp.java:355-361 removes plans whose building is done). The
-    // plan was registered under the placing player's team (`pending.team`).
-    remove_team_plan(
-        world,
-        pending.team,
-        (pending.position >> 16) as i16,
-        pending.position as i16,
-    );
+    super::plans::placed(world, pending.team, pending.position, pending.block);
     // Round 74e: the world loop persists dirty state every <=1 s
     // through the async PersistenceWorker — a synchronous
     // serde+fsync save here ran INSIDE the tick under
@@ -1591,7 +1747,7 @@ pub(crate) fn finish_pending_build(
         rotation: pending.rotation,
         config: final_config,
     };
-    let payload = encode_construct_finish(&pending.builder, &plan, pending.rotation, pending.team)?;
+    let payload = encode_construct_finish(by, &plan, pending.rotation, pending.team)?;
     {
         // Official GameStats: friendly buildings fully built + placed count.
         let mut stats = world.game_state.game_stats.write();
@@ -1601,21 +1757,7 @@ pub(crate) fn finish_pending_build(
             pending.block,
         );
     }
-    // Register a freshly built core (339-344) so the team gains a real core:
-    // projectiles hit it via damage_team_core, items route to its team and it
-    // survives save/load (official TeamData.cores() adds it on build).
-    if matches!(pending.block, 339..=344) {
-        crate::network::world::register_team_core(
-            world,
-            pending.team,
-            TeamCore {
-                position: pending.position,
-                block: pending.block,
-                health: crate::game::content::block_health(pending.block),
-                max_health: crate::game::content::block_health(pending.block),
-            },
-        );
-    }
+    cores::register(world, pending.team, pending.position, pending.block);
     out.broadcast_critical(frame_generated_packet(
         CONSTRUCT_FINISH_PACKET_ID,
         &payload,
@@ -1626,17 +1768,10 @@ pub(crate) fn finish_pending_build(
 }
 
 pub(crate) fn schedule_break(world: &DynamicWorld, pending: &PendingBreak) {
-    // SOL-003: deconstruction work is advanced by the world loop; this just
-    // records the total work in game ticks (ALPHA_BUILD_SPEED, like builds).
-    const ALPHA_BUILD_SPEED: f32 = 0.5;
-    // ConstructBlock.deconstruct also finishes immediately under
-    // state.rules.infiniteResources or instantBuild.
-    let remaining = if construction_is_instant(world, pending.team) {
+    let remaining = if construction_is_instant(world) {
         0.0
     } else {
-        let cost_mult = world.wave_rules.read().build_cost_multiplier.max(0.0);
-        (crate::game::content::block_build_time(pending.block) * cost_mult / ALPHA_BUILD_SPEED)
-            .max(1.0)
+        construction_ticks(pending.block, world.wave_rules.read().build_cost_multiplier)
     };
     if let Some(mut operation) = world.pending_breaks.get_mut(&pending.position) {
         operation.remaining_ticks = remaining;
@@ -1658,40 +1793,65 @@ pub(crate) fn simulate_breaks(
     let mut changed = false;
     let rules = world.wave_rules.read().clone();
     for key in keys {
-        let mut ready = false;
-        let Some((break_team, builder, last_seen)) =
-            world.pending_breaks.get(&key).map(|operation| {
-                (
-                    operation.team,
-                    operation.builder.clone(),
-                    operation.last_seen,
-                )
-            })
-        else {
+        let Some(operation) = world.pending_breaks.get(&key).map(|entry| entry.clone()) else {
             continue;
         };
-        let infinite_now = construction_is_instant(world, break_team);
-        let speed = delta_ticks.max(0.0) * rules.build_speed_for(break_team).max(0.0);
-        let player_work = player_plan_work(world, &builder, key, last_seen, infinite_now, speed);
-        if let Some(mut operation) = world.pending_breaks.get_mut(&key) {
-            if infinite_now {
-                operation.remaining_ticks = 0.0;
-            }
-            operation.remaining_ticks = (operation.remaining_ticks - player_work).max(0.0);
-            changed = true;
-            if operation.remaining_ticks <= 0.0 {
-                ready = true;
-            }
+        if world
+            .strategy
+            .player_plans
+            .contains_key(&operation.builder.unit_id)
+        {
+            continue;
         }
-        if ready {
-            if let Some(pending) = world.pending_breaks.get(&key).map(|b| b.clone()) {
-                if let Err(err) = finish_pending_break(world, out, pending) {
-                    warn!("Could not finish pending deconstruction: {}", err);
-                }
-            }
-        }
+        let speed = delta_ticks.max(0.) * rules.build_speed_for(operation.team).max(0.);
+        let work = player_plan_work(
+            world,
+            &operation.builder,
+            key,
+            operation.last_seen,
+            construction_is_instant(world),
+            speed,
+        );
+        changed |= advance_break(world, out, operation, &rules, work::Turn::Player(work));
     }
     changed
+}
+
+fn advance_break(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    operation: PendingBreak,
+    rules: &WaveRules,
+    turn: work::Turn,
+) -> bool {
+    let key = operation.position;
+    let (by, body, work) = turn.resolve(world, &operation.builder, operation.team, rules);
+    if !construction_is_instant(world) {
+        if work <= 0. {
+            return false;
+        }
+        let Some(builder) = body else {
+            return false;
+        };
+        let cost =
+            crate::game::content::block_build_time(operation.block) * rules.build_cost_multiplier;
+        let step = builder.increment(cost, work);
+        let Some(progress) = dismantle::player_step(world, &operation, rules, step) else {
+            world.pending_breaks.remove(&key);
+            return false;
+        };
+        if let Some(mut pending) = world.pending_breaks.get_mut(&key) {
+            pending.remaining_ticks =
+                progress * construction_ticks(operation.block, rules.build_cost_multiplier);
+        }
+        if progress > 0. {
+            return true;
+        }
+    }
+    if let Err(err) = finish_pending_break_as(world, out, operation, by) {
+        warn!("Could not finish pending deconstruction: {}", err);
+    }
+    true
 }
 
 pub(crate) fn finish_pending_break(
@@ -1699,128 +1859,89 @@ pub(crate) fn finish_pending_break(
     out: &dyn crate::network::outbound::FrameEmit,
     pending: PendingBreak,
 ) -> std::io::Result<()> {
+    let by = session_builder_ref(&pending.builder);
+    finish_pending_break_as(world, out, pending, by)
+}
+
+fn finish_pending_break_as(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    pending: PendingBreak,
+    by: BuilderRef,
+) -> std::io::Result<()> {
     record_finish_entered();
     // No persistence_lock here (callers hold it; parking_lot is not
     // reentrant — see finish_pending_build).
+    let site = dismantle::active(world, &pending);
     if world.pending_breaks.remove(&pending.position).is_none()
-        || effective_block(world, pending.position) != pending.block
+        || (!site && effective_block(world, pending.position) != pending.block)
     {
         return Ok(());
     }
+    finish_removal(
+        world,
+        out,
+        Removal {
+            unit: by,
+            team: pending.team,
+            block: pending.block,
+            position: pending.position,
+            occupied: pending.occupied,
+            dynamic: pending.dynamic || site,
+            refund: !site && !crate::game::content::block_stats(pending.block).instant_deconstruct,
+        },
+    )
+}
+
+struct Removal {
+    unit: BuilderRef,
+    team: u8,
+    block: i16,
+    position: i32,
+    occupied: Vec<i32>,
+    dynamic: bool,
+    refund: bool,
+}
+
+fn finish_removal(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    pending: Removal,
+) -> std::io::Result<()> {
     let removed_core = matches!(pending.block, 339..=344)
         .then(|| crate::network::world::core_team_at_position(world, pending.position));
     if pending.dynamic {
         building_placement::remove_building_from_world(world, pending.position);
-        let original = base_block(world, pending.position);
-        if original != 0 {
-            let original_position = base_origin(world, pending.position);
-            let occupied = block_footprint(world, original_position, original)
-                .unwrap_or_else(|| vec![original_position]);
-            world.tiles.entry(original_position).or_insert(DynamicTile {
-                logic_control: None,
-                payload_inventory: Vec::new(),
-                position: original_position,
-                block: 0,
-                rotation: 0,
-                team: 0,
-                config: vec![0],
-                enabled: true,
-                message: None,
-                occupied,
-                stored_item: -1,
-                stored_amount: 0,
-                production_progress: 0.0,
-                transport_progress: 0.0,
-                ammo_units: 0.0,
-                inventory: Vec::new(),
-                power_stored: 0.0,
-                power_links: Vec::new(),
-                liquid_inventory: Vec::new(),
-                stored_liquid: -1,
-                liquid_amount: 0.0,
-                output_liquid_amount: 0.0,
-                junction_items: Vec::new(),
-                mass_driver_incoming: Vec::new(),
-                mass_driver_rotation: 90.0,
-                mass_driver_waiting: Vec::new(),
-                payload: None,
-                payload_progress: 0.0,
-                payload_rotation: 0.0,
-                payload_accum: Vec::new(),
-                health: f32::MAX,
-                door_open: false,
-                shield: 0.0,
-                light_color: -1_900_545,
-                memory: Vec::new(),
-                duct_rec_dir: 0,
-                unloader_offset: 0,
-                conveyor_items: Vec::new(),
-                factory_command: None,
-                stack_state: 0,
-                stack_link: -1,
-                stack_cooldown: 0.0,
-                generation: 0,
-            });
-        }
     } else {
-        world
-            .base_buildings
-            .remove(&base_origin(world, pending.position));
+        building_placement::retire_base_building(world, base_origin(world, pending.position));
+    }
+    replacement::mark_vacant(world, &pending.occupied);
+    if !pending.dynamic && base_block(world, pending.position) == 0 {
+        index_deletion(world, pending.position, &pending.occupied);
         world.tiles.insert(
             pending.position,
             DynamicTile {
-                logic_control: None,
-                payload_inventory: Vec::new(),
                 position: pending.position,
-                block: 0,
-                rotation: 0,
-                team: 0,
-                config: vec![0],
-                enabled: true,
-                message: None,
                 occupied: pending.occupied.clone(),
-                stored_item: -1,
-                stored_amount: 0,
-                production_progress: 0.0,
-                transport_progress: 0.0,
-                ammo_units: 0.0,
-                inventory: Vec::new(),
-                power_stored: 0.0,
-                power_links: Vec::new(),
-                liquid_inventory: Vec::new(),
-                stored_liquid: -1,
-                liquid_amount: 0.0,
-                output_liquid_amount: 0.0,
-                junction_items: Vec::new(),
-                mass_driver_incoming: Vec::new(),
-                mass_driver_rotation: 90.0,
-                mass_driver_waiting: Vec::new(),
-                payload: None,
-                payload_progress: 0.0,
-                payload_rotation: 0.0,
-                payload_accum: Vec::new(),
                 health: f32::MAX,
-                door_open: false,
-                shield: 0.0,
-                light_color: -1_900_545,
-                memory: Vec::new(),
-                duct_rec_dir: 0,
-                unloader_offset: 0,
-                conveyor_items: Vec::new(),
-                factory_command: None,
-                stack_state: 0,
-                stack_link: -1,
-                stack_cooldown: 0.0,
-                generation: 0,
+                config: vec![0],
+                ..Default::default()
             },
         );
     }
     if let Some(Some(team)) = removed_core {
-        crate::network::world::unregister_team_core(world, team, pending.position);
+        crate::network::core_inventory::storage::core_removed(world, team, pending.position);
         reregister_team_core(world, team);
+    } else {
+        crate::network::core_inventory::storage::storage_removed(
+            world,
+            pending.team,
+            pending.block,
+        );
     }
-    crate::network::core_inventory::clamp_core_inventories(world);
-    refund_requirements_for(world, pending.team, pending.block);
+    if pending.refund {
+        refund_requirements_for(world, pending.team, pending.block);
+    }
     // The broken block's ghost plan disappears (official InputHandler break
     // iterates team plans and removes the matching position).
     remove_team_plan(
@@ -1835,7 +1956,7 @@ pub(crate) fn finish_pending_break(
     // persistence_lock and stalled the world (tick_max up to
     // ~99 ms on the user's machine during builds).
     world.persistence_dirty.store(true, Ordering::Relaxed);
-    let payload = encode_deconstruct_finish(&pending.builder, &pending)?;
+    let payload = deconstruct_payload(pending.position, pending.block, pending.unit)?;
     world.game_state.game_stats.write().buildings_deconstructed += 1;
     out.broadcast_critical(frame_generated_packet(
         DECONSTRUCT_FINISH_PACKET_ID,
@@ -1846,11 +1967,18 @@ pub(crate) fn finish_pending_break(
     Ok(())
 }
 
-pub(crate) fn session_builder_unit_id(player: &SessionPlayer) -> i32 {
-    player
-        .controlled_unit
-        .standard_id()
-        .unwrap_or(player.unit_id)
+impl From<&SessionPlayer> for BuilderRef {
+    fn from(player: &SessionPlayer) -> Self {
+        session_builder_ref(player)
+    }
+}
+
+pub(crate) fn session_builder_ref(player: &SessionPlayer) -> BuilderRef {
+    match player.controlled_unit {
+        ControlledUnit::Building(pos) => BuilderRef::Building(pos),
+        ControlledUnit::Standard(id) => id.into(),
+        ControlledUnit::Core => player.unit_id.into(),
+    }
 }
 
 pub(crate) fn encode_begin_place(
@@ -1858,7 +1986,7 @@ pub(crate) fn encode_begin_place(
     pending: &PendingBuild,
 ) -> std::io::Result<Vec<u8>> {
     encode_begin_place_for_unit(
-        session_builder_unit_id(player),
+        session_builder_ref(player),
         pending.position,
         pending.block,
         pending.rotation,
@@ -1868,7 +1996,7 @@ pub(crate) fn encode_begin_place(
 }
 
 pub(crate) fn encode_begin_place_for_unit(
-    unit_id: i32,
+    unit_id: impl Into<BuilderRef>,
     position: i32,
     block: i16,
     rotation: u8,
@@ -1879,8 +2007,7 @@ pub(crate) fn encode_begin_place_for_unit(
     let x = (position >> 16) as i16 as i32;
     let y = position as i16 as i32;
     let mut payload = Vec::new();
-    payload.write_b(2)?; // normal unit reference
-    payload.write_i(unit_id)?;
+    write_builder_ref(&mut payload, unit_id)?;
     payload.write_s(block)?;
     payload.write_b(team)?;
     payload.write_i(x)?;
@@ -1891,30 +2018,68 @@ pub(crate) fn encode_begin_place_for_unit(
 }
 
 pub(crate) fn encode_begin_break(
-    player: &SessionPlayer,
+    unit: impl Into<BuilderRef>,
+    team: u8,
     position: i32,
 ) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
     let x = (position >> 16) as i16 as i32;
     let y = position as i16 as i32;
     let mut payload = Vec::new();
-    payload.write_b(2)?;
-    payload.write_i(session_builder_unit_id(player))?;
-    payload.write_b(1)?;
+    write_builder_ref(&mut payload, unit)?;
+    payload.write_b(team)?;
     payload.write_i(x)?;
     payload.write_i(y)?;
     Ok(payload)
 }
 
 pub(crate) fn encode_deconstruct_finish(
-    player: &SessionPlayer,
+    by: BuilderRef,
     pending: &PendingBreak,
 ) -> std::io::Result<Vec<u8>> {
+    deconstruct_payload(pending.position, pending.block, by)
+}
+
+fn deconstruct_payload(position: i32, block: i16, unit: BuilderRef) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
     let mut payload = Vec::new();
-    payload.write_i(pending.position)?;
-    payload.write_s(pending.block)?;
-    payload.write_b(2)?;
-    payload.write_i(session_builder_unit_id(player))?;
+    payload.write_i(position)?;
+    payload.write_s(block)?;
+    write_builder_ref(&mut payload, unit)?;
     Ok(payload)
+}
+
+/// Unit contact removes breakable scenery immediately. There is no build
+/// plan, construction placeholder, inventory refund or player action.
+pub(crate) fn break_prop(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    position: i32,
+    unit: i32,
+) {
+    let block = effective_block(world, position);
+    if !crate::game::content::block_stats(block).unit_move_breakable {
+        return;
+    }
+    let occupied = vec![position];
+    let generation = crate::network::world::assign_new_building_generation(world, position);
+    world.tiles.insert(
+        position,
+        DynamicTile {
+            position,
+            generation,
+            occupied,
+            ..Default::default()
+        },
+    );
+    world.tile_footprint.remove(&position);
+    world.base_buildings.remove(&position);
+    crate::network::units::mining::update_ore_index(world, &[position], 0);
+    crate::network::combat::unit_combat::invalidate_navigation_for_block(world, block);
+    world.persistence_dirty.store(true, Ordering::Relaxed);
+    if let Ok(frame) = deconstruct_payload(position, block, unit.into())
+        .and_then(|payload| frame_generated_packet(DECONSTRUCT_FINISH_PACKET_ID, &payload, false))
+    {
+        out.broadcast_critical(frame);
+    }
 }

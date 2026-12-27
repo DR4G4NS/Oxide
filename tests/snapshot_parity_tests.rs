@@ -59,10 +59,13 @@ fn tile(block: i16) -> DynamicTile {
         door_open: false,
         shield: 0.0,
         light_color: -1_900_545,
+        modifiers: Default::default(),
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -149,7 +152,7 @@ fn read_base_tail(input: &mut Cursor<Vec<u8>>, efficiency: u8, optional: u8) {
 
 /// Powered blocks with an empty power map serialize 0 efficiency.
 fn read_base_tail_powered(input: &mut Cursor<Vec<u8>>) {
-    read_base_tail(input, 0, 255);
+    read_base_tail(input, 0, 0);
 }
 
 /// Blocks without a power module serialize 1.0 efficiency.
@@ -218,7 +221,7 @@ fn slag_incinerator_carries_liquids_only() {
     let mut input = decode(encode(209, |_| {}));
     assert_eq!(input.read_b().unwrap(), 4 | 8);
     read_liquid_module(&mut input, &[]);
-    read_base_tail(&mut input, 255, 255);
+    read_base_tail(&mut input, 0, 0);
     assert_consumed(&mut input);
 }
 
@@ -253,9 +256,10 @@ fn duct_bridge_modules_follow_block_flags() {
 fn reinforced_liquid_blocks_carry_liquids_only() {
     for block in [295, 296, 297, 299, 300, 301] {
         let mut input = decode(encode(block, |_| {}));
-        assert_eq!(input.read_b().unwrap(), 4);
+        assert_eq!(input.read_b().unwrap(), 4 | 8);
         read_liquid_module(&mut input, &[]);
-        read_base_tail(&mut input, 255, 255);
+        let active = if block == 295 { 0 } else { 255 };
+        read_base_tail(&mut input, active, active);
         assert_consumed(&mut input);
     }
 }
@@ -270,7 +274,7 @@ fn liquid_tank_snapshot_preserves_amount_and_type() {
             t.stored_liquid = liquid;
             t.liquid_amount = amount;
         }));
-        assert_eq!(input.read_b().unwrap(), 4, "LiquidModule only");
+        assert_eq!(input.read_b().unwrap(), 4 | 8, "LiquidModule only");
         read_liquid_module(&mut input, &[(liquid, amount)]);
         read_base_tail(&mut input, 255, 255);
         assert_consumed(&mut input);
@@ -533,20 +537,38 @@ fn drill_snapshots_follow_block_module_flags() {
 
 #[test]
 fn separator_snapshot_appends_progress_warmup_seed() {
-    for block in [193, 194] {
-        let mut input = decode(encode(block, |t| {
-            t.production_progress = 30.0;
-            t.transport_progress = 0.75;
-        }));
-        assert_eq!(input.read_b().unwrap(), 1 | 2 | 4 | 8);
-        read_item_module(&mut input, &[]);
-        read_power_module(&mut input, &[], 0.0);
-        read_liquid_module(&mut input, &[]);
-        read_base_tail_powered(&mut input);
-        assert!((input.read_f().unwrap() - 30.0).abs() < 0.001);
-        assert!((input.read_f().unwrap() - 0.75).abs() < 0.001);
-        assert_eq!(input.read_i().unwrap(), 0, "seed");
-        assert_consumed(&mut input);
+    for (block, duration) in [(193, 35.0f32), (194, 15.0)] {
+        for (progress, warmup, seed, legacy) in [
+            (0.625f32, 0.75f32, 0i32, false),
+            (0.5, 0.125, -180_123, false),
+            // Both JARs initialize position (45,100) with seed 1661148881.
+            (0.5, 0.0, 1_661_148_881 + 7, true),
+        ] {
+            let mut input = decode(encode(block, |t| {
+                if legacy {
+                    t.production_progress = duration * progress;
+                    t.transport_progress = 7.0;
+                } else {
+                    let tail = [
+                        progress.to_be_bytes(),
+                        warmup.to_be_bytes(),
+                        seed.to_be_bytes(),
+                    ]
+                    .concat();
+                    oxide::engine::save_io::apply_msav_building_tail(t, &tail).unwrap();
+                    assert_eq!(t.production_progress, progress * duration);
+                }
+            }));
+            assert_eq!(input.read_b().unwrap(), 1 | 2 | 4 | 8);
+            read_item_module(&mut input, &[]);
+            read_power_module(&mut input, &[], 0.0);
+            read_liquid_module(&mut input, &[]);
+            read_base_tail_powered(&mut input);
+            assert_eq!(input.read_f().unwrap(), progress);
+            assert_eq!(input.read_f().unwrap(), warmup);
+            assert_eq!(input.read_i().unwrap(), seed);
+            assert_consumed(&mut input);
+        }
     }
 }
 
@@ -584,6 +606,10 @@ fn heat_producer_snapshot_appends_heat_after_warmup() {
         let mut input = decode(encode(block, |t| {
             t.production_progress = 40.0;
             t.output_liquid_amount = 0.5;
+            if has_liquids {
+                t.stored_liquid = 3;
+                t.liquid_amount = 0.25;
+            }
         }));
         let bits = input.read_b().unwrap();
         assert_eq!(
@@ -596,21 +622,17 @@ fn heat_producer_snapshot_appends_heat_after_warmup() {
             read_power_module(&mut input, &[], 0.0);
         }
         if has_liquids {
-            // output_liquid_amount is exposed through the LiquidModule as
-            // cryofluid (id 3) until the client consumes it.
-            read_liquid_module(&mut input, &[(3, 0.5)]);
+            // The legacy heat field must never add to real cryofluid.
+            read_liquid_module(&mut input, &[(3, 0.25)]);
         }
-        if has_power {
-            read_base_tail_powered(&mut input);
-        } else {
-            read_base_tail_passive(&mut input);
-        }
+        // All five lack at least one required input.
+        read_base_tail(&mut input, 0, 0);
         let craft_time = if block == 202 { 120.0 } else { 80.0 };
         assert!(
             (input.read_f().unwrap() - 40.0 / craft_time).abs() < 0.001,
             "progress"
         );
-        let warmup = if has_power { 0.0 } else { 1.0 };
+        let warmup = 0.0;
         assert!((input.read_f().unwrap() - warmup).abs() < 0.001, "warmup");
         assert!((input.read_f().unwrap() - 0.5).abs() < 0.001, "heat");
         assert_consumed(&mut input);
@@ -667,7 +689,7 @@ fn power_node_snapshot_writes_configured_links_in_power_module() {
     let mut config = vec![8, 1];
     config.extend_from_slice(&packed.to_be_bytes());
     let mut input = decode(encode(302, |t| t.config = config));
-    assert_eq!(input.read_b().unwrap(), 2);
+    assert_eq!(input.read_b().unwrap(), 2 | 8);
     read_power_module(&mut input, &[((45 + 2) << 16) | (100 + 3)], 0.0);
     read_base_tail_passive(&mut input);
     assert_consumed(&mut input);
@@ -679,7 +701,7 @@ fn power_node_snapshot_single_point2_config() {
     config.extend_from_slice(&(-1i32).to_be_bytes());
     config.extend_from_slice(&2i32.to_be_bytes());
     let mut input = decode(encode(303, |t| t.config = config));
-    assert_eq!(input.read_b().unwrap(), 2);
+    assert_eq!(input.read_b().unwrap(), 2 | 8);
     read_power_module(&mut input, &[((45 - 1) << 16) | (100 + 2)], 0.0);
     read_base_tail_passive(&mut input);
     assert_consumed(&mut input);
@@ -689,7 +711,11 @@ fn power_node_snapshot_single_point2_config() {
 fn sandbox_sources_serialize_authoritative_selection_and_runtime_state() {
     let linked = (47 << 16) | 100;
     let mut input = decode(encode(410, |t| t.power_links = vec![linked]));
-    assert_eq!(input.read_b().unwrap(), 2, "PowerSource has PowerModule");
+    assert_eq!(
+        input.read_b().unwrap(),
+        2 | 8,
+        "PowerSource has PowerModule"
+    );
     read_power_module(&mut input, &[linked], 1.0);
     read_base_tail_passive(&mut input);
     assert_consumed(&mut input);
@@ -732,8 +758,8 @@ fn generator_snapshots_follow_block_module_flags() {
     assert_eq!(input.read_b().unwrap(), 1 | 2 | 8);
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 1.0);
-    read_base_tail_passive(&mut input);
-    assert_eq!(input.read_f().unwrap(), 1.0);
+    read_base_tail(&mut input, 0, 0);
+    assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_consumed(&mut input);
 
@@ -742,8 +768,8 @@ fn generator_snapshots_follow_block_module_flags() {
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 1.0);
     read_liquid_module(&mut input, &[]);
-    read_base_tail_passive(&mut input);
-    assert_eq!(input.read_f().unwrap(), 1.0);
+    read_base_tail(&mut input, 0, 0);
+    assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_consumed(&mut input);
 }
@@ -773,7 +799,7 @@ fn nuclear_and_impact_reactors_append_heat_or_warmup() {
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 1.0);
     read_liquid_module(&mut input, &[]);
-    read_base_tail_passive(&mut input);
+    read_base_tail(&mut input, 0, 0);
     assert_eq!(input.read_f().unwrap(), 1.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert!((input.read_f().unwrap() - 9.0).abs() < 0.001, "warmup");
@@ -794,7 +820,7 @@ fn unit_factory_snapshot_writes_progress_plan_payload_and_power_links() {
     assert_eq!(input.read_b().unwrap(), 1 | 2 | 8);
     read_item_module(&mut input, &[(9, 8), (5, 10)]);
     read_power_module(&mut input, &[link], 0.0);
-    read_base_tail_powered(&mut input);
+    read_base_tail(&mut input, 0, 0); // optionalEfficiency is capped by efficiency
     assert_eq!(input.read_f().unwrap(), 0.0, "payVector.x");
     assert_eq!(input.read_f().unwrap(), 0.0, "payVector.y");
     assert_eq!(input.read_f().unwrap(), 180.0, "payRotation");
@@ -843,7 +869,7 @@ fn heater_generator_appends_heat_after_generator_fields() {
 #[test]
 fn core_snapshot_writes_item_module_and_null_command_pos() {
     let mut input = decode(encode(339, |_| {}));
-    assert_eq!(input.read_b().unwrap(), 1, "item module only");
+    assert_eq!(input.read_b().unwrap(), 1 | 8, "item module only");
     read_item_module(&mut input, &[]);
     read_base_tail(&mut input, 255, 255);
     assert!(input.read_f().unwrap().is_nan(), "commandPos x");
@@ -862,7 +888,7 @@ fn turret_snapshots_include_liquid_module_per_1581() {
     assert_eq!(input.read_b().unwrap(), 1 | 4 | 8, "items + liquids");
     read_item_module(&mut input, &[]);
     read_liquid_module(&mut input, &[]);
-    read_base_tail_passive(&mut input); // item turret efficiency comes from ammo
+    read_base_tail(&mut input, 255, 0); // ammunition is available, coolant is absent
     assert!(
         (input.read_f().unwrap() - 10.0).abs() < 0.001,
         "reloadCounter"
@@ -902,17 +928,17 @@ fn tractor_beam_and_point_defense_append_rotation() {
         assert_eq!(input.read_b().unwrap(), 2 | 8, "power module");
         read_power_module(&mut input, &[], 0.0);
         read_base_tail_powered(&mut input);
-        // Building rotation: tile helper uses rotation 2 -> 180°.
-        assert_eq!(input.read_f().unwrap(), 180.0, "rotation");
+        // The JAR starts the beam at 90° even for placement orientation 2.
+        assert_eq!(input.read_f().unwrap(), 90.0, "rotation");
         assert_consumed(&mut input);
     }
     // repair turret adds liquids.
-    let mut input = decode(encode(385, |_| {}));
+    let mut input = decode(encode(385, |t| t.mass_driver_rotation = 257.5));
     assert_eq!(input.read_b().unwrap(), 2 | 4 | 8);
     read_power_module(&mut input, &[], 0.0);
     read_liquid_module(&mut input, &[]);
     read_base_tail_powered(&mut input);
-    assert_eq!(input.read_f().unwrap(), 180.0);
+    assert_eq!(input.read_f().unwrap(), 257.5);
     assert_consumed(&mut input);
 }
 
@@ -964,8 +990,8 @@ fn reconstructor_prime_refabricator_uses_revision_3_layout() {
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 0.0);
     read_liquid_module(&mut input, &[]);
-    read_base_tail_powered(&mut input);
-    // PayloadBlockBuild.write (rotation 2 => payRotation 180 degrees)
+    read_base_tail(&mut input, 0, 0); // optionalEfficiency is capped by efficiency
+                                      // PayloadBlockBuild.write (rotation 2 => payRotation 180 degrees)
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 180.0);
@@ -988,7 +1014,7 @@ fn reconstructor_command_lands_in_command_slot_not_optional_efficiency() {
     assert_eq!(input.read_b().unwrap(), 1 | 2 | 8, "module bits");
     read_item_module(&mut input, &[]);
     read_power_module(&mut input, &[], 0.0);
-    read_base_tail_powered(&mut input);
+    read_base_tail(&mut input, 0, 0); // optionalEfficiency is capped by efficiency
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_f().unwrap(), 180.0, "payRotation (rotation 2)");
@@ -1013,21 +1039,21 @@ fn logic_processor_snapshots_match_logic_build_write() {
         if bits & 4 != 0 {
             read_liquid_module(&mut input, &[]);
         }
-        read_base_tail(&mut input, 255, 255);
+        let active = if block == 434 { 0 } else { 255 };
+        read_base_tail(&mut input, active, active);
         // compressed program length + payload
         let compressed_len = input.read_i().unwrap();
         assert!(compressed_len > 0 && compressed_len < 1024);
         let mut compressed = vec![0u8; compressed_len as usize];
         input.read_exact(&mut compressed).unwrap();
-        // variables, memory, [privileged ipt], tag, iconTag, waits, accumulator
+        // variables, memory, ipt, tag, iconTag, waits, accumulator
         assert_eq!(input.read_i().unwrap(), 0, "variables");
         assert_eq!(input.read_i().unwrap(), 0, "memory");
-        // Official LogicBuild.write (158.1): only privileged processors
-        // serialize instructionsPerTick. Hyper (434) is not privileged and
-        // must NOT write the field (VerifyProtocol158 full run).
-        if block == 443 {
-            assert_eq!(input.read_s().unwrap(), 8, "world-processor ipt");
-        }
+        assert_eq!(
+            input.read_s().unwrap(),
+            if block == 443 { 8 } else { 0 },
+            "revision 5 instruction budget"
+        );
         assert_eq!(input.read_b().unwrap(), 0, "null tag");
         assert_eq!(input.read_s().unwrap(), 0, "iconTag");
         assert_eq!(input.read_s().unwrap(), 0, "waits");
@@ -1038,16 +1064,10 @@ fn logic_processor_snapshots_match_logic_build_write() {
 
 #[test]
 fn world_only_logic_buildings_match_official_subclass_tails() {
-    // Blocks.worldProcessor/worldCell/worldMessage/worldSwitch (443-446) are
-    // the same Java build classes as their public counterparts, but their
-    // IDs were previously falling through to the generator codec. The local
-    // 158.1 sources define the exact tails: privileged LogicBuild writes ipt,
-    // MemoryBuild writes its full capacity, and Message/Switch append their
-    // normal fields. Byte lengths match a desktop.jar 158.1 Building.writeAll
-    // fixture (health=40, team=sharded, empty program/memory/message):
-    // 443=45, 444=4111, 445=13, 446=12.
+    // Revision 5 processors include their budget and revision 1 memory
+    // uses 512 tagged doubles. Check full lengths with empty contents.
     assert_eq!(encode(443, |_| {}).len(), 45);
-    assert_eq!(encode(444, |_| {}).len(), 4111);
+    assert_eq!(encode(444, |_| {}).len(), 4623);
     assert_eq!(encode(445, |_| {}).len(), 13);
     assert_eq!(encode(446, |_| {}).len(), 12);
 
@@ -1071,9 +1091,12 @@ fn world_only_logic_buildings_match_official_subclass_tails() {
     assert_eq!(input.read_b().unwrap(), 8, "world cell module bits");
     read_base_tail(&mut input, 255, 255);
     assert_eq!(input.read_i().unwrap(), 512, "world-cell capacity");
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), 1.5f64.to_bits() as i64);
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), (-2.0f64).to_bits() as i64);
     for _ in 2..512 {
+        assert_eq!(input.read_b().unwrap(), 11, "double type tag");
         assert_eq!(input.read_l().unwrap(), 0.0f64.to_bits() as i64);
     }
     assert_consumed(&mut input);
@@ -1087,7 +1110,7 @@ fn world_only_logic_buildings_match_official_subclass_tails() {
     let mut input = decode_base_manual(encode(446, |t| t.enabled = false), 0);
     assert_eq!(input.read_b().unwrap(), 8, "world switch module bits");
     // SwitchBuild writes enabled in the base header and appends it again.
-    read_base_tail(&mut input, 255, 255);
+    read_base_tail(&mut input, 0, 0);
     assert!(!input.read_bool().unwrap(), "world switch disabled");
     assert_consumed(&mut input);
 
@@ -1129,7 +1152,8 @@ fn logic_processor_passes_client_program_through_verbatim() {
         if expected_bits & 4 != 0 {
             read_liquid_module(&mut input, &[]);
         }
-        read_base_tail(&mut input, 255, 255);
+        let active = if block == 434 { 0 } else { 255 };
+        read_base_tail(&mut input, active, active);
         let compressed_len = input.read_i().unwrap() as usize;
         assert_eq!(compressed_len, program.len(), "program length");
         let mut received = vec![0u8; compressed_len];
@@ -1137,9 +1161,11 @@ fn logic_processor_passes_client_program_through_verbatim() {
         assert_eq!(received, program, "program bytes verbatim");
         assert_eq!(input.read_i().unwrap(), 0, "variables");
         assert_eq!(input.read_i().unwrap(), 0, "memory");
-        if block == 443 {
-            assert_eq!(input.read_s().unwrap(), 8, "world-processor ipt");
-        }
+        assert_eq!(
+            input.read_s().unwrap(),
+            if block == 443 { 8 } else { 0 },
+            "revision 5 instruction budget"
+        );
         assert_eq!(input.read_b().unwrap(), 0, "null tag");
         assert_eq!(input.read_s().unwrap(), 0, "iconTag");
         assert_eq!(input.read_s().unwrap(), 0, "waits");
@@ -1151,16 +1177,19 @@ fn logic_processor_passes_client_program_through_verbatim() {
 #[test]
 fn memory_snapshot_writes_cell_count_and_values() {
     // MemoryBuild.write always emits the FULL capacity (64 for memory-cell,
-    // 512 for memory-bank): `i memory.length + f64*length`. Unwritten cells
+    // 512 for memory-bank). Revision 1 tags each value. Unwritten cells
     // are zeros (regression: empty tile.memory used to emit length 0, so the
     // client built a 0-length memory and all logic read/write was a no-op).
     let mut input = decode(encode(435, |t| t.memory = vec![1.5, -2.0]));
     assert_eq!(input.read_b().unwrap(), 8);
     read_base_tail(&mut input, 255, 255);
     assert_eq!(input.read_i().unwrap(), 64, "memory-cell capacity");
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), 1.5f64.to_bits() as i64);
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), (-2.0f64).to_bits() as i64);
     for _ in 2..64 {
+        assert_eq!(input.read_b().unwrap(), 11, "double type tag");
         assert_eq!(input.read_l().unwrap(), 0.0f64.to_bits() as i64);
     }
     assert_consumed(&mut input);
@@ -1169,8 +1198,10 @@ fn memory_snapshot_writes_cell_count_and_values() {
     assert_eq!(input.read_b().unwrap(), 8);
     read_base_tail(&mut input, 255, 255);
     assert_eq!(input.read_i().unwrap(), 512, "memory-bank capacity");
+    assert_eq!(input.read_b().unwrap(), 11, "double type tag");
     assert_eq!(input.read_l().unwrap(), 7.0f64.to_bits() as i64);
     for _ in 1..512 {
+        assert_eq!(input.read_b().unwrap(), 11, "double type tag");
         assert_eq!(input.read_l().unwrap(), 0.0f64.to_bits() as i64);
     }
     assert_consumed(&mut input);
@@ -1189,7 +1220,11 @@ fn logic_display_and_canvas_snapshots_match_build_write() {
         let mut input = decode(encode(block, |_| {}));
         assert_eq!(input.read_b().unwrap(), 8);
         read_base_tail(&mut input, 255, 255);
-        assert_eq!(input.read_i().unwrap(), 0, "canvas data length");
+        let bytes = if block == 440 { 54 } else { 288 };
+        assert_eq!(input.read_i().unwrap(), bytes, "canvas data length");
+        for _ in 0..bytes {
+            assert_eq!(input.read_b().unwrap(), 0);
+        }
         assert_consumed(&mut input);
     }
 }
@@ -1213,7 +1248,7 @@ fn message_and_switch_snapshots_match_build_write() {
     // and the trailing bool (SwitchBlock.java write/readBase share `enabled`).
     let mut input = decode_base_manual(encode(431, |t| t.enabled = false), 0);
     assert_eq!(input.read_b().unwrap(), 8, "no modules");
-    read_base_tail(&mut input, 255, 255);
+    read_base_tail(&mut input, 0, 0);
     assert!(!input.read_bool().unwrap(), "switch disabled");
     assert_consumed(&mut input);
 }
@@ -1320,12 +1355,7 @@ fn every_constructible_block_has_a_snapshot_codec() {
 
 #[test]
 fn memory_bank_snapshot_fits_arcnet_frame_limit() {
-    // A memory-bank (436) serializes 512 f64 cells (~4.1 KB per snapshot).
-    // The official client reads block snapshots sequentially and the ArcNet
-    // frame is capped at 32 KiB; a batch that exceeds it is silently dropped.
-    // The full per-tile payload (pos + block + writeSync) must stay far below
-    // 32 KiB so batching (official maxSnapshotSize=800 B) never overflows.
-    use std::io::Read;
+    // Full numeric banks are 512 TypeIO doubles with one tag per cell.
     let mut input = decode(encode(436, |t| {
         t.memory = vec![0.0; 512];
         t.memory[0] = 1.0;
@@ -1335,13 +1365,15 @@ fn memory_bank_snapshot_fits_arcnet_frame_limit() {
     read_base_tail(&mut input, 255, 255);
     let cells = input.read_i().unwrap();
     assert_eq!(cells, 512);
-    let mut buf = vec![0u8; 512 * 8];
-    input.read_exact(&mut buf).unwrap();
-    assert_eq!(buf[0..8], 1.0f64.to_bits().to_be_bytes());
-    assert_eq!(buf[512 * 8 - 8..], (-1.0f64).to_bits().to_be_bytes());
+    for index in 0..cells {
+        let expected: f64 = match index {
+            0 => 1.,
+            511 => -1.,
+            _ => 0.,
+        };
+        assert_eq!(input.read_b().unwrap(), 11);
+        assert_eq!(input.read_l().unwrap(), expected.to_bits() as i64);
+    }
+    assert!(input.position() + 6 < 32 * 1024);
     assert_consumed(&mut input);
-    // pos(4) + block(2) + base header(9) + i(4) + 4096 payload: the per-tile
-    // payload (~4.1 KB) is one order of magnitude below the 32 KiB ArcNet
-    // frame cap, so byte-based batching (maxSnapshotSize=800 B) can never
-    // overflow a frame even with several memory banks per batch.
 }

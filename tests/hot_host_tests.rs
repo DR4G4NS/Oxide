@@ -51,6 +51,7 @@ fn test_connection(
         critical_drops: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         last_keepalive_rtt_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         last_packet_epoch_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        disconnect: tokio::sync::watch::Sender::new(None),
         outbound_queued: Arc::new(std::sync::atomic::AtomicU64::new(0)),
     };
     (connection, outbound_rx)
@@ -80,12 +81,13 @@ fn joined_session() -> SessionPlayer {
         active_plans: Default::default(),
         mining_position: None,
         mining_progress: 0.0,
-        mining_updated: std::time::Instant::now(),
+
         carried_item: -1,
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now(),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: oxide::network::listener::ChatRateLimiter::new(),
     }
@@ -590,7 +592,21 @@ fn host_map_on_maze_restarts_without_external_file() {
     let (connection, _rx) = test_connection(Some("Tester"));
     connections.insert(CONNECTION_ID, connection);
 
+    let old = store.load();
+    old.game_state().extras.floor_overrides.insert(0, 33);
+    old.game_state().extras.overlay_overrides.insert(0, 1);
     let result = host_map(&store, &connections, "maze", "sandbox", None).unwrap();
+    assert!(store.load().game_state().extras.floor_overrides.is_empty());
+    assert!(store
+        .load()
+        .game_state()
+        .extras
+        .overlay_overrides
+        .is_empty());
+    assert_eq!(
+        *old.game_state().extras.floor_overrides.get(&0).unwrap(),
+        33
+    );
     assert_eq!(result.map_name, "maze");
     assert_eq!(result.restreamed, 1);
     assert_eq!(*state.mode.read(), GameMode::Sandbox);
@@ -698,10 +714,9 @@ fn host_map_loads_tracked_world_entity_framing_fixtures() {
 }
 
 #[test]
-fn host_map_rejects_legacy_v1_to_v3_msav_in_strict_mode() {
-    // P1: legacy MSAV v1-v3 are metadata-only (no footprints/modules/
-    // entities); strict mode rejects hosting them, non-strict warns and
-    // hosts the terrain.
+fn host_map_rejects_a_modern_body_mislabeled_as_legacy_msav() {
+    // An invalid Save3 header on a modern layout must leave the current
+    // host alone and include the source version in the diagnostic.
     use oxide::engine::save_io::{write_msav_complete, MsavWorld};
     use std::collections::HashMap;
     let map = HashMap::from([
@@ -731,8 +746,6 @@ fn host_map_rejects_legacy_v1_to_v3_msav_in_strict_mode() {
     let path = temp_save_path("legacy-v3").with_extension("msav");
     std::fs::write(&path, &msav).unwrap();
 
-    // The host must refuse the legacy save with a clear diagnostic (the
-    // network-map extractor cannot reconstruct v1-v3 entity regions).
     let state = GameState::new();
     state.start_hosting("maze".to_string(), GameMode::Survival);
     let world = fresh_world_from_template(

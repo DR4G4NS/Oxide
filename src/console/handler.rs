@@ -1,12 +1,15 @@
-use crate::console::command::{BanKind, BanListAction, ServerCommand, WhitelistAction};
+use crate::console::command::{
+    BanKind, BanListAction, MapFilter, NameBanAction, ServerCommand, WhitelistAction,
+};
 use crate::engine::tick::TickEngine;
+use crate::network::packets::KickReason;
 use crate::network::world::{NetworkControl, RuntimeCommand};
 use crate::state::administration::Administration;
 use crate::state::game_state::{GameMode, GameState};
+use std::io::BufRead;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tracing::{info, warn};
 
 // Keep the handler's established println-style call sites readable while
@@ -23,6 +26,7 @@ pub struct ConsoleHandler {
     pub admin: Administration,
     pub tick_engine: Arc<TickEngine>,
     pub network: NetworkControl,
+    suggested: parking_lot::Mutex<Option<ServerCommand>>,
 }
 
 impl ConsoleHandler {
@@ -37,21 +41,32 @@ impl ConsoleHandler {
             admin,
             tick_engine,
             network,
+            suggested: parking_lot::Mutex::new(None),
         }
     }
 
     pub async fn run_interactive_loop(&self) {
         info!("Mindustry Headless Console Ready. Type 'help' for commands.");
-        let stdin = tokio::io::stdin();
-        let reader = BufReader::new(stdin);
-        let mut lines = reader.lines();
+        // A pending Tokio stdin read cannot be cancelled at runtime shutdown.
+        // A service manager may keep the pipe open while sending SIGTERM.
+        let (tx, mut lines) = tokio::sync::mpsc::channel(32);
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if tx.blocking_send(line).is_err() {
+                    break;
+                }
+            }
+        });
 
         // Rolling UPS sampling state for the extended `status` command.
         let mut last_status_sample = Instant::now();
         let mut last_status_ticks = self.tick_engine.total_ticks.load(Ordering::Relaxed);
 
-        while let Ok(Some(line)) = lines.next_line().await {
+        while let Some(line) = lines.recv().await {
             if let Some(cmd) = ServerCommand::parse(&line) {
+                if matches!(cmd, ServerCommand::Status | ServerCommand::Help) {
+                    self.suggested.lock().take();
+                }
                 match cmd {
                     ServerCommand::Status => {
                         // The status sampling state lives in the loop so UPS
@@ -73,25 +88,32 @@ impl ConsoleHandler {
         // Services commonly run without an attached stdin. EOF must not tear
         // down the Tokio runtime (and therefore every network listener).
         info!("Console input closed; server will continue until SIGINT/SIGTERM.");
-        if let Err(err) = tokio::signal::ctrl_c().await {
-            warn!("Could not install shutdown signal handler: {}", err);
-        }
+        std::future::pending::<()>().await;
     }
 
     fn print_help(&self) {
         println!("--- Mindustry Server Commands ---");
         println!("help               - Display this help message");
         println!("status             - Print server CPU/TPS and player stats");
+        println!("runwave            - Spawn the next wave immediately");
+        println!("fillitems [team]   - Fill the team's shared core inventory");
+        println!("dumpsettings       - List server settings");
+        println!("yes                - Run the most recent suggested command");
         println!("players            - List connected players (name/uuid/ip/admin)");
         println!("host [map] [mode]  - Start hosting or hot-switch map");
         println!("stop               - Disconnect all players and stop hosting");
         println!("exit / quit        - Flush saves and shutdown server");
-        println!("maps               - List available maps");
+        println!("maps [custom/default/all] - List available maps");
         println!("save <slot>        - Save game state");
-        println!("load <slot>        - Load game state");
+        println!("load <slot>        - Load an Oxide JSON checkpoint");
+        println!("save-msav <slot>   - Export a native Mindustry save");
+        println!("load-msav <slot>   - Resume a native Mindustry save");
         println!("kick <player>      - Kick player");
         println!("ban <name|uuid|ip> - Ban and immediately kick (ban ip <ip> / ban id <uuid>)");
         println!("unban <uuid|ip>    - Remove a ban");
+        println!("pardon <uuid>      - Clear a temporary kick");
+        println!("info <id|ip|name>  - Show a player's connection history");
+        println!("search <text>      - Look for part of a previous name");
         println!("bans               - List banned IPs and UUIDs");
         println!("pause [on|off]     - Pause or resume the simulation");
         println!("playerlimit [n]    - Show or change the live player limit (off to disable)");
@@ -99,31 +121,40 @@ impl ConsoleHandler {
         println!("admin <add|remove> <uuid|name> - Manage admins");
         println!("admins             - List all admins");
         println!("config [k [v]]     - Show/change name, desc, build, versionType, maxPlayers");
+        println!("name-ban [add|remove|clear] [regex] - Filter connecting names");
         println!("subnet-ban [add|remove <prefix>] - Ban an IP prefix");
         println!("dos-ban [add|remove <ip>] - Manage DOS bans");
         println!("say <message>      - Broadcast chat message");
         println!("gameover           - Trigger game over");
         println!("waves [n]          - Dispatch next wave, or set wave counter to n");
         println!("spawn <u> <n> [x y]- Spawn n enemy units");
-        println!("mode <mode>        - Switch GameMode live (survival/sandbox/pvp/attack)");
+        println!("mode <mode>        - Switch GameMode live (survival/sandbox/pvp/attack/editor)");
         println!("time <n> [s]       - Set wave countdown in ticks (or seconds with s)");
         println!("version            - Print the advertised protocol build and type");
-        println!("rules [k [v]]      - Inspect/set global rules overrides (rules remove <k>)");
-        println!("nextmap            - Advance to the next map in the rotation");
+        println!("rules [add k v]    - Inspect/set global rules (rules remove <k>)");
+        println!("nextmap [name]     - Queue a named map, or advance now without a name");
         println!("saves              - List save slots");
         println!("loadautosave       - Load the autosave1 slot");
         println!("reloadmaps         - Rescan the maps directory and refresh the rotation");
         println!("shuffle [m]        - Show/set shuffle mode (none/all/custom/builtin)");
     }
 
-    /// Synchronous-ish dispatch core shared by the interactive loop and the
-    /// regression tests. Async so `exit` can give the 1 s autosave a final
-    /// flush window before returning a graceful-exit request.
-    /// Returns `true` when the operator requested a graceful process exit.
+    /// Shared command dispatch for the dashboard and the line console.
+    /// Returns `true` when the operator requests a graceful process exit.
     /// The caller owns the event loop, which lets a TUI restore raw mode and
     /// the alternate screen before `main` returns.
     pub async fn handle_command(&self, cmd: ServerCommand) -> bool {
-        let exit_requested = matches!(&cmd, ServerCommand::Exit);
+        let previous = self.suggested.lock().take();
+        let cmd = match cmd {
+            ServerCommand::Yes => match previous {
+                Some(command) => command,
+                None => {
+                    println!("No suggested command to run.");
+                    return false;
+                }
+            },
+            cmd => cmd,
+        };
         match cmd {
             ServerCommand::Help => self.print_help(),
             ServerCommand::Status => {
@@ -141,15 +172,15 @@ impl ConsoleHandler {
             ServerCommand::Stop => {
                 self.stop_all();
             }
-            ServerCommand::Exit => {
-                self.exit_server().await;
-            }
-            ServerCommand::Maps => {
-                println!(
-                    "Loaded map: {}. Select an official/custom .msav at startup with \
-                     --map-file <path>.",
-                    self.state.map_name.read()
-                );
+            ServerCommand::Exit => return true,
+            ServerCommand::Maps(filter) => {
+                println!("Loaded map: {}", self.state.map_name.read());
+                let maps = available_maps(filter);
+                if maps.is_empty() {
+                    println!("{:?} maps: <none>", filter);
+                } else {
+                    println!("{:?} maps: {}", filter, maps.join(", "));
+                }
             }
             ServerCommand::Save { slot } => {
                 self.network.send(RuntimeCommand::Save(slot));
@@ -157,17 +188,30 @@ impl ConsoleHandler {
             ServerCommand::SaveMsav { slot } => {
                 self.network.send(RuntimeCommand::SaveMsav(slot));
             }
+            ServerCommand::LoadMsav { slot } => {
+                self.network.send(RuntimeCommand::LoadMsav(slot));
+            }
             ServerCommand::Load { slot } => {
                 self.network.send(RuntimeCommand::Load(slot));
             }
             ServerCommand::Kick { player } => {
-                self.network.send(RuntimeCommand::Kick(player));
+                self.network.send(RuntimeCommand::Kick {
+                    target: player,
+                    reason: KickReason::Kick,
+                });
             }
             ServerCommand::Ban { target, kind } => {
                 self.ban_target(&target, kind);
             }
+            ServerCommand::Info(query) => self.show_player_info(&query, false),
+            ServerCommand::Search(query) => self.show_player_info(&query, true),
+            ServerCommand::Unban { target } => self.unban_target(&target),
             ServerCommand::Pardon { target } => {
-                self.unban_target(&target);
+                if self.admin.pardon_kick(&target) {
+                    println!("Pardoned player: {target}");
+                } else {
+                    println!("That ID could not be found.");
+                }
             }
             ServerCommand::Say { message } => {
                 self.network.send(RuntimeCommand::Say(message));
@@ -217,6 +261,38 @@ impl ConsoleHandler {
             ServerCommand::Config { key, value } => {
                 self.manage_config(key.as_deref(), value.as_deref());
             }
+            ServerCommand::NameBan(action) => match action {
+                NameBanAction::List => {
+                    let names = self.admin.banned_names_list();
+                    let patterns = self.admin.name_patterns();
+                    if patterns.is_empty() && names.is_empty() {
+                        println!("No names are banned.");
+                    }
+                    for pattern in patterns {
+                        println!("Regex: {pattern}");
+                    }
+                    for name in names {
+                        println!("Literal: {name}");
+                    }
+                }
+                NameBanAction::Add(pattern) => match self.admin.add_name_pattern(&pattern) {
+                    Ok(true) => println!("Banned names by regex: {pattern}"),
+                    Ok(false) => println!("That name regex is already banned."),
+                    Err(error) => println!("Invalid name regex: {error}"),
+                },
+                NameBanAction::Remove(pattern) => {
+                    if self.admin.remove_name_pattern(&pattern) || self.admin.pardon_name(&pattern)
+                    {
+                        println!("Removed name ban: {pattern}");
+                    } else {
+                        println!("That name is not banned.");
+                    }
+                }
+                NameBanAction::Clear => {
+                    self.admin.clear_name_bans();
+                    println!("Cleared name bans.");
+                }
+            },
             ServerCommand::SubnetBan { action } => match action {
                 None => {
                     let subnets = self.admin.subnet_bans_list();
@@ -269,6 +345,28 @@ impl ConsoleHandler {
                     }
                 }
             },
+            ServerCommand::RunWave => self.network.send(RuntimeCommand::RunWave),
+            ServerCommand::FillItems { team } => self.network.send(RuntimeCommand::FillItems(team)),
+            ServerCommand::DumpSettings => {
+                self.manage_config(None, None);
+                println!(
+                    "| strictContent: {}",
+                    self.state.strict_mode.load(Ordering::Relaxed)
+                );
+                println!("| whitelist: {}", self.admin.is_whitelist_enabled());
+                println!("| shuffle: {}", self.admin.shuffle_mode());
+                println!(
+                    "| autosaveIntervalSeconds: {}",
+                    self.admin.autosave_interval_secs()
+                );
+                println!("| roundWaitTicks: {}", self.admin.round_wait_ticks());
+                println!("| mapRotation: {:?}", self.admin.map_list());
+                println!("| mapIndex: {}", self.admin.map_index());
+                for (key, value) in self.admin.rules_overrides_snapshot() {
+                    println!("| rules.{key}: {value}");
+                }
+            }
+            ServerCommand::Yes => unreachable!("suggestions cannot chain"),
             ServerCommand::Waves { wave } => match wave {
                 Some(wave) => {
                     self.state.wave.store(wave, Ordering::Relaxed);
@@ -287,27 +385,19 @@ impl ConsoleHandler {
                     .send(RuntimeCommand::SpawnEnemy { unit, count, x, y });
             }
             ServerCommand::Mode { mode } => {
-                let game_mode = match mode.as_str() {
-                    "survival" => Some(GameMode::Survival),
-                    "sandbox" => Some(GameMode::Sandbox),
-                    "pvp" => Some(GameMode::Pvp),
-                    "attack" => Some(GameMode::Attack),
-                    _ => None,
-                };
+                let game_mode = GameMode::from_name(&mode);
                 match game_mode {
                     Some(game_mode) => {
                         self.network
                             .send(RuntimeCommand::SetMode { mode: mode.clone() });
                         info!("Game mode switched to {:?}", game_mode);
                         println!("Game mode switched to {:?}.", game_mode);
-                        println!(
-                            "Sandbox/PvP/Attack apply the Gamemode preset via SetRules (no world reload)."
-                        );
+                        println!("SetRules applies the game mode without reloading the world.");
                     }
                     None => {
                         warn!("Unknown game mode '{}'; leaving mode unchanged", mode);
                         println!(
-                            "Unknown mode '{}'. Valid: survival, sandbox, pvp, attack.",
+                            "Unknown mode '{}'. Valid: survival, sandbox, pvp, attack, editor.",
                             mode
                         );
                     }
@@ -335,29 +425,30 @@ impl ConsoleHandler {
             ServerCommand::Rules { key, value } => {
                 self.rules_command(key.as_deref(), value.as_deref());
             }
+            ServerCommand::QueueMap(name) => {
+                let query = name.replace('_', " ");
+                let map = available_maps(MapFilter::All)
+                    .into_iter()
+                    .find(|map| map.replace('_', " ").eq_ignore_ascii_case(&query));
+                if let Some(map) = map {
+                    println!("Queued next map: {}", map);
+                    self.admin.queue_map(map);
+                } else {
+                    println!("No map '{}' found.", name);
+                }
+            }
             ServerCommand::NextMap => {
                 self.network.send(RuntimeCommand::NextMap);
                 println!("Advancing to the next map in the rotation.");
             }
             ServerCommand::Saves => {
-                let pattern = std::path::Path::new(".")
-                    .read_dir()
-                    .map(|entries| {
-                        entries
-                            .filter_map(Result::ok)
-                            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                            .filter(|name| name.ends_with(".json") || name.ends_with(".msav"))
-                            .filter(|name| name.contains("autosave") || name.contains("slot"))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                if pattern.is_empty() {
-                    println!("Save slots: <none>");
-                } else {
-                    println!("Save slots:");
-                    for name in pattern {
-                        println!("\t{}", name);
-                    }
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                self.network.send(RuntimeCommand::ListSaves(tx));
+                match rx.await {
+                    Ok(Ok(files)) if files.is_empty() => println!("Save slots: <none>"),
+                    Ok(Ok(files)) => println!("Save slots: {}", files.join(", ")),
+                    Ok(Err(err)) => warn!("Could not list save slots: {}", err),
+                    Err(_) => warn!("Network runtime is not available"),
                 }
             }
             ServerCommand::LoadAutosave => {
@@ -366,7 +457,7 @@ impl ConsoleHandler {
                 println!("Loading autosave1 slot.");
             }
             ServerCommand::ReloadMaps => {
-                let maps = default_map_list();
+                let maps = available_maps(MapFilter::All);
                 self.admin.set_map_list(maps.clone());
                 println!("Reloaded {} maps into the rotation.", maps.len());
             }
@@ -386,10 +477,15 @@ impl ConsoleHandler {
                 }
             },
             ServerCommand::Unknown(u) => {
-                println!("Unknown command: '{}'. Type 'help' for command list.", u);
+                if let Some((name, command)) = ServerCommand::suggest(&u) {
+                    *self.suggested.lock() = Some(command);
+                    println!("Command not found. Did you mean '{name}'? Type 'yes' to run it.");
+                } else {
+                    println!("Unknown command: '{}'. Type 'help' for command list.", u);
+                }
             }
         }
-        exit_requested
+        false
     }
 
     /// `rules [key [value]]` / `rules remove <key>`: inspects or mutates the
@@ -408,34 +504,25 @@ impl ConsoleHandler {
                 }
             }
             (Some("remove"), Some(target)) => {
-                // Remove one key: rebuild the map without it.
-                let mut kept = self.admin.rules_overrides_snapshot();
-                let before = kept.len();
-                kept.retain(|(key, _)| key != target);
-                if kept.len() == before {
-                    println!("No override '{}' to remove.", target);
-                    return;
-                }
-                self.admin.clear_rules_overrides();
-                for (key, value) in kept {
-                    let _ = self.admin.apply_rules_override(&key, value);
-                }
-                println!("Removed rules override '{}'.", target);
+                self.network.send(RuntimeCommand::SetRule {
+                    key: target.to_string(),
+                    value: None,
+                });
             }
             (Some(key), Some(raw_value)) => {
-                let parsed: serde_json::Value = if raw_value.eq_ignore_ascii_case("true") {
-                    serde_json::json!(true)
-                } else if raw_value.eq_ignore_ascii_case("false") {
-                    serde_json::json!(false)
-                } else if let Ok(number) = raw_value.parse::<f64>() {
-                    serde_json::json!(number)
-                } else {
-                    serde_json::json!(raw_value)
-                };
-                match self.admin.apply_rules_override(key, parsed) {
-                    Ok(()) => println!("Rules override '{}' set.", key),
-                    Err(err) => println!("Rules error: {}", err),
-                }
+                let value = serde_json::from_str(raw_value).unwrap_or_else(|_| {
+                    if raw_value.eq_ignore_ascii_case("true") {
+                        serde_json::Value::Bool(true)
+                    } else if raw_value.eq_ignore_ascii_case("false") {
+                        serde_json::Value::Bool(false)
+                    } else {
+                        serde_json::Value::String(raw_value.to_string())
+                    }
+                });
+                self.network.send(RuntimeCommand::SetRule {
+                    key: key.to_string(),
+                    value: Some(value),
+                });
             }
             (Some(_), None) => {
                 println!("Usage: rules [key [value]] | rules remove <key>");
@@ -516,7 +603,7 @@ impl ConsoleHandler {
         }
         println!("Players: {}", players.len());
         for player in players {
-            let marker = if self.admin.is_admin(&player.uuid) {
+            let marker = if self.admin.connected_admin(&player.uuid) {
                 "[A]"
             } else {
                 "[P]"
@@ -572,10 +659,10 @@ impl ConsoleHandler {
             self.admin.ban_ip(ip);
         }
         if let Some(name) = &kick_name {
-            // Immediate expulsion: the existing runtime Kick path emits a
-            // KickCallPacket (ID 58) to the matching connection. Reason-typed
-            // parity (KickReason.banned = 3) is documented in console_impl.md.
-            self.network.send(RuntimeCommand::Kick(name.clone()));
+            self.network.send(RuntimeCommand::Kick {
+                target: name.clone(),
+                reason: KickReason::Banned,
+            });
             info!("Banned and kicked connected player '{}'", name);
         } else {
             info!("Banned '{}' (no connected player to kick)", target);
@@ -610,6 +697,26 @@ impl ConsoleHandler {
                 .admin
                 .find_connected_by_name(target)
                 .map(|player| (Some(player.uuid), Some(player.ip), Some(player.name))),
+        }
+    }
+
+    fn show_player_info(&self, query: &str, partial: bool) {
+        let matches = self.admin.player_lookup(query, partial);
+        if matches.is_empty() {
+            println!("Nobody with that name could be found.");
+            return;
+        }
+        println!("Players found: {}", matches.len());
+        for (index, (uuid, player)) in matches.iter().enumerate() {
+            println!("[{index}] {:?} / UUID {uuid}", player.plain_name());
+            if !partial {
+                println!("  Last name: {:?}", player.last_name);
+                println!("  All names used: {:?}", player.names);
+                println!("  IP: {}", player.last_ip);
+                println!("  All IPs used: {:?}", player.ips);
+                println!("  Times joined: {}", player.times_joined);
+                println!("  Times kicked: {}", player.times_kicked);
+            }
         }
     }
 
@@ -768,11 +875,33 @@ impl ConsoleHandler {
             println!("| build: {}", self.admin.server_build());
             println!("| versionType: {}", self.admin.server_version_type());
             println!("| maxPlayers: {}", self.admin.get_player_limit());
+            println!("| strict: {}", self.admin.strict_connections());
+            println!("| enableVotekick: {}", self.admin.votekick_enabled());
+            for (key, value) in self.admin.limits().entries() {
+                println!("| {key}: {value}");
+            }
         };
         let Some(key) = key else {
             show_all();
             return;
         };
+        if let Some((name, current)) = self
+            .admin
+            .limits()
+            .entries()
+            .into_iter()
+            .find(|(name, _)| key.eq_ignore_ascii_case(name))
+        {
+            if let Some(value) = value {
+                match self.admin.set_limit(name, value) {
+                    Ok(()) => println!("{name} set to {value}."),
+                    Err(message) => warn!("Invalid value for {name}, {message}"),
+                }
+            } else {
+                println!("'{name}' is currently {current}.");
+            }
+            return;
+        }
         let normalized = key.to_lowercase();
         let matches = |name: &str| normalized == name;
         let known = matches("name")
@@ -783,6 +912,7 @@ impl ConsoleHandler {
             || matches("versiontype")
             || matches("version_type")
             || matches("maxplayers")
+            || matches("enablevotekick")
             || matches("strict");
         if !known {
             warn!(
@@ -804,8 +934,10 @@ impl ConsoleHandler {
                 self.admin.server_build().to_string()
             } else if matches("versiontype") || matches("version_type") {
                 self.admin.server_version_type()
+            } else if matches("enablevotekick") {
+                self.admin.votekick_enabled().to_string()
             } else if matches("strict") {
-                if self.state.strict_mode.load(Ordering::Relaxed) {
+                if self.admin.strict_connections() {
                     "on".to_string()
                 } else {
                     "off".to_string()
@@ -835,7 +967,7 @@ impl ConsoleHandler {
             }
         } else if matches("versiontype") || matches("version_type") {
             self.admin.set_server_version_type(value);
-        } else if matches("strict") {
+        } else if matches("strict") || matches("enablevotekick") {
             let enabled = match value.to_ascii_lowercase().as_str() {
                 "on" | "1" | "true" | "yes" => true,
                 "off" | "0" | "false" | "no" => false,
@@ -844,6 +976,12 @@ impl ConsoleHandler {
                     return;
                 }
             };
+            if matches("enablevotekick") {
+                self.admin.set_votekick_enabled(enabled);
+                println!("enableVotekick set to {enabled}.");
+                return;
+            }
+            self.admin.set_strict_connections(enabled);
             self.state.strict_mode.store(enabled, Ordering::Relaxed);
             if enabled {
                 warn!(
@@ -874,7 +1012,10 @@ impl ConsoleHandler {
             .map(|player| player.name.clone())
             .collect();
         for name in &names {
-            self.network.send(RuntimeCommand::Kick(name.clone()));
+            self.network.send(RuntimeCommand::Kick {
+                target: name.clone(),
+                reason: KickReason::ServerClose,
+            });
         }
         self.admin.clear_connections();
         self.state.stop_hosting();
@@ -882,38 +1023,60 @@ impl ConsoleHandler {
         println!("Stopped server; disconnected {} player(s).", names.len());
     }
 
-    /// `exit`: persist admin data, give the 1 s autosave one final window to
-    /// flush the dirty world, then return control to the owning console loop.
-    async fn exit_server(&self) {
-        info!("Shutting down Mindustry Rust Server...");
-        if let Err(err) = self.admin.persist() {
-            warn!("Could not persist admin data on exit: {}", err);
-        } else {
-            info!("Admin data flushed to {}", self.admin.file_path().display());
-        }
-        println!("Flushing world save (1 s autosave window)...");
-        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    /// The dashboard, line console and process signals all finish here.
+    pub async fn shutdown(&self) -> std::io::Result<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.network.send(RuntimeCommand::Shutdown(tx));
+        let saved = rx.await;
+        let admin = self.admin.persist();
+        let bytes = saved.map_err(|_| std::io::Error::other("final save was interrupted"))??;
+        admin?;
+        info!("Shutdown complete, saved {} bytes and admin data", bytes);
+        Ok(())
     }
 }
 
-/// Rescans the default maps directory (`../core/assets/maps/default` plus the
-/// bundled repo layout) and returns the sorted map names for the rotation.
-fn default_map_list() -> Vec<String> {
-    let mut maps = Vec::new();
-    let candidates = ["../core/assets/maps/default", "maps"];
-    for directory in candidates {
-        if let Ok(entries) = std::fs::read_dir(directory) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.ends_with(".msav") {
-                    maps.push(name.trim_end_matches(".msav").to_string());
-                }
+/// List the same named maps that the host command can resolve. Only inspect
+/// the header. A broken download must not enter the round rotation.
+fn available_maps(filter: MapFilter) -> Vec<String> {
+    use crate::engine::save_io::SaveIO;
+    let mut maps = std::collections::BTreeSet::new();
+    if filter != MapFilter::Custom {
+        maps.insert("maze".to_owned());
+    }
+    for (kind, directory) in [
+        (MapFilter::Custom, "maps"),
+        (MapFilter::Default, "third_party/mindustry-maps"),
+        (MapFilter::Default, "../core/assets/maps/default"),
+    ] {
+        if filter != MapFilter::All && kind != filter {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if path.extension().is_none_or(|ext| ext != "msav")
+                || name == "maze"
+                || name.chars().any(char::is_control)
+                || maps.contains(name)
+                || !path.is_file()
+            {
+                continue;
+            }
+            let Ok(file) = std::fs::File::open(&path) else {
+                continue;
+            };
+            if SaveIO::read_meta(file).is_ok() {
+                maps.insert(name.to_owned());
             }
         }
     }
-    maps.sort();
-    maps.dedup();
-    maps
+    maps.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -940,6 +1103,190 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let network = NetworkControl { sender: tx };
         (ConsoleHandler::new(state, admin, tick_engine, network), rx)
+    }
+
+    #[tokio::test]
+    async fn manual_waves_and_team_fills_preserve_arguments_across_one_confirmation() {
+        let (handler, mut rx) = harness("suggest");
+        for bad in [
+            "runwave 1",
+            "fillitems crux sharded",
+            "dumpsettings name",
+            "yes yes",
+        ] {
+            assert!(matches!(
+                ServerCommand::parse(bad),
+                Some(ServerCommand::Unknown(_))
+            ));
+            assert!(ServerCommand::suggest(bad).is_none());
+        }
+        for (typo, expected) in [
+            ("runwve", RuntimeCommand::RunWave),
+            (
+                "fillitms team#227",
+                RuntimeCommand::FillItems(Some("team#227".into())),
+            ),
+        ] {
+            assert!(
+                !handler
+                    .handle_command(ServerCommand::parse(typo).unwrap())
+                    .await
+            );
+            assert!(rx.is_empty());
+            assert!(!handler.handle_command(ServerCommand::Yes).await);
+            match (rx.try_recv().unwrap(), expected) {
+                (RuntimeCommand::RunWave, RuntimeCommand::RunWave) => (),
+                (
+                    RuntimeCommand::FillItems(Some(got)),
+                    RuntimeCommand::FillItems(Some(expected)),
+                ) => assert_eq!(got, expected),
+                (actual, expected) => panic!("expected {expected:?}, got {actual:?}"),
+            }
+            assert!(!handler.handle_command(ServerCommand::Yes).await);
+            assert!(rx.is_empty());
+        }
+        for command in ["fillitems", "dumpsettings"] {
+            assert!(
+                !handler
+                    .handle_command(ServerCommand::parse(command).unwrap())
+                    .await
+            );
+        }
+        assert!(matches!(rx.try_recv(), Ok(RuntimeCommand::FillItems(None))));
+        for text in [
+            "runwve",
+            "status",
+            "yes",
+            "fillitemsx",
+            "help",
+            "yes",
+            "ye",
+            "yes",
+        ] {
+            assert!(
+                !handler
+                    .handle_command(ServerCommand::parse(text).unwrap())
+                    .await
+            );
+        }
+        assert!(rx.is_empty());
+    }
+
+    #[tokio::test]
+    async fn name_bans_preserve_escaped_characters_and_persist_valid_commands_only() {
+        let (handler, _rx) = harness("names");
+        let path = handler.admin.file_path();
+        handler.admin.ban_name("a.b");
+        for line in [
+            r"name-ban add ^[",
+            r"name-ban add ^Echo  [0-9]+$",
+            r"name-ban add ^Echo  [0-9]+$",
+            r"name-ban add (?i:Bad)\.",
+            "name-ban",
+        ] {
+            handler
+                .handle_command(ServerCommand::parse(line).unwrap())
+                .await;
+        }
+        let stored = Administration::with_file(path.clone());
+        assert_eq!(stored.name_patterns(), [r"^Echo  [0-9]+$", r"(?i:Bad)\."]);
+        assert!(stored.is_name_banned("ECHO  3"));
+        assert!(stored.is_name_banned("a.b"));
+        assert!(stored.is_name_banned("bad."));
+        for name in ["a-b", "echo 3", " echo  3", "echo  33 ", "bada"] {
+            assert!(!stored.is_name_banned(name));
+        }
+        for (line, count) in [
+            (r"name-ban remove ^echo  [0-9]+$", 2),
+            (r"name-ban remove ^Echo  [0-9]+$", 1),
+            ("name-ban clear", 0),
+        ] {
+            handler
+                .handle_command(ServerCommand::parse(line).unwrap())
+                .await;
+            stored.load();
+            assert_eq!(stored.name_patterns().len(), count);
+        }
+        assert!(!stored.is_name_banned("a.b"));
+        for line in [
+            "name-ban add",
+            "name-ban clear abc",
+            "name-ban remove",
+            "name-ban invalid",
+        ] {
+            assert!(matches!(
+                ServerCommand::parse(line),
+                Some(ServerCommand::Unknown(_))
+            ));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn info_search_and_pardon_use_saved_profiles_without_removing_permanent_bans() {
+        let (handler, mut rx) = harness("trace");
+        let id = "example-id";
+        let ip = "192.0.2.4";
+        let path = handler.admin.file_path();
+        let name = "[green]Ice Lake";
+        handler.admin.player_joined(
+            id,
+            ip,
+            name,
+            "ja",
+            true,
+            crate::compat_target::SimulationVersion::Current,
+        );
+        register(&handler.admin, id, name, ip);
+        test_assert_info_commands();
+        for command in [
+            "info Ice Lake",
+            "search laKE",
+            "admin add Ice Lake",
+            "ban name Ice Lake",
+        ] {
+            handler
+                .handle_command(ServerCommand::parse(command).unwrap())
+                .await;
+        }
+        assert!(handler.admin.is_admin(id));
+        assert!(handler.admin.is_banned(ip, id));
+        assert!(
+            matches!(rx.try_recv(),Ok(RuntimeCommand::Kick{target,reason:KickReason::Banned}) if target==name)
+        );
+        handler
+            .admin
+            .handle_kicked(id, ip, std::time::Duration::from_secs(20));
+        handler
+            .handle_command(ServerCommand::parse("pardon example-id").unwrap())
+            .await;
+        let stored = Administration::with_file(path.clone());
+        assert!(stored.kick_time(id, ip).is_none());
+        assert!(stored.is_banned(ip, id));
+        handler
+            .handle_command(ServerCommand::parse("unban Ice Lake").unwrap())
+            .await;
+        stored.load();
+        assert!(!stored.is_banned(ip, id));
+        assert_eq!(stored.player_record(id).unwrap().times_kicked, 1);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    fn test_assert_info_commands() {
+        assert_eq!(
+            ServerCommand::parse("info Ice  Lake"),
+            Some(ServerCommand::Info("Ice  Lake".into()))
+        );
+        assert_eq!(
+            ServerCommand::parse("search icE  la"),
+            Some(ServerCommand::Search("icE  la".into()))
+        );
+        for bad in ["info", "search", "pardon", "pardon a b", "unban"] {
+            assert!(matches!(
+                ServerCommand::parse(bad),
+                Some(ServerCommand::Unknown(_))
+            ));
+        }
     }
 
     fn register(admin: &Administration, uuid: &str, name: &str, ip: &str) {
@@ -978,7 +1325,10 @@ mod tests {
         assert!(admin.is_banned("203.0.113.9", "uuid-player"));
         // Immediate expulsion: a KickCallPacket command is queued for the name.
         match rx.try_recv() {
-            Ok(RuntimeCommand::Kick(target)) => assert_eq!(target, "Attacker"),
+            Ok(RuntimeCommand::Kick {
+                target,
+                reason: KickReason::Banned,
+            }) => assert_eq!(target, "Attacker"),
             other => panic!("expected Kick command, got {:?}", other),
         }
         drop(handler);
@@ -1117,7 +1467,11 @@ mod tests {
         assert!(!handler.state.is_hosting.load(Ordering::SeqCst));
         assert!(handler.admin.connected_players_list().is_empty());
         let mut kicks = Vec::new();
-        while let Ok(RuntimeCommand::Kick(target)) = rx.try_recv() {
+        while let Ok(RuntimeCommand::Kick {
+            target,
+            reason: KickReason::ServerClose,
+        }) = rx.try_recv()
+        {
             kicks.push(target);
         }
         kicks.sort();

@@ -42,6 +42,11 @@ pub struct ServerConfig {
     #[arg(long)]
     pub map_file: Option<PathBuf>,
 
+    /// Read the original base designs for buildAi from a local Mindustry JAR.
+    /// Defaults to the selected version if present in .cache/mindustry.
+    #[arg(long)]
+    pub base_parts_jar: Option<PathBuf>,
+
     /// Round 74d: develop mode dumps real-time runtime diagnostics every
     /// `develop_interval_ms` (tick stats, per-connection ping RTT, outbound
     /// drops, pending builds, power graph health, host events and save
@@ -55,8 +60,12 @@ pub struct ServerConfig {
     pub develop_interval_ms: u64,
 
     /// Mindustry protocol build advertised during LAN discovery.
-    #[arg(long, default_value_t = 159)]
+    #[arg(long, default_value_t = crate::compat_target::CURRENT_PROTOCOL_BUILD)]
     pub build: i32,
+
+    /// Shared world simulation for both supported clients.
+    #[arg(long, value_enum, default_value = crate::compat_target::CURRENT_BUILD_NAME)]
+    pub simulation_version: crate::compat_target::SimulationVersion,
 
     #[arg(long, default_value = "official")]
     pub version_type: String,
@@ -82,6 +91,21 @@ mod tests {
 
     fn config(args: &[&str]) -> ServerConfig {
         ServerConfig::try_parse_from(args).expect("valid server arguments")
+    }
+
+    #[test]
+    fn supported_profiles_share_the_same_network_build() {
+        use crate::compat_target::{SimulationVersion, CURRENT_PROTOCOL_BUILD};
+        assert_eq!(
+            config(&["server"]).simulation_version,
+            SimulationVersion::Current
+        );
+        for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+            let parsed = config(&["server", "--simulation-version", version.name()]);
+            assert_eq!(parsed.build, CURRENT_PROTOCOL_BUILD);
+            assert_eq!(parsed.simulation_version, version);
+        }
+        assert!(ServerConfig::try_parse_from(["server", "--simulation-version", "159.7"]).is_err());
     }
 
     #[test]

@@ -23,6 +23,140 @@ pub fn after_placement(
     position: i32,
     initial_config: &[u8],
 ) -> PlacementChanges {
+    let block = world.tiles.get(&position).map(|t| t.block);
+    if let Some(block) = block {
+        create_controller(world, block);
+        if block == super::dummy::BLOCK {
+            let wave = world.wave_rules.read().wave_team;
+            if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                super::dummy::configure(&mut t, wave, initial_config);
+            }
+        }
+        if block == crate::game::building::AUTO_DOOR.block {
+            if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                crate::network::economy::doors::initialize(&mut t, &world.game_state);
+            }
+        }
+        if crate::game::building::repair_station(block).is_some() {
+            if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                crate::network::economy::stations::initialize(&mut t, &world.game_state);
+            }
+        }
+    }
+    attach(world, position, initial_config)
+}
+
+/// A newly constructed weapon or build tower creates a BlockUnit. Its
+/// resupply time and the two AI target timers advance the shared stream
+/// before any subsequent bullet draws its spread.
+pub(crate) fn create_controller(world: &DynamicWorld, block: i16) {
+    if crate::game::content::block_stats(block).creates_block_unit {
+        let mut data = world.game_state.extras.destruction.lock();
+        data.rand.next_float(); // UnitComp.resupplyTime
+        data.rand.next_float(); // AIController primary scan
+        data.rand.next_float(); // AIController secondary scan
+    }
+}
+
+// Team changes and payload drops retain the existing controller.
+fn attach(world: &DynamicWorld, position: i32, initial_config: &[u8]) -> PlacementChanges {
+    super::area::placed(world, position);
+    if let Some((cells, block, generation, team)) = world
+        .tiles
+        .get(&position)
+        .map(|t| (occupied_cells(position, &t), t.block, t.generation, t.team))
+    {
+        if block != 0 {
+            for &cell in &cells {
+                world.tile_footprint.insert(cell, position);
+            }
+        }
+        refresh_neighbors(world, position, &cells, false);
+        if crate::game::content::block_stats(block).update {
+            world
+                .game_state
+                .extras
+                .buildings
+                .lock()
+                .placed(position, generation);
+        }
+        crate::network::core_inventory::storage::storage_added(
+            world, team, position, block, &cells,
+        );
+        super::activity::neighbors(world, position, block, Some(team));
+        // A replacement has a fresh BuildingComp.healSuppressionTime.
+        world.heal_suppression.remove(&position);
+        crate::network::units::mining::update_ore_index(world, &cells, block);
+        if matches!(block,377..=383|386..=392) {
+            if let Some(Some(command)) =
+                crate::network::decoders::decode_unit_command_config(initial_config)
+            {
+                if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                    t.factory_command = Some(command);
+                    if matches!(block,377..=379|386..=388) {
+                        t.config = vec![0];
+                    }
+                }
+            }
+        }
+        if block == 420 {
+            if let Some(color) = super::config::integer(initial_config) {
+                if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                    t.light_color = color;
+                }
+            }
+        }
+        if block == 428 {
+            super::landing::initialize(world, position, initial_config);
+        }
+        if matches!(block, 406 | 407 | 416) && initial_config != [0] {
+            let allowed = if block == 416 {
+                super::payload_source::allowed(world, initial_config)
+            } else {
+                super::payload_production::allowed(world, block, initial_config)
+            };
+            if !allowed {
+                if let Some(mut t) = world.tiles.get_mut(&position).filter(|t| t.block == block) {
+                    t.config = vec![0];
+                }
+            }
+        }
+        if block == crate::game::building::SHOCKWAVE.block {
+            if let Some(mut tile) = world.tiles.get_mut(&position) {
+                crate::network::combat::shockwave::initialize(&mut tile, &world.game_state);
+            }
+        }
+        if block == crate::game::building::FORCE.block {
+            if let Some(mut tile) = world
+                .tiles
+                .get_mut(&position)
+                .filter(|t| t.block == block && t.building_data.is_none())
+            {
+                crate::network::combat::force::set_force_broken(&mut tile, true);
+            }
+        }
+        if crate::game::building::projector(block).is_some() {
+            if let Some(mut tile) = world.tiles.get_mut(&position) {
+                super::projector::initialize(&mut tile, &world.game_state);
+            }
+        }
+        if let Some(s) = crate::game::turrets::turret(block) {
+            if let Some(mut tile) = world
+                .tiles
+                .get_mut(&position)
+                .filter(|t| t.turret.is_none())
+            {
+                if s.duration > 0.0 {
+                    tile.production_progress = s.reload;
+                }
+                let placement = tile.rotation;
+                let state = super::turret::ensure(&mut tile, s);
+                if crate::game::content::block_placement(block).rotate {
+                    state.rotation = f32::from(placement) * 90.0;
+                }
+            }
+        }
+    }
     let before: HashMap<i32, (Vec<i32>, Vec<u8>)> = world
         .tiles
         .iter()
@@ -121,21 +255,82 @@ fn occupied_cells(origin: i32, tile: &crate::network::world::DynamicTile) -> Vec
     }
 }
 
+/// TilePreChange runs while the old solid tile still occupies the map.
+/// Orthogonal neighbors retain the proximity penalty until repacked.
+/// Linked tiles are cleared in column order before the building origin.
+/// On a square footprint all but the last proxy still see a solid neighbor.
+fn refresh_neighbors(world: &DynamicWorld, origin: i32, cells: &[i32], removed_wall: bool) {
+    let mut remembered = world.strategy.near_solid.write();
+    if remembered.is_empty() && !removed_wall {
+        return;
+    }
+    let index = |x: i32, y: i32| {
+        (x >= 0 && y >= 0 && x < world.width && y < world.height)
+            .then(|| (x + y * world.width) as usize)
+    };
+    if removed_wall {
+        for &p in cells {
+            let (x, y) = (p >> 16, i32::from(p as i16));
+            remembered.extend(
+                [(x - 1, y), (x, y + 1), (x + 1, y), (x, y - 1)]
+                    .into_iter()
+                    .filter_map(|(x, y)| index(x, y)),
+            );
+        }
+    }
+    let last = cells.iter().copied().max();
+    for &p in cells {
+        if removed_wall && p != origin && Some(p) != last {
+            continue;
+        }
+        if let Some(i) = index(p >> 16, i32::from(p as i16)) {
+            remembered.remove(&i);
+        }
+    }
+}
+
 /// P1-D1: shared teardown for every path that retires a live building.
 /// When `remove_tile` is true the origin is erased from `tiles` and its
 /// footprint cells are cleared; when false the tile may be tombstoned in
 /// place (combat destruction).
+/// The map may keep a building only in its prebuilt table. Retire a
+/// block unit here as well, even if another building takes the same cell.
+pub(crate) fn retire_base_building(world: &DynamicWorld, origin: i32) {
+    if world.base_buildings.remove(&origin).is_some() {
+        crate::network::units::respawn::detach(
+            world,
+            crate::network::world::ControlledUnit::Building(origin),
+        );
+    }
+}
+
 fn retire_building(
     world: &DynamicWorld,
     origin: i32,
     tile: &crate::network::world::DynamicTile,
     remove_tile: bool,
 ) {
+    crate::network::units::respawn::detach(
+        world,
+        crate::network::world::ControlledUnit::Building(origin),
+    );
+    world
+        .game_state
+        .extras
+        .buildings
+        .lock()
+        .retire(origin, tile.generation);
+    super::activity::neighbors(world, origin, tile.block, None);
     world.weapon_aims.remove(&(true, origin));
     let cells = occupied_cells(origin, tile);
+    let wall = crate::game::content::building_check_solid(tile.block, tile.door_open)
+        && !crate::game::content::block_navigation(tile.block).team_passable;
+    refresh_neighbors(world, origin, &cells, wall);
     power::disconnect_building(world, origin);
     world.building_commands.remove(&origin);
-    world.logic_executors.remove(&origin);
+    if let Some((_, state)) = world.logic_executors.remove(&origin) {
+        super::processor::links::reset_targets(world, origin, &state.links, true);
+    }
     if remove_tile {
         if let Some(live) = world.tiles.get(&origin) {
             crate::network::world::note_building_generation(live.generation);
@@ -151,6 +346,7 @@ fn retire_building(
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::network::units::mining::update_ore_index(world, &cells, 0);
     power::relink_after_insulated_removed(world, origin, tile.block, &cells);
 }
 
@@ -193,11 +389,29 @@ pub fn detach_building_from_world(
 ) -> Option<crate::network::world::DynamicTile> {
     let mut carried = remove_building_from_world(world, position)?;
     carried.power_links.clear();
+    let stats = crate::game::content::block_stats(carried.block);
+    if stats.unbuffered_consumer {
+        carried.power_stored = 0.;
+    }
+    match carried.block {
+        262 | 263 | 293 | 294 => carried.config = vec![0],
+        249 => {
+            carried.transport_progress = 0.;
+            carried.ammo_units = 0.;
+        }
+        block if crate::game::environment::environment(block).attribute >= 0 => {
+            if let Some(super::data::BuildingData::Craft(c)) = carried.building_data.as_deref_mut()
+            {
+                c.warmup = 0.;
+            }
+        }
+        _ => {}
+    }
     Some(carried)
 }
 
 /// P0-09: materialize a carried building at `position`. New power links come
-/// only from `after_placement`; previous lasers are never restored.
+/// from current neighbors. Previous links stay disconnected.
 pub fn attach_building_to_world(
     world: &DynamicWorld,
     mut tile: crate::network::world::DynamicTile,
@@ -207,7 +421,11 @@ pub fn attach_building_to_world(
     if occupied.iter().any(|cell| cell_occupied(world, *cell)) {
         return None;
     }
+    tile = tile.into_world_tile();
     tile.position = position;
+    if matches!(tile.block, 193 | 194) {
+        crate::network::economy::separation::placed(&mut tile);
+    }
     tile.occupied = occupied.clone();
     tile.power_links.clear();
     // Payload drop keeps the carried Building instance. A brand-new
@@ -219,7 +437,7 @@ pub fn attach_building_to_world(
     for cell in occupied {
         world.tile_footprint.insert(cell, position);
     }
-    let changes = after_placement(world, position, &initial_config);
+    let changes = attach(world, position, &initial_config);
     world
         .navigation_revision
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -229,13 +447,64 @@ pub fn attach_building_to_world(
     Some(changes)
 }
 
+/// SetTeams changes all owners before the graph is split. Retain both
+/// ends of a link inside the batch. A one-at-a-time change would drop
+/// those links and could also run placement logic on an existing factory.
+pub(crate) fn neutralize_batch(world: &DynamicWorld, team: u8, batch: &[i32]) {
+    let mut powered = Vec::new();
+    let mut changed = Vec::new();
+    for &pos in batch {
+        if let Some(mut b) = world
+            .base_buildings
+            .get_mut(&pos)
+            .filter(|b| b.team == team)
+        {
+            b.team = 0;
+        }
+        let Some(mut t) = world
+            .tiles
+            .get_mut(&pos)
+            .filter(|t| t.team == team && t.block != 0)
+        else {
+            continue;
+        };
+        t.team = 0;
+        if !t.power_links.is_empty() {
+            powered.push((pos, t.power_links.clone()));
+        }
+        changed.push((pos, t.block));
+    }
+    for (pos, links) in powered {
+        for other in links {
+            let external = world.tiles.get(&other).is_none_or(|t| t.team != 0);
+            if external {
+                if let Some(mut t) = world.tiles.get_mut(&pos) {
+                    t.power_links.retain(|&p| p != other);
+                }
+                if let Some(mut t) = world.tiles.get_mut(&other) {
+                    t.power_links.retain(|&p| p != pos);
+                }
+            }
+        }
+    }
+    for (pos, block) in changed {
+        crate::network::core_inventory::storage::storage_removed(world, team, block);
+        super::activity::neighbors(world, pos, block, Some(team));
+        super::activity::neighbors(world, pos, block, Some(0));
+    }
+    world
+        .persistence_dirty
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// P1-07: `Building.changeTeam` — drop old power edges, then rebuild
 /// proximity on the new team so graphs split/join immediately.
 pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bool {
     let Some(origin) = building_origin(world, position) else {
         return false;
     };
-    let Some(current) = world.tiles.get(&origin).map(|tile| tile.team) else {
+    let Some((current, block)) = world.tiles.get(&origin).map(|tile| (tile.team, tile.block))
+    else {
         return false;
     };
     if current == team {
@@ -246,7 +515,15 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
         tile.team = team;
         tile.power_links.clear();
     }
-    after_placement(world, origin, &[]);
+    if let Some(mut b) = world
+        .base_buildings
+        .get_mut(&origin)
+        .filter(|b| b.block == block)
+    {
+        b.team = team;
+    }
+    crate::network::core_inventory::storage::change_owner(world, origin, block, current, team);
+    attach(world, origin, &[]);
     world
         .persistence_dirty
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -255,6 +532,7 @@ pub fn change_building_team(world: &DynamicWorld, position: i32, team: u8) -> bo
 
 #[cfg(test)]
 mod tests {
+    mod avatar;
     use super::*;
     use crate::network::economy::payload::{
         apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,
@@ -288,6 +566,7 @@ mod tests {
             base_blocks: vec![0i16; (width * height) as usize],
             base_centers: vec![false; (width * height) as usize],
             tile_data: Vec::new(),
+            tile_extras: Vec::new(),
             base_building_templates: Vec::new(),
             base_buildings: DashMap::new(),
             floors: Vec::new(),
@@ -302,26 +581,24 @@ mod tests {
             next_player_unit_id: AtomicI32::new(2_500_000),
             next_enemy_id: AtomicI32::new(3_000_000),
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
-            damaged_window: parking_lot::Mutex::new(Vec::new()),
+            strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
             weapon_aims: Default::default(),
             next_projectile_id: AtomicI32::new(4_000_000),
-            overdrive_boosts: DashMap::new(),
             heal_suppression: DashMap::new(),
-            force_fields: DashMap::new(),
             tiles: DashMap::new(),
             pending_builds: DashMap::new(),
             pending_breaks: DashMap::new(),
             mineable_ore: std::sync::OnceLock::new(),
             mono_mining_targets: DashMap::new(),
-            ai_rebuild_state: Default::default(),
             tile_footprint: DashMap::new(),
             navigation_revision: AtomicU64::new(0),
             toward_navigation: Default::default(),
             ground_navigation: parking_lot::Mutex::new(None),
             leg_navigation: parking_lot::Mutex::new(None),
             naval_navigation: parking_lot::Mutex::new(None),
+            hover_navigation: parking_lot::Mutex::new(None),
             save_path: std::env::temp_dir().join("payload-rpc-test.json"),
             network_template: Arc::new(Vec::new()),
             persistence_dirty: AtomicBool::new(false),
@@ -331,17 +608,11 @@ mod tests {
             logic_display_commands: DashMap::new(),
             base_drill_progress: DashMap::new(),
             base_factory_progress: DashMap::new(),
-            base_turret_progress: DashMap::new(),
             base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
-            votekick_target: parking_lot::RwLock::new(None),
-            votekick_votes: AtomicI32::new(0),
-            votekick_voters: DashMap::new(),
-            votekick_cooldowns: DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: DashMap::new(),
-            repair_beam_strengths: DashMap::new(),
         }
     }
 
@@ -368,6 +639,61 @@ mod tests {
         origin
     }
 
+    #[test]
+    fn footprint_misses_and_retired_proxies_follow_placement_and_checkpoint_reload() {
+        use crate::network::buildings::construction::{
+            dynamic_at, effective_block, rebuild_footprints,
+        };
+        use crate::network::wire::persistence::{apply_loaded_tiles, load_tiles};
+        let mut w = test_world();
+        let at = pos(18, 19);
+        let other = pos(19, 20);
+        let air = pos(20, 20);
+        let block = 217;
+        w.base_centers[(19 * w.width + 18) as usize] = true;
+        let occupied = footprint(&w, at, block).unwrap();
+        assert_eq!(occupied.len(), 4);
+        for &p in &occupied {
+            let cell = ((p as i16 as i32) * w.width + (p >> 16)) as usize;
+            w.base_blocks[cell] = block;
+        }
+        let tile = |block| DynamicTile {
+            position: at,
+            occupied: occupied.clone(),
+            team: 1,
+            health: 100.,
+            block,
+            ..Default::default()
+        };
+        w.tiles.insert(at, tile(0));
+        for _ in 0..3 {
+            rebuild_footprints(&w);
+            assert!(w.tile_footprint.is_empty());
+            assert_eq!(dynamic_at(&w, other).unwrap().position, at);
+            assert_eq!(effective_block(&w, other), 0);
+            assert!(dynamic_at(&w, air).is_none());
+            w.tiles.insert(at, tile(block));
+            after_placement(&w, at, &[]);
+            assert_eq!(effective_block(&w, other), block);
+            assert_eq!(dynamic_at(&w, other).unwrap().block, block);
+            assert!(remove_building_from_world(&w, at).is_some());
+            assert!(dynamic_at(&w, other).is_none());
+            w.tiles.insert(at, tile(0));
+            super::super::construction::index_deletion(&w, at, &occupied);
+            assert_eq!(effective_block(&w, other), 0);
+        }
+        let path = std::path::PathBuf::from(format!(
+            "target/footprint-empty-{}.json",
+            std::process::id()
+        ));
+        let loaded = load_tiles(&path, Some((w.width, w.height))).unwrap();
+        loaded.tiles.insert(at, tile(block));
+        apply_loaded_tiles(&w, &loaded);
+        assert_eq!(dynamic_at(&w, other).unwrap().block, block);
+        rebuild_footprints(&w);
+        assert_eq!(dynamic_at(&w, other).unwrap().block, block);
+    }
+
     fn mega(id: i32, x: f32, y: f32) -> EnemyUnit {
         EnemyUnit {
             id,
@@ -384,7 +710,7 @@ mod tests {
             statuses: Vec::new(),
             velocity_x: 0.0,
             velocity_y: 0.0,
-            elevation: 0.0,
+            elevation: 1.0,
             payloads: Vec::new(),
             flag: 0.0,
             items: Vec::new(),
@@ -410,7 +736,12 @@ mod tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 
@@ -446,12 +777,13 @@ mod tests {
             active_plans: std::collections::HashSet::new(),
             mining_position: None,
             mining_progress: 0.0,
-            mining_updated: std::time::Instant::now(),
+
             carried_item: -1,
             carried_amount: 0,
             preview_plan_group: -1,
             preview_plans: Vec::new(),
-            last_shot: std::time::Instant::now() - std::time::Duration::from_secs(1),
+            weapon_aim: None,
+            selection: Default::default(),
             admin: false,
             chat_rate: crate::network::wire::ChatRateLimiter::new(),
         }
@@ -483,6 +815,7 @@ mod tests {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: f32::MAX,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         };
         // Schedule under SURVIVAL rules (no instant finish).
@@ -617,6 +950,280 @@ mod tests {
     }
 
     #[test]
+    fn whole_building_pickup_checks_every_initialized_block_and_carrier() {
+        use crate::{
+            game::content::{block_health, block_stats},
+            network::{
+                codec::Writes, economy::payload::pickup_underneath,
+                units::controller::write_carried_payload,
+            },
+        };
+        let world = test_world();
+        let mut data = vec![];
+        let mut allowed = 0;
+        let mut blocks = 0;
+        for block in 0..447 {
+            if !block_stats(block).has_building {
+                continue;
+            }
+            blocks += 1;
+            data.write_s(block).unwrap();
+            for kind in [22, 23, 24, 52, 54, 58, 59, 60] {
+                for mode in 0..7 {
+                    let mut carrier = mega(10, 320., 320.);
+                    carrier.unit_type = kind;
+                    if mode == 6 {
+                        carrier.x += 240.;
+                    }
+                    world.enemies.insert(10, carrier);
+                    if matches!(mode, 2 | 3) {
+                        give_wall(
+                            &world,
+                            10,
+                            DynamicTile {
+                                block: 216,
+                                team: 1,
+                                health: 80.,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    let team = match mode {
+                        4 => 2,
+                        5 => 0,
+                        _ => 1,
+                    };
+                    let origin = insert_building(&world, 40, 40, block, team);
+                    {
+                        let mut t = world.tiles.get_mut(&origin).unwrap();
+                        t.health = block_health(block);
+                        t.config = vec![0];
+                        if block_stats(block).buffered_power {
+                            crate::network::buildings::base::read_battery(&mut t, 0.625);
+                        } else if block_stats(block).unbuffered_consumer {
+                            t.power_stored = 0.75;
+                        }
+                        match block {
+                            262 | 263 | 293 | 294 => {
+                                t.config =
+                                    crate::network::buildings::driver::config(origin, pos(42, 40))
+                                        .unwrap()
+                            }
+                            249 => {
+                                t.production_progress = 32.;
+                                t.transport_progress = 0.4;
+                                t.ammo_units = 0.8;
+                                t.output_liquid_amount = 0.5;
+                            }
+                            184 | 330 | 332 => {
+                                let raw = [
+                                    0.25f32.to_be_bytes(),
+                                    0.8f32.to_be_bytes(),
+                                    0f32.to_be_bytes(),
+                                ]
+                                .concat();
+                                crate::network::economy::crafting::read_tail(&mut t, &raw).unwrap();
+                            }
+                            _ => {}
+                        }
+                    }
+                    let acquired = if mode % 2 == 0 {
+                        !apply_request_build_payload(&world, &player_for(10), origin).is_empty()
+                    } else {
+                        pickup_underneath(&world, 10, false).is_some()
+                    };
+                    assert_eq!(acquired, !world.tiles.contains_key(&origin));
+                    data.write_bool(acquired).unwrap();
+                    if acquired {
+                        let mut bytes = vec![];
+                        let u = world.enemies.get(&10).unwrap().clone();
+                        assert_eq!(u.payloads.len(), 1 + usize::from(matches!(mode, 2 | 3)));
+                        write_carried_payload(&mut bytes, u.payloads.last().unwrap()).unwrap();
+                        data.write_i(bytes.len() as i32).unwrap();
+                        data.extend(bytes);
+                        allowed += 1;
+                    } else {
+                        world.tiles.remove(&origin);
+                        world.tile_footprint.clear();
+                    }
+                }
+            }
+        }
+        assert_eq!((blocks, allowed), (282, 5054));
+        if let Some(dir) = std::env::var_os("OXIDE_CARRY_FIXTURES") {
+            std::fs::write(std::path::Path::new(&dir).join("carrying.bin"), data).unwrap();
+        }
+    }
+
+    #[test]
+    fn core_linked_storage_cannot_leave_with_the_team_inventory() {
+        use crate::network::{economy::payload::pickup_underneath, world::TeamCore};
+        for block in 345..=348 {
+            let world = test_world();
+            let x = 40 + i32::from(crate::game::content::block_size(block) - 1) / 2 + 2;
+            world.cores.insert(
+                1,
+                TeamCore {
+                    position: pos(40, 40),
+                    block: 339,
+                    health: 100.,
+                    max_health: 100.,
+                },
+            );
+            let storage = insert_building(&world, x, 40, block, 1);
+            let mut c = mega(10, x as f32 * 8., 320.);
+            c.unit_type = 24;
+            world.enemies.insert(10, c);
+            if block <= 346 {
+                assert!(apply_request_build_payload(&world, &player_for(10), storage).is_empty());
+                assert!(pickup_underneath(&world, 10, false).is_none());
+                assert!(world.enemies.get(&10).unwrap().payloads.is_empty());
+                assert_eq!(world.tiles.get(&storage).unwrap().block, block);
+                world.cores.clear();
+            }
+            assert!(pickup_underneath(&world, 10, false).is_some(), "{block}");
+            assert!(!world.tiles.contains_key(&storage));
+        }
+    }
+
+    #[test]
+    fn building_drops_validate_carrier_collisions_water_and_team_placement_limits() {
+        use crate::{
+            game::content::{block_health, block_placement},
+            network::{codec::Writes, economy::payload::logic_unit_drop_payload},
+        };
+        let mut bytes = vec![];
+        let mut allowed = 0;
+        let mut count = 0;
+        for mode in 0..10 {
+            for rotation in 0..4 {
+                let mut w = test_world();
+                w.floors = vec![if mode == 6 { 21 } else { 33 }; (w.width * w.height) as usize];
+                let origin = pos(40, 40);
+                w.wave_rules.write().editor = mode == 4;
+                let mut carrier = mega(10, 320., 320.);
+                carrier.unit_type = 24;
+                carrier.elevation = if mode == 8 { 0. } else { 1. };
+                w.enemies.insert(10, carrier);
+                if mode == 7 {
+                    insert_building(&w, 40, 40, 216, 1);
+                }
+                if matches!(mode, 1 | 2 | 9) {
+                    let mut other = dagger(
+                        11,
+                        if mode == 9 { 328. } else { 320. },
+                        320.,
+                        0.,
+                        UnitAuthority::DefaultAi,
+                    );
+                    if mode == 2 {
+                        other.unit_type = 11;
+                    }
+                    if mode == 1 {
+                        other.team = 2;
+                    }
+                    w.enemies.insert(11, other);
+                }
+                for block in 0..447 {
+                    if !block_placement(block).can_pick_up {
+                        continue;
+                    }
+                    if matches!(mode, 3 | 4) {
+                        insert_building(&w, 10, 10, block, 1);
+                        w.wave_rules.write().block_limits.insert(block, 1);
+                    }
+                    if mode == 5 {
+                        w.wave_rules.write().banned_blocks = vec![block];
+                    }
+                    give_wall(
+                        &w,
+                        10,
+                        DynamicTile {
+                            block,
+                            rotation,
+                            team: 1,
+                            health: block_health(block),
+                            config: vec![0],
+                            ..Default::default()
+                        },
+                    );
+                    let frame = if rotation % 2 == 0 {
+                        apply_request_drop_payload(&w, &player_for(10), 320., 320.)
+                            .pop()
+                            .unwrap()
+                    } else {
+                        logic_unit_drop_payload(&w, 10).unwrap()
+                    };
+                    bytes.write_s(block).unwrap();
+                    let dropped = w.enemies.get(&10).unwrap().payloads.is_empty();
+                    bytes.write_bool(dropped).unwrap();
+                    let packet = crate::network::codec::read_tcp_packet(frame.as_slice()).unwrap();
+                    bytes.write_i(packet.len() as i32).unwrap();
+                    bytes.extend(packet);
+                    if dropped {
+                        let tile = remove_building_from_world(&w, origin).unwrap();
+                        assert_eq!((tile.block, tile.rotation, tile.team), (block, rotation, 1));
+                        assert!(tile
+                            .occupied
+                            .iter()
+                            .all(|p| !w.tile_footprint.contains_key(p)));
+                        allowed += 1;
+                    } else {
+                        w.enemies.get_mut(&10).unwrap().payloads.clear();
+                    }
+                    if matches!(mode, 3 | 4) {
+                        remove_building_from_world(&w, pos(10, 10)).unwrap();
+                    }
+                    count += 1;
+                }
+            }
+        }
+        assert_eq!((count, allowed), (9600, 4148));
+        if let Some(dir) = std::env::var_os("OXIDE_CARRY_FIXTURES") {
+            std::fs::write(std::path::Path::new(&dir).join("landing.bin"), bytes).unwrap();
+        }
+    }
+
+    #[test]
+    fn blocked_logic_drop_starts_the_shared_transfer_delay() {
+        let world = test_world();
+        let site = insert_building(&world, 10, 10, 216, 1);
+        world.enemies.insert(10, mega(10, 80., 80.));
+        give_wall(
+            &world,
+            10,
+            DynamicTile {
+                block: 216,
+                team: 1,
+                health: 80.,
+                ..Default::default()
+            },
+        );
+        let view = crate::logic::WorldView {
+            world: &world,
+            processor_pos: pos(8, 8),
+            out: &crate::network::outbound::NOOP,
+        };
+        let mut state = crate::logic::ExecutorState::new(
+            crate::logic::compile("ucontrol payDrop 0 0 0 0 0").unwrap(),
+            vec![],
+        );
+        state.bound_unit = Some(10);
+        state.exec_time = 90.;
+        view.ucontrol_paydrop(&mut state);
+        assert_eq!(world.enemies.get(&10).unwrap().payloads.len(), 1);
+        remove_building_from_world(&world, site).unwrap();
+        state.exec_time = 179.;
+        view.ucontrol_paydrop(&mut state);
+        assert_eq!(world.enemies.get(&10).unwrap().payloads.len(), 1);
+        assert!(!world.tiles.contains_key(&site));
+        state.exec_time = 180.;
+        view.ucontrol_paydrop(&mut state);
+        assert!(world.enemies.get(&10).unwrap().payloads.is_empty());
+        assert_eq!(world.tiles.get(&site).unwrap().block, 216);
+    }
+
+    #[test]
     fn hidden_block_whole_pickup_is_rejected() {
         let world = test_world();
         let origin = insert_building(&world, 5, 5, 1, 1); // spawn, BuildVisibility.hidden
@@ -736,7 +1343,10 @@ mod tests {
         };
         give_wall(&world, 12, wall);
         insert_building(&world, 10, 10, 216, 1);
-        assert!(apply_request_drop_payload(&world, &player_for(12), 80.0, 80.0).is_empty());
+        assert_eq!(
+            apply_request_drop_payload(&world, &player_for(12), 80., 80.).len(),
+            1
+        );
         assert_eq!(world.enemies.get(&12).unwrap().payloads.len(), 1);
     }
 
@@ -761,6 +1371,9 @@ mod tests {
         world.players.insert(
             player.unit_id,
             PlayerCombatState {
+                core_kind: None,
+                flag: 0.,
+                payloads: Vec::new(),
                 uuid: player.uuid.clone(),
                 player_id: player.id,
                 unit_id: player.unit_id,
@@ -778,6 +1391,49 @@ mod tests {
         );
         assert!(apply_request_drop_payload(&world, &player, 80.0, 80.0).is_empty());
         assert_eq!(world.enemies.get(&10).unwrap().payloads.len(), 1);
+    }
+
+    #[test]
+    fn only_new_block_units_draw_resupply_and_controller_timers() {
+        let world = test_world();
+        let pos = (8 << 16) | 8;
+        let loaded = (12 << 16) | 12;
+        let mut expected = world.game_state.extras.destruction.lock().rand.clone();
+        let mut count = 0;
+        for block in 0..447 {
+            if !crate::game::content::block_stats(block).creates_block_unit {
+                continue;
+            }
+            let tile = crate::network::world::DynamicTile {
+                block,
+                team: 1,
+                position: pos,
+                enabled: true,
+                occupied: vec![pos],
+                ..Default::default()
+            };
+            world.tiles.insert(pos, tile);
+            after_placement(&world, pos, &[]);
+            for _ in 0..3 {
+                expected.next_float();
+            }
+            assert!(change_building_team(&world, pos, 2));
+            let carried = detach_building_from_world(&world, pos).unwrap();
+            attach_building_to_world(&world, carried, loaded).unwrap();
+            remove_building_from_world(&world, loaded).unwrap();
+            crate::network::buildings::payload_production::fresh_build(&world, 1, block).unwrap();
+            for _ in 0..3 {
+                expected.next_float();
+            }
+            let mut actual = world.game_state.extras.destruction.lock().rand.clone();
+            assert_eq!(
+                actual.next_long(),
+                expected.clone().next_long(),
+                "block={block}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, 27);
     }
 
     #[test]

@@ -58,7 +58,9 @@ pub(super) fn compare_command_fixture(fixture: &Value) -> Result<(), String> {
     require_fields(fixture, &probe, &required)?;
     require_fields(fixture, &probe, &arrival_refs)?;
 
-    let world = parity_bare_world("parity-command-queue.json");
+    // Include the entire sequence (up to x=713) so the boundary
+    // controller does not clamp a teleport before arrival detection.
+    let world = super::parity_world_sized("parity-command-queue.json", 96, 48);
     let unit_id = 3_000_001;
     let foe_id = 3_000_002;
     let wall_position = (8 << 16) | 8;

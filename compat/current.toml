@@ -1,10 +1,24 @@
 [target]
+build = "160.9"
+source_tag = "v160.9"
+source_commit = "160c049424cf6f5e78b7876b3be70c1ae336b544"
+jar_filename = "160.9.jar"
+jar_size_bytes = 88584607
+jar_sha256 = "6ba1e7d9464d212eba7b1aa1808a1812b9924c0be766faa4a54a2f1511fb31a1"
+server_jar_filename = "server-160.9.jar"
+server_jar_size_bytes = 19359009
+server_jar_sha256 = "426719062d280a3c5cef02a203ea37d708b829873ea8055877932e10a651839d"
+
+[previous]
 build = "160.5"
 source_tag = "v160.5"
 source_commit = "067c720a8817c1c9fb586c03898a7d948caaed56"
 jar_filename = "160.5.jar"
 jar_size_bytes = 88902250
 jar_sha256 = "c2fd5a5dcb8d306525bb47ff28121237d4d25f53868562946491f2ef261dc272"
+server_jar_filename = "server-160.5.jar"
+server_jar_size_bytes = 19424950
+server_jar_sha256 = "0bd327c6c3d551e7e8fdab7b695517f809baacca3b1f5cb1c1a8dd74836620e0"
 
 [historical.158_1]
 build = "158.1"

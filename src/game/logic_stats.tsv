@@ -1,0 +1,17 @@
+430	message	message	400	24
+431	switch	switch
+432	micro-processor	processor	2	2	5	80.0
+433	logic-processor	processor	8	8	5	176.0
+434	hyper-processor	processor	25	25	5	336.0
+435	memory-cell	memory	64
+436	memory-bank	memory	512
+437	logic-display	display	80	0
+438	large-logic-display	display	176	0
+439	tile-logic-display	display	32	6
+440	canvas	canvas	12	8	3
+441	large-canvas	canvas	24	16	4
+442	reinforced-message	message	400	24
+443	world-processor	processor	8	1000	5	3.4028235E38
+444	world-cell	memory	512
+445	world-message	message	400	24
+446	world-switch	switch

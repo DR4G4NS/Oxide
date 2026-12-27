@@ -16,35 +16,39 @@ completion checks. Known divergences live in [gaps.md](gaps.md).
 
 ## Compatibility evidence
 
-The target identity and SHA-256 are in [compat/current.toml](compat/current.toml).
-Use these sources in order:
+The [release pins](compat/current.toml) record the source commit, sizes and
+SHA-256 digests for both editions of both releases.
 
-1. **The verified target JAR** is authoritative for 160.5 behaviour and wire
-   layout. If bytecode and documentation disagree, update the stale document.
-2. **[compat/160.5/](compat/160.5/)** contains extracted facts. Query existing
-   manifests before repeating an extraction: `packets.json` (IDs/classes),
-   `rpc.json` (`source_remote`), `typeio.json`, `content.json`,
-   `entity-sync.json`, `streams.json`, `saves.json`, `rules.json`, `logic.json`.
-3. **An external Mindustry source checkout** explains control flow. Compare its
-   revision with `source_commit` in `compat/current.toml`; a checkout of master
-   may differ from 160.5. Confirm layout and constants against the target JAR.
-   Java remains an external reference and is never copied into `src/`.
+1. Use the **verified JAR for the selected profile** as the authority on wire
+   layouts and behaviour. Both clients announce build 160.
+2. Compare the extracted facts for [160.9](compat/160.9/) and
+   [160.5](compat/160.5/). Start with `packets.json`, `rpc.json`,
+   `typeio.json`, `content.json`, `entity-sync.json`, `streams.json`,
+   `saves.json`, `rules.json` and `logic.json`.
+3. Use an external Mindustry checkout at the corresponding `source_commit` to
+   follow control flow. Verify layout and constants against the selected JAR.
+   Keep the original Java outside `src/`.
 
-Set the JAR path explicitly rather than relying on a script's local default:
-
-```bash
-export MINDUSTRY_CURRENT_JAR=/absolute/path/to/160.5.jar
-test -f "$MINDUSTRY_CURRENT_JAR"
-sha256sum "$MINDUSTRY_CURRENT_JAR"
-rg -n 'jar_sha256' compat/current.toml
-```
-
-The digest must match **`[target].jar_sha256`**, not the historical entry.
-For a full identity/manifest/probe check (broader than one gameplay smoke):
+From the repository root, run the full comparison with Rust stable, JDK 17 and
+Python 3.11 or newer. Keep the downloaded files under `.cache/mindustry/`.
 
 ```bash
-bash tools/compat_jar_gate.sh
+set -e
+MINDUSTRY_CURRENT_JAR="$(python3 tools/fetch_current_mindustry.py --quiet)"
+MINDUSTRY_PREVIOUS_JAR="$(python3 tools/fetch_current_mindustry.py --previous --quiet)"
+export MINDUSTRY_CURRENT_JAR MINDUSTRY_PREVIOUS_JAR
+current="$(python3 tools/fetch_current_mindustry.py --server --quiet)"
+previous="$(python3 tools/fetch_current_mindustry.py --server --previous --quiet)"
+bash tools/compat_jar_gate.sh --server-jar "$current"
+bash tools/compat_jar_gate.sh --previous --server-jar "$previous"
 ```
+
+[CI](.github/workflows/ci.yml) builds one Rust test executable for the JAR jobs.
+For each release it separates the manifest and tables, the complete map catalog,
+and four groups of fixtures. Each fixture goes through both official editions.
+To repeat one failing group, use `python3 tools/compat_jar_probes.py --list-shards`
+and append `--shard` with the group name to the matching gate command above.
+Omitting `--shard` runs every group. Keep Rust test execution serial within a job.
 
 The current-JAR gate also reads complete liquid-crafter sync/save fixtures,
 compares electrolyzer prediction across the 360- and 480-tick snapshots,
@@ -78,7 +82,7 @@ arrives as a plan inside `ClientSnapshot`.
 
 | Step | Search or owner |
 |---|---|
-| Name → ID/direction | `rg -n -C1 'BeginBreakCallPacket' compat/160.5/packets.json`; consult `rpc.json` for the source remote method |
+| Name → ID/direction | `rg -n -C1 'BeginBreakCallPacket' compat/160.9/packets.json`; consult `rpc.json` for the source remote method |
 | ID → named constant | `rg -n 'BEGIN_BREAK_PACKET_ID' src/network/protocol.rs` |
 | Constant → codec/callers | `rg -n 'BEGIN_BREAK_PACKET_ID' src/network/` |
 | Incoming build/break action | `rg -n -e CLIENT_SNAPSHOT_PACKET_ID -e apply_build_plans src/network/session/mod.rs` |
@@ -96,7 +100,7 @@ symptom, trace backward from the field the client reads to its server writer.
 For `additiveReconstructor`:
 
 ```bash
-rg -n 'additive-reconstructor' compat/160.5/content.json src/game/block_names.tsv
+rg -n 'additive-reconstructor' compat/160.9/content.json src/game/block_names.tsv
 rg -n '^380\b' src/game/*.tsv
 rg -n '\b380\b' src/network/ --glob '*.rs'
 ```
@@ -143,14 +147,24 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 
 | Scenario | Command | Client implementation |
 |---|---|---|
+| Shared construction, idle builder and demolition | `python3 tools/smoke/smoke_mixed_clients.py 6602 --mode survival` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
+| Previous simulation with both versions | `python3 tools/smoke/smoke_mixed_clients.py 6603 --simulation-version 160.5` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
+| Full native save recovery without reconnecting | `python3 tools/smoke/smoke_resume.py 6618` | [Resume test](tools/smoke/smoke_resume.py) |
+| Replace an open or unconfirmed session across patches | `python3 tools/smoke/smoke_reconnect.py` | [Reconnect test](tools/smoke/smoke_reconnect.py) |
+| Paused shutdown, restart, signals and failed writes | `python3 tools/smoke/smoke_shutdown.py` | [Shutdown test](tools/smoke/smoke_shutdown.py) |
+| Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
+| Administration, live rule edits and rejoining | `python3 tools/smoke/smoke_rules.py` | [Rules test](tools/smoke/smoke_rules.py) |
+| Three-player voting | `python3 tools/smoke/smoke_votes.py 6615` | [SmokeVotes.java](tools/smoke/SmokeVotes.java) |
 | Join | `bash tools/smoke/smoke_join_1597.sh 6597` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
 | Sandbox rules and build/break events | `bash tools/smoke/smoke_sandbox_build_1597.sh 6598` | [SmokeSandboxBuild1597.java](tools/smoke/SmokeSandboxBuild1597.java) |
 | Factory/reconstructor payload and progress | `bash tools/smoke/smoke_unit_payload_1597.sh 6599` | [SmokeUnitPayload1597.java](tools/smoke/SmokeUnitPayload1597.java) |
 | Survival factory → conveyor → reconstructor → released Mace, then deselect across snapshots | `OXIDE_SMOKE_SCENARIO=survival-cycle bash tools/smoke/smoke_unit_payload_1597.sh 6600` | [SmokeUnitPayload1597.java](tools/smoke/SmokeUnitPayload1597.java) |
 | Survival Mono → Poly → Mega, client unit count and plastanium withdrawal | `OXIDE_SMOKE_SCENARIO=survival-air-cycle bash tools/smoke/smoke_unit_payload_1597.sh 6601` | [SmokeUnitPayload1597.java](tools/smoke/SmokeUnitPayload1597.java) |
 
-The scripts default to a release build; set `OXIDE_SMOKE_PROFILE=debug` to
-exercise a local debug build during iteration.
+Use `OXIDE_SMOKE_PROFILE=debug` to shorten local builds. To reproduce the CI
+groups, run `bash tools/ci_smoke.sh current`, `bash tools/ci_smoke.sh previous`
+and `bash tools/ci_smoke.sh shared` separately. Each group uses a debug build.
+Look for `SMOKE_OK mixed` on **both** clients and `SMOKE_OK resume` for recovery.
 
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under
@@ -171,8 +185,8 @@ The `survival-cycle` scenario starts with no units and finite factory inputs,
 uses solar power, observes more than 360 reconstructor progress ticks, requires
 an upgraded Mace in entity snapshots, and keeps a factory deselected for more
 than one 6-second snapshot interval. Its marker is `SMOKE_OK survival-production`.
-The join smoke also reconnects and deserializes the streamed Rules with
-`JsonIO.read(Rules.class, ...)`. To check a particular map in either mode:
+The join test calls `NetworkIO.loadWorld`, checks that the entire decompressed
+stream was consumed and reconnects. To check a particular map, run
 
 ```bash
 OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav OXIDE_SMOKE_MODE=survival \
@@ -180,9 +194,9 @@ OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav OXIDE_SMOKE_MODE=survival \
 ```
 
 Use `OXIDE_SMOKE_MODE=sandbox` for the second mode. With a custom map this
-checks Rules decoding and join/rejoin traffic only; the build/combat scenario
-requires the default fixture's coordinates. None of these probes loads the
-entire world through `NetworkIO.loadWorld`.
+checks the full world load and reconnection. The build and combat scenario
+requires the default fixture's coordinates. The dedicated payload test reads the
+streamed Rules separately.
 
 Use an available port for TCP and UDP. Historical `*_158` filenames sometimes
 supply fixtures or reusable clients; choose the JAR/build explicitly, since

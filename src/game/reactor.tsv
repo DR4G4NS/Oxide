@@ -1,0 +1,5 @@
+# block	name	duration	warmup	cooling	heating	heat_output	heat_speed	heat_cost	ambient_time	heat_required	instability	min_warmup	radius	damage	ignition	ignition_scale	propagation	break_props	balls	puddle	puddles	puddle_range	puddle_amount
+315	thorium-reactor	360.0	0.0	0.125	0.005	8.0	1.0	10.0	1200.0	0.0	0.0	0.0	19	5000	0.5	true	0.4	true	11	-1	10	16.0	100.0
+316	impact-reactor	140.0	0.001	0.0	0.0	0.0	0.0	0.0	0.0	0.0	0.0	0.3	12	7600	0.0	true	0.4	true	0	-1	10	16.0	100.0
+323	flux-reactor	0.0	0.1	0.0	0.0	0.0	0.0	0.0	0.0	150.0	0.0055555557	0.5	17	2500	0.0	true	0.4	true	0	1	70	48.0	100.0
+324	neoplasia-reactor	180.0	0.05	0.0	0.0	60.0	0.15	0.0	0.0	0.0	0.0	0.5	9	2000	0.0	true	0.4	true	0	4	80	56.0	200.0

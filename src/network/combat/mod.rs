@@ -10,10 +10,6 @@
 use crate::network::buildings::construction::{dynamic_at, effective_building_team};
 use crate::network::buildings::snapshot::dynamic_tile_health;
 use crate::network::codec::Writes;
-use crate::network::economy::spec::{
-    inventory_remove, is_supported_item_turret, liquid_turret_weapon, power_turret_weapon,
-    turret_ammo, turret_can_target, turret_shots, TurretAmmo,
-};
 use crate::network::economy::*;
 use crate::network::protocol::*;
 use crate::network::simulation::{simulate_enemy_point_defense, simulate_enemy_statuses};
@@ -33,9 +29,6 @@ use std::io::Error;
 use std::sync::atomic::Ordering;
 use tracing::{debug, info, warn};
 
-/// Default ammo for a turret block: the first item entry in the official
-/// ammo table (used by prebuilt map turrets that have no simulated
-/// conveyor-fed stock).
 pub(crate) mod unit_combat;
 pub(crate) use unit_combat::{
     boost_properties, collect_allied_weapon_fire, collect_allied_weapon_fire_tick,
@@ -43,27 +36,45 @@ pub(crate) use unit_combat::{
     drain_weapon_timer, effective_unit_build_speed, effective_unit_damage_multiplier,
     effective_unit_reload_delta, effective_unit_speed, effective_unit_speed_on_floor,
     generic_unit_weapon_volley, invalidate_navigation_for_block, scaled_projectile_volley,
-    set_unit_weapon_timer, spawn_allied_weapon_fire, spawn_weapon_fire_for_team, unit_can_shoot,
-    unit_collision_layer, unit_hit_size, unit_weapon_timer, AlliedWeaponFire,
+    set_unit_weapon_timer, spawn_allied_weapon_fire, spawn_weapon_fire_for_team, terrain_drag,
+    terrain_speed, unit_can_shoot, unit_collision_layer, unit_hit_size, unit_weapon_timer,
+    AlliedWeaponFire,
 };
 pub(crate) mod enemy;
+pub(crate) use crate::network::units::terrain::simulate_drowning;
 pub(crate) use enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone,
     build_navigation_field_class, cancel_transient_world_actions, damage_building,
-    dynamic_building_tombstone, enemy_circle_radius, enemy_max_health, floor_at, floor_at_tile,
-    hostile_unit_count, move_enemy_in_attack_orbit, navigation_field, navigation_field_class,
-    navigation_field_toward, navigation_index, nearest_player_building, overlay_at,
-    overlay_at_tile, reregister_team_core, restore_base_buildings, simulate_drowning, spawn_wave,
-    tile_is_leg_solid, world_to_tile, NavigationClass, SupportRepairTarget,
+    dynamic_building_tombstone, enemy_max_health, floor_at, floor_at_tile, hostile_unit_count,
+    navigation_field_class, navigation_field_toward, navigation_index, overlay_at, overlay_at_tile,
+    reregister_team_core, restore_base_buildings, spawn_wave, tile_is_leg_solid, world_to_tile,
+    NavigationClass,
 };
+pub(crate) mod rts;
+mod targeting;
 mod turrets;
 pub(crate) use turrets::{
-    controlled_building_weapon_input, damaged_allied_building_on_ray, default_turret_ammo,
-    projectile_direct_heal_percent, projectile_splash_heal_percent, resolve_manual_aim,
-    simulate_base_menders, simulate_base_turrets, simulate_turrets, ControlledWeaponInput,
+    damaged_allied_building_on_ray, defense_driver, projectile_direct_heal_percent,
+    projectile_splash_heal_percent, resolve_manual_aim, simulate_base_menders, simulate_turrets,
     ManualAim,
 };
+pub(crate) mod abilities;
+pub(crate) mod aim;
+pub(crate) mod avatar;
+mod beams;
+mod contact;
+pub(crate) mod contacts;
+mod flight_order;
+pub(crate) mod force;
+mod homing;
+#[cfg(test)]
+mod lift_tests;
+#[cfg(test)]
+mod missile_tests;
+mod motion;
+pub(crate) mod mounts;
 mod projectiles;
+pub(crate) mod shockwave;
 pub(crate) use projectiles::{
     encode_create_bullet_payload, encode_projectile_replay_payload, enemy_projectile_volley,
     naval_weapon_volleys, projectile_armor_multiplier, projectile_building_damage_multiplier,
@@ -81,25 +92,32 @@ pub(crate) use projectiles::{
     TOXOPID_CANNON, TOXOPID_SHRAPNEL, VELA_BEAM,
 };
 mod lightning;
+mod liquid_rounds;
+pub(crate) mod secondary;
 pub(crate) use lightning::{
-    lightning_spec, spawn_impact_lightning, DetRand, LightningSpec, LightningTarget,
-    LIGHTNING_BULLET_AIR, LIGHTNING_BULLET_ALL, LIGHTNING_BULLET_GROUND,
+    lightning_spec, shock_mine_lightning, spawn_impact_lightning, DetRand, LightningSpec,
+    LightningTarget, LIGHTNING_BULLET_AIR, LIGHTNING_BULLET_ALL, LIGHTNING_BULLET_GROUND,
 };
 
 mod damage;
+mod destruction;
+mod sweep;
 pub(crate) use damage::{
     apply_allied_pierce_damage, apply_allied_pierce_damage_for_team, apply_allied_splash_damage,
     apply_allied_splash_damage_for_team, apply_emp_bullet_effects, apply_enemy_direct_damage,
     apply_enemy_pierce_building_damage, apply_enemy_pierce_player_damage, apply_enemy_rail_damage,
     apply_enemy_shared_pierce_damage, apply_enemy_splash_damage, apply_incoming_unit_damage,
     apply_incoming_unit_damage_in_world, apply_quad_bomb_heal, apply_quad_bomb_heal_for_team,
-    apply_splash_building_heal_for_team, apply_unit_armor, building_exists, damage_player,
-    damage_team_core, enemy_armor, heal_team_core, kill_enemy, nearest_player_building_in_range,
-    point_hits_segment, point_segment_distance, pvp_elimination_winner, simulate_player_combat,
-    spawn_cyerce_fragments, spawn_reign_fragments, spawn_toxopid_fragments, unit_effective_armor,
-    unit_health_rule, unit_immune_to_status, AlliedPierceTarget, EnemyPierceTarget,
-    EnemyRailTarget, EMP_HEAL_PERCENT, EMP_POWER_DAMAGE_SCL, EMP_TIME_DURATION, EMP_TIME_INCREASE,
+    apply_splash_building_heal_for_team, apply_unit_armor, attack_elimination_winner,
+    building_exists, damage_player, damage_team_core, enemy_armor, heal_core_at, heal_team_core,
+    kill_enemy, nearest_player_building_in_range, point_hits_segment, point_segment_distance,
+    simulate_player_combat, unit_effective_armor, unit_health_rule, unit_immune_to_status,
+    AlliedPierceTarget, AreaDamage, EnemyPierceTarget, EnemyRailTarget,
 };
+pub(crate) use destruction::{advance_destruction, crush, fireball, footfall};
+pub(crate) fn unit_damage_rule(world: &crate::network::world::DynamicWorld, team: u8) -> f32 {
+    projectiles::fire_damage_rule(world, team, false)
+}
 
 #[cfg(test)]
 mod tests {
@@ -124,6 +142,7 @@ mod tests {
             base_blocks: vec![0; 40 * 40],
             base_centers: vec![false; 40 * 40],
             tile_data: Vec::new(),
+            tile_extras: Vec::new(),
             base_building_templates: Vec::new(),
             base_buildings: DashMap::new(),
             floors: vec![0; 40 * 40],
@@ -138,26 +157,24 @@ mod tests {
             next_player_unit_id: std::sync::atomic::AtomicI32::new(2_500_000),
             next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100),
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
-            damaged_window: parking_lot::Mutex::new(Vec::new()),
+            strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
             weapon_aims: Default::default(),
             next_projectile_id: std::sync::atomic::AtomicI32::new(4_000_000),
-            overdrive_boosts: DashMap::new(),
             heal_suppression: DashMap::new(),
-            force_fields: DashMap::new(),
             tiles: DashMap::new(),
             pending_builds: DashMap::new(),
             pending_breaks: DashMap::new(),
             mineable_ore: std::sync::OnceLock::new(),
             mono_mining_targets: DashMap::new(),
-            ai_rebuild_state: Default::default(),
             tile_footprint: DashMap::new(),
             navigation_revision: std::sync::atomic::AtomicU64::new(0),
             toward_navigation: Default::default(),
             ground_navigation: parking_lot::Mutex::new(None),
             leg_navigation: parking_lot::Mutex::new(None),
             naval_navigation: parking_lot::Mutex::new(None),
+            hover_navigation: parking_lot::Mutex::new(None),
             save_path: std::env::temp_dir().join("combat-functional-test.json"),
             network_template: std::sync::Arc::new(Vec::new()),
             persistence_dirty: std::sync::atomic::AtomicBool::new(false),
@@ -167,17 +184,11 @@ mod tests {
             logic_display_commands: DashMap::new(),
             base_drill_progress: DashMap::new(),
             base_factory_progress: DashMap::new(),
-            base_turret_progress: DashMap::new(),
             base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
-            votekick_target: parking_lot::RwLock::new(None),
-            votekick_votes: std::sync::atomic::AtomicI32::new(0),
-            votekick_voters: dashmap::DashMap::new(),
-            votekick_cooldowns: dashmap::DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: DashMap::new(),
-            repair_beam_strengths: DashMap::new(),
         };
         (world, DashMap::new())
     }
@@ -224,7 +235,12 @@ mod tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 
@@ -238,6 +254,7 @@ mod tests {
             prebuild_ai: false,
             build_ai: false,
             build_ai_tier: 1.0,
+            ai_core_spawn: true,
             rts_ai: false,
             rts_min_squad: 4,
             rts_max_squad: 50,
@@ -403,6 +420,7 @@ mod tests {
         world.enemies.insert(1, ground);
         let mut air = enemy_unit(2);
         air.unit_type = 15;
+        air.elevation = 1.0;
         air.x = 60.0;
         world.enemies.insert(2, air);
         let mut volley = enemy_projectile_volley(0).unwrap();
@@ -437,12 +455,17 @@ mod tests {
         assert!(unit_immune_to_status(56, 8)); // renale (Neoplasm): melting
         assert!(unit_immune_to_status(57, 1)); // latum (Neoplasm): burning
         assert!(unit_immune_to_status(57, 8)); // latum (Neoplasm): melting
-                                               // Naval units are NOT immune: they only get wet from liquid and CAN burn.
+        for ship in 25..=34 {
+            assert!(
+                unit_immune_to_status(ship, 6),
+                "ship {ship} is immune to wet"
+            );
+        }
         for naval in 25..=29 {
             assert!(!unit_immune_to_status(naval, 1), "naval {naval} can burn");
             assert!(!unit_immune_to_status(naval, 8), "naval {naval} can melt");
         }
-        // No other unit has immunities.
+        // Other representatives lack burning and melting immunity.
         for unit_type in [0, 2, 3, 5, 10, 30, 49, 50, 60, 69] {
             assert!(!unit_immune_to_status(unit_type, 1));
             assert!(!unit_immune_to_status(unit_type, 8));
@@ -611,7 +634,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -632,6 +654,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -705,7 +728,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -726,6 +748,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -790,7 +813,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -811,6 +833,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -880,7 +903,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -901,6 +923,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -935,7 +958,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -956,6 +978,7 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -1001,7 +1024,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: u8::MAX,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -1022,6 +1044,7 @@ mod tests {
                 source_position: None,
                 damage_interval: Some(5.0),
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
@@ -1065,7 +1088,6 @@ mod tests {
         defender.team = 1;
         defender.x = 0.0;
         defender.y = 0.0;
-        defender.secondary_attack_reload = 9.0;
         world.enemies.insert(10, defender);
         world.projectiles.insert(
             60,
@@ -1081,7 +1103,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -1102,21 +1123,22 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
             },
         );
-        assert!(simulate_enemy_point_defense(&world, 9.0));
+        assert!(simulate_enemy_point_defense(
+            &world,
+            &crate::network::outbound::NOOP,
+            9.0
+        ));
         assert!(
             world.projectiles.is_empty(),
             "10 dmg bolt removed by 17 dmg PD"
         );
 
-        {
-            let mut defender = world.enemies.get_mut(&10).unwrap();
-            defender.secondary_attack_reload = 0.0;
-        }
         world.projectiles.insert(
             61,
             Projectile {
@@ -1131,7 +1153,6 @@ mod tests {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -1152,12 +1173,18 @@ mod tests {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
             },
         );
-        assert!(simulate_enemy_point_defense(&world, 9.0));
+        // Reload is complete after nine ticks. The previous lock lasts
+        // fifteen ticks before the next search can select the replacement.
+        let out = &crate::network::outbound::NOOP;
+        assert!(!simulate_enemy_point_defense(&world, out, 9.0));
+        assert_eq!(world.projectiles.get(&61).unwrap().damage, 100.0);
+        assert!(simulate_enemy_point_defense(&world, out, 6.0));
         let remaining = world.projectiles.get(&61).unwrap();
         assert!(
             (remaining.damage - 83.0).abs() < 0.001,
@@ -1170,8 +1197,21 @@ mod tests {
     fn p201_reign_and_cyerce_frags_spawn_on_parent_expiry() {
         let (world, _) = test_world();
         let (connections, mut _rx) = recording_connections();
-        world.enemies.insert(1, enemy_unit(1));
-        for (id, bullet_id, spawn_frags) in [(70, 12, true), (71, 56, false)] {
+        // Reign fragments can expire in their first update (life scale
+        // 0..1). Use a reproducible draw with all three living past tick one.
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+        // Leave the 7-unit creation radius clear so a first-frame
+        // collision cannot consume a child before we count it.
+        let mut target = enemy_unit(1);
+        target.x = 80.0;
+        world.enemies.insert(1, target);
+        for (id, bullet_id) in [(70, 12), (71, 56)] {
             world.projectiles.insert(
                 id,
                 Projectile {
@@ -1186,7 +1226,6 @@ mod tests {
                     status_duration: 0.0,
                     pierce_units: 0,
                     pierce_buildings: 0,
-                    spawn_reign_frags: spawn_frags,
                     homing_range: 0.0,
                     homing_power: 0.0,
                     homing_delay: -1.0,
@@ -1207,6 +1246,7 @@ mod tests {
                     source_position: None,
                     damage_interval: None,
                     damage_timer: 0.0,
+                    motion: None,
                     collided: Vec::new(),
                     aim_x: -1.0,
                     aim_y: -1.0,
@@ -1328,13 +1368,14 @@ mod tests {
                 critical_drops: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 last_keepalive_rtt_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 last_packet_epoch_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                disconnect: tokio::sync::watch::Sender::new(None),
                 outbound_queued: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             },
         );
         (connections, rx)
     }
 
-    fn lightning_test_projectile(_id: i32, bullet_id: i16, impact_x: f32) -> Projectile {
+    pub(super) fn lightning_test_projectile(_id: i32, bullet_id: i16, impact_x: f32) -> Projectile {
         Projectile {
             target_id: -1,
             shooter_id: -1,
@@ -1347,7 +1388,6 @@ mod tests {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             collides_air: true,
@@ -1367,6 +1407,7 @@ mod tests {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
@@ -1423,11 +1464,14 @@ mod tests {
             health,
             door_open: false,
             shield: 0.0,
-            light_color: -1_900_545,
+            light_color: crate::network::world::default_light_color(),
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -1437,6 +1481,33 @@ mod tests {
         };
         world.tiles.insert(position, tile);
     }
+    fn start_squad_ai(world: &DynamicWorld) {
+        let mut rules = world.wave_rules.write();
+        rules.waves_enabled = true;
+        rules.team_rules.entry(2).or_default().rts_ai = true;
+        drop(rules);
+        crate::network::simulation::teams::update(world, &crate::network::outbound::NOOP);
+    }
+    fn squad_decision(world: &DynamicWorld) -> std::collections::HashMap<i32, (i32, f32, f32)> {
+        start_squad_ai(world);
+        *world.game_state.simulation_time.write() += 120.;
+        crate::network::simulation::teams::update(world, &crate::network::outbound::NOOP);
+        world
+            .unit_orders
+            .iter()
+            .map(|o| {
+                (
+                    *o.key(),
+                    (
+                        o.target_id,
+                        o.target_x.unwrap_or_default(),
+                        o.target_y.unwrap_or_default(),
+                    ),
+                )
+            })
+            .collect()
+    }
+
     #[test]
     fn squads_below_rts_min_squad_have_no_shared_target() {
         // findTarget returns null for squads smaller than rtsMinSquad (4).
@@ -1451,11 +1522,11 @@ mod tests {
         insert_wall(
             &world,
             (30 << 16) | 12,
-            crate::game::content::block_health(216),
-            None,
+            crate::game::content::block_health(308),
+            Some(308),
         );
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         assert!(
             assignments.is_empty(),
             "a two-unit squad must not claim a shared target"
@@ -1490,16 +1561,16 @@ mod tests {
             e.y = y;
             world.enemies.insert(id, e);
         }
-        let wall_max = crate::game::content::block_health(216);
-        insert_wall(&world, (20 << 16) | 12, wall_max, Some(1)); // near squad A
-        insert_wall(&world, (20 << 16) | 40, wall_max, Some(2)); // near squad B
+        let wall_max = crate::game::content::block_health(308);
+        insert_wall(&world, (20 << 16) | 12, wall_max, Some(308)); // near squad A
+        insert_wall(&world, (20 << 16) | 38, wall_max, Some(308)); // near squad B
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         let a = assignments.get(&1).expect("squad A has a target");
         assert_eq!(assignments.get(&2), Some(a));
-        assert_eq!(a.0, (20 << 16) | 12, "squad A claims its nearest wall");
+        assert_eq!(a.0, (20 << 16) | 12, "squad A claims its nearest generator");
         let b = assignments.get(&5).expect("squad B has a target");
-        assert_eq!(b.0, (20 << 16) | 40, "squad B claims a different wall");
+        assert_eq!(b.0, (20 << 16) | 38, "squad B claims a different generator");
     }
 
     #[test]
@@ -1542,7 +1613,7 @@ mod tests {
 
     #[test]
     fn squads_rush_an_exposed_core_first() {
-        // RtsAI weights cores at -999999: any core beats a closer wall.
+        // Walls are never strategic targets, even on the shortest route.
         let (world, _connections) = test_world();
         for (id, x, y) in [
             (1, 100.0, 100.0),
@@ -1556,14 +1627,23 @@ mod tests {
             world.enemies.insert(id, e);
         }
         let wall_max = crate::game::content::block_health(216);
-        insert_wall(&world, (21 << 16) | 12, wall_max, Some(3)); // close wall
-        insert_wall(&world, (60 << 16) | 12, wall_max, Some(339)); // far CORE
+        insert_wall(&world, (21 << 16) | 12, wall_max, Some(216)); // close wall
+        crate::network::world::register_team_core(
+            &world,
+            1,
+            crate::network::world::TeamCore {
+                position: (35 << 16) | 12,
+                block: 339,
+                health: 6000.,
+                max_health: 6000.,
+            },
+        );
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         let target = assignments.get(&1).expect("squad has a target");
         assert_eq!(
             target.0,
-            (60 << 16) | 12,
+            (35 << 16) | 12,
             "the core wins over the closer wall"
         );
     }
@@ -1582,16 +1662,22 @@ mod tests {
         let wall_max = crate::game::content::block_health(216);
         // A wave-team (2) wall at half health, damaged this tick.
         insert_wall_at_team(&world, (30 << 16) | 12, 216, 2, wall_max / 2.0);
-        crate::network::combat::enemy::record_damaged_building(&world, (30 << 16) | 12);
+        let mut attacker = enemy_unit(90);
+        attacker.team = 1;
+        attacker.x = 190.;
+        attacker.y = 120.;
+        world.enemies.insert(90, attacker);
+        start_squad_ai(&world);
+        rts::attacked(&world, 2, (30 << 16) | 12, 216);
 
         // A stale-damaged wall (below max, but hurt outside the window)
         // must NOT qualify.
         insert_wall_at_team(&world, (40 << 16) | 12, 216, 2, wall_max / 2.0);
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         let shared = assignments.get(&1).expect("defending squad has a target");
         assert_eq!(assignments.get(&2), Some(shared));
-        assert_eq!(shared.0, (30 << 16) | 12);
+        assert_eq!(*shared, (-1, 190., 120.));
     }
 
     #[test]
@@ -1616,18 +1702,18 @@ mod tests {
         }
         let mut loner = enemy_unit(5);
         loner.unit_type = 1; // mace
-        loner.x = 900.0;
-        loner.y = 900.0;
+        loner.x = 290.0;
+        loner.y = 290.0;
         world.enemies.insert(5, loner);
 
         insert_wall(
             &world,
             (30 << 16) | 12,
-            crate::game::content::block_health(216),
-            None,
+            crate::game::content::block_health(308),
+            Some(308),
         );
 
-        let assignments = crate::network::simulation::waves::squad_target_assignments(&world);
+        let assignments = squad_decision(&world);
         let first = assignments.get(&1).expect("four-unit squad has a target");
         for &(id, _, _) in &members {
             assert_eq!(
@@ -1668,8 +1754,8 @@ mod tests {
     }
     #[test]
     fn timed_kill_missiles_self_expire_like_timedkillunit() {
-        // TimedKillUnit.updateTile: time -= Time.delta, kill at zero. The
-        // wire declares the countdown; wave simulation must honor it.
+        // The simulation counts down to zero. TimedKillComp on the client
+        // receives the corresponding elapsed time up to lifetime.
         let (world, connections) = test_world();
         let mut missile = enemy_unit(1);
         missile.unit_type = 46; // anthicus-missile
@@ -1724,6 +1810,9 @@ mod tests {
         // Mid-flight at (50, 0): a live player at ~22 units beats the wall
         // at ~17 even though the wall is nearer.
         let player = crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "p1".into(),
             player_id: 1,
             unit_id: 900,
@@ -1870,6 +1959,7 @@ mod tests {
                 .projectiles
                 .insert(7, lightning_test_projectile(7, 10, 100.0));
             simulate_projectiles(&world, &connections, 1.0);
+            simulate_projectiles(&world, &connections, 1.0);
             let healths: Vec<f32> = world.enemies.iter().map(|u| u.health).collect();
             (healths, capture_create_bullet_payloads(&mut rx))
         };
@@ -1891,7 +1981,7 @@ mod tests {
     }
 
     #[test]
-    fn pulsar_and_arkyid_lightning_use_the_free_wire_ids_with_java_chain_lengths() {
+    fn pulsar_and_arkyid_lightning_use_their_registered_bullet_types_and_chain_lengths() {
         // Pulsar heal-shotgun (15): LightningBulletType, 1 root, length
         // 8 + rand(7) → 4..=7 segments at 15 dmg.
         let (world, _) = test_world();
@@ -1907,8 +1997,8 @@ mod tests {
             pulsar_frames.len()
         );
         assert!(
-            pulsar_frames.iter().all(|id| *id == LIGHTNING_BULLET_ALL),
-            "pulsar lightningType hits air and ground"
+            pulsar_frames.iter().all(|id| *id == 16),
+            "Pulsar uses its own healing lightning type"
         );
 
         // Arkyid large-purple-mount (26): lightning = 3 roots x length 10 →
@@ -1922,8 +2012,10 @@ mod tests {
         let arkyid_frames = capture_create_bullet_payloads(&mut rx);
         assert_eq!(arkyid_frames.len(), 15, "3 roots x 5 segments");
         assert!(
-            arkyid_frames.iter().all(|id| *id == LIGHTNING_BULLET_ALL),
-            "arkyid chains use the free all-target lightning id"
+            arkyid_frames
+                .iter()
+                .all(|id| *id == LIGHTNING_BULLET_GROUND),
+            "Arkyid chains use the ground lightning id"
         );
     }
 
@@ -1944,11 +2036,12 @@ mod tests {
             ..spec_ground
         };
 
-        // Unit type 15 is flying in unit_movement.tsv; type 0 is grounded.
+        // A newly spawned Flare starts airborne. The Dagger starts on the ground.
         let (world, _) = test_world();
         let (connections, mut rx) = recording_connections();
         let mut flyer = enemy_unit(1);
         flyer.unit_type = 15;
+        flyer.elevation = 1.0;
         flyer.x = 110.0;
         flyer.y = 0.0;
         world.enemies.insert(1, flyer);
@@ -1963,6 +2056,7 @@ mod tests {
             100.0,
             0.0,
         );
+        simulate_projectiles(&world, &connections, 1.0);
         assert_eq!(
             world.enemies.get(&1).unwrap().health,
             100.0,
@@ -1985,6 +2079,7 @@ mod tests {
         walker.y = 0.0;
         world.enemies.insert(1, walker);
         spawn_impact_lightning(&world, &connections, 1, spec_air, 6, 0.0, 0.0, 100.0, 0.0);
+        simulate_projectiles(&world, &connections, 1.0);
         assert_eq!(
             world.enemies.get(&1).unwrap().health,
             100.0,
@@ -2071,21 +2166,23 @@ mod tests {
     }
 
     #[test]
-    fn heal_bolt_homes_to_allied_unit_not_closer_enemy() {
-        // heals() bolts pass bullet.team as closestTarget's team filter: they
-        // scan ALLIED units only and never lock opposing units, no matter how
-        // much closer the enemy is.
+    fn heal_bolt_still_tracks_hostile_units_before_buildings() {
+        // A healing round also accepts damaged friendly buildings. Its unit
+        // predicate targets hostile units, even if an ally is closer.
         let (world, connections) = test_world();
         let mut foe = enemy_unit(1);
         foe.x = 55.0;
-        foe.y = 12.0; // closer than the ally, outside this tick's collision segment
+        foe.y = 25.0;
         world.enemies.insert(1, foe);
         let ally = crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "ally".into(),
             player_id: 7,
             unit_id: 901,
             x: 70.0,
-            y: 20.0,
+            y: -20.0,
             health: 40.0,
             shield: 0.0,
             status_effect: -1,
@@ -2111,7 +2208,7 @@ mod tests {
 
         simulate_projectiles(&world, &connections, 1.0);
         // Capped steering turned the stored impact point by exactly one
-        // 4-degree step toward the ALLY (heading +x -> +4 deg): (50, 0) +
+        // 4-degree step toward the enemy (heading +x -> +4 deg): (50, 0) +
         // 50 * (cos 4deg, sin 4deg) -- never snapped onto either candidate.
         let tracked = world.projectiles.get(&13).unwrap();
         let expected_x = 50.0 + 50.0 * 4.0f32.to_radians().cos();
@@ -2119,7 +2216,7 @@ mod tests {
         assert!(
             (tracked.target_x - expected_x).abs() < 1.0e-3
                 && (tracked.target_y - expected_y).abs() < 1.0e-3,
-            "heal bolt must steer toward the ally at the capped rate, got ({}, {})",
+            "heal bolt must steer toward the enemy at the capped rate, got ({}, {})",
             tracked.target_x,
             tracked.target_y
         );
@@ -2129,3 +2226,23 @@ mod tests {
 
 #[cfg(test)]
 mod parity_regressions;
+
+#[cfg(test)]
+mod motion_tests;
+
+#[cfg(test)]
+mod wall_tests;
+
+#[cfg(test)]
+mod secondary_tests;
+
+#[cfg(test)]
+mod beam_tests;
+#[cfg(test)]
+mod dummy_tests;
+#[cfg(test)]
+mod mount_tests;
+#[cfg(test)]
+mod repair_tests;
+#[cfg(test)]
+mod status_tests;

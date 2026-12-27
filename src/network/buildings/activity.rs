@@ -1,0 +1,142 @@
+//! Empty conveyors and conduits leave Groups.build after a second. The
+//! building remains present in the tile map and can still accept input.
+use crate::network::{
+    economy::{is_conduit, is_plain_conveyor},
+    world::{DynamicTile, DynamicWorld},
+};
+
+pub(crate) fn idle(t: &DynamicTile) -> Option<bool> {
+    if is_plain_conveyor(t.block) {
+        // An overdriven conveyor stays active even when empty. A disabled
+        // conveyor still receives updateTile, unlike a disabled conduit.
+        Some(
+            (t.modifiers.time_scale - 1.).abs() < 0.000001
+                && t.conveyor_items.is_empty()
+                && (t.stored_item < 0 || t.stored_amount <= 0)
+                && !t.inventory.iter().any(|&(_, n)| n > 0),
+        )
+    } else if is_conduit(t.block) && t.enabled {
+        Some(t.liquid_amount <= 0.0001)
+    } else {
+        None
+    }
+}
+
+pub(super) fn neighbors(w: &DynamicWorld, pos: i32, block: i16, team: Option<u8>) {
+    if !w.game_state.extras.buildings.lock().has_idle() {
+        return;
+    }
+    let mut nearby = Vec::new();
+    for (dx, dy) in super::router::edge_offsets(block) {
+        let x = (pos >> 16) + dx;
+        let y = i32::from(pos as i16) + dy;
+        if !(0..w.width).contains(&x) || !(0..w.height).contains(&y) {
+            continue;
+        }
+        // The only blocks that sleep are one tile wide.
+        let p = (x << 16) | y;
+        if let Some(t) = w.tiles.get(&p).filter(|t| {
+            team.is_none_or(|n| t.team == n) && (is_plain_conveyor(t.block) || is_conduit(t.block))
+        }) {
+            nearby.push((p, t.generation));
+        }
+    }
+    if !nearby.is_empty() {
+        let mut group = w.game_state.extras.buildings.lock();
+        for (key, age) in nearby {
+            group.wake(key, age);
+        }
+    }
+}
+
+/// Walk the live building group in placement order. Updates can wake
+/// downstream blocks and append them to this tick's work. Never hold
+/// the group mutex or a tile guard across a callback.
+pub(crate) fn advance(
+    w: &DynamicWorld,
+    delta: f32,
+    include: impl Fn(i16) -> bool,
+    mut update: impl FnMut(DynamicTile) -> bool,
+) -> bool {
+    use crate::game::content::block_stats;
+    use std::collections::HashMap;
+    let group = &w.game_state.extras.buildings;
+    let mut activity = HashMap::new();
+    let live: HashMap<_, _> = w
+        .tiles
+        .iter()
+        .filter(|t| block_stats(t.block).update)
+        .map(|t| {
+            if let Some(inactive) = idle(&t) {
+                activity.insert(*t.key(), inactive);
+            }
+            (*t.key(), (t.generation, t.block))
+        })
+        .collect();
+    group.lock().prepare(&live, &activity);
+    let mut index = 0;
+    let mut changed = false;
+    loop {
+        let next = group.lock().at(index);
+        let Some((pos, age)) = next else { break };
+        let Some(&(generation, block)) = live.get(&pos) else {
+            index += 1;
+            continue;
+        };
+        let run = include(block);
+        if generation != age || (!run && !activity.contains_key(&pos)) {
+            index += 1;
+            continue;
+        }
+        let Some(t) = w
+            .tiles
+            .get(&pos)
+            .filter(|t| t.generation == age && t.block == block)
+        else {
+            index += 1;
+            continue;
+        };
+        // Sleep only if the belt was empty on entry. Sending its last
+        // item still counts as activity for that entire tick.
+        let inactive = idle(&t);
+        let tile = run.then(|| t.clone());
+        drop(t);
+        let swapped = group.lock().observe(index, pos, age, inactive, delta);
+        if !swapped {
+            index += 1;
+        }
+        if let Some(tile) = tile {
+            changed |= update(tile);
+        }
+    }
+    changed
+}
+
+/// Transports deliver ammunition in the same group as defenses. An empty
+/// belt can vacate a slot, moving the last active building ahead of a gun.
+pub(crate) fn simulate_active_buildings(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    delta: f32,
+    power: &std::collections::HashMap<i32, f32>,
+) -> bool {
+    use crate::game::{building::FORCE, turrets::combat_turret};
+    use crate::network::{
+        combat::defense_driver,
+        economy::{routed_transport, update_transport},
+    };
+    let mut defend = defense_driver(world, out, delta);
+    advance(
+        world,
+        delta,
+        |block| combat_turret(block) || block == FORCE.block || routed_transport(block),
+        |tile| {
+            let energy = power.get(&tile.position).copied().unwrap_or(0.);
+            if routed_transport(tile.block) {
+                update_transport(world, tile, delta, energy)
+            } else {
+                defend(tile, energy)
+            }
+        },
+    )
+}

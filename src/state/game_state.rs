@@ -6,21 +6,128 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuilderLead {
+    Player(i32),
+    Unit(i32),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Prebuild {
+    pub collecting: Option<i16>,
+    pub mining: bool,
+    pub last_item: Option<i16>,
+    pub ore: Option<i32>,
+    pub beam: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum BuilderMode {
+    #[default]
+    Rebuild,
+    Assist,
+    Core,
+    Prebuild,
+}
+
+/// Per-unit timers and leader locks for assist and rebuild orders.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct BuilderState {
+    pub mode: BuilderMode,
+    pub prebuild: Prebuild,
+    pub credit: f32,
+    pub build_scan: f32,
+    pub assist_scan: f32,
+    pub primary: Option<BuilderLead>,
+    pub blueprint: Option<i32>,
+    pub player: Option<i32>,
+    pub retreat: super::weapons::Support,
+    pub boosting: Option<bool>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct CommandBatch {
+    pub target: (f32, f32),
+    pub ids: std::collections::HashSet<i32>,
+    pub members: Vec<i32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PayloadTransfer {
+    Load,
+    Unload,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FormationSlot {
+    pub original: (f32, f32),
+    pub offset: (f32, f32),
+    pub airborne: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct PathRequest {
+    pub unreachable: bool,
+    pub goal: (i32, i32),
+    pub last_used: u64,
+    pub began: f32,
+    pub revision: u64,
+    pub ray_cell: Option<usize>,
+    pub direct: bool,
+    pub origin: Option<usize>,
+    pub waypoint: Option<usize>,
+}
+
+#[derive(Debug)]
+pub(crate) struct MotionSample {
+    pub position: (f32, f32),
+    pub delta: (f32, f32),
+    pub walked: bool,
+    pub previous_walk: bool,
+    pub splash_distance: f32,
+    pub splash_sampled: bool,
+}
+
 /// Mid-game simulation extras that do not belong on `WaveRules` (weather,
 /// fog vision, map objectives, queued S→C Call packets, map-area clamp).
 #[derive(Debug)]
 pub struct WorldExtras {
-    pub weather: RwLock<Vec<WeatherEntry>>,
-    pub objectives: RwLock<Vec<MapObjective>>,
-    pub markers_json: RwLock<String>,
+    pub(crate) destruction: Mutex<super::destruction::Destruction>,
+    pub(crate) builders: DashMap<i32, BuilderState>,
+    pub(crate) unit_motion: Mutex<HashMap<i32, MotionSample>>,
+    pub(crate) physics: Mutex<super::physics::Physics>,
+    pub(crate) command_batches: Mutex<HashMap<(i32, u8), CommandBatch>>,
+    pub(crate) payload_transfers: DashMap<i32, PayloadTransfer>,
+    /// Destination and last observation of non-direct controller requests.
+    pub(crate) path_requests: DashMap<i32, PathRequest>,
+    /// Previous controller frame's payload target, keyed by building instance.
+    pub(crate) entry_targets: DashMap<i32, (i32, u64)>,
+    pub(crate) formation_slots: DashMap<i32, FormationSlot>,
+    /// Late RegenProjector contributions carry into the first unsuppressed
+    /// update of the next frame, scoped to one world.
+    pub(crate) pending_regen: Mutex<HashMap<i32, f32>>,
+    pub(crate) buildings: Mutex<super::physics::BuildingGroup>,
+    /// Only 160.5 can retain one live ItemModule across a core team change.
+    /// Serialized cores each receive a copy, so aliases end on map load.
+    pub(crate) legacy_core_links: RwLock<HashMap<u8, u8>>,
+    pub(crate) bullet_frame: Mutex<Option<super::physics::BulletFrame>>,
+    pub(crate) projectile_order: Mutex<Vec<i32>>,
+    pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
+    pub(crate) rounds: Mutex<Vec<super::weapons::ScheduledShot>>,
+    pub(crate) weather: RwLock<super::weather::WeatherState>,
     pub pending_calls: Mutex<Vec<Vec<u8>>>,
-    pub fog_visible: DashMap<(u8, i32), ()>,
+    /// LExecutor.unitTimeouts is shared by all processors, keyed by unit.
+    pub(crate) logic_transfer_times: DashMap<i32, f64>,
+    /// Runtime fields of the current LogicAI instance, never shared
+    /// between successive controllers of a unit.
+    pub(crate) logic_controls: DashMap<i32, LogicControlState>,
+    pub(crate) pending_mined_items: Mutex<Vec<MinedItem>>,
     /// Logic `setblock floor` live layer (Vec floors is otherwise read-only).
     pub floor_overrides: DashMap<i32, i16>,
     /// Logic `setblock ore` live layer.
     pub overlay_overrides: DashMap<i32, i16>,
-    /// Player drownTime, keyed by unit id (audit H4).
-    pub player_drown: DashMap<i32, f32>,
+    /// Terrain contact depends on the previous step for walkers and crawlers.
+    pub(crate) ground_contacts: DashMap<i32, GroundContact>,
     pub limit_x: AtomicI32,
     pub limit_y: AtomicI32,
     pub limit_w: AtomicI32,
@@ -29,25 +136,96 @@ pub struct WorldExtras {
     pub rand_seed1: AtomicI64,
     /// Units queued for `kill_enemy` from domains that lack a `FrameEmit`.
     pub pending_unit_kills: Mutex<Vec<i32>>,
-    /// Surge-wall lightning strikes queued so `damage_building` never re-enters `enemies`.
-    pub pending_wall_lightning: Mutex<Vec<(f32, f32, u8)>>,
     /// Ground item stacks from unit death (audit M9). 159.7 `entities.json`
     /// has no serialized ItemEntity class, so these are server-side pickups.
     pub ground_items: Mutex<Vec<GroundItem>>,
     /// UnitAssembler tether: assembler tile position -> live assembly-drone
     /// ids plus the official `droneProgress` accumulator (`droneConstructTime`
-    /// = 240 ticks). Runtime-only; the drones themselves live in `enemies`.
+    /// = 240 ticks). The drone entities themselves live in `enemies`.
     pub assembler_drones: Mutex<HashMap<i32, AssemblerDroneBind>>,
-    /// Simulation tick until which `WaveSpawner.isSpawning()` is true
+    /// Simulation clock (f32 bits) until which `WaveSpawner.isSpawning()` is true
     /// (121 ticks after `runWave`; ASTRA W06).
     pub spawner_until: AtomicU32,
 }
 
+#[derive(Debug)]
+pub(crate) struct GroundContact {
+    pub sampled: bool,
+    pub slowdown: f32,
+    pub deep_floor: i16,
+    pub x: f32,
+    pub y: f32,
+    pub base_angle: f32,
+    pub distance: f32,
+    pub step_offset: (f32, f32),
+    pub feet: Vec<(f32, f32)>,
+    pub foot_groups: Vec<u8>,
+    pub footfalls: Vec<(f32, f32)>,
+    pub tracks_changed: bool,
+}
+
+/// Logic lookup results live on the controller and are indexed by
+/// instruction identity (executor instance plus program counter).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LocatedTarget {
+    pub x: f32,
+    pub y: f32,
+    pub building: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LogicAim {
+    pub x: f32,
+    pub y: f32,
+    pub unit: Option<i32>,
+    pub building: Option<i32>,
+    pub shoot: bool,
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct LogicControlState {
+    /// LogicAI movement, mining, boost, and weapon targets are independent.
+    /// The existing UnitOrder stores only the movement part of new commands.
+    pub mine_tile: Option<i32>,
+    /// LExecutor reuses its plan. A break command only changes its position
+    /// and flag, so a previous placement can still affect visual rotation.
+    pub last_plan_block: i16,
+    pub build_credit: f32,
+    pub boost: bool,
+    pub aim: Option<LogicAim>,
+    pub shooting: bool,
+    pub target_timer: f32,
+    pub locates: HashMap<(u64, usize), Option<LocatedTarget>>,
+    pub radars: HashMap<(u64, usize), Option<i32>>,
+}
+
+impl LogicControlState {
+    pub fn tick(&mut self, delta: f32) {
+        if self.target_timer > 0.0 {
+            self.target_timer -= delta;
+        } else {
+            self.target_timer = 40.0;
+            self.locates.clear();
+            self.radars.clear();
+        }
+    }
+}
+
 /// Per-assembler AssemblerAI bind (UnitAssemblerBuild.units + droneProgress).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AssemblerDroneBind {
     pub unit_ids: Vec<i32>,
     pub progress: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MinedItem {
+    /// The core avatar lives in the session table. Normal units keep
+    /// their pending transfer when the controller changes.
+    pub(crate) avatar: Option<i32>,
+    pub(crate) remaining: f32,
+    pub(crate) unit_id: i32,
+    pub(crate) item: i16,
 }
 
 #[derive(Clone, Debug)]
@@ -60,68 +238,33 @@ pub struct GroundItem {
     pub life: f32,
 }
 
-#[derive(Clone, Debug)]
-pub struct WeatherEntry {
-    pub weather_id: i16,
-    pub intensity: f32,
-    pub remaining: f32,
-}
-
-#[derive(Clone, Debug)]
-pub struct MapObjective {
-    pub kind: MapObjectiveKind,
-    pub complete: bool,
-    /// Timer elapsed ticks (MapObjectives.TimerObjective.countup).
-    pub progress: f32,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum MapObjectiveKind {
-    WinWave(i32),
-    DestroyCores,
-    Flag(u64),
-    Item {
-        item: i16,
-        amount: i32,
-    },
-    CoreItem {
-        item: i16,
-        amount: i32,
-    },
-    BuildCount {
-        block: i16,
-        count: i32,
-    },
-    UnitCount {
-        unit: i16,
-        count: i32,
-    },
-    DestroyUnits {
-        count: i32,
-    },
-    Timer {
-        duration: f32,
-    },
-    DestroyBlock {
-        x: i16,
-        y: i16,
-        team: u8,
-        block: i16,
-    },
-    CommandMode,
-}
-
 impl Default for WorldExtras {
     fn default() -> Self {
         Self {
-            weather: RwLock::new(Vec::new()),
-            objectives: RwLock::new(Vec::new()),
-            markers_json: RwLock::new("{}".to_string()),
+            weather: Default::default(),
             pending_calls: Mutex::new(Vec::new()),
-            fog_visible: DashMap::new(),
+            logic_transfer_times: DashMap::new(),
+            logic_controls: DashMap::new(),
+            pending_mined_items: Mutex::new(Vec::new()),
+            destruction: Mutex::default(),
+            pending_regen: Mutex::default(),
+            buildings: Mutex::default(),
+            legacy_core_links: RwLock::default(),
+            bullet_frame: Mutex::default(),
+            projectile_order: Mutex::default(),
+            builders: DashMap::new(),
+            unit_motion: Mutex::default(),
+            physics: Mutex::default(),
+            command_batches: Mutex::default(),
+            payload_transfers: DashMap::new(),
+            path_requests: DashMap::new(),
+            entry_targets: DashMap::new(),
+            formation_slots: DashMap::new(),
+            weapons: DashMap::new(),
+            rounds: Mutex::default(),
             floor_overrides: DashMap::new(),
             overlay_overrides: DashMap::new(),
-            player_drown: DashMap::new(),
+            ground_contacts: DashMap::new(),
             limit_x: AtomicI32::new(0),
             limit_y: AtomicI32::new(0),
             limit_w: AtomicI32::new(0),
@@ -129,7 +272,6 @@ impl Default for WorldExtras {
             rand_seed0: AtomicI64::new(0x9E37_79B9_7F4A_7C15u64 as i64),
             rand_seed1: AtomicI64::new(0xA076_1D64_78BD_642Fu64 as i64),
             pending_unit_kills: Mutex::new(Vec::new()),
-            pending_wall_lightning: Mutex::new(Vec::new()),
             ground_items: Mutex::new(Vec::new()),
             assembler_drones: Mutex::new(HashMap::new()),
             spawner_until: AtomicU32::new(0),
@@ -160,14 +302,6 @@ impl WorldExtras {
     pub fn take_unit_kills(&self) -> Vec<i32> {
         std::mem::take(&mut *self.pending_unit_kills.lock())
     }
-
-    pub fn queue_wall_lightning(&self, x: f32, y: f32, team: u8) {
-        self.pending_wall_lightning.lock().push((x, y, team));
-    }
-
-    pub fn take_wall_lightning(&self) -> Vec<(f32, f32, u8)> {
-        std::mem::take(&mut *self.pending_wall_lightning.lock())
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +310,20 @@ pub enum GameMode {
     Sandbox,
     Attack,
     Pvp,
+    Editor,
+}
+
+impl GameMode {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "survival" => Self::Survival,
+            "sandbox" => Self::Sandbox,
+            "attack" => Self::Attack,
+            "pvp" => Self::Pvp,
+            "editor" => Self::Editor,
+            _ => return None,
+        })
+    }
 }
 
 /// Official `GameStats` (GameStats.java): counters persisted in the save
@@ -225,6 +373,8 @@ impl GameStats {
 
 #[derive(Clone)]
 pub struct GameState {
+    pub simulation_version: crate::compat_target::SimulationVersion,
+    pub base_parts: Arc<crate::engine::base_parts::BaseParts>,
     pub is_hosting: Arc<AtomicBool>,
     pub is_paused: Arc<AtomicBool>,
     /// Rules.pvpAutoPause (158.1 default true): in PvP the game pauses while
@@ -235,7 +385,7 @@ pub struct GameState {
     pub pvp_auto_paused: Arc<AtomicBool>,
     pub wave: Arc<AtomicU32>,
     pub wave_time: Arc<RwLock<f32>>,
-    pub simulation_time: Arc<RwLock<f32>>,
+    pub simulation_time: Arc<super::clock::SimulationClock>,
     pub enemies_count: Arc<AtomicU32>,
     pub game_over: Arc<AtomicBool>,
     pub core_health: Arc<RwLock<f32>>,
@@ -298,6 +448,19 @@ impl Default for GameState {
 }
 
 impl GameState {
+    pub(crate) fn core_item_owner(&self, team: u8) -> u8 {
+        if self.simulation_version == crate::compat_target::SimulationVersion::Previous {
+            self.extras
+                .legacy_core_links
+                .read()
+                .get(&team)
+                .copied()
+                .unwrap_or(team)
+        } else {
+            team
+        }
+    }
+
     pub fn initial_core_items() -> Vec<i32> {
         let mut items = vec![0; 22];
         items[0] = 100; // Rules.loadout: copper x100 in desktop 158.1.
@@ -306,13 +469,15 @@ impl GameState {
 
     pub fn new() -> Self {
         Self {
+            simulation_version: crate::compat_target::SimulationVersion::default(),
+            base_parts: Arc::default(),
             is_hosting: Arc::new(AtomicBool::new(false)),
             is_paused: Arc::new(AtomicBool::new(false)),
             pvp_auto_pause: Arc::new(AtomicBool::new(true)),
             pvp_auto_paused: Arc::new(AtomicBool::new(false)),
             wave: Arc::new(AtomicU32::new(1)),
             wave_time: Arc::new(RwLock::new(180.0)),
-            simulation_time: Arc::new(RwLock::new(0.0)),
+            simulation_time: Arc::default(),
             enemies_count: Arc::new(AtomicU32::new(0)),
             game_over: Arc::new(AtomicBool::new(false)),
             core_health: Arc::new(RwLock::new(6000.0)),
@@ -339,6 +504,18 @@ impl GameState {
     }
 
     pub fn start_hosting(&self, map: String, mode: GameMode) {
+        self.extras.floor_overrides.clear();
+        self.extras.overlay_overrides.clear();
+        self.extras.logic_transfer_times.clear();
+        self.extras.builders.clear();
+        self.extras.weapons.clear();
+        self.extras.pending_regen.lock().clear();
+        self.extras.bullet_frame.lock().take();
+        self.extras.projectile_order.lock().clear();
+        *self.extras.buildings.lock() = Default::default();
+        self.extras.legacy_core_links.write().clear();
+        self.extras.rounds.lock().clear();
+        self.extras.pending_mined_items.lock().clear();
         *self.map_name.write() = map;
         *self.mode.write() = mode;
         self.game_over.store(false, Ordering::Relaxed);

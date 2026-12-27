@@ -57,12 +57,13 @@ fn compare_possession_fixture(fixture: &Value) -> Result<(), String> {
         active_plans: std::collections::HashSet::new(),
         mining_position: None,
         mining_progress: 0.0,
-        mining_updated: std::time::Instant::now(),
+
         carried_item: -1,
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now(),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::wire::ChatRateLimiter::new(),
     };
@@ -70,6 +71,9 @@ fn compare_possession_fixture(fixture: &Value) -> Result<(), String> {
         world.players.insert(
             player.unit_id,
             PlayerCombatState {
+                core_kind: None,
+                flag: 0.,
+                payloads: Vec::new(),
                 uuid: player.uuid.clone(),
                 player_id: player.id,
                 unit_id: player.unit_id,

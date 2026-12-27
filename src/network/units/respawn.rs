@@ -1,0 +1,244 @@
+//! A player can outlive the unit or building it controlled. Keep the dead
+//! profile for the connection, with no avatar, until a valid core spawns one.
+use super::{switch_player_unit, StatusContainer};
+use crate::game::{
+    content::unit_movement,
+    mounts::weapon_mounts,
+    unit_types::{core_block_unit_type, unit_stats, unit_supports_env},
+};
+use crate::network::{
+    buildings::{construction::building_world_center, plans::detach_player_plans},
+    codec::Writes,
+    outbound::FrameEmit,
+    protocol::PLAYER_SPAWN_PACKET_ID,
+    wire::{encode::frame_generated_packet, unit_control::best_team_core},
+    world::{ControlledUnit, DynamicWorld, PlayerCombatState, SessionPlayer, TeamCore},
+};
+use crate::state::weapons::Armament;
+use std::sync::atomic::Ordering;
+
+pub(crate) const DELAY: f32 = 60.;
+
+fn clear_input(p: &mut SessionPlayer) {
+    p.boosting = false;
+    p.shooting = false;
+    p.weapon_aim = None;
+    p.building = false;
+    p.active_plans.clear();
+    p.mining_position = None;
+    p.mining_progress = 0.;
+    p.carried_item = -1;
+    p.carried_amount = 0;
+    p.velocity_x = 0.;
+    p.velocity_y = 0.;
+    p.docked_type = None;
+}
+
+/// Player.update clears an invalid unit. This happens independently of
+/// whether the player was in a normal unit or the internal unit of a block.
+pub(crate) fn detach(world: &DynamicWorld, lost: ControlledUnit) {
+    let stale: Vec<_> = world
+        .player_sessions
+        .iter()
+        .filter(|p| p.controlled_unit == lost)
+        .map(|p| (*p.key(), p.id))
+        .collect();
+    for (id, owner) in stale {
+        let Some((x, y)) = world
+            .player_sessions
+            .get_mut(&id)
+            .filter(|p| p.id == owner && p.controlled_unit == lost)
+            .map(|mut p| {
+                p.controlled_unit = ControlledUnit::Core;
+                clear_input(&mut p);
+                (p.x, p.y)
+            })
+        else {
+            continue;
+        };
+        await_core(world, id, owner, (x, y), DELAY);
+    }
+}
+
+fn await_core(world: &DynamicWorld, id: i32, owner: i32, (x, y): (f32, f32), delay: f32) {
+    detach_player_plans(world, id, owner);
+    world.game_state.extras.weapons.remove(&id);
+    let Some(profile) = world
+        .players
+        .get_mut(&id)
+        .filter(|s| s.player_id == owner && !s.dead)
+        .map(|mut state| {
+            state.x = x;
+            state.y = y;
+            state.health = 0.;
+            state.shield = 0.;
+            state.dead = true;
+            state.respawn_timer = delay;
+            state.payloads.clear();
+            state.flag = 0.;
+            state.clear_statuses();
+            state.clone()
+        })
+    else {
+        return;
+    };
+    world.player_profiles.insert(profile.uuid.clone(), profile);
+    world.persistence_dirty.store(true, Ordering::Relaxed);
+}
+
+fn spawn_kind(world: &DynamicWorld, core: TeamCore) -> Option<i16> {
+    let kind = core_block_unit_type(core.block)?;
+    unit_supports_env(kind, world.wave_rules.read().env).then_some(kind)
+}
+
+pub(crate) fn ready_core(world: &DynamicWorld, team: u8, x: f32, y: f32) -> Option<TeamCore> {
+    best_team_core(world, team, x, y).filter(|&core| spawn_kind(world, core).is_some())
+}
+
+fn next_id(world: &DynamicWorld) -> i32 {
+    const FIRST: i32 = 2_500_000;
+    let counter = &world.next_player_unit_id;
+    loop {
+        let id = counter.fetch_add(1, Ordering::Relaxed);
+        if id < FIRST {
+            // Restoring an old session or rolling over i32::MAX can leave
+            // the counter below the range reserved for player avatars.
+            counter.fetch_max(FIRST, Ordering::Relaxed);
+            continue;
+        }
+        if !world.players.contains_key(&id)
+            && !world.enemies.contains_key(&id)
+            && !world.player_sessions.contains_key(&id)
+        {
+            return id;
+        }
+    }
+}
+
+fn install(
+    world: &DynamicWorld,
+    mut player: Option<&mut SessionPlayer>,
+    mut state: PlayerCombatState,
+    core: TeamCore,
+    kind: i16,
+) -> i32 {
+    let previous = state.unit_id;
+    let id = next_id(world);
+    let (x, y) = building_world_center(core.position, core.block);
+    if let Some(p) = player.as_deref_mut() {
+        switch_player_unit(world, p, None);
+        clear_input(p);
+        p.unit_id = id;
+        p.x = x;
+        p.y = y;
+        p.rotation = 90.;
+        let size = unit_movement(kind).hit_size;
+        p.velocity_y = 3. / (size * size * std::f32::consts::PI);
+    }
+    detach_player_plans(world, previous, state.player_id);
+    world.game_state.extras.weapons.remove(&previous);
+    world.player_sessions.remove(&previous);
+    world.players.remove(&previous);
+    state.unit_id = id;
+    state.x = x;
+    state.y = y;
+    state.core_kind = Some(kind);
+    state.health = unit_stats(kind).expect("core ship").health;
+    state.shield = 0.;
+    state.flag = 0.;
+    state.payloads.clear();
+    state.clear_statuses();
+    state.dead = false;
+    state.respawn_timer = 0.;
+    let mut guns = Armament::new(kind);
+    for (mount, spec) in guns.mounts.iter_mut().zip(weapon_mounts(kind)) {
+        mount.reload = spec.reload;
+    }
+    world.game_state.extras.weapons.insert(id, guns);
+    world.players.insert(id, state.clone());
+    if let Some(p) = player {
+        world.player_sessions.insert(id, p.clone());
+    }
+    world.player_profiles.insert(state.uuid.clone(), state);
+    world.persistence_dirty.store(true, Ordering::Relaxed);
+    previous
+}
+
+pub(crate) fn request(world: &DynamicWorld, player: &mut SessionPlayer) -> Option<i32> {
+    let state = world.players.get(&player.unit_id)?.clone();
+    if state.dead {
+        return None;
+    }
+    let spawn = best_team_core(world, state.team, player.x, player.y)
+        .and_then(|core| spawn_kind(world, core).map(|kind| (core, kind)));
+    if let Some((core, kind)) = spawn {
+        return Some(install(world, Some(player), state, core, kind));
+    }
+    // UnitClear leaves the controller even when there is no viable core.
+    // Its immediate spawn request remains due on the first eligible tick.
+    switch_player_unit(world, player, None);
+    clear_input(player);
+    world.player_sessions.insert(player.unit_id, player.clone());
+    await_core(world, player.unit_id, player.id, (player.x, player.y), 0.);
+    None
+}
+
+/// A coreless team keeps its elapsed delay. A lone incompatible core is
+/// still selected by bestCore, but requestSpawn rejects it on each expiry.
+pub(crate) fn advance(world: &DynamicWorld, out: &dyn FrameEmit, id: i32, dt: f32) -> bool {
+    let Some((team, x, y)) = world
+        .players
+        .get(&id)
+        .filter(|p| p.dead)
+        .map(|p| (p.team, p.x, p.y))
+    else {
+        return false;
+    };
+    let Some(core) = best_team_core(world, team, x, y) else {
+        return false;
+    };
+    let kind = spawn_kind(world, core);
+    let Some(mut p) = world
+        .players
+        .get_mut(&id)
+        .filter(|p| p.dead && p.team == team)
+    else {
+        return false;
+    };
+    p.respawn_timer = (p.respawn_timer - dt).max(0.);
+    let expired = p.respawn_timer == 0.;
+    if expired && kind.is_none() {
+        p.respawn_timer = DELAY;
+    }
+    let state = p.clone();
+    drop(p);
+    if let Some(kind) = kind.filter(|_| expired) {
+        let mut actor = world.player_sessions.get(&id).map(|s| s.clone());
+        let owner = state.player_id;
+        install(world, actor.as_mut(), state, core, kind);
+        let mut body = Vec::with_capacity(8);
+        if body.write_i(core.position).is_ok() && body.write_i(owner).is_ok() {
+            if let Ok(frame) = frame_generated_packet(PLAYER_SPAWN_PACKET_ID, &body, false) {
+                out.broadcast(frame);
+            }
+        }
+    } else {
+        world.player_profiles.insert(state.uuid.clone(), state);
+        world.persistence_dirty.store(true, Ordering::Relaxed);
+    }
+    true
+}
+
+#[cfg(test)]
+#[test]
+fn respawn_skips_occupied_ids_after_restore_and_rollover() {
+    use super::authority_tests::{authority_world, session};
+    let world = authority_world();
+    world.player_sessions.insert(2_500_000, session(8));
+    let counter = &world.next_player_unit_id;
+    counter.store(i32::MIN, Ordering::Relaxed);
+    assert_eq!(next_id(&world), 2_500_001);
+    counter.store(i32::MAX, Ordering::Relaxed);
+    assert_eq!(next_id(&world), i32::MAX);
+    assert_eq!(next_id(&world), 2_500_001);
+}

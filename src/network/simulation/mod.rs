@@ -10,7 +10,7 @@ use crate::network::buildings::construction::{
     encode_begin_place_for_unit, simulate_breaks, simulate_constructions,
 };
 use crate::network::buildings::placement as building_placement;
-use crate::network::buildings::plans::{rebuild_plan, AssistTarget};
+use crate::network::buildings::plans::rebuild_plan;
 use crate::network::buildings::reactor;
 use crate::network::buildings::sandbox::SandboxSystem;
 use crate::network::buildings::snapshot::{
@@ -25,9 +25,9 @@ use crate::network::combat::damage_player;
 use crate::network::combat::damaged_allied_building_on_ray;
 use crate::network::combat::enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone, damage_building,
-    enemy_circle_radius, enemy_max_health, hostile_unit_count, move_enemy_in_attack_orbit,
-    navigation_index, spawn_wave,
+    enemy_max_health, hostile_unit_count, navigation_index, spawn_wave,
 };
+use crate::network::combat::force::advance as simulate_force_projectors;
 use crate::network::combat::kill_enemy;
 use crate::network::combat::naval_weapon_volleys;
 use crate::network::combat::point_hits_segment;
@@ -35,8 +35,8 @@ use crate::network::combat::point_segment_distance;
 use crate::network::combat::projectile_direct_heal_percent;
 use crate::network::combat::resolve_manual_aim;
 use crate::network::combat::retusa_mine_shots_between;
+use crate::network::combat::shockwave::advance as simulate_shockwave_towers;
 use crate::network::combat::simulate_base_menders;
-use crate::network::combat::simulate_base_turrets;
 use crate::network::combat::simulate_drowning;
 use crate::network::combat::simulate_player_combat;
 use crate::network::combat::simulate_projectiles;
@@ -59,6 +59,7 @@ use crate::network::combat::{
     enemy_projectile_volley, ANTUMBRA_CANNON, ANTUMBRA_MISSILE, ARKYID_ARTILLERY, RETUSA_BOLT,
     RETUSA_MINE, SCEPTER_BOLT, SCEPTER_MOUNT,
 };
+use crate::network::economy::begin_logistics;
 use crate::network::economy::building_heal_suppressed;
 use crate::network::economy::building_time_scale;
 use crate::network::economy::compute_power_efficiency;
@@ -67,11 +68,10 @@ use crate::network::economy::dump_factory_output;
 use crate::network::economy::has_requirements;
 use crate::network::economy::liquid_capacity;
 use crate::network::economy::payload::{
-    carried_payload_requirements, choose_payload_router_rotation, decode_constructor_recipe,
-    drop_carried_build, dump_deconstructor_items, encode_payload_dropped_frame,
-    encode_picked_build_payload_frame, encode_picked_unit_payload_frame,
-    insert_into_payload_conveyor, offset_position_by, payload_block_accepts, payload_block_limit,
-    payload_capacity, payload_conveyor_move_time, payload_fits_limit, payload_used,
+    carried_payload_requirements, decode_constructor_recipe, drop_carried_build,
+    encode_payload_dropped_frame, encode_picked_build_payload_frame,
+    encode_picked_unit_payload_frame, insert_into_payload_conveyor, offset_position_by,
+    payload_block_accepts, payload_block_limit, payload_capacity, payload_fits_limit, payload_used,
     refresh_build_payload_sync, transfer_payload_forward, valid_payload_mass_driver_link,
 };
 use crate::network::economy::power_role;
@@ -83,16 +83,12 @@ use crate::network::economy::simulate_erekir_assemblers;
 use crate::network::economy::simulate_erekir_crafters;
 use crate::network::economy::simulate_erekir_drills;
 use crate::network::economy::simulate_erekir_ducts;
-use crate::network::economy::simulate_erekir_turrets;
 use crate::network::economy::simulate_factories;
-use crate::network::economy::simulate_force_projectors;
 use crate::network::economy::simulate_heat_network;
 use crate::network::economy::simulate_liquid_factories;
 use crate::network::economy::simulate_liquids;
-use crate::network::economy::simulate_logistics;
 use crate::network::economy::simulate_menders;
 use crate::network::economy::simulate_navanax_suppression;
-use crate::network::economy::simulate_oct_force_fields;
 use crate::network::economy::simulate_overdrives;
 #[allow(unused_imports)]
 use crate::network::economy::simulate_radars;
@@ -101,14 +97,11 @@ use crate::network::economy::simulate_regen_projectors;
 use crate::network::economy::simulate_repair_and_cargo;
 use crate::network::economy::simulate_separators;
 use crate::network::economy::simulate_shock_mines;
-use crate::network::economy::simulate_shockwave_towers;
-use crate::network::economy::simulate_tecta_shield_arcs;
 use crate::network::economy::simulate_unit_factories;
-use crate::network::economy::simulate_unit_payload_entries;
 use crate::network::economy::spec::{
     accept_logistics_item_from, angle_near, generator_fuel, inventory_add, inventory_count,
-    inventory_remove, inventory_total, mass_driver_state, move_toward_angle, offset_position,
-    storage_capacity, valid_mass_driver_link,
+    inventory_remove, inventory_total, move_toward_angle, offset_position, storage_capacity,
+    valid_mass_driver_link,
 };
 use crate::network::economy::update_power_network;
 use crate::network::outbound::broadcast;
@@ -116,15 +109,12 @@ use crate::network::protocol::*;
 use crate::network::runtime::save_slot_path;
 use crate::network::units::controller::{controlling_player_for_unit, unit_is_player_controlled};
 use crate::network::units::mining::{
-    enemy_navigation_target, heal_building_for_team, heal_buildings_in_radius,
-    heal_nearest_building, heal_nearest_building_flat, move_repair_unit, move_unit_toward,
-    nearest_mineable_ore, unit_avoidance_requests,
+    heal_building_for_team, nearest_mineable_ore, unit_avoidance_requests,
 };
 use crate::network::units::unit_orders::{
     advance_unit_order, apply_ordered_unit_movement, boost_should_land_near_target,
-    builder_unit_hit_size, clear_logic_build_order, ordered_opposing_building,
-    place_logic_building, route_unit_movement, unit_build_range, unit_has_stance,
-    unit_logic_building, unit_logic_firing, unit_mining,
+    builder_unit_hit_size, ordered_opposing_building, unit_build_range, unit_has_stance,
+    unit_logic_firing, unit_mining,
 };
 use crate::network::units::{unit_bound_to_logic, ANTUMBRA, CRAWLER, HORIZON, MONO, RETUSA};
 use crate::network::wire::auth::player_team;
@@ -136,8 +126,7 @@ use crate::network::wire::encode::{
     frame_generated_packet, take_coalesced_build_health,
 };
 use crate::network::wire::persistence::{
-    checkpoint_rules_json, encode_construct_finish_for_unit, snapshot_persisted_world, PersistJob,
-    PersistenceWorker,
+    checkpoint_rules_json, encode_construct_finish_for_unit, PersistJob, PersistenceWorker,
 };
 use crate::network::wire::tile_config::broadcast_placement_power_configs;
 use crate::network::wire::transfer::nearest_opposing_unit;
@@ -159,18 +148,6 @@ pub fn simulation_delta_for_tps(tps: u32) -> f32 {
     60.0 / tps.max(1) as f32
 }
 
-/// SOL-005: authoritative wall-clock delta (game ticks) for one world-loop
-/// step, mirroring the official `Logic.update`:
-/// `delta = Core.graphics.getDeltaTime() * 60f` with arc capping the raw
-/// frame delta at 1 s, so a single update advances the game by AT MOST 60
-/// ticks. `MissedTickBehavior::Skip` only drops interval *wakeups*; the
-/// elapsed span between two processed steps is still accounted for here, so
-/// under load the game clock catches up with wall time instead of drifting
-/// (the official server slows down but never loses accumulated game time to
-/// a skipped interval). Steady state is unchanged: at the configured TPS the
-/// elapsed span equals `1 / tps`, so this returns exactly
-/// `simulation_delta_for_tps(tps)`.
-///
 /// Round 74d/74g/74h develop diagnostics: one ordered block per interval with
 /// the real-time data needed to debug hard multiplayer issues — windowed
 /// tick stats, wave/game state, build plans/pending backlog with details,
@@ -321,7 +298,14 @@ fn develop_dump(
         .get(&1)
         .map(|core| core.health)
         .unwrap_or(world.core_max_health);
-    let core_items: i32 = world.game_state.core_items.read().iter().sum();
+    let core_items: i64 = world
+        .game_state
+        .core_items
+        .read()
+        .iter()
+        .copied()
+        .map(i64::from)
+        .sum();
     let stats = world.game_state.game_stats.read();
     let ups = window_ticks as f64 / window_secs.max(0.001);
     let rss_mb = std::fs::read_to_string("/proc/self/statm")
@@ -457,11 +441,18 @@ fn develop_dump(
     }
 }
 
+/// Headless MockGraphics converts elapsed nanoseconds to float seconds.
+/// Logic.update counts the full span. ServerControl caps Time.delta later.
 pub fn simulation_delta_from_elapsed(elapsed: f64) -> f32 {
-    if !elapsed.is_finite() || elapsed <= 0.0 {
-        return 0.0;
+    if !elapsed.is_finite() || elapsed <= 0. {
+        return 0.;
     }
-    ((elapsed * 60.0) as f32).min(60.0)
+    let ticks = (elapsed * 1e9) as f32 / 1e9 * 60.;
+    if ticks.is_finite() {
+        ticks
+    } else {
+        0.
+    }
 }
 
 pub fn update_pvp_auto_pause(world: &DynamicWorld) {
@@ -498,25 +489,26 @@ pub fn update_pvp_auto_pause(world: &DynamicWorld) {
 }
 
 pub(crate) mod logic;
+pub(crate) mod objectives;
 pub(crate) mod remaining;
+pub(crate) mod weather;
 pub(crate) use logic::{empty_logic_program, logic_config_hash};
 pub use logic::{
-    simulate_logic, simulate_logic_build, simulate_logic_control_leases, simulate_logic_fire,
-    simulate_logic_mining,
+    simulate_logic, simulate_logic_control_leases, simulate_logic_fire, simulate_logic_mining,
 };
+pub(crate) mod teams;
 pub(crate) mod waves;
 pub use waves::{
     simulate_aegires_energy_fields, simulate_enemy_point_defense, simulate_enemy_statuses,
     simulate_waves_and_enemies,
 };
 pub(crate) mod units;
-pub(crate) use units::{mono_target_item, simulate_controlled_repair_beam};
+#[cfg(test)]
+pub(crate) use units::mono_target_item;
 pub use units::{
     simulate_all_unit_statuses, simulate_allied_oxynoe_repair, simulate_allied_units,
-    simulate_assist_units, simulate_builder_units, simulate_controlled_unit_weapons,
-    simulate_erekir_builder_repair, simulate_mono_mining, simulate_pvp_player_damage,
-    simulate_support_units, simulate_team_build_ai, simulate_unit_collisions,
-    simulate_unit_elevation,
+    simulate_controlled_unit_weapons, simulate_mono_mining, simulate_support_units,
+    simulate_unit_collisions, simulate_unit_elevation,
 };
 pub(crate) mod payloads;
 pub use payloads::{
@@ -552,13 +544,6 @@ pub fn spawn_world_simulation(
         // P2: Administration lifecycle hooks — periodic autosave slots and
         // game-over -> round wait -> next map rotation.
         let mut last_autosave = std::time::Instant::now();
-        // Round 74: power-node self-heal sweep (stale-link pruning +
-        // autolink top-up), one node per sweep tick to keep the graph cost
-        // tiny. Heals the split-graph cases where a placement path missed
-        // the autolink or a deconstruction left dangling links (drills
-        // losing power, sandbox sources never connecting).
-        let mut last_relink_sweep = std::time::Instant::now();
-        let mut relink_sweep_index = 0usize;
         // Round 74d develop diagnostics dump cadence.
         let mut last_develop_dump = std::time::Instant::now();
         let mut develop_dump_index = 0u64;
@@ -569,16 +554,18 @@ pub fn spawn_world_simulation(
         let mut develop_last_drops: std::collections::HashMap<i32, u64> =
             std::collections::HashMap::new();
         let mut game_over_since: Option<f32> = None;
-        // SOL-005: the world loop runs at the configured TPS (official 60).
-        // The authoritative delta is derived from the wall-clock span since
-        // the last PROCESSED step (simulation_delta_from_elapsed): steady
-        // state equals 60/tps game ticks per step (10 TPS keeps the legacy
-        // 100 ms / delta 6 behavior, 60 TPS matches the Java server), and
-        // under load the clock catches up with wall time like Logic.update
-        // instead of losing the skipped intervals to MissedTickBehavior::Skip.
+        // Count the time between processed frames, including skipped wakeups.
         let mut last_step = std::time::Instant::now();
         loop {
             interval.tick().await;
+            // Check before the pause gate. The final checkpoint must include
+            // console edits made while stopped or waiting for other players.
+            if let Some(reply) = store.shutdown.lock().take() {
+                let world = store.load();
+                let job = PersistJob::capture(&world, world.save_path.clone());
+                persistence_worker.finish(job, reply);
+                return;
+            }
             // Reload the shared world each tick so a `host` hot-swap takes
             // effect immediately and the previous world stops simulating.
             let world = store.load();
@@ -593,84 +580,34 @@ pub fn spawn_world_simulation(
                 continue;
             }
             let now = std::time::Instant::now();
-            let delta = simulation_delta_from_elapsed(now.duration_since(last_step).as_secs_f64());
+            let elapsed =
+                simulation_delta_from_elapsed(now.duration_since(last_step).as_secs_f64());
             last_step = now;
-            // P2: scheduler lag — when the loop cannot keep up with the
-            // target TPS the delta caps at 60 ticks; report the backlog.
             let iteration = std::time::Instant::now();
             // Do not hold `persistence_lock` for the whole tick. The connection
             // task takes the same lock in `apply_build_plans`; waiting here
             // made client ping equal world_tick_us (debug + a busy map =
             // hundreds of ms). Tile DashMaps are already concurrent. Serialize
             // only against player place/break (below) and the 1 s save clone.
-            // Round 74d: rebuild the tile footprint index once per tick
-            // (O(tiles)) so dynamic_at/effective_block stay O(1) in the
-            // hot logistics path. The index covers every occupied position
-            // of every live building.
-            world.tile_footprint.clear();
-            for tile in world.tiles.iter() {
-                if tile.block == 0 {
-                    continue;
-                }
-                for position in &tile.occupied {
-                    world.tile_footprint.insert(*position, tile.position);
-                }
-            }
+            crate::network::buildings::construction::rebuild_footprints(&world);
             dirty |= world.persistence_dirty.swap(false, Ordering::Relaxed);
-            *world.game_state.simulation_time.write() += delta;
+            let delta = world.game_state.simulation_time.advance(elapsed);
+            dirty |= simulate_unit_collisions(&world);
+            crate::network::units::collision::sample_motion(&world, delta);
+            dirty |= crate::network::combat::mounts::advance_scheduled(&world, &connections, delta);
+            // The cut-off for spatial bullet queries comes between delayed
+            // damage and the first shield update on a falling aircraft.
+            dirty |= crate::network::combat::advance_destruction(&world, &connections, delta);
+            dirty |= crate::network::units::mining::advance_mining_transfers(&world, delta);
+            dirty |= weather::schedule(&world, delta);
+            dirty |= objectives::advance(&world, &connections, delta);
+            dirty |= teams::update(&world, &connections);
             dirty |= SandboxSystem::tick(&world, delta, |world, position, item, source| {
                 accept_logistics_item_from(world, position, item, source, 0)
             });
-            dirty |= simulate_generators(&world, delta);
+            dirty |= crate::network::economy::generators::run(&world, &connections, delta);
             dirty |= simulate_reactors_with_network(&world, &connections, delta);
             let power = update_power_network(&world, delta);
-            // Round 74f: 3 nodes per 100 ms instead of 1 per 250 ms — with
-            // ~20 nodes the full self-heal cycle used to take 5 s ("los
-            // nodos tardan mucho en linkearse"); now <1 s.
-            if last_relink_sweep.elapsed() >= std::time::Duration::from_millis(100) {
-                last_relink_sweep = std::time::Instant::now();
-                let relink_candidates: Vec<i32> = world
-                    .tiles
-                    .iter()
-                    .filter(|tile| crate::network::buildings::power::is_power_node(tile.block))
-                    .map(|tile| *tile.key())
-                    .collect();
-                for _ in 0..3 {
-                    if relink_candidates.is_empty() {
-                        break;
-                    }
-                    relink_sweep_index %= relink_candidates.len();
-                    let node_position = relink_candidates[relink_sweep_index];
-                    if crate::network::buildings::power::relink_power_node(&world, node_position) {
-                        // Round 74f: push the updated node config to every
-                        // client (TileConfig broadcast) — the client only
-                        // merges power graphs through the PowerNode config
-                        // handler, so live autolink changes must be sent
-                        // explicitly or the new link stays invisible and
-                        // unpowered client-side.
-                        if let Some(config) = world
-                            .tiles
-                            .get(&node_position)
-                            .map(|tile| tile.config.clone())
-                        {
-                            let player_id = world
-                                .player_sessions
-                                .iter()
-                                .next()
-                                .map(|session| session.id)
-                                .unwrap_or(1);
-                            if let Ok(frame) = crate::network::wire::encode_tile_config_broadcast(
-                                player_id,
-                                node_position,
-                                &config,
-                            ) {
-                                broadcast(&connections, frame);
-                            }
-                        }
-                    }
-                    relink_sweep_index += 1;
-                }
-            }
             // P0-03 / P1-B1: LogicAI lease + processor validity — the Rust
             // counterpart of the timeout block at the top of
             // `LogicAI.updateMovement` (LogicAI.java:59-64). Runs before the
@@ -681,7 +618,16 @@ pub fn spawn_world_simulation(
             // before `Groups.build.update()`. Allied movement therefore uses
             // last tick's `ucontrol` / CommandAI orders; this tick's logic
             // processors assign the next tick's destination.
+            dirty |= crate::network::economy::payload::flight::tick(&world, delta);
+            dirty |= simulate_payload_carriers(&world, &connections, delta);
             dirty |= simulate_allied_units(&world, &connections, delta);
+            // Only the bullets present at the start of physics can be
+            // intercepted. Unit fields and weapon mounts precede buildings.
+            dirty |= crate::network::units::mining::player::simulate(&world, &connections, delta);
+            dirty |= simulate_controlled_unit_weapons(&world, &connections, delta);
+            let (enemy_dirty, destroyed_buildings, health_updates) =
+                simulate_waves_and_enemies(&world, &connections, delta);
+            dirty |= enemy_dirty;
             dirty |= simulate_logic(&world, &connections, delta);
             if world.game_state.rules_dirty.swap(false, Ordering::Relaxed) {
                 let json = crate::engine::msav_roundtrip::rules_json_from_world(&world);
@@ -690,35 +636,41 @@ pub fn spawn_world_simulation(
                 }
             }
             dirty |= simulate_overdrives(&world, delta, &power);
-            dirty |= simulate_force_projectors(&world, delta, &power);
-            dirty |= simulate_liquids(&world, delta, &power);
+            dirty |= crate::network::economy::simulate_shield_walls(&world, delta, &power);
+            dirty |= simulate_liquids(&world, &connections, delta, &power);
             // P1: authoritative puddles (evaporation/spread/reactions) —
             // classId 13 writeSync is emitted separately; this tick is the
             // amount/spread pass. P1-14 then applies status/fire.
-            dirty |= world.puddles.tick(delta);
-            let (puddle_fx, puddle_health, puddle_destroyed) =
-                crate::network::economy::simulate_puddle_tile_effects(&world, delta);
-            dirty |= puddle_fx;
-            // Audit H10: fire spread / fireballs / lifetime extension.
-            dirty |= crate::network::economy::simulate_fires(&world, &connections, delta);
+            dirty |= crate::network::buildings::spills::tick(
+                &world,
+                &connections,
+                delta,
+                &mut pending_health,
+            );
+            dirty |= crate::network::economy::simulate_puddle_tile_effects(&world, delta);
+            let (fire_changed, puddle_health, puddle_destroyed) =
+                crate::network::economy::simulate_fires(&world, &connections, delta);
+            dirty |= fire_changed;
             for (position, health) in puddle_health {
                 coalesce_build_health(&mut pending_health, position, health);
             }
             for position in puddle_destroyed {
+                pending_health.remove(&position);
                 if let Ok(frame) = encode_build_destroyed_frame(position) {
                     broadcast(&connections, frame);
                 }
             }
-            dirty |= simulate_logistics(&world, delta, &power);
+            dirty |= begin_logistics(&world, delta, &power);
             dirty |= simulate_base_drills(&world, delta);
             dirty |= simulate_base_factories(&world, delta);
-            dirty |= simulate_base_turrets(&world, &connections, delta);
             dirty |= simulate_base_menders(&world, delta);
+            dirty |=
+                crate::network::buildings::payload_source::advance(&world, &connections, delta);
             dirty |= simulate_payload_conveyors(&world, &connections, delta);
-            dirty |= simulate_payload_mass_drivers(&world, delta, &power);
-            dirty |= simulate_payload_loaders(&world, delta, &power);
-            dirty |= simulate_payload_deconstructors(&world, delta, &power);
-            dirty |= simulate_payload_constructors(&world, delta, &power);
+            dirty |= simulate_payload_mass_drivers(&world, &connections, delta, &power);
+            dirty |= simulate_payload_loaders(&world, &connections, delta, &power);
+            dirty |= simulate_payload_deconstructors(&world, &connections, delta, &power);
+            dirty |= simulate_payload_constructors(&world, &connections, delta, &power);
             dirty |= simulate_mass_drivers(&world, delta, &power);
             dirty |= simulate_factories(&world, delta, &power);
             dirty |= simulate_separators(&world, delta, &power);
@@ -726,52 +678,45 @@ pub fn spawn_world_simulation(
             // Erekir simulation (round 26): ducts, heat network, beam drills
             // and Erekir turrets.
             dirty |= simulate_erekir_ducts(&world, delta, &power);
-            dirty |= simulate_heat_network(&world, delta, &power);
+            dirty |= crate::network::economy::heat::advance(&world, &connections, delta, &power);
             dirty |= simulate_erekir_drills(&world, delta, &power);
-            dirty |= simulate_erekir_turrets(&world, &connections, delta, &power);
-            dirty |= simulate_erekir_assemblers(&world, &connections, delta, &power);
             dirty |= simulate_erekir_crafters(&world, delta, &power);
             dirty |= simulate_unit_factories(&world, &connections, delta, &power);
-            dirty |= simulate_unit_payload_entries(&world, &connections, delta);
             dirty |= simulate_reconstructors(&world, &connections, delta, &power);
             dirty |= simulate_menders(&world, &connections, delta, &power);
-            dirty |= simulate_repair_and_cargo(&world, delta, &power);
+            dirty |= simulate_repair_and_cargo(&world, &connections, delta, &power);
+            // Production samples the newly assigned formation after the drone update.
+            dirty |= simulate_erekir_assemblers(&world, &connections, delta, &power);
             dirty |= simulate_radars(&world, delta, &power);
             dirty |= simulate_regen_projectors(&world, &connections, delta, &power);
-            dirty |= simulate_turrets(&world, &connections, delta, &power);
+            dirty |= crate::network::buildings::activity::simulate_active_buildings(
+                &world,
+                &connections,
+                delta,
+                &power,
+            );
             dirty |= crate::network::simulation::remaining::simulate_remaining(
                 &world,
                 &connections,
                 delta,
                 &power,
             );
-            dirty |= simulate_shockwave_towers(&world, delta, &power);
-            dirty |= simulate_controlled_unit_weapons(&world, &connections, delta);
-            let (enemy_dirty, destroyed_buildings, health_updates) =
-                simulate_waves_and_enemies(&world, &connections, delta);
-            dirty |= enemy_dirty;
+            dirty |= simulate_shockwave_towers(&world, &connections, delta, &power);
             // P1-B2: Java runs `Groups.bullet.update/collide` after all unit
             // updates; bullet-applied statuses must not affect movement/weapons
             // until the following tick's StatusComp pass.
-            dirty |= simulate_pvp_player_damage(&world, &connections);
+            dirty |= simulate_shock_mines(&world, &connections, delta);
             dirty |= simulate_projectiles(&world, &connections, delta);
             dirty |= simulate_drowning(&world, &connections, delta);
             dirty |= simulate_player_combat(&world, &connections, delta);
-            dirty |= simulate_shock_mines(&world, &connections, delta);
-            dirty |= simulate_auto_doors(&world, &connections, delta);
-            dirty |= simulate_unit_elevation(&world, delta);
-            dirty |= simulate_payload_carriers(&world, &connections, delta);
-            dirty |= simulate_assist_units(&world, delta);
-            dirty |= simulate_builder_units(&world, &connections, delta);
-            dirty |= simulate_team_build_ai(&world, &connections, delta);
+            dirty |= simulate_auto_doors(&world, &connections);
             {
                 let _construction = world.persistence_lock.lock();
                 dirty |= simulate_constructions(&world, &connections, delta);
                 dirty |= simulate_breaks(&world, &connections, delta);
             }
             dirty |= simulate_support_units(&world, &connections, delta);
-            dirty |= simulate_erekir_builder_repair(&world, &connections, delta);
-            dirty |= simulate_unit_collisions(&world);
+            dirty |= simulate_unit_elevation(&world, delta);
             if !health_updates.is_empty() {
                 for (position, health) in health_updates {
                     coalesce_build_health(&mut pending_health, position, health);
@@ -829,33 +774,13 @@ pub fn spawn_world_simulation(
                 // a place/break in half. Drop the lock before the worker
                 // submit: this world is large enough that the clone itself
                 // was a ping spike when it wrapped the whole tick.
-                let saved = {
-                    let _save = world.persistence_lock.lock();
-                    let save_build_start = std::time::Instant::now();
-                    let saved = snapshot_persisted_world(
-                        &world.tiles,
-                        &world.game_state,
-                        &world.enemies,
-                        &world.base_buildings,
-                        &world.player_profiles,
-                        &world.building_commands,
-                        &world.unit_orders,
-                        &world.team_build_plans.read(),
-                        (&world.cores, &world.team_core_lists),
-                        &world.logic_flags,
-                        &world.puddles,
-                        checkpoint_rules_json(&world),
-                    );
-                    world.game_state.save_build_us.store(
-                        save_build_start.elapsed().as_micros() as u64,
-                        Ordering::Relaxed,
-                    );
-                    saved
-                };
-                let submitted = persistence_worker.submit(PersistJob {
-                    path: world.save_path.clone(),
-                    world: saved,
-                });
+                let save_build_start = std::time::Instant::now();
+                let job = PersistJob::capture(&world, world.save_path.clone());
+                world.game_state.save_build_us.store(
+                    save_build_start.elapsed().as_micros() as u64,
+                    Ordering::Relaxed,
+                );
+                let submitted = persistence_worker.submit(job);
                 if !submitted {
                     if let Err(err) = persist_tiles(
                         &world.save_path,
@@ -867,7 +792,7 @@ pub fn spawn_world_simulation(
                         &world.building_commands,
                         &world.unit_orders,
                         &world.team_build_plans.read(),
-                        (&world.cores, &world.team_core_lists),
+                        world.as_ref(),
                         &world.logic_flags,
                         &world.puddles,
                         checkpoint_rules_json(&world),
@@ -883,25 +808,9 @@ pub fn spawn_world_simulation(
             // live state; the autosave slot is a durable rotation point.
             if admin.autosave_due(last_autosave.elapsed().as_secs_f64()) {
                 if let Ok(path) = save_slot_path(&world.save_path, "autosave1") {
-                    let saved = snapshot_persisted_world(
-                        &world.tiles,
-                        &world.game_state,
-                        &world.enemies,
-                        &world.base_buildings,
-                        &world.player_profiles,
-                        &world.building_commands,
-                        &world.unit_orders,
-                        &world.team_build_plans.read(),
-                        (&world.cores, &world.team_core_lists),
-                        &world.logic_flags,
-                        &world.puddles,
-                        checkpoint_rules_json(&world),
-                    );
-                    if persistence_worker.submit(PersistJob {
-                        path: path.clone(),
-                        world: saved,
-                    }) {
-                        debug!("Autosave written to {}", path.display());
+                    let job = PersistJob::capture(&world, path.clone());
+                    if persistence_worker.submit(job) {
+                        debug!("Autosave queued for {}", path.display());
                     }
                 }
                 last_autosave = std::time::Instant::now();
@@ -1051,14 +960,11 @@ pub fn spawn_world_simulation(
                     );
                 }
             }
+            // An overdue interval is immediately ready. Give socket tasks
+            // a turn even when every step on a large map exceeds the period.
+            if iteration.elapsed() >= interval.period() {
+                tokio::task::yield_now().await;
+            }
         }
     });
-}
-
-#[derive(Clone, Copy)]
-enum AegiresFieldTarget {
-    Unit(i32, bool),
-    Player(i32),
-    Building(i32, bool),
-    Core,
 }

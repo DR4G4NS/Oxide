@@ -1,3 +1,10 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapFilter {
+    Custom,
+    Default,
+    All,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum ServerCommand {
     Help,
@@ -8,12 +15,14 @@ pub enum ServerCommand {
     },
     Stop,
     Exit,
-    Maps,
+    Maps(MapFilter),
     Save {
         slot: String,
     },
-    /// Exports the current world as an official .msav save (v11) that the
-    /// desktop client can open (SOL-008).
+    /// Restore a native save and its active game clocks.
+    LoadMsav {
+        slot: String,
+    },
     SaveMsav {
         slot: String,
     },
@@ -27,6 +36,11 @@ pub enum ServerCommand {
         target: String,
         kind: BanKind,
     },
+    Info(String),
+    Search(String),
+    Unban {
+        target: String,
+    },
     Pardon {
         target: String,
     },
@@ -34,6 +48,13 @@ pub enum ServerCommand {
         message: String,
     },
     GameOver,
+    /// Immediate manual wave. This also runs when automatic waves are disabled.
+    RunWave,
+    FillItems {
+        team: Option<String>,
+    },
+    DumpSettings,
+    Yes,
     Waves {
         wave: Option<u32>,
     },
@@ -60,6 +81,8 @@ pub enum ServerCommand {
     },
     /// `nextmap` — immediately rotates to the next map in the rotation.
     NextMap,
+    /// Choose the next round without interrupting the active match.
+    QueueMap(String),
     /// `saves` — lists the save slots found next to the active save file.
     Saves,
     /// `loadautosave` — loads the autosave1 slot.
@@ -107,6 +130,8 @@ pub enum ServerCommand {
     SubnetBan {
         action: Option<BanListAction>,
     },
+    /// `name-ban [add/remove/clear] [pattern]`
+    NameBan(NameBanAction),
     /// `dos-ban [add|remove <ip>]` — manage DOS bans.
     DosBan {
         action: Option<BanListAction>,
@@ -130,6 +155,14 @@ pub enum WhitelistAction {
     Add(String),
     Remove(String),
     Enable(bool),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum NameBanAction {
+    List,
+    Clear,
+    Add(String),
+    Remove(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -162,7 +195,95 @@ fn parse_pause_arg(args: &[&str]) -> Option<bool> {
     }
 }
 
+// In registration order, so ties in edit distance resolve consistently.
+const COMMANDS: &[&str] = &[
+    "help",
+    "version",
+    "exit",
+    "stop",
+    "host",
+    "maps",
+    "reloadmaps",
+    "status",
+    "say",
+    "pause",
+    "rules",
+    "dumpsettings",
+    "fillitems",
+    "playerlimit",
+    "config",
+    "subnet-ban",
+    "name-ban",
+    "whitelist",
+    "shuffle",
+    "nextmap",
+    "kick",
+    "ban",
+    "bans",
+    "unban",
+    "pardon",
+    "admin",
+    "admins",
+    "players",
+    "runwave",
+    "loadautosave",
+    "load",
+    "save",
+    "saves",
+    "gameover",
+    "info",
+    "search",
+    "yes",
+    "dos-ban",
+    "waves",
+    "spawn",
+    "team",
+    "mode",
+    "time",
+    "save-msav",
+    "load-msav",
+    "resume",
+    "quit",
+];
+
+fn distance(word: &str, command: &str) -> usize {
+    let mut costs: Vec<_> = (0..=command.len()).collect();
+    for (i, letter) in word.chars().enumerate() {
+        let mut diagonal = costs[0];
+        costs[0] = i + 1;
+        for (j, candidate) in command.chars().enumerate() {
+            let old = costs[j + 1];
+            costs[j + 1] = (diagonal + usize::from(letter != candidate)).min(old.min(costs[j]) + 1);
+            diagonal = old;
+        }
+    }
+    costs[command.len()]
+}
+
 impl ServerCommand {
+    /// Only suggest a corrected command if the unmodified arguments parse.
+    /// Never reinterpret a valid command with bad arguments as another one.
+    pub(super) fn suggest(line: &str) -> Option<(&'static str, Self)> {
+        let input = line.trim();
+        let verb = input.split_whitespace().next()?;
+        let name = verb.to_ascii_lowercase();
+        if COMMANDS.contains(&name.as_str()) || name.len() > 24 {
+            return None;
+        }
+        let (edits, nearest) = COMMANDS
+            .iter()
+            .map(|&cmd| (distance(&name, cmd), cmd))
+            .min_by_key(|x| x.0)?;
+        if edits > 2 || nearest == "yes" {
+            return None;
+        }
+        let corrected = Self::parse(&format!("{nearest}{}", &input[verb.len()..]))?;
+        if matches!(corrected, Self::Unknown(_)) {
+            return None;
+        }
+        Some((nearest, corrected))
+    }
+
     pub fn parse(input: &str) -> Option<Self> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
@@ -177,13 +298,24 @@ impl ServerCommand {
             "help" | "?" => Some(ServerCommand::Help),
             "status" => Some(ServerCommand::Status),
             "host" => {
-                let map = args.first().copied().unwrap_or("maze").to_string();
-                let mode = args.get(1).copied().unwrap_or("survival").to_string();
+                use crate::state::game_state::GameMode;
+                let (map, mode) = match args {
+                    [] => ("maze".to_owned(), "survival".to_owned()),
+                    [map @ .., mode] if !map.is_empty() && GameMode::from_name(mode).is_some() => {
+                        (map.join(" "), (*mode).to_owned())
+                    }
+                    _ => (args.join(" "), "survival".to_owned()),
+                };
                 Some(ServerCommand::Host { map, mode })
             }
             "stop" => Some(ServerCommand::Stop),
             "exit" | "quit" => Some(ServerCommand::Exit),
-            "maps" => Some(ServerCommand::Maps),
+            "maps" => match args {
+                [] | ["custom"] => Some(Self::Maps(MapFilter::Custom)),
+                ["default"] => Some(Self::Maps(MapFilter::Default)),
+                ["all"] => Some(Self::Maps(MapFilter::All)),
+                _ => None,
+            },
             "save" => {
                 let slot = args.first().copied().unwrap_or("1").to_string();
                 Some(ServerCommand::Save { slot })
@@ -191,6 +323,10 @@ impl ServerCommand {
             "save-msav" => {
                 let slot = args.first().copied().unwrap_or("1").to_string();
                 Some(ServerCommand::SaveMsav { slot })
+            }
+            "load-msav" => {
+                let slot = args.first().copied().unwrap_or("1").to_owned();
+                Some(ServerCommand::LoadMsav { slot })
             }
             "load" => {
                 let slot = args.first().copied().unwrap_or("1").to_string();
@@ -207,7 +343,7 @@ impl ServerCommand {
                     target: (*target).to_string(),
                     kind: BanKind::Auto,
                 }),
-                [kind, target] => {
+                [kind, target @ ..] if !target.is_empty() => {
                     let kind = match kind.to_lowercase().as_str() {
                         "ip" => BanKind::Ip,
                         "id" | "uuid" => BanKind::Id,
@@ -215,21 +351,39 @@ impl ServerCommand {
                         _ => return Some(ServerCommand::Unknown(trimmed.to_string())),
                     };
                     Some(ServerCommand::Ban {
-                        target: (*target).to_string(),
+                        target: target.join(" "),
                         kind,
                     })
                 }
                 _ => Some(ServerCommand::Unknown(trimmed.to_string())),
             },
-            "pardon" | "unban" => {
-                let target = args.first().copied().unwrap_or("").to_string();
-                Some(ServerCommand::Pardon { target })
-            }
+            "info" if !args.is_empty() => Some(Self::Info(
+                trimmed[parts[0].len()..].trim_start().to_owned(),
+            )),
+            "search" if !args.is_empty() => Some(Self::Search(
+                trimmed[parts[0].len()..].trim_start().to_owned(),
+            )),
+            "pardon" if args.len() == 1 => Some(Self::Pardon {
+                target: args[0].to_owned(),
+            }),
+            "unban" if !args.is_empty() => Some(Self::Unban {
+                target: args.join(" "),
+            }),
             "say" => {
                 let message = args.join(" ");
                 Some(ServerCommand::Say { message })
             }
             "gameover" => Some(ServerCommand::GameOver),
+            "runwave" if args.is_empty() => Some(Self::RunWave),
+            "fillitems" => match args {
+                [] => Some(Self::FillItems { team: None }),
+                [team] => Some(Self::FillItems {
+                    team: Some((*team).to_owned()),
+                }),
+                _ => None,
+            },
+            "dumpsettings" if args.is_empty() => Some(Self::DumpSettings),
+            "yes" if args.is_empty() => Some(Self::Yes),
             "players" => Some(ServerCommand::Players),
             "bans" => Some(ServerCommand::Bans),
             "pause" => parse_pause_arg(args)
@@ -271,14 +425,15 @@ impl ServerCommand {
                 _ => Some(ServerCommand::Unknown(trimmed.to_string())),
             },
             "admin" => match args {
-                [action, target] => match action.to_lowercase().as_str() {
+                [action, target @ ..] if !target.is_empty() => match action.to_lowercase().as_str()
+                {
                     "add" => Some(ServerCommand::Admin {
                         add: true,
-                        target: (*target).to_string(),
+                        target: target.join(" "),
                     }),
                     "remove" => Some(ServerCommand::Admin {
                         add: false,
-                        target: (*target).to_string(),
+                        target: target.join(" "),
                     }),
                     _ => Some(ServerCommand::Unknown(trimmed.to_string())),
                 },
@@ -308,6 +463,21 @@ impl ServerCommand {
                 }),
                 _ => Some(ServerCommand::Unknown(trimmed.to_string())),
             },
+            "name-ban" => {
+                // Do not normalize whitespace or escapes within a pattern.
+                let pattern = || {
+                    trimmed[parts[0].len()..].trim_start()[args[0].len()..]
+                        .trim_start()
+                        .to_owned()
+                };
+                match args {
+                    [] => Some(Self::NameBan(NameBanAction::List)),
+                    ["clear"] => Some(Self::NameBan(NameBanAction::Clear)),
+                    ["add", _, ..] => Some(Self::NameBan(NameBanAction::Add(pattern()))),
+                    ["remove", _, ..] => Some(Self::NameBan(NameBanAction::Remove(pattern()))),
+                    _ => None,
+                }
+            }
             "subnet-ban" => match args {
                 [] => Some(ServerCommand::SubnetBan { action: None }),
                 [action, address] => match action.to_lowercase().as_str() {
@@ -360,7 +530,7 @@ impl ServerCommand {
                 },
                 _ => None,
             },
-            // `mode <survival|sandbox|pvp|attack>` switches GameMode in vivo.
+            // `mode <survival|sandbox|pvp|attack|editor>` switches GameMode in vivo.
             "mode" => args.first().map(|mode| ServerCommand::Mode {
                 mode: (*mode).to_string(),
             }),
@@ -376,12 +546,18 @@ impl ServerCommand {
                     key: Some((*key).to_string()),
                     value: None,
                 }),
+                ["add", key, value @ ..] if !value.is_empty() => Some(ServerCommand::Rules {
+                    key: Some((*key).to_string()),
+                    value: Some(value.join(" ")),
+                }),
+                ["add", ..] => None,
                 [key, value @ ..] => Some(ServerCommand::Rules {
                     key: Some((*key).to_string()),
                     value: Some(value.join(" ")),
                 }),
             },
-            "nextmap" => Some(ServerCommand::NextMap),
+            "nextmap" if args.is_empty() => Some(Self::NextMap),
+            "nextmap" => Some(Self::QueueMap(args.join(" "))),
             "saves" => Some(ServerCommand::Saves),
             "loadautosave" => Some(ServerCommand::LoadAutosave),
             "reloadmaps" => Some(ServerCommand::ReloadMaps),
@@ -417,6 +593,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn map_filters_and_named_rounds_preserve_multiword_names() {
+        for (line, filter) in [
+            ("maps", MapFilter::Custom),
+            ("maps custom", MapFilter::Custom),
+            ("maps default", MapFilter::Default),
+            ("maps all", MapFilter::All),
+        ] {
+            assert_eq!(
+                ServerCommand::parse(line),
+                Some(ServerCommand::Maps(filter))
+            );
+        }
+        assert_eq!(
+            ServerCommand::parse("nextmap Ice Fields"),
+            Some(ServerCommand::QueueMap("Ice Fields".into()))
+        );
+        assert_eq!(
+            ServerCommand::parse("host Ice Fields attack"),
+            Some(ServerCommand::Host {
+                map: "Ice Fields".into(),
+                mode: "attack".into(),
+            })
+        );
+    }
+
+    #[test]
     fn parses_the_p2_operational_commands() {
         assert!(matches!(
             ServerCommand::parse("version"),
@@ -439,6 +641,11 @@ mod tests {
             }
             other => panic!("rules set: {other:?}"),
         }
+        assert!(matches!(
+            ServerCommand::parse(r#"rules add loadout [{"item":"copper", "amount":42}]"#),
+            Some(ServerCommand::Rules { key: Some(key), value: Some(value) })
+                if key == "loadout" && value == r#"[{"item":"copper", "amount":42}]"#
+        ));
         match ServerCommand::parse("rules remove buildSpeedMultiplier") {
             Some(ServerCommand::Rules {
                 key: Some(key),

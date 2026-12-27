@@ -23,7 +23,7 @@ pub(crate) fn unit_collision_layer(unit: &EnemyUnit) -> u8 {
     let movement = crate::game::content::unit_movement(unit.unit_type);
     if movement.allow_leg_step && movement.leg_physics_layer {
         1
-    } else if movement.flying || unit.elevation > 0.01 {
+    } else if !unit_is_grounded(unit.elevation) {
         2
     } else {
         0
@@ -36,33 +36,34 @@ pub(crate) fn collision_position_passable(
     x: f32,
     y: f32,
 ) -> bool {
-    if unit_collision_layer(unit) == 2 {
+    use crate::game::content::{block_navigation, building_check_solid, unit_movement};
+    use crate::network::combat::enemy::{tile_is_leg_solid, world_to_tile};
+    let movement = unit_movement(unit.unit_type);
+    if (unit.elevation >= 0.09 && !movement.allow_leg_step)
+        || crate::game::unit_types::unit_stats(unit.unit_type)
+            .is_some_and(|stats| !stats.ground_solidity)
+    {
         return true;
     }
-    let tile_x = crate::network::combat::enemy::world_to_tile(x);
-    let tile_y = crate::network::combat::enemy::world_to_tile(y);
+    let (tile_x, tile_y) = (world_to_tile(x), world_to_tile(y));
     let Some(index) = navigation_index(world, tile_x, tile_y) else {
         return false;
     };
     let position = (tile_x << 16) | (tile_y as u16 as i32);
     let floor_id = crate::network::combat::floor_at_tile(world, tile_x, tile_y);
-    let floor = crate::game::content::block_navigation(floor_id);
-    let movement = crate::game::content::unit_movement(unit.unit_type);
-    if movement.naval {
-        if !crate::game::content::floor_is_liquid(floor_id) {
-            return false;
-        }
-    } else if floor.solid {
-        // Natural rock / solid floors (ASTRA F05 / C04).
-        return false;
+    let (block, open) = dynamic_at(world, position)
+        .map(|tile| (tile.block, tile.door_open))
+        .or_else(|| base_building_at(world, position).map(|building| (building.block, false)))
+        .unwrap_or_else(|| (world.base_blocks.get(index).copied().unwrap_or(0), false));
+    if movement.allow_leg_step {
+        return !tile_is_leg_solid(
+            block,
+            floor_id,
+            world.tile_data.get(index).copied().unwrap_or(0),
+        );
     }
-    if let Some(tile) = dynamic_at(world, position) {
-        return !crate::game::content::building_check_solid(tile.block, tile.door_open);
-    }
-    let block = base_building_at(world, position)
-        .map(|building| building.block)
-        .unwrap_or(world.base_blocks[index]);
-    !crate::game::content::building_check_solid(block, false)
+    let floor = block_navigation(floor_id);
+    !floor.solid && !building_check_solid(block, open) && (!movement.naval || floor.liquid)
 }
 
 /// Navigation fields only depend on solid building occupancy/health. Belts,
@@ -560,63 +561,6 @@ pub(crate) fn spawn_weapon_fire_for_team(
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SupportWeaponTarget {
-    pub unit_id: i32,
-    pub building_position: Option<i32>,
-    pub x: f32,
-    pub y: f32,
-}
-
-/// Shared by support-unit simulation and weapon snapshots. RepairAI prefers
-/// a damaged allied building; without one, its weapons can target enemies.
-pub(crate) fn support_weapon_target(
-    world: &DynamicWorld,
-    unit: &EnemyUnit,
-) -> Option<SupportWeaponTarget> {
-    let command = world
-        .unit_orders
-        .get(&unit.id)
-        .map(|order| order.command)
-        .unwrap_or_else(|| default_unit_command(unit.unit_type));
-    if command == 1 {
-        if let Some((position, x, y)) =
-            damaged_allied_building_target(world, unit.team, unit.x, unit.y, f32::INFINITY)
-        {
-            // A distant repair target must not make the unit shoot at a
-            // different object while it is approaching that building.
-            return ((x - unit.x).hypot(y - unit.y) <= unit.attack_range).then_some(
-                SupportWeaponTarget {
-                    unit_id: -1,
-                    building_position: Some(position),
-                    x,
-                    y,
-                },
-            );
-        }
-    }
-    if let Some((position, x, y)) =
-        crate::network::units::unit_orders::ordered_opposing_building(world, unit)
-    {
-        return ((x - unit.x).hypot(y - unit.y) <= unit.attack_range).then_some(
-            SupportWeaponTarget {
-                unit_id: -1,
-                building_position: Some(position),
-                x,
-                y,
-            },
-        );
-    }
-    crate::network::wire::nearest_opposing_unit(world, unit.team, unit.x, unit.y)
-        .filter(|(_, x, y)| (*x - unit.x).hypot(*y - unit.y) <= unit.attack_range)
-        .map(|(unit_id, x, y)| SupportWeaponTarget {
-            unit_id,
-            building_position: None,
-            x,
-            y,
-        })
-}
-
 pub(crate) fn damaged_allied_building_target(
     world: &DynamicWorld,
     team: u8,
@@ -690,13 +634,9 @@ pub(crate) fn damaged_allied_building_target(
 }
 
 pub(crate) fn boost_properties(unit_type: i16) -> Option<(f32, f32, f32)> {
-    match unit_type {
-        5 => Some((1.5, 0.08, 0.08)),
-        6 => Some((1.6, 0.07, 0.07)),
-        7 => Some((2.0, 0.05, 0.05)),
-        8 => Some((2.4, 0.02, 0.02)),
-        _ => None,
-    }
+    crate::game::unit_types::unit_stats(unit_type)
+        .filter(|s| s.can_boost && !crate::game::content::unit_movement(unit_type).flying)
+        .map(|s| (s.boost_multiplier, s.rise_speed, s.descent_speed))
 }
 
 pub(crate) fn effective_unit_damage_multiplier(unit: &EnemyUnit) -> f32 {
@@ -716,23 +656,102 @@ pub(crate) fn effective_unit_speed(unit: &EnemyUnit) -> f32 {
     effective_unit_speed_on_floor(unit, None)
 }
 
-/// World-aware variant applying the official `Floor.speedMultiplier` under
-/// the unit's tile (audit H13/H4). Flying units ignore terrain; grounded
-/// units are slowed by liquid/mud/ice floors per the JAR-probed table.
+/// The movement component determines the terrain multiplier. A naval
+/// unit gets its speed bonus except on explicitly shallow floors. Crawlers
+/// use their own deep-water multiplier and hovering units ignore the floor.
 pub(crate) fn effective_unit_speed_on_floor(unit: &EnemyUnit, floor: Option<i16>) -> f32 {
-    let boost = boost_properties(unit.unit_type)
-        .map(|(boost, _, _)| 1.0 + (boost - 1.0) * unit.elevation.clamp(0.0, 1.0))
-        .unwrap_or(1.0);
-    let status = crate::network::units::StatusContainer::status_aggregate(unit).speed;
-    let floor_multiplier =
-        if unit.elevation >= 0.09 || crate::game::content::unit_movement(unit.unit_type).flying {
+    speed_on_floor(unit, floor, false)
+}
+
+pub(crate) fn player_strafe(unit_type: i16, rotation: f32, velocity: (f32, f32)) -> f32 {
+    let maximum = crate::game::unit_types::unit_stats(unit_type).map_or(1., |s| s.strafe_penalty);
+    let direction = crate::game::arc_angle(velocity.0, velocity.1);
+    1. + (maximum - 1.) * (crate::game::angle_distance(direction, rotation) / 180.)
+}
+
+pub(crate) fn player_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
+    let floor = floor_id_under_unit(world, unit.x, unit.y);
+    let speed = speed_on_floor(unit, Some(floor), true);
+    speed * ground_slowdown(world, unit)
+}
+
+fn speed_on_floor(unit: &EnemyUnit, floor: Option<i16>, player: bool) -> f32 {
+    use crate::game::content::{block_stats, floor_speed_multiplier};
+    let Some(stats) = crate::game::unit_types::unit_stats(unit.unit_type) else {
+        return unit.move_speed * unit.status_aggregate().speed;
+    };
+    let floor = if unit.elevation >= 0.09 || (stats.hovering && !stats.crawl && !stats.water_move) {
+        0
+    } else {
+        floor.unwrap_or(0)
+    };
+    let on = block_stats(floor);
+    let terrain = if stats.water_move {
+        if on.shallow {
             1.0
         } else {
-            floor
-                .map(crate::game::content::floor_speed_multiplier)
-                .unwrap_or(1.0)
+            1.3
+        }
+    } else {
+        let base = if stats.crawl && on.drown_time > 0.0 {
+            0.45
+        } else {
+            floor_speed_multiplier(floor)
         };
-    unit.move_speed * boost * status * floor_multiplier
+        if stats.floor_multiplier == 1.0 || base == 1.0 {
+            base
+        } else {
+            f64::from(base).powf(f64::from(stats.floor_multiplier)) as f32
+        }
+    };
+    let boost = if stats.can_boost {
+        1.0 + (stats.boost_multiplier - 1.0) * unit.elevation
+    } else {
+        1.0
+    };
+    let strafe = if player && !unit_is_grounded(unit.elevation) {
+        player_strafe(
+            unit.unit_type,
+            unit.rotation,
+            (unit.velocity_x, unit.velocity_y),
+        )
+    } else {
+        1.
+    };
+    unit.move_speed * strafe * boost * (terrain * unit.status_aggregate().speed)
+}
+
+pub(crate) fn terrain_speed(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
+    let floor = if unit.elevation >= 0.09 {
+        0
+    } else {
+        floor_id_under_unit(world, unit.x, unit.y)
+    };
+    effective_unit_speed_on_floor(unit, Some(floor)) * ground_slowdown(world, unit)
+}
+
+fn ground_slowdown(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
+    if crate::game::unit_types::unit_stats(unit.unit_type)
+        .is_some_and(|stats| stats.tank || stats.crawl)
+    {
+        world
+            .game_state
+            .extras
+            .ground_contacts
+            .get(&unit.id)
+            .map_or(1.0, |state| state.slowdown)
+    } else {
+        1.
+    }
+}
+
+pub(crate) fn terrain_drag(world: &DynamicWorld, unit: &EnemyUnit) -> f32 {
+    let floor_drag = if unit_is_grounded(unit.elevation) {
+        crate::game::content::floor_drag_multiplier(floor_id_under_unit(world, unit.x, unit.y))
+    } else {
+        1.0
+    };
+    floor_drag * unit.status_aggregate().drag * world.wave_rules.read().drag_multiplier
 }
 
 pub(crate) fn effective_unit_reload_delta(unit: &EnemyUnit, delta_ticks: f32) -> f32 {
@@ -753,16 +772,12 @@ pub(crate) fn effective_unit_build_speed(unit: &EnemyUnit) -> Option<f32> {
 }
 
 pub(crate) fn unit_hit_size(unit_type: i16) -> f32 {
-    const SIZES: [f32; 35] = [
-        8.0, 10.0, 13.0, 22.0, 30.0, 8.0, 11.0, 13.0, 24.0, 29.0, 8.0, 13.0, 15.0, 23.0, 26.0, 9.0,
-        11.0, 20.0, 46.0, 58.0, 6.0, 9.0, 16.05, 36.0, 66.0, 10.0, 13.0, 20.0, 39.0, 58.0, 11.0,
-        14.0, 20.0, 44.0, 58.0,
-    ];
-    usize::try_from(unit_type)
-        .ok()
-        .and_then(|index| SIZES.get(index))
-        .copied()
-        .unwrap_or(8.0)
+    let size = crate::game::content::unit_movement(unit_type).hit_size;
+    if size > 0.0 {
+        size
+    } else {
+        8.0
+    }
 }
 
 /// Initialized 160.5 EMP mounts: two independent 130-tick reloads. Preserve
@@ -803,22 +818,22 @@ pub(crate) fn simulate_missile_units(
     out: &dyn crate::network::outbound::FrameEmit,
     delta: f32,
 ) -> bool {
-    let missiles: Vec<_> = world
-        .enemies
-        .iter()
-        .filter(|u| u.entity_class == 39)
-        .map(|u| u.clone())
-        .collect();
-    let changed = !missiles.is_empty();
-    for mut missile in missiles {
+    let mut changed = false;
+    // Simultaneous detonations share the random generator. Observe group
+    // order and re-read each live body after earlier impacts.
+    for id in world.active_unit_ids() {
+        let Some(mut missile) = world
+            .enemies
+            .get(&id)
+            .filter(|u| u.entity_class == 39)
+            .map(|u| u.clone())
+        else {
+            continue;
+        };
+        changed = true;
         let Some(spec) = crate::game::unit_types::unit_missile_spec(missile.unit_type) else {
             continue;
         };
-        missile.missile_time -= delta.max(0.0);
-        if missile.missile_time <= 0.0 {
-            super::kill_enemy(world, out, missile.id);
-            continue;
-        }
         let aim = if let Some(owner) = missile.missile_shooter {
             world
                 .enemies
@@ -849,15 +864,14 @@ pub(crate) fn simulate_missile_units(
             delta,
             world.wave_rules.read().drag_multiplier,
         );
+        // MissileAI inherits the flight visuals step. Wobble changes the
+        // actual impact position, and prefRotation follows the dragged velocity.
+        crate::network::units::steering::visuals(world, &mut missile, None, delta);
         let elapsed = (spec.lifetime - missile.missile_time).max(0.0);
         if elapsed >= spec.homing_delay {
             if let Some((x, y)) = aim {
-                let desired = (y - missile.y).atan2(x - missile.x).to_degrees();
-                missile.rotation = crate::network::units::unit_move_toward_angle(
-                    missile.rotation,
-                    desired,
-                    spec.rotate_speed * delta,
-                );
+                let desired = crate::game::arc_angle(x - missile.x, y - missile.y);
+                crate::network::units::steering::look(&mut missile, desired, delta);
             }
         }
         let acceleration = if spec.acceleration_time > 0.0 {
@@ -869,8 +883,8 @@ pub(crate) fn simulate_missile_units(
         let radians = missile.rotation.to_radians();
         crate::network::units::logic_move_at(
             &mut missile,
-            radians.cos() * speed,
-            radians.sin() * speed,
+            crate::game::arc_cos(radians) * speed,
+            crate::game::arc_sin(radians) * speed,
             delta,
         );
         let position = ((super::world_to_tile(missile.x)) << 16)
@@ -894,22 +908,13 @@ pub(crate) fn simulate_missile_units(
             .missile_target
             .and_then(|target| {
                 let size = match target {
-                    ProjectileHit::Unit(id) => world
-                        .enemies
-                        .get(&id)
-                        .map(|u| crate::game::content::unit_movement(u.unit_type).hit_size),
-                    ProjectileHit::Player(id) => world
-                        .players
-                        .get(&id)
-                        .map(|p| (p.team, p.x, p.y))
-                        .map(|(team, x, y)| {
-                            crate::game::content::unit_movement(
-                                crate::network::wire::unit_control::player_core_unit_content_id(
-                                    world, team, x, y,
-                                ),
-                            )
-                            .hit_size
-                        }),
+                    ProjectileHit::Unit(id) => world.enemies.get(&id).map(|u| u.hit_size()),
+                    ProjectileHit::Player(id) => world.players.get(&id).map(|p| {
+                        crate::game::content::unit_movement(
+                            crate::network::combat::avatar::core_ship_type(world, &p),
+                        )
+                        .hit_size
+                    }),
                     ProjectileHit::Building(p) | ProjectileHit::Core(_, p) => dynamic_at(world, p)
                         .map(|b| f32::from(crate::game::content::block_size(b.block)) * 8.0)
                         .or_else(|| {
@@ -928,9 +933,13 @@ pub(crate) fn simulate_missile_units(
             .is_some_and(|b| b.block != 0 && hittable(b.block, b.team, b.position))
             || super::base_building_at(world, position)
                 .is_some_and(|b| hittable(b.block, b.team, b.position));
+        // TimedKill runs last. Include the final displacement in the
+        // explosion and expose the pre-update age to homing and acceleration.
+        missile.missile_time -= delta.max(0.);
+        let expired = missile.missile_time <= 0.;
         let id = missile.id;
         world.enemies.insert(id, missile);
-        if contact || proximity {
+        if expired || contact || proximity {
             super::kill_enemy(world, out, id);
         }
     }
@@ -946,13 +955,12 @@ pub(crate) fn missile_proximity_target(
     let mut candidates = Vec::new();
     for unit in world.enemies.iter() {
         let movement = crate::game::content::unit_movement(unit.unit_type);
-        let air = movement.flying || unit.elevation >= 0.09;
         if unit.team == 0
             || unit.team == missile.team
             || unit.health <= 0.0
             || unit.entity_class == 39
-            || (air && !spec.target_air)
-            || (!air && !spec.target_ground)
+            || !super::avatar::targetable(unit.unit_type, !unit.payloads.is_empty())
+            || !unit_check_target(unit.elevation, spec.target_air, spec.target_ground)
         {
             continue;
         }
@@ -981,12 +989,10 @@ pub(crate) fn missile_proximity_target(
             {
                 continue;
             }
-            let unit_type = crate::network::wire::unit_control::player_core_unit_content_id(
-                world,
-                player.team,
-                player.x,
-                player.y,
-            );
+            let unit_type = crate::network::combat::avatar::core_ship_type(world, &player);
+            if !super::avatar::targetable(unit_type, !player.payloads.is_empty()) {
+                continue;
+            }
             let size = crate::game::content::unit_movement(unit_type).hit_size;
             let dx = player.x - missile.x;
             let dy = player.y - missile.y;

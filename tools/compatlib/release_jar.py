@@ -7,7 +7,7 @@ validation.  The latter is deterministic and hermetic, which lets
 
 The values in ``compat/current.toml`` are authoritative. GitHub metadata is
 used to validate the exact source tag/commit and to select the official
-``Mindustry.jar`` asset from that same immutable release. A downloaded or
+``Mindustry.jar`` or ``server-release.jar`` from that same release. A downloaded or
 cached file is accepted only after its size, SHA-256, ZIP structure,
 ``version.properties`` and build have all been checked.
 """
@@ -57,22 +57,26 @@ class CurrentTarget:
     jar_filename: str
     jar_size_bytes: int
     jar_sha256: str
+    server: bool = False
 
     @classmethod
-    def from_current(cls, current: Mapping[str, Any]) -> "CurrentTarget":
+    def from_current(
+        cls, current: Mapping[str, Any], section: str = "target", *, server: bool = False
+    ) -> "CurrentTarget":
         try:
-            target = current["target"]
+            target = current[section]
+            prefix = "server_" if server else ""
             values = {
                 "build": str(target["build"]),
                 "source_tag": str(target["source_tag"]),
                 "source_commit": str(target["source_commit"]),
-                "jar_filename": str(target["jar_filename"]),
-                "jar_size_bytes": int(target["jar_size_bytes"]),
-                "jar_sha256": str(target["jar_sha256"]).lower(),
+                "jar_filename": str(target[prefix + "jar_filename"]),
+                "jar_size_bytes": int(target[prefix + "jar_size_bytes"]),
+                "jar_sha256": str(target[prefix + "jar_sha256"]).lower(),
             }
         except (KeyError, TypeError, ValueError) as exc:
             raise ReleaseResolutionError(
-                "compat/current.toml is missing a required current target field"
+                f"compat/current.toml is missing a required [{section}] field"
             ) from exc
         if not values["build"] or not values["source_tag"] or not values["source_commit"]:
             raise ReleaseResolutionError("current target build/tag/commit must be non-empty")
@@ -82,7 +86,7 @@ class CurrentTarget:
             raise ReleaseResolutionError("current target jar_size_bytes must be positive")
         if not _SHA256.fullmatch(values["jar_sha256"]):
             raise ReleaseResolutionError("current target jar_sha256 must be 64 hexadecimal characters")
-        return cls(**values)
+        return cls(**values, server=server)
 
 
 @dataclass(frozen=True)
@@ -117,10 +121,12 @@ class ItchDownload:
     archive_url: str
 
 
-def target_from_file(path: Path) -> CurrentTarget:
+def target_from_file(
+    path: Path, section: str = "target", *, server: bool = False
+) -> CurrentTarget:
     """Load and validate the current target from a TOML file."""
 
-    return CurrentTarget.from_current(load_current(Path(path)))
+    return CurrentTarget.from_current(load_current(Path(path)), section, server=server)
 
 
 def _urlopen(request: urllib.request.Request | str, timeout: int = 60):
@@ -503,14 +509,7 @@ def _validate_asset_metadata(asset: ReleaseAsset, target: CurrentTarget) -> Rele
 def select_release_asset(
     metadata: Mapping[str, Any], target: CurrentTarget, *, check_size: bool = True
 ) -> ReleaseAsset:
-    """Select exactly one official desktop JAR from release API metadata.
-
-    GitHub releases name this desktop artifact ``Mindustry.jar`` while local
-    caches may rename it to the build number. The small alias set
-    accepts either official naming convention, and any second matching asset
-    is an error rather than an arbitrary choice.
-    """
-
+    """Select an unambiguous asset for the requested release and edition."""
     if metadata.get("tag_name") != target.source_tag:
         raise ReleaseResolutionError(
             f"release tag mismatch: requested {target.source_tag}, got {metadata.get('tag_name')!r}"
@@ -522,19 +521,19 @@ def select_release_asset(
     if len(assets) != len(raw_assets):
         raise ReleaseResolutionError("release metadata contains malformed asset entries")
 
-    # Official desktop release names used by Mindustry releases.  This is a
-    # name mapping only; the resulting bytes are never used by the current
-    # resolver and the itch artifact remains the binary authority.
-    aliases = {target.jar_filename, "Mindustry.jar", "mindustry.jar", "desktop.jar"}
-    desktop = [asset for asset in assets if asset.name in aliases]
-    if len(desktop) == 1:
-        return _validate_asset_metadata(desktop[0], target) if check_size else desktop[0]
-    if len(desktop) > 1:
-        names = ", ".join(asset.name for asset in desktop)
-        raise ReleaseResolutionError(f"ambiguous desktop release assets: {names}")
-    raise ReleaseResolutionError(
-        f"official desktop JAR asset not found for {target.source_tag} (expected {target.jar_filename!r})"
-    )
+    if target.server:
+        aliases = {"server-release.jar"}
+        edition = "server"
+    else:
+        aliases = {target.jar_filename, "Mindustry.jar", "mindustry.jar", "desktop.jar"}
+        edition = "desktop"
+    matches = [asset for asset in assets if asset.name in aliases]
+    if len(matches) == 1:
+        return _validate_asset_metadata(matches[0], target) if check_size else matches[0]
+    if len(matches) > 1:
+        names = ", ".join(asset.name for asset in matches)
+        raise ReleaseResolutionError(f"ambiguous {edition} release assets: {names}")
+    raise ReleaseResolutionError(f"official {edition} JAR asset not found for {target.source_tag}")
 
 
 def _fetch_json(url: str, *, opener: Callable[..., Any], purpose: str) -> Mapping[str, Any]:
@@ -544,6 +543,11 @@ def _fetch_json(url: str, *, opener: Callable[..., Any], purpose: str) -> Mappin
     )
     try:
         _validate_https_host(url, allowed_hosts=GITHUB_API_HOSTS, purpose=purpose)
+        # GitHub-hosted runners can exhaust the shared anonymous API quota.
+        # Keep the read token off redirects and release asset downloads.
+        token = os.environ.get("MINDUSTRY_GITHUB_TOKEN")
+        if token:
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
         with opener(request, timeout=60) as response:
             status = getattr(response, "status", 200)
             if status != 200:
@@ -836,6 +840,8 @@ def resolve_current_jar(
     *,
     current_path: Path,
     output_dir: Path,
+    section: str = "target",
+    server: bool = False,
     repository: str = DEFAULT_REPOSITORY,
     opener: Callable[..., Any] = _urlopen,
     itch_landing_html: str | None = None,
@@ -852,7 +858,7 @@ def resolve_current_jar(
     to a newer build.
     """
 
-    target = target_from_file(Path(current_path))
+    target = target_from_file(Path(current_path), section, server=server)
     output_dir = Path(output_dir)
     destination = output_dir / target.jar_filename
     # A cache hit still gets an exact tag-ref check.  The release asset/token
@@ -862,7 +868,7 @@ def resolve_current_jar(
         fetch_tag_commit(target, repository=repository, opener=opener)
     else:
         validate_tag_commit_metadata(target, tag_metadata, repository=repository, opener=opener)
-    # The exact release must advertise one official desktop asset. Its declared
+    # The exact release must advertise one matching official asset. Its declared
     # size is checked before downloading so a packaging change fails early.
     release_metadata = release_metadata or fetch_release_metadata(
         target, repository=repository, opener=opener
@@ -899,6 +905,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=Path(".cache/mindustry"),
         help="download/cache directory",
     )
+    parser.add_argument("--server", action="store_true", help="verify and fetch server-release.jar")
+    parser.add_argument("--previous", action="store_true", help="verify and fetch the pinned previous client")
     parser.add_argument("--repository", default=DEFAULT_REPOSITORY, help="GitHub owner/repository")
     parser.add_argument(
         "--itch-landing-file",
@@ -935,9 +943,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.itch_landing_file is not None
             else None
         )
-        target = target_from_file(args.current)
+        section = "previous" if args.previous else "target"
+        target = target_from_file(args.current, section, server=args.server)
         path = resolve_current_jar(
             current_path=args.current,
+            section=section,
+            server=args.server,
             output_dir=args.output_dir,
             repository=args.repository,
             itch_landing_html=landing_html,
@@ -946,7 +957,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not args.quiet:
             print(
-                f"current target {target.build} verified: {path} "
+                f"{section} {target.build} verified: {path} "
                 f"size={target.jar_size_bytes} sha256={target.jar_sha256}",
                 file=sys.stderr,
             )

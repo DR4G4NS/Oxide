@@ -1,0 +1,163 @@
+import arc.Core;
+import arc.math.Mathf;
+import arc.util.Time;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import mindustry.Vars;
+import mindustry.ai.*;
+import mindustry.core.*;
+import mindustry.entities.EntityCollisions;
+import mindustry.entities.units.AIController;
+import mindustry.game.Team;
+import mindustry.gen.*;
+import mindustry.world.Tile;
+import mindustry.world.blocks.payloads.BuildPayload;
+
+/** Give two opposing squads stances only. The controllers acquire each
+ * other and decide their movements while a third team's loaded Quad falls. */
+public final class CheckWreckCombat {
+    static int layout,tick,ticks,falling,moving,hurt,locks,triggers,rounds,projectiles;
+    static final Set<String> errors=new LinkedHashSet<>();
+    static void same(String key,float rust,float jar){
+        if(Float.floatToIntBits(rust)!=Float.floatToIntBits(jar) && errors.add(layout+" "+key) && errors.size()<=100){
+            System.err.printf("layout=%d tick=%d %s Oxide=%s JAR=%s%n",layout,tick,key,rust,jar);
+        }
+    }
+    static void run(DataInputStream in)throws Exception{
+        Groups.clear();
+        Vars.world.setGenerating(true);
+        Time.clear();
+        var branch=mindustry.entities.Lightning.class.getDeclaredField("lastSeed");
+        branch.setAccessible(true);
+        branch.setInt(null,0);
+        Vars.state=new GameState();
+        var rules=Vars.state.rules;
+        rules.pvp=true;
+        rules.unitCap=1000;
+        rules.waves=false;
+        rules.unitPayloadsExplode=in.readBoolean();
+        rules.damageExplosions=in.readBoolean();
+        rules.unitCrashDamageMultiplier=1f;
+        Vars.indexer=new BlockIndexer();
+        Vars.controlPath=new ControlPathfinder();
+        for(int y=0;y<40;y++)for(int x=0;x<40;x++)Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+        Vars.emptyTile=Vars.world.tile(0,0);
+        var plane=Vars.content.unit(23).create(Team.get(3));
+        plane.controller(new AIController(){@Override public void updateUnit(){}});
+        plane.id=in.readInt();
+        var payload=new BuildPayload(Vars.content.block(in.readShort()),plane.team);
+        plane.set(in.readFloat(),in.readFloat());
+        float charge=in.readFloat();
+        plane.elevation=in.readFloat();
+        plane.stack.set(Vars.content.item(14),26);
+        if(payload.build.power!=null)payload.build.power.status=charge;
+        else payload.build.items.add(Vars.content.item(14),20);
+        payload.set(plane.x,plane.y,0f);
+        ((Payloadc)plane).payloads().add(payload);
+        plane.add();
+        var pilots=new Unit[in.readUnsignedByte()];
+        for(int i=0;i<pilots.length;i++){
+            int id=in.readInt();
+            var unit=pilots[i]=Vars.content.unit(0).create(Team.get(in.readUnsignedByte()));
+            unit.id=id;
+            unit.set(in.readFloat(),in.readFloat());
+            unit.rotation=in.readFloat();
+            unit.health=8000f;
+            unit.add();
+            unit.updateLastPosition();
+            var ai=unit.command();
+            ai.command(UnitCommand.moveCommand);
+            ai.setStance(UnitStance.pursueTarget);
+            ai.setStance(UnitStance.ram);
+        }
+        CheckPathfinder.pack();
+        Vars.world.setGenerating(false);
+        Time.time=1000;
+        Time.setInternalTime(1000);
+        Vars.state.teams.updateTeamStats();
+        Mathf.rand.setSeed(in.readLong());
+        plane.kill();
+        for(tick=1;tick<=96;tick++){
+            arc.Events.fire(mindustry.game.EventType.Trigger.update);
+            Vars.state.updateId++;
+            Time.delta=1;
+            Vars.state.teams.updateTeamStats();
+            Time.update();
+            Groups.bullet.updatePhysics();
+            Groups.unit.updatePhysics();
+            Groups.unit.update();
+            CheckPathfinder.work();
+            Groups.bullet.update();
+            Groups.bullet.collide();
+            same("falling",in.readUnsignedByte(),plane.isAdded()?1:0);
+            ticks++;
+            if(plane.isAdded())falling++;
+            for(int i=0;i<pilots.length;i++){
+                var u=pilots[i];
+                String k="pilot"+i+" ";
+                same(k+"x",in.readFloat(),u.x);
+                same(k+"y",in.readFloat(),u.y);
+                same(k+"vx",in.readFloat(),u.vel.x);
+                same(k+"vy",in.readFloat(),u.vel.y);
+                same(k+"hp",in.readFloat(),u.health);
+                same(k+"heading",in.readFloat(),u.rotation);
+                if(u.vel.x!=0||u.vel.y!=0)moving++;
+                if(u.health<8000f)hurt++;
+                for(var m:u.mounts){
+                    int lock=m.target instanceof Unit other?other.id:-1;
+                    same(k+"lock",in.readInt(),lock);
+                    same(k+"shoot",in.readUnsignedByte(),m.shoot?1:0);
+                    same(k+"shots",in.readInt(),m.totalShots);
+                    same(k+"aim x",in.readFloat(),m.aimX);
+                    same(k+"aim y",in.readFloat(),m.aimY);
+                    same(k+"reload",in.readFloat(),m.reload);
+                    same(k+"rotation",in.readFloat(),m.rotation);
+                    if(lock!=-1)locks++;
+                    if(m.shoot)triggers++;
+                    if(tick==96)rounds+=m.totalShots;
+                }
+            }
+            projectiles+=Groups.bullet.size();
+            int count=in.readInt();
+            same("projectiles",count,Groups.bullet.size());
+            for(int i=0;i<count;i++){
+                int type=in.readShort();
+                float x=in.readFloat(),y=in.readFloat(),age=in.readFloat(),vx=in.readFloat(),vy=in.readFloat(),damage=in.readFloat();
+                if(i>=Groups.bullet.size())continue;
+                var b=Groups.bullet.index(i);
+                same("bullet",type,b.type.id);
+                same("bullet x",x,b.x);
+                same("bullet y",y,b.y);
+                same("age",age,b.time);
+                same("vx",vx,b.vel.x);
+                same("vy",vy,b.vel.y);
+                same("damage",damage,b.damage);
+            }
+            long state=in.readLong();
+            long actual=new arc.math.Rand(Mathf.rand.seed0,Mathf.rand.seed1).nextLong();
+            if(state!=actual && errors.add(layout+" random"))
+                System.err.println("layout="+layout+" tick="+tick+" random Oxide="+state+" JAR="+actual);
+        }
+        if(plane.isAdded())throw new AssertionError("plane still present");
+    }
+    public static void main(String[] args)throws Exception{
+        Version.init();
+        mindustry.graphics.CacheLayer.init();
+        CheckPathfinder.init(40,40);
+        Vars.collisions=new EntityCollisions();
+        Vars.unitPhysics=new mindustry.async.PhysicsProcess();
+        Core.audio=new arc.mock.MockAudio();
+        Core.camera=new arc.graphics.Camera();
+        Core.graphics=new arc.mock.MockGraphics();
+        Groups.resize(-250,-250,840,840);
+        var file=Path.of(args[0],"duel-"+Version.buildString()+".bin");
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))){
+            for(layout=0;layout<32;layout++)run(in);
+            if(in.read()!=-1)throw new AssertionError("trailing data");
+        }
+        if(!errors.isEmpty())throw new AssertionError(errors.size()+" divergent properties");
+        System.out.println("OK wreck combat build="+Version.buildString()+" ticks="+ticks+" falling="+falling+
+            " moving="+moving+" hurt="+hurt+" locks="+locks+" triggers="+triggers+" fired="+rounds+" projectiles="+projectiles);
+    }
+}

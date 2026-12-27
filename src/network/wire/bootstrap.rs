@@ -32,7 +32,7 @@ use crate::network::wire::encode::frame_generated_packet;
 use crate::network::wire::persistence::{encode_typeio_string, persist_tiles};
 use crate::network::world::core_world_for_team;
 
-use crate::network::buildings::construction::{block_footprint_in, network_template_with_plans};
+use crate::network::buildings::construction::{block_footprint_in, project_world};
 pub(crate) fn extend_attack_spawns(
     spawns: &mut Vec<(i16, i16)>,
     buildings: &[crate::engine::world_stream::NetworkBuilding],
@@ -66,12 +66,19 @@ pub(crate) fn network_building_tile(
     building: &crate::engine::world_stream::NetworkBuilding,
     occupied: Vec<i32>,
 ) -> DynamicTile {
-    let (stored_liquid, liquid_amount) = building
-        .liquids
-        .iter()
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .copied()
-        .unwrap_or((-1, 0.0));
+    network_building_state(building, occupied).0
+}
+
+fn network_building_state(
+    building: &crate::engine::world_stream::NetworkBuilding,
+    occupied: Vec<i32>,
+) -> (
+    DynamicTile,
+    Option<crate::network::buildings::unit_block::UnitBlockLinks>,
+) {
+    let (stored_liquid, liquid_amount) =
+        crate::network::buildings::base::read_current_liquid(&building.liquids)
+            .unwrap_or((-1, 0.0));
     let mut tile = DynamicTile {
         logic_control: None,
         payload_inventory: Vec::new(),
@@ -129,37 +136,47 @@ pub(crate) fn network_building_tile(
         payload_accum: Vec::new(),
         health: building.health,
         door_open: false,
-        shield: 0.0,
-        light_color: -1_900_545,
+        shield: crate::game::content::block_stats(building.block).shield_health,
+        light_color: crate::network::world::default_light_color(),
+        modifiers: building.modifiers,
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
         stack_cooldown: 0.0,
         generation: 0,
     };
-    let _ = crate::engine::save_io::apply_msav_building_tail(&mut tile, &building.extra_data);
-    if matches!(tile.block, 259 | 279) && tile.conveyor_items.is_empty() {
-        for &(item, count) in &tile.inventory {
-            for _ in 0..count.min(10) {
-                tile.conveyor_items.push((item, 0.0));
-            }
+    crate::network::buildings::base::read_battery(&mut tile, building.power_status);
+    if matches!(tile.block, 377..=383 | 386..=396) {
+        let mut decoded = tile.clone();
+        match crate::network::buildings::unit_block::read_tail(&mut decoded, &building.extra_data) {
+            Ok(links) => return (decoded, Some(links)),
+            Err(err) => warn!(
+                "Ignored invalid unit building data at {}: {}",
+                tile.position, err
+            ),
         }
-        tile.inventory.clear();
-        tile.stored_item = tile
-            .conveyor_items
-            .first()
-            .map(|(item, _)| *item)
-            .unwrap_or(-1);
-        tile.stored_amount = i32::try_from(tile.conveyor_items.len()).unwrap_or(0);
-        if !tile.conveyor_items.is_empty() {
-            tile.stack_link = tile.position;
-        }
+    } else if let Err(err) = crate::engine::save_io::apply_msav_building_tail_revision(
+        &mut tile,
+        &building.extra_data,
+        building.revision,
+    ) {
+        warn!(
+            "Ignored invalid building data at {}: {}",
+            tile.position, err
+        );
     }
-    tile
+    if tile.block == 416 {
+        let links = crate::network::buildings::unit_block::UnitBlockLinks::from_source(&tile);
+        return (tile, links);
+    }
+    crate::network::buildings::distribution::restore_inventory(&mut tile);
+    (tile, None)
 }
 
 pub fn fresh_world_from_template(
@@ -172,117 +189,33 @@ pub fn fresh_world_from_template(
     fresh_world_from_template_for_mode(state, network_template, map_name, save_path, mode)
 }
 
-/// P2: applies the Administration global rules overrides (official `rules`
-/// command backed by `Core.settings` "globalrules") to the live `WaveRules`
-/// after the map rules + Gamemode preset have been resolved. Unknown keys
-/// warn instead of failing so a newer server's overrides stay loadable.
+/// Persisted global rules are applied after map and Gamemode defaults.
+pub(crate) fn apply_global_rules(
+    rules: &mut WaveRules,
+    admin: &crate::state::administration::Administration,
+) {
+    for (key, value) in admin.rules_overrides_snapshot() {
+        if let Err(error) = rules.set_global_rule(&key, &value) {
+            warn!("Ignored global rule '{key}': {error}");
+        }
+    }
+}
+
 pub(crate) fn apply_wave_rules_overrides(
     world: &DynamicWorld,
     admin: &crate::state::administration::Administration,
 ) {
-    let overrides = admin.rules_overrides_snapshot();
-    if overrides.is_empty() {
-        return;
-    }
     let mut rules = world.wave_rules.write();
-    for (key, value) in overrides {
-        let key = key.as_str();
-        let flag = |key: &str, field: &mut bool| match value.as_bool() {
-            Some(v) => {
-                *field = v;
-                true
-            }
-            None => {
-                warn!("Rules override '{}' expects a boolean", key);
-                false
-            }
-        };
-        let mult = |key: &str, field: &mut f32| match value.as_f64() {
-            Some(v) if v.is_finite() => {
-                *field = v as f32;
-                true
-            }
-            _ => {
-                warn!("Rules override '{}' expects a finite number", key);
-                false
-            }
-        };
-        let applied = match key {
-            "buildSpeedMultiplier" => mult(key, &mut rules.build_speed_multiplier),
-            "unitMineSpeedMultiplier" => mult(key, &mut rules.unit_mine_speed_multiplier),
-            "blockHealthMultiplier" => mult(key, &mut rules.block_health_multiplier),
-            "blockDamageMultiplier" => mult(key, &mut rules.block_damage_multiplier),
-            "unitDamageMultiplier" => mult(key, &mut rules.unit_damage_multiplier),
-            "unitHealthMultiplier" => mult(key, &mut rules.unit_health_multiplier),
-            "infiniteResources" => flag(key, &mut rules.infinite_resources),
-            "reactorExplosions" => flag(key, &mut rules.reactor_explosions),
-            "canGameOver" => flag(key, &mut rules.can_game_over),
-            "instantBuild" => flag(key, &mut rules.instant_build),
-            "allowEditRules" => flag(key, &mut rules.allow_edit_rules),
-            "pvp" => flag(key, &mut rules.pvp),
-            "waves" => flag(key, &mut rules.waves_enabled),
-            "waveTimer" => flag(key, &mut rules.wave_timer),
-            "waveSending" => flag(key, &mut rules.wave_sending),
-            "waitEnemies" => flag(key, &mut rules.wait_enemies),
-            "possessionAllowed" => flag(key, &mut rules.possession_allowed),
-            "winWave" => match value.as_i64().and_then(|v| i32::try_from(v).ok()) {
-                Some(v) => {
-                    rules.win_wave = v;
-                    true
-                }
-                None => {
-                    warn!("Rules override 'winWave' expects an integer");
-                    false
-                }
-            },
-            "waveTeam" => match value.as_u64().and_then(|v| u8::try_from(v).ok()) {
-                Some(v) => {
-                    rules.wave_team = v;
-                    true
-                }
-                None => {
-                    warn!("Rules override 'waveTeam' expects a team id");
-                    false
-                }
-            },
-            "defaultTeam" => match value.as_u64().and_then(|v| u8::try_from(v).ok()) {
-                Some(v) => {
-                    rules.default_team = v;
-                    true
-                }
-                None => {
-                    warn!("Rules override 'defaultTeam' expects a team id");
-                    false
-                }
-            },
-            "fog" => flag(key, &mut rules.fog),
-            "loadout" => match crate::network::units::parse_loadout(&value) {
-                Some(loadout) => {
-                    rules.loadout = loadout;
-                    true
-                }
-                None => {
-                    warn!("Rules override 'loadout' expects an ItemStack array or 'copper-20/lead-10'");
-                    false
-                }
-            },
-            _ => {
-                warn!("Unknown rules override '{}' ignored", key);
-                false
-            }
-        };
-        if applied {
-            debug!("Rules override applied: {} = {}", key, value);
-        }
-    }
-    // `construction_is_instant` also reads the mirrored atomic; keep it
-    // aligned so an admin `infiniteResources` edit is not silently ignored.
-    let infinite = rules.infinite_resources;
-    drop(rules);
+    let previous = crate::network::buildings::area::Area::from(&*rules);
+    apply_global_rules(&mut rules, admin);
     world
         .game_state
         .infinite_resources
-        .store(infinite, Ordering::Relaxed);
+        .store(rules.infinite_resources, Ordering::Relaxed);
+    let next = crate::network::buildings::area::Area::from(&*rules);
+    drop(rules);
+    crate::network::buildings::area::changed(world, previous, next);
+    crate::network::simulation::objectives::restore_flags(world, &[]);
 }
 
 /// P0-7: strict-mode gate for unsupported map spawn groups. In strict mode
@@ -312,22 +245,20 @@ pub(crate) fn enforce_strict_spawn_groups(
 /// P0-6: computes the authoritative `WaveRules` for a runtime mode switch.
 /// The map's base rules are re-derived from the world template (so switching
 /// back to survival restores the map's original `infiniteResources`, wave
-/// timer and possession values instead of inheriting the sandbox preset),
-/// then the `Gamemode` preset is applied on top. Returns an error when the
+/// timer and possession values instead of inheriting the sandbox preset).
+/// Explicit map values override the preset. Returns an error when the
 /// template cannot be inspected so the caller aborts BEFORE any mutation.
 pub(crate) fn mode_transition_rules(
     world: &DynamicWorld,
     mode: GameMode,
 ) -> std::io::Result<WaveRules> {
     let metadata = crate::engine::world_stream::inspect_metadata(&world.network_template)?;
-    let mut rules = crate::network::units::parse_wave_rules(&metadata.rules);
-    apply_game_mode_to_wave_rules(&mut rules, mode);
-    Ok(rules)
+    Ok(hosted_map_rules(&metadata, mode).0)
 }
 
 /// The rules JSON a joining client must receive: the map's own rules with
 /// every interpreted live field written from `rules`. Uninterpreted keys
-/// (`spawns`, `class` hints, unknown TeamRule fields) stay on the original
+/// (`class` hints, unknown TeamRule fields) stay on the original
 /// object. Join, SetRules and MSAV export share this helper (ASTRA R01).
 pub(crate) fn client_visible_rules_json(
     world: &DynamicWorld,
@@ -339,9 +270,24 @@ pub(crate) fn client_visible_rules_json(
     ))
 }
 
-/// Applies the subset of the official `Gamemode` preset represented by
-/// `WaveRules`. Mode presets are applied after map rules: a Survival map
-/// hosted as Sandbox must not be allowed to turn infinite resources back off.
+/// Resolve a fresh Gamemode preset, the map and stock dedicated-server
+/// defaults. Global operator overrides are reapplied after loading saves.
+fn hosted_map_rules(
+    metadata: &crate::engine::world_stream::NetworkMetadata,
+    mode: GameMode,
+) -> (WaveRules, Vec<String>) {
+    let mut preset = WaveRules::default();
+    apply_game_mode_to_wave_rules(&mut preset, mode);
+    let (mut rules, warnings) =
+        crate::network::units::rules::parse_wave_rules_with_defaults(&metadata.rules, &preset);
+    rules.apply_map_spawns();
+    // ServerControl applies its stock global rules on PlayEvent.
+    rules.reactor_explosions = false;
+    rules.logic_unit_build = false;
+    rules.logic_unit_deconstruct = false;
+    (rules, warnings)
+}
+
 pub(crate) fn apply_game_mode_to_wave_rules(rules: &mut WaveRules, mode: GameMode) {
     match mode {
         GameMode::Sandbox => {
@@ -369,23 +315,23 @@ pub(crate) fn apply_game_mode_to_wave_rules(rules: &mut WaveRules, mode: GameMod
             rules.pvp = true;
             rules.attack_mode = true;
             rules.enemy_core_build_radius = 600.0;
+            rules.build_cost_multiplier = 1.0;
             rules.build_speed_multiplier = 1.0;
             rules.unit_build_speed_multiplier = 2.0;
         }
         GameMode::Attack => {
-            // Gamemode.attack (v159.7): attackMode=true, waveTimer=true with
-            // a 2-minute spacing, and the wave team builds for free
-            // (waveTeam.rules().infiniteResources = true).
+            // Team.rules() in Gamemode.attack refers to the previously
+            // active state, not the freshly constructed map Rules.
             rules.attack_mode = true;
             rules.wave_timer = true;
-            rules.wave_spacing = 2.0 * 60.0;
-            let mut wave_team_rule = rules
-                .team_rules
-                .get(&rules.wave_team)
-                .cloned()
-                .unwrap_or_else(|| crate::network::units::rules::DEFAULT_TEAM_RULE.clone());
-            wave_team_rule.infinite_resources = true;
-            rules.team_rules.insert(rules.wave_team, wave_team_rule);
+            rules.wave_spacing = crate::network::units::rules::DEFAULT_WAVE_SPACING;
+        }
+        GameMode::Editor => {
+            rules.infinite_resources = true;
+            rules.instant_build = true;
+            rules.editor = true;
+            rules.waves_enabled = false;
+            rules.wave_timer = false;
         }
     }
 }
@@ -397,6 +343,18 @@ pub(crate) fn fresh_world_from_template_for_mode(
     save_path: PathBuf,
     mode: GameMode,
 ) -> std::io::Result<DynamicWorld> {
+    prepare_round(state, network_template, map_name, save_path, Some(mode))
+}
+
+/// A mode starts a new match with a preset. With no mode the MSAV already
+/// contains the active Rules, clocks and statistics of a running match.
+pub(crate) fn prepare_round(
+    state: &GameState,
+    network_template: Vec<u8>,
+    map_name: String,
+    save_path: PathBuf,
+    mode: Option<GameMode>,
+) -> std::io::Result<DynamicWorld> {
     let base_map = crate::engine::world_stream::inspect_map(&network_template)?;
     let metadata = crate::engine::world_stream::inspect_metadata(&network_template)?;
     let width = i32::from(base_map.width);
@@ -405,19 +363,39 @@ pub(crate) fn fresh_world_from_template_for_mode(
         "Prepared fresh world for map '{}' ({}x{})",
         map_name, width, height
     );
+    let exploration = crate::engine::world_stream::exploration::load(
+        &crate::engine::world_stream::inspect_custom_chunks(&network_template)?,
+        width,
+        height,
+    )?;
     let sharded_unit_cap = sharded_unit_cap(&metadata.rules, &base_map.buildings);
     // Parse Rules before selecting fallback cores/spawns: defaultTeam and
     // waveTeam are map configuration, not fixed sharded/crux IDs.
     // P0-7: unsupported spawn groups warn in normal mode but reject the map
     // in strict mode with the full diagnostic list.
-    let (mut wave_rules, spawn_diagnostics) =
-        crate::network::units::parse_wave_rules_report(&metadata.rules);
+    let (wave_rules, spawn_diagnostics, mode, saved) = match mode {
+        Some(mode) => {
+            let (rules, warnings) = hosted_map_rules(&metadata, mode);
+            (rules, warnings, mode, None)
+        }
+        None => {
+            let (mut rules, warnings) =
+                crate::network::units::parse_wave_rules_report(&metadata.rules);
+            if warnings.iter().any(|w| w == "rules JSON does not parse") {
+                return Err(Error::new(ErrorKind::InvalidData, "invalid saved rules"));
+            }
+            // SaveVersion.readRules replaces even an explicit empty list
+            // with the default waves before sending the map to a client.
+            rules.apply_map_spawns();
+            let round = crate::engine::msav_roundtrip::resume::Round::read(&metadata, &rules)?;
+            (rules, warnings, round.mode, Some(round))
+        }
+    };
     enforce_strict_spawn_groups(
         &map_name,
         &spawn_diagnostics,
         state.strict_mode.load(Ordering::Relaxed),
     )?;
-    apply_game_mode_to_wave_rules(&mut wave_rules, mode);
     // Coreless custom maps are valid in the official server; retain the
     // legacy origin only as a spawn fallback rather than rejecting the map.
     let core_position = base_map
@@ -432,19 +410,21 @@ pub(crate) fn fresh_world_from_template_for_mode(
         .buildings
         .iter()
         .find(|building| building.position == core_position)
-        .map(|building| building.health)
+        .map(|building| crate::game::content::block_health(building.block))
         .unwrap_or_else(initial_core_health);
     // Keep every core in registration order. `cores` is a compatibility map
     // containing the first core for each team; the list is authoritative.
     let cores = DashMap::new();
     let team_core_lists = DashMap::new();
+    let strategy = crate::state::strategy::Strategy::default();
     for building in &base_map.buildings {
         if (339..=344).contains(&building.block) {
+            strategy.core_order.register(building.team);
             let core = TeamCore {
                 position: building.position,
                 block: building.block,
                 health: building.health,
-                max_health: building.health,
+                max_health: crate::game::content::block_health(building.block),
             };
             team_core_lists
                 .entry(building.team)
@@ -453,6 +433,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
             cores.entry(building.team).or_insert(core);
         }
     }
+    *state.core_health.write() = cores.get(&1).map_or(core_max_health, |core| core.health);
     let core_summary: Vec<_> = team_core_lists
         .iter()
         .flat_map(|entry| {
@@ -496,10 +477,15 @@ pub(crate) fn fresh_world_from_template_for_mode(
     // and the authoritative tiles registry from the same decoded NetworkBuilding;
     // this is also what makes hot-host worlds retain inventories/modules.
     let initial_tiles = DashMap::new();
+    let mut unit_links = Vec::new();
     for building in &base_map.buildings {
         let occupied = block_footprint_in(width, height, building.position, building.block)
             .unwrap_or_else(|| vec![building.position]);
-        initial_tiles.insert(building.position, network_building_tile(building, occupied));
+        let (tile, links) = network_building_state(building, occupied);
+        initial_tiles.insert(building.position, tile);
+        if let Some(links) = links {
+            unit_links.push((building.position, links));
+        }
     }
     let team_build_plans = crate::engine::world_stream::inspect_team_plans(&network_template)?;
     // Official WaveSpawner: in Attack mode the enemy (waveTeam) cores are
@@ -524,8 +510,6 @@ pub(crate) fn fresh_world_from_template_for_mode(
     state
         .infinite_resources
         .store(wave_rules.infinite_resources, Ordering::Relaxed);
-    *state.extras.objectives.write() =
-        crate::network::simulation::remaining::parse_map_objectives(&metadata.rules);
     let world = DynamicWorld {
         game_state: state.clone(),
         width,
@@ -538,6 +522,7 @@ pub(crate) fn fresh_world_from_template_for_mode(
         base_blocks: base_map.blocks,
         base_centers: base_map.block_centers,
         tile_data: base_map.tile_data,
+        tile_extras: base_map.tile_extras,
         base_building_templates: base_building_templates.clone(),
         base_buildings: {
             let map = DashMap::new();
@@ -558,53 +543,54 @@ pub(crate) fn fresh_world_from_template_for_mode(
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_000),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy,
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: initial_tiles,
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
-        mineable_ore: std::sync::OnceLock::from(build_mineable_ore_index(
-            width,
-            height,
-            &base_map.floors,
-            &base_map.overlays,
-        )),
+        mineable_ore: Default::default(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path,
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(team_build_plans),
         network_template: Arc::new(network_template),
         persistence_dirty: AtomicBool::new(false),
         persistence_lock: parking_lot::Mutex::new(()),
         wave_rules: parking_lot::RwLock::new(wave_rules),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
-    crate::network::core_inventory::initialize_loadout(&world);
+    world.game_state.extras.assembler_drones.lock().clear();
+    for (position, links) in unit_links {
+        crate::network::buildings::unit_block::restore_links(&world, position, links);
+    }
+    crate::network::buildings::area::loaded(&world);
+    if let Some(round) = saved {
+        round.apply(&world);
+    } else {
+        crate::network::core_inventory::initialize_loadout(&world);
+    }
+    crate::network::simulation::units::builder::prebuild::sort_plans(&world);
+    *world.strategy.fog.write() = exploration;
+    crate::network::fog::update(&world, 3.);
+    crate::network::simulation::weather::play(&world);
+    crate::network::simulation::objectives::restore_flags(&world, &[]);
     Ok(world)
 }
 
@@ -703,44 +689,103 @@ pub fn host_map(
         connections.len()
     );
     let (source, map_name) = resolve_host_map(map)?;
-    // P1: legacy MSAV v1-v3 are declared metadata-only in this port: the
-    // network-map extractor cannot reconstruct their entity/footprint
-    // regions (verified: replace_map_from_msav fails on v1-v3 entity
-    // chunks), so hosting is rejected with a clear diagnostic instead of a
-    // parse error or silently simulated 1x1 ghosts.
-    if let HostMapSource::Msav(msav) = &source {
-        // Round-73 M2 (documented extension): v12/v13 are accepted by the
-        // hosting extractor as a port extension (the user's fixtures are
-        // v13; the region layout comes from the newer source tree, not the
-        // 158.1 baseline). `read_meta` rejects >11, but hosting does not
-        // claim JAR interop for those versions, so the error is tolerated
-        // here on purpose and only the metadata-only v1-v3 are rejected.
-        if let Ok(meta) = crate::engine::save_io::SaveIO::read_meta(msav.as_slice()) {
-            if meta.version <= 3 {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    format!(
-                        "map '{map_name}' is a legacy MSAV (SaveVersion {}): v1-v3 are metadata-only in this port (footprints, building modules and world entities are not reconstructed); convert the map with the official editor or use a v4+ save",
-                        meta.version
-                    ),
-                ));
-            }
-        }
+    switch_match(
+        store,
+        connections,
+        source,
+        map_name,
+        Some(GameMode::from_name(mode).unwrap_or(GameMode::Survival)),
+        admin,
+    )
+}
+
+pub(crate) fn resume_match(
+    store: &WorldStore,
+    connections: &DashMap<i32, PendingConnection>,
+    msav: Vec<u8>,
+    fallback_name: &str,
+    admin: Option<&crate::state::administration::Administration>,
+) -> std::io::Result<HostMapResult> {
+    let meta = crate::engine::save_io::SaveIO::read_meta(msav.as_slice())?;
+    let name = if meta.map_name.trim().is_empty() {
+        fallback_name.to_owned()
+    } else {
+        meta.map_name
+    };
+    switch_match(
+        store,
+        connections,
+        HostMapSource::Msav(msav),
+        name,
+        None,
+        admin,
+    )
+}
+
+/// Publish the prepared state through the existing console handles. Each
+/// map owns its caches, timers, objectives and pending outbound messages.
+fn publish_round(world: &mut DynamicWorld, previous: &GameState) {
+    let ready = &world.game_state;
+    *previous.map_name.write() = ready.map_name.read().clone();
+    *previous.mode.write() = *ready.mode.read();
+    *previous.core_health.write() = *ready.core_health.read();
+    *previous.wave_time.write() = *ready.wave_time.read();
+    previous
+        .simulation_time
+        .restore(ready.simulation_time.snapshot());
+    *previous.game_stats.write() = ready.game_stats.read().clone();
+    *previous.core_items.write() = ready.core_items.read().clone();
+    previous.team_items.clear();
+    for row in ready.team_items.iter() {
+        previous.team_items.insert(*row.key(), row.value().clone());
     }
+    previous
+        .wave
+        .store(ready.wave.load(Ordering::Relaxed), Ordering::Relaxed);
+    previous.enemies_count.store(
+        ready.enemies_count.load(Ordering::Relaxed),
+        Ordering::Relaxed,
+    );
+    previous.infinite_resources.store(
+        ready.infinite_resources.load(Ordering::Relaxed),
+        Ordering::Relaxed,
+    );
+    previous.game_over.store(false, Ordering::Relaxed);
+    previous.is_hosting.store(true, Ordering::SeqCst);
+    world.game_state = GameState {
+        extras: ready.extras.clone(),
+        ..previous.clone()
+    };
+}
+
+fn switch_match(
+    store: &WorldStore,
+    connections: &DashMap<i32, PendingConnection>,
+    source: HostMapSource,
+    map_name: String,
+    mode: Option<GameMode>,
+    admin: Option<&crate::state::administration::Administration>,
+) -> std::io::Result<HostMapResult> {
     let template = match &source {
         HostMapSource::Msav(msav) => crate::engine::world_stream::replace_map_from_msav(
             crate::engine::world_stream::embedded_template(),
             msav,
-        )?,
-        HostMapSource::EmbeddedTemplate => {
-            crate::engine::world_stream::embedded_template().to_vec()
-        }
-    };
-    let game_mode = match mode {
-        "pvp" => GameMode::Pvp,
-        "attack" => GameMode::Attack,
-        "sandbox" => GameMode::Sandbox,
-        _ => GameMode::Survival,
+        )
+        .map_err(|error| {
+            if let Ok(meta) = crate::engine::save_io::SaveIO::read_meta(msav.as_slice()) {
+                if meta.version <= 3 {
+                    return Error::new(
+                        error.kind(),
+                        format!(
+                            "map '{map_name}' is a legacy MSAV (SaveVersion {}): {error}",
+                            meta.version
+                        ),
+                    );
+                }
+            }
+            error
+        })?,
+        HostMapSource::EmbeddedTemplate => crate::engine::world_stream::embedded_map_template()?,
     };
 
     let old_world = store.load();
@@ -757,44 +802,56 @@ pub fn host_map(
         .map(|entry| entry.value().clone())
         .collect();
 
-    let world = fresh_world_from_template_for_mode(
-        &old_world.game_state,
+    // Keep shared console and tick observers isolated from the candidate
+    // until decoding, entity restoration and network projection succeed.
+    let previous = &old_world.game_state;
+    let state = GameState {
+        simulation_version: previous.simulation_version,
+        base_parts: previous.base_parts.clone(),
+        strict_mode: previous.strict_mode.clone(),
+        ..GameState::new()
+    };
+    let mut world = prepare_round(
+        &state,
         template,
         map_name.clone(),
         old_world.save_path.clone(),
-        game_mode,
+        mode,
     )?;
+    let game_mode = mode.unwrap_or_else(|| *world.game_state.mode.read());
     if let HostMapSource::Msav(msav) = &source {
         crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
-        crate::network::buildings::power::normalize_power_links(&world);
+        crate::network::simulation::remaining::restore_pending_from_construct(&world);
+        crate::network::buildings::power::restore_saved_links(&world);
     }
 
-    // Reset the shared game state: new map identity, mode, waves and loadout.
+    crate::network::fog::update(&world, 3.);
     let state = &world.game_state;
     *state.map_name.write() = map_name.clone();
     *state.mode.write() = game_mode;
-    state.wave.store(1, Ordering::Relaxed);
-    // First wave uses the new map's initial spacing (official Logic.play()).
-    *state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
+    if mode.is_some() {
+        state.wave.store(1, Ordering::Relaxed);
+        *state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
+        *state.simulation_time.write() = 0.;
+    }
+    state.enemies_count.store(
+        crate::network::combat::enemy::hostile_unit_count(&world),
+        Ordering::Relaxed,
+    );
     state.infinite_resources.store(
         world.wave_rules.read().infinite_resources,
         Ordering::Relaxed,
     );
-    crate::network::core_inventory::initialize_loadout(&world);
-    *state.core_health.write() = world.core_max_health;
     state.game_over.store(false, Ordering::Relaxed);
-    *state.simulation_time.write() = 0.0;
-    state.enemies_count.store(0, Ordering::Relaxed);
     state.is_hosting.store(true, Ordering::SeqCst);
 
     // Players keep their identity; their combat state respawns at the new
     // map's core of their own team (PvP maps carry one core per team).
-    let (spawn_x, spawn_y) = core_world_for_team(&world, 1);
     let mut restreamed = 0usize;
     let mut kicked = 0usize;
     let mut next_player_unit_id = world.next_player_unit_id.load(Ordering::Relaxed);
     for connection in connections.iter() {
-        let player_id = 1_000_000 + *connection.key();
+        let player_id = player_id_for_connection(*connection.key());
         let Some(session) = sessions
             .iter()
             .find(|session| session.id == player_id)
@@ -820,12 +877,27 @@ pub fn host_map(
             .unwrap_or(1);
         let (team_spawn_x, team_spawn_y) = core_world_for_team(&world, kept_team);
         let combat = PlayerCombatState {
+            core_kind: Some(
+                crate::network::wire::unit_control::player_core_unit_content_id(
+                    &world,
+                    kept_team,
+                    team_spawn_x,
+                    team_spawn_y,
+                ),
+            ),
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id,
             unit_id: session.unit_id,
             x: team_spawn_x,
             y: team_spawn_y,
-            health: 150.0,
+            health: crate::network::combat::avatar::spawn_health(
+                &world,
+                kept_team,
+                team_spawn_x,
+                team_spawn_y,
+            ),
             shield: 0.0,
             status_effect: -1,
             status_duration: 0.0,
@@ -859,7 +931,12 @@ pub fn host_map(
         let (profile_x, profile_y) = core_world_for_team(&world, profile.team);
         profile.x = profile_x;
         profile.y = profile_y;
-        profile.health = 150.0;
+        profile.health = crate::network::combat::avatar::spawn_health(
+            &world,
+            profile.team,
+            profile_x,
+            profile_y,
+        );
         profile.shield = 0.0;
         profile.status_effect = -1;
         profile.statuses.clear();
@@ -876,8 +953,17 @@ pub fn host_map(
         apply_wave_rules_overrides(&world, admin);
     }
 
+    // Build the shared map once, before sessions can observe its identity.
+    let projection = project_world(&world)?;
+    world
+        .strategy
+        .host_map
+        .set(projection.map)
+        .expect("fresh map was already streamed");
+
     // Atomic swap: the simulation and every connection pick up the new world
     // on their next loop iteration.
+    publish_round(&mut world, previous);
     store.swap(world);
     let world = store.load();
     world
@@ -898,7 +984,7 @@ pub fn host_map(
         &world.building_commands,
         &world.unit_orders,
         &world.team_build_plans.read(),
-        (&world.cores, &world.team_core_lists),
+        world.as_ref(),
         &world.logic_flags,
         &world.puddles,
         crate::network::wire::persistence::checkpoint_rules_json(&world),
@@ -909,23 +995,27 @@ pub fn host_map(
     // WorldReloader + NetClient.worldDataBegin / finishConnecting).
     let wave = world.game_state.wave.load(Ordering::Relaxed);
     let wave_time = *world.game_state.wave_time.read();
-    let tick = f64::from(*world.game_state.simulation_time.read());
+    let tick = world.game_state.simulation_time.tick();
     let begin_frame = frame_generated_packet(WORLD_DATA_BEGIN_PACKET_ID, &[], false)?;
     for connection in connections.iter() {
-        let player_id = 1_000_000 + *connection.key();
+        let player_id = player_id_for_connection(*connection.key());
         let Some(session) = sessions.iter().find(|session| session.id == player_id) else {
             continue;
         };
-        let stream = crate::engine::world_stream::personalize_current_with_state_mode_and_rand(
-            &network_template_with_plans(&world)?,
-            player_id,
-            &session.name,
-            session.color,
-            (spawn_x, spawn_y),
-            wave,
-            wave_time,
-            tick,
+        let team = crate::network::wire::auth::player_team(&world, session);
+        let stream = crate::engine::world_stream::personalize_for_session(
+            &projection.template,
+            crate::engine::world_stream::StreamPlayer {
+                id: player_id,
+                name: &session.name,
+                color: session.color,
+                position: Some(core_world_for_team(&world, team)),
+                team,
+                admin: session.admin,
+            },
+            (wave, wave_time, tick),
             world.game_state.extras.rand_seeds(),
+            Some(&world),
         )?;
         enqueue_outbound(&connection, begin_frame.clone(), true);
         for frame in world_stream_frames(&stream)? {
@@ -1032,7 +1122,13 @@ pub(crate) fn assign_team_for_join(world: &DynamicWorld, _uuid: &str, current_te
 /// `Team.get(id)` in the official server.
 pub(crate) fn parse_team_id(team: &str) -> Option<u8> {
     let normalized = team.trim().to_lowercase();
-    match normalized.as_str() {
+    team_by_name(&normalized).or_else(|| normalized.parse::<u8>().ok())
+}
+
+/// The headless fillitems command accepts exact Team.name values, including
+/// the numeric extension teams. Team assignment also accepts bare numbers.
+pub(crate) fn team_by_name(name: &str) -> Option<u8> {
+    match name {
         "derelict" => Some(0),
         "sharded" => Some(1),
         "crux" => Some(2),
@@ -1040,6 +1136,12 @@ pub(crate) fn parse_team_id(team: &str) -> Option<u8> {
         "green" => Some(4),
         "blue" => Some(5),
         "neoplastic" => Some(6),
-        _ => normalized.parse::<u8>().ok(),
+        _ => {
+            let number = name.strip_prefix("team#")?;
+            number
+                .parse::<u8>()
+                .ok()
+                .filter(|id| *id >= 7 && number == id.to_string())
+        }
     }
 }

@@ -4,9 +4,9 @@ Read together with [LICENSE](LICENSE) and [NOTICE](NOTICE). Original implementat
 
 ## Mindustry reference
 
-[Anuken/Mindustry](https://github.com/Anuken/Mindustry) is authored by Anuken and licensed under GPLv3. The compatibility target in `compat/current.toml` is source tag `v160.5` at commit `067c720a8817c1c9fb586c03898a7d948caaed56`. The source tree, official JARs, and official Java tests are external compatibility references/oracles; they are not copied into this repository and are not relicensed here.
+[Anuken/Mindustry](https://github.com/Anuken/Mindustry) is licensed under GPLv3. The two reference releases are [v160.9](https://github.com/Anuken/Mindustry/tree/160c049424cf6f5e78b7876b3be70c1ae336b544) and [v160.5](https://github.com/Anuken/Mindustry/tree/067c720a8817c1c9fb586c03898a7d948caaed56). [compat/current.toml](compat/current.toml) records their source commits, desktop and dedicated server filenames, sizes and SHA-256 digests. The source trees, official JARs and original Java tests remain external references under their original licenses.
 
-Optional CI checks out that exact tag and fetches Arc (`archash` `208a754044`, Apache-2.0 upstream) into a temporary runner directory. Neither checkout is a vendored repository artifact.
+The upstream CI job checks out the pinned current tag and reads `archash` from its `gradle.properties`. The Arc reference for 160.9 is `2f367c89060e89f743982012fba27c932736b050`. The earlier tag uses `8eb00ffff0`. The checkouts stay in the temporary runner. A local `--base-parts-jar` lets Oxide read construction designs without redistributing them.
 
 This project is **not** an official Mindustry server and makes no affiliation, sponsorship, or endorsement claim.
 

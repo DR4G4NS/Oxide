@@ -99,34 +99,35 @@ fn generated_tcp_body(frame: &[u8]) -> Option<&[u8]> {
     Some(&frame[2..])
 }
 
-/// P0-9/P0-12: enqueue one outbound frame. Unreliable Call packets go UDP
-/// (serializer body, no length prefix) when the client finished RegisterUDP
-/// unless `force_tcp`. Missing endpoint or a failed `try_send_to` falls back
-/// to the TCP queue — never silently dropped.
+/// Only registered ArcNet peers receive game traffic. A TCP-only sink
+/// has no registration phase. A failed UDP send falls back to TCP.
 pub(crate) fn enqueue_outbound_routed(
     connection: &PendingConnection,
     frame: Vec<u8>,
     critical: bool,
     force_tcp: bool,
 ) -> bool {
-    if !force_tcp {
-        if let Some(body) = generated_tcp_body(&frame) {
-            let packet_id = body[0];
-            if packet_unreliable(packet_id) {
-                if let (Some(endpoint), Some(socket)) = (
-                    *connection.udp_endpoint.read(),
-                    connection.udp_socket.as_ref(),
-                ) {
-                    if socket.send_to(body, endpoint).is_ok() {
-                        return true;
-                    }
+    if let Some(socket) = &connection.udp_socket {
+        let Some(endpoint) = *connection.udp_endpoint.read() else {
+            return false;
+        };
+        if !force_tcp {
+            if let Some(body) = generated_tcp_body(&frame) {
+                if packet_unreliable(body[0]) && socket.send_to(body, endpoint).is_ok() {
+                    return true;
                 }
             }
         }
     }
-    match connection.outbound.try_send(frame) {
-        Ok(()) => {
+    queue_tcp(connection, frame, critical)
+}
+
+pub(crate) fn queue_tcp(connection: &PendingConnection, frame: Vec<u8>, critical: bool) -> bool {
+    match connection.outbound.try_reserve() {
+        Ok(slot) => {
+            // Account for the frame before the writer can receive it.
             connection.outbound_queued.fetch_add(1, Ordering::Relaxed);
+            slot.send(frame);
             true
         }
         Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {

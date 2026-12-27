@@ -5,15 +5,17 @@
 //! expiry, logic processors, puddles, power-link sanitizing, LogicAI leases)
 //! and snapshots observable fields. Byte-identical MSAV is not required.
 
+pub(crate) mod resume;
+
+use super::world_stream::entity_content::EntityContent;
 use crate::engine::save_io::{
-    read_unit_write, read_unit_write_preamble, write_msav_complete, MsavWorld,
+    read_saved_unit, read_unit_write_preamble, write_msav_complete, MsavWorld,
 };
 use crate::engine::world_stream;
 use crate::network::simulation::{simulate_logic, simulate_logic_control_leases};
 use crate::network::units::controller::{
     apply_controller_snapshot, finalize_controller_after_load, read_unit_controller,
 };
-use crate::network::wire::fresh_world_from_template;
 use crate::network::world::{DynamicWorld, PendingConnection, UnitAuthority};
 use crate::state::game_state::GameState;
 use byteorder::{BigEndian, ReadBytesExt};
@@ -29,30 +31,62 @@ pub const CAMPAIGN_TICKS: u32 = 300;
 /// Host a compressed MSAV as a live world (map + buildings + units + puddles).
 pub fn load_msav_world(msav: &[u8], save_name: &str) -> std::io::Result<Arc<DynamicWorld>> {
     let template = world_stream::replace_map_from_msav(world_stream::embedded_template(), msav)?;
-    let world = fresh_world_from_template(
+    let world = crate::network::wire::bootstrap::prepare_round(
         &GameState::new(),
         template,
         save_name.to_string(),
         std::env::temp_dir().join(format!("{save_name}.json")),
+        None,
     )?;
     apply_msav_entities(&world, msav)?;
-    crate::network::buildings::power::normalize_power_links(&world);
+    world.game_state.enemies_count.store(
+        crate::network::combat::enemy::hostile_unit_count(&world),
+        Ordering::Relaxed,
+    );
+    crate::network::fog::update(&world, 3.);
+    crate::network::buildings::power::restore_saved_links(&world);
     crate::network::simulation::remaining::restore_pending_from_construct(&world);
-    if let Ok(markers) = crate::engine::world_stream::msav_markers_json(msav) {
-        *world.game_state.extras.markers_json.write() = markers;
-    }
     Ok(Arc::new(world))
 }
 
-/// Persist a live world as the current official writer (Save13 / build 159).
+/// Persist a live world in the current SaveVersion.
 pub fn save_msav_world(world: &DynamicWorld) -> std::io::Result<Vec<u8>> {
     save_msav_world_version(world, crate::compat_target::CURRENT_SAVE_VERSION)
 }
 
 /// Historical fixture helper: persist using an explicit SaveVersion.
 pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::Result<Vec<u8>> {
+    encode_world(world, version, None)
+}
+
+/// Include the wall clock only in operator exports. Deterministic fixtures
+/// have the same save structure without the timestamp.
+pub(crate) fn export_msav_world(world: &DynamicWorld) -> std::io::Result<Vec<u8>> {
+    let saved = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|v| v.as_millis());
+    encode_world(world, crate::compat_target::CURRENT_SAVE_VERSION, saved)
+}
+
+fn encode_world(
+    world: &DynamicWorld,
+    version: i32,
+    saved: Option<u128>,
+) -> std::io::Result<Vec<u8>> {
     let mut meta = HashMap::new();
+    if let Some(saved) = saved {
+        meta.insert("saved".into(), saved.to_string());
+    }
+    meta.insert(
+        "wavetime".into(),
+        world.game_state.wave_time.read().to_string(),
+    );
     meta.insert("mapname".into(), world.game_state.map_name.read().clone());
+    meta.insert(
+        "stats".into(),
+        resume::write_stats(&world.game_state.game_stats.read())?,
+    );
     meta.insert(
         "wave".into(),
         world
@@ -63,7 +97,7 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
     );
     meta.insert(
         "tick".into(),
-        world.game_state.simulation_time.read().to_string(),
+        world.game_state.simulation_time.tick().to_string(),
     );
     meta.insert("width".into(), world.width.to_string());
     meta.insert("height".into(), world.height.to_string());
@@ -76,16 +110,11 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
         },
     );
     meta.insert("rules".into(), rules_json_from_world(world));
-    let mut blocks = world.base_blocks.clone();
-    for tile in world.tiles.iter() {
-        let x = (tile.position >> 16) as i16 as i32;
-        let y = tile.position as i16 as i32;
-        if (0..world.width).contains(&x) && (0..world.height).contains(&y) {
-            let index = (y * world.width + x) as usize;
-            if index < blocks.len() {
-                blocks[index] = tile.block;
-            }
-        }
+    if !world.network_template.is_empty() {
+        meta.insert(
+            "locales".into(),
+            world_stream::inspect_metadata(&world.network_template)?.locales,
+        );
     }
     let enemy_units: Vec<_> = world
         .enemies
@@ -105,7 +134,6 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
             )
         })
         .collect();
-    crate::network::simulation::remaining::inject_construct_tiles_from_pending(world);
     write_msav_complete(
         &meta,
         version,
@@ -114,7 +142,7 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
             height: world.height as usize,
             floors: &world.floors,
             overlays: &world.overlays,
-            blocks: &blocks,
+            blocks: &world.base_blocks,
             team_blocks: Some(&world.team_build_plans.read().clone()),
             dynamic_tiles: &world.tiles,
             enemy_units: &enemy_units,
@@ -124,20 +152,23 @@ pub fn save_msav_world_version(world: &DynamicWorld, version: i32) -> std::io::R
     )
 }
 
-/// Reconstruct units and puddles from `SaveVersion.readWorldEntities`.
+/// Reconstruct weather, units, fires and puddles from `SaveVersion.readWorldEntities`.
 ///
 /// Framing follows desktop.jar 158.1:
 /// - v4–v5 (`LegacySaveVersion2`): count i32, chunk length u16, classId + body (no id)
 /// - v6–v9 (`ShortChunkSaveVersion`): count i32, chunk length u16, classId + i32 id + body
 /// - v10–v11 (`SaveVersion.readWorldEntities`): count i32, chunk length i32, classId + i32 id + body
 pub fn apply_msav_entities(world: &DynamicWorld, msav: &[u8]) -> std::io::Result<()> {
-    let section = world_stream::msav_world_entity_section(msav)?;
-    apply_msav_world_entity_section(world, &section)
+    let (section, ids) = world_stream::msav_entity_data(msav)?;
+    apply_msav_world_entity_section(world, &section, &ids)?;
+    world.restore_payload_ids();
+    Ok(())
 }
 
 fn apply_msav_world_entity_section(
     world: &DynamicWorld,
     section: &world_stream::MsavWorldEntitySection,
+    ids: &EntityContent,
 ) -> std::io::Result<()> {
     let save_version = section.save_version;
     let bytes = section.bytes.as_slice();
@@ -212,9 +243,13 @@ fn apply_msav_world_entity_section(
         };
         let body = if serialized_ids { &rest[4..] } else { rest };
         match slot {
-            WorldEntitySlot::Puddle => restore_puddle(world, assigned_id, body)?,
+            WorldEntitySlot::Weather => {
+                crate::network::wire::weather::restore_entity(world, assigned_id, body)?
+            }
+            WorldEntitySlot::Fire => restore_fire(world, assigned_id, body)?,
+            WorldEntitySlot::Puddle => restore_puddle(world, assigned_id, body, ids)?,
             WorldEntitySlot::Unit => {
-                restore_unit(world, assigned_id, class_id, body)?;
+                restore_unit(world, assigned_id, class_id, body, ids)?;
                 restored_units.push(assigned_id);
             }
             WorldEntitySlot::Skip => {}
@@ -257,7 +292,9 @@ fn next_entity_id(world: &DynamicWorld) -> i32 {
 enum WorldEntitySlot {
     Unknown,
     Skip,
+    Fire,
     Puddle,
+    Weather,
     Unit,
 }
 
@@ -275,17 +312,21 @@ fn resolve_entity_mapping(overlay: &[(u16, String)]) -> [WorldEntitySlot; 256] {
 fn vanilla_entity_slot(class_id: u8) -> WorldEntitySlot {
     // EntityMapping.idMap of desktop.jar 158.1 (length 256). Null slots skip.
     match class_id {
+        10 => WorldEntitySlot::Fire,
         13 => WorldEntitySlot::Puddle,
+        crate::network::wire::weather::CLASS_ID => WorldEntitySlot::Weather,
         0 | 2 | 3 | 4 | 5 | 16 | 17 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 29 | 30 | 31 | 32 | 33
-        | 36 | 39 | 43 | 45 | 46 => WorldEntitySlot::Unit,
-        6 | 7 | 8 | 9 | 10 | 11 | 12 | 14 | 15 | 28 | 35 | 42 => WorldEntitySlot::Skip,
+        | 36 | 39 | 43 | 45 | 46 | 49 => WorldEntitySlot::Unit,
+        6 | 7 | 8 | 9 | 11 | 12 | 15 | 28 | 35 | 42 => WorldEntitySlot::Skip,
         _ => WorldEntitySlot::Unknown,
     }
 }
 
 fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
     match name {
+        "Fire" | "fire" => WorldEntitySlot::Fire,
         "Puddle" | "puddle" => WorldEntitySlot::Puddle,
+        "WeatherState" | "weather-state" => WorldEntitySlot::Weather,
         "Building"
         | "building"
         | "Bullet"
@@ -294,14 +335,10 @@ fn slot_from_mapping_name(name: &str) -> WorldEntitySlot {
         | "decal"
         | "EffectState"
         | "effect-state"
-        | "Fire"
-        | "fire"
         | "LaunchCore"
         | "launch-core"
         | "Player"
         | "player"
-        | "WeatherState"
-        | "weather-state"
         | "LaunchPayload"
         | "launch-payload"
         | "PosTeam"
@@ -431,20 +468,78 @@ const ENTITY_MAPPING_UNIT_NAMES: &[&str] = &[
     "zenith",
 ];
 
-fn restore_puddle(world: &DynamicWorld, entity_id: i32, body: &[u8]) -> std::io::Result<()> {
+fn restore_fire(world: &DynamicWorld, entity_id: i32, body: &[u8]) -> std::io::Result<()> {
+    use crate::network::buildings::puddles::FireState;
+    use crate::network::codec::Reads;
+    let mut cursor = Cursor::new(body);
+    let revision = cursor.read_s()?;
+    if revision == 0 {
+        cursor.read_f()?;
+        cursor.read_s()?;
+    } else if revision != 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "unknown fire revision",
+        ));
+    }
+    let lifetime = cursor.read_f()?;
+    if revision == 0 {
+        cursor.read_f()?;
+    }
+    let position = cursor.read_i()?;
+    let time = cursor.read_f()?;
+    let center = (cursor.read_f()?, cursor.read_f()?);
+    // Timer offsets are transient in MSAV, just as in generated Fire.read.
+    // Sample them once before installing the saved clock and stable id.
+    let mut fire = FireState {
+        center,
+        entity_id,
+        time,
+        lifetime,
+        damage_timer: 0.0,
+        fireball_timer: 0.0,
+        spread_timer: 0.0,
+        puddle_flammability: 0.0,
+    };
+    if !fire.valid()
+        || !(0..world.width).contains(&(position >> 16))
+        || !(0..world.height).contains(&i32::from(position as i16))
+    {
+        return Ok(());
+    }
+    {
+        let mut state = world.game_state.extras.destruction.lock();
+        fire.randomize_timers(&mut state.rand);
+    }
+    world.puddles.restore_fire(position, fire);
+    Ok(())
+}
+
+fn restore_puddle(
+    world: &DynamicWorld,
+    entity_id: i32,
+    body: &[u8],
+    ids: &EntityContent,
+) -> std::io::Result<()> {
     use crate::network::buildings::puddles::PuddleState;
     use crate::network::codec::Reads;
     let mut cursor = Cursor::new(body);
     let _rev = cursor.read_s()?;
     let amount = cursor.read_f()?;
-    let liquid = cursor.read_s()?;
+    let liquid = ids.liquid(cursor.read_s()?)?;
     let position = cursor.read_i()?;
-    let _x = cursor.read_f()?;
-    let _y = cursor.read_f()?;
-    if liquid >= 0 && amount.is_finite() && amount > 0.0 {
+    let x = cursor.read_f()?;
+    let y = cursor.read_f()?;
+    if crate::game::content::liquid_stats(liquid).is_some()
+        && x.is_finite()
+        && y.is_finite()
+        && amount.is_finite()
+        && amount > 0.0
+    {
         world.puddles.restore(
             position,
             PuddleState {
+                center: (x, y),
                 entity_id,
                 liquid,
                 amount,
@@ -457,14 +552,20 @@ fn restore_puddle(world: &DynamicWorld, entity_id: i32, body: &[u8]) -> std::io:
     Ok(())
 }
 
-fn restore_unit(world: &DynamicWorld, id: i32, class_id: u8, body: &[u8]) -> std::io::Result<()> {
+fn restore_unit(
+    world: &DynamicWorld,
+    id: i32,
+    class_id: u8,
+    body: &[u8],
+    ids: &EntityContent,
+) -> std::io::Result<()> {
     let mut cursor = Cursor::new(body);
-    let mut unit = read_unit_write(&mut cursor, class_id)?;
+    let mut unit = read_saved_unit(&mut cursor, class_id, ids)?;
     unit.id = id;
     unit.entity_class = class_id;
     let snapshot = {
         // Re-read the controller from the same body so afterRead can drop
-        // missing refs. `read_unit_write` already applied authority; we still
+        // missing refs. `read_saved_unit` already applied authority; we still
         // run the shared afterRead pipeline for queue pruning.
         let mut again = Cursor::new(body);
         let _ = read_unit_write_preamble(&mut again, class_id)?;
@@ -490,11 +591,11 @@ pub fn tick_campaign(world: &DynamicWorld, ticks: u32) {
         let unit_ids: Vec<i32> = world.enemies.iter().map(|unit| unit.id).collect();
         for id in unit_ids {
             if let Some(mut unit) = world.enemies.get_mut(&id) {
-                crate::network::units::StatusContainer::tick_statuses(&mut *unit, 1.0);
+                crate::network::units::tick_unit_statuses_with_floor(&mut unit, world, 1.0);
             }
         }
     }
-    crate::network::buildings::power::normalize_power_links(world);
+    crate::network::buildings::power::restore_saved_links(world);
 }
 
 /// Observable snapshot compared against the Java 158.1 probe fixture.
@@ -848,6 +949,7 @@ mod tests {
             base_blocks: vec![0i16; cells],
             base_centers: vec![false; cells],
             tile_data: Vec::new(),
+            tile_extras: Vec::new(),
             base_building_templates: Vec::new(),
             base_buildings: DashMap::new(),
             floors: vec![crate::game::block_names::block_id_from_name("stone").unwrap(); cells],
@@ -862,26 +964,24 @@ mod tests {
             next_player_unit_id: AtomicI32::new(2_500_000),
             next_enemy_id: AtomicI32::new(3_000_000),
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
-            damaged_window: parking_lot::Mutex::new(Vec::new()),
+            strategy: Default::default(),
             projectiles: DashMap::new(),
             pending_projectiles: Default::default(),
             weapon_aims: Default::default(),
             next_projectile_id: AtomicI32::new(4_000_000),
-            overdrive_boosts: DashMap::new(),
             heal_suppression: DashMap::new(),
-            force_fields: DashMap::new(),
             tiles: DashMap::new(),
             pending_builds: DashMap::new(),
             pending_breaks: DashMap::new(),
             mineable_ore: std::sync::OnceLock::new(),
             mono_mining_targets: DashMap::new(),
-            ai_rebuild_state: Default::default(),
             tile_footprint: DashMap::new(),
             navigation_revision: AtomicU64::new(0),
             toward_navigation: Default::default(),
             ground_navigation: parking_lot::Mutex::new(None),
             leg_navigation: parking_lot::Mutex::new(None),
             naval_navigation: parking_lot::Mutex::new(None),
+            hover_navigation: parking_lot::Mutex::new(None),
             save_path: PathBuf::from(format!("/tmp/{save_name}.json")),
             network_template: Arc::new(Vec::new()),
             persistence_dirty: AtomicBool::new(false),
@@ -891,17 +991,11 @@ mod tests {
             logic_display_commands: DashMap::new(),
             base_drill_progress: DashMap::new(),
             base_factory_progress: DashMap::new(),
-            base_turret_progress: DashMap::new(),
             base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
-            votekick_target: parking_lot::RwLock::new(None),
-            votekick_votes: AtomicI32::new(0),
-            votekick_voters: DashMap::new(),
-            votekick_cooldowns: DashMap::new(),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
             building_last_damage: DashMap::new(),
-            repair_beam_strengths: DashMap::new(),
         }
     }
 
@@ -1059,6 +1153,7 @@ mod tests {
         world.puddles.restore(
             (3 << 16) | 3,
             crate::network::buildings::puddles::PuddleState {
+                center: (24.0, 24.0),
                 entity_id: 13_000,
                 liquid: 0,
                 amount: 40.0,
@@ -1113,7 +1208,12 @@ mod tests {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 
@@ -1133,6 +1233,42 @@ mod tests {
 
     /// Independent Rust mirror of v159.7 `ApplicationTests.saveLoad`.
     ///
+    #[test]
+    fn msav_damaged_cores_preserve_current_health_and_can_heal_to_content_maximum() {
+        for block in 339..=344 {
+            let mut world = tiny_world("damaged-core");
+            let p = (7 << 16) | 7;
+            let max = crate::game::content::block_health(block);
+            let occupied =
+                crate::network::buildings::construction::block_footprint(&world, p, block).unwrap();
+            world.core_position = p;
+            world.core_max_health = max;
+            *world.game_state.core_health.write() = max - 300.;
+            world.tiles.insert(
+                p,
+                DynamicTile {
+                    position: p,
+                    block,
+                    team: 1,
+                    health: max - 300.,
+                    occupied,
+                    ..Default::default()
+                },
+            );
+            let bytes = save_msav_world(&world).unwrap();
+            let loaded = load_msav_world(&bytes, "damaged-core").unwrap();
+            assert_eq!(loaded.core_max_health(), max);
+            let core = crate::network::world::team_core_snapshot(&loaded, 1)[0];
+            assert_eq!((core.health, core.max_health), (max - 300., max));
+            assert_eq!(*loaded.game_state.core_health.read(), max - 300.);
+            assert_eq!(
+                crate::network::combat::heal_core_at(&loaded, 1, p, 600.),
+                Some(max)
+            );
+            assert_eq!(loaded.tiles.get(&p).unwrap().health, max);
+        }
+    }
+
     /// The upstream scenario saves a map with a core and a dagger whose health
     /// is set to 30, then verifies the unit, health, dimensions and core/team
     /// state after loading.  This uses the current Save13 writer/reader and
@@ -1687,6 +1823,7 @@ mod tests {
         let world = tiny_world("r01-msav-rules");
         {
             let mut rules = world.wave_rules.write();
+            rules.waves_enabled = true;
             rules.wait_enemies = true;
             rules.unit_cap = 24;
             rules.win_wave = 40;
@@ -1844,6 +1981,7 @@ public class AstraMsavRules {
 
         let reloaded = load_msav_world(&msav, "r01-reload").expect("reload exported MSAV");
         let restored = crate::network::units::parse_wave_rules(&rules_json_from_world(&reloaded));
+        assert!(restored.waves_enabled);
         assert!(restored.wait_enemies);
         assert_eq!(restored.unit_cap, 24);
         assert_eq!(restored.win_wave, 40);
@@ -1891,7 +2029,7 @@ public class AstraMsavRules {
             rules.spawn_groups = vec![crate::network::units::MapSpawnGroup {
                 unit_type: 0,
                 begin: 0,
-                end: u32::MAX,
+                end: i32::MAX,
                 spacing: 1,
                 max: 40,
                 scaling: 1.0,

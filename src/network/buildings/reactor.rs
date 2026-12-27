@@ -1,13 +1,18 @@
-//! Thorium reactor domain model.
+//! Thorium and impact reactors.
 //!
-//! The wire model still stores the timer and heat in legacy `DynamicTile`
-//! fields. This module is the only place that interprets those fields as a
-//! `NuclearReactorState`, preventing unrelated codecs from reusing them as a
-//! liquid or crafting progress by accident.
+//! Temperature, externally delivered heat and generator efficiency are
+//! distinct. Fuel clocks use unscaled game time and can fire once per update.
+//! Native saves retain the power sample and temperature or warmup only.
 
-use crate::network::economy::building_time_scale;
-use crate::network::world::DynamicWorld;
-
+use crate::game::{content::block_stats, production::recipe, reactor::reactor};
+use crate::network::{
+    buildings::{base::set_liquid, data::BuildingData},
+    economy::{
+        compute_power_efficiency, continuous_liquid_efficiency, generators::Run, heat::approach,
+        inventory_add, inventory_count, inventory_remove, lerp_delta, stored_liquid_amount,
+    },
+    world::{DynamicTile, DynamicWorld},
+};
 pub const THORIUM_REACTOR_BLOCK: i16 = 315;
 pub const THORIUM_ITEM: i16 = 7;
 pub const CRYOFLUID: i16 = 3;
@@ -44,55 +49,39 @@ pub fn advance_nuclear_reactor(
     delta_ticks: f32,
     time_scale: f32,
 ) -> NuclearReactorStep {
-    let delta_ticks = delta_ticks.max(0.0);
-    let scaled_delta = delta_ticks * time_scale.max(0.0);
-    let initial_fuel = state.fuel.max(0);
-    let fullness = initial_fuel as f32 / ITEM_CAPACITY as f32;
+    let dt = delta_ticks.max(0.);
+    state.fuel_timer += dt;
+    update_core(state, dt, time_scale.max(0.))
+}
 
+fn update_core(mut state: NuclearReactorState, delta: f32, scale: f32) -> NuclearReactorStep {
+    let spec = reactor(THORIUM_REACTOR_BLOCK).unwrap();
     let mut fuel_consumed = 0;
-    if initial_fuel > 0 && state.enabled {
-        // Official NuclearReactor$NuclearReactorBuild.updateTile JAR offsets
-        // 43-68: `heat += fullness * heating * Math.min(delta(), 4f)` — the
-        // per-frame heat cap `min(delta, 4)` is part of the official model
-        // (a laggy 1 s frame advances heat by at most 4 ticks' worth). One
-        // Rust world-loop step is the analogue of one official frame, so the
-        // cap applies to the scaled batch delta. At 60 TPS (delta = 1 per
-        // step) `min(1, 4) = 1` and the integration is identical to the
-        // previous uncapped per-tick formula. `delta()` already includes
-        // timeScale (Building.delta = Time.delta * timeScale), hence
-        // `scaled_delta.min(4.0)`.
-        let increment = fullness * HEATING * scaled_delta.min(4.0);
+    state.fuel = state.fuel.max(0);
+    if state.enabled && state.fuel > 0 {
+        let load = state.fuel as f32 / block_stats(THORIUM_REACTOR_BLOCK).item_capacity as f32;
+        let increment = load * spec.heating * (delta * scale).min(4.);
         state.heat += increment;
-        // Official: timer(timerFuel, itemDuration / (timeScale +
-        // (heat > heatLastFrame ? heat * heatConsumeRate : 0)))
-        // where heatLastFrame is this frame's increment.
-        let extra = if state.heat > increment {
-            state.heat * HEAT_CONSUME_RATE
+        let penalty = if state.heat > increment {
+            state.heat * spec.heat_cost
         } else {
-            0.0
+            0.
         };
-        let period = ITEM_DURATION / (time_scale.max(0.0) + extra).max(0.0001);
-        state.fuel_timer += scaled_delta;
-        while state.fuel > 0 && state.fuel_timer >= period {
-            state.fuel_timer -= period;
+        if state.fuel_timer >= spec.duration / (scale + penalty) {
             state.fuel -= 1;
-            fuel_consumed += 1;
+            fuel_consumed = 1;
+            state.fuel_timer = 0.;
         }
     } else {
-        state.heat = (state.heat - delta_ticks / AMBIENT_COOLDOWN_TIME).max(0.0);
-    }
-
-    if state.fuel <= 0 {
-        state.fuel = 0;
-        state.fuel_timer = state.fuel_timer.min(ITEM_DURATION);
+        state.heat = (state.heat - delta / spec.ambient_time).max(0.);
     }
 
     let coolant_consumed = state
         .coolant
         .max(0.0)
-        .min(state.heat.max(0.0) / COOLANT_POWER);
+        .min(state.heat.max(0.0) / spec.cooling);
     state.coolant = (state.coolant - coolant_consumed).max(0.0);
-    state.heat = (state.heat - coolant_consumed * COOLANT_POWER).clamp(0.0, 1.0);
+    state.heat = (state.heat - coolant_consumed * spec.cooling).clamp(0.0, 1.0);
     let overheated = state.heat >= OVERHEAT_THRESHOLD;
 
     NuclearReactorStep {
@@ -109,78 +98,198 @@ pub struct ReactorOverheat {
     pub explosion_enabled: bool,
 }
 
-/// Advances all thorium reactors and returns domain events for the network
-/// coordinator to resolve after no DashMap guards are held.
-pub fn tick(world: &DynamicWorld, delta_ticks: f32) -> (bool, Vec<ReactorOverheat>) {
-    let reactors: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block == THORIUM_REACTOR_BLOCK)
-        .map(|tile| tile.position)
-        .collect();
-    let mut changed = false;
-    let mut events = Vec::new();
+/// A restored building gets a fresh Interval. In a running game the first
+/// trigger is measured from the origin of the level clock. The pure stepping
+/// entry points also support an unstarted world with a zero clock.
+fn elapsed(now: f32, last: f32, previous: f32, delta: f32) -> f32 {
+    if now == 0. {
+        previous + delta
+    } else if now < last {
+        f32::MAX
+    } else {
+        now - last
+    }
+}
 
-    for position in reactors {
-        let Some(snapshot) = world.tiles.get(&position).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let fuel = snapshot
-            .inventory
-            .iter()
-            .find_map(|(item, amount)| (*item == THORIUM_ITEM).then_some(*amount))
-            .unwrap_or(0)
-            .max(0);
-        let coolant = if snapshot.stored_liquid == CRYOFLUID {
-            snapshot.liquid_amount.max(0.0)
-        } else {
-            0.0
-        };
-        let step = advance_nuclear_reactor(
+pub(crate) fn advance(
+    world: &DynamicWorld,
+    mut tile: DynamicTile,
+    delta: f32,
+    status: f32,
+) -> (bool, bool) {
+    let (changed, overheated) = advance_module(world, &mut tile, delta, status);
+    let Some(mut live) = world
+        .tiles
+        .get_mut(&tile.position)
+        .filter(|q| q.identity() == tile.identity())
+    else {
+        return (false, false);
+    };
+    live.inventory = tile.inventory;
+    live.liquid_inventory = tile.liquid_inventory;
+    live.stored_item = -1;
+    live.stored_liquid = tile.stored_liquid;
+    live.liquid_amount = tile.liquid_amount;
+    live.production_progress = tile.production_progress;
+    live.output_liquid_amount = tile.output_liquid_amount;
+    live.power_stored = tile.power_stored;
+    live.building_data = tile.building_data;
+    (changed, overheated)
+}
+
+/// A carried reactor has its own fuel clock, heat and coolant. Its packed
+/// position can already belong to another building in the world.
+pub(crate) fn advance_module(
+    world: &DynamicWorld,
+    tile: &mut DynamicTile,
+    delta: f32,
+    status: f32,
+) -> (bool, bool) {
+    let previous_power = tile.power_stored;
+    let previous_liquid = tile.liquid_amount;
+    let block = tile.block;
+    let spec = reactor(block).unwrap();
+    let recipe = recipe(block).unwrap();
+    let item = recipe.items[0].0;
+    let (fluid, rate) = recipe.liquids[0];
+    let scale = tile.modifiers.time_scale;
+    let dt = delta * scale;
+    let now = *world.game_state.simulation_time.read();
+    let cheat = world.wave_rules.read().team_rule(tile.team).cheat;
+    let mut run = Run::load(tile);
+    let before = run;
+    if Run::get(tile).is_none() && tile.production_progress > 0. {
+        // Older Oxide saves kept one reserved blast compound outside
+        // ItemModule and stored remaining time. Return it exactly once.
+        if block == 316 && tile.stored_item == item {
+            inventory_add(&mut tile.inventory, item, 1);
+            tile.production_progress =
+                (spec.duration - tile.production_progress).clamp(0., spec.duration);
+        }
+        run.last_consumption = now - delta - tile.production_progress.min(spec.duration);
+    }
+    let mut timer = elapsed(now, run.last_consumption, tile.production_progress, delta);
+    let fuel = inventory_count(&tile.inventory, item);
+    let coolant = stored_liquid_amount(tile, fluid);
+    let mut consumed = false;
+    let mut overheated = false;
+    run.efficiency = if !tile.enabled {
+        0.
+    } else if cheat {
+        1.
+    } else if fuel < 1 || dt <= 0.00000001 {
+        0.
+    } else {
+        continuous_liquid_efficiency(tile, fluid, rate, dt)
+    };
+    if block == THORIUM_REACTOR_BLOCK {
+        let result = update_core(
             NuclearReactorState {
                 fuel,
                 coolant,
-                heat: snapshot.output_liquid_amount.clamp(0.0, 1.0),
-                fuel_timer: snapshot.production_progress.max(0.0),
-                enabled: snapshot.enabled,
+                heat: run.heat,
+                fuel_timer: timer,
+                enabled: tile.enabled,
             },
-            delta_ticks,
-            building_time_scale(world, position),
+            delta,
+            scale,
         );
-
-        if let Some(mut reactor) = world.tiles.get_mut(&position) {
-            if step.fuel_consumed > 0 {
-                if let Some((_, amount)) = reactor
-                    .inventory
-                    .iter_mut()
-                    .find(|(item, _)| *item == THORIUM_ITEM)
-                {
-                    *amount = (*amount - step.fuel_consumed).max(0);
-                }
-                reactor.inventory.retain(|(_, amount)| *amount > 0);
-            }
-            reactor.production_progress = step.state.fuel_timer;
-            reactor.output_liquid_amount = step.state.heat;
-            if reactor.stored_liquid == CRYOFLUID {
-                reactor.liquid_amount = step.state.coolant;
-                if reactor.liquid_amount <= 0.0001 {
-                    reactor.liquid_amount = 0.0;
-                    reactor.stored_liquid = -1;
-                }
-            }
-            reactor.liquid_inventory.clear();
-            if reactor.stored_liquid >= 0 && reactor.liquid_amount > 0.0001 {
-                let liquid = reactor.stored_liquid;
-                let amount = reactor.liquid_amount;
-                reactor.liquid_inventory.push((liquid, amount));
+        timer = result.state.fuel_timer;
+        consumed = result.fuel_consumed > 0;
+        overheated = result.overheated;
+        run.production = if tile.enabled {
+            fuel as f32 / block_stats(block).item_capacity as f32
+        } else {
+            0.
+        };
+        run.warmup = run.production;
+        run.heat = result.state.heat;
+        run.heat_output = approach(
+            run.heat_output,
+            if run.production > 0. {
+                run.heat * spec.heat_output
+            } else {
+                0.
+            },
+            spec.heat_speed * dt * delta,
+        );
+        if result.coolant_consumed > 0. {
+            set_liquid(tile, fluid, result.state.coolant);
+        }
+    } else {
+        tile.power_stored = status;
+        if !cheat {
+            run.efficiency = run.efficiency.min(status);
+            if run.efficiency > 0. {
+                set_liquid(
+                    tile,
+                    fluid,
+                    (coolant - rate * (dt * run.efficiency)).max(0.),
+                );
             }
         }
-        changed |= delta_ticks > 0.0
-            && (fuel > 0
-                || coolant > 0.0
-                || snapshot.output_liquid_amount > 0.0
-                || step.fuel_consumed > 0);
-        if step.overheated {
+        if run.efficiency >= 0.9999 && status >= 0.99 {
+            run.warmup = lerp_delta(run.warmup, 1., spec.warmup * scale, delta);
+            if (run.warmup - 1.).abs() <= 0.001 {
+                run.warmup = 1.;
+            }
+            if timer >= spec.duration / scale {
+                timer = 0.;
+                consumed = true;
+            }
+        } else {
+            run.warmup = lerp_delta(run.warmup, 0., 0.01, delta);
+        }
+        run.heat = run.warmup;
+        run.production = f64::from(run.warmup).powf(5.) as f32;
+    }
+    if consumed {
+        run.last_consumption = now;
+        inventory_remove(&mut tile.inventory, item, 1);
+    }
+    let changed = run != before
+        || consumed
+        || tile.liquid_amount != previous_liquid
+        || tile.power_stored != previous_power;
+    tile.stored_item = -1;
+    tile.production_progress = timer;
+    tile.output_liquid_amount = run.heat;
+    tile.building_data = Some(Box::new(BuildingData::LiveGenerator(run)));
+    (changed, overheated)
+}
+
+fn ordered(world: &DynamicWorld, id: i16) -> Vec<DynamicTile> {
+    let mut nodes: Vec<_> = world
+        .tiles
+        .iter()
+        .filter(|t| t.block == id)
+        .map(|t| t.clone())
+        .collect();
+    nodes.sort_unstable_by_key(|t| (t.generation, t.position));
+    nodes
+}
+pub(crate) fn impact(world: &DynamicWorld, delta: f32) -> bool {
+    let tiles = ordered(world, 316);
+    if tiles.is_empty() {
+        return false;
+    }
+    let graph = compute_power_efficiency(world);
+    let mut changed = false;
+    for tile in tiles {
+        let status = graph.get(&tile.position).copied().unwrap_or(0.);
+        changed |= advance(world, tile, delta, status).0;
+    }
+    changed
+}
+
+pub fn tick(world: &DynamicWorld, delta: f32) -> (bool, Vec<ReactorOverheat>) {
+    let mut changed = false;
+    let mut events = vec![];
+    for tile in ordered(world, THORIUM_REACTOR_BLOCK) {
+        let position = tile.position;
+        let (dirty, overheated) = advance(world, tile, delta, 0.);
+        changed |= dirty;
+        if overheated {
             events.push(ReactorOverheat {
                 position,
                 explosion_enabled: world.wave_rules.read().reactor_explosions,
@@ -207,10 +316,6 @@ mod tests {
 
     #[test]
     fn full_uncoolled_reactor_overheats_at_official_rate() {
-        // B11: the official per-frame cap Math.min(delta, 4) means a batch
-        // of 50 ticks advances heat by min(50,4)=4 ticks' worth in ONE step;
-        // at the official 60 Hz cadence (delta=1 per step) the reactor
-        // overheats on tick 50.
         let state = NuclearReactorState {
             fuel: 30,
             coolant: 0.0,

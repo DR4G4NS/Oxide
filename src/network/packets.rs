@@ -4,7 +4,7 @@ use super::codec::{Reads, Writes};
 use byteorder::{ReadBytesExt, WriteBytesExt};
 use std::io::{Error, ErrorKind, Read, Write};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KickReason {
     Kick,
     ClientOutdated,
@@ -26,6 +26,19 @@ pub enum KickReason {
 }
 
 impl KickReason {
+    /// NetConnection defaults to a 30-second timeout for an expulsion.
+    /// VoteSession may explicitly supply a longer duration.
+    pub(crate) fn cooldown(&self) -> std::time::Duration {
+        if matches!(
+            self,
+            Self::Kick | Self::Banned | Self::Vote | Self::Custom(_)
+        ) {
+            std::time::Duration::from_secs(30)
+        } else {
+            std::time::Duration::ZERO
+        }
+    }
+
     pub fn read<R: Read>(mut r: R) -> std::io::Result<Self> {
         let id = r.read_u8()?;
         match id {
@@ -135,6 +148,8 @@ pub struct Ping {}
 #[derive(Debug, Clone)]
 pub enum Packet {
     ConnectPacket(ConnectPacket),
+    /// Syntactically complete ConnectPacket carrying a null name or USID.
+    MissingIdentity,
     Connect(Connect),
     Disconnect(Disconnect),
     StreamBegin(StreamBegin),
@@ -155,6 +170,12 @@ pub enum Packet {
 impl Packet {
     pub fn write<W: Write>(&self, mut w: W) -> std::io::Result<()> {
         match self {
+            Packet::MissingIdentity => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "missing connection identity",
+                ))
+            }
             Packet::ConnectPacket(p) => {
                 use base64::{engine::general_purpose, Engine as _};
                 w.write_i(p.version)?;
@@ -253,9 +274,9 @@ impl Packet {
             3 => {
                 let version = r.read_i()?;
                 let version_type = r.read_typeio_string()?.unwrap_or_default();
-                let name = r.read_typeio_string()?.unwrap_or_default();
-                let locale = r.read_typeio_string()?.unwrap_or_default();
-                let usid = r.read_typeio_string()?.unwrap_or_default();
+                let name = r.read_typeio_string()?;
+                let locale = r.read_typeio_string()?.unwrap_or_else(|| "en".to_owned());
+                let usid = r.read_typeio_string()?;
                 // Official ConnectPacket.write emits `uuid_bytes + CRC32 long`.
                 // Desktop/Android IDs are 8 bytes (`Platform.getUUID`). Java's
                 // ConnectPacket.read then blindly takes 16 bytes, so 8+CRC
@@ -276,6 +297,9 @@ impl Packet {
                     })?);
                 }
 
+                let (Some(name), Some(usid)) = (name, usid) else {
+                    return Ok(Self::MissingIdentity);
+                };
                 let p = ConnectPacket {
                     version,
                     version_type,
@@ -287,7 +311,7 @@ impl Packet {
                     color,
                     mods,
                 };
-                tracing::trace!("Read ConnectPacket: {:?}", p);
+                tracing::trace!("Read ConnectPacket for build {}", p.version);
                 Ok(Packet::ConnectPacket(p))
             }
             0 => {
@@ -323,6 +347,42 @@ impl Packet {
                 let mut payload = Vec::new();
                 r.read_to_end(&mut payload)?;
                 Ok(Packet::Unknown { id, payload })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod connect_identity_tests {
+    use super::*;
+    #[test]
+    fn missing_and_empty_typeio_identity_fields_are_distinct() {
+        // Four explicit, present empty strings require a tag and a u16 length each.
+        let connect = Packet::ConnectPacket(ConnectPacket {
+            version: 160,
+            version_type: String::new(),
+            name: String::new(),
+            locale: String::new(),
+            usid: String::new(),
+            uuid: "AQIDBAUGBwg=".into(),
+            color: 0,
+            mobile: false,
+            mods: vec![],
+        });
+        let mut body = Vec::new();
+        connect.write(&mut body).unwrap();
+        assert!(
+            matches!(Packet::read(body.as_slice(),3).unwrap(),Packet::ConnectPacket(p) if p.usid.is_empty() && p.name.is_empty())
+        );
+        for field in [1, 2, 3] {
+            let mut data = body.clone();
+            let start = 4 + field * 3;
+            data.splice(start..start + 3, [0]);
+            let parsed = Packet::read(data.as_slice(), 3).unwrap();
+            if field == 2 {
+                assert!(matches!(parsed, Packet::ConnectPacket(p) if p.locale=="en"));
+            } else {
+                assert!(matches!(parsed, Packet::MissingIdentity));
             }
         }
     }

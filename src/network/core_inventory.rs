@@ -10,6 +10,8 @@ use crate::network::economy::items_for_team_mut;
 use crate::network::world::{team_core_snapshot, DynamicWorld, TeamCore};
 use std::collections::HashSet;
 
+pub(crate) mod storage;
+
 pub(crate) const ITEM_COUNT: usize = 22;
 
 /// Logic.play: clear previous inventories and add the map loadout, capped
@@ -20,6 +22,7 @@ pub(crate) fn initialize_loadout(world: &DynamicWorld) {
     teams.push(1); // legacy core-position worlds use the sharded inventory
     teams.sort_unstable();
     teams.dedup();
+    world.game_state.extras.legacy_core_links.write().clear();
     world.game_state.team_items.clear();
     for team in teams {
         let capacity = core_item_capacity(world, team);
@@ -33,25 +36,63 @@ pub(crate) fn initialize_loadout(world: &DynamicWorld) {
     }
 }
 
-/// Official `CoreBlock.itemCapacity` values from Blocks.java 158.1.
-pub(crate) const fn core_block_capacity(block: i16) -> i32 {
-    match block {
-        339 => 4_000,  // core-shard
-        340 => 9_000,  // core-foundation
-        341 => 13_000, // core-nucleus
-        342 => 2_000,  // core-bastion
-        343 => 3_000,  // core-citadel
-        344 => 4_000,  // core-acropolis
-        _ => 0,
+/// Loading a saved match keeps its shared module. Starting a new round
+/// on the same map instead distributes the Rules loadout in Logic.play.
+/// Every core of a team serializes the same module, so restore it once.
+pub(crate) fn restore_saved_modules(world: &DynamicWorld) {
+    let primary = world
+        .cores
+        .iter()
+        .map(|core| (*core.key(), core.position))
+        .collect::<Vec<_>>();
+    for (team, pos) in primary {
+        let Some(inventory) = world.tiles.get(&pos).map(|t| t.inventory.clone()) else {
+            continue;
+        };
+        // CoreBlock.onProximityUpdate leaves amounts untouched during
+        // generation. Stock campaign maps can start above capacity.
+        let mut amounts = vec![0; ITEM_COUNT];
+        for (item, n) in inventory {
+            if let Some(count) = amounts.get_mut(item as usize) {
+                *count = n.max(0);
+            }
+        }
+        *items_for_team_mut(world, team) = amounts;
+    }
+    // Linked stores serialize a copy of the same ItemModule. Keep only
+    // the shared ledger live so a checkpoint cannot count or restore
+    // obsolete local copies when the network later changes.
+    let stores: Vec<_> = world
+        .tiles
+        .iter()
+        .filter(|t| !t.inventory.is_empty() && (339..=348).contains(&t.block))
+        .map(|t| t.value().clone())
+        .collect();
+    for store in stores {
+        if crate::game::content::is_core(store.block)
+            || crate::network::economy::storage_linked_to_core(world, &store)
+        {
+            if let Some(mut live) = world.tiles.get_mut(&store.position) {
+                live.inventory.clear();
+            }
+        }
     }
 }
 
-/// Only the Serpulo container and vault have `coreMerge=true` in 158.1.
-const fn core_merge_storage_capacity(block: i16) -> i32 {
-    match block {
-        345 => 300,
-        346 => 1_000,
-        _ => 0,
+pub(crate) fn core_block_capacity(block: i16) -> i32 {
+    if crate::game::content::is_core(block) {
+        crate::game::content::block_stats(block).item_capacity
+    } else {
+        0
+    }
+}
+
+fn core_merge_storage_capacity(block: i16) -> i32 {
+    let stats = crate::game::content::block_stats(block);
+    if stats.core_merge {
+        stats.item_capacity
+    } else {
+        0
     }
 }
 
@@ -69,7 +110,7 @@ fn footprint(position: i32, block: i16) -> Vec<(i32, i32)> {
     result
 }
 
-fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
+pub(crate) fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
     let core_tiles = footprint(core.position, core.block);
     occupied.iter().any(|position| {
         let x = (position >> 16) as i16 as i32;
@@ -82,12 +123,27 @@ fn touches_core(occupied: &[i32], core: &TeamCore) -> bool {
 
 /// Maximum amount of each item shared by `team`'s cores.
 pub(crate) fn core_item_capacity(world: &DynamicWorld, team: u8) -> i32 {
-    let team = if team == 0 { 1 } else { team };
+    capacity_for_owner(world, if team == 0 { 1 } else { team })
+}
+
+/// ServerControl writes the shared module directly. This operation does not
+/// mine or deposit items and must not advance production statistics.
+pub(crate) fn fill_core_items(world: &DynamicWorld, team: u8) -> bool {
+    let capacity = capacity_for_owner(world, team);
+    if capacity == 0 {
+        return false;
+    }
+    *crate::network::economy::inventory::items_for_owner_mut(world, team) =
+        vec![capacity; ITEM_COUNT];
+    true
+}
+
+pub(crate) fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
     let mut cores = team_core_snapshot(world, team);
     // Legacy/custom worlds may expose only `core_position`; preserve that
     // compatibility as a sharded core instead of turning every deposit into
     // a rejection. Prefer the actual tile/base block when it is available.
-    if cores.is_empty() && team == 1 {
+    if cores.is_empty() && team == 1 && *world.game_state.core_health.read() > 0. {
         let position = world.core_position;
         let x = (position >> 16) as i16 as i32;
         let y = position as i16 as i32;
@@ -164,9 +220,9 @@ pub(crate) fn deposit_core_items(world: &DynamicWorld, team: u8, item: i16, amou
         items.resize(ITEM_COUNT, 0);
     }
     let stored = &mut items[item as usize];
-    *stored = (*stored).clamp(0, capacity);
-    let stored_amount = amount.min(capacity.saturating_sub(*stored));
-    *stored = stored.saturating_add(stored_amount).min(capacity);
+    *stored = (*stored).max(0);
+    let stored_amount = amount.min(capacity.saturating_sub(*stored).max(0));
+    *stored += stored_amount;
     let accepted = if core_incinerates {
         amount
     } else {
@@ -183,9 +239,9 @@ pub(crate) fn deposit_core_items(world: &DynamicWorld, team: u8, item: i16, amou
     accepted
 }
 
-/// Clamp legacy saves and all team inventories to their current topology.
-/// Returns true when any stored value was repaired.
-pub(crate) fn clamp_core_inventories(world: &DynamicWorld) -> bool {
+/// Partial checkpoints overlay a different topology and need capacity
+/// repair. Complete checkpoints also preserve imported over-capacity stock.
+pub(crate) fn normalize_loaded_inventories(world: &DynamicWorld, complete: bool) -> bool {
     let mut teams: Vec<u8> = world
         .team_core_lists
         .iter()
@@ -209,7 +265,7 @@ pub(crate) fn clamp_core_inventories(world: &DynamicWorld) -> bool {
             changed = true;
         }
         for amount in items.iter_mut() {
-            let repaired = (*amount).clamp(0, capacity);
+            let repaired = (*amount).clamp(0, if complete { i32::MAX } else { capacity });
             changed |= repaired != *amount;
             *amount = repaired;
         }

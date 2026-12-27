@@ -100,7 +100,12 @@ pub(super) fn compare_status_fixture(fixture: &Value) -> Result<(), String> {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         }
     }
 
@@ -250,6 +255,7 @@ pub(super) fn compare_status_fixture(fixture: &Value) -> Result<(), String> {
     apply(&mut u, STATUS_DYNAMIC, f32::INFINITY);
     if let Some(entry) = u.statuses.first_mut() {
         entry.dynamic = Some(DynamicStatus {
+            stationary_speed: None,
             speed: 2.0,
             health: 0.5,
             damage: 3.0,

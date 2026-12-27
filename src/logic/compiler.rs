@@ -6,8 +6,8 @@ use super::executor::{
     UlocKind, UlocSpec,
 };
 use super::ops::{
-    item_id_from_name, liquid_id_from_name, team_id_from_token, try_item_id_from_name, Cond,
-    FetchKind, LAccess, LookupKind, Op, TileLayer,
+    liquid_id_from_name, team_id_from_token, try_item_id_from_name, Cond, FetchKind, LAccess,
+    LookupKind, Op, TileLayer,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use std::sync::Arc;
 pub enum Expr {
     Num(f64),
     Str(String),
+    Content(LObject),
     /// Compile-time UnitType content (`@dagger` etc.).
     UnitType(i16),
     /// Compile-time Team content (`@crux` etc.).
@@ -224,6 +225,9 @@ impl Assembler {
     /// `asm.var(symbol)`: constants, strings, numbers or named variables.
     fn var(&mut self, symbol: &str) -> usize {
         let symbol = symbol.trim();
+        if symbol == "@queries" {
+            return self.put_const_obj(symbol, LObject::Null);
+        }
         // @counter etc are already registered by name.
         if let Some(idx) = self.name_map.get(symbol) {
             return *idx;
@@ -282,28 +286,6 @@ impl Assembler {
     fn team_expr(&mut self, token: &str) -> Expr {
         if let Some(team) = team_id_from_token(token) {
             return Expr::Num(team);
-        }
-        self.expr(&[token.to_string()])
-    }
-
-    /// Resolve a literal content/team token to its numeric id when known.
-    fn content_literal_num(&self, token: &str) -> Option<f64> {
-        let name = token.trim().trim_start_matches('@').trim_matches('"');
-        if name.is_empty() {
-            return None;
-        }
-        crate::network::units::parse_unit_type(name)
-            .map(f64::from)
-            .or_else(|| crate::game::block_names::block_id_from_name(name).map(f64::from))
-            .or_else(|| crate::logic::ops::team_id_from_token(token))
-    }
-
-    /// Content operand for the `setblock` block field: literal content
-    /// tokens (`@conveyor` or `conveyor`) resolve to their official content
-    /// id as a const number; anything else is a runtime expression.
-    fn content_expr(&mut self, token: &str) -> Expr {
-        if let Some(value) = self.content_literal_num(token) {
-            return Expr::Num(value);
         }
         self.expr(&[token.to_string()])
     }
@@ -397,15 +379,10 @@ fn is_structural_or_client_noop(name: &str) -> bool {
             | "end"
             | "noop"
             | "sync"
-            | "bullet"
             | "cutscene"
             | "effect"
             | "playsound"
             | "playmusic"
-            | "makemarker"
-            | "setmarker"
-            | "localeprint"
-            | "query"
             | "clientdata"
     )
 }
@@ -534,11 +511,12 @@ impl Assembler {
             }
             "sensor" => {
                 if args.len() >= 3 {
+                    let dest = self.var(&args[0]);
+                    let target = self.expr(&args[1..2]);
                     if let Some(item) = LAccess::parse(&args[2]) {
-                        let dest = self.var(&args[0]);
-                        let target = self.expr(&args[1..2]);
                         return Instr::Sensor(dest, target, item);
                     }
+                    return Instr::SensorContent(dest, target, self.expr(&args[2..3]));
                 }
                 Instr::NoOp
             }
@@ -655,9 +633,11 @@ impl Assembler {
                             let shoot = self.expr(&args[3..4]);
                             return Instr::ControlShootp(target, unit, shoot);
                         }
-                        "config" | "color" => {
-                            self.warn_unsupported(&format!("control {ctrl}"));
-                            return Instr::NoOp;
+                        "config" if args.len() >= 3 => {
+                            return Instr::ControlConfig(target, self.expr(&args[2..3]));
+                        }
+                        "color" if args.len() >= 3 => {
+                            return Instr::ControlColor(target, self.expr(&args[2..3]));
                         }
                         _ => {
                             self.warn_unsupported(&format!("control {ctrl}"));
@@ -667,6 +647,10 @@ impl Assembler {
                 }
                 Instr::NoOp
             }
+            "sync" if !args.is_empty() => match self.expr(&args[..1]) {
+                Expr::Var(index) if !self.vars[index].constant => Instr::Sync(index),
+                _ => Instr::NoOp,
+            },
             "setrate" => {
                 if !args.is_empty() {
                     let value = self.expr(args);
@@ -712,9 +696,11 @@ impl Assembler {
                     "getBlock" if rest.len() >= 4 => {
                         let x = self.expr(&rest[0..1]);
                         let y = self.expr(&rest[1..2]);
-                        let building = self.var(&rest[2]);
-                        let floor = self.var(&rest[3]);
-                        Instr::Ucontrol(UcOp::GetBlock(x, y, building, floor))
+                        let block = (rest.len() >= 5).then(|| self.var(&rest[2]));
+                        let offset = usize::from(block.is_some());
+                        let building = self.var(&rest[2 + offset]);
+                        let floor = self.var(&rest[3 + offset]);
+                        Instr::Ucontrol(UcOp::GetBlock(x, y, block, building, floor))
                     }
                     "flag" if !rest.is_empty() => {
                         Instr::Ucontrol(UcOp::Flag(self.expr(&rest[0..1])))
@@ -734,7 +720,7 @@ impl Assembler {
                     }
                     "itemTake" if rest.len() >= 3 => {
                         let from = self.expr(&rest[0..1]);
-                        let item = item_id_from_name(rest[1].trim_start_matches('@'));
+                        let item = self.expr(&rest[1..2]);
                         let amount = self.expr(&rest[2..3]);
                         Instr::Ucontrol(UcOp::ItemTake(from, item, amount))
                     }
@@ -751,16 +737,23 @@ impl Assembler {
                     "build" if rest.len() >= 4 => {
                         let x = self.expr(&rest[0..1]);
                         let y = self.expr(&rest[1..2]);
-                        let block = rest[2].trim_start_matches('@').trim_matches('"');
-                        if let Some(block_id) = crate::game::block_names::block_id_from_name(block)
-                        {
+                        let name = rest[2].trim_start_matches('@').trim_matches('"');
+                        let block =
+                            if let Some(id) = crate::game::block_names::block_id_from_name(name) {
+                                Some(Expr::Content(LObject::Block(id)))
+                            } else if !rest[2].starts_with(['@', '"']) {
+                                Some(self.expr(&rest[2..3]))
+                            } else {
+                                None
+                            };
+                        if let Some(block) = block {
                             let rotation = self.expr(&rest[3..4]);
                             let config = if rest.len() >= 5 {
                                 self.expr(&rest[4..5])
                             } else {
-                                Expr::Num(0.0)
+                                Expr::Num(0.)
                             };
-                            Instr::Ucontrol(UcOp::Build(x, y, block_id, rotation, config))
+                            Instr::Ucontrol(UcOp::Build(x, y, block, rotation, config))
                         } else {
                             self.warn_unsupported("ucontrol build (unknown block)");
                             Instr::NoOp
@@ -802,6 +795,27 @@ impl Assembler {
                 }
             }
             "radar" => {
+                // RadarStatement writes three filters, sort, source, direction and output.
+                if args.len() >= 7 {
+                    if let (Some(a), Some(b), Some(c), Some(sort)) = (
+                        RadarTarget::parse(&args[0]),
+                        RadarTarget::parse(&args[1]),
+                        RadarTarget::parse(&args[2]),
+                        RadarSort::parse(&args[3]),
+                    ) {
+                        let from = self.expr(&args[4..5]);
+                        let order = self.expr(&args[5..6]);
+                        let output = self.var(&args[6]);
+                        return Instr::Radar(RadarSpec {
+                            from,
+                            targets: [a, b, c],
+                            sort,
+                            order,
+                            output,
+                        });
+                    }
+                }
+                // Older Oxide programs put the source first.
                 // radar <from> <t1> <t2> <t3> <order> <sort> <output>
                 if args.len() >= 7 {
                     let from = self.expr(&args[0..1]);
@@ -832,30 +846,38 @@ impl Assembler {
                         // real-world code writes `0` for spawn/core.
                         let group = UlocGroup::parse(&args[1]).unwrap_or(UlocGroup::All);
                         let enemy = self.expr(&args[2..3]);
-                        let ore = match kind {
-                            UlocKind::Ore => {
-                                // <ore> token is an item like @copper or "copper"
-                                args.get(3).map(|token| {
-                                    token.trim_start_matches('@').trim_matches('"').to_string()
-                                })
+                        let ore = (kind == UlocKind::Ore).then(|| self.expr(&args[3..4]));
+                        // The public grammar always carries an ore operand,
+                        // even when its value is ignored by the search.
+                        let (x, y, found, building) = if args.len() >= 8 {
+                            (
+                                self.var(&args[4]),
+                                self.var(&args[5]),
+                                Some(self.var(&args[6])),
+                                self.var(&args[7]),
+                            )
+                        } else {
+                            let offset = usize::from(kind == UlocKind::Ore);
+                            if args.len() < 6 + offset {
+                                return Instr::NoOp;
                             }
-                            _ => None,
+                            (
+                                self.var(&args[4 + offset]),
+                                self.var(&args[5 + offset]),
+                                None,
+                                self.var(&args[3 + offset]),
+                            )
                         };
-                        let offset = if kind == UlocKind::Ore { 1 } else { 0 };
-                        if args.len() >= 6 + offset {
-                            let building = self.var(&args[3 + offset]);
-                            let x = self.var(&args[4 + offset]);
-                            let y = self.var(&args[5 + offset]);
-                            return Instr::Ulocate(UlocSpec {
-                                kind,
-                                group,
-                                enemy,
-                                ore,
-                                building,
-                                x,
-                                y,
-                            });
-                        }
+                        return Instr::Ulocate(UlocSpec {
+                            kind,
+                            group,
+                            enemy,
+                            ore,
+                            building,
+                            x,
+                            y,
+                            found,
+                        });
                     }
                 }
                 self.warn_unsupported("ulocate");
@@ -892,16 +914,105 @@ impl Assembler {
                 Instr::NoOp
             }
             "lookup" => {
-                // lookup <type> <index> <result>
+                // Official order is kind, destination, index. Preserve
+                // unambiguous literal-first programs from older Oxide.
                 if args.len() >= 3 {
                     if let Some(kind) = LookupKind::parse(&args[0]) {
-                        let index = self.expr(&args[1..2]);
-                        let result = self.var(&args[2]);
+                        let legacy =
+                            parse_number(&args[1]).is_some() && parse_number(&args[2]).is_none();
+                        let result = self.var(&args[if legacy { 2 } else { 1 }]);
+                        let index = self.expr(if legacy { &args[1..2] } else { &args[2..3] });
                         return Instr::Lookup(kind, index, result);
                     }
                 }
                 self.warn_unsupported("lookup");
                 Instr::NoOp
+            }
+            "localeprint" => {
+                let key = args.first().map_or_else(
+                    || Expr::Str("name".into()),
+                    |v| self.expr(std::slice::from_ref(v)),
+                );
+                Instr::LocalePrint(key)
+            }
+            "makemarker" | "setmarker" => {
+                use super::markers::{Action, Spec};
+                let make = name == "makemarker";
+                let kind = args.first().map(String::as_str);
+                let action = if make {
+                    Action::make(kind.unwrap_or("shape"))
+                } else {
+                    Action::set(kind.unwrap_or("pos"))
+                };
+                let Some(action) = action else {
+                    self.warn_unsupported(name);
+                    return Instr::NoOp;
+                };
+                let id = args
+                    .get(1)
+                    .map_or(Expr::Num(0.), |v| self.expr(std::slice::from_ref(v)));
+                let operands = std::array::from_fn(|i| {
+                    args.get(i + 2)
+                        .map_or(Expr::Num(if make && i == 2 { 1. } else { 0. }), |v| {
+                            self.expr(std::slice::from_ref(v))
+                        })
+                });
+                Instr::Marker(Box::new(Spec {
+                    action,
+                    id,
+                    operands,
+                }))
+            }
+            "bullet" => {
+                let result = self.var(args.first().map_or("result", String::as_str));
+                let defaults = [
+                    "@dagger", "0", "x", "y", "angle", "null", "null", "-1", "1", "1", "-1", "-1",
+                ];
+                let operands = std::array::from_fn(|i| {
+                    let token = args
+                        .get(i + 1)
+                        .cloned()
+                        .unwrap_or_else(|| defaults[i].to_owned());
+                    self.expr(std::slice::from_ref(&token))
+                });
+                Instr::Bullet(Box::new(super::bullet::Spec { result, operands }))
+            }
+            "query" => {
+                use super::query::{Kind, QuerySpec};
+                let circle = match args.first().map(String::as_str).unwrap_or("circle") {
+                    "circle" => true,
+                    "rect" => false,
+                    _ => {
+                        self.warn_unsupported("query");
+                        return Instr::NoOp;
+                    }
+                };
+                let kind = match args.get(1).map(String::as_str).unwrap_or("unit") {
+                    "unit" => Kind::Unit,
+                    "building" => Kind::Building,
+                    "bullet" => Kind::Bullet,
+                    _ => {
+                        self.warn_unsupported("query");
+                        return Instr::NoOp;
+                    }
+                };
+                let result = self.var("@queries");
+                let team = args
+                    .get(2)
+                    .map_or(Expr::Content(LObject::Null), |t| self.team_expr(t));
+                let bounds = std::array::from_fn(|i| {
+                    args.get(i + 3)
+                        .map_or(Expr::Num(if i < 2 { 0. } else { 10. }), |v| {
+                            self.expr(std::slice::from_ref(v))
+                        })
+                });
+                Instr::Query(Box::new(QuerySpec {
+                    result,
+                    circle,
+                    kind,
+                    team,
+                    bounds,
+                }))
             }
             "fetch" => {
                 // JAR 158.1 `LogicIO.read/write` + FetchStatement:
@@ -920,16 +1031,17 @@ impl Assembler {
                             .get(3)
                             .map(|token| self.expr(std::slice::from_ref(token)))
                             .unwrap_or(Expr::Num(0.0));
-                        // The extra operand is a CONTENT OBJECT at runtime
-                        // (FetchI checks `extra.obj() instanceof UnitType /
-                        // Block`); keep literal tokens as strings so the
-                        // executor can classify them. Official default:
-                        // FetchStatement.extra = "@conveyor" (a Block, so a
-                        // unit fetch never filters).
-                        let extra = args
-                            .get(4)
-                            .map(|token| self.expr(std::slice::from_ref(token)))
-                            .unwrap_or_else(|| Expr::Str("@conveyor".to_string()));
+                        // FetchStatement defaults its final operand to the
+                        // conveyor block. Quoted names are ordinary strings.
+                        let extra = args.get(4).map_or_else(
+                            || {
+                                Expr::Content(LObject::Block(
+                                    crate::game::block_names::block_id_from_name("conveyor")
+                                        .unwrap(),
+                                ))
+                            },
+                            |t| self.expr(std::slice::from_ref(t)),
+                        );
                         return Instr::Fetch(kind, result, team, index, extra);
                     }
                 }
@@ -967,10 +1079,10 @@ impl Assembler {
                 // privileged-only.
                 if args.len() >= 6 {
                     if let Some(layer) = TileLayer::parse(&args[0]) {
-                        let block = self.content_expr(&args[1]);
+                        let block = self.expr(&args[1..2]);
                         let x = self.expr(&args[2..3]);
                         let y = self.expr(&args[3..4]);
-                        let team = self.team_expr(&args[4]);
+                        let team = self.expr(&args[4..5]);
                         let rotation = self.expr(&args[5..6]);
                         return Instr::SetBlock(layer, block, x, y, team, rotation);
                     }
@@ -1188,6 +1300,11 @@ impl Assembler {
                         air: self.expr(&args[5..6]),
                         ground: self.expr(&args[6..7]),
                         pierce: self.expr(&args[7..8]),
+                        effect: if args.len() > 8 {
+                            self.expr(&args[8..9])
+                        } else {
+                            Expr::Num(0.)
+                        },
                     });
                 }
                 self.warn_unsupported("explosion");
@@ -1196,11 +1313,11 @@ impl Assembler {
             "setprop" => {
                 // Official LogicIO SetPropStatement: setprop <type> <of> <value>
                 if args.len() >= 3 {
-                    if let Some(key) = parse_setprop_key(&args[0]) {
-                        let of = self.expr(&args[1..2]);
-                        let value = self.expr(&args[2..3]);
-                        return Instr::SetProp(SetPropSpec { key, of, value });
-                    }
+                    let key = parse_setprop_key(&args[0])
+                        .unwrap_or_else(|| SetPropKey::Runtime(self.expr(&args[0..1])));
+                    let of = self.expr(&args[1..2]);
+                    let value = self.expr(&args[2..3]);
+                    return Instr::SetProp(SetPropSpec { key, of, value });
                 }
                 self.warn_unsupported("setprop");
                 Instr::NoOp
@@ -1229,8 +1346,7 @@ impl Assembler {
             "label" | "noop" => Instr::NoOp,
             // Official LStatements that are client-visual or processor-local
             // no-ops on a dedicated server (vanilla headless skips the FX).
-            "sync" | "bullet" | "cutscene" | "effect" | "playsound" | "playmusic"
-            | "makemarker" | "setmarker" | "localeprint" | "query" | "clientdata" => Instr::NoOp,
+            "cutscene" | "effect" | "playsound" | "playmusic" | "clientdata" => Instr::NoOp,
             _ => {
                 self.warn_unsupported(name);
                 Instr::NoOp
@@ -1238,10 +1354,10 @@ impl Assembler {
         }
     }
 
-    /// Flag key: quoted string -> content, otherwise trim `@` and quotes.
-    pub(crate) fn flag_key(&self, token: &str) -> Expr {
-        let key = token.trim_matches('"').trim_start_matches('@').to_string();
-        Expr::Str(key)
+    /// Flags take a runtime LVar. A variable may hold a name, while
+    /// content references and numeric literals must keep their types.
+    pub(crate) fn flag_key(&mut self, token: &str) -> Expr {
+        self.expr(&[token.to_string()])
     }
 
     fn warn_unsupported(&mut self, name: &str) {
@@ -1305,6 +1421,14 @@ impl Assembler {
         }
         // Official GlobalVars constants (not allocated as user variables).
         match token.as_str() {
+            "null" => return Expr::Content(LObject::Null),
+            "@ctrlProcessor" => return Expr::Num(1.0),
+            "@ctrlPlayer" => return Expr::Num(2.0),
+            "@ctrlCommand" => return Expr::Num(3.0),
+            "@blockCount" => return Expr::Num(LookupKind::Block.count() as f64),
+            "@unitCount" => return Expr::Num(LookupKind::Unit.count() as f64),
+            "@itemCount" => return Expr::Num(LookupKind::Item.count() as f64),
+            "@liquidCount" => return Expr::Num(LookupKind::Liquid.count() as f64),
             "true" => return Expr::Num(1.0),
             "false" => return Expr::Num(0.0),
             "@pi" | "π" => return Expr::Num(std::f64::consts::PI),
@@ -1318,6 +1442,23 @@ impl Assembler {
             return Expr::Num(value);
         }
         if !self.name_map.contains_key(&token) {
+            if let Some(name) = token.strip_prefix('@') {
+                if let Some(id) = status_content(name) {
+                    return Expr::Content(LObject::Status(id));
+                }
+                if let Some(id) = crate::game::weather::find(name) {
+                    return Expr::Content(LObject::Weather(id));
+                }
+                if let Some(id) = try_item_id_from_name(name) {
+                    return Expr::Content(LObject::Item(id));
+                }
+                if let Some(id) = liquid_id_from_name(name) {
+                    return Expr::Content(LObject::Liquid(id));
+                }
+                if let Some(id) = crate::game::block_names::block_id_from_name(name) {
+                    return Expr::Content(LObject::Block(id));
+                }
+            }
             let name = token.trim().trim_start_matches('@').trim_matches('"');
             if let Some(id) = crate::network::units::parse_unit_type(name) {
                 return Expr::UnitType(id);
@@ -1467,7 +1608,16 @@ fn parse_status_clear(token: &str) -> Option<bool> {
     })
 }
 
+fn status_content(name: &str) -> Option<i16> {
+    let status = name.strip_prefix("status-")?;
+    (0..=crate::game::status::STATUS_DYNAMIC)
+        .find(|id| crate::game::status::status_name(*id) == Some(status))
+}
+
 fn parse_setprop_key(token: &str) -> Option<SetPropKey> {
+    if let Some(status) = token.strip_prefix('@').and_then(status_content) {
+        return Some(SetPropKey::Status(status));
+    }
     let name = token.trim().trim_start_matches('@').trim_matches('"');
     if let Some(access) = LAccess::parse(name) {
         return Some(SetPropKey::Access(access));
@@ -1515,20 +1665,4 @@ fn tokenize(line: &str) -> Vec<String> {
         tokens.push(current);
     }
     tokens
-}
-
-/// Extracts the source code string from a compressed processor config
-/// (LogicBlock.compress container), if valid.
-pub fn source_from_config(config: &[u8]) -> Option<String> {
-    // P1: single bounded grammar — delegate to parse_logic_container.
-    crate::logic::parse_logic_container(config).map(|container| container.source)
-}
-
-/// Parses the relative link coordinates from a processor config container.
-pub fn parse_links(config: &[u8]) -> Vec<(i16, i16)> {
-    // P1: single bounded grammar — delegate to parse_logic_container. The
-    // official link cap is LogicBlock.maxLinks (6000), not the old 64.
-    crate::logic::parse_logic_container(config)
-        .map(|container| container.links)
-        .unwrap_or_default()
 }

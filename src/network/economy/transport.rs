@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use crate::network::buildings::conveyor::Belt;
 use crate::network::buildings::power as power_nodes;
 use crate::network::buildings::snapshot::*;
 use crate::network::world::*;
@@ -16,10 +17,8 @@ use super::*;
 
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::economy::spec::{
-    accept_logistics_item_from, dominant_drill_ore, drill_parameters, dump_drill_item,
-    factory_recipe, incoming_bridge_sources, inventory_count, inventory_remove,
-    item_transport_speed, offset_position, simulate_junctions, simulate_unloaders,
-    valid_bridge_link,
+    accept_logistics_item_from, dominant_drill_ore, drill_parameters, factory_recipe,
+    inventory_count, inventory_remove, item_transport_speed, offset_position,
 };
 use crate::network::economy::{items_for_team, items_for_team_mut};
 pub(crate) fn is_plain_conveyor(block: i16) -> bool {
@@ -27,11 +26,7 @@ pub(crate) fn is_plain_conveyor(block: i16) -> bool {
 }
 
 pub(crate) fn conveyor_rotates(block: i16) -> bool {
-    // Block.rotate on vanilla item transport that can feed a conveyor.
-    matches!(
-        block,
-        257 | 258 | 260 | 261 | 264 | 265 | 266 | 267 | 268 | 269
-    )
+    crate::game::building::transport(block).is_some_and(|s| s.rotate)
 }
 
 pub(crate) fn tile_relative_to(from: i32, to: i32) -> Option<u8> {
@@ -102,20 +97,26 @@ pub(crate) fn accept_plain_conveyor_item(
     let Some(snapshot) = world.tiles.get(&target_key).map(|tile| tile.clone()) else {
         return false;
     };
+    offer_plain_conveyor(world, snapshot, item, source, true)
+}
+pub(super) fn offer_plain_conveyor(
+    world: &DynamicWorld,
+    snapshot: DynamicTile,
+    item: i16,
+    source: Option<i32>,
+    send: bool,
+) -> bool {
+    let target_key = snapshot.position;
     if !is_plain_conveyor(snapshot.block) {
         return false;
     }
-    let mut items = if snapshot.conveyor_items.is_empty() {
-        normalized_conveyor_items(&snapshot)
-    } else {
-        snapshot.conveyor_items.clone()
-    };
+    let mut items = normalized_conveyor_items(&snapshot);
     if items.len() >= CONVEYOR_CAPACITY {
         return false;
     }
-    let minitem = conveyor_accept_minitem(&items);
-
-    let mut side = false;
+    let mut belt = Belt::of(&snapshot, &items);
+    let minitem = belt.minimum;
+    let mut offset = 0.0;
     if let Some(source_key) = source {
         let Some(source_tile) = dynamic_at(world, source_key)
             .or_else(|| world.tiles.get(&source_key).map(|tile| tile.clone()))
@@ -147,23 +148,31 @@ pub(crate) fn accept_plain_conveyor_item(
         {
             return false;
         }
-        side = side_ok && !rear_ok;
+        if side_ok {
+            offset = if rel.wrapping_sub(snapshot.rotation) % 4 == 3 {
+                1.0
+            } else {
+                -1.0
+            };
+        }
     } else if minitem < CONVEYOR_ITEM_SPACE {
         return false;
     }
 
-    if side {
-        let index = conveyor_side_insert_index(&items).min(items.len());
-        items.insert(index, (item, 0.5));
-    } else {
-        items.push((item, 0.0));
+    if !send {
+        return true;
     }
+    belt.insert(&mut items, item, offset);
     if let Some(mut conveyor) = world.tiles.get_mut(&target_key) {
-        let front = items.first().copied();
-        conveyor.conveyor_items = items;
-        conveyor.stored_item = front.map(|(stored, _)| stored).unwrap_or(-1);
-        conveyor.stored_amount = i32::try_from(conveyor.conveyor_items.len()).unwrap_or(i32::MAX);
-        conveyor.transport_progress = front.map(|(_, progress)| progress).unwrap_or(0.0);
+        belt.store(&mut conveyor, items);
+        let age = conveyor.generation;
+        drop(conveyor);
+        world
+            .game_state
+            .extras
+            .buildings
+            .lock()
+            .wake(target_key, age);
         true
     } else {
         false
@@ -213,6 +222,10 @@ pub(crate) fn sanitize_conveyor_queue(items: &[(i16, f32)]) -> Vec<(i16, f32)> {
 /// is also used by the snapshot codec so a freshly loaded legacy save cannot
 /// send invalid offsets before its first simulation tick.
 pub(crate) fn normalized_conveyor_items(tile: &DynamicTile) -> Vec<(i16, f32)> {
+    if Belt::live(tile).is_some() {
+        // Multiple entries can overlap temporarily on the tick of admission.
+        return tile.conveyor_items.clone();
+    }
     if !tile.conveyor_items.is_empty() {
         return sanitize_conveyor_queue(&tile.conveyor_items);
     }
@@ -260,31 +273,20 @@ pub(crate) fn aligned_conveyor_next_max(world: &DynamicWorld, tile: &DynamicTile
 
     // Official ConveyorBuild.updateTile:
     // nextMax = 1 - max(itemSpace - nextc.minitem, 0).
-    let next_min = normalized_conveyor_items(&next)
-        .last()
-        .map(|(_, progress)| *progress)
-        .unwrap_or(1.0);
+    let next_min = Belt::live(&next).map(|b| b.minimum).unwrap_or_else(|| {
+        normalized_conveyor_items(&next)
+            .last()
+            .map(|(_, progress)| *progress)
+            .unwrap_or(1.0)
+    });
     (1.0 - (CONVEYOR_ITEM_SPACE - next_min).max(0.0)).clamp(0.0, 1.0)
 }
 
-/// SOL-001: prebuilt map drills (base_buildings) produce their ore into the
-/// owning team's core. The official map's conveyor network is not simulated,
-/// so output feeds the core directly (documented approximation). Progress
-/// uses the same official timing as dynamic drills (DrillBlock: delay =
-/// drillTime + hardness*50, one item per delay ticks).
-/// SOL-001: prebuilt map item factories (base_buildings with a
-/// `factory_recipe`) craft from the owning team's core and deliver the
-/// output to the core (documented approximation: the map's conveyor network
-/// is not simulated). Timing matches official `craft_time` ticks.
+/// Compatibility for legacy saves with a base entry but no live tile.
+/// MSAV factories have a DynamicTile and use normal inventory routing.
 pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    // Map entities are represented by tiles. Keep the base registry fallback
-    // for old tests/saves, but never create a second inventory for a tile.
-    let mut keys: Vec<i32> = world
-        .tiles
-        .iter()
-        .filter(|tile| factory_recipe(tile.block).is_some())
-        .map(|tile| *tile.key())
-        .collect();
+    // Only old saves without a live building use this core-backed path.
+    // Dynamic factories must consume local stacks once in the crafting pass.
     // Snapshot the base registry before consulting tiles; acquiring a second
     // DashMap shard from inside the base iterator can deadlock under load.
     let base_candidates: Vec<i32> = world
@@ -293,21 +295,15 @@ pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) ->
         .filter(|building| factory_recipe(building.block).is_some())
         .map(|building| *building.key())
         .collect();
-    keys.extend(
-        base_candidates
-            .into_iter()
-            .filter(|key| !world.tiles.contains_key(key)),
-    );
     let mut changed = false;
-    for key in keys {
-        let tile_snapshot = world.tiles.get(&key).map(|tile| tile.clone());
-        let (block, team, mut inventory) = if let Some(tile) = &tile_snapshot {
-            (tile.block, tile.team, tile.inventory.clone())
-        } else if let Some(building) = world.base_buildings.get(&key).map(|b| b.clone()) {
-            (building.block, building.team, building.inventory)
-        } else {
+    for key in base_candidates {
+        if world.tiles.contains_key(&key) {
+            continue;
+        }
+        let Some(building) = world.base_buildings.get(&key).map(|b| b.clone()) else {
             continue;
         };
+        let (block, team, mut inventory) = (building.block, building.team, building.inventory);
         let Some(recipe) = factory_recipe(block) else {
             continue;
         };
@@ -349,35 +345,18 @@ pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) ->
                     }
                 }
             }
-            if tile_snapshot.is_some() {
-                if let Some(existing) = local.iter_mut().find(|(item, _)| *item == recipe.output.0)
-                {
-                    existing.1 += recipe.output.1;
-                } else {
-                    local.push((recipe.output.0, recipe.output.1));
-                }
-            } else {
-                crate::network::core_inventory::deposit_core_items(
-                    world,
-                    team,
-                    recipe.output.0,
-                    recipe.output.1,
-                );
-            }
+            crate::network::core_inventory::deposit_core_items(
+                world,
+                team,
+                recipe.output.0,
+                recipe.output.1,
+            );
             inventory = local;
             progress -= recipe.craft_time;
             crafted += 1;
         }
         world.base_factory_progress.insert(key, progress);
-        if let Some(tile) = tile_snapshot {
-            if crafted > 0 {
-                if let Some(mut live) = world.tiles.get_mut(&key) {
-                    live.inventory = inventory;
-                }
-            }
-            // A loaded tile is authoritative even when no craft completed.
-            let _ = tile;
-        } else if crafted > 0 {
+        if crafted > 0 {
             if let Some(mut live) = world.base_buildings.get_mut(&key) {
                 live.inventory = inventory;
             }
@@ -387,6 +366,7 @@ pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) ->
     changed
 }
 
+/// Only a legacy drill lacking a live tile sends ore directly to the core.
 pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bool {
     let keys: Vec<i32> = world
         .base_buildings
@@ -406,7 +386,7 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
         let Some(building) = world.base_buildings.get(&key).map(|b| b.clone()) else {
             continue;
         };
-        let Some((tier, drill_time, _capacity)) = drill_parameters(building.block) else {
+        let Some((tier, _, _)) = drill_parameters(building.block) else {
             continue;
         };
         let synthetic = DynamicTile {
@@ -442,24 +422,29 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
             health: 1000.0,
             door_open: false,
             shield: 0.0,
-            light_color: -1_900_545,
+            light_color: crate::network::world::default_light_color(),
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
             team: building.team,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
             stack_cooldown: 0.0,
             generation: 0,
         };
-        let Some((item, hardness, _ore_count)) = dominant_drill_ore(world, &synthetic, tier) else {
+        let Some((item, _, _)) = dominant_drill_ore(world, &synthetic, tier) else {
             continue;
         };
         let mut progress = *world.base_drill_progress.entry(key).or_insert(0.0).value();
         progress += delta_ticks;
-        let delay = drill_time + hardness as f32 * 50.0;
+        let delay = crate::game::drilling::drill(building.block)
+            .unwrap()
+            .delay(item);
         let mut produced = 0;
         while progress >= delay {
             progress -= delay;
@@ -479,315 +464,106 @@ pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bo
     changed
 }
 
-/// Vanilla Drill `liquidBoostIntensity` / water consume / `warmupSpeed`.
-/// `progress += delta * oreCount * speed * warmup` with warmup approaching
-/// `speed`, so a full water boost multiplies throughput by intensity²
-/// (mechanical 1.6² = 2.56). timeDrilled/lastDrillSpeed are client-local.
-pub(crate) fn drill_liquid_boost(block: i16) -> (f32, f32, f32) {
-    match block {
-        325 => (1.6, 0.05, 0.015),
-        326 => (1.6, 3.5 / 60.0, 0.015),
-        327 => (1.6, 0.08, 0.015),
-        328 => (1.8, 0.1, 0.01),
-        _ => (1.0, 0.0, 0.015),
-    }
+pub(crate) fn begin_logistics(
+    world: &DynamicWorld,
+    delta_ticks: f32,
+    power: &std::collections::HashMap<i32, f32>,
+) -> bool {
+    super::drilling::run(world, delta_ticks, power, true)
 }
 
+pub(crate) fn routed_transport(block: i16) -> bool {
+    is_plain_conveyor(block) || matches!(block, 261..=263 | 266 | 267 | 270)
+}
+
+pub(crate) fn update_transport(
+    world: &DynamicWorld,
+    tile: DynamicTile,
+    delta_ticks: f32,
+    energy: f32,
+) -> bool {
+    let key = tile.position;
+    if tile.block == 261 {
+        return crate::network::buildings::junction::step(world, tile, delta_ticks);
+    }
+    if tile.block == 270 {
+        return crate::network::buildings::unloader::step(world, tile, delta_ticks);
+    }
+    if matches!(tile.block, 262 | 263) {
+        return crate::network::buildings::bridge::advance(world, tile, delta_ticks, energy);
+    }
+    if matches!(tile.block, 266 | 267) {
+        return crate::network::buildings::router::advance(world, tile, delta_ticks);
+    }
+    let Some(speed) = item_transport_speed(tile.block, world.game_state.simulation_version) else {
+        return false;
+    };
+    let mut moved_items = normalized_conveyor_items(&tile);
+    let mut belt = Belt::of(&tile, &moved_items);
+    if moved_items.is_empty() && belt.minimum == 1.0 && belt.clog_heat == 0. {
+        return false;
+    }
+    let raw_step = speed * (delta_ticks * tile.modifiers.time_scale);
+    let step = if tile.enabled && raw_step.is_finite() {
+        raw_step.max(0.0)
+    } else {
+        0.0
+    };
+    let next_max = aligned_conveyor_next_max(world, &tile);
+    if Belt::live(&tile).is_none() && next_max < 1.0 {
+        // A legacy save may have positions thousands of tiles beyond
+        // the exit. Include the downstream bound in this one-time
+        // repair. Live Java queues never pull trailing items back.
+        let mut limit = next_max;
+        for (_, y) in &mut moved_items {
+            *y = y.min(limit);
+            limit = (*y - CONVEYOR_ITEM_SPACE).max(0.0);
+        }
+    }
+    let output = offset_position(tile.position, tile.rotation);
+    belt.advance(&mut moved_items, step, next_max, |item, x| {
+        if !accept_logistics_item_from(world, output, item, Some(tile.position), 0) {
+            return false;
+        }
+        if x != 0.0 {
+            if let Some(mut next) = world
+                .tiles
+                .get_mut(&output)
+                .filter(|t| is_plain_conveyor(t.block) && t.rotation == tile.rotation)
+            {
+                Belt::set_rear_offset(&mut next, x);
+            }
+        }
+        true
+    });
+    belt.clog(world, &tile, delta_ticks);
+    if let Some(mut conveyor) = world
+        .tiles
+        .get_mut(&key)
+        .filter(|t| t.generation == tile.generation && t.block == tile.block)
+    {
+        belt.store(&mut conveyor, moved_items);
+        return true;
+    }
+    false
+}
+
+/// Exercise logistics without driving the combat simulation.
+#[cfg(test)]
 pub(crate) fn simulate_logistics(
     world: &DynamicWorld,
     delta_ticks: f32,
     power: &std::collections::HashMap<i32, f32>,
 ) -> bool {
-    let keys: Vec<_> = world.tiles.iter().map(|tile| *tile.key()).collect();
-    let mut changed = false;
-    // Official Block.dumpTime = 5 (DrillBuild.updateTile:
-    // `timer(timerDump, dumpTime / timeScale)`): a drill attempts to dump ONE
-    // buffered item every five ticks, not every tick. Dumping ungated pushed
-    // items onto belts up to 5x faster than the client predicts, so the two
-    // states diverged between block snapshots and every authoritative 6 s
-    // correction looked like belts and drills "resetting" (r9-reset-bug).
-    let dump_tick_ready = world
-        .game_state
-        .world_ticks
-        .load(Ordering::Relaxed)
-        .is_multiple_of(5);
-    for key in &keys {
-        let Some(tile) = world.tiles.get(key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some((tier, drill_time, capacity)) = drill_parameters(tile.block) else {
-            continue;
-        };
-        let ore = dominant_drill_ore(world, &tile, tier);
-        let efficiency = power
-            .get(key)
-            .copied()
-            .unwrap_or(if matches!(tile.block, 325 | 326) {
-                1.0
-            } else {
-                0.0
-            })
-            .clamp(0.0, 1.0);
-        let (boost_intensity, water_rate, warmup_speed) = drill_liquid_boost(tile.block);
-        let water_available =
-            tile.stored_liquid == 0 && tile.liquid_amount > 0.0 && water_rate > 0.0;
-        let optional_efficiency = if water_available { 1.0 } else { 0.0 };
-        // DrillBuild.updateTile: speed = lerp(1, liquidBoostIntensity, optionalEfficiency) * efficiency.
-        let speed = (1.0 + (boost_intensity - 1.0) * optional_efficiency) * efficiency;
-        let operating = ore.is_some() && tile.stored_amount < capacity && efficiency > 0.0;
-        if let Some(mut drill) = world.tiles.get_mut(key) {
-            // Warmup approaches `speed` (not unit efficiency). Water boost
-            // therefore drives warmup to 1.6/1.8; that value is the second
-            // f32 in DrillBuild.write and lastDrillSpeed is derived from it.
-            let target_warmup = if operating { speed } else { 0.0 };
-            let warmup_step = warmup_speed * delta_ticks.max(0.0);
-            let old_warmup = drill.transport_progress;
-            drill.transport_progress = if old_warmup < target_warmup {
-                (old_warmup + warmup_step).min(target_warmup)
-            } else {
-                (old_warmup - warmup_step).max(target_warmup)
-            };
-            changed |= (drill.transport_progress - old_warmup).abs() > f32::EPSILON;
-
-            if operating {
-                if water_available {
-                    drill.liquid_amount =
-                        (drill.liquid_amount - water_rate * delta_ticks.max(0.0)).max(0.0);
-                    if drill.liquid_amount <= 0.0001 {
-                        drill.liquid_amount = 0.0;
-                        drill.stored_liquid = -1;
-                    }
-                }
-                let (item, hardness, ore_count) = ore.expect("operating drill has ore");
-                drill.production_progress += delta_ticks.max(0.0)
-                    * building_time_scale(world, *key)
-                    * ore_count as f32
-                    * speed
-                    * drill.transport_progress;
-                let delay = drill_time + hardness as f32 * 50.0;
-                if drill.production_progress >= delay {
-                    drill.production_progress %= delay;
-                    if drill.stored_amount == 0 || drill.stored_item == item {
-                        drill.stored_item = item;
-                        drill.stored_amount += 1;
-                    }
-                }
-                changed = true;
-            }
-        }
-        if dump_tick_ready {
-            changed |= dump_drill_item(world, *key);
-        }
-    }
-
-    changed |= simulate_junctions(world, delta_ticks);
-    changed |= simulate_unloaders(world, delta_ticks);
-
-    for key in keys {
-        let Some(tile) = world.tiles.get(&key).map(|tile| tile.clone()) else {
-            continue;
-        };
-        let Some(mut speed) = item_transport_speed(tile.block) else {
-            continue;
-        };
-        if matches!(tile.block, 262 | 263) {
-            let range = if tile.block == 262 { 4 } else { 12 };
-            if valid_bridge_link(world, &tile, range).is_none() {
-                // Unlinked bridge endpoints call Building.dump(), not the
-                // bridge transport buffer. Vanilla dumpTime is five ticks.
-                speed = 1.0 / 5.0;
-            }
-        }
-        if is_plain_conveyor(tile.block) {
-            let mut moved_items = normalized_conveyor_items(&tile);
-            if moved_items.is_empty() {
-                continue;
-            }
-            let raw_step = delta_ticks
-                * building_time_scale(world, key)
-                * speed
-                * power.get(&key).copied().unwrap_or(1.0);
-            let step = if raw_step.is_finite() {
-                raw_step.max(0.0)
-            } else {
-                0.0
-            };
-            let next_max = aligned_conveyor_next_max(world, &tile);
-
-            // Rust stores the FIFO head at index 0.  Move head-to-tail exactly
-            // like official ConveyorBuild iterates len-1 down to zero: each
-            // item is bounded by the updated item ahead and the head is bounded
-            // by an aligned downstream conveyor's `minitem`.
-            for index in 0..moved_items.len() {
-                let max_progress = if index == 0 {
-                    next_max
-                } else {
-                    (moved_items[index - 1].1 - CONVEYOR_ITEM_SPACE).max(0.0)
-                };
-                moved_items[index].1 = (moved_items[index].1 + step)
-                    .min(max_progress)
-                    .clamp(0.0, 1.0);
-            }
-
-            if moved_items
-                .first()
-                .is_some_and(|(_, progress)| *progress >= 1.0)
-            {
-                let item = moved_items[0].0;
-                let output = offset_position(tile.position, tile.rotation);
-                if accept_logistics_item_from(world, output, item, Some(tile.position), 0) {
-                    moved_items.remove(0);
-                }
-            }
-
-            let front = moved_items.first().copied();
-            if let Some(mut conveyor) = world.tiles.get_mut(&key) {
-                conveyor.conveyor_items = moved_items;
-                conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
-                conveyor.stored_amount =
-                    i32::try_from(conveyor.conveyor_items.len()).unwrap_or(i32::MAX);
-                conveyor.transport_progress = front.map(|(_, progress)| progress).unwrap_or(0.0);
-            }
-            changed = true;
-            continue;
-        }
-        // Per-item transport: conveyors 257/258/260 and bridges 262/263 keep
-        // each item's own progress (conveyor_items), mirroring the official
-        // ConveyorBuild `ids/xs/ys` arrays. The client animates those offsets
-        // locally, so one shared progress made items jump in place. Routers
-        // (266/267) keep the legacy single-slot behaviour.
-        let is_router = matches!(tile.block, 266 | 267);
-        let items_now: Vec<(i16, f32)> = if is_router {
-            if tile.stored_amount > 0 {
-                vec![(tile.stored_item, tile.transport_progress)]
-            } else {
-                Vec::new()
-            }
-        } else if !tile.conveyor_items.is_empty() {
-            tile.conveyor_items.clone()
-        } else if tile.stored_amount > 0 && tile.stored_item >= 0 {
-            // Legacy save / seed: migrate the shared fields into per-item
-            // positions, evenly spaced along the belt.
-            let amount = tile.stored_amount.clamp(0, 14);
-            (0..amount)
-                .map(|i| {
-                    let progress = (tile.transport_progress - i as f32 * 0.4).rem_euclid(1.0);
-                    (tile.stored_item, progress)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if items_now.is_empty() {
-            continue;
-        }
-        let efficiency = power.get(&key).copied().unwrap_or(1.0);
-        let step = delta_ticks * building_time_scale(world, key) * speed * efficiency;
-        // Advance every queued item; the first one that reaches the end is
-        // delivered while the items queued behind it stay on the belt.
-        let ready_index = items_now
-            .iter()
-            .position(|(_, progress)| progress + step >= 1.0);
-        let mut moved_items: Vec<(i16, f32)> = Vec::with_capacity(items_now.len());
-        let mut ready: Option<(i16, f32)> = None;
-        for (index, (item, progress)) in items_now.into_iter().enumerate() {
-            if Some(index) == ready_index {
-                ready = Some((item, progress + step));
-            } else {
-                moved_items.push((item, progress + step));
-            }
-        }
-        changed = true;
-        if let Some((item, _)) = ready {
-            // Deliver the front item, then keep the rest queued.
-            let targets: Vec<(i32, Option<u8>)> = if matches!(tile.block, 262 | 263) {
-                let range = if tile.block == 262 { 4 } else { 12 };
-                if let Some(link) = valid_bridge_link(world, &tile, range) {
-                    vec![(link, None)]
-                } else {
-                    let incoming = incoming_bridge_sources(world, &tile);
-                    (0..4)
-                        .map(|rotation| (offset_position(tile.position, rotation), Some(rotation)))
-                        .filter(|(position, _)| !incoming.contains(position))
-                        .collect()
-                }
-            } else if tile.block == 267 {
-                let mut outputs = Vec::new();
-                for occupied in &tile.occupied {
-                    for rotation in 0..4 {
-                        let target = offset_position(*occupied, rotation);
-                        if !tile.occupied.contains(&target)
-                            && !outputs
-                                .iter()
-                                .any(|(position, _): &(i32, Option<u8>)| *position == target)
-                        {
-                            outputs.push((target, Some(rotation)));
-                        }
-                    }
-                }
-                if !outputs.is_empty() {
-                    let start = tile.rotation as usize % outputs.len();
-                    outputs.rotate_left(start);
-                }
-                outputs
-            } else if tile.block == 266 {
-                (0..4)
-                    .map(|step| (tile.rotation + step) % 4)
-                    .map(|rotation| (offset_position(tile.position, rotation), Some(rotation)))
-                    .collect()
-            } else {
-                vec![(
-                    offset_position(tile.position, tile.rotation),
-                    Some(tile.rotation),
-                )]
-            };
-            let delivered = targets.into_iter().find(|(output, _)| {
-                accept_logistics_item_from(world, *output, item, Some(tile.position), 0)
-            });
-            if let Some((_, rotation)) = delivered {
-                if is_router {
-                    if let Some(mut router) = world.tiles.get_mut(&key) {
-                        router.stored_amount -= 1;
-                        if let Some(rotation) = rotation {
-                            router.rotation = (rotation + 1) % 4;
-                        }
-                        if router.stored_amount == 0 {
-                            router.stored_item = -1;
-                        }
-                    }
-                }
-            } else {
-                // Could not hand off: keep the front item at the far end and
-                // let the rest advance behind it (next tick retries).  The
-                // ready item was removed from `moved_items` above, so it must
-                // be restored at index 0.  Appending it rotated a blocked
-                // StackConveyor queue and allowed items behind the jam to
-                // overtake its front.
-                moved_items.insert(0, (item, 1.0 - f32::EPSILON));
-            }
-        }
-        if is_router {
-            if let Some(mut router) = world.tiles.get_mut(&key) {
-                if !moved_items.is_empty() {
-                    router.stored_item = moved_items[0].0;
-                    router.stored_amount = 1;
-                    router.transport_progress = moved_items[0].1;
-                } else {
-                    router.stored_item = -1;
-                    router.stored_amount = 0;
-                    router.transport_progress = 0.0;
-                }
-            }
-        } else if let Some(mut conveyor) = world.tiles.get_mut(&key) {
-            // Trim leading delivered items; the loop above stops at the first
-            // ready item so moved_items holds everything still in transit.
-            let front = moved_items.first().copied();
-            conveyor.conveyor_items = moved_items;
-            conveyor.stored_item = front.map(|(item, _)| item).unwrap_or(-1);
-            conveyor.stored_amount =
-                i32::try_from(conveyor.conveyor_items.len()).unwrap_or(i32::MAX);
-            conveyor.transport_progress = front.map(|(_, p)| p).unwrap_or(0.0);
-        }
-    }
+    let mut changed = begin_logistics(world, delta_ticks, power);
+    changed |= crate::network::buildings::activity::advance(
+        world,
+        delta_ticks,
+        routed_transport,
+        |tile| {
+            let energy = power.get(&tile.position).copied().unwrap_or(0.);
+            update_transport(world, tile, delta_ticks, energy)
+        },
+    );
     changed
 }

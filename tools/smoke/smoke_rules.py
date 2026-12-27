@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Match Map.applyRules to real world joins and every live SetRules RPC."""
+import argparse
+import json
+import sys
+import time
+from contextlib import ExitStack
+
+from client_smoke import prepare_clients, running, wait_ready
+
+
+def check_clients(server, clients, run_dir, start, actions):
+    stages = [start] + [state for _, state in actions]
+    with ExitStack() as stack:
+        active = []
+        for section, (command, _, build) in clients.items():
+            role = "rules-previous" if section == "previous" else "rules-current"
+            log = run_dir / f"{section}.log"
+            process = stack.enter_context(running([*command, role, *stages], log))
+            wait_ready(process, log, f"RULES_READY {build}")
+            active.append((process, log, build))
+        for index, (command, state) in enumerate(actions, 1):
+            server.stdin.write((command + "\n").encode())
+            server.stdin.flush()
+            for process, log, _ in active:
+                wait_ready(process, log, f"RULES_MATCH {index} {state} ")
+        for process, log, build in active:
+            if process.wait(timeout=15) != 0:
+                raise RuntimeError(f"client {build} failed")
+            text = log.read_text()
+            if (f"SMOKE_OK discovery client={build} " not in text
+                    or f"SMOKE_OK rules client={build} states={len(stages)}" not in text
+                    or f"SMOKE_OK load-world client={build} " not in text):
+                raise RuntimeError(f"incomplete rules trace for {build}")
+            print(text.strip(), flush=True)
+
+
+def check_operator_commands(binary, trial, clients, port):
+    folder = trial / "operator"
+    folder.mkdir()
+    log = folder / "server.log"
+    command = [binary, "--port", str(port), "--no-tui", "--mode", "survival",
+               "--save-file", folder / "world.json"]
+    with running(command, log, console=True) as server, ExitStack() as stack:
+        def send(lines):
+            server.stdin.write((lines + "\n").encode())
+            server.stdin.flush()
+
+        wait_ready(server, log, "Headless Console Ready")
+        send("pause on")
+        wait_ready(server, log, "Console paused the game")
+        def reconnect(role, expected):
+            attempts = []
+            for section, (java, _, build) in clients.items():
+                output = folder / f"{role}-{section}.log"
+                cmd = [*java, role + "-" + section]
+                if role == "return":
+                    cmd.extend([folder / build, folder / "live", str(len(attempts))])
+                process = stack.enter_context(running(cmd, output))
+                attempts.append((process, output, build))
+            if role == "return":
+                # ArcNet enforces the hard socket cap before ConnectPacket. Lower
+                # the cap between these stages to exercise NetServer's separate
+                # player-count check with an authenticated administrator.
+                for process, output, build in attempts:
+                    wait_ready(process, output, f"REGISTERED {build}")
+                send("playerlimit 1")
+                wait_ready(server, log, "Player limit is now 1.")
+                # Each JVM discovers once on startup, twice during admission
+                # and once after confirmation. Both share a five-replies-per-
+                # second address quota. Start each admission in a fresh window.
+                for process, output, build in attempts:
+                    time.sleep(1.05)
+                    (folder / build).touch()
+                    wait_ready(process, output, f"REJOINED {build} admin=true")
+                (folder / "live").touch()
+                send("playerlimit 2")
+                wait_ready(server, log, "Player limit is now 2.")
+            for process, output, build in attempts:
+                if role == "return":
+                    wait_ready(process, output, f"SMOKE_OK roster client={build} phase=confirmed players=2")
+                if process.wait(timeout=25) or expected.format(build=build) not in output.read_text():
+                    raise RuntimeError(f"missing {role} result for {build}")
+                print(output.read_text().strip(), flush=True)
+
+        active = []
+        for section, (java, _, build) in clients.items():
+            client_log = folder / f"{section}.log"
+            process = stack.enter_context(running([*java, "operator-" + section], client_log))
+            wait_ready(process, client_log, f"OPERATOR_READY {build}")
+            active.append((process, client_log, build))
+        for index, verb, expected in [(0, None, "false"), (1, "add", "true"), (2, "remove", "false")]:
+            if verb:
+                send("\n".join(f"admin {verb} oxide-{build}" for _, _, build in active))
+            for process, client_log, _ in active:
+                wait_ready(process, client_log, f"ROLE_MATCH {index} admin={expected}")
+        send("fillitems derelict\nrunwve\nyes\nyes")
+        for process, client_log, build in active:
+            wait_ready(process, client_log, f"OPERATOR_WAVE {build}")
+        send("fillitems")
+        for process, client_log, build in active:
+            wait_ready(process, client_log, f"SMOKE_OK operator client={build}")
+        send("\n".join(f"kick oxide-{build}" for _, _, build in active))
+        for process, client_log, build in active:
+            if process.wait(timeout=15) != 0 or f"SMOKE_OK expelled client={build}" not in client_log.read_text():
+                raise RuntimeError(f"incomplete command trace for {build}")
+            print(client_log.read_text().strip(), flush=True)
+        reconnect("recent", "SMOKE_OK rejected client={build} reason=recentKick")
+        for uuid in ["CAcGBQQDAgE=", "AQIDBAUGBwg="]:
+            send(f"info {uuid}\npardon {uuid}")
+            wait_ready(server, log, f"Pardoned player: {uuid}")
+        if log.read_text().count("Times kicked: 1") != 2:
+            raise RuntimeError("wrong admin kick history")
+        # Reconnect both clients with saved grants and an enabled allowlist.
+        # A player limit of one also checks the admin exemption.
+        for uuid in ["CAcGBQQDAgE=", "AQIDBAUGBwg="]:
+            send(f"whitelist add {uuid}\nadmin add {uuid}")
+        send("whitelist on")
+        wait_ready(server, log, "Whitelist enabled.")
+        reconnect("foreign", "SMOKE_OK rejected client={build} reason=whitelist")
+        reconnect("return", "ok reconnect=true")
+        name_pattern = r"^OXIDE-160\.[59]$"
+        send(f"name-ban add {name_pattern}")
+        wait_ready(server, log, "Banned names by regex")
+        reconnect("banned", "SMOKE_OK rejected client={build} reason=banned")
+        send(f"name-ban remove {name_pattern}")
+        wait_ready(server, log, "Removed name ban")
+        send("subnet-ban add 127.0.0.")
+        wait_ready(server, log, "Banned subnet 127.0.0.")
+        reconnect("banned-subnet", "SMOKE_OK rejected client={build} reason=banned")
+        send("subnet-ban remove 127.0.0.")
+        wait_ready(server, log, "Unbanned subnet 127.0.0.")
+        send("ban ip 127.0.0.1")
+        wait_ready(server, log, "Banned IP: 127.0.0.1")
+        reconnect("banned-ip", "SMOKE_OK rejected client={build} reason=banned")
+        send("unban 127.0.0.1")
+        wait_ready(server, log, "Unbanned player: 127.0.0.1")
+
+
+def operator_changes():
+    def state(mode="survival"):
+        return mode + ":" + json.dumps(overrides, separators=(",", ":"))
+
+    overrides = {}
+    for key, value in (
+        ("buildSpeedMultiplier", 2.5), ("unitMineSpeedMultiplier", 1.25),
+        ("winWave", 55), ("waveSpacing", 5400), ("initialWaveSpacing", 7500),
+        ("possessionAllowed", False), ("logicUnitBuild", True),
+        ("loadout", [{"item": "lead", "amount": 44}]),
+        ("teams", {"1": {"buildSpeedMultiplier": 1.5, "infiniteResources": True}}),
+        ("bannedUnits", ["dagger"]), ("bannedBlocks", ["copper-wall"]),
+        ("spawns", []),
+        ("spawns", [{"type": "mega", "amount": 2, "scaling": 1.25, "team": 3,
+                     "payloads": ["dagger", "flare"], "effect": "overdrive",
+                     "items": {"item": "pyratite", "amount": 5}},
+                    {"type": "fortress", "begin": 6, "spacing": 3, "max": 7,
+                     "shields": 10, "shieldScaling": 4, "spawn": 655398}]),
+        ("objectiveFlags", {"values": ["active"]}),
+        ("objectives", [{"class": "Flag", "parents": [], "flag": "depart"},
+                        {"class": "Timer", "parents": [0], "duration": 1800,
+                         "flagsAdded": ["arrived"]}]),
+        ("limitX", 2), ("limitY", 3), ("limitWidth", 160), ("limitHeight", 160),
+        ("disableOutsideArea", False), ("limitMapArea", True),
+        ("limitMapArea", False), ("disableOutsideArea", True),
+    ):
+        overrides[key] = value
+        yield f"rules add {key} {json.dumps(value)}", state()
+    # The original Oxide two-argument syntax remains available.
+    overrides["winWave"] = 60
+    yield "rules winWave 60", state()
+    # ServerControl removes the saved override but keeps the current value
+    # until a new ruleset is created.
+    yield "rules remove winWave", state()
+    del overrides["winWave"]
+    yield "mode sandbox", state("sandbox")
+    yield "mode survival", state()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("port", nargs="?", type=int, default=6604)
+    args = parser.parse_args()
+    binary, trial, clients = prepare_clients("rules", args.port)
+    try:
+        check_operator_commands(binary, trial, clients, args.port)
+        for mode in ("survival", "sandbox", "attack", "pvp", "editor"):
+            run_dir = trial / mode
+            run_dir.mkdir()
+            log = run_dir / "server.log"
+            command = [binary, "--port", str(args.port), "--no-tui", "--mode", mode,
+                       "--save-file", run_dir / "world.json"]
+            actions = []
+            if mode == "survival":
+                actions = [("mode " + name, name) for name in
+                           ("sandbox", "pvp", "attack", "editor", "survival")]
+                actions.extend(operator_changes())
+            with running(command, log, console=True) as server:
+                wait_ready(server, log, "Headless Console Ready")
+                check_clients(server, clients, run_dir, mode, actions)
+                if actions:
+                    rejoin = run_dir / "rejoin"
+                    rejoin.mkdir()
+                    check_clients(server, clients, rejoin, actions[-1][1], [])
+                if server.poll() is not None:
+                    raise RuntimeError(f"lost {mode} server")
+            if actions:
+                # A different world save in the same server directory must
+                # get the persisted global rules independently of checkpoints.
+                restart = run_dir / "restart"
+                restart.mkdir()
+                log = run_dir / "restart.log"
+                command[-1] = run_dir / "fresh-world.json"
+                with running(command, log, console=True) as server:
+                    wait_ready(server, log, "Headless Console Ready")
+                    check_clients(server, clients, restart, actions[-1][1], [])
+    except Exception:
+        for path in trial.rglob("*.log"):
+            print(path, path.read_text()[-4100:], file=sys.stderr)
+        raise
+
+
+if __name__ == "__main__":
+    main()

@@ -186,6 +186,9 @@ pub(crate) fn acquire_logic_control(
         })
         .unwrap_or(0);
     if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
+        if matches!(unit.authority, UnitAuthority::Player { .. }) || unit.health <= 0.0 {
+            return false;
+        }
         unit.authority = UnitAuthority::Logic {
             processor_pos,
             remaining_ticks,
@@ -246,6 +249,7 @@ pub(crate) fn processor_lease_valid(
 /// Java's `resetController()` leaves the placement queue alone. First
 /// LogicAI acquisition clears it separately via [`clear_builder_plans`].
 pub(crate) fn clear_transient_logic_orders(world: &DynamicWorld, unit_id: i32) {
+    world.game_state.extras.logic_controls.remove(&unit_id);
     if let Some(mut order) = world.unit_orders.get_mut(&unit_id) {
         if order.target_kind >= 6 {
             order.target_kind = 0;
@@ -275,7 +279,7 @@ pub(crate) fn clear_builder_plans(world: &DynamicWorld, unit_id: i32) {
 /// `unit.clearBuilding()`, and a brand-new LogicAI (empty control/plan/
 /// aim). Maps to dropping kinds 6-9, `mine_progress`, and `build_plans`.
 pub(crate) fn clear_on_first_logic_takeover(world: &DynamicWorld, unit_id: i32) {
-    clear_transient_logic_orders(world, unit_id);
+    clear_controller_memory(world, unit_id);
     clear_builder_plans(world, unit_id);
 }
 
@@ -308,6 +312,25 @@ pub(crate) fn refresh_logic_control(
     processor_team: u8,
     privileged: bool,
 ) -> bool {
+    check_logic_control(
+        world,
+        bound_unit,
+        processor_pos,
+        processor_team,
+        privileged,
+        true,
+    )
+}
+
+/// Radar can install or redirect LogicAI without renewing its control timeout.
+pub(crate) fn check_logic_control(
+    world: &DynamicWorld,
+    bound_unit: Option<i32>,
+    processor_pos: i32,
+    processor_team: u8,
+    privileged: bool,
+    renew: bool,
+) -> bool {
     let Some(unit_id) = bound_unit else {
         return false;
     };
@@ -319,7 +342,12 @@ pub(crate) fn refresh_logic_control(
         return false;
     }
     let unit_team = unit.team;
-    let was_logic = matches!(unit.authority, UnitAuthority::Logic { .. });
+    let remaining = match unit.authority {
+        UnitAuthority::Logic {
+            remaining_ticks, ..
+        } => Some(remaining_ticks),
+        _ => None,
+    };
     drop(unit);
     if unit_team != processor_team && !privileged {
         return false;
@@ -327,11 +355,32 @@ pub(crate) fn refresh_logic_control(
     if !unit_is_logic_controllable(world, unit_id) {
         return false;
     }
-    if !was_logic {
+    if remaining.is_none() {
         // First takeover — official "clear old state" (LExecutor.java:331-334).
         clear_on_first_logic_takeover(world, unit_id);
+        world
+            .game_state
+            .extras
+            .logic_controls
+            .entry(unit_id)
+            .or_default();
     }
-    acquire_logic_control(world, unit_id, processor_pos, LOGIC_CONTROL_TIMEOUT_TICKS)
+    let ttl = if renew {
+        LOGIC_CONTROL_TIMEOUT_TICKS
+    } else {
+        remaining.unwrap_or(LOGIC_CONTROL_TIMEOUT_TICKS)
+    };
+    if !acquire_logic_control(world, unit_id, processor_pos, ttl) {
+        return false;
+    }
+    world
+        .unit_orders
+        .entry(unit_id)
+        .or_insert_with(|| UnitOrder {
+            unit_id,
+            ..Default::default()
+        });
+    true
 }
 
 /// Rust port of `unit.resetController()` restricted to logic control: drops
@@ -350,7 +399,34 @@ pub(crate) fn refresh_logic_control(
 /// would make the freshly defaulted controller report `hasCommand()` and
 /// permanently lock the unit out of `isLogicControllable()`.
 pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
+    clear_replaced_controller(world, unit_id);
+    let Some(snapshot) = world.enemies.get(&unit_id).map(|unit| unit.clone()) else {
+        return;
+    };
+    let default = default_unit_authority(world, &snapshot);
+    if let Some(mut live) = world.enemies.get_mut(&unit_id) {
+        if !matches!(live.authority, UnitAuthority::Player { .. }) {
+            live.authority = default;
+        }
+    }
+}
+
+fn clear_controller_memory(world: &DynamicWorld, unit_id: i32) {
+    world.game_state.extras.builders.remove(&unit_id);
+    world.mono_mining_targets.remove(&unit_id);
+    if let Some(mut weapons) = world.game_state.extras.weapons.get_mut(&unit_id) {
+        // A new AI must acquire its own target. The physical mounts
+        // and any in-progress volleys stay on the body.
+        weapons.tracking = Default::default();
+        weapons.guidance = Default::default();
+        weapons.support = Default::default();
+        weapons.turning_away = false;
+    }
     clear_transient_logic_orders(world, unit_id);
+}
+
+pub(super) fn clear_replaced_controller(world: &DynamicWorld, unit_id: i32) {
+    clear_controller_memory(world, unit_id);
     let default_command = world
         .enemies
         .get(&unit_id)
@@ -365,7 +441,6 @@ pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
         order.payload_cooldown = 0.0;
         order.command = default_command;
     }
-    reset_unit_authority(world, unit_id);
 }
 
 /// Whether a command packet may still reach this unit's order state — the
@@ -380,7 +455,14 @@ pub(crate) fn release_logic_control(world: &DynamicWorld, unit_id: i32) {
 /// Safe to call while holding an `enemies` read guard: neither branch takes
 /// a conflicting write lock.
 pub(crate) fn unit_command_ai_reachable(world: &DynamicWorld, unit: &EnemyUnit) -> bool {
-    !matches!(unit.authority, UnitAuthority::Player { .. }) && !unit_bound_to_logic(world, unit.id)
+    !matches!(
+        unit.authority,
+        UnitAuthority::Player { .. } | UnitAuthority::Logic { .. }
+    ) && super::unit_uses_command_ai(Some(world), unit)
+        && !world
+            .unit_orders
+            .get(&unit.id)
+            .is_some_and(|order| order.target_kind >= 6)
 }
 
 pub(crate) fn fresh_command_order(unit_id: i32, command: u8) -> UnitOrder {

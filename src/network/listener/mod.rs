@@ -1,7 +1,13 @@
 use crate::network::codec::{read_packet, write_tcp_packet, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE};
-use crate::network::packets::Packet;
+use crate::network::packets::{KickReason, Packet};
 use crate::state::administration::Administration;
+mod chat;
+mod votes;
+use crate::network::wire::encode::player_message_frame;
 use crate::state::game_state::{GameMode, GameState};
+#[cfg(test)]
+pub(crate) use chat::handle_client_command;
+pub(crate) use chat::{receive_chat, ChatAction};
 use dashmap::DashMap;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -15,10 +21,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tracing::{debug, error, info, warn};
+pub(crate) use votes::expire_vote;
 
 use crate::network::buildings::{
-    config as building_config, placement as building_placement, power as power_nodes, reactor,
-    sandbox::SandboxSystem,
+    config as building_config, placement as building_placement, reactor, sandbox::SandboxSystem,
 };
 // P2: block snapshot codecs live in the snapshot domain; re-export the
 // public entry points so existing callers and integration tests keep
@@ -31,26 +37,25 @@ pub use crate::network::buildings::snapshot::{
     encode_directional_unloader_sync, encode_door_sync, encode_drill_sync, encode_duct_router_sync,
     encode_duct_sync, encode_dynamic_tile_sync, encode_factory_snapshot_tiles,
     encode_force_projector_sync, encode_generic_crafter_sync, encode_heat_source_sync,
-    encode_heater_generator_sync, encode_item_bridge_sync, encode_item_logistics_sync,
-    encode_item_source_sync, encode_junction_sync, encode_launch_pad_sync, encode_light_sync,
-    encode_liquid_block_sync, encode_liquid_bridge_sync, encode_liquid_only_base_sync,
-    encode_liquid_source_sync, encode_logic_display_sync, encode_logic_processor_sync,
-    encode_mass_driver_sync, encode_memory_sync, encode_mender_sync, encode_message_sync,
-    encode_overdrive_sync, encode_payload_block_base_sync, encode_payload_build_sync,
-    encode_payload_constructor_sync, encode_payload_conveyor_sync,
-    encode_payload_deconstructor_sync, encode_payload_loader_sync, encode_payload_mass_driver_sync,
-    encode_power_generator_sync, encode_power_liquid_base_sync, encode_power_node_sync,
-    encode_radar_sync, encode_reconstructor_sync, encode_regen_projector_sync,
-    encode_separator_sync, encode_shield_sync, encode_shield_wall_sync, encode_shock_mine_sync,
-    encode_shockwave_tower_sync, encode_simple_items_sync, encode_simple_power_sync,
-    encode_simple_wall_sync, encode_stack_conveyor_sync, encode_storage_sync, encode_switch_sync,
+    encode_item_bridge_sync, encode_item_logistics_sync, encode_item_source_sync,
+    encode_junction_sync, encode_launch_pad_sync, encode_light_sync, encode_liquid_block_sync,
+    encode_liquid_bridge_sync, encode_liquid_only_base_sync, encode_liquid_source_sync,
+    encode_logic_display_sync, encode_logic_processor_sync, encode_mass_driver_sync,
+    encode_memory_sync, encode_mender_sync, encode_message_sync, encode_overdrive_sync,
+    encode_payload_block_base_sync, encode_payload_build_sync, encode_payload_constructor_sync,
+    encode_payload_conveyor_sync, encode_payload_deconstructor_sync, encode_payload_loader_sync,
+    encode_payload_mass_driver_sync, encode_power_generator_sync, encode_power_liquid_base_sync,
+    encode_power_node_sync, encode_radar_sync, encode_reconstructor_sync,
+    encode_regen_projector_sync, encode_separator_sync, encode_shield_sync,
+    encode_shield_wall_sync, encode_shock_mine_sync, encode_shockwave_tower_sync,
+    encode_simple_items_sync, encode_simple_power_sync, encode_simple_wall_sync,
+    encode_stack_conveyor_sync, encode_storage_sync, encode_switch_sync,
     encode_turret_rotation_sync, encode_turret_sync, encode_unit_assembler_sync,
     encode_unit_cargo_loader_sync, encode_unit_cargo_unload_point_sync, encode_unit_factory_sync,
-    encode_variable_reactor_sync, encode_wall_crafter_sync, generic_crafter_time,
-    is_batch_snapshot_supported, is_block_snapshot_supported, is_core_block,
-    is_pickup_payload_supported, is_simple_liquid_snapshot, is_snapshot_item_turret,
-    power_node_links, turret_snapshot_rotation, valid_logic_config, write_liquid_module,
-    write_primary_liquid_module,
+    encode_wall_crafter_sync, generic_crafter_time, is_batch_snapshot_supported,
+    is_block_snapshot_supported, is_core_block, is_pickup_payload_supported,
+    is_simple_liquid_snapshot, is_snapshot_item_turret, power_node_links, valid_logic_config,
+    write_liquid_module, write_primary_liquid_module,
 };
 use crate::network::combat::*;
 pub use crate::network::decoders::{
@@ -77,17 +82,15 @@ pub use crate::network::session::send_state_snapshot;
 pub use crate::network::session::{
     encode_all_player_snapshots, handle_tcp, read_frame, replay_dynamic_tiles,
     replay_pending_breaks, replay_pending_builds, send_all_player_snapshots, send_generated_packet,
-    send_generated_packet_prefer_udp, send_player_spawn, send_world_stream, spawn_team_projectile,
-    update_player_combat, world_stream_frames,
+    send_generated_packet_prefer_udp, send_player_spawn, send_world_stream, world_stream_frames,
 };
 pub use crate::network::simulation::{
     simulate_aegires_energy_fields, simulate_allied_oxynoe_repair, simulate_allied_units,
-    simulate_assist_units, simulate_builder_units, simulate_enemy_point_defense,
-    simulate_enemy_statuses, simulate_generators, simulate_impact_reactors, simulate_logic,
-    simulate_logic_build, simulate_logic_fire, simulate_logic_mining, simulate_mass_drivers,
-    simulate_mono_mining, simulate_payload_carriers, simulate_payload_constructors,
-    simulate_payload_conveyors, simulate_payload_deconstructors, simulate_payload_loaders,
-    simulate_payload_mass_drivers, simulate_pvp_player_damage, simulate_reactors_with_network,
+    simulate_enemy_point_defense, simulate_enemy_statuses, simulate_generators,
+    simulate_impact_reactors, simulate_logic, simulate_logic_fire, simulate_logic_mining,
+    simulate_mass_drivers, simulate_mono_mining, simulate_payload_carriers,
+    simulate_payload_constructors, simulate_payload_conveyors, simulate_payload_deconstructors,
+    simulate_payload_loaders, simulate_payload_mass_drivers, simulate_reactors_with_network,
     simulate_support_units, simulate_unit_collisions, simulate_unit_elevation,
     simulate_waves_and_enemies, simulation_delta_for_tps, simulation_delta_from_elapsed,
     spawn_world_simulation, update_pvp_auto_pause,
@@ -150,8 +153,8 @@ pub(crate) use crate::network::wire::unit_control::{
 
 pub(crate) use crate::network::wire::client_snapshot::{
     apply_client_snapshot, apply_controlled_client_snapshot, client_snapshot_applies,
-    client_snapshot_applies_build_plans, client_snapshot_id_is_new, client_snapshot_unit_matches,
-    mine_result, raw_mine_result, update_mining,
+    client_snapshot_applies_build_plans, client_snapshot_is_current, client_snapshot_unit_matches,
+    mine_result, raw_mine_result,
 };
 
 pub(crate) use crate::network::wire::auth::{
@@ -198,7 +201,6 @@ pub(crate) const UDP_KEEPALIVE: std::time::Duration = std::time::Duration::from_
 /// `Administration.Config.packetSpamLimit` default and `Ratekeeper` window
 /// used by `ArcNetProvider.received` (`allow(3000, packetSpamLimit)`).
 pub(crate) const PACKET_SPAM_WINDOW_MS: u64 = 3000;
-pub(crate) const PACKET_SPAM_LIMIT: u32 = 300;
 
 /// The world stream a joining client receives: the template with the live team
 /// build plans and the live rules spliced in.
@@ -210,6 +212,38 @@ use crate::network::buildings::construction::{
     refund_requirements, remove_team_plan, remove_team_plan_from, schedule_break, schedule_build,
     simulate_breaks, simulate_constructions,
 };
+
+/// ArcNetProvider shares the five replies per address between LAN
+/// multicast and direct UDP discovery. Keep the table bounded under churn.
+struct DiscoveryWindow {
+    started: std::time::Instant,
+    replies: HashMap<IpAddr, u8>,
+}
+
+impl DiscoveryWindow {
+    fn new() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            replies: HashMap::new(),
+        }
+    }
+
+    fn allow(&mut self, ip: IpAddr, now: std::time::Instant) -> bool {
+        if now.duration_since(self.started) > std::time::Duration::from_secs(1) {
+            self.started = now;
+            self.replies.clear();
+        }
+        if self.replies.len() >= 8192 && !self.replies.contains_key(&ip) {
+            return false;
+        }
+        let replies = self.replies.entry(ip).or_default();
+        if *replies >= 5 {
+            return false;
+        }
+        *replies += 1;
+        true
+    }
+}
 
 pub struct NetworkListener {
     pub port: u16,
@@ -295,7 +329,7 @@ impl NetworkListener {
         info!("ArcNet TCP/UDP server listening on {}", addr);
 
         let connections = Arc::new(DashMap::<i32, PendingConnection>::new());
-        let (network_template, map_name) = if let Some(path) = &self.map_path {
+        let (network_template, map_name, source_save) = if let Some(path) = &self.map_path {
             let msav = std::fs::read(path)?;
             let template = crate::engine::world_stream::replace_map_from_msav(
                 include_bytes!("../../dummy_world.dat"),
@@ -317,11 +351,12 @@ impl NetworkListener {
                 meta.width,
                 meta.height
             );
-            (template, map_name)
+            (template, map_name, Some(msav))
         } else {
             (
-                include_bytes!("../../dummy_world.dat").to_vec(),
+                crate::engine::world_stream::embedded_map_template()?,
                 self.state.map_name.read().clone(),
+                None,
             )
         };
         *self.state.map_name.write() = map_name.clone();
@@ -333,7 +368,16 @@ impl NetworkListener {
         )?;
         let width = world.width;
         let height = world.height;
+        let has_checkpoint = self.save_path.is_file();
         let loaded = load_tiles(&self.save_path, Some((width, height)))?;
+        // The map template contains buildings. Units and puddles use the
+        // separate entities region, superseded by an existing checkpoint.
+        if !has_checkpoint {
+            if let Some(msav) = source_save.as_deref() {
+                crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
+            }
+        }
+        drop(source_save);
         let active_map_name = self.state.map_name.read().clone();
         if let Some(saved_map_name) = &loaded.map_name {
             if saved_map_name != &active_map_name {
@@ -350,32 +394,17 @@ impl NetworkListener {
                 "legacy save has no map identity; use a new --save-file for the selected MSAV",
             )));
         }
+        crate::network::wire::persistence::apply_loaded_tiles(&world, &loaded);
         apply_loaded_team_cores(&world, &loaded);
         apply_loaded_team_items(&world, &loaded);
         apply_loaded_wave_rules(&world, &loaded);
         apply_wave_rules_overrides(&world, &self.admin);
         if let Some(simulation_time) = loaded.simulation_time {
-            *self.state.simulation_time.write() = simulation_time;
+            self.state.simulation_time.restore(simulation_time);
         }
-        for (name, value) in &loaded.logic_flags {
-            world.logic_flags.insert(name.clone(), *value);
-        }
-        // Authoritative puddles (revision 14, round 73): restored with their
-        // stable entity ids so clients that rejoin see the same puddle
-        // entities; the allocator advances past the loaded ids.
-        for puddle in &loaded.puddles {
-            world.puddles.restore(
-                puddle.position,
-                crate::network::buildings::puddles::PuddleState {
-                    entity_id: puddle.entity_id,
-                    liquid: puddle.liquid,
-                    amount: puddle.amount,
-                    accepting: 0.0,
-                    spread_mask: 0b1111,
-                    update_time: 0.0,
-                },
-            );
-        }
+        crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
+        crate::network::wire::persistence::apply_loaded_fires(&world, &loaded.fires);
+        crate::network::wire::weather::restore_checkpoint(&world, loaded.weather);
         *world.game_state.game_stats.write() = loaded.game_stats;
         if let Some(items) = loaded.core_items {
             *world.game_state.core_items.write() = items.clone();
@@ -389,15 +418,14 @@ impl NetworkListener {
             *world.game_state.wave_time.write() = wave_time;
             *self.state.wave_time.write() = wave_time;
         }
-        if let Some(core_health) = loaded.core_health {
-            *world.game_state.core_health.write() = core_health;
-            *self.state.core_health.write() = core_health;
-        }
         // Game-over is ephemeral runtime state (like the official server,
         // which does not serialize state.gameOver): a restart always boots
         // a live game. The persisted `game_over` field (if present in old
         // saves) is deliberately ignored on load.
         for enemy in loaded.enemies {
+            // A persisted player controller references a session-local ID.
+            // No sessions exist at startup, so restore the unit's own AI.
+            let stale_player = matches!(enemy.authority, UnitAuthority::Player { .. });
             world.next_enemy_id.store(
                 world
                     .next_enemy_id
@@ -407,6 +435,9 @@ impl NetworkListener {
             );
             let enemy_id = enemy.id;
             world.enemies.insert(enemy_id, enemy);
+            if stale_player {
+                crate::network::units::reset_unit_authority(&world, enemy_id);
+            }
             world.register_unit_group(enemy_id);
         }
         world
@@ -441,56 +472,26 @@ impl NetworkListener {
                 }
             }
         }
-        if loaded.core_health.is_none() {
-            *world.game_state.core_health.write() = world.core_max_health;
-            *self.state.core_health.write() = world.core_max_health;
-        }
-        let saved_base_health: HashMap<_, _> = loaded
-            .base_building_health
-            .iter()
-            .map(|entry| (entry.position, entry.health))
-            .collect();
-        for template in &world.base_building_templates {
-            let destroyed = loaded
-                .tiles
-                .get(&template.position)
-                .is_some_and(|tile| tile.block == 0);
-            if !destroyed {
-                let maximum = crate::game::content::block_health(template.block);
-                let health = saved_base_health
-                    .get(&template.position)
-                    .copied()
-                    .filter(|health| (0.0..=maximum).contains(health))
-                    .unwrap_or(template.health)
-                    .clamp(f32::MIN_POSITIVE, maximum);
-                world.base_buildings.insert(
-                    template.position,
-                    BaseBuildingState {
-                        health,
-                        inventory: Vec::new(),
-                        ..template.clone()
-                    },
-                );
-            }
-        }
-        // Saved dynamic entries override the map template, while untouched map
-        // buildings (including their decoded modules) remain present.
-        for entry in loaded.tiles.iter() {
-            world.tiles.insert(*entry.key(), entry.value().clone());
-        }
-        // Saved links/configs may come from an older server revision or a map
-        // whose reverse PowerModule edge was incomplete. Repair them before
-        // the simulation or the first client can observe the world.
-        power_nodes::normalize_power_links(&world);
-        if crate::network::core_inventory::clamp_core_inventories(&world) {
+        if crate::network::core_inventory::normalize_loaded_inventories(
+            &world,
+            loaded.core_team_order.is_some(),
+        ) {
             info!("Clamped persisted core inventory to the loaded core topology");
             world.persistence_dirty.store(true, Ordering::Relaxed);
         }
-        *world.team_build_plans.write() = loaded.team_build_plans;
-        // Pending construction progress is intentionally transient and is not
-        // present in the checkpoint. Its persisted TeamPlans half cannot be
-        // resumed safely, so discard it instead of publishing immortal ghosts.
-        cancel_transient_world_actions(&world);
+        if has_checkpoint {
+            world.restore_payload_ids();
+            world.restore_assembler_drones(loaded.assembler_drones);
+            *world.team_build_plans.write() = loaded.team_build_plans;
+        }
+        // Only materialized ConstructBlocks carry resumable work. Never
+        // restore a builder session or continue construction on its own.
+        *world.strategy.markers.write() = loaded.markers;
+        if let Some(fog) = loaded.static_fog {
+            *world.strategy.fog.write() = fog;
+        }
+        crate::network::fog::update(&world, 3.);
+        crate::network::simulation::remaining::restore_pending_from_construct(&world);
         let control_receiver = self.control_receiver.lock().take().ok_or_else(|| {
             Error::new(ErrorKind::AlreadyExists, "network listener already started")
         })?;
@@ -507,8 +508,9 @@ impl NetworkListener {
             self.tps,
             self.admin.clone(),
         );
-        self.spawn_udp(udp.clone(), connections.clone());
-        self.spawn_multicast_discovery();
+        let discovery = Arc::new(parking_lot::Mutex::new(DiscoveryWindow::new()));
+        self.spawn_udp(udp.clone(), connections.clone(), discovery.clone());
+        self.spawn_multicast_discovery(discovery);
         self.spawn_tcp(tcp, connections, store, udp, std_udp);
         Ok(())
     }
@@ -519,7 +521,7 @@ impl NetworkListener {
         self.start().await
     }
 
-    fn spawn_multicast_discovery(&self) {
+    fn spawn_multicast_discovery(&self, discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>) {
         const MULTICAST_GROUP: std::net::Ipv4Addr = std::net::Ipv4Addr::new(227, 2, 7, 7);
         const MULTICAST_PORT: u16 = 20151;
 
@@ -570,7 +572,11 @@ impl NetworkListener {
                         continue;
                     }
                 };
-                if len > 0 {
+                if len > 0
+                    && discovery
+                        .lock()
+                        .allow(source.ip(), std::time::Instant::now())
+                {
                     let response = encode_server_info(&info, &state, &admin, port);
                     if let Err(err) = tokio_socket.send_to(&response, source).await {
                         warn!(
@@ -583,7 +589,12 @@ impl NetworkListener {
         });
     }
 
-    fn spawn_udp(&self, socket: Arc<UdpSocket>, connections: Arc<DashMap<i32, PendingConnection>>) {
+    fn spawn_udp(
+        &self,
+        socket: Arc<UdpSocket>,
+        connections: Arc<DashMap<i32, PendingConnection>>,
+        discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>,
+    ) {
         let state = self.state.clone();
         let admin = self.admin.clone();
         let info = self.server_info.clone();
@@ -602,6 +613,12 @@ impl NetworkListener {
                 if len >= 2 && buf[0] as i8 == FRAMEWORK_MESSAGE_ID {
                     match buf[1] {
                         DISCOVER_HOST => {
+                            if !discovery
+                                .lock()
+                                .allow(source.ip(), std::time::Instant::now())
+                            {
+                                continue;
+                            }
                             let response = encode_server_info(&info, &state, &admin, port);
                             if let Err(err) = socket.send_to(&response, source).await {
                                 warn!(
@@ -620,6 +637,9 @@ impl NetworkListener {
                                     );
                                 }
                                 RegisterUdpOutcome::AlreadyBound => {}
+                                RegisterUdpOutcome::QueueUnavailable => {
+                                    warn!("Could not enqueue UDP confirmation for {}", id);
+                                }
                                 RegisterUdpOutcome::UnknownId | RegisterUdpOutcome::IpMismatch => {
                                     warn!(
                                         "Rejected invalid UDP registration {} from {}",
@@ -652,7 +672,6 @@ impl NetworkListener {
         udp_socket: Arc<UdpSocket>,
         std_udp: Arc<std::net::UdpSocket>,
     ) {
-        let state = self.state.clone();
         let admin = self.admin.clone();
         tokio::spawn(async move {
             loop {
@@ -665,7 +684,8 @@ impl NetworkListener {
                 };
 
                 let ip = peer.ip().to_string();
-                if admin.is_dos_blacklisted(&ip) || admin.banned_ips.contains(&ip) {
+                // Ordinary bans receive a typed kick after ArcNet registration.
+                if admin.is_dos_blacklisted(&ip) {
                     warn!("Rejected banned client {}", peer);
                     continue;
                 }
@@ -694,12 +714,11 @@ impl NetworkListener {
                         critical_drops: Arc::new(AtomicU64::new(0)),
                         last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
                         last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+                        disconnect: tokio::sync::watch::Sender::new(None),
                         outbound_queued: Arc::new(AtomicU64::new(0)),
                     },
                 );
-                state.players_count.fetch_add(1, Ordering::Relaxed);
                 let task_connections = connections.clone();
-                let task_state = state.clone();
                 let task_admin = admin.clone();
                 let teardown_admin = admin.clone();
                 let task_store = store.clone();
@@ -729,51 +748,19 @@ impl NetworkListener {
                     // Resolve the current world so a hot-swapped map is cleaned
                     // against its own player tables.
                     let task_world = task_store.load();
-                    let player_id = 1_000_000i32.wrapping_add(id);
+                    let player_id = player_id_for_connection(id);
                     let unit_id = task_world
                         .player_sessions
                         .iter()
                         .find_map(|session| (session.id == player_id).then_some(*session.key()))
-                        .unwrap_or(2_000_000i32.wrapping_add(id));
-                    if let Some((_, mut session)) = task_world.player_sessions.remove(&unit_id) {
-                        if let Ok(frames) = encode_player_disconnect_frames(&session) {
-                            for frame in frames {
-                                broadcast(&task_connections, frame);
-                            }
-                        }
-                        // Forget this session's console row only. A reconnect
-                        // with the same UUID already replaced the registry
-                        // entry; unregistering blindly would drop the new
-                        // player when this TCP task finally times out.
-                        if teardown_admin
-                            .find_connected_by_uuid(&session.uuid)
-                            .is_some_and(|connected| connected.player_id == session.id)
-                        {
-                            teardown_admin.unregister_connection(&session.uuid);
-                        }
-                        // PlayerComp.remove() calls clearUnit(), including the
-                        // exact incoming-save/old-restore transition.
-                        if matches!(session.controlled_unit, ControlledUnit::Standard(_)) {
-                            crate::network::buildings::plans::pause_player_build_queue(
-                                &task_world,
-                                &session,
-                            );
-                            crate::network::units::switch_player_unit(
-                                &task_world,
-                                &mut session,
-                                None,
-                            );
-                        } else {
-                            crate::network::buildings::plans::pause_player_build_queue(
-                                &task_world,
-                                &session,
-                            );
-                        }
-                    }
-                    if task_world.players.remove(&unit_id).is_some() {
-                        task_world.persistence_dirty.store(true, Ordering::Relaxed);
-                    }
-                    task_state.players_count.fetch_sub(1, Ordering::Relaxed);
+                        .unwrap_or(initial_unit_for_connection(id));
+                    crate::network::session::release_player(
+                        &task_world,
+                        &task_connections,
+                        &teardown_admin,
+                        player_id,
+                        unit_id,
+                    );
                 });
             }
         });
@@ -781,12 +768,17 @@ impl NetworkListener {
 }
 
 /// Arc `Server.generateId`: `Rand.nextInt()` until the id is unused in
-/// pending/active connections. 0 is skipped so RegisterTCP never looks like
-/// an unset connectionID (the 158.1 client treats that as the handshake id).
+/// pending/active connections. Keep the handshake and the two derived
+/// entity references distinct from the protocol's unset values.
 pub(crate) fn allocate_connection_id(connections: &DashMap<i32, PendingConnection>) -> i32 {
     loop {
         let id: i32 = rand::random();
-        if id != 0 && !connections.contains_key(&id) {
+        if id != 0
+            && id != -1
+            && !matches!(player_id_for_connection(id), 0 | -1)
+            && !matches!(initial_unit_for_connection(id), 0 | -1)
+            && !connections.contains_key(&id)
+        {
             return id;
         }
     }
@@ -796,6 +788,7 @@ pub(crate) fn allocate_connection_id(connections: &DashMap<i32, PendingConnectio
 pub(crate) enum RegisterUdpOutcome {
     Bound,
     AlreadyBound,
+    QueueUnavailable,
     UnknownId,
     /// Kept so the match at the RegisterUDP dispatch site documents the
     /// historical NAT-rejection path; vanilla ArcNet never emits this.
@@ -817,18 +810,17 @@ pub(crate) fn apply_register_udp(
     // ArcNet Server.RegisterUDP binds whatever address presents the matching
     // connection id (Server.java 293-312). Checking TCP IP here rejected
     // NAT/symmetric-NAT clients vanilla accepts.
-    {
-        let mut endpoint = connection.udp_endpoint.write();
-        if endpoint.is_some() {
-            return RegisterUdpOutcome::AlreadyBound;
-        }
-        *endpoint = Some(source);
+    let mut endpoint = connection.udp_endpoint.write();
+    if endpoint.is_some() {
+        return RegisterUdpOutcome::AlreadyBound;
     }
-    enqueue_outbound(
-        &connection,
-        framework_registration(REGISTER_UDP, 0).to_vec(),
-        true,
-    );
+    // Make the confirmation the first queued TCP frame. Concurrent
+    // broadcasts can only observe the endpoint once that frame is queued.
+    let ack = framework_registration(REGISTER_UDP, 0).to_vec();
+    if !crate::network::outbound::queue_tcp(&connection, ack, true) {
+        return RegisterUdpOutcome::QueueUnavailable;
+    }
+    *endpoint = Some(source);
     RegisterUdpOutcome::Bound
 }
 
@@ -898,349 +890,18 @@ pub(crate) fn valid_client_noop_payload(id: u8, payload: &[u8]) -> bool {
     }
 }
 
-/// P1 (SOL-011): sends one generated frame preferring the client's
-/// registered UDP endpoint (the unreliable transport). The UDP datagram
-/// uses the same ArcNet `PacketSerializer` layout as TCP minus the TCP
-/// length prefix: `[b id][s payload_len][b compress][payload]` (verified
-/// against `ArcNetProvider$PacketSerializer.write` and `UdpConnection.send`
-/// in desktop 158.1). Falls back to the TCP writer when the endpoint is not
-/// registered or the send fails, so a UDP-less client or a lost datagram
-/// never loses the frame.
-/// Sends a plain formatted message (SendMessageCallPacket 91) to a single
-/// player's connection (used for command responses like the official
-/// `player.sendMessage(...)`).
+/// Player.sendMessage uses the three-field RPC even for private system
+/// replies, with no unformatted text and a null sender.
 pub(crate) fn send_message_to_player(
     connections: &DashMap<i32, PendingConnection>,
     player_id: i32,
     message: &str,
 ) {
-    let Ok(payload) = encode_typeio_string(message) else {
+    let Ok(frame) = player_message_frame(message, None, None) else {
         return;
     };
-    let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) else {
-        return;
-    };
-    // player_id == 1_000_000 + connection_id
-    if let Some(connection) = connections.get(&(player_id - 1_000_000)) {
+    if let Some(connection) = connections.get(&connection_for_player(player_id)) {
         enqueue_outbound(&connection, frame, false);
-    }
-}
-
-/// `mindustry.core.NetClient.chat`: rate limit is `chatRate.allow(2000,
-/// Config.chatSpamLimit)` — at most chatSpamLimit(2) messages per 2000 ms.
-/// Official netServer.clientCommands (NetServer.java registerCommands):
-/// `help`, `t` (team chat), `a` (admin chat), `sync`, `votekick`, `vote`.
-/// The port implements team chat, admin chat, help, sync (best-effort) and a
-/// minimal votekick with cooldown and vote counting.
-pub(crate) fn handle_client_command(
-    world: &DynamicWorld,
-    connections: &DashMap<i32, PendingConnection>,
-    player: &mut SessionPlayer,
-    message: &str,
-    admin: &crate::state::administration::Administration,
-) {
-    let mut parts = message[1..].splitn(2, ' ');
-    let command = parts.next().unwrap_or("").to_ascii_lowercase();
-    let args = parts.next().unwrap_or("");
-    let admin_flag = player.admin;
-    let team = world
-        .player_profiles
-        .get(&player.uuid)
-        .map(|profile| profile.team)
-        .unwrap_or(1);
-    match command.as_str() {
-        "t" | "teamchat" => {
-            // Send to players on the same team (PvP).
-            let raw = format!(
-                "[#2ad4d6]<T> [coral][[{}[coral]]:[white] {}",
-                player.name, args
-            );
-            let Ok(payload) = encode_typeio_string(&raw) else {
-                return;
-            };
-            let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) else {
-                return;
-            };
-            for entry in connections.iter() {
-                let player_id = 1_000_000 + *entry.key();
-                let same_team = world
-                    .player_profiles
-                    .iter()
-                    .any(|profile| profile.player_id == player_id && profile.team == team);
-                if same_team {
-                    enqueue_outbound(entry.value(), frame.clone(), false);
-                }
-            }
-        }
-        "a" | "adminchat" => {
-            if !admin_flag {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]You must be an admin to use this command.",
-                );
-                return;
-            }
-            let raw = format!(
-                "[#ffd37e]<A> [coral][[{}[coral]]:[white] {}",
-                player.name, args
-            );
-            let Ok(payload) = encode_typeio_string(&raw) else {
-                return;
-            };
-            let Ok(frame) = frame_generated_packet(SEND_MESSAGE_PACKET_ID, &payload, false) else {
-                return;
-            };
-            for entry in connections.iter() {
-                let player_id = 1_000_000 + *entry.key();
-                let session_admin = world
-                    .player_sessions
-                    .iter()
-                    .any(|session| session.id == player_id && session.admin);
-                if session_admin {
-                    enqueue_outbound(entry.value(), frame.clone(), false);
-                }
-            }
-        }
-        "help" => {
-            send_message_to_player(
-                connections,
-                player.id,
-                "[orange]-- Commands --\n[orange] /t <msg>[white] - team chat\n[orange] /a <msg>[white] - admin chat\n[orange] /votekick <player> <reason>[white] - vote to kick\n[orange] /vote <y/n>[white] - vote\n[orange] /sync[white] - re-sync world\n[orange] /help[white] - this list",
-            );
-        }
-        "sync" => {
-            let now = std::time::Instant::now();
-            if now.duration_since(player.last_shot).as_secs() < 5 {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]You may only /sync every 5 seconds.",
-                );
-                return;
-            }
-            player.last_shot = now;
-            send_message_to_player(
-                connections,
-                player.id,
-                "[lightgray]World synchronization requested.",
-            );
-        }
-        "votekick" => {
-            // Official NetServer votekick: >=3 players, target by name or
-            // #id, reason required, 5-minute per-player cooldown, no
-            // self/admin/local/other-team targets, votes start with +1.
-            if connections.len() < 3 {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]At least 3 players are needed to start a votekick.",
-                );
-                return;
-            }
-            if world.votekick_target.read().is_some() {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]A vote is already in progress.",
-                );
-                return;
-            }
-            let mut parts = args.split_whitespace();
-            let target = parts.next().unwrap_or("");
-            let reason = parts.collect::<Vec<_>>().join(" ");
-            if target.is_empty() {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[orange]Players to kick: use /votekick <name> <reason>",
-                );
-                return;
-            }
-            if reason.is_empty() {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[orange]You need a valid reason to kick the player. Add a reason after the player name.",
-                );
-                return;
-            }
-            // Per-player cooldown (official voteCooldown = 5 minutes).
-            let now = std::time::Instant::now();
-            let on_cooldown = world
-                .votekick_cooldowns
-                .get(&player.uuid)
-                .is_some_and(|last| now.duration_since(*last).as_secs() < 5 * 60);
-            if on_cooldown {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]You must wait 5 minutes between votekicks.",
-                );
-                return;
-            }
-            // Find the target connection by name.
-            let target_lower = target.to_lowercase();
-            let target_found = connections.iter().any(|entry| {
-                entry
-                    .player_name
-                    .read()
-                    .as_ref()
-                    .is_some_and(|name| name.to_lowercase() == target_lower)
-            });
-            if !target_found {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    &format!("[scarlet]No player [orange]'{}'[scarlet] found.", target),
-                );
-                return;
-            }
-            world.votekick_target.write().replace(target.to_string());
-            world
-                .votekick_votes
-                .store(1, std::sync::atomic::Ordering::Relaxed);
-            world.votekick_voters.clear();
-            world.votekick_voters.insert(player.uuid.clone(), 1);
-            world.votekick_cooldowns.insert(player.uuid.clone(), now);
-            send_message_to_player(
-                connections,
-                player.id,
-                &format!(
-                    "[lightgray]Reason:[orange] {reason}[lightgray]. Vote started for [orange]{}[lightgray]. Type /vote y or /vote n.",
-                    target
-                ),
-            );
-        }
-        "vote" => {
-            let choice = args.trim().to_ascii_lowercase();
-            let Some(target) = world.votekick_target.read().clone() else {
-                send_message_to_player(
-                    connections,
-                    player.id,
-                    "[scarlet]Nobody is being voted on.",
-                );
-                return;
-            };
-            match choice.as_str() {
-                "c" | "cancel" => {
-                    // Admins can cancel the vote (official /vote c).
-                    if admin_flag {
-                        *world.votekick_target.write() = None;
-                        world
-                            .votekick_votes
-                            .store(0, std::sync::atomic::Ordering::Relaxed);
-                        world.votekick_voters.clear();
-                        send_message_to_player(
-                            connections,
-                            player.id,
-                            &format!(
-                                "[lightgray]Vote canceled by admin [orange]{}[lightgray].",
-                                player.name
-                            ),
-                        );
-                    } else {
-                        send_message_to_player(
-                            connections,
-                            player.id,
-                            "[scarlet]Only admins can cancel the vote.",
-                        );
-                    }
-                }
-                "y" | "yes" => {
-                    if world
-                        .votekick_voters
-                        .insert(player.uuid.clone(), 1)
-                        .is_some()
-                    {
-                        send_message_to_player(
-                            connections,
-                            player.id,
-                            "[scarlet]You've already voted. Sit down.",
-                        );
-                        return;
-                    }
-                    let votes = world
-                        .votekick_votes
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                        + 1;
-                    let required = 2 + if connections.len() > 4 { 1 } else { 0 };
-                    if votes >= required {
-                        *world.votekick_target.write() = None;
-                        world
-                            .votekick_votes
-                            .store(0, std::sync::atomic::Ordering::Relaxed);
-                        world.votekick_voters.clear();
-                        let target_lower = target.to_lowercase();
-                        for entry in connections.iter() {
-                            let name_matches = entry
-                                .player_name
-                                .read()
-                                .as_ref()
-                                .is_some_and(|name| name.to_lowercase() == target_lower);
-                            if name_matches {
-                                if let Ok(frame) = kick_reason_frame(11) {
-                                    // vote
-                                    enqueue_outbound(entry.value(), frame, true);
-                                }
-                                // M4: official VoteSession kicks with
-                                // `Player.kick(KickReason.vote,
-                                // kickDuration*1000)` where kickDuration =
-                                // 3600 s (NetServer bytecode offsets 89-94 +
-                                // VoteSession.lambda$checkPass$2), registering
-                                // a one-hour recentKick cooldown.
-                                let uuid = world
-                                    .player_sessions
-                                    .iter()
-                                    .find(|session| {
-                                        session.value().name.to_lowercase() == target_lower
-                                    })
-                                    .map(|session| session.value().uuid.clone());
-                                if let Some(uuid) = uuid {
-                                    admin.handle_kicked(
-                                        &uuid,
-                                        &entry.value().ip.to_string(),
-                                        std::time::Duration::from_secs(3600),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                "n" | "no" => {
-                    if world
-                        .votekick_voters
-                        .insert(player.uuid.clone(), -1)
-                        .is_some()
-                    {
-                        send_message_to_player(
-                            connections,
-                            player.id,
-                            "[scarlet]You've already voted. Sit down.",
-                        );
-                        return;
-                    }
-                    world
-                        .votekick_votes
-                        .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-                    send_message_to_player(connections, player.id, "[lightgray]Vote recorded.");
-                }
-                _ => {
-                    send_message_to_player(
-                        connections,
-                        player.id,
-                        "[scarlet]Vote either 'y' (yes) or 'n' (no).",
-                    );
-                }
-            }
-        }
-        _ => {
-            send_message_to_player(
-                connections,
-                player.id,
-                &format!("[scarlet]Unknown command '/{}'. Use /help.", command),
-            );
-        }
     }
 }
 
@@ -1252,8 +913,12 @@ pub(crate) fn handle_client_command(
 /// 5 recentKick, 6 nameInUse, 7 idInUse, 8 nameEmpty, 9 customClient,
 /// 10 serverClose, 11 vote, 12 typeMismatch, 13 whitelist, 14 playerLimit,
 /// 15 serverRestarting, 16 custom.
-pub(crate) fn kick_reason_frame(reason: u8) -> std::io::Result<Vec<u8>> {
-    let payload = vec![reason];
+pub(crate) fn kick_reason_frame(reason: &KickReason) -> std::io::Result<Vec<u8>> {
+    if let KickReason::Custom(message) = reason {
+        return kick_message_frame(message);
+    }
+    let mut payload = Vec::with_capacity(1);
+    reason.write(&mut payload)?;
     frame_generated_packet(KICK_2_PACKET_ID, &payload, false)
 }
 
@@ -1265,61 +930,19 @@ pub(crate) fn kick_message_frame(message: &str) -> std::io::Result<Vec<u8>> {
     frame_generated_packet(KICK_PACKET_ID, &payload, false)
 }
 
-/// Player / Syncc.writeSync entity payload, byte-aligned with the official
-/// generated Player class (mindustry/gen/Player.java). Used both by the
-/// initial EntitySnapshot (unit + player batch) and by the chat
-/// SendMessageCallPacket2 so the client renders the sender's colored name.
-pub(crate) fn encode_player_entity(
-    player: &SessionPlayer,
-    x: f32,
-    y: f32,
-    shooting: bool,
-) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-    let mut entities = Vec::new();
-    entities.write_i(player.id)?;
-    entities.write_b(PLAYER_CLASS_ID)?;
-    entities.write_bool(player.admin)?; // admin (impl-console Administration)
-    entities.write_bool(player.boosting)?;
-    entities.write_i(player.color)?;
-    entities.write_f(player.mouse_x)?;
-    entities.write_f(player.mouse_y)?;
-    entities.write_typeio_string(Some(&player.name))?;
-    entities.write_s(-1)?; // selected block
-    entities.write_i(0)?; // selected rotation
-    entities.write_bool(shooting)?;
-    entities.write_b(1)?; // team
-    entities.write_bool(false)?; // typing
-    entities.write_b(2)?; // normal unit reference
-    entities.write_i(player.unit_id)?;
-    entities.write_f(x)?;
-    entities.write_f(y)?;
-    Ok(entities)
-}
-
-/// SendMessageCallPacket2 (ID 92): TypeIO.writeString(message) +
-/// writeString(unformatted) + writeEntity(playersender). The formatted message
-/// uses the official chat format `[name] message` so the client renders the
-/// sender's colored name (NetClient.sendMessage). Falls back to the plain
-/// SendMessageCallPacket (91) if the sender cannot be located.
+/// TypeIO.writeEntity on a chat RPC is the sender's ID only. Its player
+/// body is delivered independently by EntitySnapshot.
 pub(crate) fn encode_chat_message2_frame(
     sender: &SessionPlayer,
     message: &str,
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-    // Official chatFormatter (NetServer.java:77):
-    // "[coral][[" + player.coloredName() + "[coral]]:[white] " + message
-    // where coloredName() = "[#RRGGBB]" + name. The client renders the
-    // sender's colored name from the embedded Player entity (message field)
-    // and the raw text (unformatted field).
-    let colored = format!("[#{:06X}]{}", sender.color & 0xFFFFFF, sender.name);
-    let formatted = format!("[coral][[{colored}[coral]]:[white] {message}");
-    let mut payload = Vec::new();
-    payload.write_typeio_string(Some(&formatted))?;
-    payload.write_typeio_string(Some(message))?;
-    let entity = encode_player_entity(sender, sender.x, sender.y, false)?;
-    payload.extend_from_slice(&entity);
-    frame_generated_packet(SEND_MESSAGE_2_PACKET_ID, &payload, false)
+    chat_message(sender, message, "")
+}
+
+fn chat_message(sender: &SessionPlayer, message: &str, prefix: &str) -> std::io::Result<Vec<u8>> {
+    let colored = format!("[#{:08X}]{}", sender.color as u32, sender.name);
+    let formatted = format!("{prefix}[coral][[{colored}[coral]]:[white] {message}");
+    player_message_frame(&formatted, Some(message), Some(sender.id))
 }
 
 pub fn framework_registration(kind: u8, connection_id: i32) -> [u8; 8] {
@@ -1373,11 +996,15 @@ pub(crate) fn udp_needs_keepalive(
 
 /// `Ratekeeper.allow(3000, packetSpamLimit)` for game packets. Framework
 /// KeepAlive/Ping do not count (P1-09 adversarial).
-pub(crate) fn record_inbound_game_packet(rate: &mut ChatRateLimiter, packet_data: &[u8]) -> bool {
+pub(crate) fn record_inbound_game_packet(
+    rate: &mut ChatRateLimiter,
+    packet_data: &[u8],
+    limit: u32,
+) -> bool {
     if packet_data.is_empty() || packet_data[0] as i8 == FRAMEWORK_MESSAGE_ID {
         return true;
     }
-    rate.allow(PACKET_SPAM_WINDOW_MS, PACKET_SPAM_LIMIT)
+    limit == 0 || rate.allow(PACKET_SPAM_WINDOW_MS, limit)
 }
 
 /// Framework Ping body after `read_packet`: `[b -2][b 0][i32 id][b isReply]`.
@@ -1409,6 +1036,7 @@ pub fn encode_server_info(
         GameMode::Sandbox => 1,
         GameMode::Attack => 2,
         GameMode::Pvp => 3,
+        GameMode::Editor => 4,
     });
     out.extend_from_slice(&(admin.get_player_limit() as i32).to_be_bytes());
     write_discovery_string(&mut out, &info.description, 100);

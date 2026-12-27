@@ -1,7 +1,21 @@
-//! Official 160.5 network protocol constants (packet ids).
+//! Official 160.9 network protocol constants (packet ids).
 //!
-//! Verified against official Mindustry v8 Build 160.5 desktop JAR bytecode
+//! Verified against official Mindustry v8 Build 160.9 desktop JAR bytecode
 //! and the Call.registerPackets generated registry.
+
+// ArcNet generates signed connection IDs across the entire i32 range.
+// Preserve the same mapping on either side of the signed boundary.
+pub(crate) const fn player_id_for_connection(connection: i32) -> i32 {
+    connection.wrapping_add(1_000_000)
+}
+
+pub(crate) const fn connection_for_player(player: i32) -> i32 {
+    player.wrapping_sub(1_000_000)
+}
+
+pub(crate) const fn initial_unit_for_connection(connection: i32) -> i32 {
+    connection.wrapping_add(2_000_000)
+}
 
 pub(crate) const REGISTER_UDP: u8 = 3;
 pub(crate) const REGISTER_TCP: u8 = 4;
@@ -9,7 +23,7 @@ pub(crate) const KEEP_ALIVE: u8 = 2;
 pub(crate) const DISCOVER_HOST: u8 = 1;
 pub(crate) const FRAMEWORK_PACKET_LEN: usize = 6;
 
-/// Packet ID from the generated registry bundled with desktop build 160.5.
+/// Packet ID from the generated registry bundled with desktop build 160.9.
 pub const CONNECT_CONFIRM_PACKET_ID: u8 = 34;
 
 pub(crate) const ADMIN_REQUEST_PACKET_ID: u8 = 7;
@@ -35,6 +49,7 @@ pub(crate) const PING_PACKET_ID: u8 = 84;
 pub(crate) const PING_RESPONSE_PACKET_ID: u8 = 86;
 pub(crate) const PLAYER_DISCONNECT_PACKET_ID: u8 = 88;
 pub(crate) const PLAYER_SPAWN_PACKET_ID: u8 = 89;
+pub(crate) const SPAWN_EFFECT_PACKET_ID: u8 = 140;
 pub(crate) const SEND_CHAT_PACKET_ID: u8 = 105;
 pub(crate) const SEND_MESSAGE_PACKET_ID: u8 = 106;
 pub(crate) const DEBUG_STATUS_CLIENT_PACKET_ID: u8 = 40;
@@ -48,19 +63,25 @@ pub(crate) const SET_UNIT_COMMAND_PACKET_ID: u8 = 136;
 pub(crate) const SET_UNIT_STANCE_PACKET_ID: u8 = 137;
 pub(crate) const STATE_SNAPSHOT_PACKET_ID: u8 = 141;
 pub(crate) const ENTITY_SNAPSHOT_PACKET_ID: u8 = 49;
+pub(crate) const HIDDEN_SNAPSHOT_PACKET_ID: u8 = 55;
 pub(crate) const CREATE_BULLET_PACKET_ID: u8 = 37;
 pub(crate) const UNIT_DEATH_PACKET_ID: u8 = 159;
 pub(crate) const UNIT_DESPAWN_PACKET_ID: u8 = 160;
+pub(crate) const UNIT_DESTROY_PACKET_ID: u8 = 161;
 pub(crate) const UNIT_CLEAR_PACKET_ID: u8 = 157;
 pub(crate) const UNIT_BLOCK_SPAWN_PACKET_ID: u8 = 154;
 pub(crate) const UNIT_BUILDING_CONTROL_SELECT_PACKET_ID: u8 = 155;
+pub(crate) const UNIT_SAFE_DEATH_PACKET_ID: u8 = 164;
 pub(crate) const UNIT_SPAWN_PACKET_ID: u8 = 165;
+pub(crate) const UNIT_TETHER_BLOCK_SPAWNED_PACKET_ID: u8 = 166;
 pub(crate) const UNIT_ENTERED_PAYLOAD_PACKET_ID: u8 = 162;
+pub(crate) const LANDING_PAD_LANDED_PACKET_ID: u8 = 73;
 pub(crate) const PICKED_UNIT_PAYLOAD_PACKET_ID: u8 = 83;
 pub(crate) const PICKED_BUILD_PAYLOAD_PACKET_ID: u8 = 82;
 pub(crate) const PAYLOAD_DROPPED_PACKET_ID: u8 = 81;
 pub(crate) const CONSTRUCT_FINISH_PACKET_ID: u8 = 35;
 pub(crate) const ASSEMBLER_DRONE_SPAWNED_PACKET_ID: u8 = 9;
+pub(crate) const ASSEMBLER_UNIT_SPAWNED_PACKET_ID: u8 = 10;
 pub(crate) const AUTO_DOOR_TOGGLE_PACKET_ID: u8 = 11;
 pub(crate) const SET_RULES_PACKET_ID: u8 = 127;
 pub(crate) const SET_FLAG_PACKET_ID: u8 = 113;
@@ -73,6 +94,7 @@ pub(crate) const SET_MAP_AREA_PACKET_ID: u8 = 121;
 pub(crate) const SET_OBJECTIVES_PACKET_ID: u8 = 122;
 pub(crate) const SET_OVERLAY_PACKET_ID: u8 = 123;
 pub(crate) const SET_TEAM_PACKET_ID: u8 = 128;
+pub(crate) const DESTROY_PAYLOAD_PACKET_ID: u8 = 44;
 pub(crate) const SET_TEAMS_PACKET_ID: u8 = 129;
 pub(crate) const SET_TILE_PACKET_ID: u8 = 130;
 pub(crate) const SYNC_VARIABLE_PACKET_ID: u8 = 142;
@@ -113,7 +135,7 @@ pub(crate) const UNIT_CONTROL_PACKET_ID: u8 = 158;
 pub(crate) const PLAYER_CLASS_ID: u8 = 12;
 pub(crate) const ALPHA_CLASS_ID: u8 = 0;
 pub(crate) const ALPHA_CONTENT_ID: i16 = 35;
-/// `UnitEntityLegacyBeta` / `UnitEntityLegacyGamma` classIds (compat/160.5/entities.json).
+/// `UnitEntityLegacyBeta` / `UnitEntityLegacyGamma` classIds (compat/160.9/entities.json).
 pub(crate) const BETA_CLASS_ID: u8 = 30;
 pub(crate) const GAMMA_CLASS_ID: u8 = 31;
 pub(crate) const BETA_CONTENT_ID: i16 = 36;
@@ -144,16 +166,18 @@ pub(crate) const MAP_HEIGHT: i32 = 300;
 pub(crate) const BUILD_RANGE: f32 = 220.0;
 pub(crate) const FACTORY_COMMAND_MARKER: u8 = 254;
 
-/// Packets annotated `unreliable = true` in desktop 160.5 that this server
+/// Packets annotated `unreliable = true` in desktop 160.9 that this server
 /// emits or accepts.
 pub(crate) fn packet_unreliable(packet_id: u8) -> bool {
     matches!(
         packet_id,
         ENTITY_SNAPSHOT_PACKET_ID
+            | HIDDEN_SNAPSHOT_PACKET_ID
             | STATE_SNAPSHOT_PACKET_ID
             | BLOCK_SNAPSHOT_PACKET_ID
             | CREATE_BULLET_PACKET_ID
             | UNIT_SPAWN_PACKET_ID
+            | SPAWN_EFFECT_PACKET_ID
             | TAKE_ITEMS_PACKET_ID
             | TRANSFER_ITEM_TO_PACKET_ID
             | CLIENT_SNAPSHOT_PACKET_ID
@@ -167,6 +191,21 @@ pub(crate) fn packet_unreliable(packet_id: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_connections_survive_player_and_avatar_offsets() {
+        for id in [
+            i32::MIN,
+            -1,
+            1,
+            i32::MAX - 1_500_000,
+            i32::MAX - 500_000,
+            i32::MAX,
+        ] {
+            assert_eq!(connection_for_player(player_id_for_connection(id)), id);
+            assert_eq!(initial_unit_for_connection(id), id.wrapping_add(2_000_000));
+        }
+    }
 
     #[test]
     fn core_unit_sync_ids_match_legacy_classes() {

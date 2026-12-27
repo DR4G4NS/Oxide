@@ -1,0 +1,216 @@
+//! Layered circle contacts. Keep the result separate from authoritative
+//! positions until the following frame. That also preserves movement done
+//! by a controller after physics sampled the previous position.
+use super::{
+    collision::slide,
+    nearby::{Entry, Index},
+    steering::scale,
+};
+use crate::{
+    game::{arc_cos, arc_sin, content::unit_movement},
+    network::{
+        combat::unit_collision_layer,
+        world::{ControlledUnit, DynamicWorld},
+    },
+    state::physics::{Layer, Physics},
+};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy)]
+struct Contact {
+    id: i32,
+    layer: usize,
+    mass: f32,
+}
+
+type Body = Entry<Contact>;
+
+fn roster(world: &DynamicWorld) -> Vec<Body> {
+    let mut units = Vec::new();
+    let mut add = |id, kind, x: f32, y: f32, layer| {
+        let movement = unit_movement(kind);
+        let size = movement.hit_size;
+        if movement.physics && size > 0. && x.is_finite() && y.is_finite() {
+            let mass = size * size * std::f32::consts::PI;
+            units.push(Body {
+                x,
+                y,
+                size: size * 0.6 * 2.,
+                value: Contact { id, layer, mass },
+            });
+        }
+    };
+    for id in world.active_unit_ids() {
+        if let Some(unit) = world.enemies.get(&id) {
+            add(
+                id,
+                unit.unit_type,
+                unit.x,
+                unit.y,
+                unit_collision_layer(&unit) as usize,
+            );
+        }
+    }
+    let mut avatars = world
+        .players
+        .iter()
+        .filter(|p| !p.dead)
+        .map(|p| {
+            (
+                p.unit_id,
+                crate::network::combat::avatar::core_ship_type(world, &p),
+                p.x,
+                p.y,
+            )
+        })
+        .collect::<Vec<_>>();
+    avatars.sort_unstable_by_key(|p| p.0);
+    for (id, kind, x, y) in avatars {
+        if world
+            .player_sessions
+            .get(&id)
+            .is_some_and(|p| p.controlled_unit != ControlledUnit::Core)
+        {
+            continue;
+        }
+
+        add(
+            id,
+            kind,
+            x,
+            y,
+            if unit_movement(kind).flying { 2 } else { 0 },
+        );
+    }
+    units
+}
+
+fn remove(group: &mut Vec<i32>, id: i32) {
+    if let Some(i) = group.iter().position(|&old| old == id) {
+        group.swap_remove(i);
+    }
+}
+
+/// Each layer keeps its own insertion order. A change of elevation
+/// swaps out a member from the old layer and appends it to the new one.
+fn synchronize(frame: &mut Physics, units: &[Body]) -> HashMap<i32, Body> {
+    let mut known = frame.members.iter().map(|p| p.0).collect::<HashSet<_>>();
+    let mut live = HashMap::with_capacity(units.len());
+    for &unit in units {
+        let Contact { id, layer, .. } = unit.value;
+        if known.insert(id) {
+            frame.layers[layer].ids.push(id);
+            frame.members.push((id, layer));
+        }
+        live.insert(id, unit);
+    }
+    let mut i = 0;
+    while i < frame.members.len() {
+        let (id, old) = frame.members[i];
+        let Some(body) = live.get(&id) else {
+            frame.members.swap_remove(i);
+            remove(&mut frame.layers[old].ids, id);
+            continue;
+        };
+        let layer = body.value.layer;
+        if layer != old {
+            remove(&mut frame.layers[old].ids, id);
+            frame.layers[layer].ids.push(id);
+            frame.members[i].1 = layer;
+        }
+        i += 1;
+    }
+    live
+}
+
+fn solve(
+    world: &DynamicWorld,
+    layer: &mut Layer,
+    live: &HashMap<i32, Body>,
+    out: &mut Vec<(i32, f32, f32)>,
+) {
+    if layer.ids.len() < 2 {
+        return;
+    }
+    let mut bodies = layer.ids.iter().map(|id| live[id]).collect::<Vec<_>>();
+    let index = Index::physics(world, &bodies);
+    let mut hits = vec![];
+    for i in 0..bodies.len() {
+        hits.clear();
+        index.intersect(&bodies, &bodies[i], &mut hits);
+        for &j in &hits {
+            if j <= i {
+                continue;
+            }
+            let a = bodies[i];
+            let b = bodies[j];
+            let (dx, dy) = (a.x - b.x, a.y - b.y);
+            let length2 = dx * dx + dy * dy;
+            let span = (a.size + b.size) * 0.5;
+            if length2 >= span * span {
+                continue;
+            }
+            let depth = span - length2.sqrt();
+            let (sx, sy) = if dx == 0. && dy == 0. {
+                let angle = (layer.rng.next_float() * 360.).to_radians();
+                (arc_cos(angle) * depth, arc_sin(angle) * depth)
+            } else {
+                scale((dx, dy), depth)
+            };
+            let mass = a.value.mass + b.value.mass;
+            let (wa, wb) = (b.value.mass / mass, a.value.mass / mass);
+            bodies[i].x += sx * wa / 1.25;
+            bodies[i].y += sy * wa / 1.25;
+            bodies[j].x -= sx * wb / 1.25;
+            bodies[j].y -= sy * wb / 1.25;
+        }
+        let body = bodies[i];
+        let prior = live[&body.value.id];
+        if body.x != prior.x || body.y != prior.y {
+            out.push((body.value.id, body.x - prior.x, body.y - prior.y));
+        }
+    }
+}
+
+fn apply(world: &DynamicWorld, offsets: Vec<(i32, f32, f32)>) -> bool {
+    let mut changed = false;
+    for (id, dx, dy) in offsets {
+        let snapshot = world.enemies.get(&id).map(|unit| unit.clone());
+        if let Some(unit) = snapshot {
+            let point = slide(world, &unit, dx, dy);
+            if point != (unit.x, unit.y) {
+                if let Some(mut live) = world.enemies.get_mut(&id) {
+                    (live.x, live.y) = point;
+                    changed = true;
+                }
+            }
+        } else if world
+            .player_sessions
+            .get(&id)
+            .is_none_or(|s| s.controlled_unit == ControlledUnit::Core)
+        {
+            if let Some(mut p) = world.players.get_mut(&id).filter(|p| !p.dead) {
+                p.x += dx;
+                p.y += dy;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+pub(crate) fn begin(world: &DynamicWorld) -> bool {
+    let state = &world.game_state.extras.physics;
+    let prior = std::mem::take(&mut state.lock().pending);
+    let changed = apply(world, prior);
+    let units = roster(world);
+    let mut frame = state.lock();
+    let live = synchronize(&mut frame, &units);
+    let Physics {
+        layers, pending, ..
+    } = &mut *frame;
+    for layer in layers {
+        solve(world, layer, &live, pending);
+    }
+    changed
+}

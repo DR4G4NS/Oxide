@@ -129,11 +129,16 @@ fn atmospheric_concentrator_real_heat_and_single_continuous_output() {
     assert!((erekir_heat_at(&world, pos) - 12.0).abs() < 0.001);
     let power = HashMap::from([(pos, 1.0)]);
     for tick in 1..=480 {
-        // Scheduler order: heat pass then crafter; phase heater is frozen
-        // at the controlled input for this fractional-heat fixture.
-        simulate_heat_network(&world, 1.0, &power);
-        world.tiles.get_mut(&source).unwrap().mass_driver_rotation = 12.0;
-        simulate_erekir_crafters(&world, 1.0, &power);
+        let sample = erekir_heat_at(&world, pos);
+        // Hold the source at its measured half load. First establish
+        // the heat input, then run the full 480 production updates.
+        if tick == 1 {
+            let initial = world.tiles.get(&pos).unwrap().clone();
+            crafting::advance(&world, initial, 1., 1., sample);
+            assert_eq!(amount(&world.tiles.get(&pos).unwrap(), 9), 0.);
+        }
+        let live = world.tiles.get(&pos).unwrap().clone();
+        crafting::advance(&world, live, 1., 1., sample);
         if tick % 360 == 0 {
             let tile = world.tiles.get(&pos).unwrap().clone();
             let mut bytes = Vec::new();

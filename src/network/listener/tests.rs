@@ -1,5 +1,7 @@
 //! Adapter integration tests.
 
+mod client_chat;
+
 use crate::network::buildings::plans::{assist_visual_plan, rebuild_plan};
 
 use super::*;
@@ -155,7 +157,12 @@ fn allied_multi_mount_timers_match_official_volleys() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        mech_base_rotation: None,
+        tether: None,
+        ability_runtime: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     let mut antumbra = make(1, ANTUMBRA, ANTUMBRA.health);
     antumbra.team = 1;
@@ -517,7 +524,7 @@ fn construct_progress_crosses_block_snapshot_window() {
         .game_state
         .infinite_resources
         .store(false, Ordering::Relaxed);
-    *world.game_state.core_items.write() = GameState::initial_core_items();
+    *world.game_state.core_items.write() = vec![100; 22];
     let position = (44 << 16) | 104;
     let world = std::sync::Arc::new(world);
     let mut builder = player();
@@ -655,26 +662,34 @@ fn periodic_block_snapshot_skips_live_block_while_breaking() {
 fn parallel_block_snapshots_match_sequential_bytes_and_are_deterministic() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let mut power = std::collections::HashMap::new();
-    // Memory banks (436) are not selected for periodic snapshots. Use the
-    // supported 64-cell codec (435) with enough real encoding work to test
-    // parallel participation, rather than timing 85 tiny crafter entries.
+    // Standalone memory cells are requested on demand. Carry them on
+    // synced payload conveyors to exercise the entire nested codec.
     for index in 0..1024i32 {
         let x = 2 + index % 32;
         let y = 2 + index / 32;
         let position = (x << 16) | y;
         let mut tile = DynamicTile {
             position,
-            block: if index % 3 == 0 { 435 } else { 181 },
+            block: if index % 3 == 0 { 398 } else { 181 },
             rotation: (index % 4) as u8,
             team: 1,
             occupied: vec![position],
-            health: crate::game::content::block_health(if index % 3 == 0 { 435 } else { 181 }),
+            health: crate::game::content::block_health(if index % 3 == 0 { 398 } else { 181 }),
             production_progress: index as f32,
             inventory: vec![(0, index + 1)],
             ..DynamicTile::default()
         };
-        if tile.block == 435 {
-            tile.memory = (0..64).map(|cell| f64::from(index * 64 + cell)).collect();
+        if tile.block == 398 {
+            tile.payload = Some(Box::new(CarriedPayload::Build(CarriedBuildPayload {
+                tile: DynamicTile {
+                    block: 435,
+                    team: 1,
+                    memory: (0..64).map(|cell| f64::from(index * 64 + cell)).collect(),
+                    ..Default::default()
+                },
+                version: build_payload_version(435),
+                sync: Vec::new(),
+            })));
         }
         power.insert(position, (index % 10) as f32 / 10.0);
         world.tiles.insert(position, tile);
@@ -682,7 +697,7 @@ fn parallel_block_snapshots_match_sequential_bytes_and_are_deterministic() {
     // Interleave codecs that intentionally stay on the caller because
     // they consult topology/simulation state. The hybrid merge must still
     // retain the single globally sorted wire order.
-    for (offset, block) in [302, 261, 262, 345].into_iter().enumerate() {
+    for (offset, block) in [271, 402, 377, 345].into_iter().enumerate() {
         let position = ((36 + offset as i32) << 16) | 12;
         world.tiles.insert(
             position,
@@ -814,9 +829,14 @@ fn generated_packet_ids_match_exact_desktop_160_registry() {
 }
 
 #[test]
-fn rust_packet_ids_match_committed_160_5_packets_json() {
+fn rust_packet_ids_match_supported_clients() {
     let doc: serde_json::Value =
+        serde_json::from_str(include_str!("../../../compat/160.9/packets.json")).unwrap();
+    let previous: serde_json::Value =
         serde_json::from_str(include_str!("../../../compat/160.5/packets.json")).unwrap();
+    assert_eq!(doc["build"], crate::compat_target::CURRENT_BUILD_NAME);
+    assert_eq!(previous["build"], "160.5");
+    assert_eq!(doc["packets"], previous["packets"]);
     assert_eq!(doc["schema_version"], 2);
     let packets = doc["packets"].as_array().unwrap();
     assert_eq!(packets.len(), 173);
@@ -882,6 +902,39 @@ fn construct_finish_wrapper_preserves_the_building_team() {
     };
     let payload = encode_construct_finish(&player(), &plan, 3, 5).unwrap();
     assert_eq!(payload[12], 5, "ConstructFinish team byte");
+}
+
+#[test]
+fn discovery_shares_one_second_quota_across_source_ports() {
+    let mut window = DiscoveryWindow::new();
+    let start = window.started;
+    let ip = "127.0.0.1".parse().unwrap();
+    for _ in 0..5 {
+        assert!(window.allow(ip, start));
+    }
+    assert!(!window.allow(ip, start + std::time::Duration::from_millis(1000)));
+    assert!(window.allow("127.0.0.2".parse().unwrap(), start));
+    assert!(window.allow(ip, start + std::time::Duration::from_millis(1001)));
+}
+
+#[test]
+fn preview_plans_are_normalized_and_only_carry_client_config_types() {
+    // group 7, one conveyor, position (45,100), rotation -1, copper.
+    let mut bytes = vec![0, 0, 0, 7, 0, 1, 0, 45, 0, 100, 1, 1, 255, 5, 0, 0, 0];
+    let (group, plans) = decode_client_plan_snapshot(&bytes).unwrap();
+    assert_eq!(group, 7);
+    assert_eq!(plans, [0, 1, 0, 45, 0, 100, 1, 1, 3, 5, 0, 0, 0]);
+    bytes[16] = 22; // unknown item
+    assert!(decode_client_plan_snapshot(&bytes).is_err());
+    bytes[14] = 18; // unknown ContentType
+    assert!(decode_client_plan_snapshot(&bytes).is_err());
+    bytes.truncate(13);
+    bytes.extend_from_slice(&[4, 0]); // null string isn't a preview config
+    assert!(decode_client_plan_snapshot(&bytes).is_err());
+    bytes[10] = 2; // unknown block
+    bytes.truncate(14);
+    bytes[13] = 0;
+    assert!(decode_client_plan_snapshot(&bytes).is_err());
 }
 
 #[test]
@@ -1055,12 +1108,13 @@ fn tile_config_uses_exact_typeio_object_and_server_forward_layout() {
         active_plans: HashSet::new(),
         mining_position: None,
         mining_progress: 0.0,
-        mining_updated: std::time::Instant::now(),
+
         carried_item: -1,
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now(),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::listener::ChatRateLimiter::new(),
     };
@@ -1089,6 +1143,7 @@ fn placement_power_configs_are_broadcast_immediately_for_every_changed_node() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -1152,12 +1207,13 @@ fn rotate_block_uses_exact_client_and_server_layout() {
         active_plans: HashSet::new(),
         mining_position: None,
         mining_progress: 0.0,
-        mining_updated: std::time::Instant::now(),
+
         carried_item: -1,
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now(),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::listener::ChatRateLimiter::new(),
     };
@@ -1503,7 +1559,12 @@ fn export_desktop_158_post_join_fixtures() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         };
         if unit_type == 22 {
             unit.payloads.push(CarriedPayload::Unit(EnemyUnit {
@@ -1547,7 +1608,12 @@ fn export_desktop_158_post_join_fixtures() {
                 missile_source_generation: None,
                 missile_time: 0.0,
                 status_agg: None,
+                mech_base_rotation: None,
+                tether: None,
+                ability_runtime: None,
+                ability_data: Vec::new(),
                 drown_progress: 0.0,
+                stored_order: None,
             }));
             let wall_position = (42 << 16) | 100;
             let mut wall = base_building_tombstone(&BaseBuildingState {
@@ -1751,6 +1817,12 @@ fn export_desktop_158_post_join_fixtures() {
     )
     .unwrap();
     std::fs::write(output.join("payload-constructor.bin"), constructor_sync).unwrap();
+    const NEW_LARGE_CODEC_RECIPES: &[i16] = &[
+        194, 199, 200, 201, 202, 204, 206, 208, 210, 212, 213, 214, 252, 281, 301, 311, 315, 316,
+        318, 319, 320, 321, 322, 327, 328, 331, 332, 334, 336, 337, 367, 368, 369, 370, 371, 372,
+        373, 374, 386, 387, 388, 389, 390, 391, 427, 428, 434, 437, 441,
+    ];
+
     let mut large_codecs = Vec::new();
     large_codecs
         .write_s(i16::try_from(NEW_LARGE_CODEC_RECIPES.len()).unwrap())
@@ -2005,15 +2077,69 @@ fn player() -> SessionPlayer {
         active_plans: HashSet::new(),
         mining_position: None,
         mining_progress: 0.0,
-        mining_updated: std::time::Instant::now(),
+
         carried_item: -1,
         carried_amount: 0,
         preview_plan_group: -1,
         preview_plans: Vec::new(),
-        last_shot: std::time::Instant::now() - std::time::Duration::from_secs(1),
+        weapon_aim: None,
+        selection: Default::default(),
         admin: false,
         chat_rate: crate::network::listener::ChatRateLimiter::new(),
     }
+}
+
+#[test]
+fn possessed_router_holds_items_until_the_player_aims_and_fires() {
+    let (world, _, _, _) = legacy_weapons_test_world();
+    let position = (40 << 16) | 40;
+    let near = (41 << 16) | 40;
+    let north = (40 << 16) | 41;
+    for (key, block) in [(position, 266), (near, 413), (north, 257)] {
+        world.tiles.insert(
+            key,
+            DynamicTile {
+                position: key,
+                block,
+                team: 1,
+                enabled: true,
+                occupied: vec![key],
+                rotation: u8::from(block == 257),
+                stored_item: -1,
+                ..Default::default()
+            },
+        );
+    }
+    let mut actor = player();
+    actor.x = 320.;
+    actor.y = 320.;
+    actor.mouse_x = 320.;
+    actor.mouse_y = 370.;
+    actor.carried_item = 0;
+    actor.carried_amount = 3;
+    assert!(crate::network::wire::transfer::deposit_player_inventory(
+        &mut actor,
+        &world,
+        position,
+        &mut ChatRateLimiter::new()
+    )
+    .is_none());
+    assert_eq!(actor.carried_amount, 3);
+    actor.controlled_unit = ControlledUnit::Building(position);
+    world.player_sessions.insert(actor.id, actor);
+    assert!(accept_logistics_item_from(
+        &world,
+        position,
+        3,
+        Some(near),
+        0
+    ));
+    simulate_logistics(&world, 10., &HashMap::new());
+    assert_eq!(world.tiles.get(&position).unwrap().stored_amount, 1);
+    world.player_sessions.get_mut(&1).unwrap().shooting = true;
+    simulate_logistics(&world, 1., &HashMap::new());
+    assert_eq!(world.tiles.get(&position).unwrap().stored_amount, 0);
+    assert_eq!(world.tiles.get(&north).unwrap().stored_item, 3);
 }
 
 #[test]
@@ -2104,10 +2230,13 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         door_open: false,
         shield: 0.0,
         light_color: -1_900_545,
+        modifiers: Default::default(),
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2152,6 +2281,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         stored_item: 15,
         production_progress: 342.0,
         inventory: vec![(5, 1)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2188,6 +2318,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         power_stored: 2_000.0,
         power_links: Vec::new(),
         liquid_inventory: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2213,6 +2344,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         transport_progress: 0.4,
         output_liquid_amount: 0.25,
         inventory: vec![(9, 2)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2240,7 +2372,8 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 0.4);
     assert_eq!(input.read_b().unwrap(), 102);
-    assert_eq!(input.read_b().unwrap(), 255);
+    // Optional efficiencies are capped by the available power.
+    assert_eq!(input.read_b().unwrap(), 102);
     assert_eq!(input.read_f().unwrap(), 0.4);
     assert_eq!(input.read_f().unwrap(), 0.25);
     assert_eq!(input.position() as usize, input.get_ref().len());
@@ -2253,6 +2386,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         transport_progress: 0.75,
         output_liquid_amount: 0.5,
         inventory: vec![(11, 1)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2285,6 +2419,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         block: 284,
         stored_liquid: 0,
         liquid_amount: 12.5,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2304,7 +2439,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 12.5);
     assert_eq!(input.read_b().unwrap(), 191);
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 191);
     assert_eq!(input.position() as usize, input.get_ref().len());
 
     let bridge_position = (24 << 16) | 30;
@@ -2317,6 +2452,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         message: None,
         stored_liquid: 0,
         liquid_amount: 8.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2341,6 +2477,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
 
     let phase_position = (25 << 16) | 30;
     let phase_bridge = DynamicTile {
+        inventory: vec![],
         logic_control: None,
         position: phase_position,
         block: 263,
@@ -2349,6 +2486,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         message: None,
         stored_item: 3,
         stored_amount: 2,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2368,7 +2506,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 0.5);
     assert_eq!(input.read_b().unwrap(), 127);
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 127);
     assert_eq!(input.read_i().unwrap(), (31 << 16) | 30);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_b().unwrap(), 0);
@@ -2376,6 +2514,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.position() as usize, input.get_ref().len());
 
     let buffered_bridge = DynamicTile {
+        inventory: vec![],
         logic_control: None,
         block: 262,
         config: vec![0],
@@ -2383,6 +2522,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         message: None,
         stored_item: 0,
         stored_amount: 4,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2408,20 +2548,16 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 1);
     assert_eq!(input.read_s().unwrap(), 0);
     assert_eq!(input.read_i().unwrap(), 4);
-    assert_eq!(input.read_b().unwrap(), 255);
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 0);
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.read_i().unwrap(), -1);
     assert_eq!(input.read_f().unwrap(), 0.0);
     assert_eq!(input.read_b().unwrap(), 0);
     assert!(!input.read_bool().unwrap());
-    // ItemBuffer: one in-transit item (stored_item 0), capacity 14.
-    assert_eq!(input.read_b().unwrap(), 1);
+    // Legacy stored amounts are staged only once. Empty slots stay zero.
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.read_b().unwrap(), 14);
-    let first = input.read_l().unwrap() as u64;
-    // time=0 (no world) << 32 | item 0 << 16 | data 0xffff (-1).
-    assert_eq!(first & 0xFFFF, 0xFFFF);
-    assert_eq!((first >> 16) & 0xFFFF, 0);
-    for _ in 1..14 {
+    for _ in 0..14 {
         assert_eq!(input.read_l().unwrap(), 0);
     }
     assert_eq!(input.position() as usize, input.get_ref().len());
@@ -2430,6 +2566,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         logic_control: None,
         block: 261,
         junction_items: vec![(0, 3, 13.0), (2, 0, 26.0)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2469,6 +2606,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         stored_amount: 3,
         ammo_units: 6.0,
         production_progress: 10.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2484,7 +2622,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0); // empty ItemModule
     assert_eq!(input.read_s().unwrap(), 0); // empty LiquidModule
     assert_eq!(input.read_b().unwrap(), 255); // efficiency 1 (has ammo)
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 10.0);
     assert_eq!(input.read_f().unwrap(), 90.0);
     assert_eq!(input.read_b().unwrap(), 1);
@@ -2498,6 +2636,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         position: lancer_position,
         block: 354,
         production_progress: 20.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2516,7 +2655,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_f().unwrap(), 0.75);
     assert_eq!(input.read_s().unwrap(), 0); // empty LiquidModule
     assert_eq!(input.read_b().unwrap(), 191);
-    assert_eq!(input.read_b().unwrap(), 255);
+    assert_eq!(input.read_b().unwrap(), 0);
     assert_eq!(input.read_f().unwrap(), 20.0);
     assert_eq!(input.read_f().unwrap(), 90.0);
     assert_eq!(input.position() as usize, input.get_ref().len());
@@ -2527,6 +2666,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         position: meltdown_position,
         block: 366,
         production_progress: 60.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2544,9 +2684,9 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_s().unwrap(), 0); // power links
     assert_eq!(input.read_f().unwrap(), 0.8);
     assert_eq!(input.read_s().unwrap(), 0); // empty LiquidModule
-    assert_eq!(input.read_b().unwrap(), 204);
-    assert_eq!(input.read_b().unwrap(), 255);
-    assert_eq!(input.read_f().unwrap(), 30.0);
+    assert_eq!(input.read_b().unwrap(), 0);
+    assert_eq!(input.read_b().unwrap(), 0);
+    assert_eq!(input.read_f().unwrap(), 60.0);
     assert_eq!(input.read_f().unwrap(), 90.0);
     assert_eq!(input.position() as usize, input.get_ref().len());
 
@@ -2556,6 +2696,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         stored_liquid: 0,
         liquid_amount: 7.5,
         production_progress: 2.0,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2581,6 +2722,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         block: 266,
         stored_item: 3,
         stored_amount: 1,
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2605,6 +2747,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
             config: vec![5, 0, 0, 3],
             enabled: true,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -2635,6 +2778,7 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
         enabled: true,
         message: None,
         inventory: vec![(0, 12)],
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2658,7 +2802,9 @@ fn generic_crafter_block_snapshot_matches_official_layout() {
     assert_eq!(input.read_b().unwrap(), 255);
     assert_eq!(input.read_i().unwrap(), (40 << 16) | 30);
     assert_eq!(input.read_f().unwrap(), 90.0);
-    assert_eq!(input.read_b().unwrap(), 2);
+    // Configuring a link alone does not advance the driver state.
+    assert_eq!(input.read_b().unwrap(), 0);
+    assert_eq!(input.position() as usize, input.get_ref().len());
 }
 
 #[test]
@@ -2684,6 +2830,53 @@ fn non_finite_client_snapshot_is_rejected() {
     assert!(decode_client_snapshot(&bytes).is_err());
 }
 
+// BulletComp holds a newly created round at the muzzle for one frame.
+// Advance independent frames when the test needs elapsed travel time.
+/// Exercise the actual per-tick mount clocks without advancing the bullet group.
+/// Retain every launch so assertions can inspect the full sequence.
+fn wave_launches(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    ticks: usize,
+) -> (bool, Vec<i32>, Vec<(i32, f32)>) {
+    let mut result = (false, Vec::new(), Vec::new());
+    for _ in 0..ticks {
+        *world.game_state.simulation_time.write() += 1.0;
+        crate::network::combat::mounts::advance_scheduled(world, out, 1.0);
+        crate::network::units::collision::sample_motion(world, 1.);
+        result = simulate_waves_and_enemies(world, out, 1.0);
+    }
+    result
+}
+
+fn fly_projectiles(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    ticks: usize,
+) -> bool {
+    let originals: Vec<_> = world
+        .projectiles
+        .iter()
+        .map(|p| *p.key())
+        .chain(world.pending_projectiles.iter().map(|p| *p.key()))
+        .collect();
+    let mut changed = false;
+    for _ in 0..ticks {
+        if !originals
+            .iter()
+            .any(|id| world.projectiles.contains_key(id))
+            && world.pending_projectiles.is_empty()
+        {
+            break;
+        }
+        // Flak fuses and continuous hit checks use global Time.time.
+        *world.game_state.simulation_time.write() += 1.;
+        changed |= crate::network::combat::force::advance(world, out, 1., &Default::default());
+        changed |= simulate_projectiles(world, out, 1.0);
+    }
+    changed
+}
+
 #[test]
 fn active_projectile_replay_uses_remaining_position_and_lifetime() {
     use crate::network::codec::Reads;
@@ -2700,7 +2893,6 @@ fn active_projectile_replay_uses_remaining_position_and_lifetime() {
         status_duration: 0.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -2721,6 +2913,7 @@ fn active_projectile_replay_uses_remaining_position_and_lifetime() {
         source_position: None,
         damage_interval: None,
         damage_timer: 0.0,
+        motion: None,
         collided: Vec::new(),
         aim_x: -1.0,
         aim_y: -1.0,
@@ -2783,17 +2976,28 @@ fn build_plan_with_null_config_is_decoded() {
         bytes.write_f(value).unwrap();
     }
 
-    let snapshot = decode_client_snapshot(&bytes).unwrap();
-    assert_eq!(
-        snapshot.plans,
-        vec![BuildPlan {
-            breaking: false,
-            position: (41 << 16) | 100,
-            block: 10,
-            rotation: 2,
-            config: vec![0],
-        }]
-    );
+    let rotation = bytes.len() - 19;
+    // TypeIO wraps -2 before BuildPlan applies the block's rotation policy.
+    bytes[rotation] = 254;
+    for (block, expected) in [(10i16, 0), (257, 2)] {
+        bytes[rotation - 2..rotation].copy_from_slice(&block.to_be_bytes());
+        let snapshot = decode_client_snapshot(&bytes).unwrap();
+        assert_eq!(
+            snapshot.plans,
+            vec![BuildPlan {
+                breaking: false,
+                position: (41 << 16) | 100,
+                block,
+                rotation: expected,
+                config: vec![0],
+            }]
+        );
+    }
+    bytes.push(0);
+    assert!(decode_client_snapshot(&bytes).is_err());
+    bytes.pop();
+    bytes[33..37].copy_from_slice(&f32::NAN.to_be_bytes());
+    assert!(decode_client_snapshot(&bytes).is_err());
 }
 
 #[test]
@@ -2845,10 +3049,13 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -2892,10 +3099,13 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
         door_open: false,
         shield: 0.0,
         light_color: -1_900_545,
+        modifiers: Default::default(),
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -2944,10 +3154,13 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -3002,7 +3215,12 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let base_buildings = DashMap::new();
@@ -3022,6 +3240,9 @@ fn dynamic_tiles_survive_a_save_and_load_cycle() {
     player_profiles.insert(
         "saved-player".into(),
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "saved-player".into(),
             player_id: 100,
             unit_id: 200,
@@ -3277,7 +3498,7 @@ fn cave_survival_hosted_as_sandbox_overrides_map_rules() {
         (320.0, 800.0),
         world.game_state.wave.load(Ordering::Relaxed),
         *world.game_state.wave_time.read(),
-        f64::from(*world.game_state.simulation_time.read()),
+        world.game_state.simulation_time.tick(),
         world.game_state.extras.rand_seeds(),
     )
     .unwrap();
@@ -3333,6 +3554,7 @@ fn sandbox_build_and_break_are_immediate_and_resource_free() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: f32::MAX,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(position, pending.clone());
@@ -3408,6 +3630,7 @@ fn instant_deconstruct_emits_finish_in_the_same_apply_build_plans_call() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -3492,6 +3715,7 @@ fn generated_packet_id(frame: &[u8]) -> u8 {
 
 fn snapshot_with_break(snapshot_id: i32, unit_id: i32, position: i32) -> ClientSnapshot {
     ClientSnapshot {
+        selection: Default::default(),
         snapshot_id,
         unit_id,
         dead: false,
@@ -3500,6 +3724,7 @@ fn snapshot_with_break(snapshot_id: i32, unit_id: i32, position: i32) -> ClientS
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -3524,8 +3749,8 @@ fn stale_client_snapshot_does_not_apply_break_plans() {
     actor.unit_id = 2;
     let position = (44 << 16) | 104;
     assert!(
-        !client_snapshot_applies(&actor, &snapshot_with_break(10, 2, position)),
-        "equal snapshot_id is stale"
+        client_snapshot_applies(&actor, &snapshot_with_break(10, 2, position)),
+        "the current sequence can update its controls again"
     );
     assert!(
         !client_snapshot_applies(&actor, &snapshot_with_break(5, 2, position)),
@@ -3533,7 +3758,7 @@ fn stale_client_snapshot_does_not_apply_break_plans() {
     );
     let mismatched = snapshot_with_break(11, 99, position);
     assert!(
-        client_snapshot_id_is_new(&actor, &mismatched),
+        client_snapshot_is_current(&actor, &mismatched),
         "NetServer still copies plans when unit id mismatches"
     );
     assert!(
@@ -3542,15 +3767,15 @@ fn stale_client_snapshot_does_not_apply_break_plans() {
     );
     assert!(
         !client_snapshot_applies(&actor, &mismatched),
-        "motion/combat still require a matching unit"
+        "motion still requires a matching unit"
     );
     assert!(client_snapshot_applies(
         &actor,
         &snapshot_with_break(11, 2, position)
     ));
     assert!(
-        client_snapshot_applies(&actor, &snapshot_with_break(12, -1, position)),
-        "unit_id -1 is the official wildcard"
+        !client_snapshot_applies(&actor, &snapshot_with_break(12, -1, position)),
+        "an absent local body cannot move the server unit"
     );
 }
 
@@ -3585,6 +3810,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -3593,6 +3819,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
     builder.x = (position >> 16) as i16 as f32 * 8.0;
     builder.y = (position as i16 as f32) * 8.0;
     let snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 11,
         unit_id: 20_000_020,
         dead: false,
@@ -3601,6 +3828,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -3615,7 +3843,7 @@ fn mismatched_unit_snapshot_still_begins_a_survival_place() {
             config: vec![0],
         }],
     };
-    assert!(client_snapshot_id_is_new(&builder, &snapshot));
+    assert!(client_snapshot_is_current(&builder, &snapshot));
     assert!(!client_snapshot_unit_matches(&builder, &snapshot));
     assert!(!client_snapshot_applies(&builder, &snapshot));
     apply_build_plans(
@@ -3684,6 +3912,7 @@ fn live_session_with_empty_active_plans_still_accrues_survival_work() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 6.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -3737,6 +3966,7 @@ fn live_session_with_building_false_still_accrues_when_last_seen_is_fresh() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 6.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -3786,6 +4016,7 @@ fn stale_last_seen_without_building_does_not_accrue() {
             last_seen: std::time::Instant::now() - std::time::Duration::from_secs(6),
             assist_progress: 0.0,
             remaining_ticks: 6.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -3813,6 +4044,7 @@ fn dead_combat_state_still_applies_survival_build_plans() {
     actor.last_snapshot = 10;
     let position = (44 << 16) | 104;
     let snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 11,
         unit_id: actor.unit_id,
         dead: false,
@@ -3821,6 +4053,7 @@ fn dead_combat_state_still_applies_survival_build_plans() {
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -3866,6 +4099,7 @@ fn failed_consume_keeps_the_construct_pending() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(position, pending.clone());
@@ -3910,9 +4144,13 @@ fn survival_break_plan_removes_stuck_constructblock() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
+    // One item enables BeginPlace. Losing it before the first work
+    // update leaves an unpaid site at zero progress.
+    world.game_state.core_items.write()[0] = 1;
     let mut builder = player();
     builder.x = (position >> 16) as i16 as f32 * 8.0;
     builder.y = (position as i16 as f32) * 8.0;
@@ -3935,6 +4173,9 @@ fn survival_break_plan_removes_stuck_constructblock() {
         world.pending_builds.contains_key(&position),
         "unpaid conveyor must stay a ConstructBlock"
     );
+    world.game_state.core_items.write()[0] = 0;
+    simulate_constructions(&world, &connections, 1.);
+    assert_eq!(world.tiles.get(&position).unwrap().production_progress, 0.);
     while rx.try_recv().is_ok() {}
 
     apply_build_plans(
@@ -4043,10 +4284,13 @@ fn survival_break_plan_leaves_previous_block_standing() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -4069,6 +4313,7 @@ fn survival_break_plan_leaves_previous_block_standing() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 0.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -4119,6 +4364,10 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
         .infinite_resources
         .store(true, Ordering::Relaxed);
     *world.game_state.core_items.write() = vec![100; 22];
+    // The running server already owns its action filters and player lists.
+    // Reuse that state for both requests, keeping file I/O and constructing
+    // the administration service outside the measured accept-to-enqueue path.
+    let admin = test_admin();
     let position = (44 << 16) | 104;
     let world = std::sync::Arc::new(world);
     let (tx, mut rx) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
@@ -4136,6 +4385,7 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -4154,7 +4404,7 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
         }],
         &world,
         &connections,
-        &test_admin(),
+        &admin,
         true,
     )
     .unwrap();
@@ -4162,7 +4412,7 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
     crate::network::buildings::reset_break_timing();
 
     for snapshot in [
-        snapshot_with_break(20, builder.unit_id, position),
+        snapshot_with_break(18, builder.unit_id, position),
         snapshot_with_break(19, builder.unit_id, position),
         snapshot_with_break(21, 99, position),
         snapshot_with_break(8, builder.unit_id, position),
@@ -4188,7 +4438,7 @@ fn rejected_snapshots_delay_only_until_a_valid_break_plan_arrives() {
         &accepted.plans,
         &world,
         &connections,
-        &test_admin(),
+        &admin,
         true,
     )
     .unwrap();
@@ -4343,6 +4593,8 @@ fn cancelled_snapshot_plan_does_not_finish_the_previous_block() {
         true,
     )
     .unwrap();
+    assert!(!world.tiles.contains_key(&position));
+    simulate_constructions(&world, &connections, 1.);
     assert_eq!(world.tiles.get(&position).unwrap().block, 216);
 
     world.wave_rules.write().instant_build = false;
@@ -4368,8 +4620,14 @@ fn cancelled_snapshot_plan_does_not_finish_the_previous_block() {
     )
     .unwrap();
     assert!(
-        world.pending_breaks.contains_key(&position),
-        "timed break must still be pending"
+        world
+            .strategy
+            .player_plans
+            .get(&builder.unit_id)
+            .is_some_and(|q| q.plans.len() == 1
+                && q.plans[0].breaking
+                && q.plans[0].position == position),
+        "the live player has one queued break before the next work tick"
     );
     apply_build_plans(&mut builder, &[], &world, &connections, &test_admin(), true).unwrap();
     assert!(
@@ -4379,6 +4637,7 @@ fn cancelled_snapshot_plan_does_not_finish_the_previous_block() {
     world
         .player_sessions
         .insert(builder.unit_id, builder.clone());
+    simulate_constructions(&world, &connections, 400.0);
     simulate_breaks(&world, &connections, 400.0);
     assert_eq!(
         world.tiles.get(&position).map(|tile| tile.block),
@@ -4709,10 +4968,12 @@ fn alpha_entity_snapshot_writes_pause_building_flag() {
     cursor.read_f().unwrap();
     cursor.read_bool().unwrap();
     cursor.read_i().unwrap();
-    cursor.read_b().unwrap();
-    cursor.read_b().unwrap();
-    cursor.read_f().unwrap();
-    cursor.read_f().unwrap();
+    assert_eq!(cursor.read_b().unwrap(), 2, "both Alpha mounts");
+    for _ in 0..2 {
+        cursor.read_b().unwrap();
+        cursor.read_f().unwrap();
+        cursor.read_f().unwrap();
+    }
     cursor.read_i().unwrap();
     cursor.read_f().unwrap();
     cursor.read_f().unwrap();
@@ -4788,10 +5049,12 @@ fn alpha_entity_snapshot_writes_pending_builder_plans() {
     cursor.read_f().unwrap();
     cursor.read_bool().unwrap();
     cursor.read_i().unwrap();
-    cursor.read_b().unwrap();
-    cursor.read_b().unwrap();
-    cursor.read_f().unwrap();
-    cursor.read_f().unwrap();
+    assert_eq!(cursor.read_b().unwrap(), 2, "both Alpha mounts");
+    for _ in 0..2 {
+        cursor.read_b().unwrap();
+        cursor.read_f().unwrap();
+        cursor.read_f().unwrap();
+    }
     let plan_count = cursor.read_i().unwrap();
     assert_eq!(
         plan_count, 1,
@@ -4847,12 +5110,15 @@ fn block_health_multiplier_reduces_building_damage() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -4984,6 +5250,8 @@ fn official_sharded_unit_cap_uses_rules_and_core_modifier() {
     use crate::engine::world_stream::NetworkBuilding;
 
     let core = NetworkBuilding {
+        modifiers: Default::default(),
+        revision: 0,
         position: 0,
         block: 339,
         health: 1_100.0,
@@ -5036,6 +5304,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -5050,26 +5319,24 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_000),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-unit-factory-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -5079,7 +5346,6 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -5088,13 +5354,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let position = (i32::from(SPAWN_X) << 16) | (i32::from(SPAWN_Y) + 10);
     world.tiles.insert(
@@ -5134,10 +5395,13 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -5206,8 +5470,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     ));
     assert_eq!(world.unit_orders.get(&ally.id).unwrap().queue.len(), 1);
     assert!(apply_set_unit_stance(&world, &[ally.id], 3, true));
-    assert!(simulate_allied_units(&world, &DashMap::new(), 1_000.0));
-    for _ in 0..100 {
+    // Patrol turns are discrete controller decisions at each update.
+    for _ in 0..1_000 {
         assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
         if world.unit_orders.get(&ally.id).unwrap().target_x == Some(second_order_x) {
             break;
@@ -5267,7 +5531,12 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     assert!(apply_command_units(
@@ -5284,10 +5553,12 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         }
     ));
     assert!(apply_set_unit_stance(&world, &[ally.id], 1, true));
+    *world.game_state.simulation_time.write() = 1013.;
     assert!(simulate_allied_units(&world, &DashMap::new(), 13.0));
     assert_eq!(world.enemies.get(&3_000_001).unwrap().health, 150.0);
     assert!(apply_set_unit_stance(&world, &[ally.id], 1, false));
     let combat_connections = DashMap::new();
+    *world.game_state.simulation_time.write() = 1039.;
     assert!(simulate_allied_units(&world, &combat_connections, 26.0));
     assert_eq!(world.enemies.get(&3_000_001).unwrap().health, 150.0);
     assert_eq!(world.projectiles.iter().next().unwrap().bullet_id, 6);
@@ -5297,20 +5568,25 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             .get(&p.shooter_id)
             .is_some_and(|shooter| shooter.team == p.team)
     }));
-    assert!(simulate_projectiles(&world, &combat_connections, 100.0));
-    // Both mirrored daggers' bolts connect: 2 x 9 damage.
-    assert_eq!(world.enemies.get(&3_000_001).unwrap().health, 132.0);
+    assert!(fly_projectiles(&world, &combat_connections, 100));
+    // The loaded side fires once. The other side is gated until half reload.
+    assert_eq!(world.enemies.get(&3_000_001).unwrap().health, 141.0);
     {
         let mut target = world.enemies.get_mut(&3_000_001).unwrap();
         target.x = ally.x + ally.attack_range / 2.0;
         target.y = ally.y;
     }
     assert!(apply_set_unit_stance(&world, &[ally.id], 4, true));
+    *world.game_state.simulation_time.write() = 1065.;
     let ram_x = world.enemies.get(&ally.id).unwrap().x;
     let ram_target_health = world.enemies.get(&3_000_001).unwrap().health;
     assert!(simulate_allied_units(&world, &combat_connections, 26.0));
+    // The controller accelerates after the frame's displacement.
+    assert!(world.enemies.get(&ally.id).unwrap().velocity_x > 0.);
+    *world.game_state.simulation_time.write() = 1066.;
+    assert!(simulate_allied_units(&world, &combat_connections, 1.0));
     assert!(world.enemies.get(&ally.id).unwrap().x > ram_x);
-    assert!(simulate_projectiles(&world, &combat_connections, 100.0));
+    assert!(fly_projectiles(&world, &combat_connections, 100));
     assert!(world.enemies.get(&3_000_001).unwrap().health < ram_target_health);
     assert!(apply_set_unit_stance(&world, &[ally.id], 4, false));
     assert_eq!(hostile_unit_count(&world), 1);
@@ -5344,11 +5620,12 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             final_batch: true,
         }
     ));
+    *world.game_state.simulation_time.write() = 1092.;
     assert!(simulate_allied_units(&world, &combat_connections, 26.0));
     assert_eq!(world.tiles.get(&enemy_wall_position).unwrap().health, 320.0);
     assert_eq!(world.projectiles.iter().next().unwrap().bullet_id, 6);
-    assert!(simulate_projectiles(&world, &combat_connections, 100.0));
-    assert_eq!(world.tiles.get(&enemy_wall_position).unwrap().health, 302.0);
+    assert!(fly_projectiles(&world, &combat_connections, 100));
+    assert_eq!(world.tiles.get(&enemy_wall_position).unwrap().health, 311.0);
     world.tiles.remove(&enemy_wall_position);
     let reconstructor_position = ((i32::from(SPAWN_X) + 3) << 16) | (i32::from(SPAWN_Y) + 10);
     {
@@ -5393,10 +5670,13 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -5410,15 +5690,17 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         &world,
         &CommandUnitsRequest {
             unit_ids: vec![ally.id],
-            build_target: reconstructor_position,
+            // A click on a friendly building sends its position.
+            build_target: -1,
             unit_target_type: 0,
             unit_target_id: 0,
-            pos_x: 0.0,
-            pos_y: 0.0,
+            pos_x: (reconstructor_position >> 16) as f32 * 8.,
+            pos_y: reconstructor_position as i16 as f32 * 8.,
             queue_command: false,
             final_batch: true,
         }
     ));
+    assert_eq!(world.unit_orders.get(&ally.id).unwrap().target_kind, 0);
     assert!(simulate_unit_payload_entries(&world, &DashMap::new(), 1.0));
     assert!(!world.enemies.contains_key(&3_000_000));
     assert_eq!(
@@ -5471,6 +5753,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     nova.x = (i32::from(SPAWN_X) as f32 + 4.0) * 8.0;
     nova.y = (i32::from(SPAWN_Y) as f32 + 10.0) * 8.0;
     nova.move_speed = NOVA.speed;
+    nova.velocity_x = 0.;
+    nova.velocity_y = 0.;
     world.enemies.insert(nova.id, nova.clone());
     assert!(apply_command_units(
         &world,
@@ -5488,12 +5772,20 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(apply_set_unit_stance(&world, &[nova.id], 5, true));
     assert!(simulate_unit_elevation(&world, 20.0));
     assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 1.0);
-    let nova_x = world.enemies.get(&nova.id).unwrap().x;
-    let nova_y = world.enemies.get(&nova.id).unwrap().y;
-    assert!(simulate_allied_units(&world, &DashMap::new(), 10.0));
+    for tick in 1..=10 {
+        *world.game_state.simulation_time.write() = tick as f32;
+        assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
+    }
     let routed_nova = world.enemies.get(&nova.id).unwrap();
-    let nova_distance = (routed_nova.x - nova_x).hypot(routed_nova.y - nova_y);
-    assert!(nova_distance <= 8.25 + 0.001);
+    // Boost multiplies the speed limit. Acceleration precedes the
+    // first full-speed displacement, and flight also adds a wobble.
+    let speed = routed_nova.velocity_x.hypot(routed_nova.velocity_y);
+    assert!((speed - 1.1).abs() < 1e-5, "boosted speed {speed}");
+    let distance = (routed_nova.x - nova.x).hypot(routed_nova.y - nova.y);
+    assert!(
+        (8.0..10.5).contains(&distance),
+        "boosted distance {distance}"
+    );
     drop(routed_nova);
     let nova_snapshot = world.enemies.get(&nova.id).unwrap().clone();
     let mut sync = Vec::new();
@@ -5508,7 +5800,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     )
     .unwrap();
     let mut sync = std::io::Cursor::new(sync);
-    assert_eq!(sync.read_b().unwrap(), 0);
+    assert_eq!(sync.read_b().unwrap(), 1); // Nova RepairFieldAbility
+    assert_eq!(sync.read_f().unwrap(), 0.0);
     let _aim_x = sync.read_f().unwrap();
     let _aim_y = sync.read_f().unwrap();
     let _base_rotation = sync.read_f().unwrap();
@@ -5523,21 +5816,39 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert_eq!(sync.read_b().unwrap(), 5); // boost
     assert_eq!(sync.read_f().unwrap(), 1.0);
     assert!(apply_set_unit_stance(&world, &[nova.id], 5, false));
+    // The Mace leaving the reconstructor is still directly underneath.
+    assert!(!crate::network::units::terrain::solid_under(
+        &world,
+        &nova_snapshot
+    ));
+    assert!(crate::network::units::terrain::Landings::new(&world).occupied(&world, &nova_snapshot));
+    assert!(!simulate_unit_elevation(&world, 13.0));
+    assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 1.0);
+    for tick in 11..=32 {
+        *world.game_state.simulation_time.write() = tick as f32;
+        assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
+    }
     assert!(simulate_unit_elevation(&world, 13.0));
     assert_eq!(world.enemies.get(&nova.id).unwrap().elevation, 0.0);
     *world.game_state.simulation_time.write() = 240.0;
-    assert!(simulate_support_units(&world, &DashMap::new(), 6.0));
-    assert_eq!(world.tiles.get(&wall_position).unwrap().health, 132.0);
+    // A Nova field heals damaged units. Only a repair weapon can
+    // change the wall's health here, including at the old tick boundary.
+    apply_enemy_support_abilities(&world, &DashMap::new(), 120.);
+    assert!(!simulate_support_units(&world, &DashMap::new(), 6.0));
+    assert_eq!(world.tiles.get(&wall_position).unwrap().health, 100.0);
     let mut poly = world.enemies.get(&3_000_001).unwrap().clone();
     poly.id = 3_000_012;
     poly.unit_type = 21;
+    poly.elevation = 1.;
     poly.entity_class = enemy_spec(21).unwrap().entity_class;
     poly.x -= 300.0;
     poly.y -= 300.0;
     poly.move_speed = enemy_spec(21).unwrap().speed;
     world.enemies.insert(poly.id, poly.clone());
     assert!(apply_set_unit_command(&world, &[poly.id], 1));
-    assert!(simulate_support_units(&world, &DashMap::new(), 1.0));
+    assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
+    *world.game_state.simulation_time.write() += 1.;
+    assert!(simulate_allied_units(&world, &DashMap::new(), 1.0));
     let moved_poly = world.enemies.get(&poly.id).unwrap();
     assert_ne!((moved_poly.x, moved_poly.y), (poly.x, poly.y));
     drop(moved_poly);
@@ -5559,23 +5870,32 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 0.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
     assert!(apply_set_unit_command(&world, &[poly.id], 3));
+    let update_builder = |id, command, dt| {
+        let u = world.enemies.get(&id).unwrap().clone();
+        *world.game_state.simulation_time.write() += dt;
+        crate::network::simulation::units::builder::update(&world, &DashMap::new(), &u, command, dt)
+    };
+    update_builder(poly.id, 3, 1.);
+    update_builder(poly.id, 3, 1.);
     let visual = assist_visual_plan(&world, &world.enemies.get(&poly.id).unwrap()).unwrap();
     assert_eq!(visual.position, assist_position);
     assert_eq!(visual.block, 216);
     assert_eq!(visual.rotation, 0);
     assert_eq!(visual.config, vec![0]);
-    assert!(simulate_assist_units(&world, 10.0));
-    assert_eq!(
-        world
-            .pending_builds
-            .get(&assist_position)
-            .unwrap()
-            .assist_progress,
-        4.0
+    assert!(update_builder(poly.id, 3, 10.));
+    let work = world
+        .pending_builds
+        .get(&assist_position)
+        .unwrap()
+        .assist_progress;
+    assert!(
+        (work - 8.).abs() < 0.001,
+        "ten Poly updates in Alpha ticks, got {work}"
     );
     world.pending_builds.remove(&assist_position);
 
@@ -5598,7 +5918,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     world.enemies.insert(assistant.id, assistant.clone());
     assert!(apply_set_unit_command(&world, &[assistant.id], 3));
     let before_rebuild_move = world.enemies.get(&poly.id).unwrap().clone();
-    assert!(simulate_builder_units(&world, &DashMap::new(), 1.0));
+    assert!(update_builder(poly.id, 2, 1.));
     let moved_builder = world.enemies.get(&poly.id).unwrap();
     assert_ne!(
         (moved_builder.x, moved_builder.y),
@@ -5610,18 +5930,20 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         builder.x = f32::from((wall_position >> 16) as i16) * 8.0;
         builder.y = f32::from(wall_position as i16) * 8.0;
     }
-    assert!(simulate_builder_units(&world, &DashMap::new(), 1.0));
-    assert!(simulate_assist_units(&world, 10.0));
-    assert_eq!(
-        world.tiles.get(&wall_position).unwrap().production_progress,
-        4.4
-    );
-    let rebuild_ticks = crate::game::content::block_build_time(216) / 0.5;
-    assert!(simulate_builder_units(
-        &world,
-        &DashMap::new(),
-        rebuild_ticks
+    assert!(update_builder(poly.id, 2, 1.));
+    assert!(crate::network::buildings::construction::is_construct_block(
+        world.tiles.get(&wall_position).unwrap().block
     ));
+    update_builder(assistant.id, 3, 1.);
+    update_builder(assistant.id, 3, 1.);
+    let before = world.tiles.get(&wall_position).unwrap().production_progress;
+    update_builder(poly.id, 2, 1.);
+    update_builder(assistant.id, 3, 10.);
+    let after = world.tiles.get(&wall_position).unwrap().production_progress;
+    assert!(((after - before) * crate::game::content::block_build_time(216) - 4.4).abs() < 0.001);
+    for _ in 0..60 {
+        update_builder(poly.id, 2, 1.);
+    }
     let rebuilt = world.tiles.get(&wall_position).unwrap();
     assert_eq!(rebuilt.block, 216);
     assert_eq!(rebuilt.team, 1);
@@ -5656,6 +5978,9 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     let mega_spec = enemy_spec(22).unwrap();
     mega.id = 3_000_022;
     mega.unit_type = 22;
+    // This body was cloned from a grounded Mace. A flying Mega must
+    // clear the footprint of the wall it is about to unload.
+    mega.elevation = 1.0;
     mega.entity_class = mega_spec.entity_class;
     mega.x = f32::from((wall_position >> 16) as i16) * 8.0;
     mega.y = f32::from(wall_position as i16) * 8.0;
@@ -5697,7 +6022,7 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     let conveyor_a = ((i32::from(SPAWN_X) + 20) << 16) | (i32::from(SPAWN_Y) + 20);
     let conveyor_b = ((i32::from(SPAWN_X) + 23) << 16) | (i32::from(SPAWN_Y) + 20);
     let conveyor_c = ((i32::from(SPAWN_X) + 26) << 16) | (i32::from(SPAWN_Y) + 20);
-    let dump = crate::network::economy::payload::offset_position_by(conveyor_c, 0, 3);
+    let dump = crate::network::economy::payload::offset_position_by(conveyor_c, 0, 2);
     let dump_x = (dump >> 16) as i16 as i32;
     let dump_y = dump as i16 as i32;
     let dump_index = (dump_y * world.width + dump_x) as usize;
@@ -5734,8 +6059,9 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         Some(Box::new(CarriedPayload::Unit(carried)));
     let next_id = world.next_enemy_id.load(Ordering::Relaxed);
     let mut payload_changed = false;
-    for _ in 0..10 {
-        payload_changed |= simulate_payload_conveyors(&world, &DashMap::new(), 45.0);
+    for _ in 0..720 {
+        *world.game_state.simulation_time.write() += 1.;
+        payload_changed |= simulate_payload_conveyors(&world, &DashMap::new(), 1.);
         if [conveyor_a, conveyor_b, conveyor_c]
             .iter()
             .all(|position| world.tiles.get(position).unwrap().payload.is_none())
@@ -5775,7 +6101,12 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     world.tiles.get_mut(&driver_a).unwrap().config =
         [vec![1], driver_b.to_be_bytes().to_vec()].concat();
     let driver_power = std::collections::HashMap::from([(driver_a, 1.0), (driver_b, 1.0)]);
-    assert!(simulate_payload_mass_drivers(&world, 220.0, &driver_power));
+    for _ in 0..220 {
+        simulate_payload_mass_drivers(&world, &crate::network::outbound::NOOP, 1., &driver_power);
+        if world.tiles.get(&driver_b).unwrap().payload.is_some() {
+            break;
+        }
+    }
     assert!(world.tiles.get(&driver_a).unwrap().payload.is_none());
     assert!(matches!(
         world.tiles.get(&driver_b).unwrap().payload.as_deref(),
@@ -5822,8 +6153,15 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         })));
     world.tiles.get_mut(&loader_position).unwrap().inventory = vec![(9, 10)];
     let loader_power = std::collections::HashMap::from([(loader_position, 1.0)]);
-    for _ in 0..3 {
-        assert!(simulate_payload_loaders(&world, 2.0, &loader_power));
+    let loader_tick = |dt: f32, power: &std::collections::HashMap<i32, f32>| {
+        *world.game_state.simulation_time.write() += dt;
+        simulate_payload_loaders(&world, &crate::network::outbound::NOOP, dt, power)
+    };
+    for _ in 0..60 {
+        assert!(loader_tick(1., &loader_power));
+        if world.tiles.get(&loader_position).unwrap().payload.is_none() {
+            break;
+        }
     }
     assert!(world.tiles.get(&loader_position).unwrap().payload.is_none());
     let mut loaded_payload = world
@@ -5857,8 +6195,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     unloader.payload = Some(loaded_payload);
     world.tiles.insert(unloader_position, unloader);
     let unloader_power = std::collections::HashMap::from([(unloader_position, 1.0)]);
-    assert!(simulate_payload_loaders(&world, 2.0, &unloader_power));
-    assert!(simulate_payload_loaders(&world, 2.0, &unloader_power));
+    assert!(loader_tick(2.0, &unloader_power));
+    assert!(loader_tick(2.0, &unloader_power));
     let unloader = world.tiles.get(&unloader_position).unwrap();
     assert_eq!(inventory_count(&unloader.inventory, 9), 10);
     assert!(
@@ -5891,14 +6229,17 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             sync: tank_sync,
         })));
         loader.production_progress = 0.0;
+        loader.building_data = None;
         loader.stored_liquid = 0;
         loader.liquid_amount = 20.0;
     }
-    assert!(simulate_payload_loaders(&world, 2.0, &loader_power));
-    assert!(simulate_payload_loaders(&world, 2.0, &loader_power));
+    assert!(loader_tick(2.0, &loader_power));
+    assert!(loader_tick(2.0, &loader_power));
     let loader = world.tiles.get(&loader_position).unwrap();
     assert_eq!(loader.liquid_amount, 10.0);
-    assert_eq!(loader.production_progress, 1.0);
+    assert!(crate::network::buildings::payload_loader::should_export(
+        &loader
+    ));
     assert!(
         matches!(loader.payload.as_deref(), Some(CarriedPayload::Build(build))
         if build.tile.block == 290 && build.tile.liquid_amount == 700.0)
@@ -5928,10 +6269,11 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
             sync: battery_sync,
         })));
         loader.production_progress = 0.0;
+        loader.building_data = None;
         loader.liquid_amount = 0.0;
         loader.stored_liquid = -1;
     }
-    assert!(simulate_payload_loaders(&world, 3.0, &loader_power));
+    assert!(loader_tick(3.0, &loader_power));
     let loader = world.tiles.get(&loader_position).unwrap();
     assert_eq!(loader.production_progress, 1.0);
     let charged_battery = loader.payload.clone().unwrap();
@@ -5950,18 +6292,21 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         let mut unloader = world.tiles.get_mut(&unloader_position).unwrap();
         unloader.payload = Some(Box::new(CarriedPayload::Build(build)));
         unloader.production_progress = 0.0;
+        unloader.building_data = None;
         unloader.inventory.clear();
     }
-    assert!(simulate_payload_loaders(&world, 2.0, &unloader_power));
+    assert!(loader_tick(2.0, &unloader_power));
     let unloader = world.tiles.get(&unloader_position).unwrap();
-    assert_eq!(unloader.output_liquid_amount, 50.0);
-    assert_eq!(unloader.production_progress, 1.0);
-    assert_eq!(compute_power_efficiency(&world)[&unloader_position], 1.0);
+    assert_eq!(unloader.output_liquid_amount, 100.0);
+    assert!(crate::network::buildings::payload_loader::should_export(
+        &unloader
+    ));
     assert!(
         matches!(unloader.payload.as_deref(), Some(CarriedPayload::Build(build))
         if build.tile.power_stored == 0.0)
     );
     drop(unloader);
+    assert_eq!(compute_power_efficiency(&world)[&unloader_position], 1.0);
 
     let small_deconstructor = ((i32::from(SPAWN_X) + 70) << 16) | (i32::from(SPAWN_Y) + 30);
     let large_deconstructor = ((i32::from(SPAWN_X) + 76) << 16) | (i32::from(SPAWN_Y) + 30);
@@ -6010,11 +6355,13 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         std::collections::HashMap::from([(small_deconstructor, 1.0), (large_deconstructor, 1.0)]);
     assert!(simulate_payload_deconstructors(
         &world,
+        &crate::network::outbound::NOOP,
         crate::game::content::block_build_time(216) / 3.0,
         &deconstructor_power,
     ));
     let _ = simulate_payload_deconstructors(
         &world,
+        &crate::network::outbound::NOOP,
         crate::game::content::unit_requirements(DAGGER.unit_type)
             .unwrap()
             .0
@@ -6047,20 +6394,16 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     constructor.inventory = vec![(16, 24)];
     world.tiles.insert(constructor_position, constructor);
     assert_eq!(constructor_item_capacity(406, &[5, 1, 0, 236], 16), 48);
-    assert!(SMALL_CONSTRUCTOR_RECIPES
-        .iter()
-        .all(|recipe| is_pickup_payload_supported(*recipe)));
-    let unsupported_large: Vec<_> = LARGE_CONSTRUCTOR_RECIPES
-        .iter()
-        .copied()
-        .filter(|recipe| !is_pickup_payload_supported(*recipe))
-        .collect();
-    assert!(
-        unsupported_large.is_empty(),
-        "Large Constructor recipes without BuildPayload codec: {unsupported_large:?}"
-    );
+    for recipe in crate::game::building::CONSTRUCTION {
+        assert!(
+            is_pickup_payload_supported(recipe.block),
+            "missing BuildPayload codec for {}",
+            recipe.block
+        );
+    }
     assert!(simulate_payload_constructors(
         &world,
+        &crate::network::outbound::NOOP,
         crate::game::content::block_build_time(236) / 0.6,
         &std::collections::HashMap::from([(constructor_position, 1.0)]),
     ));
@@ -6094,7 +6437,8 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         .insert(large_constructor_position, large_constructor);
     assert!(simulate_payload_constructors(
         &world,
-        crate::game::content::block_build_time(374) / 0.75,
+        &crate::network::outbound::NOOP,
+        crate::game::content::block_build_time(374) / 5.,
         &std::collections::HashMap::from([(large_constructor_position, 1.0)]),
     ));
     let large_constructor = world.tiles.get(&large_constructor_position).unwrap();
@@ -6136,11 +6480,18 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
     assert!(apply_set_unit_stance(&world, &[3_000_011], 7, false));
     assert!(unit_has_stance(&world, 3_000_011, 7));
     assert!(!unit_has_stance(&world, 3_000_011, 8));
+    // The first AI update sets mineTile. The next update advances its timer.
+    *world.game_state.simulation_time.write() = 1000.;
+    assert!(simulate_support_units(&world, &DashMap::new(), 1.0));
     let mining_ticks = (50.0 + f32::from(ore_hardness) * 15.0) / 2.5;
     assert!(simulate_support_units(
         &world,
         &DashMap::new(),
         mining_ticks
+    ));
+    assert!(world.enemies.get(&3_000_011).unwrap().items.is_empty());
+    assert!(crate::network::units::mining::advance_mining_transfers(
+        &world, 12.0
     ));
     let mut mono = world.enemies.get_mut(&3_000_011).unwrap();
     assert_eq!(mono.items, vec![(ore_item, 1)]);
@@ -6228,6 +6579,7 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -6242,26 +6594,24 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_000),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-team-plans-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -6271,7 +6621,6 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -6280,13 +6629,8 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
 
     // Simulate a construction the server mirrored into the live plans.
@@ -6426,6 +6770,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -6440,26 +6785,24 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_100),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-enemy-role-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -6469,7 +6812,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -6478,13 +6820,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let connections = DashMap::new();
     let make_enemy = |id: i32, spec: EnemySpec, x: f32, y: f32, health: f32| EnemyUnit {
@@ -6528,7 +6865,12 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        mech_base_rotation: None,
+        tether: None,
+        ability_runtime: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     let core_x = SPAWN_X as f32 * 8.0;
     let core_y = SPAWN_Y as f32 * 8.0;
@@ -6546,6 +6888,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world
         .enemies
         .insert(4, make_enemy(4, DAGGER, core_x + 510.0, core_y, 50.0));
+    // Nova was present for 114 ticks before the rest of this wave.
+    apply_enemy_support_abilities(&world, &connections, 114.);
+    assert_eq!(world.enemies.get(&4).unwrap().health, 50.);
     world.enemies.insert(
         5,
         make_enemy(5, QUASAR, core_x + 600.0, core_y, QUASAR.health),
@@ -6557,31 +6902,64 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
 
     assert!(simulate_waves_and_enemies(&world, &connections, 6.0).0);
     assert!(!world.enemies.contains_key(&1));
-    assert_eq!(*world.game_state.core_health.read(), 6000.0 - 81.0);
-    assert_eq!(world.enemies.get(&4).unwrap().health, 60.0);
+    assert_eq!(*world.game_state.core_health.read(), 6000.0);
+    assert_eq!(
+        world
+            .projectiles
+            .iter()
+            .filter(|b| b.bullet_id == 21)
+            .count(),
+        1
+    );
+    simulate_projectiles(&world, &connections, 1.0);
+    // Crawler splash reaches units immediately. Damage.tileDamage queues
+    // the building hit for the next Time.update.
+    assert_eq!(*world.game_state.core_health.read(), 6000.0);
+    assert!(crate::network::combat::advance_destruction(
+        &world,
+        &connections,
+        1.0
+    ));
+    assert_eq!(*world.game_state.core_health.read(), 5880.32);
+    assert_eq!(world.enemies.get(&4).unwrap().health, 70.0);
     assert_eq!(world.enemies.get(&5).unwrap().shield, 2.4);
     let horizon = world.enemies.get(&2).unwrap();
     assert!(horizon.velocity_x.abs() > 0.001 || horizon.velocity_y.abs() > 0.001);
-    assert_ne!(horizon.x, core_x + 100.0);
+    // FlyingAI changes velocity after integrating the preceding frame.
+    assert_eq!(horizon.x, core_x + 100.0);
     drop(horizon);
 
     world.enemies.get_mut(&4).unwrap().shield = 0.0;
+    apply_enemy_support_abilities(&world, &connections, 288.);
+    assert_eq!(world.enemies.get(&4).unwrap().shield, 0.);
     *world.game_state.simulation_time.write() = 300.0;
     simulate_waves_and_enemies(&world, &connections, 6.0);
+    assert_ne!(world.enemies.get(&2).unwrap().x, core_x + 100.0);
     assert_eq!(world.enemies.get(&4).unwrap().shield, 20.0);
     assert_eq!(apply_unit_armor(10.0, enemy_armor(MACE.unit_type)), 6.0);
     assert_eq!(apply_unit_armor(2.0, enemy_armor(REIGN.unit_type)), 0.2);
     assert_eq!(projectile_armor_multiplier(129), 4.0);
 
+    crate::network::units::collision::sample_motion(&world, 1.);
     {
         let mut horizon = world.enemies.get_mut(&2).unwrap();
-        horizon.x = core_x + 40.0;
+        horizon.x = core_x + 14.0;
         horizon.y = core_y;
-        horizon.attack_reload = 0.0;
+        horizon.rotation = 180.0;
+        horizon.velocity_x = -1.5;
+        horizon.velocity_y = 0.0;
+        horizon.elevation = 1.0;
     }
     *world.game_state.core_health.write() = 6000.0;
-    simulate_waves_and_enemies(&world, &connections, HORIZON.attack_reload);
-    assert_eq!(world.projectiles.len(), 2);
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    wave_launches(&world, &connections, 1);
+    assert_eq!(world.projectiles.len(), 1);
     let bomb = world.projectiles.iter().next().unwrap();
     assert_eq!(bomb.team, 2);
     assert_eq!(bomb.bullet_id, 31);
@@ -6616,6 +6994,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.players.insert(
         2_000_001,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "horizon-target".into(),
             player_id: 1_000_001,
             unit_id: 2_000_001,
@@ -6637,19 +7018,25 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     session.uuid = "horizon-target".into();
     world.player_sessions.insert(session.unit_id, session);
     assert_eq!(encode_all_player_snapshots(&world).unwrap().len(), 1);
-    assert!(simulate_projectiles(&world, &connections, 30.0));
+    assert!(fly_projectiles(&world, &connections, 31));
     assert!(world.projectiles.is_empty());
-    assert_eq!(*world.game_state.core_health.read(), 6000.0 - 54.0);
+    assert_eq!(*world.game_state.core_health.read(), 6000.0);
+    assert!(crate::network::combat::advance_destruction(
+        &world,
+        &connections,
+        1.0
+    ));
+    // A centered blast is absorbed by the multi-tile core.
+    assert_eq!(*world.game_state.core_health.read(), 6000.0 - 27.0 * 1.25);
     assert!(world
         .base_buildings
         .iter()
-        .all(|building| building.health == 320.0 - 54.0));
+        .all(|building| building.health == 320.0));
     {
         let player = world.players.get(&2_000_001).unwrap();
-        assert_eq!(player.health, 106.0);
-        assert_eq!(player.shield, 0.0);
-        // Horizon bomb applies `blasted` (18), which is reactive in
-        // 158.1 and never persists as a StatusEntry.
+        // Horizon bombs only affect ground targets. The core ship is airborne.
+        assert_eq!(player.health, 150.0);
+        assert_eq!(player.shield, 10.0);
         assert_eq!(player.status_effect, -1);
         assert_eq!(player.status_duration, 0.0);
     }
@@ -6667,6 +7054,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -6687,6 +7075,17 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         use crate::network::codec::Reads;
         let snapshots = encode_all_player_snapshots(&world).unwrap();
         let mut snapshot = std::io::Cursor::new(&snapshots[0]);
+        assert_eq!(snapshot.read_s().unwrap(), 1);
+        let _length = snapshot.read_s().unwrap();
+        assert_eq!(snapshot.read_i().unwrap(), 1_000_001);
+        assert_eq!(snapshot.read_b().unwrap(), PLAYER_CLASS_ID);
+    }
+    {
+        use crate::network::codec::Reads;
+        let frame = player_rx.try_recv().unwrap();
+        let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
+        assert_eq!(packet[0], ENTITY_SNAPSHOT_PACKET_ID);
+        let mut snapshot = std::io::Cursor::new(&packet[1..]);
         assert_eq!(snapshot.read_s().unwrap(), 2);
         let _data_length = snapshot.read_s().unwrap();
         assert_eq!(snapshot.read_i().unwrap(), 2_000_001);
@@ -6700,10 +7099,17 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         let _flag = snapshot.read_l().unwrap();
         assert_eq!(snapshot.read_f().unwrap(), 0.0);
     }
+    // The Alpha stays hittable until impact. Advance its fall during the
+    // respawn wait so it cannot intercept the next encounter's shots.
+    assert_eq!(world.game_state.extras.destruction.lock().wrecks.len(), 1);
+    for _ in 0..59 {
+        crate::network::combat::advance_destruction(&world, &connections, 1.0);
+    }
+    assert!(world.game_state.extras.destruction.lock().wrecks.is_empty());
     assert!(simulate_player_combat(&world, &connections, 59.0));
     assert!(world.players.get(&2_000_001).unwrap().dead);
     assert!(simulate_player_combat(&world, &connections, 1.0));
-    let mut lifecycle_packets = Vec::new();
+    let mut lifecycle_packets = vec![ENTITY_SNAPSHOT_PACKET_ID];
     while let Ok(frame) = player_rx.try_recv() {
         lifecycle_packets.push(read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0]);
     }
@@ -6739,22 +7145,28 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert_eq!(&despawn_packet[2..], &2_500_000i32.to_be_bytes());
     assert!(encode_all_player_snapshots(&world).unwrap().is_empty());
 
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     world.enemies.clear();
     world.base_buildings.clear();
     world.projectiles.clear();
-    // Every one of these weapons is mirrored in the 159.7 JAR: both mounts
-    // fire every declared*2 ticks, so bursts carry twice the bullets.
+    // Count both alternating sides across a full reload cycle.
     for (id, spec, shots, bullet_id, volley_damage) in [
         (19, MACE, 2, 7, 74.0),
-        (20, FORTRESS, 2, 8, 100.0),
+        // At 100 units, life scales with the initialized 240-unit range.
+        // The shell expires short of the core and only splash connects.
+        (20, FORTRESS, 2, 8, 226.93848),
         (21, REIGN, 2, 12, 98.0),
-        (22, ZENITH, 4, 32, 58.0),
+        // Two hits per side. Each deals 14 plus 15 scaled by 25 / 8 * 0.4.
+        (22, ZENITH, 4, 32, 65.5),
     ] {
         *world.game_state.core_health.write() = 6000.0;
         if spec.unit_type == MACE.unit_type {
             world.players.insert(
                 2_599_999,
                 PlayerCombatState {
+                    core_kind: None,
+                    flag: 0.,
+                    payloads: Vec::new(),
                     uuid: "mace-pierce".into(),
                     player_id: 1_599_999,
                     unit_id: 2_599_999,
@@ -6775,6 +7187,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             world.players.insert(
                 2_600_000,
                 PlayerCombatState {
+                    core_kind: None,
+                    flag: 0.,
+                    payloads: Vec::new(),
                     uuid: "reign-pierce".into(),
                     player_id: 1_600_000,
                     unit_id: 2_600_000,
@@ -6809,8 +7224,16 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 spec.health,
             ),
         );
-        simulate_waves_and_enemies(&world, &connections, spec.attack_reload * 2.0);
-        assert_eq!(world.projectiles.len(), shots);
+        world.enemies.get_mut(&id).unwrap().rotation = 180.0;
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(1111);
+        wave_launches(&world, &connections, (spec.attack_reload * 2.0) as usize);
+        assert_eq!(world.projectiles.len(), shots, "kind={}", spec.unit_type);
         assert!(world
             .projectiles
             .iter()
@@ -6826,24 +7249,46 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             assert_eq!(flame.pierce_buildings, 2);
         }
         if spec.unit_type == ZENITH.unit_type {
-            let mut lifetimes: Vec<_> = world
+            // Velocity spread changes speed. A stationary launcher does not
+            // shorten the lifetime of the faster missile.
+            let mut speeds: Vec<_> = world
                 .projectiles
                 .iter()
-                .map(|projectile| projectile.total_ticks)
+                .map(|p| {
+                    assert_eq!(p.total_ticks, 50.0);
+                    let m = p.motion.unwrap();
+                    m.vx.hypot(m.vy)
+                })
                 .collect();
-            lifetimes.sort_unstable_by(f32::total_cmp);
-            // Two mirrored mounts x two shots: each mount fires one bullet per
-            // velocity_random slot, so lifetimes come in duplicate pairs.
-            assert_eq!(lifetimes.len(), 4);
-            assert_eq!(lifetimes[0], lifetimes[1]);
-            assert_ne!(lifetimes[1], lifetimes[2]);
-            assert_eq!(lifetimes[2], lifetimes[3]);
+            speeds.sort_unstable_by(f32::total_cmp);
+            assert_eq!(speeds.len(), 4);
+            assert!(speeds[0] < speeds[3]);
             assert!(world
                 .projectiles
                 .iter()
                 .all(|projectile| projectile.homing_range == 60.0));
         }
-        assert!(simulate_projectiles(&world, &connections, 200.0));
+        // Count every fragment emitted, including short-lived fragments
+        // consumed before the parent hits its last target.
+        let next_id = world.next_projectile_id.load(Ordering::Relaxed);
+        if spec.unit_type == REIGN.unit_type {
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(1111);
+        }
+        let mut hit = false;
+        for _ in 0..200 {
+            crate::network::combat::advance_destruction(&world, &connections, 1.0);
+            hit |= simulate_projectiles(&world, &connections, 1.0);
+            if world.projectiles.iter().all(|p| p.bullet_id != bullet_id) {
+                break;
+            }
+        }
+        assert!(hit, "projectile {bullet_id} missed");
         if spec.unit_type == MACE.unit_type {
             let player = world.players.get(&2_599_999).unwrap();
             // Both mirrored flame mounts hit the target ahead: 2 x 74.
@@ -6863,21 +7308,26 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             // aim, so both launcher volleys connect directly (frags included)
             // and the 70 HP buffer is consumed down to the floor.
             assert_eq!(world.players.get(&2_600_000).unwrap().health, 0.0);
-            // Both launchers emit fragments on the swept player collision
-            // and terminal impact (2 mounts x 2 impacts x 3 fragments).
-            assert_eq!(world.projectiles.len(), 12);
+            // Each shot fragments on the player. Only the upper shot
+            // reaches the core. Expiry never repeats a previous burst.
+            assert_eq!(
+                world.next_projectile_id.load(Ordering::Relaxed) - next_id,
+                9
+            );
+            assert!(!world.projectiles.is_empty());
             assert!(world.projectiles.iter().all(|projectile| {
                 projectile.bullet_id == 13
                     && projectile.pierce_units == 3
                     && projectile.pierce_buildings == 3
             }));
-            simulate_projectiles(&world, &connections, 20.0);
+            fly_projectiles(&world, &connections, 25);
             world.players.remove(&2_600_000);
         }
         assert!(world.projectiles.is_empty());
         // Both mirrored mounts carry their damage into the core — except for
         // the reign, whose in-range player target (audit H12) now absorbs the
         // launcher volleys; only pierced-building segments still reach it.
+        crate::network::combat::advance_destruction(&world, &connections, 1.0);
         let core_after = *world.game_state.core_health.read();
         if spec.unit_type == MACE.unit_type {
             // Piercing flames continue beyond the player to collide with the core.
@@ -6909,6 +7359,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         world.players.insert(
             id,
             PlayerCombatState {
+                core_kind: None,
+                flag: 0.,
+                payloads: Vec::new(),
                 uuid: format!("shared-pierce-{id}"),
                 player_id: id - 1_000_000,
                 unit_id: id,
@@ -6950,6 +7403,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.players.insert(
         2_600_001,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "antumbra-splash".into(),
             player_id: 1_600_001,
             unit_id: 2_600_001,
@@ -6972,16 +7428,19 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     );
     *world.game_state.core_health.write() = 6000.0;
     assert_eq!(enemy_weapon_mount_count(ANTUMBRA.unit_type), 6);
-    // Vanilla doubled mount cycles: the cannon pair fires every 24 ticks,
-    // each missiles-mount pair every 40 / 70; every burst carries one bullet
-    // PER MOUNT (two for each mirrored weapon).
-    simulate_waves_and_enemies(&world, &connections, 24.0);
-    assert_eq!(world.projectiles.len(), 2);
-    assert!(world
-        .projectiles
-        .iter()
-        .all(|projectile| projectile.bullet_id == 34 && projectile.damage == 55.0));
-    simulate_waves_and_enemies(&world, &connections, 16.0);
+    // The two missile pairs and the loaded side of the cannon fire
+    // independently. The fourth shot is the alternate cannon.
+    world.enemies.get_mut(&23).unwrap().rotation = 180.0;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    wave_launches(&world, &connections, 12);
+    assert_eq!(world.projectiles.len(), 3);
+    wave_launches(&world, &connections, 6);
     assert_eq!(world.projectiles.len(), 4);
     assert_eq!(
         world
@@ -7007,12 +7466,15 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         2
     );
     world.players.get_mut(&2_600_001).unwrap().y = core_y + 10.0;
-    assert!(simulate_projectiles(&world, &connections, 200.0));
+    assert!(fly_projectiles(&world, &connections, 200));
     assert!(world.projectiles.is_empty());
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     assert_eq!(*world.game_state.core_health.read(), 6000.0 - 220.0);
     {
         let player = world.players.get(&2_600_001).unwrap();
-        assert_eq!(player.health, 76.0);
+        // The two missiles are launched from different pivots. The pilot
+        // enters the blast area after the volley has left the mounts.
+        assert!((player.health - 104.38205).abs() < 0.0003);
         // Blasted is an instantaneous reaction, not a retained status.
         assert_eq!(player.status_effect, -1);
         assert_eq!(player.status_duration, 0.0);
@@ -7030,8 +7492,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     // pair every 26 ticks (2 bullets per burst), the unmirrored missile
     // launcher every 25.
     assert_eq!(enemy_weapon_mount_count(RISSO.unit_type), 3);
-    simulate_waves_and_enemies(&world, &connections, 50.0);
-    assert_eq!(world.projectiles.len(), 4);
+    world.enemies.get_mut(&24).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 50);
+    assert_eq!(world.projectiles.len(), 6);
     let count = |bullet_id: i16| {
         world
             .projectiles
@@ -7039,7 +7502,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             .filter(|projectile| projectile.bullet_id == bullet_id)
             .count()
     };
-    assert_eq!(count(41), 2);
+    assert_eq!(count(41), 4);
     assert!(world.projectiles.iter().any(|projectile| {
         projectile.bullet_id == 41 && projectile.damage == 9.0 && projectile.splash_damage == 0.0
     }));
@@ -7050,19 +7513,21 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 && projectile.splash_damage == 10.0
                 && projectile.splash_radius == 25.0)
     }));
-    let risso = world.enemies.get(&24).unwrap();
-    assert_eq!(risso.attack_reload, 24.0);
-    assert_eq!(risso.secondary_attack_reload, 0.0);
-    drop(risso);
+    let states = world.game_state.extras.weapons.get(&24).unwrap();
+    assert_eq!(
+        states.mounts.iter().map(|m| m.reload).collect::<Vec<_>>(),
+        [4.0, 17.0, 1.0]
+    );
+    drop(states);
     world.enemies.clear();
     world.projectiles.clear();
 
     // Mirrored weapons double their per-mount cycle and their burst size;
     // unmirrored ones keep the declared cadence.
     for (unit_type, delta, expected) in [
-        (26, 30.0, vec![(43, 2)]),
-        (27, 65.0, vec![(45, 1), (46, 4)]),
-        (28, 60.0, vec![(47, 6)]),
+        (26, 20, vec![(43, 0), (44, 1)]),
+        (27, 40, vec![(45, 1), (46, 4)]),
+        (28, 45, vec![(47, 6), (48, 3)]),
     ] {
         let spec = enemy_spec(unit_type).unwrap();
         world.enemies.insert(
@@ -7075,7 +7540,12 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 spec.health,
             ),
         );
-        simulate_waves_and_enemies(&world, &connections, delta);
+        world
+            .enemies
+            .get_mut(&(25 + i32::from(unit_type)))
+            .unwrap()
+            .rotation = 180.0;
+        wave_launches(&world, &connections, delta);
         for (bullet_id, count) in expected {
             assert_eq!(
                 world
@@ -7117,9 +7587,17 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         make_enemy(60, omura, core_x + 400.0, core_y, omura.health),
     );
     for (id, offset) in [(2_700_001, 300.0), (2_700_002, 200.0)] {
+        let mut session = player();
+        session.unit_id = id;
+        session.id = id - 1_000_000;
+        session.uuid = format!("omura-rail-{id}");
+        world.player_sessions.insert(id, session);
         world.players.insert(
             id,
             PlayerCombatState {
+                core_kind: None,
+                flag: 0.,
+                payloads: Vec::new(),
                 uuid: format!("omura-rail-{id}"),
                 player_id: id - 1_000_000,
                 unit_id: id,
@@ -7137,23 +7615,21 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         );
     }
     *world.game_state.core_health.write() = 6000.0;
-    simulate_waves_and_enemies(&world, &connections, 110.0);
+    world.enemies.get_mut(&60).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 1);
     assert_eq!(world.projectiles.len(), 1);
     let rail = world.projectiles.iter().next().unwrap();
     assert_eq!(rail.bullet_id, 49);
-    assert_eq!(rail.damage, 1250.0);
-    // Audit H12: the nearest in-range player unit (core_x + 300) outranks
-    // the core as the railgun's aim point.
-    assert_eq!(rail.target_x, core_x + 300.0);
+    // A rail passes through the aimed unit. The first victim absorbs
+    // half its pre-hit health, leaving 250 damage for the next victim.
+    assert_eq!(rail.aim_x, core_x + 300.0);
+    assert_eq!(rail.target_x, core_x + 200.0);
+    assert_eq!(rail.damage, 0.0);
     drop(rail);
-    assert!(simulate_projectiles(&world, &connections, 1.0));
-    // Audit H12: the rail now terminates at its unit aim point (nearest
-    // in-range player): that player is pierced for 1250, the second segment
-    // (halved falloff, 625) lands on the core behind it, and the far player
-    // is never reached.
     assert_eq!(world.players.get(&2_700_001).unwrap().health, 750.0);
-    assert_eq!(world.players.get(&2_700_002).unwrap().health, 2000.0);
-    assert_eq!(*world.game_state.core_health.read(), 5375.0);
+    assert_eq!(world.players.get(&2_700_002).unwrap().health, 1750.0);
+    world.player_sessions.clear();
+    assert_eq!(*world.game_state.core_health.read(), 6000.0);
     world.players.clear();
     world.enemies.clear();
     world.projectiles.clear();
@@ -7177,7 +7653,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -7198,17 +7673,20 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
         },
     );
-    assert!(simulate_enemy_point_defense(&world, 9.0));
+    crate::network::combat::contacts::begin(&world);
+    assert!(simulate_enemy_point_defense(&world, &connections, 9.0));
     assert_eq!(world.projectiles.get(&4_990_001).unwrap().damage, 13.0);
-    assert!(simulate_enemy_point_defense(&world, 9.0));
+    crate::network::combat::contacts::begin(&world);
+    assert!(simulate_enemy_point_defense(&world, &connections, 9.0));
     assert!(!world.projectiles.contains_key(&4_990_001));
-    // Mirrored plasma-mount pair fires every declared*2 ticks.
-    simulate_waves_and_enemies(&world, &connections, 10.0);
+    world.enemies.get_mut(&61).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 10);
     let plasma = world
         .projectiles
         .iter()
@@ -7241,7 +7719,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 status_duration: 0.0,
                 pierce_units: 0,
                 pierce_buildings: 0,
-                spawn_reign_frags: false,
                 homing_range: 0.0,
                 homing_power: 0.0,
                 homing_delay: -1.0,
@@ -7262,15 +7739,22 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
                 source_position: None,
                 damage_interval: None,
                 damage_timer: 0.0,
+                motion: None,
                 collided: Vec::new(),
                 aim_x: -1.0,
                 aim_y: -1.0,
             },
         );
     }
-    assert!(simulate_enemy_point_defense(&world, 4.0));
-    assert!(!world.projectiles.contains_key(&4_990_010));
+    // Both shots occupy the same point. Seq.min selects the last
+    // matching entry and both mount pairs see this tick's physics tree.
+    crate::network::combat::contacts::begin(&world);
+    assert!(simulate_enemy_point_defense(&world, &connections, 4.0));
     assert!(!world.projectiles.contains_key(&4_990_011));
+    assert!(world.projectiles.contains_key(&4_990_010));
+    crate::network::combat::contacts::begin(&world);
+    assert!(simulate_enemy_point_defense(&world, &connections, 8.0));
+    assert!(!world.projectiles.contains_key(&4_990_010));
     world
         .enemies
         .insert(67, make_enemy(67, DAGGER, core_x + 55.0, core_y, 100.0));
@@ -7280,6 +7764,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.players.insert(
         2_700_100,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "aegires-field-target".into(),
             player_id: 1_700_100,
             unit_id: 2_700_100,
@@ -7343,48 +7830,28 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     repair_wall.health = 300.0;
     world.tiles.insert(repair_position, repair_wall);
     apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.tiles.get(&repair_position).unwrap().health, 307.5);
+    assert_eq!(world.tiles.get(&repair_position).unwrap().health, 300.0);
     world.tiles.remove(&repair_position);
-    simulate_waves_and_enemies(&world, &connections, 89.0);
-    assert_eq!(
+    world.enemies.remove(&63);
+    world.enemies.get_mut(&62).unwrap().rotation = 180.0;
+    // Retusa starts with a loaded mine launcher. Its second and third
+    // mines leave seven ticks apart. The gun pair alternates independently.
+    let count = |kind| {
         world
             .projectiles
             .iter()
-            .filter(|projectile| projectile.bullet_id == 51)
-            .count(),
-        4
-    );
-    assert!(!world
-        .projectiles
-        .iter()
-        .any(|projectile| projectile.bullet_id == 52));
-    simulate_waves_and_enemies(&world, &connections, 1.0);
-    assert_eq!(
-        world
-            .projectiles
-            .iter()
-            .filter(|projectile| projectile.bullet_id == 52)
-            .count(),
-        1
-    );
-    simulate_waves_and_enemies(&world, &connections, 7.0);
-    assert_eq!(
-        world
-            .projectiles
-            .iter()
-            .filter(|projectile| projectile.bullet_id == 52)
-            .count(),
-        2
-    );
-    simulate_waves_and_enemies(&world, &connections, 7.0);
-    assert_eq!(
-        world
-            .projectiles
-            .iter()
-            .filter(|projectile| projectile.bullet_id == 52)
-            .count(),
-        3
-    );
+            .filter(|p| p.bullet_id == kind)
+            .count()
+    };
+    wave_launches(&world, &connections, 1);
+    assert_eq!(count(52), 1);
+    wave_launches(&world, &connections, 7);
+    assert_eq!(count(52), 2);
+    wave_launches(&world, &connections, 7);
+    assert_eq!(count(52), 3);
+    wave_launches(&world, &connections, 73);
+    assert_eq!(count(51), 4);
+    assert_eq!(count(52), 3);
     let mine = world
         .projectiles
         .iter()
@@ -7405,9 +7872,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         .enemies
         .insert(65, make_enemy(65, DAGGER, core_x + 105.0, core_y, 100.0));
     apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.enemies.get(&65).unwrap().health, 107.0);
-    // Mirrored missile mount: cycle is the declared reload doubled.
-    simulate_waves_and_enemies(&world, &connections, 120.0);
+    assert_eq!(world.enemies.get(&65).unwrap().health, 114.0);
+    world.enemies.get_mut(&64).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 120);
     let missile = world
         .projectiles
         .iter()
@@ -7418,16 +7885,22 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     assert_eq!(missile.splash_radius, 30.0);
     let travel_ticks = missile.remaining_ticks;
     drop(missile);
-    assert!(simulate_projectiles(&world, &connections, travel_ticks));
+    // Isolate the two Cyerce missiles from the escort's separate volleys.
+    world.projectiles.retain(|_, p| p.bullet_id == 56);
+    assert_eq!(world.projectiles.len(), 2);
+    let first_frag = world.next_projectile_id.load(Ordering::Relaxed);
+    assert!(fly_projectiles(
+        &world,
+        &connections,
+        travel_ticks.ceil() as usize
+    ));
+    // Both launchers shed seven fragments. Some hit the core during
+    // the same update that creates them.
     assert_eq!(
-        world
-            .projectiles
-            .iter()
-            .filter(|projectile| projectile.bullet_id == 57)
-            .count(),
-        // Both mirrored launchers shed their frag ring: 2 x 7.
+        world.next_projectile_id.load(Ordering::Relaxed) - first_frag,
         14
     );
+    assert!(world.projectiles.iter().any(|p| p.bullet_id == 57));
     assert!(world
         .projectiles
         .iter()
@@ -7438,6 +7911,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.enemies.clear();
     world.projectiles.clear();
 
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     let navanax = enemy_spec(34).unwrap();
     world.enemies.insert(
         69,
@@ -7446,12 +7920,15 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     world.players.insert(
         2_700_200,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "navanax-emp-target".into(),
             player_id: 1_700_200,
             unit_id: 2_700_200,
             x: core_x,
             y: core_y + 10.0,
-            health: 150.0,
+            health: 350.0,
             shield: 0.0,
             status_effect: -1,
             status_duration: 0.0,
@@ -7462,7 +7939,15 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         },
     );
     *world.game_state.core_health.write() = 6000.0;
-    simulate_waves_and_enemies(&world, &connections, 170.0);
+    world.enemies.get_mut(&69).unwrap().rotation = 180.0;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    wave_launches(&world, &connections, 12);
     // EMP mirrors alternate independently: the ready first mount fires once.
     assert_eq!(
         world
@@ -7476,10 +7961,21 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     // Isolate the single EMP impact; autonomous plasma state/cadence and
     // interval damage are exercised in combat::parity_regressions.
     world.enemies.remove(&69);
-    assert!(simulate_projectiles(&world, &connections, 25.0));
-    assert_eq!(*world.game_state.core_health.read(), 5870.0);
+    assert!(fly_projectiles(&world, &connections, 25));
+    assert_eq!(*world.game_state.core_health.read(), 5890.0);
+    assert!(crate::network::combat::advance_destruction(
+        &world,
+        &connections,
+        1.0
+    ));
+    assert_eq!(*world.game_state.core_health.read(), 5560.0);
     let emp_target = world.players.get(&2_700_200).unwrap();
-    assert_eq!(emp_target.health, 94.0);
+    // Direct impact and the independent EMP pulse are checked by CheckProjectileMotion.
+    assert!(
+        (emp_target.health - 159.09326).abs() < 0.001,
+        "health={}",
+        emp_target.health
+    );
     assert_eq!(emp_target.status_effect, 10);
     assert_eq!(emp_target.status_duration, 480.0);
     drop(emp_target);
@@ -7506,9 +8002,14 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         core_y,
         0,
     );
-    assert!(simulate_projectiles(&world, &connections, 100.0));
-    assert_eq!(world.enemies.get(&70).unwrap().health, 50.0);
-    assert_eq!(world.enemies.get(&71).unwrap().health, 75.0);
+    assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
+    let cyerce_health = [70, 71].map(|id| world.enemies.get(&id).unwrap().health);
+    // The flak fuse triggers before the direct hit. Both targets take
+    // radial damage according to their distances from the missile.
+    for (hp, expected) in cyerce_health.into_iter().zip([86.183464, 88.670296]) {
+        assert!((hp - expected).abs() < 0.0005, "{cyerce_health:?}");
+    }
     assert_eq!(
         world
             .projectiles
@@ -7532,7 +8033,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         core_y,
         0,
     );
-    assert!(simulate_projectiles(&world, &connections, 100.0));
+    assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     let burning = world.enemies.get(&70).unwrap();
     assert_eq!(burning.health, 77.0);
     assert_eq!(burning.status_effect, 1);
@@ -7608,7 +8110,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             .health,
         100.0
     );
-    assert!(simulate_projectiles(&world, &connections, 100.0));
+    assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     assert_eq!(
         world
             .base_buildings
@@ -7635,14 +8138,25 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         projectile_building_y,
         0,
     );
-    assert!(simulate_projectiles(&world, &connections, 100.0));
+    // The weave clears a single tile at this distance. Cyerce still
+    // bursts into seven fragments at the end of its 80-tick flight.
+    fly_projectiles(&world, &connections, 100);
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
+    assert_eq!(
+        world
+            .projectiles
+            .iter()
+            .filter(|p| p.bullet_id == 57)
+            .count(),
+        7
+    );
     assert_eq!(
         world
             .base_buildings
             .get(&projectile_building_position)
             .unwrap()
             .health,
-        50.0
+        100.0
     );
     world.projectiles.clear();
     world
@@ -7650,6 +8164,9 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         .get_mut(&projectile_building_position)
         .unwrap()
         .health = 200.0;
+    // Seed 0 puts two of the three Reign fragments inside the wall on
+    // creation. The JAR resolves 98 plus two 35-damage hits on tick seven.
+    world.game_state.extras.destruction.lock().rand.set_seed(0);
     spawn_allied_unit_projectile(
         &world,
         &connections,
@@ -7663,14 +8180,15 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         projectile_building_y,
         0,
     );
-    assert!(simulate_projectiles(&world, &connections, 100.0));
+    assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     assert_eq!(
         world
             .base_buildings
             .get(&projectile_building_position)
             .unwrap()
             .health,
-        102.0
+        32.0
     );
     assert_eq!(
         world
@@ -7709,15 +8227,24 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     overclock_target.team = 1;
     world.enemies.insert(85, overclock_target);
     *world.game_state.simulation_time.write() = 360.0;
-    apply_enemy_support_abilities(&world, &connections, 1.0);
+    apply_enemy_support_abilities(&world, &connections, 360.0);
     let boosted = world.enemies.get(&85).unwrap();
     assert_eq!(boosted.status_effect, 14);
     assert_eq!(boosted.status_duration, 360.0);
     assert!((effective_unit_speed(&boosted) - DAGGER.speed * 1.15).abs() < 0.001);
     assert!((effective_unit_reload_delta(&boosted, 4.0) - 5.0).abs() < 0.001);
     drop(boosted);
-    assert!(simulate_allied_units(&world, &connections, 5.0));
-    // One burst of the mirrored plasma-mount pair: two bullets.
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    for _ in 0..8 {
+        assert!(simulate_allied_units(&world, &connections, 1.0));
+    }
+    // Alternating plasma mounts fire once each during this window.
     assert_eq!(
         world
             .projectiles
@@ -7726,7 +8253,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             .count(),
         2
     );
-    assert!(simulate_projectiles(&world, &connections, 100.0));
+    assert!(fly_projectiles(&world, &connections, 100));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     let healed = world
         .base_buildings
         .get(&projectile_building_position)
@@ -7873,7 +8401,8 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         0,
     );
     world.base_buildings.remove(&original_target);
-    assert!(simulate_projectiles(&world, &connections, 200.0));
+    assert!(fly_projectiles(&world, &connections, 200));
+    crate::network::combat::advance_destruction(&world, &connections, 1.0);
     assert_eq!(
         world.base_buildings.get(&homing_target).unwrap().health,
         320.0 - 14.0 - 15.0
@@ -7916,7 +8445,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -7937,12 +8465,13 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
         },
     );
-    assert!(simulate_projectiles(&world, &connections, 20.0));
+    assert!(fly_projectiles(&world, &connections, 20));
     assert!(world.projectiles.is_empty());
     assert_eq!(*world.game_state.core_health.read(), 6_000.0);
     assert_eq!(
@@ -7990,7 +8519,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -8011,6 +8539,7 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
@@ -8018,12 +8547,29 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     );
     let mut shockwave_power = std::collections::HashMap::new();
     shockwave_power.insert(shockwave_position, 1.0);
-    assert!(simulate_shockwave_towers(&world, 6.0, &shockwave_power));
+    use crate::network::combat::shockwave::advance as simulate_shockwave_towers;
+    let previous_time = *world.game_state.simulation_time.read();
+    *world.game_state.simulation_time.write() = 6.;
+    assert!(simulate_shockwave_towers(
+        &world,
+        &connections,
+        6.0,
+        &shockwave_power
+    ));
+    assert!(world.projectiles.contains_key(&4_900_001));
+    *world.game_state.simulation_time.write() = 8.;
+    assert!(simulate_shockwave_towers(
+        &world,
+        &connections,
+        2.,
+        &shockwave_power
+    ));
     assert!(!world.projectiles.contains_key(&4_900_001));
     let shockwave = world.tiles.get(&shockwave_position).unwrap();
     assert_eq!(shockwave.production_progress, 0.0);
     assert!((shockwave.liquid_amount - 14.85).abs() < 0.0001);
     drop(shockwave);
+    *world.game_state.simulation_time.write() = previous_time;
 
     let mine_position = ((i32::from(SPAWN_X) + 40) << 16) | i32::from(SPAWN_Y);
     let mut mine = base_building_tombstone(&BaseBuildingState {
@@ -8041,15 +8587,19 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     let mine_x = (i32::from(SPAWN_X) as f32 + 40.0) * 8.0;
     world
         .enemies
-        .insert(101, make_enemy(101, DAGGER, mine_x, core_y, 150.0));
+        .insert(101, make_enemy(101, DAGGER, mine_x, core_y, 500.0));
     assert!(simulate_shock_mines(&world, &connections, 6.0));
-    assert_eq!(world.enemies.get(&101).unwrap().health, 50.0);
+    assert_eq!(world.enemies.get(&101).unwrap().health, 500.0);
+    assert_eq!(world.projectiles.len(), 20);
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.projectiles.len(), 12);
+    assert_eq!(world.enemies.get(&101).unwrap().health, 300.0);
     let mine = world.tiles.get(&mine_position).unwrap();
     assert_eq!(mine.health, 43.0);
     assert_eq!(mine.production_progress, 80.0);
     drop(mine);
     assert!(simulate_shock_mines(&world, &connections, 6.0));
-    assert_eq!(world.enemies.get(&101).unwrap().health, 50.0);
+    assert_eq!(world.enemies.get(&101).unwrap().health, 300.0);
     assert_eq!(
         world.tiles.get(&mine_position).unwrap().production_progress,
         74.0
@@ -8078,6 +8628,7 @@ fn navanax_suppression_blocks_allied_healing() {
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -8092,26 +8643,24 @@ fn navanax_suppression_blocks_allied_healing() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_100),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-enemy-role-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -8121,7 +8670,6 @@ fn navanax_suppression_blocks_allied_healing() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -8130,13 +8678,8 @@ fn navanax_suppression_blocks_allied_healing() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let core_x = (i32::from(SPAWN_X) as f32) * 8.0;
     let core_y = (i32::from(SPAWN_Y) as f32) * 8.0;
@@ -8181,7 +8724,12 @@ fn navanax_suppression_blocks_allied_healing() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        mech_base_rotation: None,
+        tether: None,
+        ability_runtime: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     let suppressible = |position: i32, block: i16, team: u8, health: f32| {
         let mut tile = base_building_tombstone(&BaseBuildingState {
@@ -8236,6 +8784,8 @@ fn navanax_suppression_blocks_allied_healing() {
     assert!(world.heal_suppression.contains_key(&mend_position));
     world.enemies.remove(&51);
     assert!(simulate_navanax_suppression(&world, 91.0));
+    assert!(world.heal_suppression.contains_key(&mend_position));
+    assert!(simulate_navanax_suppression(&world, 1.0));
     assert!(!world.heal_suppression.contains_key(&mend_position));
     assert!(heal_building_for_team(&world, mend_position, 1, 50.0, 0.0).is_some());
 }
@@ -8262,6 +8812,7 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -8276,26 +8827,24 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_100),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-enemy-role-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -8305,7 +8854,6 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -8314,13 +8862,8 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let core_x = (i32::from(SPAWN_X) as f32) * 8.0;
     let core_y = (i32::from(SPAWN_Y) as f32) * 8.0;
@@ -8346,6 +8889,12 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
     let wall_max = crate::game::content::block_health(216);
     insert_building(allied_generator, 308, 1, generator_max * 0.5);
     insert_building(enemy_generator, 308, 2, generator_max);
+    world
+        .tiles
+        .get_mut(&enemy_generator)
+        .unwrap()
+        .inventory
+        .push((5, 1));
     insert_building(enemy_wall, 216, 2, wall_max);
     insert_building(far_generator, 308, 1, generator_max * 0.5);
     let emp_x = core_x + 48.0;
@@ -8357,7 +8906,7 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         emp_x,
         emp_y,
         100.0,
-        60.0,
+        10.0,
     ));
     assert!((building_time_scale(&world, allied_generator) - 3.0).abs() < 0.001);
     assert_eq!(
@@ -8366,9 +8915,10 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
     );
     assert_eq!(
         world.tiles.get(&enemy_generator).unwrap().health,
-        (generator_max - 180.0).max(0.0)
+        generator_max - 30.0
     );
     assert_eq!(world.tiles.get(&enemy_wall).unwrap().health, wall_max);
+    assert_eq!(building_time_scale(&world, enemy_generator), 0.2);
     assert_eq!(
         world.tiles.get(&far_generator).unwrap().health,
         generator_max * 0.5
@@ -8376,12 +8926,29 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
     assert!((building_time_scale(&world, far_generator) - 1.0).abs() < 0.001);
     assert_eq!(
         world
-            .overdrive_boosts
+            .tiles
             .get(&allied_generator)
             .unwrap()
+            .modifiers
             .remaining_ticks,
         1200.0
     );
+    // A lethal pulse clears the building's modifiers. A new generator on
+    // the same cell must start at normal speed.
+    assert!(apply_emp_bullet_effects(
+        &world,
+        &_connections,
+        1,
+        emp_x,
+        emp_y,
+        100.,
+        60.
+    ));
+    assert_eq!(world.tiles.get(&enemy_generator).unwrap().block, 0);
+    assert_eq!(world.tiles.get(&enemy_generator).unwrap().health, 0.);
+    assert_eq!(building_time_scale(&world, enemy_generator), 1.);
+    insert_building(enemy_generator, 308, 2, generator_max);
+    assert_eq!(building_time_scale(&world, enemy_generator), 1.);
 }
 
 #[test]
@@ -8407,6 +8974,7 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         base_blocks: vec![0; total],
         base_centers: vec![true; total],
         tile_data: vec![0; total],
+        tile_extras: Vec::new(),
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: vec![0; total],
@@ -8421,26 +8989,24 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_100),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-building-target-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -8450,7 +9016,6 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -8459,14 +9024,16 @@ fn ground_enemies_damage_and_remove_route_buildings() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(9821);
     let core_x = SPAWN_X as f32 * 8.0;
     let core_y = SPAWN_Y as f32 * 8.0;
     let wall_x = i32::from(SPAWN_X) + 5;
@@ -8509,10 +9076,13 @@ fn ground_enemies_damage_and_remove_route_buildings() {
                 door_open: false,
                 shield: 0.0,
                 light_color: -1_900_545,
+                modifiers: Default::default(),
+                building_data: None,
                 memory: Vec::new(),
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: Vec::new(),
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,
@@ -8564,26 +9134,31 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
 
-    let (_, destroyed, health_updates) =
-        simulate_waves_and_enemies(&world, &DashMap::new(), DAGGER.attack_reload * 2.0);
+    let (_, destroyed, health_updates) = wave_launches(&world, &DashMap::new(), 26);
     assert!(destroyed.is_empty());
     assert!(health_updates.is_empty());
     assert_eq!(world.projectiles.len(), 2);
-    let projectile = world.projectiles.iter().next().unwrap();
-    assert_eq!(projectile.bullet_id, 6);
-    let attacked_position = projectile.enemy_target_position.unwrap();
-    drop(projectile);
-    assert!(simulate_projectiles(&world, &DashMap::new(), 26.0));
-    assert_eq!((attacked_position >> 16) as i16 as i32, wall_x);
-    // Official in-flight collision: the dagger's bullet (slightly
-    // randomized angle) hits the first wall of the column its segment
-    // crosses — the originally-targeted wall or a neighbour in the same
-    // column. Either way one wall in column wall_x must be damaged and
-    // the bullet consumed.
+    assert!(world.projectiles.iter().all(|bolt| bolt.bullet_id == 6));
+    // With the core at 100 units GroundAI redirects both mounts to it.
+    // The line of walls still has to intercept the shots in flight.
+    let weapons = world.game_state.extras.weapons.get(&1).unwrap().clone();
+    assert_eq!(
+        weapons.tracking.main.unwrap().hit,
+        crate::network::world::ProjectileHit::Core(1, world.core_position)
+    );
+    assert!(weapons.mounts.iter().all(|mount| mount.lock.is_some_and(
+        |lock| lock.hit == crate::network::world::ProjectileHit::Core(1, world.core_position)
+    )));
+    assert!(fly_projectiles(&world, &DashMap::new(), 26));
     assert!(world.projectiles.is_empty(), "bullet consumed by collision");
     let damaged = (0..world.height)
         .map(|wall_y| (wall_x << 16) | wall_y)
@@ -8629,28 +9204,16 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         total_wall_damage, 18.0,
         "both mirrored bolts hit the column"
     );
-    // Either mirrored bolt can hit this wall or its neighbour. The total
-    // above must remain exactly two hits regardless of the chosen target.
-    assert!(
-        [302.0, 311.0, 320.0].contains(&world.tiles.get(&attacked_position).unwrap().health),
-        "targeted wall {} must receive zero, one or two bolts, got {}",
-        attacked_position,
-        world.tiles.get(&attacked_position).unwrap().health
-    );
     assert_eq!(*world.game_state.core_health.read(), 6000.0);
 
-    // Continue the destroy-and-reroute phase with the wall that ACTUALLY
-    // took the hit (hit_pos): with the official inaccuracy the bullet may
-    // have landed on a neighbour of the originally-targeted wall, so the
-    // wall to weaken and destroy is the one that ended at 311 HP.
+    // Weaken the wall at the actual impact tile for the next volley.
     world.tiles.get_mut(&hit_pos).unwrap().health = 5.0;
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-    let (_, destroyed, health_updates) =
-        simulate_waves_and_enemies(&world, &DashMap::new(), DAGGER.attack_reload * 2.0);
+    let (_, destroyed, health_updates) = wave_launches(&world, &DashMap::new(), 26);
     assert!(destroyed.is_empty());
     assert!(health_updates.is_empty());
     assert_eq!(world.projectiles.len(), 2);
-    assert!(simulate_projectiles(&world, &DashMap::new(), 26.0));
+    assert!(fly_projectiles(&world, &DashMap::new(), 26));
     // Other shots may continue ballistically beyond the demolished aim point.
     let frame = encode_build_destroyed_frame(hit_pos).unwrap();
     let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
@@ -8663,16 +9226,21 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     assert_eq!(tombstone.block, 0);
     assert_eq!(tombstone.stored_amount, 217);
     drop(tombstone);
-    assert_eq!(*world.game_state.core_health.read(), 6000.0);
+    // The first bolt destroyed the wall. The next bolt travelled
+    // through the opening to its intended target for nine damage.
+    assert_eq!(*world.game_state.core_health.read(), 5991.0);
     let avoidance = unit_avoidance_requests(&world);
     let enemy = world.enemies.get(&1).unwrap().clone();
-    let navigation = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
+    let navigation = enemy_navigation_target(&world, &enemy, &avoidance);
     assert!(
         navigation.building.is_none(),
         "the rebuilt field must route through the destroyed wall's gap"
     );
     drop(enemy);
 
+    // The second volley can continue through the gap. Start the independent
+    // prebuilt-wall case without rounds left over from the dynamic map.
+    world.projectiles.clear();
     world.tiles.clear();
     for wall_y in 0..world.height {
         let position = (wall_x << 16) | wall_y;
@@ -8695,21 +9263,13 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         enemy.attack_reload = 0.0;
     }
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-    let (_, destroyed, health_updates) =
-        simulate_waves_and_enemies(&world, &DashMap::new(), DAGGER.attack_reload * 2.0);
+    let (_, destroyed, health_updates) = wave_launches(&world, &DashMap::new(), 26);
     assert!(destroyed.is_empty());
     assert!(health_updates.is_empty());
-    let base_position = world
-        .projectiles
-        .iter()
-        .next()
-        .unwrap()
-        .enemy_target_position
-        .unwrap();
-    assert!(simulate_projectiles(&world, &DashMap::new(), 26.0));
-    // Same official in-flight collision rule as the dynamic-wall phase:
-    // the bullet may land on a neighbour of the targeted base building.
-    let base_hit = (0..world.height)
+    assert_eq!(world.projectiles.len(), 2);
+    assert!(fly_projectiles(&world, &DashMap::new(), 26));
+    // Base buildings must likewise absorb the shots aimed at the core.
+    let base_position = (0..world.height)
         .map(|wall_y| (wall_x << 16) | wall_y)
         .find(|pos| {
             world
@@ -8718,21 +9278,21 @@ fn ground_enemies_damage_and_remove_route_buildings() {
                 .is_some_and(|building| building.health < 320.0)
         })
         .unwrap();
-    assert_eq!(world.base_buildings.get(&base_hit).unwrap().health, 302.0);
-    assert!(
-        world.base_buildings.get(&base_position).unwrap().health == 302.0
-            || world.base_buildings.get(&base_position).unwrap().health == 320.0
+    assert_eq!(
+        world.base_buildings.get(&base_position).unwrap().health,
+        302.0
     );
-
     world.base_buildings.get_mut(&base_position).unwrap().health = 5.0;
     world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-    let (_, destroyed, _) =
-        simulate_waves_and_enemies(&world, &DashMap::new(), DAGGER.attack_reload * 2.0);
+    let (_, destroyed, _) = wave_launches(&world, &DashMap::new(), 26);
     assert!(destroyed.is_empty());
-    assert!(simulate_projectiles(&world, &DashMap::new(), 26.0));
+    assert!(fly_projectiles(&world, &DashMap::new(), 26));
     assert!(!world.base_buildings.contains_key(&base_position));
     assert_eq!(world.tiles.get(&base_position).unwrap().block, 0);
     world.base_buildings.clear();
+    // The second volley can continue through the gap. Start the independent
+    // prebuilt-wall case without rounds left over from the dynamic map.
+    world.projectiles.clear();
     world.tiles.clear();
     for wall_y in 0..world.height {
         let position = (wall_x << 16) | wall_y;
@@ -8753,24 +9313,30 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     let enemy = world.enemies.get(&1).unwrap().clone();
     let blocked_x = enemy.x;
     let blocked_y = enemy.y;
-    let navigation = enemy_navigation_target(&world, &enemy, core_x, core_y, &avoidance);
+    let navigation = enemy_navigation_target(&world, &enemy, &avoidance);
     assert_eq!(navigation.movement, (blocked_x, blocked_y));
     drop(enemy);
     simulate_waves_and_enemies(&world, &DashMap::new(), 60.0);
     let enemy = world.enemies.get(&1).unwrap().clone();
-    assert_eq!((enemy.x, enemy.y), (blocked_x, blocked_y));
+    // The previous volley left westward momentum. Integrate that
+    // velocity, but stop with the 5.28-unit tile hitbox flush to the wall.
+    assert_eq!(
+        (enemy.x, enemy.y),
+        (wall_x as f32 * 8. + 4. + 2.64, blocked_y)
+    );
     drop(enemy);
     world.base_buildings.clear();
     let mut stacked = world.enemies.get(&1).unwrap().clone();
     stacked.id = 2;
     world.enemies.insert(2, stacked);
+    assert!(!simulate_unit_collisions(&world));
     assert!(simulate_unit_collisions(&world));
     let first = world.enemies.get(&1).unwrap();
     let second = world.enemies.get(&2).unwrap();
     let separation = (first.x - second.x).hypot(first.y - second.y);
     assert!((separation - 7.68).abs() < 0.001);
-    let first_tile_x = (first.x / 8.0).floor() as i32;
-    let first_tile_y = (first.y / 8.0).floor() as i32;
+    let first_tile_x = crate::network::combat::enemy::world_to_tile(first.x);
+    let first_tile_y = crate::network::combat::enemy::world_to_tile(first.y);
     let avoidance = unit_avoidance_requests(&world);
     assert!(navigation_tile_avoided(
         &avoidance,
@@ -8787,10 +9353,16 @@ fn ground_enemies_damage_and_remove_route_buildings() {
     drop(first);
     drop(second);
     world.enemies.remove(&2);
+    // Resolve the residual impulse from the last sampled pair before
+    // comparing the avatar against the ground and flying layers.
+    simulate_unit_collisions(&world);
     let unit_position = world.enemies.get(&1).unwrap().clone();
     world.players.insert(
         99,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "collision-player".into(),
             player_id: 99,
             unit_id: 99,
@@ -8806,6 +9378,15 @@ fn ground_enemies_damage_and_remove_route_buildings() {
             team: 1,
         },
     );
+    // Core avatars fly, so a Dagger directly underneath is untouched.
+    assert!(!simulate_unit_collisions(&world));
+    assert!(!simulate_unit_collisions(&world));
+    {
+        let mut plane = world.enemies.get_mut(&1).unwrap();
+        plane.unit_type = FLARE.unit_type;
+        plane.elevation = 1.;
+    }
+    assert!(!simulate_unit_collisions(&world));
     assert!(simulate_unit_collisions(&world));
     let player = world.players.get(&99).unwrap();
     let unit = world.enemies.get(&1).unwrap();
@@ -8833,6 +9414,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -8847,26 +9429,24 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_001),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-power-turret-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -8876,7 +9456,6 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -8885,13 +9464,8 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let arc_position = (10 << 16) | 10;
     world.tiles.insert(
@@ -8931,10 +9505,13 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -8986,7 +9563,12 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let connections = DashMap::new();
@@ -9004,13 +9586,28 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
 
     let power = compute_power_efficiency(&world);
     assert_eq!(power[&arc_position], 0.0);
-    simulate_turrets(&world, &connections, 70.0, &power);
+    *world.game_state.simulation_time.write() = 240.0;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    let update = |power: &std::collections::HashMap<i32, f32>| {
+        *world.game_state.simulation_time.write() += 1.0;
+        simulate_turrets(&world, &connections, 1.0, power);
+    };
+    for _ in 0..70 {
+        update(&power);
+    }
     assert_eq!(
         world.tiles.get(&arc_position).unwrap().production_progress,
         0.0
@@ -9056,10 +9653,13 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9070,23 +9670,39 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
     let power = compute_power_efficiency(&world);
     let expected_efficiency = 1.6 / 3.3;
     assert!((power[&arc_position] - expected_efficiency).abs() < 0.0001);
-    simulate_turrets(&world, &connections, 35.0, &power);
+    for _ in 0..35 {
+        update(&power);
+    }
     assert!(world.projectiles.is_empty());
     assert!(
         (world.tiles.get(&arc_position).unwrap().production_progress - 35.0 * expected_efficiency)
             .abs()
             < 0.0001
     );
-    simulate_turrets(&world, &connections, 38.0, &power);
-    assert_eq!(world.projectiles.len(), 1);
-    simulate_projectiles(&world, &connections, 1.0);
-    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 80.0);
-
-    let frame = packet_rx.try_recv().unwrap();
+    for _ in 0..38 {
+        update(&power);
+    }
     assert_eq!(
-        read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0],
-        CREATE_BULLET_PACKET_ID
+        world
+            .projectiles
+            .iter()
+            .filter(|b| b.bullet_id == 130)
+            .count(),
+        1
     );
+    let lightning_count = world.projectiles.len();
+    assert!(lightning_count > 1);
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 88.0);
+    for _ in 0..lightning_count {
+        let frame = packet_rx.try_recv().unwrap();
+        assert_eq!(
+            read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0],
+            CREATE_BULLET_PACKET_ID
+        );
+    }
+    assert!(packet_rx.try_recv().is_err());
+    world.projectiles.clear();
 
     world.tiles.remove(&arc_position);
     world.tiles.remove(&solar_position);
@@ -9128,10 +9744,13 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9141,32 +9760,60 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
     );
     let mut full_power = std::collections::HashMap::new();
     full_power.insert(arc_position, 1.0);
-    simulate_turrets(&world, &connections, 90.0, &full_power);
-    assert_eq!(world.projectiles.len(), 1);
-    simulate_projectiles(&world, &connections, 4.0);
-    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 5_000.0);
-    simulate_projectiles(&world, &connections, 1.0);
-    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 4_922.0);
-
-    simulate_turrets(&world, &connections, 200.0, &full_power);
-    assert_eq!(world.projectiles.len(), 1);
+    crate::network::buildings::placement::after_placement(&world, arc_position, &[0]);
+    for _ in 0..90 {
+        update(&full_power);
+    }
+    assert!(world.projectiles.is_empty());
     assert_eq!(
         world.tiles.get(&arc_position).unwrap().production_progress,
-        0.0
+        90.0
     );
-    simulate_projectiles(&world, &connections, 225.0);
+
+    let cool = || {
+        for _ in 0..452 {
+            crate::network::buildings::turret::set_liquid(
+                &mut world.tiles.get_mut(&arc_position).unwrap(),
+                0,
+                60.0,
+            );
+            update(&full_power);
+            if !world.projectiles.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(world.projectiles.len(), 1);
+    };
+    cool();
+    crate::network::units::StatusContainer::refresh_status_aggregate(
+        &mut *world.enemies.get_mut(&enemy_id).unwrap(),
+    );
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 4_922.0);
+    for _ in 0..4 {
+        update(&full_power);
+        simulate_projectiles(&world, &connections, 1.0);
+        assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 4_922.0);
+    }
+    update(&full_power);
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 4_844.0);
+    for _ in 0..250 {
+        update(&full_power);
+        simulate_projectiles(&world, &connections, 1.0);
+    }
     assert!(world.projectiles.is_empty());
-    assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 1_412.0);
+    // 46 pulses during sustain plus 3 while the beam fades.
+    assert_eq!(
+        world.enemies.get(&enemy_id).unwrap().health,
+        5_000.0 - 49.0 * 78.0
+    );
     assert_eq!(
         read_packet(std::io::Cursor::new(&packet_rx.try_recv().unwrap()[2..])).unwrap()[0],
         CREATE_BULLET_PACKET_ID
     );
     assert!(packet_rx.try_recv().is_err());
-
-    simulate_turrets(&world, &connections, 89.0, &full_power);
-    assert!(world.projectiles.is_empty());
-    simulate_turrets(&world, &connections, 1.0, &full_power);
-    assert_eq!(world.projectiles.len(), 1);
+    cool();
     cancel_transient_world_actions(&world);
     assert!(world.projectiles.is_empty());
 }
@@ -9191,6 +9838,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -9205,26 +9853,24 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_000),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-logistics-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -9234,7 +9880,6 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -9243,13 +9888,8 @@ fn logistics_and_alpha_weapon_are_authoritative() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let drill_position = (35 << 16) | 100;
     world.tiles.insert(
@@ -9289,10 +9929,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9338,10 +9981,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9400,10 +10046,15 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
-    simulate_waves_and_enemies(&world, &DashMap::new(), 26.0);
+    wave_launches(&world, &DashMap::new(), 26);
     assert_eq!(world.projectiles.len(), 2);
     simulate_projectiles(&world, &DashMap::new(), 0.0);
     assert!(state.game_over.load(Ordering::Relaxed));
@@ -9447,10 +10098,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -9460,24 +10114,41 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     );
     assert!(accept_logistics_item(&world, duo_position, 0));
     assert_eq!(world.tiles.get(&duo_position).unwrap().ammo_units, 2.0);
-    let ripple_ammo = turret_ammo(362, 15).unwrap();
-    assert_eq!(ripple_ammo.bullet_id, 148);
-    assert_eq!(ripple_ammo.damage, 552.0);
-    assert_eq!(ripple_ammo.ammo_per_shot, 2.0);
-    assert_eq!(turret_ammo(350, 8).unwrap().ammo_per_shot, 1.0);
-    let fuse_ammo = turret_ammo(361, 7).unwrap();
-    assert_eq!(fuse_ammo.bullet_id, 145);
-    assert_eq!(fuse_ammo.speed, 0.0);
-    assert_eq!(fuse_ammo.ammo_per_shot, 1.0);
-    assert_eq!(liquid_turret_weapon(360, 0).unwrap().ammo_per_shot, 2.5);
-    // Swarmer and salvo explicitly opt out of consumeAmmoOnce in Java.
-    assert_eq!(turret_ammo(357, 14).unwrap().ammo_per_shot, 4.0);
-    assert_eq!(turret_ammo(358, 0).unwrap().ammo_per_shot, 4.0);
-    let foreshadow_ammo = turret_ammo(364, 12).unwrap();
-    assert_eq!(foreshadow_ammo.bullet_id, 158);
-    assert_eq!(foreshadow_ammo.damage, 1350.0);
-    assert_eq!(foreshadow_ammo.ammo_per_shot, 5.0);
-    assert_eq!(turret_max_ammo(364), 40.0);
+    use crate::game::{bullet_catalog::bullet_stats, turrets::turret};
+    use crate::network::buildings::turret::{item_ammo, liquid_ammo};
+    let unit_type_is_flying = |unit| crate::game::content::unit_movement(unit).flying;
+    let turret_can_target = |block, unit| {
+        let t = turret(block).unwrap();
+        if unit_type_is_flying(unit) {
+            t.air
+        } else {
+            t.ground
+        }
+    };
+    let ripple = item_ammo(362, 15).unwrap();
+    assert_eq!(ripple.bullet, 148);
+    let b = bullet_stats(ripple.bullet).unwrap();
+    assert_eq!(
+        (b.damage + b.splash_damage) * turret(362).unwrap().shots as f32,
+        552.0
+    );
+    assert_eq!(turret(362).unwrap().ammo_per_shot, 2);
+    assert_eq!(turret(350).unwrap().ammo_per_shot, 1);
+    let fuse = item_ammo(361, 7).unwrap();
+    assert_eq!(fuse.bullet, 145);
+    assert_eq!(bullet_stats(fuse.bullet).unwrap().speed, 0.0);
+    assert_eq!(turret(361).unwrap().ammo_per_shot, 1);
+    assert_eq!(1.0 / liquid_ammo(360, 0).unwrap().multiplier, 2.5);
+    for block in [357, 358] {
+        let t = turret(block).unwrap();
+        assert!(!t.consume_once);
+        assert_eq!(t.ammo_per_shot as usize * t.shots, 4);
+    }
+    let foreshadow = item_ammo(364, 12).unwrap();
+    assert_eq!(foreshadow.bullet, 158);
+    assert_eq!(bullet_stats(foreshadow.bullet).unwrap().damage, 1350.0);
+    assert_eq!(turret(364).unwrap().ammo_per_shot, 5);
+    assert_eq!(turret(364).unwrap().max_ammo, 40);
     assert_eq!(power_role(364).unwrap().demand, 10.0);
     assert!(turret_can_target(350, FLARE.unit_type));
     assert!(!turret_can_target(350, DAGGER.unit_type));
@@ -9530,10 +10201,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         door_open: false,
         shield: 0.0,
         light_color: -1_900_545,
+        modifiers: Default::default(),
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -9611,8 +10285,10 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         Some(junction_source),
         0
     ));
+    *world.game_state.simulation_time.write() += 25.;
     simulate_junctions(&world, 25.0);
     assert_eq!(world.tiles.get(&junction_output).unwrap().stored_amount, 0);
+    *world.game_state.simulation_time.write() += 1.;
     simulate_junctions(&world, 1.0);
     assert_eq!(world.tiles.get(&junction_output).unwrap().stored_item, 3);
     assert!(world
@@ -9661,6 +10337,10 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     driver_power.insert(driver_source, 1.0);
     driver_power.insert(driver_target, 1.0);
     simulate_mass_drivers(&world, 1.0, &driver_power);
+    let mut body = Vec::new();
+    let current = world.tiles.get(&driver_source).unwrap().clone();
+    encode_mass_driver_sync(&mut body, &current, &driver_power, Some(&world)).unwrap();
+    assert_eq!(body.last(), Some(&2), "shooting after the first update");
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_source).unwrap().inventory),
         12
@@ -9685,7 +10365,11 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             .mass_driver_rotation,
         95.0
     );
-    simulate_mass_drivers(&world, 17.0, &driver_power);
+    // The first launcher updates before the receiver. Both finish aiming
+    // on tick 18 and the first bolt launches one update later.
+    for _ in 0..18 {
+        simulate_mass_drivers(&world, 1., &driver_power);
+    }
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_source).unwrap().inventory),
         0
@@ -9699,7 +10383,9 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             .len(),
         1
     );
-    simulate_mass_drivers(&world, 14.0, &driver_power);
+    for _ in 0..11 {
+        simulate_mass_drivers(&world, 1., &driver_power);
+    }
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_target).unwrap().inventory),
         0
@@ -9728,7 +10414,9 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         world.tiles.insert(source_position, queued);
         driver_power.insert(source_position, 1.0);
     }
-    simulate_mass_drivers(&world, 36.0, &driver_power);
+    for _ in 0..39 {
+        simulate_mass_drivers(&world, 1., &driver_power);
+    }
     assert_eq!(
         world.tiles.get(&driver_target).unwrap().mass_driver_waiting,
         vec![queued_source_a, queued_source_b]
@@ -9791,7 +10479,12 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let connections = DashMap::new();
@@ -9809,16 +10502,27 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
     let power = compute_power_efficiency(&world);
-    simulate_turrets(&world, &connections, 20.0, &power);
-    let first_projectile_changed_world = simulate_projectiles(&world, &connections, 40.0);
-    simulate_turrets(&world, &connections, 20.0, &power);
-    let second_projectile_changed_world = simulate_projectiles(&world, &connections, 40.0);
+    *world.game_state.simulation_time.write() = 240.0;
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    let mut shot_dirty = false;
+    for _ in 0..90 {
+        *world.game_state.simulation_time.write() += 1.0;
+        simulate_turrets(&world, &connections, 1.0, &power);
+        shot_dirty |= simulate_projectiles(&world, &connections, 1.0);
+    }
     assert!(
-        first_projectile_changed_world || second_projectile_changed_world,
+        shot_dirty,
         "allied projectile damage must dirty persistence"
     );
     assert!(!world.enemies.contains_key(&3_000_002));
@@ -9873,20 +10577,80 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     let mut shooter = player();
     shooter.shooting = true;
     shooter.mouse_x = 100.0;
-    for _ in 0..14 {
-        shooter.last_shot = std::time::Instant::now() - std::time::Duration::from_secs(1);
-        update_player_combat(&mut shooter, &world, &connections).unwrap();
+    world.players.insert(
+        shooter.unit_id,
+        PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
+            player_id: shooter.id,
+            unit_id: shooter.unit_id,
+            team: 1,
+            uuid: shooter.uuid.clone(),
+            health: 150.0,
+            shield: 0.0,
+            x: 0.0,
+            y: 0.0,
+            status_effect: -1,
+            status_duration: 0.0,
+            statuses: Vec::new(),
+            dead: false,
+            respawn_timer: 0.0,
+        },
+    );
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    for _ in 0..300 {
+        world
+            .player_sessions
+            .insert(shooter.unit_id, shooter.clone());
+        crate::network::simulation::simulate_controlled_unit_weapons(&world, &connections, 1.0);
+        simulate_projectiles(&world, &connections, 1.0);
     }
-    simulate_projectiles(&world, &connections, 60.0);
+    assert_eq!(
+        world
+            .game_state
+            .extras
+            .weapons
+            .get(&shooter.unit_id)
+            .unwrap()
+            .mounts
+            .iter()
+            .map(|m| m.shots)
+            .sum::<i32>(),
+        18
+    );
+    fly_projectiles(&world, &connections, 60);
+    assert!(world.projectiles.is_empty());
+    world.player_sessions.remove(&shooter.unit_id);
+    world.players.remove(&shooter.unit_id);
     assert!(world.enemies.is_empty());
     assert_eq!(state.enemies_count.load(Ordering::Relaxed), 0);
 
+    // Bare terrain makes a laser drill request zero power.
+    for x in [20, 100] {
+        world
+            .game_state
+            .extras
+            .overlay_overrides
+            .insert((x << 16) | 10, 167);
+    }
     for (x, block) in [(10, 313), (15, 302), (20, 327), (100, 328)] {
         let position = (x << 16) | 10;
         // Power nodes connect ONLY through explicit power_links
@@ -9936,10 +10700,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
                 door_open: false,
                 shield: 0.0,
                 light_color: -1_900_545,
+                modifiers: Default::default(),
+                building_data: None,
                 memory: Vec::new(),
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: Vec::new(),
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,
@@ -9992,10 +10759,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10049,10 +10819,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10111,10 +10884,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
                 door_open: false,
                 shield: 0.0,
                 light_color: -1_900_545,
+                modifiers: Default::default(),
+                building_data: None,
                 memory: Vec::new(),
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: Vec::new(),
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,
@@ -10125,7 +10901,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     }
     for _ in 0..3 {
         let power = compute_power_efficiency(&world);
-        simulate_liquids(&world, 60.0, &power);
+        simulate_liquids(&world, &crate::network::outbound::NOOP, 60.0, &power);
     }
     let liquid_total: f32 = (30..=32)
         .map(|x| world.tiles.get(&((x << 16) | 30)).unwrap().liquid_amount)
@@ -10174,10 +10950,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10190,8 +10969,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     assert_eq!(accept_liquid(&world, tsunami, 0, 1.0), 1.0);
     {
         let mut tile = world.tiles.get_mut(&tsunami).unwrap();
-        tile.stored_liquid = 1;
-        tile.liquid_amount = 10.0;
+        crate::network::buildings::turret::set_liquid(&mut tile, 1, 10.0);
     }
     let tsunami_target = 3_000_004;
     world.enemies.insert(
@@ -10201,7 +10979,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             unit_type: DAGGER.unit_type,
             entity_class: DAGGER.entity_class,
             team: 2,
-            x: 70.0 * 8.0 + 100.0,
+            x: 70.0 * 8.0 + 40.0,
             y: 70.0 * 8.0,
             rotation: 180.0,
             health: 100.0,
@@ -10237,16 +11015,42 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
+    // Status multipliers update with the unit, once per tick.
+    crate::network::units::StatusContainer::refresh_status_aggregate(
+        &mut *world.enemies.get_mut(&tsunami_target).unwrap(),
+    );
     let power = compute_power_efficiency(&world);
-    simulate_turrets(&world, &connections, 3.0, &power);
-    // LiquidTurret.useAmmo (158.1): removes 1f / ammoMultiplier(0.4) = 2.5
+    world.tiles.get_mut(&tsunami).unwrap().turret =
+        Some(Box::new(crate::network::buildings::turret::TurretState {
+            rotation: 0.0,
+            ..Default::default()
+        }));
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
+    for _ in 0..3 {
+        *world.game_state.simulation_time.write() += 1.0;
+        simulate_turrets(&world, &connections, 1.0, &power);
+    }
+    // LiquidTurret.useAmmo removes 1f / ammoMultiplier(0.4) = 2.5
     // liquid per shot; one reload (3 ticks) leaves 10 - 2.5.
     assert_eq!(world.tiles.get(&tsunami).unwrap().liquid_amount, 7.5);
     assert_eq!(world.projectiles.len(), 2);
-    simulate_projectiles(&world, &connections, 30.0);
+    for _ in 0..30 {
+        simulate_projectiles(&world, &connections, 1.0);
+    }
     assert_eq!(world.enemies.get(&tsunami_target).unwrap().health, 90.5);
     world.enemies.remove(&tsunami_target);
 
@@ -10300,10 +11104,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
                 door_open: false,
                 shield: 0.0,
                 light_color: -1_900_545,
+                modifiers: Default::default(),
+                building_data: None,
                 memory: Vec::new(),
                 duct_rec_dir: 0,
                 unloader_offset: 0,
                 conveyor_items: Vec::new(),
+                turret: None,
                 factory_command: None,
                 stack_state: 0,
                 stack_link: -1,
@@ -10313,15 +11120,22 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         );
     }
     let power = compute_power_efficiency(&world);
-    simulate_logistics(&world, 74.0, &power);
+    // One update admits the legacy item into ItemBuffer. A poll can
+    // release it after 74 more ticks, at the next four-tick interval.
+    simulate_logistics(&world, 1., &power);
+    let receiver_key = (53 << 16) | 40;
+    assert!(world.tiles.get(&receiver_key).unwrap().inventory.is_empty());
+    simulate_logistics(&world, 74., &power);
     assert_eq!(
-        world.tiles.get(&((53 << 16) | 40)).unwrap().stored_amount,
+        inventory_count(&world.tiles.get(&receiver_key).unwrap().inventory, 0),
         1
     );
     let bridge_output = (54 << 16) | 40;
     let mut bridge_output_tile = world.tiles.get(&((53 << 16) | 40)).unwrap().clone();
     bridge_output_tile.position = bridge_output;
     bridge_output_tile.block = 257;
+    bridge_output_tile.building_data = None;
+    bridge_output_tile.inventory.clear();
     bridge_output_tile.rotation = 0;
     bridge_output_tile.config = vec![0];
     bridge_output_tile.occupied = vec![bridge_output];
@@ -10331,10 +11145,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     bridge_output_tile.conveyor_items = Vec::new();
     world.tiles.insert(bridge_output, bridge_output_tile);
     assert!(simulate_logistics(&world, 74.0, &power));
-    assert_eq!(
-        world.tiles.get(&((53 << 16) | 40)).unwrap().stored_amount,
-        0
-    );
+    assert!(world.tiles.get(&receiver_key).unwrap().inventory.is_empty());
     assert_eq!(world.tiles.get(&bridge_output).unwrap().stored_amount, 1);
 
     // A receiver must not dump back into a bridge that links to it.
@@ -10355,6 +11166,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     let mut north_conveyor = world.tiles.get(&((53 << 16) | 40)).unwrap().clone();
     north_conveyor.position = north_output;
     north_conveyor.block = 257;
+    north_conveyor.building_data = None;
     north_conveyor.rotation = 1;
     north_conveyor.config = vec![0];
     north_conveyor.occupied = vec![north_output];
@@ -10363,12 +11175,15 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     world.tiles.insert(north_output, north_conveyor);
     {
         let mut receiver = world.tiles.get_mut(&((53 << 16) | 40)).unwrap();
-        receiver.stored_item = 0;
-        receiver.stored_amount = 1;
-        receiver.transport_progress = 0.0;
+        receiver.inventory = vec![(0, 1)];
     }
     assert!(simulate_logistics(&world, 5.0, &power));
-    assert_eq!(world.tiles.get(&reverse_source).unwrap().stored_amount, 0);
+    assert!(world
+        .tiles
+        .get(&reverse_source)
+        .unwrap()
+        .inventory
+        .is_empty());
     assert_eq!(world.tiles.get(&north_output).unwrap().stored_amount, 1);
 
     let replacement_position = (100 << 16) | 40;
@@ -10394,6 +11209,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world
@@ -10403,7 +11219,9 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     assert_eq!(world.tiles.get(&replacement_position).unwrap().block, 261);
     assert_eq!(world.game_state.core_items.read()[0], 97);
 
-    simulate_liquids(&world, 6.0, &power);
+    for _ in 0..3 {
+        simulate_liquids(&world, &crate::network::outbound::NOOP, 6.0, &power);
+    }
     assert!(world.tiles.get(&((63 << 16) | 40)).unwrap().liquid_amount > 0.0);
 
     let press = (200 << 16) | 10;
@@ -10444,10 +11262,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10502,10 +11323,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10558,10 +11382,13 @@ fn logistics_and_alpha_weapon_are_authoritative() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -10586,7 +11413,7 @@ fn puddle_entities_ride_the_entity_snapshot_stream_with_class_13() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let position = (10 << 16) | 12;
     world.puddles.deposit(position, 0, 35.0); // water
-    world.puddles.tick(1.0); // official: deposit queues `accepting`, update applies it
+    world.puddles.tick(1.0); // first evaporation step
     let payloads = encode_enemy_entity_snapshots(&world).unwrap();
     assert_eq!(payloads.len(), 1);
     let payload = &payloads[0];
@@ -10612,8 +11439,8 @@ fn puddle_entities_ride_the_entity_snapshot_stream_with_class_13() {
     );
     let x = f32::from_be_bytes(body[15..19].try_into().unwrap());
     let y = f32::from_be_bytes(body[19..23].try_into().unwrap());
-    assert_eq!(x, 10.0 * 8.0 + 4.0);
-    assert_eq!(y, 12.0 * 8.0 + 4.0);
+    assert_eq!(x, 10.0 * 8.0);
+    assert_eq!(y, 12.0 * 8.0);
     assert_eq!(body.len(), 23, "exact Puddle.writeSync size");
 }
 
@@ -10624,7 +11451,49 @@ fn puddles_survive_the_json_checkpoint_round_trip() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let position = (22 << 16) | 7;
     world.puddles.deposit(position, 1, 60.0); // slag
-    world.puddles.tick(1.0); // apply the queued deposit
+    world.puddles.tick(1.0); // first evaporation step
+    let firepos = (26 << 16) | 8;
+    let mut fire = {
+        world.puddles.create_fire(firepos);
+        world.puddles.fires.get(&firepos).unwrap().clone()
+    };
+    fire.lifetime = 1053.25;
+    fire.time = 217.5;
+    fire.spread_timer = 6.0;
+    fire.damage_timer = 11.5;
+    fire.puddle_flammability = 4.5;
+    world.puddles.restore_fire(firepos, fire.clone());
+
+    let bytes = crate::engine::msav_roundtrip::save_msav_world(&world).unwrap();
+    if let Some(dir) = std::env::var_os("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("fire-and-puddle.msav"),
+            &bytes,
+        )
+        .unwrap();
+    }
+    let imported =
+        crate::engine::msav_roundtrip::load_msav_world(&bytes, "fire-and-puddle").unwrap();
+    assert_eq!(
+        imported
+            .puddles
+            .puddles
+            .get(&(position + (1 << 16)))
+            .unwrap()
+            .center,
+        (180.0, 56.0)
+    );
+    let imported_fire = imported.puddles.fires.get(&firepos).unwrap();
+    assert_eq!(imported_fire.entity_id, fire.entity_id);
+    assert_eq!(imported_fire.center, fire.center);
+    assert_eq!(
+        (imported_fire.time, imported_fire.lifetime),
+        (217.5, 1053.25)
+    );
+    assert_eq!(imported_fire.puddle_flammability, 0.0);
+    drop(imported_fire);
+    assert!(imported.puddles.allocate_entity_id() > fire.entity_id);
+
     let path = std::env::temp_dir().join(format!(
         "mindustry-puddle-persist-test-{}.json",
         std::process::id()
@@ -10649,12 +11518,45 @@ fn puddles_survive_the_json_checkpoint_round_trip() {
     let loaded = load_tiles(&path, Some((world.width, world.height))).unwrap();
     // The spread pass deposits into d4 neighbors (official behavior), so
     // the checkpoint holds the origin plus small neighbor puddles.
+    assert_eq!(loaded.fires, vec![(firepos, fire.clone())]);
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("fires");
+    std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(load_tiles(&path, Some((world.width, world.height)))
+        .unwrap()
+        .fires
+        .is_empty());
     let origin = loaded
         .puddles
         .iter()
         .find(|puddle| puddle.position == position)
         .expect("origin puddle persisted");
     assert_eq!(origin.liquid, 1);
+    assert_eq!(origin.center, Some((176.0, 56.0)));
+    let east = loaded
+        .puddles
+        .iter()
+        .find(|p| p.position == position + (1 << 16))
+        .unwrap();
+    assert_eq!(east.center, Some((180.0, 56.0)));
+    let legacy: crate::network::world::PersistedPuddle =
+        serde_json::from_value(serde_json::json!({
+            "position":position, "entity_id": 1234, "amount": 5.0, "liquid":1
+        }))
+        .unwrap();
+    world.puddles.clear();
+    crate::network::wire::persistence::apply_loaded_puddles(&world, &[legacy]);
+    let current = world.puddles.puddles.get(&position).unwrap().clone();
+    assert_eq!((current.center, current.entity_id), ((176.0, 56.0), 1234));
+    world.puddles.clear();
+    crate::network::wire::persistence::apply_loaded_fires(&world, &loaded.fires);
+    assert_eq!(world.puddles.fires.get(&firepos).unwrap().value(), &fire);
+    crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
+    assert_eq!(
+        world.puddles.puddles.get(&east.position).unwrap().center,
+        (180.0, 56.0)
+    );
     assert!(
         origin.amount > 50.0 && origin.amount <= 60.0,
         "{}",
@@ -10684,16 +11586,30 @@ fn test_admin() -> crate::state::administration::Administration {
     crate::state::administration::Administration::with_file(path)
 }
 
-/// Erekir evoke-class builder-repair: deterministic point-repair of damaged
-/// own-team standing buildings at the desktop.jar 159.7 RepairBeamWeapon
-/// rates (flat + fraction of max health per tick).
+/// Drive a controllable repair mount with the same command sent by a player.
+fn aim_repair(world: &DynamicWorld, unit_id: i32, position: i32) -> bool {
+    let aim = crate::network::units::unit_orders::unit_plan_world(position);
+    let mut u = world.enemies.get(&unit_id).unwrap().clone();
+    u.rotation = crate::game::arc_angle(aim.0 - u.x, aim.1 - u.y);
+    crate::network::combat::mounts::repair::update(
+        world,
+        &DashMap::new(),
+        &u,
+        Some(crate::state::weapons::Command {
+            aim,
+            shoot: true,
+            rotate: true,
+        }),
+        1.,
+    )
+}
+
 #[test]
-fn erekir_builder_repair_heals_nearest_own_team_building_per_tick() {
+fn erekir_builder_repair_heals_aimed_own_team_building_per_tick() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let sx = i32::from(SPAWN_X);
     let sy = i32::from(SPAWN_Y);
-    // Two equally distant damaged own-team walls; the distance tie resolves
-    // to the lowest tile position.
+    // The ray must hit only the chosen one of two equidistant damaged walls.
     let low = ((sx + 2) << 16) | (sy + 10);
     let high = ((sx + 6) << 16) | (sy + 10);
     for position in [low, high] {
@@ -10723,11 +11639,7 @@ fn erekir_builder_repair_heals_nearest_own_team_building_per_tick() {
             300.0,
         ),
     );
-    assert!(crate::network::simulation::simulate_erekir_builder_repair(
-        &world,
-        &DashMap::new(),
-        1.0
-    ));
+    assert!(aim_repair(&world, unit_id, low));
     // First active tick: strength ramps 0 -> lerpDelta(0, 1, 0.2) = 0.2 and
     // feeds this tick's heal (official RepairBeamWeapon.update order).
     let maximum = crate::game::content::block_health(216);
@@ -10766,16 +11678,12 @@ fn erekir_builder_repair_scales_down_recently_damaged_buildings() {
         legacy_weapons_make_enemy(
             unit_id,
             enemy_spec(58).unwrap(),
-            (sx + 4) as f32 * 8.0,
+            (sx + 2) as f32 * 8.0,
             (sy + 10) as f32 * 8.0,
             300.0,
         ),
     );
-    assert!(crate::network::simulation::simulate_erekir_builder_repair(
-        &world,
-        &DashMap::new(),
-        1.0
-    ));
+    assert!(aim_repair(&world, unit_id, position));
     let maximum = crate::game::content::block_health(216);
     let per_tick = (3.1 + maximum * 0.06 / 100.0) * 0.2 * 0.1;
     let healed = world.tiles.get(&position).unwrap().health;
@@ -10814,16 +11722,12 @@ fn erekir_builder_repair_never_heals_across_teams() {
         ),
     );
     // Team 2 evoke-class versus a team 1 building: nothing is in reach.
-    assert!(!crate::network::simulation::simulate_erekir_builder_repair(
-        &world,
-        &DashMap::new(),
-        1.0
-    ));
+    assert!(!aim_repair(&world, unit_id, position));
     assert_eq!(world.tiles.get(&position).unwrap().health, 100.0);
 }
 
 #[test]
-fn erekir_builder_repair_skips_out_of_range_and_approaches() {
+fn erekir_builder_repair_skips_out_of_range_without_automatic_pursuit() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let sx = i32::from(SPAWN_X);
     let sy = i32::from(SPAWN_Y);
@@ -10855,14 +11759,19 @@ fn erekir_builder_repair_skips_out_of_range_and_approaches() {
             700.0,
         ),
     );
-    assert!(crate::network::simulation::simulate_erekir_builder_repair(
+    assert!(!aim_repair(&world, unit_id, position));
+    let body = world.enemies.get(&unit_id).unwrap().clone();
+    world.wave_rules.write().waves_enabled = false;
+    assert!(crate::network::simulation::units::builder::autonomous(
         &world,
         &DashMap::new(),
-        1.0
+        &body,
+        1.
     ));
     assert_eq!(world.tiles.get(&position).unwrap().health, 100.0);
     let moved = world.enemies.get(&unit_id).unwrap();
-    assert!(moved.y < start_y && moved.y > (sy + 10) as f32 * 8.0);
+    assert_eq!((moved.velocity_x, moved.velocity_y), (0., 0.));
+    assert!((moved.y - start_y).abs() < 1.);
 }
 
 #[test]
@@ -10892,16 +11801,12 @@ fn erekir_builder_repair_caps_at_max_health() {
         legacy_weapons_make_enemy(
             unit_id,
             enemy_spec(58).unwrap(),
-            (sx + 4) as f32 * 8.0,
+            (sx + 2) as f32 * 8.0,
             (sy + 10) as f32 * 8.0,
             300.0,
         ),
     );
-    assert!(crate::network::simulation::simulate_erekir_builder_repair(
-        &world,
-        &DashMap::new(),
-        1.0
-    ));
+    assert!(aim_repair(&world, unit_id, position));
     assert_eq!(world.tiles.get(&position).unwrap().health, maximum);
 }
 
@@ -10927,6 +11832,7 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -10941,26 +11847,24 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_100),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-legacy-weapons-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -10970,7 +11874,6 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -10979,13 +11882,8 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     (world, DashMap::new(), core_x, core_y)
 }
@@ -11032,7 +11930,12 @@ fn legacy_weapons_make_enemy(id: i32, spec: EnemySpec, x: f32, y: f32, health: f
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        mech_base_rotation: None,
+        tether: None,
+        ability_runtime: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     }
 }
 
@@ -11081,11 +11984,10 @@ fn missile_and_tether_unit_sync_layouts_match_v1597_classes() {
     assert_eq!(r.read_i().unwrap(), 0);
     assert_eq!(r.read_i().unwrap(), 0); // statuses
     assert_eq!(r.read_b().unwrap(), 2); // team
-                                        // TimedKillUnit.time mirrors lifetime
-                                        // (the port does not age missiles yet).
-    assert!((r.read_f().unwrap() - 99.6).abs() < 0.001);
+                                        // TimedKillUnit.time starts at zero and grows towards lifetime.
+    assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_s().unwrap(), 46); // type id
-    assert!(!r.read_bool().unwrap()); // updateBuilding
+    assert!(r.read_bool().unwrap()); // updateBuilding
     assert_eq!(r.read_f().unwrap(), 0.0); // vel.x
     assert_eq!(r.read_f().unwrap(), 0.0); // vel.y
     assert_eq!(r.read_f().unwrap(), 100.0); // x
@@ -11125,7 +12027,7 @@ fn missile_and_tether_unit_sync_layouts_match_v1597_classes() {
     assert_eq!(r.read_i().unwrap(), 0); // statuses
     assert_eq!(r.read_b().unwrap(), 2);
     assert_eq!(r.read_s().unwrap(), 62); // type id straight after team
-    assert!(!r.read_bool().unwrap());
+    assert!(r.read_bool().unwrap()); // updateBuilding
     assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 100.0);
@@ -11165,7 +12067,7 @@ fn missile_and_tether_unit_sync_layouts_match_v1597_classes() {
         assert_eq!(r.read_i().unwrap(), 0); // statuses
         assert_eq!(r.read_b().unwrap(), 2);
         assert_eq!(r.read_s().unwrap(), unit_type); // no time float
-        assert!(!r.read_bool().unwrap());
+        assert!(r.read_bool().unwrap()); // updateBuilding
         assert_eq!(r.read_f().unwrap(), 0.0);
         assert_eq!(r.read_f().unwrap(), 0.0);
         assert_eq!(r.read_f().unwrap(), 0.0);
@@ -11222,7 +12124,7 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
     assert_eq!(r.read_i().unwrap(), 0); // statuses
     assert_eq!(r.read_b().unwrap(), 2); // team
     assert_eq!(r.read_s().unwrap(), 41); // type id straight after team
-    assert!(!r.read_bool().unwrap()); // updateBuilding
+    assert!(r.read_bool().unwrap()); // updateBuilding
     assert_eq!(r.read_f().unwrap(), 0.0); // vel.x
     assert_eq!(r.read_f().unwrap(), 0.0); // vel.y
     assert_eq!(r.read_f().unwrap(), 100.0); // x
@@ -11248,7 +12150,11 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
         write_unit_sync(&mut body, None, &unit, 110.0, 210.0, None, None).unwrap();
 
         let mut r = Cursor::new(body.clone());
-        assert_eq!(r.read_b().unwrap(), 0); // abilities
+        let count = if unit_type == 56 { 3 } else { 4 };
+        assert_eq!(r.read_b().unwrap(), count);
+        for _ in 0..count {
+            assert_eq!(r.read_f().unwrap(), 0.0);
+        }
         assert_eq!(r.read_f().unwrap(), 110.0);
         assert_eq!(r.read_f().unwrap(), 210.0);
         assert_eq!(r.read_b().unwrap(), 2); // AI controller
@@ -11267,7 +12173,7 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
         assert_eq!(r.read_i().unwrap(), 0); // statuses
         assert_eq!(r.read_b().unwrap(), 2);
         assert_eq!(r.read_s().unwrap(), unit_type); // no time float
-        assert!(!r.read_bool().unwrap());
+        assert!(r.read_bool().unwrap()); // updateBuilding
         assert_eq!(r.read_f().unwrap(), 0.0);
         assert_eq!(r.read_f().unwrap(), 0.0);
         assert_eq!(r.read_f().unwrap(), 100.0);
@@ -11287,7 +12193,8 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
     write_unit_sync(&mut body, None, &unit, 110.0, 210.0, None, None).unwrap();
 
     let mut r = Cursor::new(body.clone());
-    assert_eq!(r.read_b().unwrap(), 0); // abilities
+    assert_eq!(r.read_b().unwrap(), 1); // Elude ability
+    assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 110.0);
     assert_eq!(r.read_f().unwrap(), 210.0);
     assert_eq!(r.read_b().unwrap(), 2); // AI controller
@@ -11313,7 +12220,7 @@ fn crawl_tank_elevation_unit_sync_layouts_match_v1597_classes() {
     assert_eq!(r.read_i().unwrap(), 0); // statuses
     assert_eq!(r.read_b().unwrap(), 2);
     assert_eq!(r.read_s().unwrap(), 49); // type id straight after team
-    assert!(!r.read_bool().unwrap());
+    assert!(r.read_bool().unwrap()); // updateBuilding
     assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 0.0);
     assert_eq!(r.read_f().unwrap(), 100.0);
@@ -11430,6 +12337,7 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -11442,8 +12350,8 @@ fn core_destruction_emits_game_over_call_packet_48_team_2() {
     assert!(!world.game_state.game_over.load(Ordering::Relaxed));
 
     // Natural flow: the enemy fires at the core and the projectile hits.
-    // Vanilla mirrored dagger weapon: both mounts fire every reload*2 ticks.
-    simulate_waves_and_enemies(&world, &connections, DAGGER.attack_reload * 2.0);
+    // Both sides of the alternating pair fire over a full reload cycle.
+    wave_launches(&world, &connections, 26);
     assert_eq!(world.projectiles.len(), 2);
     assert!(simulate_projectiles(&world, &connections, 0.0));
 
@@ -11515,6 +12423,7 @@ fn runtime_built_core_registers_team_and_reregisters_on_destroy() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(pos_a, pending.clone());
@@ -11568,12 +12477,15 @@ fn runtime_built_core_registers_team_and_reregisters_on_destroy() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -11586,6 +12498,7 @@ fn runtime_built_core_registers_team_and_reregisters_on_destroy() {
     assert_eq!(re.position, pos_b, "team re-registers to surviving core");
 }
 
+#[test]
 fn enemy_splash_core_destruction_also_emits_game_over_call_packet() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     let (packet_tx, mut packet_rx) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
@@ -11602,6 +12515,7 @@ fn enemy_splash_core_destruction_also_emits_game_over_call_packet() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -11669,10 +12583,13 @@ fn erekir_like_tile(position: i32, block: i16) -> DynamicTile {
         door_open: false,
         shield: 0.0,
         light_color: -1_900_545,
+        modifiers: Default::default(),
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -11696,6 +12613,12 @@ fn thorium_reactor_overheat_destroys_reactor_and_applies_official_blast() {
     world.tiles.insert(victim_position, victim);
 
     assert!(simulate_reactors(&world, 1.0));
+    // Radial tile damage runs on the next update of the destruction queue.
+    assert!(crate::network::combat::advance_destruction(
+        &world,
+        &crate::network::outbound::NOOP,
+        1.
+    ));
     assert_eq!(
         world.tiles.get(&reactor_position).unwrap().block,
         0,
@@ -11719,7 +12642,7 @@ fn logic_cannot_take_items_from_enemy_buildings() {
     let mut processor = erekir_like_tile(processor_pos, 432);
     processor.team = 5;
     processor.config = vec![1]; // any non-empty config is fine here
-    let mut container = erekir_like_tile(container_pos, 288);
+    let mut container = erekir_like_tile(container_pos, 345);
     container.team = 1;
     container.inventory = vec![(0, 10)]; // 10 copper
     world.tiles.insert(processor_pos, processor);
@@ -11732,6 +12655,10 @@ fn logic_cannot_take_items_from_enemy_buildings() {
     let program = crate::logic::compile("").unwrap();
     let mut state = crate::logic::ExecutorState::new(program, vec![]);
     state.bound_unit = Some(3_000_100);
+    state.exec_time = 100.;
+    let mut unit = legacy_weapons_make_enemy(3_000_100, DAGGER, 328., 320., 150.);
+    unit.team = 5;
+    world.enemies.insert(unit.id, unit);
     // The processor tries to take 5 copper from the container.
     let target = crate::logic::LObject::Building(container_pos);
     view.ucontrol_itemtake(&state, &crate::logic::LVar::new_obj("target", target), 0, 5);
@@ -11741,7 +12668,7 @@ fn logic_cannot_take_items_from_enemy_buildings() {
     };
     assert_eq!(after_count, 10, "enemy container untouched");
     // Same-team take works.
-    let mut own = erekir_like_tile(container_pos, 288);
+    let mut own = erekir_like_tile(container_pos, 345);
     own.team = 5;
     own.inventory = vec![(0, 10)];
     world.tiles.insert(container_pos, own);
@@ -11756,6 +12683,7 @@ fn logic_cannot_take_items_from_enemy_buildings() {
         inventory_count(&after.inventory, 0)
     };
     assert_eq!(after_count, 7, "own take works");
+    assert_eq!(world.enemies.get(&3_000_100).unwrap().items, vec![(0, 3)]);
 }
 
 #[test]
@@ -11771,6 +12699,9 @@ fn canvas_config_stores_packed_pixels_and_rejects_wrong_lengths() {
     world.players.insert(
         2_000_006,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "painter".into(),
             player_id: 1_000_006,
             unit_id: 2_000_006,
@@ -11823,12 +12754,15 @@ fn canvas_config_stores_packed_pixels_and_rejects_wrong_lengths() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -11874,6 +12808,9 @@ fn pvp_ownership_blocks_cross_team_config_and_break() {
     world.players.insert(
         2_000_005,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "team5".into(),
             player_id: 1_000_005,
             unit_id: 2_000_005,
@@ -11926,12 +12863,15 @@ fn pvp_ownership_blocks_cross_team_config_and_break() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -11984,12 +12924,15 @@ fn pvp_ownership_blocks_cross_team_config_and_break() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
             rotation: 0,
             message: None,
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -12091,6 +13034,7 @@ fn request_block_snapshot_visibility_is_scoped_to_actor_team() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 60.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(pos, pending.clone());
@@ -12156,6 +13100,9 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
     world.players.insert(
         2_000_005,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "team5".into(),
             player_id: 1_000_005,
             unit_id: 2_000_005,
@@ -12213,7 +13160,12 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        mech_base_rotation: None,
+        tether: None,
+        ability_runtime: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     world.enemies.insert(ally.id, ally);
     // Team-5 player can control their own AI unit.
@@ -12224,6 +13176,9 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
     world.players.insert(
         2,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "team1".into(),
             player_id: 1,
             unit_id: 2,
@@ -12831,6 +13786,9 @@ fn pvp_command_authority_is_scoped_to_authenticated_actor_team() {
     *world.game_state.mode.write() = GameMode::Pvp;
 
     let combat = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
+        payloads: Vec::new(),
         uuid: format!("command-authority-{id}"),
         player_id: 1_100_000 + id,
         unit_id: 2_100_000 + id,
@@ -13046,10 +14004,13 @@ fn power_node_config_write_updates_power_links_both_directions() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -13182,6 +14143,7 @@ fn constructions_advance_only_while_builder_active() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 60.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(pos, active);
@@ -13223,6 +14185,8 @@ fn attack_mode_adds_enemy_cores_as_spawn_points() {
     let mut spawns = vec![(10, 10), (11, 10)];
     let buildings = [
         crate::engine::world_stream::NetworkBuilding {
+            modifiers: Default::default(),
+            revision: 0,
             position: (40 << 16) | 100,
             block: 341,
             health: 6000.0,
@@ -13236,6 +14200,8 @@ fn attack_mode_adds_enemy_cores_as_spawn_points() {
             extra_data: Vec::new(),
         },
         crate::engine::world_stream::NetworkBuilding {
+            modifiers: Default::default(),
+            revision: 0,
             position: (160 << 16) | 100,
             block: 341,
             health: 6000.0,
@@ -13249,6 +14215,8 @@ fn attack_mode_adds_enemy_cores_as_spawn_points() {
             extra_data: Vec::new(),
         },
         crate::engine::world_stream::NetworkBuilding {
+            modifiers: Default::default(),
+            revision: 0,
             position: (90 << 16) | 100,
             block: 350, // not a core
             health: 500.0,
@@ -13290,6 +14258,9 @@ fn attack_mode_suppresses_wave_count_victory_and_uses_last_team_standing() {
     *world.game_state.mode.write() = GameMode::Pvp;
     world.game_state.wave.store(5, Ordering::Relaxed);
 
+    core_at(&world, 1, 40, 100, 339);
+    core_at(&world, 2, 60, 100, 339);
+    core_at(&world, 0, 80, 100, 339);
     // Wave 5 >= winWave 3 with an enemy still alive: NO wave-count victory
     // (Logic.checkGameState gates it on !attackMode and no enemies).
     world.enemies.insert(
@@ -13302,8 +14273,20 @@ fn attack_mode_suppresses_wave_count_victory_and_uses_last_team_standing() {
         "attackMode must suppress wave-count victory"
     );
 
-    // Last team standing: clear every team-2 unit -> team 1 wins.
+    // Empty intervals between waves do not eliminate a base (Frontier).
     world.enemies.clear();
+    simulate_waves_and_enemies(&world, &connections, 1.0);
+    assert!(!world.game_state.game_over.load(Ordering::Relaxed));
+    world.team_core_lists.remove(&2);
+    world.wave_rules.write().can_game_over = false;
+    simulate_waves_and_enemies(&world, &connections, 1.0);
+    assert!(!world.game_state.game_over.load(Ordering::Relaxed));
+    // A surviving enemy unit and derelict core cannot keep the match alive.
+    world.enemies.insert(
+        1,
+        legacy_weapons_make_enemy(1, DAGGER, core_x + 100.0, core_y, DAGGER.health),
+    );
+    world.wave_rules.write().can_game_over = true;
     simulate_waves_and_enemies(&world, &connections, 1.0);
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
 }
@@ -13332,13 +14315,7 @@ fn simulation_delta_matches_target_tps() {
 
 #[test]
 fn simulation_delta_from_elapsed_matches_official_frame_delta() {
-    // SOL-005: Java Logic.update advances the game by
-    // `frameTime * 60f` game ticks per frame (arc caps the raw frame
-    // delta at 1 s -> at most 60 game ticks per update). The world loop
-    // derives its delta from the wall-clock span between processed
-    // steps, so steady state equals the TPS helper and overloaded
-    // servers catch up instead of drifting.
-    // Steady state 60 TPS: a 1/60 s step is exactly 1 game tick.
+    // The full frame contributes to state.tick, including long frames.
     assert!((simulation_delta_from_elapsed(1.0 / 60.0) - 1.0).abs() < 1e-4);
     // Legacy 10 TPS step (100 ms): 6 game ticks, the same accumulated
     // time as simulation_delta_for_tps(10).
@@ -13346,9 +14323,14 @@ fn simulation_delta_from_elapsed_matches_official_frame_delta() {
     // Under load the clock catches up with wall time: a 500 ms stall
     // produces 30 game ticks of work in the next processed step.
     assert!((simulation_delta_from_elapsed(0.5) - 30.0).abs() < 1e-4);
-    // ...capped at 60 game ticks per loop (arc's 1 s frame cap).
-    assert_eq!(simulation_delta_from_elapsed(2.0), 60.0);
-    assert_eq!(simulation_delta_from_elapsed(60.0), 60.0);
+    assert_eq!(simulation_delta_from_elapsed(2.0), 120.);
+    // 60 billion nanoseconds rounds up when converted to a float.
+    assert_eq!(simulation_delta_from_elapsed(60.0), 3600.0002);
+    let clock = crate::state::clock::SimulationClock::default();
+    assert_eq!(clock.advance(simulation_delta_from_elapsed(0.1)), 4.);
+    assert_eq!(clock.advance(simulation_delta_from_elapsed(0.5)), 4.);
+    assert_eq!(clock.tick(), 36.);
+    assert_eq!(*clock.read(), 8.);
     // Zero, negative and non-finite spans never produce work.
     assert_eq!(simulation_delta_from_elapsed(0.0), 0.0);
     assert_eq!(simulation_delta_from_elapsed(-1.0), 0.0);
@@ -13366,6 +14348,7 @@ fn simulation_delta_from_elapsed_matches_official_frame_delta() {
     }
 }
 
+#[test]
 fn pvp_assign_team_alternates_sharded_blue() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     // Register the teams the map actually owns (SOL-004): sharded (1),
@@ -13386,6 +14369,9 @@ fn pvp_assign_team_alternates_sharded_blue() {
         );
     }
     let player = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
+        payloads: Vec::new(),
         uuid: format!("pvp-{id}"),
         player_id: 1_000_000 + id,
         unit_id: 2_000_000 + id,
@@ -13452,6 +14438,9 @@ fn pvp_two_joins_get_distinct_teams_when_two_cores() {
     world.players.insert(
         2_000_100,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "join-a".into(),
             player_id: 1_000_100,
             unit_id: 2_000_100,
@@ -13549,7 +14538,7 @@ fn pvp_shot_damages_enemy_core_not_own() {
         target_id: -1,
         shooter_id: -1,
         team,
-        bullet_id: 65,
+        bullet_id: 6, // Dagger rounds damage buildings. Alpha rounds only hit units.
         damage: 40.0,
         splash_damage: 0.0,
         splash_radius: 0.0,
@@ -13557,7 +14546,6 @@ fn pvp_shot_damages_enemy_core_not_own() {
         status_duration: 0.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -13578,6 +14566,7 @@ fn pvp_shot_damages_enemy_core_not_own() {
         source_position: None,
         damage_interval: None,
         damage_timer: 0.0,
+        motion: None,
         collided: Vec::new(),
         aim_x: -1.0,
         aim_y: -1.0,
@@ -13593,16 +14582,25 @@ fn pvp_shot_damages_enemy_core_not_own() {
             80.0 * 8.0,
         ),
     );
-    assert!(!simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
     assert_eq!(core_health_for_team(&world, 1), 400.0);
     assert!(world.projectiles.contains_key(&4_200_001));
     world.projectiles.clear();
 
+    let mut alpha = bullet(4_200_003, 1, core_x + 40.0, core_y, core_x - 40.0, core_y);
+    alpha.bullet_id = 65;
+    world.projectiles.insert(4_200_003, alpha);
+    fly_projectiles(&world, &connections, 8);
+    assert_eq!(core_health_for_team(&world, 5), 500.0);
+    assert!(!world.projectiles.contains_key(&4_200_003));
     world.projectiles.insert(
         4_200_002,
         bullet(4_200_002, 1, core_x + 40.0, core_y, core_x - 40.0, core_y),
     );
-    assert!(simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(core_health_for_team(&world, 5), 500.0);
+    assert!(world.projectiles.contains_key(&4_200_002));
+    assert!(fly_projectiles(&world, &connections, 7));
     assert_eq!(core_health_for_team(&world, 5), 460.0);
     assert_eq!(core_health_for_team(&world, 1), 400.0);
     assert!(!world.projectiles.contains_key(&4_200_002));
@@ -13666,6 +14664,9 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
     let player = |id: i32, team: u8, x: f32| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
+        payloads: Vec::new(),
         uuid: format!("pvp-target-{id}"),
         player_id: 1_000_000 + id,
         unit_id: 2_000_000 + id,
@@ -13702,7 +14703,6 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -13723,12 +14723,16 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
         },
     );
-    assert!(simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(world.players.get(&2_000_010).unwrap().health, 150.0);
+    assert!(world.projectiles.contains_key(&4_100_001));
+    assert!(fly_projectiles(&world, &connections, 7));
     assert_eq!(world.players.get(&2_000_010).unwrap().health, 150.0 - 11.0);
     // A non-beam bullet is consumed on the first player hit.
     assert!(!world.projectiles.contains_key(&4_100_001));
@@ -13748,7 +14752,6 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -13769,19 +14772,21 @@ fn pvp_projectiles_damage_players_of_other_teams_only() {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
         },
     );
-    assert!(!simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
     assert!(world.projectiles.contains_key(&4_100_002));
     assert_eq!(world.players.get(&2_000_010).unwrap().health, 139.0);
 
-    // Outside PvP the pass is a no-op (survival keeps enemy-only combat).
+    // Same-team filtering also holds in Survival.
     *world.game_state.mode.write() = GameMode::Survival;
-    assert!(!simulate_pvp_player_damage(&world, &connections));
-    assert!(world.projectiles.contains_key(&4_100_002));
+    fly_projectiles(&world, &connections, 7);
+    assert_eq!(world.players.get(&2_000_010).unwrap().health, 139.0);
+    assert!(!world.projectiles.contains_key(&4_100_002));
 }
 
 #[test]
@@ -13789,6 +14794,9 @@ fn pvp_auto_pause_waits_for_two_teams() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
     let player = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
+        payloads: Vec::new(),
         uuid: format!("pause-{id}"),
         player_id: 1_000_000 + id,
         unit_id: 2_000_000 + id,
@@ -13853,6 +14861,7 @@ fn attack_victory_when_last_enemy_core_falls() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -13883,6 +14892,7 @@ fn attack_victory_when_last_enemy_core_falls() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -13918,6 +14928,7 @@ fn attack_mode_waves_destroy_player_core_and_game_over() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -13929,7 +14940,7 @@ fn attack_mode_waves_destroy_player_core_and_game_over() {
     assert!(!world.game_state.game_over.load(Ordering::Relaxed));
     // Waves are active in attack mode: the dagger fires its bolt at the
     // core (core_world target) and the impact destroys it.
-    simulate_waves_and_enemies(&world, &connections, DAGGER.attack_reload * 2.0);
+    wave_launches(&world, &connections, 26);
     assert_eq!(world.projectiles.len(), 2);
     assert!(simulate_projectiles(&world, &connections, 0.0));
     assert!(world.game_state.game_over.load(Ordering::Relaxed));
@@ -13952,6 +14963,9 @@ fn pvp_snapshots_carry_real_teams_not_fixed_sharded() {
     let (world, _connections, _, _) = legacy_weapons_test_world();
     *world.game_state.mode.write() = GameMode::Pvp;
     let pcs = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
+        payloads: Vec::new(),
         uuid: format!("snapshot-{id}"),
         player_id: 1_000_000 + id,
         unit_id: 2_000_000 + id,
@@ -14026,10 +15040,12 @@ fn pvp_snapshots_carry_real_teams_not_fixed_sharded() {
     body.read_f().unwrap();
     body.read_bool().unwrap();
     body.read_i().unwrap();
-    body.read_b().unwrap();
-    body.read_b().unwrap();
-    body.read_f().unwrap();
-    body.read_f().unwrap();
+    assert_eq!(body.read_b().unwrap(), 2, "both Alpha mounts");
+    for _ in 0..2 {
+        body.read_b().unwrap();
+        body.read_f().unwrap();
+        body.read_f().unwrap();
+    }
     body.read_i().unwrap();
     body.read_f().unwrap();
     body.read_f().unwrap();
@@ -14068,14 +15084,14 @@ fn pvp_snapshots_carry_real_teams_not_fixed_sharded() {
 #[test]
 fn client_plan_snapshot_forward_is_scoped_to_actor_team() {
     // SOL-002: plan previews must only reach players of the SAME team.
-    // Three connections (ids 1..3) with authoritative player state on
-    // teams 1, 1 and 5. Forwarding from the team-1 actor (id 1) must
+    // Connections (ids 1..3 plus signed extremes) with authoritative player state on
+    // teams 1, 1, 5, 1 and 5. Forwarding from the team-1 actor (id 1) must
     // reach the team-1 peer (id 2) but NOT the team-5 player (id 3).
     use crate::network::world::PendingConnection;
     let (world, _connections, _, _) = legacy_weapons_test_world();
     let connections = DashMap::new();
     let mut receivers = std::collections::HashMap::new();
-    for (id, team) in [(1i32, 1u8), (2, 1), (3, 5)] {
+    for (id, team) in [(1i32, 1u8), (2, 1), (3, 5), (i32::MAX, 1), (i32::MIN, 5)] {
         let (tx, rx) = tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
         connections.insert(
             id,
@@ -14090,15 +15106,24 @@ fn client_plan_snapshot_forward_is_scoped_to_actor_team() {
                 critical_drops: Arc::new(AtomicU64::new(0)),
                 last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
                 last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+                disconnect: tokio::sync::watch::Sender::new(None),
                 outbound_queued: Arc::new(AtomicU64::new(0)),
             },
         );
+        let unit = match id {
+            3 => 2_500_002,
+            i32::MAX => 2_500_003,
+            _ => initial_unit_for_connection(id),
+        };
         world.players.insert(
-            2_000_000 + id,
+            unit,
             PlayerCombatState {
+                core_kind: None,
+                flag: 0.,
+                payloads: Vec::new(),
                 uuid: format!("plan-{id}"),
-                player_id: 1_000_000 + id,
-                unit_id: 2_000_000 + id,
+                player_id: player_id_for_connection(id),
+                unit_id: unit,
                 x: 0.0,
                 y: 0.0,
                 health: 150.0,
@@ -14126,124 +15151,166 @@ fn client_plan_snapshot_forward_is_scoped_to_actor_team() {
     assert_eq!(count(1), 0, "sender must be excluded");
     assert_eq!(count(2), 1, "team-1 peer must receive the plan preview");
     assert_eq!(count(3), 0, "team-5 player must NOT receive the preview");
+    assert_eq!(count(i32::MAX), 1, "respawned ally still receives the plan");
+    assert_eq!(
+        count(i32::MIN),
+        0,
+        "signed IDs must preserve team boundaries"
+    );
 }
 
 #[test]
-fn legacy_units_fire_authoritative_projectiles_without_instant_damage() {
-    let (world, connections, core_x, core_y) = legacy_weapons_test_world();
-    // (unit_type, spawn distance, simulated ticks, (bullet_id, count, damage)).
-    // Counts follow src/game/unit_weapons.tsv: multi-mount units fire each
-    // weapon on its own reload timer; volley.shots spawns one projectile
-    // per shot. After the fire call the core must be untouched: the attack
-    // is converted into projectiles instead of snapshot.attack_damage.
-    type LegacyWeaponCase = (i16, f32, f32, &'static [(i16, usize, f32)]);
-    // Mirrored weapons fire BOTH mounts every declared*2 ticks (vanilla
-    // UnitType.init doubles Weapon.reload for the flipped copy), so their
-    // windows are doubled and their burst counts are mounts x shots.
-    let cases: &[LegacyWeaponCase] = &[
-        (3, 100.0, 90.0, &[(10, 6, 70.0), (9, 12, 20.0)]),
-        (9, 100.0, 350.0, &[(20, 1, 560.0)]),
-        (11, 90.0, 18.0, &[(22, 2, 13.0)]),
-        (12, 60.0, 28.0, &[(23, 2, 23.0)]),
-        (13, 100.0, 90.0, &[(26, 2, 12.0), (25, 20, 40.0)]),
-        (14, 100.0, 60.0, &[(27, 4, 110.0)]),
-        (15, 100.0, 80.0, &[(30, 3, 9.0)]),
-        (19, 100.0, 90.0, &[(36, 2, 115.0), (35, 16, 15.0)]),
-        (21, 100.0, 60.0, &[(37, 2, 12.0)]),
-        (22, 100.0, 48.0, &[(38, 2, 10.0), (39, 2, 8.0)]),
-        (23, 100.0, 55.0, &[(40, 1, 154.0)]),
-    ];
-    for (unit_type, distance, delta, expected) in cases {
-        let spec = enemy_spec(*unit_type).unwrap();
-        let enemy_id = 3_000_000 + i32::from(*unit_type);
-        world.enemies.insert(
-            enemy_id,
-            legacy_weapons_make_enemy(enemy_id, spec, core_x + distance, core_y, spec.health),
-        );
-        let core_before = *world.game_state.core_health.read();
-        simulate_waves_and_enemies(&world, &connections, *delta);
-        assert_eq!(
-            *world.game_state.core_health.read(),
-            core_before,
-            "unit {unit_type} must not deal instant fallback damage"
-        );
-        let projectiles: Vec<_> = world
-            .projectiles
-            .iter()
-            .map(|entry| entry.value().clone())
-            .chain(
-                world
-                    .pending_projectiles
-                    .iter()
-                    .map(|entry| entry.projectile.clone()),
-            )
-            .collect();
-        for (bullet_id, count, damage) in *expected {
-            let hits: Vec<_> = projectiles
-                .iter()
-                .filter(|projectile| projectile.bullet_id == *bullet_id)
-                .collect();
-            assert_eq!(hits.len(), *count, "unit {unit_type} bullet {bullet_id}");
-            assert!(
-                hits.iter()
-                    .all(|projectile| { projectile.team == 2 && projectile.target_id == enemy_id }),
-                "unit {unit_type} bullet {bullet_id} must be team 2 from the shooter"
+fn legacy_units_fire_authoritative_volleys_over_complete_attack_cycles() {
+    use crate::compat_target::SimulationVersion;
+    use crate::network::codec::Writes;
+    for version in [SimulationVersion::Previous, SimulationVersion::Current] {
+        let mut data = Vec::new();
+        // CheckVolleys runs the same 180 updates in each pinned JAR.
+        type Case = (i16, f32, &'static [(i16, usize)]);
+        let cases: &[Case] = &[
+            (3, 6000.0, &[(9, 27), (10, 12)]),
+            (9, 5440.0, &[(1, 11), (20, 1)]),
+            (11, 6000.0, &[(22, 19)]),
+            (12, 5701.0, &[(23, 13)]),
+            (13, 4400.0, &[(25, 40), (26, 4)]),
+            (14, 4680.0, &[(27, 12), (28, 1)]),
+            (15, 6000.0, &[(30, 6)]),
+            (19, 5540.0, &[(35, 34), (36, 4)]),
+            (21, 6000.0, &[(37, 6)]),
+            (22, 6000.0, &[(38, 8), (39, 12)]),
+            (23, 6000.0, &[(40, 1)]),
+            (18, 6000.0, &[(33, 15), (34, 15)]),
+            (25, 6000.0, &[(41, 14), (42, 8)]),
+            // Minke's flak pair is air-only.
+            (26, 6000.0, &[(44, 6)]),
+            (27, 6000.0, &[(45, 3), (46, 18)]),
+            (28, 6000.0, &[(47, 24), (48, 9)]),
+            (29, 3500.0, &[(49, 2)]),
+        ];
+        for &(kind, final_health, expected) in cases {
+            let (mut world, out, x, y) = legacy_weapons_test_world();
+            world.game_state.simulation_version = version;
+            world.base_blocks[(world.width * i32::from(SPAWN_Y) + i32::from(SPAWN_X)) as usize] =
+                339;
+            let spec = enemy_spec(kind).unwrap();
+            let mut u = legacy_weapons_make_enemy(
+                1450,
+                spec,
+                x + if matches!(kind, 15 | 23) { 100.0 } else { 60.0 },
+                y,
+                spec.health,
             );
-            assert!(
-                hits.iter()
-                    .all(|projectile| (projectile.damage - *damage).abs() < 0.001),
-                "unit {unit_type} bullet {bullet_id} damage"
+            u.rotation = 180.0;
+            if crate::game::content::unit_movement(kind).flying {
+                u.elevation = 1.0
+            }
+            world.enemies.insert(u.id, u);
+            world
+                .game_state
+                .extras
+                .destruction
+                .lock()
+                .rand
+                .set_seed(1111);
+            let mut counts = std::collections::BTreeMap::new();
+            for tick in 1..=180 {
+                // CheckVolleys fixes the firing line and the target for
+                // non-circling weapons. The wave controller replay separately
+                // exercises steering, target changes and independent pivots.
+                if crate::game::unit_types::unit_stats(kind)
+                    .unwrap()
+                    .circle_target
+                {
+                    wave_launches(&world, &out, 1);
+                } else {
+                    use crate::network::combat::aim::{self, Orders, Target};
+                    *world.game_state.simulation_time.write() += 1.;
+                    crate::network::combat::mounts::advance_scheduled(&world, &out, 1.);
+                    let body = world.enemies.get(&1450).unwrap().clone();
+                    aim::drive(
+                        &world,
+                        &out,
+                        &body,
+                        Orders::attack(Target::building(&world, world.core_position, x, y)),
+                        1.,
+                    );
+                }
+                let health = *world.game_state.core_health.read();
+                data.write_f(health).unwrap();
+                if final_health == 6000.0 {
+                    assert_eq!(
+                        health, 6000.0,
+                        "unexpected instant damage {kind} tick {tick}"
+                    );
+                }
+                let mut shots: Vec<_> = world
+                    .projectiles
+                    .iter()
+                    .map(|p| (*p.key(), p.clone()))
+                    .collect();
+                shots.sort_by_key(|(id, _)| *id);
+                data.write_b(shots.len() as u8).unwrap();
+                for (_, p) in shots {
+                    *counts.entry(p.bullet_id).or_insert(0) += 1;
+                    assert_eq!(p.team, 2);
+                    if kind == 9 && p.bullet_id != 20 {
+                        assert!(p.shooter_id == 1450 || p.shooter_id == -1);
+                    } else {
+                        assert_eq!(p.shooter_id, 1450, "kind {kind} bullet {}", p.bullet_id);
+                    }
+                    if p.bullet_id == 22 {
+                        assert_eq!((p.status_effect, p.status_duration), (8, 120.0));
+                    }
+                    if p.bullet_id == 23 {
+                        assert_eq!((p.status_effect, p.status_duration), (9, 180.0));
+                    }
+                    let m = p.motion.unwrap();
+                    data.write_s(p.bullet_id).unwrap();
+                    for f in [m.x, m.y, m.vx, m.vy, p.damage, p.total_ticks] {
+                        data.write_f(f).unwrap();
+                    }
+                }
+                world.projectiles.clear();
+            }
+            assert_eq!(
+                *world.game_state.core_health.read(),
+                final_health,
+                "kind {kind}"
+            );
+            assert_eq!(
+                counts.into_iter().collect::<Vec<_>>(),
+                expected,
+                "kind {kind}"
             );
         }
-        world.enemies.clear();
-        world.projectiles.clear();
-        world.pending_projectiles.clear();
+        if let Some(dir) = std::env::var_os("OXIDE_BULLET_FIXTURES") {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("bullet-volleys-{}.bin", version.name())),
+                data,
+            )
+            .unwrap();
+        }
     }
+}
 
-    // Status effects ride on the projectiles (tsv status_id -> server id).
-    let spec = enemy_spec(11).unwrap();
-    world.enemies.insert(
-        3_000_011,
-        legacy_weapons_make_enemy(3_000_011, spec, core_x + 90.0, core_y, spec.health),
-    );
-    simulate_waves_and_enemies(&world, &connections, 18.0);
-    let slag = world.projectiles.iter().next().unwrap().value().clone();
-    assert_eq!(slag.bullet_id, 22);
-    assert_eq!(slag.status_effect, 8); // melting
-    assert_eq!(slag.status_duration, 120.0);
-    world.enemies.clear();
-    world.projectiles.clear();
-
+#[test]
+fn spiroct_hits_only_the_nearest_target_and_heals_once() {
+    let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     let spec = enemy_spec(12).unwrap();
-    world.enemies.insert(
-        3_000_012,
-        legacy_weapons_make_enemy(3_000_012, spec, core_x + 60.0, core_y, spec.health),
-    );
-    simulate_waves_and_enemies(&world, &connections, 28.0);
-    let sap = world.projectiles.iter().next().unwrap().value().clone();
-    assert_eq!(sap.bullet_id, 23);
-    assert_eq!(sap.status_effect, 9); // sapped
-    assert_eq!(sap.status_duration, 180.0);
-    world.enemies.clear();
-    world.projectiles.clear();
-
-    // SAP lifesteal: a damaged spiroct heals sapStrength * damage when its
-    // beam expires; the player in the beam takes the damage and gets
-    // sapped, and the beam reaching the core damages it.
     let spiroct_id = 3_000_012;
-    world.enemies.insert(
-        spiroct_id,
-        legacy_weapons_make_enemy(spiroct_id, spec, core_x + 60.0, core_y, 500.0),
-    );
+    let mut spiroct = legacy_weapons_make_enemy(spiroct_id, spec, core_x + 76.0, core_y, 500.0);
+    spiroct.rotation = 180.0;
+    world.enemies.insert(spiroct_id, spiroct);
     world.players.insert(
         2_600_001,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "sap-target".into(),
             player_id: 1_600_001,
             unit_id: 2_600_001,
-            // Between the spiroct and its core target, clear of the core
-            // footprint: both mirrored mounts' beams converge past this
-            // point, so the rider takes both hits (2 x 23).
+            // Stand clear of the core, between it and the shooter.
             x: core_x + 30.0,
             y: core_y,
             health: 150.0,
@@ -14256,36 +15323,16 @@ fn legacy_units_fire_authoritative_projectiles_without_instant_damage() {
             team: 1,
         },
     );
-    simulate_waves_and_enemies(&world, &connections, 28.0);
-    for entry in world.projectiles.iter() {
-        let pr = entry.value();
-        eprintln!(
-            "PROBE b={} s=({},{}) t=({},{}) rem={}",
-            pr.bullet_id, pr.source_x, pr.source_y, pr.target_x, pr.target_y, pr.remaining_ticks
-        );
+    wave_launches(&world, &connections, 1);
+    assert_eq!(world.projectiles.len(), 1);
+    for _ in 0..2 {
+        assert_eq!(world.players.get(&2_600_001).unwrap().health, 127.0);
+        assert_eq!(world.players.get(&2_600_001).unwrap().status_effect, 9);
+        assert_eq!(*world.game_state.core_health.read(), 6000.0);
+        assert_eq!(world.enemies.get(&spiroct_id).unwrap().health, 509.2);
+        fly_projectiles(&world, &connections, 40);
     }
-    assert!(simulate_projectiles(&world, &connections, 40.0));
-    eprintln!(
-        "PROBE post: player={} core={} status={} shooter={}",
-        world.players.get(&2_600_001).unwrap().health,
-        *world.game_state.core_health.read(),
-        world.players.get(&2_600_001).unwrap().status_effect,
-        world.enemies.get(&spiroct_id).unwrap().health
-    );
-    // Both mirrored mounts converge their sap beams on the aim point: the
-    // rider takes both hits (2 x 23) and both beams pierce into the core.
-    assert_eq!(world.players.get(&2_600_001).unwrap().health, 104.0);
-    assert_eq!(world.players.get(&2_600_001).unwrap().status_effect, 9);
-    assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 46.0);
-    // SapBulletType heals inside the damage application: both beams hit.
-    assert_eq!(world.enemies.get(&spiroct_id).unwrap().health, 523.0);
-
-    // NOTE: the lifesteal is gated on the impact actually reaching a
-    // target (SapBulletType.applyDamage heals inside the damage
-    // application). A beam whose victim dies mid-flight now heals nothing;
-    // there is no reachable all-miss scenario here because the port's
-    // beams always fly to a live target point (core included, which the
-    // official SapBulletType also treats as a valid healing hit).
+    assert!(world.projectiles.is_empty());
 }
 
 #[test]
@@ -14331,7 +15378,12 @@ fn legacy_units_allied_volleys_match_official_tables() {
         missile_source_generation: None,
         missile_time: 0.0,
         status_agg: None,
+        mech_base_rotation: None,
+        tether: None,
+        ability_runtime: None,
+        ability_data: Vec::new(),
         drown_progress: 0.0,
+        stored_order: None,
     };
     let count = |fire: &[AlliedWeaponFire], bullet_id: i16| {
         fire.iter()
@@ -14418,7 +15470,7 @@ fn legacy_units_allied_volleys_match_official_tables() {
     }
     assert_eq!(
         (sap_strength(23), sap_strength(24), sap_strength(25)),
-        (0.5, 0.8, 0.85)
+        (0.4, 0.7, 0.85)
     );
 
     // Dual-mount table entries for the legacy units. Cycles are the vanilla
@@ -14473,10 +15525,13 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -14499,7 +15554,7 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
         core_y,
         0,
     );
-    assert!(simulate_projectiles(&world, &connections, 40.0));
+    assert!(fly_projectiles(&world, &connections, 40));
     let wall_health = world.tiles.get(&wall_position).unwrap().health;
     let after_mega = (wall_max - 10.0 + wall_max * 0.055).min(wall_max);
     assert!((wall_health - after_mega).abs() < 0.01);
@@ -14553,7 +15608,12 @@ fn legacy_heal_bolts_repair_allied_buildings_and_quad_splash_heals_allies() {
             missile_source_generation: None,
             missile_time: 0.0,
             status_agg: None,
+            mech_base_rotation: None,
+            tether: None,
+            ability_runtime: None,
+            ability_data: Vec::new(),
             drown_progress: 0.0,
+            stored_order: None,
         },
     );
     // The mega bolt already filled the wall; damage it again so the quad
@@ -14606,6 +15666,9 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
     world.players.insert(
         2_600_000,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "vela-beam-target".into(),
             player_id: 1_600_000,
             unit_id: 2_600_000,
@@ -14621,8 +15684,11 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
             team: 1,
         },
     );
-    // In range: after one 155-tick reload the vela fires its beam.
-    simulate_waves_and_enemies(&world, &connections, 155.0);
+    // Vela starts loaded, charges for 39 ticks and emits from the live muzzle.
+    world.enemies.get_mut(&3_080_000).unwrap().rotation = 180.0;
+    wave_launches(&world, &connections, 39);
+    assert!(world.projectiles.is_empty());
+    wave_launches(&world, &connections, 1);
     let beam = world.projectiles.iter().next().unwrap().clone();
     assert_eq!(beam.bullet_id, 18);
     assert_eq!(beam.damage, 35.0);
@@ -14637,19 +15703,24 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
     assert!(simulate_projectiles(&world, &connections, 5.0));
     assert_eq!(world.players.get(&2_600_000).unwrap().health, 150.0 - 35.0);
     assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 35.0);
+    *world.game_state.simulation_time.write() += 5.;
     assert!(simulate_projectiles(&world, &connections, 5.0));
     assert_eq!(world.players.get(&2_600_000).unwrap().health, 150.0 - 70.0);
     assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 70.0);
-    // The remaining 150 ticks keep applying 35 every interval: 30 more hits.
-    assert!(simulate_projectiles(&world, &connections, 150.0));
-    assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 32.0 * 35.0);
+    // The fading beam falls short of the core during its final interval.
+    *world.game_state.simulation_time.write() += 5.;
+    for _ in 0..150 {
+        simulate_projectiles(&world, &connections, 1.0);
+        *world.game_state.simulation_time.write() += 1.;
+    }
+    assert_eq!(*world.game_state.core_health.read(), 6_000.0 - 31.0 * 35.0);
+    assert!(world.projectiles.is_empty());
     world.enemies.clear();
     world.players.clear();
     world.projectiles.clear();
 
-    // Allied repair beam: vela team 1 heals the nearest damaged allied
-    // unit by repairSpeed 1.4 per tick within maxRange 120. Buildings are
-    // NOT repaired (official weapon defaults targetBuildings=false).
+    // Vela's two beams each heal 1.4 HP per tick at full strength.
+    // Both can lock onto the same damaged ally within range 120.
     let mut allied_vela = legacy_weapons_make_enemy(3_080_001, vela, core_x, core_y, vela.health);
     allied_vela.team = 1;
     world.enemies.insert(3_080_001, allied_vela);
@@ -14657,7 +15728,7 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
     ally.team = 1;
     world.enemies.insert(3_080_002, ally);
     apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.enemies.get(&3_080_002).unwrap().health, 114.0);
+    assert_eq!(world.enemies.get(&3_080_002).unwrap().health, 128.0);
     // Out of the 120 range the beam does not reach the ally.
     world.enemies.get_mut(&3_080_002).unwrap().x = core_x + 200.0;
     world.enemies.get_mut(&3_080_002).unwrap().health = 100.0;
@@ -14675,8 +15746,8 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
         legacy_weapons_make_enemy(3_080_004, DAGGER, core_x + 50.0, core_y, 100.0),
     );
     apply_enemy_support_abilities(&world, &connections, 10.0);
-    assert_eq!(world.enemies.get(&3_080_004).unwrap().health, 114.0);
-    // The repair beam ignores buildings (documented deviation).
+    assert_eq!(world.enemies.get(&3_080_004).unwrap().health, 128.0);
+    // Vela has targetBuildings disabled on both mounts.
     let wall_position = (45 << 16) | 100;
     let wall_max = crate::game::content::block_health(216);
     world.tiles.insert(
@@ -14716,10 +15787,13 @@ fn vela_beam_volley_matches_official_and_repair_beam_heals_allies() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -14742,10 +15816,11 @@ fn oct_force_field_absorbs_damage_and_regenerates() {
         3_024_000,
         legacy_weapons_make_enemy(3_024_000, oct, core_x, core_y, oct.health),
     );
-    // The field is created at full hp (7000) for every living oct.
-    assert!(simulate_oct_force_fields(&world, 1.0));
-    assert_eq!(world.force_fields.get(&3_024_000).unwrap().hp, 7_000.0);
-
+    world.enemies.get_mut(&3_024_000).unwrap().shield = 7_000.;
+    let advance = |dt| apply_enemy_support_abilities(&world, &connections, dt);
+    let hp = || world.enemies.get(&3_024_000).unwrap().shield;
+    advance(1.);
+    assert_eq!(hp(), 7_000.);
     let projectile = |damage: f32, x: f32, y: f32| Projectile {
         target_id: -1,
         shooter_id: -1,
@@ -14758,7 +15833,6 @@ fn oct_force_field_absorbs_damage_and_regenerates() {
         status_duration: 0.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -14779,71 +15853,35 @@ fn oct_force_field_absorbs_damage_and_regenerates() {
         source_position: None,
         damage_interval: None,
         damage_timer: 0.0,
+        motion: None,
         collided: Vec::new(),
         aim_x: -1.0,
         aim_y: -1.0,
     };
-    // An allied bullet expiring inside the 140 radius is absorbed by the
-    // area shield: the projectile is consumed and the field loses 9 hp.
-    world
-        .projectiles
-        .insert(4_024_001, projectile(9.0, core_x + 10.0, core_y));
-    assert!(simulate_projectiles(&world, &connections, 1.0));
-    assert!(!world.projectiles.contains_key(&4_024_001));
-    assert_eq!(
-        world.force_fields.get(&3_024_000).unwrap().hp,
-        7_000.0 - 9.0
-    );
-    // Outside the radius nothing is absorbed.
-    assert!(!oct_force_field_absorb(
-        &world,
-        1,
-        core_x + 200.0,
-        core_y,
-        9.0
-    ));
-    // Regen: 4 hp per tick back toward 7000.
-    assert!(simulate_oct_force_fields(&world, 1.0));
-    assert_eq!(
-        world.force_fields.get(&3_024_000).unwrap().hp,
-        7_000.0 - 5.0
-    );
-    // A hit exhausting the remaining pool breaks the field: 480 ticks of
-    // cooldown during which absorption and regen are both suspended.
-    // (The official ability sets the shield to -cooldown*regen on break;
-    // this port keeps the negative remainder as debt instead.)
-    world
-        .projectiles
-        .insert(4_024_002, projectile(7_000.0 - 5.0, core_x + 10.0, core_y));
-    assert!(simulate_projectiles(&world, &connections, 1.0));
-    let field = world.force_fields.get(&3_024_000).unwrap();
-    assert_eq!(field.hp, 0.0);
-    assert_eq!(field.remaining_ticks, 480.0);
-    drop(field);
-    assert!(!oct_force_field_absorb(
-        &world,
-        1,
-        core_x + 10.0,
-        core_y,
-        9.0
-    ));
-    assert!(simulate_oct_force_fields(&world, 10.0));
-    let field = world.force_fields.get(&3_024_000).unwrap();
-    assert_eq!(field.hp, 0.0);
-    assert_eq!(field.remaining_ticks, 470.0);
-    drop(field);
-    // After the cooldown expires the shield regenerates from zero.
-    assert!(simulate_oct_force_fields(&world, 470.0));
-    assert_eq!(
-        world.force_fields.get(&3_024_000).unwrap().remaining_ticks,
-        0.0
-    );
-    assert!(simulate_oct_force_fields(&world, 1.0));
-    assert_eq!(world.force_fields.get(&3_024_000).unwrap().hp, 4.0);
-    // When the oct dies its field disappears.
+    let shot = |damage, x, dt| {
+        let mut p = projectile(damage, x, core_y);
+        p.source_x = x;
+        world.projectiles.insert(4_024_001, p);
+        advance(dt);
+        world.projectiles.remove(&4_024_001).is_none()
+    };
+    // The field takes several updates to reach the first shot.
+    assert!(!shot(9., core_x + 25., 1.));
+    assert!(shot(9., core_x + 10., 1.));
+    assert_eq!(hp(), 6991.);
+    assert!(!shot(9., core_x + 200., 1.));
+    assert_eq!(hp(), 6995.);
+    // A hit that exactly exhausts the pool breaks it on the next tick.
+    assert!(shot(6999., core_x + 10., 1.));
+    assert_eq!(hp(), 0.);
+    assert!(!shot(9., core_x + 10., 10.));
+    assert_eq!(hp(), -1880.);
+    advance(470.);
+    assert_eq!(hp(), 0.);
+    advance(1.);
+    assert_eq!(hp(), 4.);
     world.enemies.remove(&3_024_000);
-    assert!(simulate_oct_force_fields(&world, 1.0));
-    assert!(!world.force_fields.contains_key(&3_024_000));
+    assert!(!shot(9., core_x, 1.));
 }
 
 #[test]
@@ -14868,22 +15906,23 @@ fn oct_repair_field_heals_allies_every_120_ticks() {
         3_024_102,
         legacy_weapons_make_enemy(3_024_102, DAGGER, core_x + 200.0, core_y, 100.0),
     );
-    // simulation_time 240 crosses the 120-tick period: every allied unit
-    // within 140 is healed by the official amount of 130 HP.
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    // The owner has to complete its 120 tick reload independently of world time.
+    apply_enemy_support_abilities(&world, &connections, 120.0);
     assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 230.0);
     assert_eq!(world.enemies.get(&3_024_102).unwrap().health, 100.0);
     // Full-health allies are not overhealed.
     world.enemies.get_mut(&3_024_101).unwrap().health = 550.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 120.0);
     assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 550.0);
-    // The pulse only fires when the 120-tick boundary is crossed.
-    *world.game_state.simulation_time.write() = 239.0;
+    // A charged Oct holds its pulse while there are no injuries.
     world.enemies.get_mut(&3_024_101).unwrap().health = 100.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 1.0);
+    assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 230.0);
+    // After a successful pulse the clock starts at zero.
+    world.enemies.get_mut(&3_024_101).unwrap().health = 100.0;
+    apply_enemy_support_abilities(&world, &connections, 119.0);
     assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 100.0);
-    *world.game_state.simulation_time.write() = 240.0;
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 1.0);
     assert_eq!(world.enemies.get(&3_024_101).unwrap().health, 230.0);
     world.enemies.clear();
 
@@ -14894,6 +15933,9 @@ fn oct_repair_field_heals_allies_every_120_ticks() {
     world.players.insert(
         2_600_000,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "oct-player".into(),
             player_id: 1_600_000,
             unit_id: 2_600_000,
@@ -14909,7 +15951,7 @@ fn oct_repair_field_heals_allies_every_120_ticks() {
             team: 1,
         },
     );
-    apply_enemy_support_abilities(&world, &connections, 10.0);
+    apply_enemy_support_abilities(&world, &connections, 120.0);
     assert_eq!(world.players.get(&2_600_000).unwrap().health, 150.0);
 }
 
@@ -14918,7 +15960,7 @@ fn allied_sap_lifesteal_heals_the_shooter() {
     let (world, connections, core_x, core_y) = legacy_weapons_test_world();
     assert_eq!(
         (sap_strength(23), sap_strength(24), sap_strength(25)),
-        (0.5, 0.8, 0.85)
+        (0.4, 0.7, 0.85)
     );
     let spiroct = enemy_spec(12).unwrap();
     let mut shooter = legacy_weapons_make_enemy(3_012_000, spiroct, core_x + 60.0, core_y, 500.0);
@@ -14940,7 +15982,6 @@ fn allied_sap_lifesteal_heals_the_shooter() {
         status_duration: 180.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -14961,24 +16002,25 @@ fn allied_sap_lifesteal_heals_the_shooter() {
         source_position: None,
         damage_interval: None,
         damage_timer: 0.0,
+        motion: None,
         collided: Vec::new(),
         aim_x: -1.0,
         aim_y: -1.0,
     };
-    // spiroct-weapon: 23 damage * sapStrength 0.5 = 11.5 healed to the
+    // spiroct-weapon: 23 damage * sapStrength 0.4 = 9.2 healed to the
     // allied shooter; the enemy dagger takes the full 23.
     world.projectiles.insert(4_012_001, sap(23, 23.0, 5.0));
     assert!(simulate_projectiles(&world, &connections, 5.0));
     assert_eq!(world.enemies.get(&3_012_001).unwrap().health, 127.0);
-    assert_eq!(world.enemies.get(&3_012_000).unwrap().health, 511.5);
-    // mount-purple-weapon: 18 * 0.8 = 14.4; arkyid sap: 40 * 0.85 = 34.
+    assert_eq!(world.enemies.get(&3_012_000).unwrap().health, 509.2);
+    // mount-purple-weapon: 18 * 0.7 = 12.6; arkyid sap: 40 * 0.85 = 34.
     // After the first hit the dagger is sapped (healthMultiplier 0.8), so
     // ShieldComp.damage divides the next two shots: 18/0.8 + 40/0.8.
     world.projectiles.insert(4_012_002, sap(24, 18.0, 5.0));
     world.projectiles.insert(4_012_003, sap(25, 40.0, 5.0));
     assert!(simulate_projectiles(&world, &connections, 5.0));
     assert_eq!(world.enemies.get(&3_012_001).unwrap().health, 54.5);
-    assert_eq!(world.enemies.get(&3_012_000).unwrap().health, 559.9);
+    assert_eq!(world.enemies.get(&3_012_000).unwrap().health, 555.8);
     // A team-2 shooter never benefits from allied lifesteal.
     world.enemies.insert(
         3_012_002,
@@ -15016,7 +16058,6 @@ fn sap_lifesteal_skips_dead_players_and_caps_heal_by_target_health() {
         status_duration: 180.0,
         pierce_units: u8::MAX,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -15037,6 +16078,7 @@ fn sap_lifesteal_skips_dead_players_and_caps_heal_by_target_health() {
         source_position: None,
         damage_interval: None,
         damage_timer: 0.0,
+        motion: None,
         collided: Vec::new(),
         aim_x: -1.0,
         aim_y: -1.0,
@@ -15046,6 +16088,9 @@ fn sap_lifesteal_skips_dead_players_and_caps_heal_by_target_health() {
     world.players.insert(
         2_013_000,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "sap-dead-target".into(),
             player_id: 1_013_000,
             unit_id: 2_013_000,
@@ -15067,7 +16112,7 @@ fn sap_lifesteal_skips_dead_players_and_caps_heal_by_target_health() {
     assert_eq!(world.enemies.get(&3_013_000).unwrap().health, 500.0);
 
     // Wounded live target: the heal is capped by the pre-hit health
-    // (min(10, 23) * 0.5 = 5), not by the full beam damage.
+    // min(10, 23) * Spiroct sapStrength (0.4) = 4.
     {
         let mut player = world.players.get_mut(&2_013_000).unwrap();
         player.dead = false;
@@ -15076,7 +16121,7 @@ fn sap_lifesteal_skips_dead_players_and_caps_heal_by_target_health() {
     world.projectiles.insert(4_013_002, sap(2_013_000, 23.0));
     assert!(simulate_projectiles(&world, &connections, 5.0));
     let shooter = world.enemies.get(&3_013_000).unwrap();
-    assert!((shooter.health - 505.0).abs() < 0.001);
+    assert!((shooter.health - 504.0).abs() < 0.001);
 }
 
 #[test]
@@ -15095,6 +16140,13 @@ fn scepter_burst_shot_delay_spaces_impacts_by_four_ticks() {
         3_003_000,
         legacy_weapons_make_enemy(3_003_000, DAGGER, core_x, core_y, 1_000.0),
     );
+    world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .rand
+        .set_seed(1111);
     for shot_index in 0..3 {
         spawn_allied_unit_projectile(
             &world,
@@ -15116,7 +16168,7 @@ fn scepter_burst_shot_delay_spaces_impacts_by_four_ticks() {
         .map(|projectile| projectile.total_ticks)
         .collect();
     lifetimes.sort_unstable_by(f32::total_cmp);
-    // Only the first shot is live; the others wait for creation at4/8ticks.
+    // The second and third shots wait four and eight ticks.
     assert_eq!(lifetimes, vec![27.0]);
     let mut delays: Vec<_> = world
         .pending_projectiles
@@ -15125,17 +16177,18 @@ fn scepter_burst_shot_delay_spaces_impacts_by_four_ticks() {
         .collect();
     delays.sort_unstable_by(f32::total_cmp);
     assert_eq!(delays, vec![4.0, 8.0]);
-    // The burst impacts are spaced 4 ticks apart: each step hits exactly
-    // one 70-damage bolt.
-    assert!(simulate_projectiles(&world, &connections, 12.5));
-    // Each bolt impact also walks the official scepter lightning chains
-    // (2 roots x length 6 -> 3 segments of 20); with this geometry two
-    // segments land on the same target per impact: 70 + 2 x 20.
-    assert_eq!(world.enemies.get(&3_003_000).unwrap().health, 890.0);
-    assert!(simulate_projectiles(&world, &connections, 4.0));
-    assert_eq!(world.enemies.get(&3_003_000).unwrap().health, 780.0);
-    assert!(simulate_projectiles(&world, &connections, 4.0));
-    assert_eq!(world.enemies.get(&3_003_000).unwrap().health, 670.0);
+    let mut trace = Vec::new();
+    for tick in 1..=37 {
+        *world.game_state.simulation_time.write() = 240.0 + tick as f32 - 1.0;
+        simulate_projectiles(&world, &connections, 1.0);
+        trace.push(world.enemies.get(&3_003_000).unwrap().health);
+    }
+    // The two mounts use the Arc heading. The interval arcs and direct
+    // strikes hit at 13, 17 and 21 with this spread and seeded clock.
+    assert!(trace[0..12].iter().all(|hp| *hp == 1000.0));
+    assert!(trace[12..16].iter().all(|hp| *hp == 840.0));
+    assert!(trace[16..20].iter().all(|hp| *hp == 680.0));
+    assert!(trace[20..].iter().all(|hp| *hp == 525.0));
     assert!(world.projectiles.is_empty());
 }
 
@@ -15154,7 +16207,6 @@ fn toxopid_cannon_spawns_nine_fragments() {
         status_duration: 600.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -15175,6 +16227,7 @@ fn toxopid_cannon_spawns_nine_fragments() {
         source_position: None,
         damage_interval: None,
         damage_timer: 0.0,
+        motion: None,
         collided: Vec::new(),
         aim_x: -1.0,
         aim_y: -1.0,
@@ -15260,10 +16313,13 @@ fn corvus_beam_heals_allied_building_twenty_five_percent() {
         door_open: false,
         shield: 0.0,
         light_color: -1_900_545,
+        modifiers: Default::default(),
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -15283,7 +16339,6 @@ fn corvus_beam_heals_allied_building_twenty_five_percent() {
         status_duration: 0.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -15304,6 +16359,7 @@ fn corvus_beam_heals_allied_building_twenty_five_percent() {
         source_position: None,
         damage_interval: None,
         damage_timer: 0.0,
+        motion: None,
         collided: Vec::new(),
         aim_x: -1.0,
         aim_y: -1.0,
@@ -15354,10 +16410,13 @@ fn corvus_beam_heals_allied_building_twenty_five_percent() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -15458,7 +16517,6 @@ fn atrax_ignores_burning_and_melting_statuses() {
         status_duration: 300.0,
         pierce_units: 0,
         pierce_buildings: 0,
-        spawn_reign_frags: false,
         homing_range: 0.0,
         homing_power: 0.0,
         homing_delay: -1.0,
@@ -15479,6 +16537,7 @@ fn atrax_ignores_burning_and_melting_statuses() {
         source_position: None,
         damage_interval: None,
         damage_timer: 0.0,
+        motion: None,
         collided: Vec::new(),
         aim_x: -1.0,
         aim_y: -1.0,
@@ -15503,14 +16562,17 @@ fn atrax_ignores_burning_and_melting_statuses() {
         .insert(4_011_002, status_projectile(13.0, 8, true));
     assert!(simulate_projectiles(&world, &connections, 1.0));
     let atrax_unit = world.enemies.get(&3_011_000).unwrap();
-    // Armor 3 reduces 13 to 10 with the official 10% floor; the atrax is
-    // hit by the direct impact and the splash (10 + 10) and still never
-    // receives melting.
-    assert_eq!(atrax_unit.health, atrax.health - 6.0 - 10.0 - 10.0);
+    // The swept hit is 6.5 + 2 units from the center of the Atrax.
+    // Apply radial falloff before its 3 armor, independently of immunity.
+    let splash = |distance: f32| 13.0 * (1.0 - 0.6 * distance / 30.0);
+    assert_eq!(
+        atrax_unit.health,
+        atrax.health - 6.0 - 10.0 - (splash(8.5) - 3.0)
+    );
     assert_eq!(atrax_unit.status_effect, -1);
     drop(atrax_unit);
     let dagger = world.enemies.get(&3_011_001).unwrap();
-    assert_eq!(dagger.health, 150.0 - 13.0);
+    assert_eq!(dagger.health, 150.0 - splash(20.0_f32.hypot(8.5)));
     assert_eq!(dagger.status_effect, 8);
     assert_eq!(dagger.status_duration, 300.0);
     drop(dagger);
@@ -15568,6 +16630,7 @@ fn item_bridge_transfers_across_linked_endpoints() {
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -15582,26 +16645,24 @@ fn item_bridge_transfers_across_linked_endpoints() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_000),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("unused-bridge-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -15611,7 +16672,6 @@ fn item_bridge_transfers_across_linked_endpoints() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -15620,13 +16680,8 @@ fn item_bridge_transfers_across_linked_endpoints() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let tile = |position: i32, block: i16, rotation: u8, config: Vec<u8>| DynamicTile {
         logic_control: None,
@@ -15663,10 +16718,13 @@ fn item_bridge_transfers_across_linked_endpoints() {
         door_open: false,
         shield: 0.0,
         light_color: -1_900_545,
+        modifiers: Default::default(),
+        building_data: None,
         memory: Vec::new(),
         duct_rec_dir: 0,
         unloader_offset: 0,
         conveyor_items: Vec::new(),
+        turret: None,
         factory_command: None,
         stack_state: 0,
         stack_link: -1,
@@ -15748,139 +16806,133 @@ fn item_bridge_transfers_across_linked_endpoints() {
 
 #[test]
 fn chat_rate_limiter_allows_spam_limit_per_window() {
-    // Official NetClient.chatRate: 2 messages per 2000 ms window.
+    // A custom two-packet window must be shared by all session copies.
     let mut limiter = ChatRateLimiter::new();
+    let mut copy = limiter.clone();
     assert!(limiter.allow(2000, 2));
-    assert!(limiter.allow(2000, 2));
+    assert!(copy.allow(2000, 2));
     assert!(!limiter.allow(2000, 2), "third message in window rejected");
     assert!(!limiter.allow(2000, 2));
 }
 
 #[test]
-fn client_command_dispatch_votekick_requires_players() {
-    let map =
-        crate::engine::world_stream::inspect_map(include_bytes!("../../dummy_world.dat")).unwrap();
-    let state = GameState::new();
-    state.start_hosting("client-command-test".into(), GameMode::Survival);
-    let width = i32::from(map.width);
-    let height = i32::from(map.height);
-    let total = (width * height) as usize;
-    let world = DynamicWorld {
-        game_state: state,
-        width,
-        height,
-        sharded_unit_cap: 8,
-        core_position: (i32::from(SPAWN_X) << 16) | i32::from(SPAWN_Y),
-        core_max_health: 6_000.0,
-        cores: DashMap::new(),
-        team_core_lists: DashMap::new(),
-        base_blocks: vec![0; total],
-        base_centers: vec![true; total],
-        tile_data: vec![0; total],
-        base_building_templates: Vec::new(),
-        base_buildings: DashMap::new(),
-        floors: vec![0; total],
-        overlays: vec![0; total],
-        enemy_spawns: parking_lot::RwLock::new(map.enemy_spawns()),
-        enemies: DashMap::new(),
-        players: DashMap::new(),
-        player_sessions: DashMap::new(),
-        player_profiles: DashMap::new(),
-        building_commands: DashMap::new(),
-        unit_orders: DashMap::new(),
-        next_player_unit_id: AtomicI32::new(2_500_000),
-        next_enemy_id: AtomicI32::new(3_000_001),
-        unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
-        projectiles: DashMap::new(),
-        pending_projectiles: Default::default(),
-        weapon_aims: Default::default(),
-        next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
-        heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
-        tiles: DashMap::new(),
-        pending_builds: DashMap::new(),
-        pending_breaks: DashMap::new(),
-        mineable_ore: std::sync::OnceLock::new(),
-        mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
-        tile_footprint: DashMap::new(),
-        navigation_revision: AtomicU64::new(0),
-        toward_navigation: Default::default(),
-        ground_navigation: parking_lot::Mutex::new(None),
-        leg_navigation: parking_lot::Mutex::new(None),
-        naval_navigation: parking_lot::Mutex::new(None),
-        save_path: std::env::temp_dir().join("client-command-test.json"),
-        network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
-        persistence_dirty: AtomicBool::new(false),
-        persistence_lock: parking_lot::Mutex::new(()),
-        logic_flags: DashMap::new(),
-        logic_executors: DashMap::new(),
-        logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
-        team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
-        wave_rules: parking_lot::RwLock::new({
-            crate::network::units::WaveRules {
-                waves_enabled: true,
-                ..Default::default()
-            }
-        }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
-        puddles: crate::network::buildings::puddles::PuddleSystem::new(),
-        building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
-    };
+fn world_sync_dispatch_uses_the_player_identity_across_session_copies() {
+    let (world, connections, _, _) = legacy_weapons_test_world();
+    let admin = test_admin();
+    let mut client = player();
+    let mut reconnected = client.clone();
+    assert!(!handle_client_command(
+        &world,
+        &connections,
+        &mut client,
+        "/sync extra",
+        &admin
+    ));
+    assert!(handle_client_command(
+        &world,
+        &connections,
+        &mut client,
+        "/sync",
+        &admin
+    ));
+    assert!(!handle_client_command(
+        &world,
+        &connections,
+        &mut reconnected,
+        "/sync",
+        &admin
+    ));
+    reconnected.uuid.push('2');
+    assert!(!handle_client_command(
+        &world,
+        &connections,
+        &mut reconnected,
+        "/SyNc",
+        &admin
+    ));
+    assert!(handle_client_command(
+        &world,
+        &connections,
+        &mut reconnected,
+        "/sync",
+        &admin
+    ));
+    assert!(!handle_client_command(
+        &world,
+        &connections,
+        &mut client,
+        "/help",
+        &admin
+    ));
+}
+
+#[test]
+fn private_vote_reply_uses_null_chat_metadata_and_reaches_only_the_sender() {
     let connections = DashMap::new();
+    let mut receivers = Vec::new();
+    for i in 1..=2 {
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        connections.insert(
+            i,
+            handshake_pending(
+                &format!("10.0.0.{i}"),
+                tx,
+                tokio::sync::mpsc::unbounded_channel().0,
+            ),
+        );
+        receivers.push(rx);
+    }
+    let message = "[scarlet]At least 3 players are needed to start a votekick.";
+    send_message_to_player(&connections, player_id_for_connection(1), message);
+    let bytes = receivers[0].try_recv().unwrap();
+    assert!(receivers[1].try_recv().is_err());
+    let packet = crate::network::codec::read_tcp_packet(bytes.as_slice()).unwrap();
+    assert_eq!(packet[0], SEND_MESSAGE_2_PACKET_ID);
+    let mut input = &packet[1..];
+    assert_eq!(
+        input.read_typeio_string().unwrap().as_deref(),
+        Some(message)
+    );
+    assert_eq!(input.read_typeio_string().unwrap(), None);
+    assert_eq!(input.read_i().unwrap(), -1);
+    assert!(input.is_empty());
+    if let Some(dir) = std::env::var_os("OXIDE_VOTE_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("vote-reply.bin"), packet).unwrap();
+    }
+}
+
+#[test]
+fn client_command_dispatch_votekick_requires_players() {
+    let (world, connections, _, _) = legacy_weapons_test_world();
+    let admin = test_admin();
     let mut player = player();
+    player.id = player_id_for_connection(1);
     // With <3 players no vote is started.
     handle_client_command(
         &world,
         &connections,
         &mut player,
         "/votekick bob griefing",
-        &test_admin(),
+        &admin,
     );
-    assert!(
-        world.votekick_target.read().is_none(),
-        "no vote with <3 players"
-    );
+    assert!(admin.vote_status().is_none(), "no vote with <3 players");
     // /help and unknown commands never panic.
-    handle_client_command(&world, &connections, &mut player, "/help", &test_admin());
-    handle_client_command(&world, &connections, &mut player, "/bogus x", &test_admin());
-    handle_client_command(&world, &connections, &mut player, "/stop", &test_admin());
+    handle_client_command(&world, &connections, &mut player, "/help", &admin);
+    handle_client_command(&world, &connections, &mut player, "/bogus x", &admin);
+    handle_client_command(&world, &connections, &mut player, "/stop", &admin);
     assert!(
         world.game_state.is_active(),
         "client /stop must not run the server console stop command"
     );
-    // With 3 connections and a target named "bob" the vote starts.
+    // Unconfirmed sockets do not count. Register sessions only after verifying the limit.
     for i in 1..=3 {
-        let name = if i == 2 {
-            Some("bob".to_string())
-        } else {
-            None
-        };
         connections.insert(
             i,
-            PendingConnection {
-                ip: format!("10.0.0.{i}").parse().unwrap(),
-                outbound: tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY).0,
-                udp_inbound: tokio::sync::mpsc::unbounded_channel().0,
-                udp_endpoint: Arc::new(parking_lot::RwLock::new(None)),
-                udp_socket: None,
-                player_name: Arc::new(parking_lot::RwLock::new(name)),
-                outbound_drops: Arc::new(AtomicU64::new(0)),
-                critical_drops: Arc::new(AtomicU64::new(0)),
-                last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
-                last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
-                outbound_queued: Arc::new(AtomicU64::new(0)),
-            },
+            handshake_pending(
+                &format!("10.0.0.{i}"),
+                tokio::sync::mpsc::channel(OUTBOUND_QUEUE_CAPACITY).0,
+                tokio::sync::mpsc::unbounded_channel().0,
+            ),
         );
     }
     handle_client_command(
@@ -15888,31 +16940,46 @@ fn client_command_dispatch_votekick_requires_players() {
         &connections,
         &mut player,
         "/votekick bob griefing",
-        &test_admin(),
+        &admin,
+    );
+    assert!(admin.vote_status().is_none());
+    for i in 1..=3 {
+        let mut session = player.clone();
+        session.id = player_id_for_connection(i);
+        if i > 1 {
+            session.name = if i == 2 { "bob".into() } else { "alice".into() };
+            session.uuid = format!("uuid-{i}");
+            session.unit_id += i;
+        }
+        world.player_sessions.insert(session.unit_id, session);
+    }
+    handle_client_command(
+        &world,
+        &connections,
+        &mut player,
+        "/votekick bob griefing",
+        &admin,
     );
     assert_eq!(
-        world.votekick_target.read().as_deref(),
-        Some("bob"),
+        admin.vote_status(),
+        Some(("bob".to_owned(), 1)),
         "vote target stored with 3 players"
     );
     // The initiator already voted +1; a second /vote y from the same
     // player is rejected as a duplicate.
-    handle_client_command(&world, &connections, &mut player, "/vote y", &test_admin());
+    handle_client_command(&world, &connections, &mut player, "/vote y", &admin);
     assert!(
-        world.votekick_target.read().is_some(),
+        admin.vote_status().is_some(),
         "duplicate vote rejected, vote still open"
     );
-    // A no-vote decrements; then a yes from a second distinct player
-    // reaches the required count (2 with 3 players) and resolves.
-    handle_client_command(&world, &connections, &mut player, "/vote n", &test_admin());
-    // (duplicate no is also rejected)
-    handle_client_command(&world, &connections, &mut player, "/vote n", &test_admin());
-    assert!(world.votekick_target.read().is_some(), "vote still open");
-    // Force resolution by clearing voters and re-voting yes once more is
-    // not possible for the same player; instead cancel as admin.
+    // Changing sides replaces the original +1. Repeating that vote is a no-op.
+    handle_client_command(&world, &connections, &mut player, "/vote n", &admin);
+    assert_eq!(admin.vote_status(), Some(("bob".into(), -1)));
+    handle_client_command(&world, &connections, &mut player, "/vote n", &admin);
+    assert_eq!(admin.vote_status(), Some(("bob".into(), -1)));
     player.admin = true;
-    handle_client_command(&world, &connections, &mut player, "/vote c", &test_admin());
-    assert!(world.votekick_target.read().is_none(), "admin canceled");
+    handle_client_command(&world, &connections, &mut player, "/vote c", &admin);
+    assert!(admin.vote_status().is_none(), "admin canceled");
 }
 // ------------------------------------------------------------------
 // Round 30: per-team cores (PvP/Attack maps carry one core per team).
@@ -16000,6 +17067,9 @@ fn player_spawn_resolves_to_own_team_core() {
     world.players.insert(
         session.unit_id,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
             unit_id: session.unit_id,
@@ -16016,12 +17086,26 @@ fn player_spawn_resolves_to_own_team_core() {
         },
     );
     let old_unit = session.unit_id;
-    respawn_session_player(&mut session, &world).unwrap();
+    // A dead controller waits for Player.update. An explicit UnitClear is
+    // meaningful once the replacement exists. Both use the same team core.
+    assert_eq!(respawn_session_player(&mut session, &world), None);
+    assert!(crate::network::units::respawn::advance(
+        &world,
+        &crate::network::outbound::NOOP,
+        old_unit,
+        1.0,
+    ));
+    let auto_id = world.player_profiles.get(&session.uuid).unwrap().unit_id;
+    assert_ne!(auto_id, old_unit);
+    session = world.player_sessions.get(&auto_id).unwrap().clone();
+    // A size-four core sits half a tile beyond the anchor on each axis.
+    assert_eq!((session.x, session.y), (964.0, 484.0));
+    assert_eq!(respawn_session_player(&mut session, &world), Some(auto_id));
     let new_unit = session.unit_id;
-    assert_ne!(new_unit, old_unit);
+    assert_ne!(new_unit, auto_id);
     let combat = world.players.get(&new_unit).unwrap();
-    assert_eq!(combat.x, 120.0 * 8.0, "team-5 respawn at blue core");
-    assert_eq!(combat.y, 60.0 * 8.0);
+    assert_eq!(combat.x, 964.0, "team-5 respawn at blue core");
+    assert_eq!(combat.y, 484.0);
     assert_eq!(combat.team, 5);
     drop(combat);
     // broadcast_respawn writes the same team core into PLAYER_SPAWN.
@@ -16040,10 +17124,11 @@ fn player_spawn_resolves_to_own_team_core() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
-    broadcast_respawn(&connections, &session, &world, Some(old_unit)).unwrap();
+    broadcast_respawn(&connections, &session, &world, Some(auto_id)).unwrap();
     let mut spawn_position = None;
     while let Ok(frame) = packet_rx.try_recv() {
         let packet = read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
@@ -16075,6 +17160,9 @@ fn pvp_game_over_is_per_team_elimination() {
     // it in sync with the registered 100 HP (as map load does).
     *world.game_state.core_health.write() = 100.0;
     let player = |id: i32, team: u8, x: f32| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
+        payloads: Vec::new(),
         uuid: format!("pvp-core-{id}"),
         player_id: 1_000_000 + id,
         unit_id: 2_000_000 + id,
@@ -16107,6 +17195,7 @@ fn pvp_game_over_is_per_team_elimination() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -16183,6 +17272,9 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
         },
     );
     let player = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
+        payloads: Vec::new(),
         uuid: format!("pvp-core-bullet-{id}"),
         player_id: 1_000_000 + id,
         unit_id: 2_000_000 + id,
@@ -16206,7 +17298,7 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
             target_id: 2_000_001,
             shooter_id: -1,
             team: 5,
-            bullet_id: 65,
+            bullet_id: 6, // Dagger rounds damage buildings. Alpha rounds only hit units.
             damage: 60.0,
             splash_damage: 0.0,
             splash_radius: 0.0,
@@ -16214,7 +17306,6 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -16235,12 +17326,15 @@ fn pvp_projectiles_destroy_the_enemy_team_core() {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
         },
     );
-    assert!(simulate_pvp_player_damage(&world, &connections));
+    simulate_projectiles(&world, &connections, 1.0);
+    assert_eq!(core_health_for_team(&world, 1), 50.0);
+    assert!(fly_projectiles(&world, &connections, 7));
     assert!(
         !world.projectiles.contains_key(&4_100_001),
         "the projectile is consumed by the core hit"
@@ -16283,6 +17377,7 @@ fn maps_without_cores_fall_back_to_the_single_core() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -16317,6 +17412,9 @@ fn maps_without_cores_fall_back_to_the_single_core() {
     world2.players.insert(
         2_000_010,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "shared-1".into(),
             player_id: 1_000_010,
             unit_id: 2_000_010,
@@ -16335,6 +17433,9 @@ fn maps_without_cores_fall_back_to_the_single_core() {
     world2.players.insert(
         2_000_011,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "shared-5".into(),
             player_id: 1_000_011,
             unit_id: 2_000_011,
@@ -16364,6 +17465,7 @@ fn maps_without_cores_fall_back_to_the_single_core() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -16430,6 +17532,9 @@ fn construction_consumes_the_placing_players_team() {
     world.players.insert(
         session.unit_id,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
             unit_id: session.unit_id,
@@ -16462,6 +17567,7 @@ fn construction_consumes_the_placing_players_team() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(position, pending.clone());
@@ -16502,6 +17608,9 @@ fn state_snapshot_core_data_emits_per_team_items_byte_exact() {
         team5[6] = 7;
     }
     let pcs = |id: i32, team: u8| PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
+        payloads: Vec::new(),
         uuid: format!("core-data-{id}"),
         player_id: 1_000_000 + id,
         unit_id: 2_000_000 + id,
@@ -16633,7 +17742,10 @@ fn team_items_survive_a_save_and_load_round_trip() {
 
     // Load: both inventories come back.
     let loaded = load_tiles(&path, None).unwrap();
-    assert_eq!(loaded.simulation_time, Some(12_345.0));
+    assert_eq!(
+        loaded.simulation_time,
+        Some(state.simulation_time.snapshot())
+    );
     assert_eq!(loaded.logic_flags, vec![("enemy_spotted".to_string(), 1.0)]);
     assert_eq!(loaded.game_stats.enemy_units_destroyed, 7);
     assert_eq!(loaded.game_stats.waves_lasted, 3);
@@ -16965,7 +18077,8 @@ fn w01_sandbox_holds_the_clock_and_still_simulates_units() {
     simulate_waves_and_enemies(&world, &connections, 12.0);
     let enemy = world.enemies.get(&3_100_001).unwrap();
     assert!(
-        enemy.attack_reload > 0.0 || (enemy.x - (core_x + 80.0)).abs() > 0.01,
+        world.game_state.extras.weapons.contains_key(&enemy.id)
+            || (enemy.x - (core_x + 80.0)).abs() > 0.01,
         "sandbox still simulates an already-present enemy"
     );
     drop(enemy);
@@ -16995,7 +18108,7 @@ fn w02_spawns_amount_per_overlay_and_drops_missing_filters() {
         rules.spawn_groups = vec![MapSpawnGroup {
             unit_type: 0,
             begin: 0,
-            end: u32::MAX,
+            end: i32::MAX,
             spacing: 1,
             max: 40,
             scaling: 1.0,
@@ -17067,7 +18180,7 @@ fn w03_spawn_geometry_shockwave_and_spawn_effect() {
         rules.spawn_groups = vec![MapSpawnGroup {
             unit_type: 15,
             begin: 0,
-            end: u32::MAX,
+            end: i32::MAX,
             spacing: 1,
             max: 40,
             scaling: 1.0,
@@ -17081,13 +18194,21 @@ fn w03_spawn_geometry_shockwave_and_spawn_effect() {
             payloads: Vec::new(),
         }];
     }
-    let (fx, fy) = crate::network::simulation::remaining::flyer_spawn_world(&world, 8, 8, 15);
+    let (fx, fy) = crate::network::combat::enemy::flyer_origin(
+        &world,
+        (8, 8),
+        world.wave_rules.read().air_use_spawns,
+    );
     assert!(
         (fx - 0.0).abs() < 0.01 && (fy - 0.0).abs() < 0.01,
         "air margin 0, got {fx},{fy}"
     );
     world.wave_rules.write().air_use_spawns = true;
-    let (ax, ay) = crate::network::simulation::remaining::flyer_spawn_world(&world, 8, 8, 15);
+    let (ax, ay) = crate::network::combat::enemy::flyer_origin(
+        &world,
+        (8, 8),
+        world.wave_rules.read().air_use_spawns,
+    );
     assert!((ax - 64.0).abs() < 0.01 && (ay - 64.0).abs() < 0.01);
 
     world.wave_rules.write().air_use_spawns = false;
@@ -17164,7 +18285,10 @@ fn w03_spawn_geometry_shockwave_and_spawn_effect() {
     let overlay_x = 64.0;
     let overlay_y = 64.0;
     let offset = (unit.x - overlay_x).hypot(unit.y - overlay_y);
-    assert!(offset <= 16.001, "ground spread is radial 16, got {offset}");
+    assert!(
+        (offset - 16.).abs() < 0.001,
+        "ground spread is radial 16, got {offset}"
+    );
     assert!(
         unit.statuses.iter().any(|s| s.effect == STATUS_UNMOVING),
         "unmoving on spawn"
@@ -17225,7 +18349,7 @@ fn w05_wave_effects_are_status_only() {
         rules.spawn_groups = vec![MapSpawnGroup {
             unit_type: 0,
             begin: 0,
-            end: u32::MAX,
+            end: i32::MAX,
             spacing: 1,
             max: 40,
             scaling: 1.0,
@@ -17339,6 +18463,9 @@ fn c06_possession_does_not_collide_with_core_avatar() {
     world.players.insert(
         session.unit_id,
         crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
             unit_id: session.unit_id,
@@ -17381,6 +18508,9 @@ fn c06_damage_hits_possessed_body_not_core_avatar() {
     world.players.insert(
         session.unit_id,
         crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
             unit_id: session.unit_id,
@@ -17437,6 +18567,9 @@ fn c06_possessed_session(
     world.players.insert(
         session.unit_id,
         crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: session.uuid.clone(),
             player_id: session.id,
             unit_id: session.unit_id,
@@ -17477,6 +18610,9 @@ fn c06_splash_beam_status_observers_and_disconnect() {
     world.players.insert(
         observer.unit_id,
         crate::network::world::PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: observer.uuid.clone(),
             player_id: observer.id,
             unit_id: observer.unit_id,
@@ -17552,6 +18688,7 @@ fn c06_splash_beam_status_observers_and_disconnect() {
         body_x,
         body_y,
     );
+    simulate_projectiles(&world, &connections, 1.0);
     assert!(
         world.enemies.get(&3_100_080).unwrap().health < before_lightning,
         "lightning must chain onto the possessed body"
@@ -17588,6 +18725,9 @@ fn c07_erekir_core_write_sync_emits_payload_unit_class() {
     session.y = core_y;
     session.controlled_unit = ControlledUnit::Core;
     let combat = crate::network::world::PlayerCombatState {
+        core_kind: None,
+        flag: 0.,
+        payloads: Vec::new(),
         uuid: session.uuid.clone(),
         player_id: session.id,
         unit_id: session.unit_id,
@@ -17646,6 +18786,9 @@ fn reconnect_replaces_stale_uuid_session() {
     world.players.insert(
         stale.unit_id,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: stale.uuid.clone(),
             player_id: stale.id,
             unit_id: stale.unit_id,
@@ -17682,6 +18825,7 @@ fn reconnect_replaces_stale_uuid_session() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -17737,6 +18881,7 @@ fn set_mode_reconciliation_cancels_pending_work_without_item_side_effects() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 120.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         },
     );
@@ -17899,6 +19044,7 @@ fn bounded_outbound_drops_and_marks_slow_consumers() {
         critical_drops: Arc::new(AtomicU64::new(0)),
         last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
         last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+        disconnect: tokio::sync::watch::Sender::new(None),
         outbound_queued: Arc::new(AtomicU64::new(0)),
     };
     // Drain the queue until full: OUTBOUND_QUEUE_CAPACITY frames fit.
@@ -17918,6 +19064,15 @@ fn bounded_outbound_drops_and_marks_slow_consumers() {
     for _ in 0..16 {
         enqueue_outbound(&connection, vec![0xBB; 4], true);
     }
+    assert_eq!(connection.critical_drops.load(Ordering::Relaxed), 16);
+    // A forced disconnect has its own path and survives a late subscription.
+    // The first reason wins even if an operator acts twice before the writer.
+    assert!(connection.disconnect(KickReason::Kick));
+    assert!(!connection.disconnect(KickReason::ServerClose));
+    assert_eq!(
+        *connection.disconnect.subscribe().borrow(),
+        Some(KickReason::Kick)
+    );
     assert_eq!(connection.critical_drops.load(Ordering::Relaxed), 16);
     // The receiver still sees the accepted frames.
     assert_eq!(rx.try_recv().unwrap(), vec![0xAA; 4]);
@@ -18024,6 +19179,7 @@ fn p03_admin_request_decoders_match_desktop_158_layouts() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
         &test_admin(),
@@ -18143,10 +19299,13 @@ fn p010_factory_command_is_typed_metadata_not_config_suffix() {
             door_open: false,
             shield: 0.0,
             light_color: -1_900_545,
+            modifiers: Default::default(),
+            building_data: None,
             memory: Vec::new(),
             duct_rec_dir: 0,
             unloader_offset: 0,
             conveyor_items: Vec::new(),
+            turret: None,
             factory_command: None,
             stack_state: 0,
             stack_link: -1,
@@ -18160,6 +19319,9 @@ fn p010_factory_command_is_typed_metadata_not_config_suffix() {
     world.players.insert(
         2,
         PlayerCombatState {
+            core_kind: None,
+            flag: 0.,
+            payloads: Vec::new(),
             uuid: "p010".into(),
             player_id: 1,
             unit_id: 2,
@@ -18373,6 +19535,7 @@ fn p05_team_rules_parse_and_gate_per_team_authority() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: 0.0,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(pos, pending.clone());
@@ -18428,12 +19591,9 @@ fn p1e1_team_rule_ai_fields_parse_defaults_global_delay_and_per_team() {
 }
 
 #[test]
-fn p05_team_infinite_resources_completes_builds_and_breaks_immediately() {
-    // A7: ConstructBlock.construct/deconstruct check
-    // `team.rules().infiniteResources || state.rules.infiniteResources`
-    // (JAR bytecode offsets 87-117 / deconstruct checkRequired 0-33).
-    // A map with teams:{1:{infiniteResources:true}} must build instantly
-    // even with the global flag off.
+fn p05_team_infinite_resources_skips_payment_and_keeps_normal_work_time() {
+    // Both JARs separate BuilderComp's team cost exemption from the
+    // global infinite-resources shortcut in ConstructBuild.construct.
     let (world, connections, _, _) = legacy_weapons_test_world();
     world.wave_rules.write().team_rules = std::collections::HashMap::from([(
         1u8,
@@ -18459,19 +19619,20 @@ fn p05_team_infinite_resources_completes_builds_and_breaks_immediately() {
         last_seen: std::time::Instant::now(),
         assist_progress: 0.0,
         remaining_ticks: f32::MAX,
+        activity: crate::network::world::BuildActivity::Place,
         applied_assist: 0.0,
     };
     world.pending_builds.insert(position, pending.clone());
     schedule_build(&world, &pending);
     assert_eq!(
         world.pending_builds.get(&position).unwrap().remaining_ticks,
-        0.0,
-        "team infiniteResources finishes the build immediately"
+        1.0,
+        "a free conveyor still takes one Alpha update"
     );
     simulate_constructions(&world, &connections, 0.0);
+    assert!(world.tiles.get(&position).is_none());
+    simulate_constructions(&world, &connections, 1.0);
     assert_eq!(world.tiles.get(&position).unwrap().block, 257);
-    // Break path: the tile's team rule also makes deconstruction
-    // immediate.
     let pending = PendingBreak {
         position,
         block: 257,
@@ -18486,16 +19647,18 @@ fn p05_team_infinite_resources_completes_builds_and_breaks_immediately() {
     schedule_break(&world, &pending);
     assert_eq!(
         world.pending_breaks.get(&position).unwrap().remaining_ticks,
-        0.0,
-        "team infiniteResources finishes the break immediately"
+        1.0,
+        "team infiniteResources preserves the break duration"
     );
     *world.game_state.core_items.write() = vec![0; 22];
     simulate_breaks(&world, &connections, 0.0);
+    assert!(world.tiles.contains_key(&position));
+    simulate_breaks(&world, &connections, 1.0);
     assert!(world.tiles.get(&position).is_none());
     assert_eq!(
         world.game_state.core_items.read()[0],
-        0,
-        "free TeamRule deconstruction must not mint a refund"
+        1,
+        "only global infiniteResources suppresses ConstructBuild refunds"
     );
     // consume_requirements_for honors the team rule too (checkRequired).
     let state = GameState::new();
@@ -18691,6 +19854,7 @@ fn handshake_pending(
         critical_drops: Arc::new(AtomicU64::new(0)),
         last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
         last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+        disconnect: tokio::sync::watch::Sender::new(None),
         outbound_queued: Arc::new(AtomicU64::new(0)),
     }
 }
@@ -18702,6 +19866,9 @@ fn p011_register_tcp_connection_id_is_nonzero_and_unique() {
     for _ in 0..16 {
         let id = allocate_connection_id(&connections);
         assert_ne!(id, 0, "RegisterTCP connectionID must not be 0");
+        assert_ne!(id, -1);
+        assert!(!matches!(player_id_for_connection(id), 0 | -1));
+        assert!(!matches!(initial_unit_for_connection(id), 0 | -1));
         let frame = framework_registration(REGISTER_TCP, id);
         assert_eq!(&frame[..2], &(FRAMEWORK_PACKET_LEN as u16).to_be_bytes());
         assert_eq!(frame[2] as i8, FRAMEWORK_MESSAGE_ID);
@@ -18982,29 +20149,39 @@ fn p109_arcnet_keepalive_timeout_and_dos_gates() {
     assert!(!admin.is_dos_blacklisted("203.0.113.10"));
 
     let mut rate = ChatRateLimiter::new();
+    let limit = admin.limits().packet_spam_limit;
     let keepalive = vec![FRAMEWORK_MESSAGE_ID as u8, KEEP_ALIVE];
-    for _ in 0..(PACKET_SPAM_LIMIT + 5) {
+    for _ in 0..(limit + 5) {
         assert!(
-            record_inbound_game_packet(&mut rate, &keepalive),
+            record_inbound_game_packet(&mut rate, &keepalive, limit),
             "framework KeepAlive must not count toward packet spam"
         );
     }
     let game = vec![CLIENT_SNAPSHOT_PACKET_ID, 0, 0];
-    for _ in 0..PACKET_SPAM_LIMIT {
-        assert!(record_inbound_game_packet(&mut rate, &game));
+    for _ in 0..limit {
+        assert!(record_inbound_game_packet(&mut rate, &game, limit));
     }
     assert!(
-        !record_inbound_game_packet(&mut rate, &game),
+        !record_inbound_game_packet(&mut rate, &game, limit),
         "burst over packetSpamLimit in 3 s must close"
     );
 }
 
 #[test]
 fn p110_send_message2_uses_player_name_not_ip() {
-    let sender = player();
+    let mut sender = player();
+    sender.color = 0x20a5ccff;
+    sender.name = "Ωxide 🌋".into();
     let frame = encode_chat_message2_frame(&sender, "hello").unwrap();
     let packet = crate::network::codec::read_tcp_packet(std::io::Cursor::new(&frame)).unwrap();
     assert_eq!(packet[0], SEND_MESSAGE_2_PACKET_ID);
+    if let Some(dir) = std::env::var_os("OXIDE_INPUT_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("input-chat.bin"),
+            &packet[1..],
+        )
+        .unwrap();
+    }
     let mut cursor = std::io::Cursor::new(&packet[1..]);
     use crate::network::codec::Reads;
     let formatted = cursor.read_typeio_string().unwrap().unwrap();
@@ -19015,12 +20192,8 @@ fn p110_send_message2_uses_player_name_not_ip() {
         "chat must not embed the sender IP"
     );
     assert!(formatted.contains(&sender.name));
-    let entity_id = i32::from_be_bytes(
-        cursor.get_ref()[cursor.position() as usize..][..4]
-            .try_into()
-            .unwrap(),
-    );
-    assert_eq!(entity_id, sender.id);
+    assert_eq!(cursor.read_i().unwrap(), sender.id);
+    assert_eq!(cursor.position() as usize, cursor.get_ref().len());
 
     let mut limiter = ChatRateLimiter::new();
     assert!(limiter.allow(2000, 2));
@@ -19043,6 +20216,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     actor.x = 0.0;
     actor.y = 0.0;
     let snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 1,
         unit_id: actor.unit_id,
         dead: false,
@@ -19051,6 +20225,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
         mouse_x: 12.0,
         mouse_y: 13.0,
         rotation: 330.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: true, // alpha cannot boost
@@ -19097,6 +20272,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     near.x = 0.0;
     near.y = 0.0;
     let near_snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 3,
         unit_id: near.unit_id,
         dead: false,
@@ -19105,6 +20281,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -19126,6 +20303,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
     let mut dead = player();
     dead.x = 5.0;
     let dead_snapshot = ClientSnapshot {
+        selection: Default::default(),
         snapshot_id: 2,
         unit_id: dead.unit_id,
         dead: true,
@@ -19134,6 +20312,7 @@ fn p1_strict_anticheat_limits_client_movement_by_elapsed_time() {
         mouse_x: 0.0,
         mouse_y: 0.0,
         rotation: 0.0,
+        base_rotation: 0.,
         velocity_x: 0.0,
         velocity_y: 0.0,
         boosting: false,
@@ -19170,7 +20349,19 @@ fn p1_connect_validation_rejects_name_bans_mods_and_strict_duplicates() {
     assert_eq!(packet[0], KICK_PACKET_ID);
     assert!(packet.len() > 1, "string payload follows");
     // Reason kicks keep the ordinal layout (KickCallPacket2, id 59).
-    let reason_frame = kick_reason_frame(3).unwrap();
+    for reason in [KickReason::Kick, KickReason::Banned, KickReason::Vote] {
+        assert_eq!(reason.cooldown().as_secs(), 30);
+    }
+    for reason in [
+        KickReason::ServerClose,
+        KickReason::RecentKick,
+        KickReason::Gameover,
+        KickReason::NameEmpty,
+        KickReason::PlayerLimit,
+    ] {
+        assert!(reason.cooldown().is_zero());
+    }
+    let reason_frame = kick_reason_frame(&KickReason::Banned).unwrap();
     assert_eq!(reason_frame[2], KICK_2_PACKET_ID);
     assert_eq!(reason_frame[6], 3, "banned ordinal");
 }
@@ -19435,6 +20626,7 @@ fn p1_build_multipliers_zero_half_and_double_gate_construction() {
             last_seen: std::time::Instant::now(),
             assist_progress: 0.0,
             remaining_ticks: 0.0,
+            activity: crate::network::world::BuildActivity::Place,
             applied_assist: 0.0,
         }
     };
@@ -19509,6 +20701,8 @@ fn p1_map_building_tail_only_becomes_config_when_typeio_valid() {
     use crate::engine::world_stream::NetworkBuilding;
     let make = |extra_data: Vec<u8>| {
         let building = NetworkBuilding {
+            modifiers: Default::default(),
+            revision: 0,
             position: (45 << 16) | 100,
             block: 264, // sorter
             health: 100.0,
@@ -19590,9 +20784,7 @@ fn core_inventory_enforces_topology_capacity_and_repairs_legacy_overflow() {
     );
 
     world.game_state.core_items.write()[4] = 117_720;
-    assert!(crate::network::core_inventory::clamp_core_inventories(
-        &world
-    ));
+    assert!(crate::network::core_inventory::normalize_loaded_inventories(&world, false));
     assert_eq!(
         world.game_state.core_items.read()[4],
         13_300,
@@ -19629,6 +20821,7 @@ fn completed_client_plans_never_rebroadcast_construct_finish() {
             critical_drops: Arc::new(AtomicU64::new(0)),
             last_keepalive_rtt_ms: Arc::new(AtomicU64::new(0)),
             last_packet_epoch_ms: Arc::new(AtomicU64::new(0)),
+            disconnect: tokio::sync::watch::Sender::new(None),
             outbound_queued: Arc::new(AtomicU64::new(0)),
         },
     );
@@ -19853,7 +21046,7 @@ fn map_wave_spawns_use_loaded_rules_not_maze_table() {
 fn spawn_group_amount_respects_map_max_not_fixed_40() {
     use crate::network::units::MapSpawnGroup;
 
-    let group = |begin: u32, end: u32, spacing: u32, max: u32, scaling: f32, amount: u32| {
+    let group = |begin: i32, end: i32, spacing: u32, max: u32, scaling: f32, amount: u32| {
         MapSpawnGroup {
             unit_type: 1, // mace
             begin,
@@ -19873,12 +21066,12 @@ fn spawn_group_amount_respects_map_max_not_fixed_40() {
     };
     // mace max=120 (like the official `mace 120` late-wave group): the
     // old heuristic cap of 40 must not truncate it. 5 + 100/1/1 = 105.
-    let big = group(0, u32::MAX, 1, 120, 1.0, 5);
+    let big = group(0, i32::MAX, 1, 120, 1.0, 5);
     assert_eq!(map_spawn_group_amount(100, &big), 105);
     assert_eq!(map_spawn_group_amount(200, &big), 120); // capped by max
                                                         // capped group mirrors a map max (e.g. groundZero flare max=40,
                                                         // custom maps may set lower): the cap must be respected.
-    let capped = group(0, u32::MAX, 1, 10, 1.0, 1);
+    let capped = group(0, i32::MAX, 1, 10, 1.0, 1);
     assert_eq!(map_spawn_group_amount(99, &capped), 10);
     // arkyid: begin 14, end 15, max 2, boss. With scaling=1 the amount
     // grows (1 then 2) until end=15; afterwards it stops.
@@ -19888,13 +21081,13 @@ fn spawn_group_amount_respects_map_max_not_fixed_40() {
     assert_eq!(map_spawn_group_amount(15, &boss), 2);
     assert_eq!(map_spawn_group_amount(16, &boss), 0);
     // scaling absent (unitScaling=never): amount stays at unitAmount.
-    let never_scaling = group(0, u32::MAX, 1, 40, i32::MAX as f32, 1);
+    let never_scaling = group(0, i32::MAX, 1, 40, i32::MAX as f32, 1);
     assert_eq!(map_spawn_group_amount(1_000, &never_scaling), 1);
     // spacing 0 in JSON is normalized to 1, like SpawnGroup.getSpawned.
-    let zero_spacing = group(0, u32::MAX, 0, 10, i32::MAX as f32, 1);
+    let zero_spacing = group(0, i32::MAX, 0, 10, i32::MAX as f32, 1);
     assert_eq!(map_spawn_group_amount(7, &zero_spacing), 1);
     // ASTRA W04: max=0 stays zero.
-    let none = group(0, u32::MAX, 1, 0, 1.0, 3);
+    let none = group(0, i32::MAX, 1, 0, 1.0, 3);
     assert_eq!(map_spawn_group_amount(0, &none), 0);
 }
 
@@ -20033,6 +21226,10 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
     let enemy_spawns = map.enemy_spawns();
     let width = i32::from(map.width);
     let mut overlays = map.overlays.clone();
+    let mut blocks = map.blocks;
+    // Keep the first vein covered until the index is live.
+    blocks[10 * width as usize + 10] = 222;
+    blocks[20 * width as usize + 20] = 0;
     // ore-copper = 167 at (10,10); ore-lead = 168 at (20,20).
     overlays[10 * width as usize + 10] = 167;
     overlays[20 * width as usize + 20] = 168;
@@ -20045,9 +21242,10 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         core_max_health: 6_000.0,
         cores: DashMap::new(),
         team_core_lists: DashMap::new(),
-        base_blocks: map.blocks,
+        base_blocks: blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -20062,26 +21260,24 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_001),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("ulocate-ore-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -20091,7 +21287,6 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -20100,13 +21295,8 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let connections = DashMap::new();
     let view = crate::logic::WorldView {
@@ -20114,42 +21304,63 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         processor_pos: 0,
         out: &connections,
     };
+    let mut executor =
+        crate::logic::ExecutorState::new(crate::logic::compile("end").unwrap(), vec![]);
+    executor.bound_unit = Some(7777);
+    world.enemies.insert(
+        7777,
+        EnemyUnit {
+            id: 7777,
+            unit_type: 20,
+            team: 1,
+            x: 80.0,
+            y: 80.0,
+            health: 100.0,
+            ..Default::default()
+        },
+    );
     let spec = UlocSpec {
         kind: UlocKind::Ore,
         group: crate::logic::UlocGroup::All,
         enemy: crate::logic::Expr::Num(0.0),
-        ore: Some("copper".into()),
+        ore: None,
         building: 0,
+        found: None,
         x: 0,
         y: 0,
     };
-    // Origin near (10,10): must find copper at exactly (10,10) -> world (80,80).
-    let found = view
-        .ulocate_find(&spec, false, 1)
-        .expect("copper ore found");
-    let (obj, x, y) = found;
-    // Official LLocate.ore writes x/y and leaves the result null.
-    assert!(
-        matches!(obj, crate::logic::LObject::Null),
-        "ore leaves result null"
+    let covered = view.ulocate_find(&executor, &spec, false, Some(0));
+    assert_ne!(covered, Some((crate::logic::LObject::Null, 10.0, 10.0)));
+    let position = (10 << 16) | 10;
+    world.tiles.insert(
+        position,
+        DynamicTile {
+            position,
+            block: 0,
+            ..Default::default()
+        },
     );
-    assert!(
-        (x - 80.0).abs() < 0.001,
-        "copper x = 10 tiles * 8 = 80, got {x}"
+    crate::network::units::mining::update_ore_index(&world, &[position], 0);
+    // The same instruction retains its cached result until the controller
+    // refreshes its target timer.
+    assert_eq!(view.ulocate_find(&executor, &spec, false, Some(0)), covered);
+    world
+        .game_state
+        .extras
+        .logic_controls
+        .get_mut(&7777)
+        .unwrap()
+        .tick(1.0);
+    // MLog returns tile coordinates and a null building when locating ore.
+    assert_eq!(
+        view.ulocate_find(&executor, &spec, false, Some(0)),
+        Some((crate::logic::LObject::Null, 10.0, 10.0))
     );
-    assert!((y - 80.0).abs() < 0.001, "copper y = 80, got {y}");
-
-    // Requesting lead from the same origin must find (20,20) -> world (160,160).
-    let spec_lead = UlocSpec {
-        ore: Some("lead".into()),
-        ..spec
-    };
-    let found = view
-        .ulocate_find(&spec_lead, false, 1)
-        .expect("lead ore found");
-    let (_, x, y) = found;
-    assert!((x - 160.0).abs() < 0.001, "lead x = 160, got {x}");
-    assert!((y - 160.0).abs() < 0.001, "lead y = 160, got {y}");
+    executor.counter += 1;
+    assert_eq!(
+        view.ulocate_find(&executor, &spec, false, Some(1)),
+        Some((crate::logic::LObject::Null, 20.0, 20.0))
+    );
 }
 
 #[test]
@@ -20200,12 +21411,22 @@ fn kick_call_packet2_layout_matches_jar() {
         (0u8, 0u8), // kick
         (1, 1),     // clientOutdated
         (2, 2),     // serverOutdated
+        (3, 3),     // banned
+        (4, 4),     // gameover
+        (5, 5),     // recentKick
+        (6, 6),     // nameInUse
+        (7, 7),     // idInUse
         (8, 8),     // nameEmpty
         (9, 9),     // customClient
+        (10, 10),   // serverClose
+        (11, 11),   // vote
         (12, 12),   // typeMismatch
+        (13, 13),   // whitelist
+        (14, 14),   // playerLimit
+        (15, 15),   // serverRestarting
     ] {
-        let frame = kick_reason_frame(reason).unwrap();
-        assert_eq!(frame[2], KICK_2_PACKET_ID, "packet id must be 59");
+        let frame = kick_reason_frame(&KickReason::read(&[reason][..]).unwrap()).unwrap();
+        assert_eq!(frame[2], KICK_2_PACKET_ID, "expected KickCallPacket2");
         // wire format: u16 len + id + u16 payload len + compress byte + payload
         let data = &frame[6..];
         assert_eq!(data, &[expected], "kick reason payload for {reason}");
@@ -20236,6 +21457,7 @@ fn enemy_projectile_collides_with_building_in_flight() {
         base_blocks: map.blocks,
         base_centers: map.block_centers,
         tile_data: map.tile_data,
+        tile_extras: map.tile_extras,
         base_building_templates: Vec::new(),
         base_buildings: DashMap::new(),
         floors: map.floors,
@@ -20250,26 +21472,24 @@ fn enemy_projectile_collides_with_building_in_flight() {
         next_player_unit_id: AtomicI32::new(2_500_000),
         next_enemy_id: AtomicI32::new(3_000_001),
         unit_group_order: parking_lot::Mutex::new(Vec::new()),
-        damaged_window: parking_lot::Mutex::new(Vec::new()),
+        strategy: Default::default(),
         projectiles: DashMap::new(),
         pending_projectiles: Default::default(),
         weapon_aims: Default::default(),
         next_projectile_id: AtomicI32::new(4_000_000),
-        overdrive_boosts: DashMap::new(),
         heal_suppression: DashMap::new(),
-        force_fields: DashMap::new(),
         tiles: DashMap::new(),
         pending_builds: DashMap::new(),
         pending_breaks: DashMap::new(),
         mineable_ore: std::sync::OnceLock::new(),
         mono_mining_targets: DashMap::new(),
-        ai_rebuild_state: Default::default(),
         tile_footprint: DashMap::new(),
         navigation_revision: AtomicU64::new(0),
         toward_navigation: Default::default(),
         ground_navigation: parking_lot::Mutex::new(None),
         leg_navigation: parking_lot::Mutex::new(None),
         naval_navigation: parking_lot::Mutex::new(None),
+        hover_navigation: parking_lot::Mutex::new(None),
         save_path: std::env::temp_dir().join("projectile-collision-test.json"),
         network_template: Arc::new(include_bytes!("../../dummy_world.dat").to_vec()),
         persistence_dirty: AtomicBool::new(false),
@@ -20279,7 +21499,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
         logic_display_commands: DashMap::new(),
         base_drill_progress: DashMap::new(),
         base_factory_progress: DashMap::new(),
-        base_turret_progress: DashMap::new(),
         base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
@@ -20288,13 +21507,8 @@ fn enemy_projectile_collides_with_building_in_flight() {
                 ..Default::default()
             }
         }),
-        votekick_target: parking_lot::RwLock::new(None),
-        votekick_votes: AtomicI32::new(0),
-        votekick_voters: DashMap::new(),
-        votekick_cooldowns: DashMap::new(),
         puddles: crate::network::buildings::puddles::PuddleSystem::new(),
         building_last_damage: DashMap::new(),
-        repair_beam_strengths: DashMap::new(),
     };
     let core_x = i32::from(SPAWN_X) as f32 * 8.0;
     let core_y = i32::from(SPAWN_Y) as f32 * 8.0;
@@ -20328,7 +21542,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -20349,6 +21562,7 @@ fn enemy_projectile_collides_with_building_in_flight() {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
@@ -20716,7 +21930,6 @@ fn corvus_laser_hits_once_over_full_lifetime() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -20739,6 +21952,7 @@ fn corvus_laser_hits_once_over_full_lifetime() {
             // interval (only ContinuousLaserBulletType 18 repeats).
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
@@ -20785,7 +21999,6 @@ fn quell_launcher_routes_missile_insert_through_frag_carrier() {
             status_duration: 0.0,
             pierce_units: 0,
             pierce_buildings: 0,
-            spawn_reign_frags: false,
             homing_range: 0.0,
             homing_power: 0.0,
             homing_delay: -1.0,
@@ -20806,6 +22019,7 @@ fn quell_launcher_routes_missile_insert_through_frag_carrier() {
             source_position: None,
             damage_interval: None,
             damage_timer: 0.0,
+            motion: None,
             collided: Vec::new(),
             aim_x: -1.0,
             aim_y: -1.0,
@@ -20829,7 +22043,7 @@ fn scathe_launcher_fire_inserts_missile_with_no_splash() {
     // spawnUnit scathe-missile/-phase/-surge -- NO direct and NO splash
     // damage in vanilla (the damage lives in the missiles' shootOnDeath
     // death explosions 187/190/193, applied by kill_enemy). The
-    // surge-split frag carrier 194 carries no spawnUnit payload of its own.
+    // surge-split carrier 194 creates one missile per fragment.
     assert_eq!(spawn_unit_bullet_payload(186), Some(65));
     assert_eq!(spawn_unit_bullet_payload(189), Some(66));
     assert_eq!(spawn_unit_bullet_payload(192), Some(67));
@@ -20839,7 +22053,7 @@ fn scathe_launcher_fire_inserts_missile_with_no_splash() {
     assert_eq!(spawn_unit_bullet_payload(187), None);
     assert_eq!(spawn_unit_bullet_payload(190), None);
     assert_eq!(spawn_unit_bullet_payload(193), None);
-    assert_eq!(spawn_unit_bullet_payload(194), None);
+    assert_eq!(spawn_unit_bullet_payload(194), Some(68));
 
     // End-to-end: an fired scathe launcher inserts exactly ONE
     // scathe-missile at its muzzle and deals NO damage on expiry
@@ -21068,7 +22282,22 @@ fn survival_construction_persisted_load_and_finish() {
         true,
     )
     .unwrap();
+    assert!(!world.pending_builds.contains_key(&position));
+    assert!(!world.tiles.contains_key(&position));
+    // The same queued plan can now start. Take the stock away after
+    // BeginPlace to exercise a mid-build stall and a later refill.
+    *world.game_state.core_items.write() = vec![1; 22];
+    apply_build_plans(
+        &mut builder,
+        std::slice::from_ref(&plan),
+        &world,
+        &connections,
+        &test_admin(),
+        true,
+    )
+    .unwrap();
     assert!(world.pending_builds.contains_key(&position));
+    *world.game_state.core_items.write() = vec![0; 22];
 
     // Simulate: cannot finish because copper/lead/titanium are 0.
     simulate_constructions(&world, &connections, 400.0);
@@ -21175,7 +22404,12 @@ fn astra_review_wave_weapons_reload_without_banking_idle_or_disarmed_shots() {
                 unit.x = x + 40.0;
                 unit.y = y;
             }
-            simulate_waves_and_enemies(&world, &out, 1.0);
+            for _ in 0..90 {
+                simulate_waves_and_enemies(&world, &out, 1.0);
+                if !world.projectiles.is_empty() {
+                    break;
+                }
+            }
             let count = world.projectiles.len();
             assert!(
                 count > 0 && count <= 10,
@@ -21210,7 +22444,7 @@ fn astra_review_wave_targeting_ignores_possession_avatar() {
         avatar.y = y - 10.0;
     }
     let mut shooter = legacy_weapons_make_enemy(3_900_003, DAGGER, x + 80.0, y, DAGGER.health);
-    shooter.attack_reload = 26.0;
+    shooter.rotation = 90.0;
     world.enemies.insert(shooter.id, shooter);
     simulate_waves_and_enemies(&world, &out, 1.0);
     assert!(!world.projectiles.is_empty());
@@ -21222,12 +22456,12 @@ fn astra_review_wave_targeting_ignores_possession_avatar() {
 
 #[test]
 fn astra_review_ordered_unit_keeps_course_while_firing() {
-    for hold_fire in [false, true] {
+    for (hold_fire, offset) in [(false, 0.0), (true, 0.0), (false, 40.0)] {
         let (world, out, x, y) = legacy_weapons_test_world();
         let mut ally = legacy_weapons_make_enemy(3_900_010, FLARE, x, y, FLARE.health);
         ally.team = 1;
         ally.elevation = 1.0;
-        ally.attack_reload = 100.0;
+        ally.velocity_x = FLARE.speed;
         world.enemies.insert(ally.id, ally.clone());
         world.unit_orders.insert(
             ally.id,
@@ -21246,21 +22480,44 @@ fn astra_review_ordered_unit_keeps_course_while_firing() {
         );
         world.enemies.insert(
             3_900_011,
-            legacy_weapons_make_enemy(3_900_011, DAGGER, x, y + 40.0, DAGGER.health),
+            legacy_weapons_make_enemy(3_900_011, DAGGER, x + 60.0, y + offset, DAGGER.health),
         );
-        for _ in 0..10 {
+        // Compare against the same moving aircraft with no target.
+        // Its idle wobble depends on both the entity ID and clock.
+        let (route, _, _, _) = legacy_weapons_test_world();
+        route.enemies.insert(ally.id, ally.clone());
+        route
+            .unit_orders
+            .insert(ally.id, world.unit_orders.get(&ally.id).unwrap().clone());
+        for tick in 1001..=1010 {
+            *world.game_state.simulation_time.write() = tick as f32;
+            *route.game_state.simulation_time.write() = tick as f32;
+            crate::network::units::collision::sample_motion(&world, 1.);
+            crate::network::units::collision::sample_motion(&route, 1.);
+            let before = route.enemies.get(&ally.id).unwrap().clone();
+            assert!(crate::network::units::apply_ordered_unit_movement(
+                &route, &before, 1.
+            ));
             simulate_allied_units(&world, &out, 1.0);
+            let expected = route.enemies.get(&ally.id).unwrap();
+            let live = world.enemies.get(&ally.id).unwrap();
+            assert_eq!(
+                (live.x, live.y, live.velocity_x, live.velocity_y),
+                (
+                    expected.x,
+                    expected.y,
+                    expected.velocity_x,
+                    expected.velocity_y
+                ),
+                "combat must not integrate a second movement"
+            );
         }
         let current = world.enemies.get(&ally.id).unwrap();
         assert!(
             current.x > x && current.velocity_x > 0.0,
             "combat must not stop a move order"
         );
-        assert!(
-            (current.y - y).abs() < 0.1,
-            "combat must not integrate a second movement"
-        );
-        assert_eq!(world.projectiles.is_empty(), hold_fire);
+        assert_eq!(world.projectiles.is_empty(), hold_fire || offset != 0.0);
     }
 }
 
@@ -21316,3 +22573,530 @@ fn astra_review_checkpoint_keeps_factory_output_and_payload_order() {
 
 #[path = "cache_repair_regressions.rs"]
 mod cache_repair_regressions;
+
+mod checkpoint_topology;
+mod clocks;
+mod partial_build_tests;
+
+fn checkpoint_roundtrip(world: &DynamicWorld, scenario: &str) -> LoadedWorld {
+    let path = std::env::temp_dir().join(format!(
+        "oxide-{scenario}-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    persist_tiles(
+        &path,
+        &world.tiles,
+        &world.game_state,
+        &world.enemies,
+        &world.base_buildings,
+        &world.player_profiles,
+        &world.building_commands,
+        &world.unit_orders,
+        &world.team_build_plans.read(),
+        world,
+        &world.logic_flags,
+        &world.puddles,
+        crate::engine::msav_roundtrip::rules_json_from_world(world),
+    )
+    .unwrap();
+    let loaded = load_tiles(&path, Some((world.width, world.height))).unwrap();
+    std::fs::remove_file(path).unwrap();
+    loaded
+}
+
+#[test]
+fn factory_ban_survives_snapshot_checkpoint_and_msav() {
+    use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
+    use crate::network::codec::read_tcp_packet;
+    use crate::network::wire::tile_config::{factory_plan_config, factory_plan_deselected};
+    let (world, out, _, _) = legacy_weapons_test_world();
+    let pos = (44 << 16) | 104;
+    let initial = vec![(1, 10), (9, 10)];
+    let power = HashMap::from([(pos, 1.0)]);
+    let factory = DynamicTile {
+        position: pos,
+        block: 377,
+        team: 1,
+        rotation: 0,
+        enabled: true,
+        health: crate::game::content::block_health(377),
+        config: factory_plan_config(0),
+        occupied: block_footprint(&world, pos, 377).unwrap(),
+        inventory: initial.clone(),
+        ..DynamicTile::default()
+    };
+    world.tiles.insert(pos, factory);
+    let mut world = Arc::new(world);
+    for tick in 1..=600 {
+        if tick == 120 {
+            assert!(world.tiles.get(&pos).unwrap().production_progress > 0.0);
+            world.wave_rules.write().banned_units = vec![0];
+        }
+        simulate_unit_factories(&world, &out, 1.0, &power);
+        if tick == 120 {
+            assert!(factory_plan_deselected(
+                &world.tiles.get(&pos).unwrap().config
+            ));
+        }
+        if tick == 200 {
+            let checkpoint = checkpoint_roundtrip(&world, "factory-ban");
+            assert!(parse_wave_rules(&checkpoint.rules_json).unit_banned(0));
+            let tile = checkpoint.tiles.get(&pos).unwrap().clone();
+            assert!(factory_plan_deselected(&tile.config));
+            world.tiles.insert(pos, tile);
+        }
+        if tick == 360 {
+            let frames = encode_block_snapshots(&world, &power).unwrap();
+            assert_eq!(frames.len(), 1);
+            let packet = read_tcp_packet(frames[0].as_slice()).unwrap();
+            assert_eq!(packet[0], BLOCK_SNAPSHOT_PACKET_ID);
+            assert_eq!(&packet[5..9], &pos.to_be_bytes());
+            assert_eq!(&packet[9..11], &377i16.to_be_bytes());
+            assert_eq!(
+                &packet[packet.len() - 11..packet.len() - 9],
+                &(-1_i16).to_be_bytes()
+            );
+            let save = save_msav_world(&world).unwrap();
+            if let Ok(directory) = std::env::var("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+                let dir = std::path::Path::new(&directory);
+                std::fs::write(dir.join("factory-banned.bin"), &packet[11..]).unwrap();
+                std::fs::write(dir.join("factory-banned.msav"), &save).unwrap();
+            }
+            world = load_msav_world(&save, "oxide-factory-ban").unwrap();
+            assert!(world.wave_rules.read().unit_banned(0));
+            assert!(factory_plan_deselected(
+                &world.tiles.get(&pos).unwrap().config
+            ));
+            world.wave_rules.write().banned_units.clear();
+        }
+        if tick > 120 {
+            let tile = world.tiles.get(&pos).unwrap();
+            assert!(
+                factory_plan_deselected(&tile.config),
+                "plan changed at {tick}"
+            );
+            assert_eq!(tile.production_progress, 0.0);
+            assert!(tile.payload.is_none());
+            assert_eq!(tile.inventory, initial);
+        }
+    }
+}
+
+#[test]
+fn all_unit_classes_preserve_complete_save_and_sync_bodies() {
+    use crate::engine::save_io::{read_unit_write, write_unit_entity_body};
+    use crate::game::unit_types::{unit_missile_lifetime, UNIT_NAMES};
+    use std::io::Cursor;
+    let mut entries = Vec::new();
+    for &(id, name) in UNIT_NAMES {
+        let spec = enemy_spec(id).unwrap();
+        let mut unit =
+            legacy_weapons_make_enemy(1000 + i32::from(id), spec, 32.0, 56.0, spec.health);
+        unit.rotation = 37.0;
+        unit.velocity_x = 1.25;
+        unit.velocity_y = -0.75;
+        unit.flag = 7.0;
+        let stats = crate::game::unit_types::unit_stats(id).unwrap();
+        unit.ability_data = (0..stats.abilities).map(|i| f32::from(i) + 0.25).collect();
+        if stats.item_capacity > 0 {
+            unit.items = vec![(1, 3)];
+        }
+        let mut status =
+            crate::game::status::ActiveStatus::simple(crate::game::status::STATUS_DYNAMIC, 48.0);
+        status.dynamic = Some(crate::game::status::DynamicStatus {
+            damage: 2.0,
+            speed: 0.8,
+            build_speed: 1.5,
+            armor_override: Some(7.0),
+            ..Default::default()
+        });
+        unit.statuses = vec![status];
+        if let Some(lifetime) = unit_missile_lifetime(id) {
+            unit.missile_time = lifetime - 12.0;
+        }
+        let mut sync = Vec::new();
+        write_unit_sync(&mut sync, None, &unit, 80.0, 120.0, None, None).unwrap();
+        let body = write_unit_entity_body(&unit, unit.entity_class, None).unwrap();
+        let from_java = std::env::var_os("OXIDE_OFFICIAL_UNIT_BODIES").map(|dir| {
+            std::fs::read(std::path::PathBuf::from(dir).join(format!("jar-{id}.unit"))).unwrap()
+        });
+        for body in std::iter::once(&body).chain(from_java.as_ref()) {
+            let mut input = Cursor::new(body.as_slice());
+            let parsed = read_unit_write(&mut input, unit.entity_class).unwrap();
+            assert_eq!(input.position() as usize, body.len(), "unread {name} bytes");
+            assert_eq!(parsed.unit_type, id, "{name}");
+            assert_eq!((parsed.x, parsed.y), (32.0, 56.0), "{name}");
+            assert_eq!(
+                (parsed.velocity_x, parsed.velocity_y),
+                (1.25, -0.75),
+                "{name}"
+            );
+            assert_eq!(parsed.flag, 7.0, "{name}");
+            assert_eq!(parsed.items, unit.items, "{name}");
+            assert_eq!(parsed.statuses, unit.statuses, "{name}");
+            assert_eq!(parsed.ability_data, unit.ability_data, "{name}");
+            assert!(
+                (parsed.missile_time - unit.missile_time).abs() < 0.001,
+                "{name}"
+            );
+            assert_eq!(parsed.team, unit.team, "{name}");
+            assert_eq!(parsed.health, unit.health, "{name}");
+            assert_eq!(parsed.rotation, unit.rotation, "{name}");
+        }
+        entries.extend_from_slice(&id.to_be_bytes());
+        entries.push(unit.entity_class);
+        for bytes in [body, sync] {
+            entries.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
+            entries.extend_from_slice(&bytes);
+        }
+    }
+    if let Some(path) = std::env::var_os("OXIDE_CLIENT_FIXTURES") {
+        std::fs::write(
+            std::path::PathBuf::from(path).join("all-units.bin"),
+            entries,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn assembler_checkpoint_resumes_drone_timer_without_duplicating_the_first_drone() {
+    let (world, _, _, _) = legacy_weapons_test_world();
+    let position = (70 << 16) | 78;
+    let mut assembler = erekir_like_tile(position, 393);
+    assembler.enabled = true;
+    world.tiles.insert(position, assembler);
+    let power = HashMap::from([(position, 1.0)]);
+    let tick = |delta| {
+        crate::network::economy::simulate_repair_and_cargo(
+            &world,
+            &crate::network::outbound::NOOP,
+            delta,
+            &power,
+        );
+    };
+    tick(240.0);
+    let original = world.assembler_drone_ids(position);
+    assert_eq!(original.len(), 1);
+    tick(120.0);
+    let mut stored = checkpoint_roundtrip(&world, "assembler-bindings");
+    assert_eq!(stored.assembler_drones.len(), 1);
+    let bind = &mut stored.assembler_drones[0].1;
+    assert_eq!(bind.progress, 0.5);
+    // Stale and duplicate references cannot take up a slot.
+    bind.unit_ids.extend([original[0], 42]);
+    world.game_state.extras.assembler_drones.lock().clear();
+    world.enemies.clear();
+    for unit in stored.enemies {
+        world.enemies.insert(unit.id, unit);
+    }
+    world.restore_assembler_drones(stored.assembler_drones);
+    assert_eq!(world.assembler_drone_ids(position), original);
+    assert_eq!(world.drone_building(original[0]), position);
+    tick(119.0);
+    assert_eq!(world.assembler_drone_ids(position), original);
+    tick(1.0);
+    assert_eq!(world.assembler_drone_ids(position).len(), 2);
+    assert_eq!(world.enemies.len(), 2);
+}
+
+#[test]
+fn possession_keeps_stacks_on_their_owners_and_respects_each_units_capacity() {
+    let (world, _, x, y) = legacy_weapons_test_world();
+    let mut session = player();
+    session.carried_item = 0;
+    session.carried_amount = 7;
+    session.x = x;
+    session.y = y;
+    let pos = world.core_position;
+    *world.game_state.core_items.write() = vec![100; 22];
+    for (id, content, count) in [(3100001, 20, 4), (3100002, 22, 8)] {
+        let mut unit = legacy_weapons_make_enemy(id, enemy_spec(content).unwrap(), x, y, 90.0);
+        unit.team = 1;
+        unit.items = vec![(1, count)];
+        world.enemies.insert(id, unit);
+    }
+    apply_unit_control(&world, &mut session, 2, 3100001).unwrap();
+    assert_eq!((session.carried_item, session.carried_amount), (1, 4));
+    assert_eq!(
+        withdraw_items_to_player(&mut session, &world, pos, 1, 100),
+        Some((pos, 16))
+    );
+    assert_eq!(world.enemies.get(&3100001).unwrap().items, vec![(1, 20)]);
+    assert!(withdraw_items_to_player(&mut session, &world, pos, 0, 1).is_none());
+    apply_unit_control(&world, &mut session, 2, 3100002).unwrap();
+    assert_eq!((session.carried_item, session.carried_amount), (1, 8));
+    assert_eq!(
+        withdraw_items_to_player(&mut session, &world, pos, 1, 100),
+        Some((pos, 52))
+    );
+    assert_eq!(world.enemies.get(&3100002).unwrap().items, vec![(1, 60)]);
+    assert_eq!(
+        deposit_player_inventory(&mut session, &world, pos, &mut ChatRateLimiter::new()),
+        Some((pos, 1, 60))
+    );
+    assert!(world.enemies.get(&3100002).unwrap().items.is_empty());
+    assert_eq!(world.game_state.core_items.read()[1], 92);
+    apply_unit_control(&world, &mut session, 2, 3100001).unwrap();
+    assert_eq!((session.carried_item, session.carried_amount), (1, 20));
+    crate::network::units::switch_player_unit(&world, &mut session, None);
+    assert_eq!((session.carried_item, session.carried_amount), (-1, 0));
+    assert_eq!(world.enemies.get(&3100001).unwrap().items, vec![(1, 20)]);
+}
+
+#[test]
+fn core_miner_rejects_hard_ore_and_keeps_accepted_ore_when_the_core_is_full() {
+    let (mut world, out, x, y) = legacy_weapons_test_world();
+    let mut session = player();
+    session.x = x;
+    session.y = y;
+    let position = ((SPAWN_X as i32 + 6) << 16) | SPAWN_Y as i32;
+    let index = (i32::from(SPAWN_Y) * world.width + i32::from(SPAWN_X) + 6) as usize;
+    world.base_blocks[index] = 0;
+    world.overlays[index] = 171;
+    let mut snapshot = snapshot_with_break(1, session.unit_id, position);
+    snapshot.plans.clear();
+    snapshot.mining_position = Some(position);
+    use crate::network::units::mining::{advance_mining_transfers, player::simulate};
+    use crate::network::wire::client_snapshot::{apply_controlled_client_snapshot, publish_input};
+    (snapshot.x, snapshot.y) = (x, y);
+    let id = session.unit_id;
+    world.player_sessions.insert(id, session.clone());
+    apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250);
+    publish_input(&world, &mut session);
+    simulate(&world, &out, 15.);
+    let mut session = world.player_sessions.get(&id).unwrap().clone();
+    assert_eq!(session.mining_position, None);
+    assert_eq!(session.carried_amount, 0);
+    world.overlays[index] = 167;
+    world.wave_rules.write().core_incinerates = false;
+    let max = crate::network::core_inventory::core_item_capacity(&world, 1);
+    *world.game_state.core_items.write() = vec![max; 22];
+    for _ in 0..128 {
+        apply_controlled_client_snapshot(&mut session, &snapshot, &world, false, 250);
+        publish_input(&world, &mut session);
+    }
+    assert_eq!(session.mining_progress, 0.);
+    assert_eq!(session.carried_amount, 0);
+    simulate(&world, &out, 15.);
+    assert!(!advance_mining_transfers(&world, 11.));
+    assert_eq!(world.player_sessions.get(&id).unwrap().carried_amount, 0);
+    assert!(advance_mining_transfers(&world, 1.));
+    // Publishing an input copy from before the transfer keeps the stack.
+    publish_input(&world, &mut session);
+    assert_eq!((session.carried_item, session.carried_amount), (0, 1));
+    assert_eq!(world.game_state.core_items.read()[0], max);
+    world.wave_rules.write().unit_mine_speed_multiplier = 0.0;
+    simulate(&world, &out, 15.);
+    let session = world.player_sessions.get(&id).unwrap().clone();
+    assert_eq!(session.mining_progress, 0.0);
+    assert_eq!(session.carried_amount, 1);
+}
+
+#[test]
+fn factory_two_rallies_cross_door_cap_checkpoint_snapshot_and_full_save() {
+    use crate::engine::msav_roundtrip::{load_msav_world, save_msav_world};
+    use crate::network::codec::{read_tcp_packet, Writes};
+    use crate::network::wire::tile_config::factory_plan_config;
+
+    let (world, out, _, _) = legacy_weapons_test_world();
+    let mut world = Arc::new(world);
+    let pos = (44 << 16) | 104;
+    let gate = (46 << 16) | 104;
+    let power = HashMap::from([(pos, 1.0)]);
+    {
+        let mut rules = world.wave_rules.write();
+        rules.unit_cap_variable = false;
+        rules.unit_cap = 2;
+        rules.unit_build_speed_multiplier = 4.0;
+    }
+    for (position, block) in [(pos, 377), (gate, 228)] {
+        let mut tile = DynamicTile {
+            position,
+            block,
+            team: 1,
+            enabled: true,
+            health: crate::game::content::block_health(block),
+            occupied: block_footprint(&world, position, block).unwrap(),
+            ..Default::default()
+        };
+        if block == 377 {
+            tile.inventory = vec![(1, 20), (9, 20)];
+            tile.config = factory_plan_config(0);
+        }
+        world.tiles.insert(position, tile);
+    }
+    let rally = |target_x| BuildingCommand {
+        position: pos,
+        target_x,
+        target_y: 900.0,
+    };
+    world.building_commands.insert(pos, rally(500.0));
+    let export = |name: &str, bytes: &[u8]| {
+        if let Some(dir) = std::env::var_os("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+            std::fs::write(std::path::PathBuf::from(dir).join(name), bytes).unwrap();
+        }
+    };
+    export(
+        "factory-cycle-start.msav",
+        &save_msav_world(&world).unwrap(),
+    );
+    let mut trace = Vec::new();
+    let mut releases = Vec::new();
+    for tick in 1..=840 {
+        match tick {
+            265 => {
+                world.building_commands.insert(pos, rally(620.0));
+            }
+            285 => {
+                world.wave_rules.write().unit_cap = 0;
+                world.tiles.get_mut(&gate).unwrap().door_open = true;
+            }
+            300 => {
+                let checkpoint = checkpoint_roundtrip(&world, "two-rallies");
+                let tile = checkpoint.tiles.get(&pos).unwrap().clone();
+                world.tiles.insert(pos, tile);
+                world.restore_payload_ids();
+            }
+            400 => {
+                world.wave_rules.write().unit_cap = 2;
+            }
+            _ => {}
+        }
+        simulate_unit_factories(&world, &out, 1.0, &power);
+        let factory = world.tiles.get(&pos).unwrap().clone();
+        let (px, py) = crate::network::economy::unit_block_pay_vector(&factory);
+        trace.write_f(factory.production_progress).unwrap();
+        trace
+            .write_i(inventory_count(&factory.inventory, 9))
+            .unwrap();
+        trace
+            .write_i(inventory_count(&factory.inventory, 1))
+            .unwrap();
+        trace.write_f(px).unwrap();
+        trace.write_f(py).unwrap();
+        trace.write_f(factory.payload_rotation).unwrap();
+        trace.write_bool(factory.payload.is_some()).unwrap();
+        if let Some(CarriedPayload::Unit(held)) = factory.payload.as_deref() {
+            let order = held.stored_order.as_ref().expect("detached controller");
+            let target = order.target_x.expect("held rally");
+            assert_eq!(
+                target,
+                if tick < 400 { 500.0 } else { 620.0 },
+                "tick {tick}"
+            );
+            assert!(held.id > 0);
+            assert!(world.next_enemy_id.load(Ordering::Relaxed) > held.id);
+            trace.write_f(held.x).unwrap();
+            trace.write_f(held.y).unwrap();
+            trace.write_f(held.rotation).unwrap();
+            trace.write_f(target).unwrap();
+        }
+        let added = world.enemies.len() > releases.len();
+        trace.write_bool(added).unwrap();
+        if added {
+            let id = world.enemies.iter().map(|u| u.id).max().unwrap();
+            let spawned = world.enemies.get(&id).unwrap().clone();
+            let order = world.unit_orders.get(&id).unwrap().clone();
+            assert_eq!(
+                order.target_x,
+                Some(if releases.is_empty() { 500.0 } else { 620.0 })
+            );
+            assert_eq!(order.target_y, Some(900.0));
+            assert!((spawned.velocity_x.abs() <= 0.5) && (spawned.velocity_y.abs() <= 0.5));
+            for value in [
+                spawned.x,
+                spawned.y,
+                spawned.rotation,
+                order.target_x.unwrap(),
+            ] {
+                trace.write_f(value).unwrap();
+            }
+            world.enemies.get_mut(&id).unwrap().x = 480.0;
+            releases.push(tick);
+        }
+        if tick == 360 || tick == 720 {
+            let reply = crate::network::wire::encode_block_snapshot(&world, &factory, &power)
+                .unwrap()
+                .unwrap();
+            let packet = read_tcp_packet(reply.as_slice()).unwrap();
+            assert_eq!(packet[0], BLOCK_SNAPSHOT_PACKET_ID);
+            assert_eq!(&packet[5..9], &pos.to_be_bytes());
+            assert_eq!(&packet[9..11], &377_i16.to_be_bytes());
+            export(&format!("factory-cycle-{tick}.bin"), &packet[11..]);
+            let save = save_msav_world(&world).unwrap();
+            export(&format!("factory-cycle-{tick}.msav"), &save);
+            world = load_msav_world(&save, "oxide-two-rallies").unwrap();
+            assert_eq!(world.building_commands.get(&pos).unwrap().target_x, 620.0);
+            assert!(world.tiles.get(&gate).unwrap().door_open);
+            if tick == 360 {
+                assert_eq!(world.wave_rules.read().unit_cap, 0);
+                assert!(world.enemies.is_empty());
+            }
+        }
+    }
+    assert_eq!(releases, vec![400, 643]);
+    assert_eq!(world.enemies.len(), 2);
+    assert_eq!(world.unit_orders.len(), 2);
+    export("factory-cycle.bin", &trace);
+}
+
+#[test]
+fn core_only_deposits_do_not_restrict_withdrawals_or_consume_the_deposit_window() {
+    let (world, _, _, _) = legacy_weapons_test_world();
+    let mut actor = player();
+    actor.x = 320.;
+    actor.y = 320.;
+    actor.carried_item = 0;
+    actor.carried_amount = 1;
+    let pos = (40 << 16) | 40;
+    world.tiles.insert(
+        pos,
+        DynamicTile {
+            position: pos,
+            block: 345,
+            team: 1,
+            inventory: vec![(0, 3)],
+            occupied: vec![pos],
+            generation: 17,
+            ..Default::default()
+        },
+    );
+    world.wave_rules.write().only_deposit_core = true;
+    let mut limiter = ChatRateLimiter::new();
+    let deposit = |p: &mut SessionPlayer, l: &mut ChatRateLimiter| {
+        deposit_player_inventory(p, &world, pos, l)
+    };
+    for _ in 0..3 {
+        assert!(deposit(&mut actor, &mut limiter).is_none());
+    }
+    assert_eq!(
+        withdraw_items_to_player(&mut actor, &world, pos, 0, 2),
+        Some((pos, 2))
+    );
+    world.wave_rules.write().only_deposit_core = false;
+    world.wave_rules.write().item_deposit_cooldown = 60.;
+    assert_eq!(deposit(&mut actor, &mut limiter), Some((pos, 0, 3)));
+    for n in [true, false] {
+        assert_eq!(
+            withdraw_items_to_player(&mut actor, &world, pos, 0, 1),
+            Some((pos, 1))
+        );
+        assert_eq!(deposit(&mut actor, &mut limiter).is_some(), n);
+    }
+    assert_eq!(actor.carried_amount, 1);
+    // Arc Ratekeeper expires a zero-length window at the next millisecond.
+    limiter.advance_window(std::time::Duration::from_millis(1));
+    world.wave_rules.write().item_deposit_cooldown = 0.;
+    assert_eq!(deposit(&mut actor, &mut limiter), Some((pos, 0, 1)));
+    let target = crate::network::wire::transfer::item_storage_target(&world, pos).unwrap();
+    world.tiles.get_mut(&pos).unwrap().generation = 18;
+    assert_eq!(target.deposit(&world, 0, 1), 0);
+    assert!(crate::network::wire::transfer::withdraw_storage_items(&world, target, 0, 1).is_none());
+    assert_eq!(world.tiles.get(&pos).unwrap().inventory, vec![(0, 4)]);
+}
+mod player_motion;

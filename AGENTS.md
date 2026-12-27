@@ -1,6 +1,6 @@
 # Agent instructions (Oxide)
 
-Oxide is an independently authored, authoritative Mindustry server. One binary targets **v8 160.5**, pinned in [compat/current.toml](compat/current.toml).
+Oxide is an independently authored, authoritative Mindustry server. One binary targets **v8 160.9** and retains **160.5** compatibility. Both releases are pinned in [compat/current.toml](compat/current.toml).
 
 ## Read for the task
 
@@ -17,7 +17,7 @@ Read the relevant sections; a documentation or typo fix does not require a full 
 
 ## Constraints that change implementation decisions
 
-- Independently implement behaviour. Do not copy Mindustry/Arc Java into `src/`; use the target JAR as an external oracle. Do not infer 160.5 wire layouts from older source order.
+- Independently implement behaviour. Do not copy Mindustry/Arc Java into `src/`. Use the target JAR as an external oracle. Verify each version's wire layout directly.
 - Do not commit JARs, extra Mindustry assets, `.cache/mindustry/`, runtime saves (`world-*.json`, `admin-data.json`), or agent session directories. Existing official maps in `third_party/mindustry-maps/` remain **GPLv3 (Anuken)**; do not relicense or embed them in the production binary.
 - Packet IDs, field order, widths, and TypeIO references come from `compat/<build>/` and the target JAR. Config objects, Building tails, and sync codecs are separate formats.
 - Decode with limits, authenticate, release map guards, then delegate mutation and persist/broadcast. Do not mutate the world during decoding.
@@ -25,7 +25,7 @@ Read the relevant sections; a documentation or typo fix does not require a full 
 - Keep gameplay in its domain. Domains must not import listener, runtime, console, or TUI; emit through `&dyn FrameEmit`, not connection maps or outbound helpers (**ARCH001–ARCH006**). See the [module map](ARCHITECTURE.md#modules).
 - Simulate predicted state on one authoritative path. Preserve entity snapshots at ~50 ms and `blockSyncTime` at 6 s; faster snapshots do not repair missing simulation. Every construction path runs `after_placement`.
 - For a building port, use the [building recipe](ARCHITECTURE.md#recipe-for-porting-a-building). Update the legacy-field table before reusing a `DynamicTile` field. Change content IDs/balance in `src/game/*.tsv` and the relevant generator or consumer, not hand-written duplicate lists.
-- Mods, plugins, custom packets, event-bus, and asset-stream work require an explicit task; they are outside the 0.1 scope. Do not close unrelated documented gaps or split modules for cleanliness in a bugfix.
+- Mods, plugins, custom packets, event-bus, and asset-stream work require an explicit task. They are outside the 0.2 scope. Do not close unrelated documented gaps or split modules for cleanliness in a bugfix.
 - Do not disable compatibility, Rust, architecture, or concurrency checks or bump `Cargo.toml` version to make checks pass. Compatibility is validated by current tests and target-JAR probes, without a runtime-SHA certification gate.
 
 ## Completion

@@ -1,85 +1,81 @@
-# P2-B1 server-authoritative unit AI/pathfinding inventory (Mindustry v160.5 target).
-# Columns: id, name, spawnable, default_controller, movement, target_selection,
-# weapons, payload, mine_build, path_cost, rust_status
-# spawnable: YES | CHILD | NO | INTERNAL
-# default_controller: GroundAI | CommandAI | MissileAI | NeoplasmAI | InternalAI | CargoAI | AssemblerAI
-# movement: ground | flying | legs | naval | hover | missile
-# target_selection: core_buildings | core_direct | nearest_building | command | none
-# weapons: FULL | PARTIAL | REPAIR | PD | NONE
-# payload: YES | NO
-# mine_build: mine | build | repair | none
-# path_cost: flow_field | flow_field_legs | direct | command_astar | none
-# rust_status: FULL | PARTIAL | REJECTED | INTERNAL
-#
-# Generated and reviewed against the pinned desktop.jar v160.5.
-#
-0	dagger	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-1	mace	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-2	fortress	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-3	scepter	YES	GroundAI	ground	core_buildings	PARTIAL	NO	none	flow_field	FULL
-4	reign	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-5	nova	YES	CommandAI	ground	command	FULL	NO	none	command_astar	FULL
-6	pulsar	YES	CommandAI	ground	command	PARTIAL	NO	none	command_astar	FULL
-7	quasar	YES	CommandAI	ground	command	FULL	NO	none	command_astar	FULL
-8	vela	YES	CommandAI	ground	command	REPAIR	NO	none	command_astar	FULL
-9	corvus	YES	CommandAI	hover	command	FULL	NO	none	command_astar	FULL
-10	crawler	YES	GroundAI	ground	core_buildings	NONE	NO	none	flow_field	FULL
-11	atrax	YES	GroundAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
-12	spiroct	YES	GroundAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
-13	arkyid	YES	GroundAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
-14	toxopid	YES	GroundAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
-15	flare	YES	GroundAI	flying	core_direct	FULL	NO	none	direct	FULL
-16	horizon	YES	GroundAI	flying	nearest_building	FULL	NO	none	direct	FULL
-17	zenith	YES	GroundAI	flying	core_direct	PARTIAL	NO	none	direct	FULL
-18	antumbra	YES	GroundAI	flying	core_direct	FULL	NO	none	direct	FULL
-19	eclipse	YES	GroundAI	flying	core_direct	PARTIAL	NO	none	direct	FULL
-20	mono	YES	CommandAI	ground	command	NONE	NO	mine	command_astar	FULL
-21	poly	YES	CommandAI	flying	command	FULL	NO	build	command_astar	FULL
-22	mega	YES	CommandAI	flying	command	REPAIR	YES	repair	command_astar	FULL
-23	quad	YES	CommandAI	flying	command	FULL	YES	none	command_astar	FULL
-24	oct	YES	CommandAI	flying	command	PD	YES	none	command_astar	PARTIAL
-25	risso	YES	GroundAI	naval	core_buildings	FULL	NO	none	flow_field	FULL
-26	minke	YES	GroundAI	naval	core_buildings	FULL	NO	none	flow_field	FULL
-27	bryde	YES	GroundAI	naval	core_buildings	FULL	NO	none	flow_field	FULL
-28	sei	YES	GroundAI	naval	core_buildings	FULL	NO	none	flow_field	FULL
-29	omura	YES	GroundAI	naval	core_buildings	FULL	NO	none	flow_field	FULL
-30	retusa	YES	GroundAI	naval	core_buildings	REPAIR	NO	none	flow_field	PARTIAL
-31	oxynoe	YES	GroundAI	naval	core_buildings	PD	NO	none	flow_field	FULL
-32	cyerce	YES	GroundAI	naval	core_buildings	PARTIAL	NO	none	flow_field	FULL
-33	aegires	YES	GroundAI	naval	core_buildings	PD	NO	none	flow_field	FULL
-34	navanax	YES	GroundAI	naval	core_buildings	PARTIAL	NO	none	flow_field	FULL
-35	alpha	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-36	beta	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-37	gamma	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-38	stell	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-39	locus	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-40	precept	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-41	vanquish	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-42	conquer	YES	GroundAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
-43	merui	YES	GroundAI	hover	core_buildings	FULL	NO	none	flow_field	FULL
-44	cleroi	YES	GroundAI	hover	core_buildings	PD	NO	none	flow_field	FULL
-45	anthicus	NO	CommandAI	flying	command	PARTIAL	NO	none	direct	PARTIAL
-46	anthicus-missile	CHILD	MissileAI	missile	none	NONE	NO	none	none	PARTIAL
-47	tecta	YES	GroundAI	hover	core_buildings	FULL	NO	none	flow_field	FULL
-48	collaris	YES	GroundAI	hover	core_buildings	FULL	NO	none	flow_field	FULL
-49	elude	YES	CommandAI	flying	command	FULL	NO	none	direct	FULL
-50	avert	YES	CommandAI	flying	command	FULL	NO	none	direct	FULL
-51	obviate	YES	CommandAI	flying	command	FULL	NO	none	direct	FULL
-52	quell	YES	CommandAI	flying	command	PARTIAL	NO	none	direct	PARTIAL
-53	quell-missile	CHILD	MissileAI	missile	none	NONE	NO	none	none	PARTIAL
-54	disrupt	YES	CommandAI	flying	command	PARTIAL	NO	none	direct	PARTIAL
-55	disrupt-missile	CHILD	MissileAI	missile	none	NONE	NO	none	none	PARTIAL
-56	renale	YES	NeoplasmAI	ground	core_buildings	NONE	NO	none	flow_field	PARTIAL
-57	latum	YES	NeoplasmAI	ground	core_buildings	NONE	NO	none	flow_field	PARTIAL
-58	evoke	NO	NeoplasmAI	ground	none	REPAIR	NO	none	flow_field	PARTIAL
-59	incite	NO	NeoplasmAI	ground	none	REPAIR	NO	build	flow_field	PARTIAL
-60	emanate	NO	NeoplasmAI	ground	none	REPAIR	NO	repair	flow_field	PARTIAL
-61	block	NO	NeoplasmAI	ground	none	NONE	NO	none	none	PARTIAL
+# Unit simulation coverage for Mindustry 160.9 and 160.5
+# id name spawnable default_controller movement target_selection weapons payload mine_build path_cost rust_status
+# default_controller is the controller a player team receives at creation.
+# target_selection and path_cost describe a wave without RTS commands.
+# spawnable distinguishes independent bodies, missile children, tethered units (NO)
+# and content marked internal. World logic separately checks internal and cap.
+# weapons highlights repair, point defense or death triggers when present.
+# mine_build reports content capabilities, independent of available commands.
+# FULL and PARTIAL both have a simulation path. INTERNAL marks non-spawnable
+# content and REJECTED would mark an unsupported simulation.
+# Unit, movement and mount tables are verified against both releases.
+0	dagger	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+1	mace	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+2	fortress	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+3	scepter	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+4	reign	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+5	nova	YES	CommandAI	ground	core_buildings	FULL	NO	build	flow_field	FULL
+6	pulsar	YES	CommandAI	ground	core_buildings	FULL	NO	mine_build	flow_field	FULL
+7	quasar	YES	CommandAI	ground	core_buildings	FULL	NO	mine_build	flow_field	FULL
+8	vela	YES	CommandAI	ground	core_buildings	REPAIR	NO	build	flow_field	FULL
+9	corvus	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
+10	crawler	YES	CommandAI	ground	nearest_building	DEATH	NO	none	flow_field	FULL
+11	atrax	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
+12	spiroct	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
+13	arkyid	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
+14	toxopid	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
+15	flare	YES	CommandAI	flying	core_direct	FULL	NO	none	direct	FULL
+16	horizon	YES	CommandAI	flying	core_direct	FULL	NO	none	direct	FULL
+17	zenith	YES	CommandAI	flying	core_direct	FULL	NO	none	direct	FULL
+18	antumbra	YES	CommandAI	flying	core_direct	FULL	NO	none	direct	FULL
+19	eclipse	YES	CommandAI	flying	core_direct	FULL	NO	none	direct	FULL
+20	mono	YES	CommandAI	flying	core_direct	NONE	NO	mine	direct	FULL
+21	poly	YES	CommandAI	flying	core_direct	FULL	NO	mine_build	direct	FULL
+22	mega	YES	CommandAI	flying	core_direct	FULL	YES	mine_build	direct	FULL
+23	quad	YES	CommandAI	flying	core_direct	FULL	YES	build	direct	FULL
+24	oct	YES	CommandAI	flying	defend	NONE	YES	build	direct	PARTIAL
+25	risso	YES	CommandAI	naval	core_buildings	FULL	NO	none	flow_field_naval	FULL
+26	minke	YES	CommandAI	naval	core_buildings	FULL	NO	none	flow_field_naval	FULL
+27	bryde	YES	CommandAI	naval	core_buildings	FULL	NO	none	flow_field_naval	FULL
+28	sei	YES	CommandAI	naval	core_buildings	FULL	NO	none	flow_field_naval	FULL
+29	omura	YES	CommandAI	naval	core_buildings	FULL	NO	none	flow_field_naval	FULL
+30	retusa	YES	CommandAI	naval	core_buildings	REPAIR	NO	build	flow_field_naval	PARTIAL
+31	oxynoe	YES	CommandAI	naval	core_buildings	PD	NO	build	flow_field_naval	FULL
+32	cyerce	YES	CommandAI	naval	core_buildings	REPAIR	NO	build	flow_field_naval	FULL
+33	aegires	YES	CommandAI	naval	core_buildings	PD	NO	build	flow_field_naval	FULL
+34	navanax	YES	CommandAI	naval	core_buildings	FULL	NO	build	flow_field_naval	FULL
+35	alpha	YES	CommandAI	flying	build	FULL	NO	mine_build	direct	FULL
+36	beta	YES	CommandAI	flying	build	FULL	NO	mine_build	direct	FULL
+37	gamma	YES	CommandAI	flying	build	FULL	NO	mine_build	direct	FULL
+38	stell	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+39	locus	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+40	precept	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+41	vanquish	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+42	conquer	YES	CommandAI	ground	core_buildings	FULL	NO	none	flow_field	FULL
+43	merui	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
+44	cleroi	YES	CommandAI	legs	core_buildings	PD	NO	none	flow_field_legs	FULL
+45	anthicus	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	PARTIAL
+46	anthicus-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+47	tecta	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
+48	collaris	YES	CommandAI	legs	core_buildings	FULL	NO	none	flow_field_legs	FULL
+49	elude	YES	CommandAI	hover	core_buildings	FULL	NO	none	flow_field_hover	FULL
+50	avert	YES	CommandAI	flying	core_direct	FULL	NO	none	direct	FULL
+51	obviate	YES	CommandAI	flying	core_direct	FULL	NO	none	direct	FULL
+52	quell	YES	CommandAI	flying	follow	FULL	YES	none	direct	PARTIAL
+53	quell-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+54	disrupt	YES	CommandAI	flying	follow	FULL	YES	none	direct	PARTIAL
+55	disrupt-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+56	renale	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	PARTIAL
+57	latum	YES	CommandAI	ground	core_buildings	NONE	NO	none	flow_field_legs	PARTIAL
+58	evoke	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL
+59	incite	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL
+60	emanate	YES	BuilderAI	flying	build	REPAIR	YES	mine_build	direct	PARTIAL
+61	block	INTERNAL	CommandAI	ground	none	NONE	NO	none	none	INTERNAL
 62	manifold	NO	CargoAI	flying	none	NONE	NO	none	direct	FULL
 63	assembly-drone	NO	AssemblerAI	flying	none	NONE	NO	none	direct	FULL
-64	dummy	INTERNAL	InternalAI	ground	none	NONE	NO	none	none	INTERNAL
-65	scathe-missile	CHILD	MissileAI	missile	none	NONE	NO	none	none	PARTIAL
-66	scathe-missile-phase	CHILD	MissileAI	missile	none	NONE	NO	none	none	PARTIAL
-67	scathe-missile-surge	CHILD	MissileAI	missile	none	NONE	NO	none	none	PARTIAL
-68	scathe-missile-surge-split	CHILD	MissileAI	missile	none	NONE	NO	none	none	PARTIAL
-69	turret-unit-build-tower	INTERNAL	InternalAI	ground	none	NONE	NO	none	none	INTERNAL
+64	dummy	INTERNAL	NoAI	ground	none	NONE	NO	none	none	INTERNAL
+65	scathe-missile	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+66	scathe-missile-phase	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+67	scathe-missile-surge	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+68	scathe-missile-surge-split	CHILD	MissileAI	missile	guidance	DEATH	NO	none	direct	PARTIAL
+69	turret-unit-build-tower	INTERNAL	CommandAI	ground	none	NONE	NO	build	none	INTERNAL
