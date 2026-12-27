@@ -17,8 +17,7 @@ case "${OXIDE_SMOKE_PROFILE:-release}" in
     debug) cargo build; oxide_binary=target/debug/oxide ;;
     *) echo "OXIDE_SMOKE_PROFILE must be release or debug" >&2; exit 2 ;;
 esac
-mkdir -p "$class_dir"
-javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SmokeJoin1597.java tools/smoke/SmokeContest.java tools/smoke/SmokePilot.java
+class_dir="$(python3 tools/smoke/client_smoke.py "$desktop_jar" "$class_dir")"
 run_dir="$(mktemp -d "$project_dir/target/smoke-join-160.XXXXXX")"
 server_log="$run_dir/server.log"
 save_file="$run_dir/world.json"

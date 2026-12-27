@@ -1,4 +1,5 @@
 """Shared processes and verified desktop clients for live protocol tests."""
+import hashlib
 import json
 import os
 import struct
@@ -47,6 +48,22 @@ def wait_ready(process, log, marker):
     raise RuntimeError(f"missing {marker} in {log}")
 
 
+def compile_client(jar, classes):
+    # Each CI group owns an empty temporary directory. Never mix patched clients.
+    if root := os.environ.get("OXIDE_SMOKE_CLASSES"):
+        with jar.open("rb") as stream:
+            classes = Path(root) / hashlib.file_digest(stream, "sha256").hexdigest()
+        if (classes / ".compiled").is_file():
+            return classes
+    classes.mkdir(parents=True, exist_ok=True)
+    print(f"Compiling client for {jar.name}", file=sys.stderr, flush=True)
+    subprocess.run(["javac", "-cp", jar, "-d", classes,
+                    "tools/smoke/SmokeJoin1597.java", "tools/smoke/SmokeContest.java",
+                    "tools/smoke/SmokePilot.java"], cwd=ROOT, check=True)
+    (classes / ".compiled").touch()
+    return classes
+
+
 def prepare_clients(prefix, port):
     os.chdir(ROOT)
     profile = os.environ.get("OXIDE_SMOKE_PROFILE", "release")
@@ -63,11 +80,7 @@ def prepare_clients(prefix, port):
         target = target_from_file(ROOT / "compat/current.toml", section)
         jar = Path(os.environ.get(key, ROOT / ".cache/mindustry" / target.jar_filename)).resolve()
         verify_current_jar(jar, target)
-        classes = trial / target.build
-        classes.mkdir()
-        subprocess.run(["javac", "-cp", jar, "-d", classes,
-                        "tools/smoke/SmokeJoin1597.java", "tools/smoke/SmokeContest.java",
-                        "tools/smoke/SmokePilot.java"], check=True)
+        classes = compile_client(jar, trial / target.build)
         clients[section] = (["java", "-cp", f"{jar}:{classes}", "SmokeJoin1597", str(port)],
                             trial / f"{section}.log", target.build)
     return ROOT / "target" / profile / "oxide", trial, clients
@@ -86,3 +99,7 @@ def write_dagger_world(output):
     # Simulate an interrupted session that had been driving this unit.
     world["enemies"][0].update(items=[[1, 3]], flag=0.0, authority={"Player": {"player_id": 777}})
     output.write_text(json.dumps(world))
+
+
+if __name__ == "__main__":
+    print(compile_client(Path(sys.argv[1]).resolve(), Path(sys.argv[2])))

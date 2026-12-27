@@ -32,6 +32,11 @@ case "${1:-}" in
         ;;
 esac
 
+# Compile the three Java entry points once per JAR, scoped to this invocation.
+classes="$(mktemp -d)"
+trap 'rm -rf -- "$classes"' EXIT
+export OXIDE_SMOKE_CLASSES="$classes"
+
 # The previous client must also be able to join the default simulation.
 port=6597
 for scenario in "" sync mining cargo possession handoff; do
