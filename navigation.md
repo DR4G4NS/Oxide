@@ -129,8 +129,15 @@ calls in each profile. [CheckDiagnostics](tools/inspect/CheckDiagnostics.java)
 compares 128 replies from NetServer for all 16 flag combinations, then
 reads the Rust frames as the receiving endpoint. Run
 `cargo test --locked --lib session::diagnostics -- --test-threads=1`
-for UDP delivery and TCP fallback. The mixed clients also compare both
-acknowledgements to the most recent input from each player.
+for UDP delivery and TCP fallback. The mixed clients also check for an unsolicited world stream or premature
+reply, submit a typed menu and compare both acknowledgements to the latest
+input from each player.
+[CheckIngress](tools/inspect/CheckIngress.java) compares all 173 registered
+IDs before and after confirmation. The six high-priority inputs include the
+handshake and five RPCs. The JAR readers consume 96 menu, text and handshake
+cases, including malformed forms and modified UTF-8 boundaries. Run
+`cargo test --locked --lib session::ingress -- --test-threads=1`
+for datagram isolation, packet direction and input limits.
 [CheckForwarding](tools/inspect/CheckForwarding.java) runs all 13 generated
 forwarders with three connections through the default NetProvider delivery
 methods. It compares packet bytes and 35 recipients. Four calls exclude the

@@ -24,6 +24,7 @@ pub(crate) const DISCOVER_HOST: u8 = 1;
 pub(crate) const FRAMEWORK_PACKET_LEN: usize = 6;
 
 /// Packet ID from the generated registry bundled with desktop build 160.9.
+pub(crate) const CONNECT_PACKET_ID: u8 = 3;
 pub const CONNECT_CONFIRM_PACKET_ID: u8 = 34;
 
 pub(crate) const ADMIN_REQUEST_PACKET_ID: u8 = 7;
@@ -54,6 +55,7 @@ pub(crate) const SEND_CHAT_PACKET_ID: u8 = 105;
 pub(crate) const SEND_MESSAGE_PACKET_ID: u8 = 106;
 pub(crate) const DEBUG_STATUS_CLIENT_PACKET_ID: u8 = 40;
 pub(crate) const DEBUG_STATUS_CLIENT_UNRELIABLE_PACKET_ID: u8 = 41;
+pub(crate) const MENU_BUILDER_CHOOSE_PACKET_ID: u8 = 77;
 pub(crate) const MENU_CHOOSE_PACKET_ID: u8 = 79;
 pub(crate) const REQUEST_DEBUG_STATUS_PACKET_ID: u8 = 97;
 pub(crate) const TEXT_INPUT_RESULT_PACKET_ID: u8 = 146;

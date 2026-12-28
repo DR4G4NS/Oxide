@@ -1113,6 +1113,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "generated_forwarders_preserve_arguments_and_select_connections_not_players",
         ], "CheckForwarding", f"OK forwarding build={target.build} classes=13 recipients=35")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
+            "server_ingress_and_menu_limits_match_the_packet_registry",
+        ], "CheckIngress", f"OK ingress build={target.build} decisions=346 callbacks=96 valid=20")
         fixture_probe(jar_path, tmp_path, "OXIDE_RESPAWN_FIXTURES", [
             "team_changes_retain_possession_and_require_editor_or_operator",
         ], "CheckEditorTeams", f"OK editor teams build={target.build} syncs=144 transferred=48 saves=2")

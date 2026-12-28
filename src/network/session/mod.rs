@@ -9,9 +9,7 @@ use crate::network::buildings::construction::apply_build_plans;
 use crate::network::buildings::construction::encode_begin_break;
 use crate::network::buildings::construction::encode_begin_place;
 use crate::network::buildings::construction::remove_team_plan;
-use crate::network::codec::{
-    read_packet, write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE,
-};
+use crate::network::codec::{write_tcp_packet, Reads, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE};
 use crate::network::economy::compute_power_efficiency;
 use crate::network::economy::payload::{
     apply_request_build_payload, apply_request_drop_payload, apply_request_unit_payload,
@@ -58,6 +56,7 @@ use tracing::{debug, info, warn};
 
 #[cfg(test)]
 mod diagnostics;
+mod ingress;
 mod replay;
 pub(crate) use replay::replay_active_projectiles;
 pub use replay::{
@@ -291,6 +290,7 @@ pub async fn handle_tcp(
         }
         let tcp_deadline = tokio::time::Instant::now()
             + crate::network::listener::TCP_TIMEOUT.saturating_sub(last_tcp_read.elapsed());
+        let mut datagram = false;
         let frame = tokio::select! {
             // The writer owns socket closure. Read a pre-existing request as
             // well as new ones and release the watch guard before any await.
@@ -331,7 +331,8 @@ pub async fn handle_tcp(
                 writer.write_all(&message).await?;
                 continue;
             }
-            message = udp_inbound.recv(), if joined => {
+            message = udp_inbound.recv() => {
+                datagram = true;
                 last_udp_comm = std::time::Instant::now();
                 message.ok_or_else(|| {
                     Error::new(ErrorKind::ConnectionAborted, "UDP inbound channel closed")
@@ -400,7 +401,9 @@ pub async fn handle_tcp(
                 Ordering::Relaxed,
             );
         }
-        let packet_data = read_packet(std::io::Cursor::new(frame))?;
+        let Some(packet_data) = ingress::unpack(&frame, datagram)? else {
+            continue;
+        };
         if packet_data.is_empty() || packet_data[0] as i8 == FRAMEWORK_MESSAGE_ID {
             // ArcNet framework message. Payload layout (PacketSerializer.
             // writeFramework, 158.1): [b type][...]. Ping = [b 0][i32 id]
@@ -442,6 +445,9 @@ pub async fn handle_tcp(
                 "packet spam limit exceeded",
             ));
         }
+        if !ingress::may_dispatch_packet(packet_data[0], joined) {
+            continue;
+        }
         if (joined && awaiting_confirm && packet_data[0] != CONNECT_CONFIRM_PACKET_ID)
             || (session_player.is_some()
                 && host_maps != world.game_state.host_map_events.load(Ordering::Acquire))
@@ -463,6 +469,16 @@ pub async fn handle_tcp(
         }
 
         let id = packet_data[0];
+        // Generated handlers return immediately if the connection has
+        // no Player yet. ConnectPacket creates it before confirmation.
+        if session_player.is_none()
+            && matches!(
+                id,
+                CLIENT_SNAPSHOT_PACKET_ID | CONNECT_CONFIRM_PACKET_ID | PING_PACKET_ID
+            )
+        {
+            continue;
+        }
         match Packet::read(std::io::Cursor::new(&packet_data[1..]), id)
             .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")))
         {
@@ -1716,22 +1732,22 @@ pub async fn handle_tcp(
                     }
                 }
             }
-            // These generated client calls are present in desktop 158.1 but
-            // have no authoritative state to apply in this server. Consume
-            // their already-delimited payloads explicitly instead of falling
-            // through the generic Unknown arm. The fixed/variable lengths are
-            // verified from the corresponding JAR packet write methods.
+            // Vanilla tap and UI callbacks have no registered handlers.
             Ok(Packet::Unknown {
-                id: TILE_TAP_PACKET_ID,
+                id:
+                    TILE_TAP_PACKET_ID
+                    | MENU_BUILDER_CHOOSE_PACKET_ID
+                    | MENU_CHOOSE_PACKET_ID
+                    | TEXT_INPUT_RESULT_PACKET_ID,
                 payload,
             }) => {
-                if !valid_client_noop_payload(TILE_TAP_PACKET_ID, &payload) {
+                if !valid_client_noop_payload(id, &payload) {
                     return Err(Error::new(
                         ErrorKind::InvalidData,
-                        "TileTap payload must contain one packed tile position",
+                        format!("invalid callback {id}"),
                     ));
                 }
-                debug!("Ignoring TileTap from {} (no-op)", peer);
+                debug!("Ignoring callback {} from {} (no handler)", id, peer);
             }
             Ok(Packet::Unknown {
                 id: REQUEST_DEBUG_STATUS_PACKET_ID,
@@ -1763,37 +1779,6 @@ pub async fn handle_tcp(
                 writer.write_all(&reliable).await?;
                 send_response(&mut writer, &udp_socket, endpoint(), &unreliable).await?;
             }
-            Ok(Packet::Unknown {
-                id: MENU_CHOOSE_PACKET_ID,
-                payload,
-            }) => {
-                if !valid_client_noop_payload(MENU_CHOOSE_PACKET_ID, &payload) {
-                    return Err(Error::new(
-                        ErrorKind::InvalidData,
-                        "MenuChoose payload must contain menu id and option",
-                    ));
-                }
-                debug!("Ignoring MenuChoose from {} (no-op)", peer);
-            }
-            Ok(Packet::Unknown {
-                id: TEXT_INPUT_RESULT_PACKET_ID,
-                payload,
-            }) => {
-                if !valid_client_noop_payload(TEXT_INPUT_RESULT_PACKET_ID, &payload) {
-                    return Err(Error::new(
-                        ErrorKind::InvalidData,
-                        "TextInputResult payload has an invalid TypeIO string",
-                    ));
-                }
-                debug!("Ignoring TextInputResult from {} (no-op)", peer);
-            }
-            // -------------------------------------------------------------
-            // P0-3: the 11 C->S call packets that previously fell through to
-            // the generic Unknown arm. Each is decoded with its official
-            // 158.1 layout; AdminRequest and SetPlayerTeamEditor have real
-            // authority effects, the rest are validated no-ops matching the
-            // vanilla server (mod hooks with no registered handler).
-            // -------------------------------------------------------------
             Ok(Packet::Unknown {
                 id: ADMIN_REQUEST_PACKET_ID,
                 payload,
@@ -2062,25 +2047,19 @@ pub async fn handle_tcp(
                     packet_type, peer
                 );
             }
-            // RequestWorld finishes the pre-join asset handshake. Connected
-            // clients already have a world and use the rate-limited /sync.
+            // The vanilla handshake sends the world directly. The two
+            // asset-stage requests still have typed bodies, but no action
+            // applies outside an active asset negotiation.
             Ok(Packet::Unknown {
-                id: REQUEST_WORLD_PACKET_ID,
-                ..
-            }) if joined => {}
-            Ok(Packet::Unknown {
-                id: REQUEST_ASSETS_PACKET_ID,
-                ..
+                id: REQUEST_WORLD_PACKET_ID | REQUEST_ASSETS_PACKET_ID,
+                payload,
             }) => {
-                // Vanilla RequestAssets is the mod-asset catalog (NetworkIO.writeRequiredAssets).
-                // Oxide 0.1 has no mods (H20); an empty catalog (count=0) keeps official
-                // clients without kicking the session.
-                let payload = crate::network::session::replay::empty_asset_requirement_payload()?;
-                crate::network::session::replay::send_asset_requirement_stream(
-                    &mut writer,
-                    &payload,
-                )
-                .await?;
+                if !valid_client_noop_payload(id, &payload) {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "invalid handshake request",
+                    ));
+                }
             }
             Ok(packet) => {
                 // PROTOCOL-RULES rule 9: unknown/unhandled packets are

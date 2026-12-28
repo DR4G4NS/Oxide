@@ -1132,6 +1132,8 @@ public final class SmokeJoin1597 {
         CountDownLatch statusReplies = new CountDownLatch(2);
         AtomicInteger tcpAck = new AtomicInteger(-1);
         AtomicInteger udpAck = new AtomicInteger(-1);
+        AtomicInteger diagnostics = new AtomicInteger();
+        AtomicInteger streams = new AtomicInteger();
         CountDownLatch interactionResponses = new CountDownLatch(2);
         CountDownLatch constructionResponses = new CountDownLatch(2);
         CountDownLatch deconstructionResponses = new CountDownLatch(2);
@@ -1181,12 +1183,14 @@ public final class SmokeJoin1597 {
             public synchronized void received(Connection connection, Object object) {
                 if (mixed && object instanceof mindustry.gen.DebugStatusClientCallPacket status) {
                     status.handled();
+                    diagnostics.incrementAndGet();
                     if (status.value == 14 && tcpAck.compareAndSet(-1, status.lastClientSnapshot))
                         statusReplies.countDown();
                     return;
                 }
                 if (mixed && object instanceof mindustry.gen.DebugStatusClientUnreliableCallPacket status) {
                     status.handled();
+                    diagnostics.incrementAndGet();
                     if (status.value == 14 && udpAck.compareAndSet(-1, status.lastClientSnapshot))
                         statusReplies.countDown();
                     return;
@@ -1218,6 +1222,7 @@ public final class SmokeJoin1597 {
                     refresh.begin();
                     confirmed.set(false);
                 } else if (object instanceof Packets.StreamBegin begin) {
+                    streams.incrementAndGet();
                     streamId.set(begin.id);
                     streamTotal.set(begin.total);
                     world.reset();
@@ -1239,7 +1244,25 @@ public final class SmokeJoin1597 {
                         // Inspect the map as loaded, before any post-confirm RPCs.
                         if(cargo!=null)cargo.replay();
                         if(cargoJoin)Cargo.checkMap(Integer.parseInt(args[2]),Integer.parseInt(args[3]));
+                        if (mixed) {
+                            // Only high-priority calls are dispatched while the world loads.
+                            connection.sendTCP(new mindustry.gen.RequestDebugStatusCallPacket());
+                            var request = new mindustry.gen.RequestAssetsCallPacket();
+                            request.ids = new short[0];
+                            connection.sendTCP(request);
+                            connection.sendTCP(new mindustry.gen.RequestWorldCallPacket());
+                        }
                         connection.sendTCP(new ConnectConfirmCallPacket());
+                        if (mixed) {
+                            var choose = new mindustry.gen.MenuBuilderChooseCallPacket();
+                            choose.menuId = 7;
+                            choose.results = new mindustry.ui.builder.MenuResult("sí");
+                            choose.results.token = 91;
+                            choose.results.values.put("test", true);
+                            choose.results.values.put("slider", 7.5f);
+                            choose.results.values.put("name", "🪐");
+                            connection.sendTCP(choose);
+                        }
                         if(cargo!=null)return;
                         if(campaign!=null){campaign.loaded();return;}
                         if(resume!=null){
@@ -1650,6 +1673,8 @@ public final class SmokeJoin1597 {
                 int expected = builder ? 3 : 1;
                 if (!statusReplies.await(4, TimeUnit.SECONDS) || tcpAck.get() != expected || udpAck.get() != expected)
                     throw new AssertionError("status replies TCP=" + tcpAck + " UDP=" + udpAck + " expected=" + expected);
+                if (diagnostics.get() != 2 || streams.get() != 1)
+                    throw new AssertionError("unsolicited diagnostics or streams " + diagnostics + " / " + streams);
                 System.out.println("SMOKE_OK diagnostic client=" + Version.buildString() + " flags=14 ack=" + expected);
                 System.out.println("SMOKE_OK mixed client=" + Version.buildString()
                     + " role=" + args[1] + " place=true idle=true break=true mode=" + args[2] + " firingBuilder=true chat=true");

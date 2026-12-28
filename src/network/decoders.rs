@@ -5,6 +5,8 @@
 //! struct consumed by the session/authority layer. The listener re-exports
 //! these so existing callers and integration tests keep working unchanged.
 
+pub(crate) mod menu;
+
 use crate::network::buildings::construction::dynamic_at;
 use crate::network::codec::Reads;
 use crate::network::combat::enemy::base_building_at;

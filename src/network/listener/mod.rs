@@ -1,4 +1,5 @@
 use crate::network::codec::{read_packet, write_tcp_packet, FRAMEWORK_MESSAGE_ID, MAX_PACKET_SIZE};
+use crate::network::decoders::menu::{valid_builder_result, valid_text_input_result_payload};
 use crate::network::packets::{KickReason, Packet};
 use crate::state::administration::Administration;
 mod chat;
@@ -746,33 +747,16 @@ pub(crate) fn route_inbound_udp(
     true
 }
 
-/// Validates the variable tail of the verified 158.1 TextInputResult call.
-/// TextInputResultCallPacket.write emits an int textInputId followed by
-/// TypeIO.writeString: one tag byte (0 = null, 1 = present) and, for
-/// non-null, a big-endian u16 modified-UTF byte length plus the bytes. This
-/// check consumes only the packet-local payload and cannot desynchronize the
-/// surrounding ArcNet frame.
-fn valid_text_input_result_payload(payload: &[u8]) -> bool {
-    if payload.len() < 5 {
-        return false;
-    }
-    match payload[4] {
-        0 => payload.len() == 5,
-        1 => {
-            if payload.len() < 7 {
-                return false;
-            }
-            let text_len = u16::from_be_bytes([payload[5], payload[6]]) as usize;
-            payload.len() == 7usize.saturating_add(text_len)
-        }
-        _ => false,
-    }
-}
-
 pub(crate) fn valid_client_noop_payload(id: u8, payload: &[u8]) -> bool {
     match id {
         TILE_TAP_PACKET_ID => payload.len() == 4,
-        REQUEST_DEBUG_STATUS_PACKET_ID => payload.is_empty(),
+        REQUEST_DEBUG_STATUS_PACKET_ID | REQUEST_WORLD_PACKET_ID => payload.is_empty(),
+        REQUEST_ASSETS_PACKET_ID => match payload {
+            [a, b, rest @ ..] => usize::try_from(i16::from_be_bytes([*a, *b]))
+                .is_ok_and(|count| rest.len() == count * 2),
+            _ => false,
+        },
+        MENU_BUILDER_CHOOSE_PACKET_ID => valid_builder_result(payload),
         MENU_CHOOSE_PACKET_ID => payload.len() == 8,
         TEXT_INPUT_RESULT_PACKET_ID => valid_text_input_result_payload(payload),
         _ => false,
