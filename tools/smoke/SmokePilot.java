@@ -25,6 +25,8 @@ final class SmokePilot {
     private float first=Float.NaN,elapsed;
     private boolean lost,restored,rejoining;
     private int afterLoss,departed,disconnects,retired;
+    private boolean reclaim,releasing;
+    private int reclaimed,released;
     private static final int WORK=(51<<16)|100;
     private int placed,broken;
     private int watch,original,replacement,spawns,waiting,post;
@@ -78,7 +80,8 @@ final class SmokePilot {
             notifyAll();
             return true;
         }
-        if(((dock || select) && replacement!=0) || (editor && post>0)){
+        if(((dock || select) && replacement!=0) || (editor && post>0) ||
+           (rejoining && reclaimed>0 && !releasing)){
             try{
                 if(packet instanceof StateSnapshotCallPacket state){
                     state.handled();
@@ -215,7 +218,10 @@ final class SmokePilot {
                     if(player.team().id==5)post++;
                     else if(post>0)throw new AssertionError("editor owner reverted");
                 }
-                if(rejoining || waiting>0)throw new AssertionError("retained control of replacement");
+                if(rejoining && reclaim){
+                    if(released>0 || restored)throw new AssertionError("control returned after release");
+                    reclaimed++;
+                }else if(rejoining || waiting>0)throw new AssertionError("retained control of replacement");
                 last=builder?"build-tower":"duo";
                 claimed=true;
             }else if(current==null){
@@ -223,6 +229,10 @@ final class SmokePilot {
                 if(ship!=null)throw new AssertionError("phantom core avatar");
                 last="waiting";
                 if(claimed && replacement==0)waiting++;
+                if(rejoining && reclaimed>0){
+                    if(!releasing)throw new AssertionError("lost control during coreless wait");
+                    released++;
+                }
             }else{
                 if(loss && claimed && !restored)throw new AssertionError("avatar appeared before core returned");
                 if(ship==null||ship.id!=current.id||!ship.spawnedByCore)throw new AssertionError("invalid player reference");
@@ -280,6 +290,19 @@ final class SmokePilot {
         }
         until("no duplicate on rejoin",()->waiting>=8);
         meet("coreless");
+        synchronized(this){reclaim=true;}
+        meet("claim");
+        if(owner){
+            var control=new UnitControlCallPacket();
+            control.unit=((ControlBlock)Vars.world.build(SITE)).unit();
+            client.sendTCP(control);
+        }
+        until("new control while coreless",()->reclaimed>10 && blocks>0 && elapsed>361);
+        synchronized(this){releasing=true;}
+        meet("release");
+        if(owner)client.sendTCP(new UnitControlCallPacket());
+        until("null control releases the turret",()->released>=8);
+        meet("released");
         if(!owner){
             var toggle=new TileConfigCallPacket();
             toggle.build=Vars.world.build((44<<16)|102);
@@ -292,7 +315,8 @@ final class SmokePilot {
         if(problem!=null||!client.isConnected()||spawns!=1||(!owner&&disconnects!=2))
             throw new AssertionError("duplicate or missing avatar",problem);
         System.out.println("SMOKE_OK core-restored client="+Version.buildString()+" owner="+pilot+
-            " old="+original+" new="+replacement+" waiting="+waiting+" spawn="+spawns);
+            " old="+original+" new="+replacement+" waiting="+waiting+" spawn="+spawns+
+            " reclaimed="+reclaimed+" released="+released+" ticks="+(int)elapsed+" blocks="+blocks);
     }
     void run(Client client)throws Exception{
         if(returning){recover(client);return;}

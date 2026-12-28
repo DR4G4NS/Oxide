@@ -25,7 +25,6 @@ use crate::network::listener::encode_tile_config_frame;
 use crate::network::listener::encode_transfer_item_to_frame;
 use crate::network::listener::player_team;
 use crate::network::listener::request_block_snapshot_target;
-use crate::network::listener::unit_control_allowed;
 use crate::network::listener::valid_client_noop_payload;
 use crate::network::listener::withdraw_items_to_player;
 use crate::network::listener::SnapshotTarget;
@@ -1561,23 +1560,14 @@ pub async fn handle_tcp(
                     Error::new(ErrorKind::InvalidData, "UnitControl before ConnectPacket")
                 })?;
                 let (control_type, id) = decode_unit_control(&payload)?;
-                let valid = unit_control_allowed(&world, &admin, player, control_type, id);
-                if valid {
-                    let Some(previous) = apply_unit_control(&world, player, control_type, id)
-                    else {
-                        continue;
-                    };
-                    let controlled_id = match player.controlled_unit {
-                        crate::network::world::ControlledUnit::Building(position) => position,
-                        crate::network::world::ControlledUnit::Standard(unit_id) => unit_id,
-                        crate::network::world::ControlledUnit::Core => id,
-                    };
-                    if previous == crate::network::world::ControlledUnit::Core {
-                        broadcast(&connections, encode_unit_despawn_frame(player, previous)?);
+                use crate::network::wire::unit_control::possession;
+                if let Some(transfer) =
+                    possession::request(&world, &admin, player, control_type, id)?
+                {
+                    if let Some(frame) = transfer.retire {
+                        broadcast(&connections, frame);
                     }
-                    let frame =
-                        encode_unit_control_forward(player.id, control_type, controlled_id)?;
-                    forward_call(&connections, connection_id, frame);
+                    forward_call(&connections, connection_id, transfer.forward);
                     broadcast_player_snapshot(player, &world, &connections)?;
                     // The controlled unit's controller tag changes from
                     // CommandAI to Player immediately; do not wait for the
@@ -1585,6 +1575,13 @@ pub async fn handle_tcp(
                     use crate::network::wire::visibility::{emit, Scope};
                     emit(&world, &connections, Scope::Units)?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);
+                } else if let Some(frame) = rejected_action_aftermath(&admin, player, &connections)
+                {
+                    writer.write_all(&frame).await?;
+                    return Err(Error::new(
+                        ErrorKind::ConnectionAborted,
+                        "kicked by anti-spam",
+                    ));
                 }
             }
             Ok(Packet::Unknown {

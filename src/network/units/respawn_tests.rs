@@ -75,6 +75,7 @@ fn respawn_waits_for_the_pilots_own_core_and_releases_replaced_blocks() {
 }
 
 mod docking;
+mod possession;
 mod selection;
 mod teams;
 

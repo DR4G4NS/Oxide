@@ -60,6 +60,55 @@ pub(crate) fn detach(world: &DynamicWorld, lost: ControlledUnit) {
     }
 }
 
+/// TypeIO read a null unit. Player.clearUnit lets the abandoned core
+/// body live until its own update, when it despawns without a kill.
+pub(crate) fn release(world: &DynamicWorld, player: &mut SessionPlayer) {
+    let old = crate::network::combat::avatar::body(world, player.unit_id);
+    switch_player_unit(world, player, None);
+    clear_input(player);
+    world.player_sessions.insert(player.unit_id, player.clone());
+    await_core(
+        world,
+        player.unit_id,
+        player.id,
+        (player.x, player.y),
+        DELAY,
+    );
+    if let Some(mut unit) = old {
+        unit.authority = super::default_unit_authority(world, &unit);
+        let id = unit.id;
+        world.enemies.insert(id, unit);
+        world.register_unit_group(id);
+    }
+}
+
+/// Taking another body cancels a pending spawn, even on a team that
+/// currently has no core. This profile stays out of the avatar group
+/// while its session refers to the building or unit.
+pub(crate) fn take_control(world: &DynamicWorld, player: &SessionPlayer) {
+    // The saved profile records the core hull. Its live substitute has
+    // independent health, often far above the profile format's limit.
+    let team = crate::network::wire::auth::player_team(world, player);
+    let kind = crate::network::combat::avatar::session_kind(world, player, team);
+    let Some(profile) = world
+        .players
+        .get_mut(&player.unit_id)
+        .filter(|p| p.player_id == player.id)
+        .map(|mut p| {
+            p.dead = false;
+            p.health = unit_stats(kind).expect("core ship").health;
+            p.respawn_timer = 0.;
+            p.x = player.x;
+            p.y = player.y;
+            p.clone()
+        })
+    else {
+        return;
+    };
+    world.player_profiles.insert(profile.uuid.clone(), profile);
+    world.persistence_dirty.store(true, Ordering::Relaxed);
+}
+
 fn retire_avatar(state: &mut PlayerCombatState, delay: f32) {
     state.health = 0.;
     state.shield = 0.;

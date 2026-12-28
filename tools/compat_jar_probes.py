@@ -774,7 +774,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckBridges", f"OK bridges build={target.build} ticks=3840 bodies=7680 reloads=16")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "per_item_router_cycles_and_instant_side_selection_track_960_ticks",
-        ], "CheckRouting", f"OK routing build={target.build} ticks=5760 snapshots=48")
+        ], "CheckRouting", f"OK routing build={target.build} ticks=7680 snapshots=64 manual=1920")
         fixture_probe(jar_path, tmp_path, "OXIDE_PORT_FIXTURES", [
             "router_placement_native_reload_and_reopened_ports_keep_the_proximity_order",
         ], "CheckProximity", f"OK proximity build={target.build} placements=12 reloads=12 "
@@ -978,6 +978,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
         ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")
+        fixture_probe(jar_path, tmp_path, "OXIDE_POSSESSION_FIXTURES", [
+            "possession_resolves_null_occupied_and_privileged_references_before_forwarding",
+        ], "CheckPossession", f"OK possession build={target.build} blocks=447 cases=860 filters=759 "
+           "forwarded=304 retired=174 waiting=87 deferred=4")
         fixture_probe(jar_path, tmp_path, "OXIDE_SELECT_FIXTURES", [
             "selecting_a_core_or_entering_a_payload_keeps_the_previous_unit_reference",
         ], "CheckControlSelect", f"OK select build={target.build} cases=1296 filters=1107 selections=373 "

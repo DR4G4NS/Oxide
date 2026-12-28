@@ -212,7 +212,7 @@ pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)
 }
 
 fn manual(world: &DynamicWorld, t: &DynamicTile) -> Option<Option<i32>> {
-    if t.block != 266 {
+    if !matches!(t.block, 266 | 267) {
         return None;
     }
     let p = world

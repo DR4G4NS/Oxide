@@ -59,7 +59,7 @@ def main():
         world["tiles"].append(power)
     if args.core_loss:
         # Keep the coreless world running while the second player restores it.
-        world["rules_json"] = json.dumps(dict(infiniteResources=True, waves=True, waveTimer=False,
+        world["rules_json"] = json.dumps(dict(infiniteResources=True, waves=True, waveTimer=True,
                                                 canGameOver=False, allowEditRules=True))
         # A vanilla world processor waits for confirmed possession before
         # pulling the last core. The observer controls the return gate.
@@ -82,7 +82,7 @@ stop"""
             dict(tower, block=431, position=switch, occupied=[switch], health=10.0, config=[10, 1]),
         ])
     save.write_text(json.dumps(world))
-    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor or args.select) else "sandbox", "--save-file", save]
+    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor or args.select or args.core_loss) else "sandbox", "--save-file", save]
     pilot = "previous" if args.simulation_version else "target"
     if args.simulation_version:
         command += ["--simulation-version", args.simulation_version]
@@ -134,8 +134,10 @@ stop"""
                 text = log.read_text()
                 if args.core_loss:
                     m = re.search(rf"SMOKE_OK core-restored client={re.escape(build)} owner={pilot} "
-                                  r"old=(-?\d+) new=(-?\d+) waiting=(\d+) spawn=1", text)
-                    if not m or m[1] == m[2] or int(m[3]) < 8:
+                                  r"old=(-?\d+) new=(-?\d+) waiting=(\d+) spawn=1 "
+                                  r"reclaimed=(\d+) released=(\d+) ticks=(\d+) blocks=(\d+)", text)
+                    if (not m or m[1] == m[2] or int(m[3]) < 8 or int(m[4]) <= 10
+                            or int(m[5]) < 8 or int(m[6]) <= 360 or not int(m[7])):
                         raise RuntimeError(f"missing core-loss trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)

@@ -22,7 +22,7 @@ public final class CheckRouting {
         return tile.build;
     }
 
-    static void run(DataInputStream in,int id) throws Exception {
+    static void run(DataInputStream in,int id,boolean manual) throws Exception {
         Vars.world.resize(32,32).fill();
         var center=place(id,0,0);
         if(center instanceof SorterBuild sorter)sorter.sortItem=Vars.content.item(1);
@@ -32,7 +32,17 @@ public final class CheckRouting {
             ports[i]=(RouterBuild)place(266,coords[i][0],coords[i][1]);
             if(center.proximity.get(i)!=ports[i])throw new AssertionError("proximity "+id+" "+i);
         }
+        var pilot=mindustry.gen.Player.create();
+        if(manual){
+            pilot.team(Team.sharded);
+            pilot.unit(((RouterBuild)center).unit());
+        }
         for(int tick=1;tick<=960;tick++){
+            if(manual){
+                pilot.unit().aimX=tick*71%257;
+                pilot.unit().aimY=tick*53%257;
+                pilot.unit().isShooting=tick%51>=8;
+            }
             Time.time=tick+240;
             Time.setInternalTime(Time.time);
             var item=Vars.content.item(tick/7%3);
@@ -71,9 +81,10 @@ public final class CheckRouting {
         Version.init();
         CheckTerrain.init();
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"routing.bin"))))){
-            for(int id=264;id<=269;id++)run(in,id);
+            for(int id=264;id<=269;id++)run(in,id,false);
+            for(int id=266;id<=267;id++)run(in,id,true);
             if(in.read()!=-1)throw new AssertionError("trailing fixture");
         }
-        System.out.println("OK routing build="+Version.buildString()+" ticks=5760 snapshots=48");
+        System.out.println("OK routing build="+Version.buildString()+" ticks=7680 snapshots=64 manual=1920");
     }
 }

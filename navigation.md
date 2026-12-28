@@ -234,7 +234,9 @@ multiplayer defaults.
 The [reconstruction regression](src/network/economy/tests/rebuilt.rs)
 destroys a prebuilt map tile, completes its team plan and checks that
 only a new live building can work. [CheckRouting](tools/inspect/CheckRouting.java)
-then follows rebuilt sorters and gates. [CheckProximity](tools/inspect/CheckProximity.java)
+then follows rebuilt sorters and gates. Its 7,680 ticks include 1,920
+under direct control, with the pilot aiming at open and blocked exits
+of both router sizes. [CheckProximity](tools/inspect/CheckProximity.java)
 covers six rebuilt layouts before and after MSAV reload.
 [CheckDrills](tools/inspect/CheckDrills.java) includes twelve rebuilt ore
 layouts among its 80 cases. Run the corresponding Rust checks together.
@@ -486,7 +488,17 @@ three assemblers. [CheckUnitEntry](tools/inspect/CheckUnitEntry.java)
 distinguishes both origins in 26,448 attempts to enter a payload block.
 The JAR accepts 1,757. The routes to entry cover 1,907 movement steps.
 
-### Explicit core selection and payload entry
+### Direct possession, explicit core selection and payload entry
+
+[CheckPossession](tools/inspect/CheckPossession.java) checks all 447
+blocks for a controllable proxy and runs 860 server calls. A waiting
+player can take a free allied unit without spawning a ship. A privileged
+world processor keeps its controller. A null reference releases the body.
+The comparison includes the filter, bytes and recipients, docked type and
+deferred despawn of abandoned ships. The distributor exposes its proxy to
+the server handler even though its client button is hidden. Run
+`cargo test --locked --lib possession_resolves -- --test-threads=1`.
+
 
 [CheckControlSelect](tools/inspect/CheckControlSelect.java) runs the generated
 server handler with 24 buildings, nine pilot states and six scenarios.
@@ -529,7 +541,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Paused shutdown, restart, signals and failed writes | `python3 tools/smoke/smoke_shutdown.py` | [Shutdown test](tools/smoke/smoke_shutdown.py) |
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Switch from a Duo to a chosen Shard with a Nucleus still alive, check the old ID and one new Alpha | `python3 tools/smoke/smoke_pilot.py 6627 --select` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckControlSelect.java](tools/inspect/CheckControlSelect.java) |
-| Lose the last core, exit while piloting, rejoin without an avatar, restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
+| Lose the last core, exit while piloting, rejoin without an avatar, reclaim and release the turret, then restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
 | Release a turret and observe one new Incite at the tower for over 360 ticks and a periodic tower snapshot | `python3 tools/smoke/smoke_pilot.py 6624 --dock` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Change team while controlling a Duo in the editor and observe the transfer through a periodic block snapshot | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |
 | Change maps with two pilots, enter PvP and return to survival. Check both teams, hull identities and control after each reload | `python3 tools/smoke/smoke_pilot.py 6625 --rounds` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckTeamCores](tools/inspect/CheckTeamCores.java) for 1,728 joins and 1,440 reassignments with seeded tie breaks |

@@ -13251,8 +13251,8 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         combat.dead = true;
     }
     assert!(
-        !unit_control_allowed(&world, &admin, &team5, 2, 3_000_042),
-        "dead players cannot control units"
+        unit_control_allowed(&world, &admin, &team5, 2, 3_000_042),
+        "a waiting player can take an available allied unit"
     );
     if let Some(mut combat) = world.players.get_mut(&team5.unit_id) {
         combat.dead = false;

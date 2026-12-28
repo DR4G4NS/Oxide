@@ -11,7 +11,10 @@ const CENTER: i32 = (16 << 16) | 16;
 #[test]
 fn per_item_router_cycles_and_instant_side_selection_track_960_ticks() {
     let mut data = Vec::new();
-    for id in [264, 265, 266, 267, 268, 269] {
+    for (id, manual) in (264..=269)
+        .map(|id| (id, false))
+        .chain([(266, true), (267, true)])
+    {
         let mut world = erekir_test_world();
         world.floors.fill(33);
         let mut center = erekir_tile(CENTER, id, 0);
@@ -20,6 +23,11 @@ fn per_item_router_cycles_and_instant_side_selection_track_960_ticks() {
         } else {
             vec![CENTER]
         };
+        if manual {
+            for &cell in &center.occupied {
+                world.tile_footprint.insert(cell, CENTER);
+            }
+        }
         if matches!(id, 264 | 265) {
             center.config = sorter_config(1);
         }
@@ -52,6 +60,14 @@ fn per_item_router_cycles_and_instant_side_selection_track_960_ticks() {
         }
         let mut sent = 0;
         for tick in 1..=960i32 {
+            if manual {
+                let mut pilot = crate::network::units::test_session(1);
+                pilot.controlled_unit = crate::network::world::ControlledUnit::Building(CENTER);
+                pilot.mouse_x = (tick * 71 % 257) as f32;
+                pilot.mouse_y = (tick * 53 % 257) as f32;
+                pilot.shooting = tick % 51 >= 8;
+                world.player_sessions.insert(pilot.unit_id, pilot);
+            }
             let item = ((tick / 7) % 3) as i16;
             let enabled = tick % 89 >= 15;
             let from = (tick as usize / 31) % ports.len();
@@ -106,7 +122,13 @@ fn per_item_router_cycles_and_instant_side_selection_track_960_ticks() {
             data.write_i(body.len() as i32).unwrap();
             data.extend_from_slice(&body);
         }
-        assert!(sent >= 80, "block {id} delivered {sent}");
+        if manual && id == 267 {
+            // The east and north references resolve to the distributor
+            // itself. Only west and south can take this controller's item.
+            assert_eq!(sent, 71);
+        } else {
+            assert!(sent >= 80, "block {id} manual={manual} delivered {sent}");
+        }
     }
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::PathBuf::from(dir).join("routing.bin"), data).unwrap();
