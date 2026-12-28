@@ -806,7 +806,9 @@ public final class SmokeJoin1597 {
         float first = Float.NaN, elapsed;
         int prior = -1, samples, north, south, rate, sent, delivered, sources, disposal;
         static final int conduit = 104 << 16 | 122, sink = 105 << 16 | 122, beam = 124 << 16 | 122;
-        static final int[] modules = {conduit, sink, beam};
+        static final int unloader = 112 << 16 | 122, outlet = 110 << 16 | 122;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet};
+        static final int completeFlow = (1 << modules.length) - 1;
         int flow;
         float residual;
         static final int[] inlets = {(84 << 16) | 122, (90 << 16) | 122, (97 << 16) | 122};
@@ -860,7 +862,7 @@ public final class SmokeJoin1597 {
             if (Float.isNaN(first)) first = packet.waveTime;
             elapsed = first - packet.waveTime;
             rate = Byte.toUnsignedInt(packet.tps);
-            if (elapsed - correctedAt > 360 && (!switchChecked || sources != 7 || disposal != 7 || flow != 7) && elapsed - requestedAt >= 60) {
+            if (elapsed - correctedAt > 360 && (!switchChecked || sources != 7 || disposal != 7 || flow != completeFlow) && elapsed - requestedAt >= 60) {
                 requestedAt = elapsed;
                 if (!switchChecked) {
                     var check = new mindustry.gen.RequestBlockSnapshotCallPacket();
@@ -932,6 +934,17 @@ public final class SmokeJoin1597 {
                             if (block.id != 317 || !java.util.Arrays.equals(build.power.links.toArray(), expected))
                                 throw new AssertionError("beam links=" + build.power.links);
                             flow |= 4;
+                        } else if (pos == unloader || pos == outlet) {
+                            boolean from = pos == unloader;
+                            float water = build.liquids.get(mindustry.content.Liquids.water);
+                            if (block.id != (from ? 409 : 289) || build.enabled != from
+                                    || !(Math.abs(water - (from ? 40f : 48f)) <= 0.011f))
+                                throw new AssertionError("payload fluid at " + pos + " water=" + water);
+                            if (from && build.getPayload() instanceof mindustry.world.blocks.payloads.BuildPayload cargo
+                                    && (cargo.build.block.id != 290 ||
+                                        cargo.build.liquids.get(mindustry.content.Liquids.water) > 0.011f))
+                                throw new AssertionError("payload not drained");
+                            flow |= from ? 8 : 16;
                         }
                         for (int j = 0; j < inlets.length; j++) {
                             if (pos != inlets[j]) continue;
@@ -999,7 +1012,7 @@ public final class SmokeJoin1597 {
                     if (elapsed - correctedAt > 360) periodic = true;
                 }
                 if (samples >= 2 && periodic && prior > 360 && sent > 0 && delivered > 0
-                        && sources == 7 && disposal == 7 && flow == 7 && switchChecked)
+                        && sources == 7 && disposal == 7 && flow == completeFlow && switchChecked)
                     done.countDown();
             } catch (Throwable error) {
                 failure = error;
@@ -1018,6 +1031,8 @@ public final class SmokeJoin1597 {
                 + " water=5000/10000/0 slag=320 ticks=" + elapsed);
             System.out.println("SMOKE_OK flow client=" + Version.buildString()
                 + " rays=3 water=120 slag=" + residual + " ticks=" + (elapsed - correctedAt));
+            System.out.println("SMOKE_OK unloader client=" + Version.buildString()
+                + " water=40/48 ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK disposal client=" + Version.buildString()
                 + " hot=9990 cold=10000 slag=10 ticks=" + elapsed);
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"

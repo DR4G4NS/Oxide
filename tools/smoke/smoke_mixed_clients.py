@@ -86,6 +86,24 @@ def main():
                                        inventory=[], power_links=[], enabled=True, health=10.,
                                        config=[0], stored_liquid=liquid, liquid_amount=amount,
                                        liquid_inventory=[[liquid, amount]]))
+        # A held container supplies 88 water. A disabled receiver can
+        # accept water without pumping it back. Capacities are 100 and 120.
+        pos = (112 << 16) | 122
+        power = pos - 4
+        outlet = pos - (2 << 16)
+        container = dict(tile, position=0, block=290, occupied=[], inventory=[],
+                         power_links=[], config=[0], health=10., enabled=True,
+                         stored_liquid=0, liquid_amount=88., liquid_inventory=[[0, 88.]])
+        footprint = [pos + (i << 16) + j for i in range(-1, 2) for j in range(-1, 2)]
+        world["tiles"].append(dict(tile, position=pos, block=409, occupied=footprint,
+                                   inventory=[], power_links=[power], enabled=True, health=10.,
+                                   config=[0], payload=dict(tile=container, version=0, sync=[])))
+        world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],
+                                   inventory=[], power_links=[pos], enabled=True, health=10.,
+                                   config=[0]))
+        world["tiles"].append(dict(tile, position=outlet, block=289, occupied=[outlet],
+                                   inventory=[], power_links=[], enabled=False, health=10.,
+                                   config=[0]))
         # The east ray meets an insulated wall. The other three batteries
         # must remain in north, west, south scan order in the power module.
         for x, y, block in [(124, 122, 317), (130, 122, 306), (124, 128, 306),
@@ -133,6 +151,8 @@ def main():
                     raise RuntimeError(f"missing incinerator trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK flow client={build} rays=3 " not in text:
                     raise RuntimeError(f"missing pressure and power trace for {build}")
+                if args.mode == "survival" and f"SMOKE_OK unloader client={build} water=40/48 " not in text:
+                    raise RuntimeError(f"missing container transfer trace for {build}")
                 print(text.strip())
     except Exception:
         for path in trial.glob("*.log"):
