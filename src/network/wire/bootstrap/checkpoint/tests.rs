@@ -299,3 +299,76 @@ fn live_additions_keep_rejected_ids_and_free_slots_across_a_checkpoint() {
         assert_eq!(team_unit_count(world, 2, 0), 3);
     }
 }
+
+#[test]
+fn checkpoint_and_slot_resolve_vacancies_and_legacy_ports_before_first_tick() {
+    use crate::network::{
+        buildings::{
+            construction::{block_footprint, dynamic_at},
+            router::Router,
+        },
+        wire::persistence::tile_tests::checkpoint,
+        world::DynamicTile,
+    };
+    let dir = Path::new("target").join(format!("legacy-ports-{}", rand::random::<u64>()));
+    fs::create_dir_all(&dir).unwrap();
+    let save = dir.join("main.json");
+    let raw = source("[]");
+    let world = boot(&save, &raw);
+    let removed = (4 << 16) | 9;
+    let router = (10 << 16) | 8;
+    let unloader = (11 << 16) | 9;
+    let cells = block_footprint(&world, removed, 217).unwrap();
+    world.tiles.insert(
+        removed,
+        DynamicTile {
+            position: removed,
+            occupied: cells.clone(),
+            health: f32::MAX,
+            config: vec![0],
+            ..Default::default()
+        },
+    );
+    for (p, block) in [(router, 267), (unloader + (1 << 16), 270)] {
+        world.tiles.insert(
+            p,
+            DynamicTile {
+                block,
+                team: 1,
+                position: p,
+                occupied: block_footprint(&world, p, block).unwrap(),
+                health: crate::game::content::block_health(block),
+                config: vec![0],
+                ..Default::default()
+            },
+        );
+    }
+    let file = checkpoint(&world);
+    let check = |w: &DynamicWorld| {
+        for &p in &cells {
+            assert!(!w.tile_footprint.contains_key(&p));
+            assert_eq!(dynamic_at(w, p).unwrap().block, 0);
+            if p != removed {
+                assert_eq!(
+                    w.strategy
+                        .indexed_deletions
+                        .read()
+                        .as_ref()
+                        .unwrap()
+                        .get(&p),
+                    Some(&removed)
+                );
+            }
+        }
+        assert_eq!(dynamic_at(w, unloader).unwrap().position, router);
+        for p in [router, unloader + (1 << 16)] {
+            assert!(!Router::uninitialized(&w.tiles.get(&p).unwrap()));
+        }
+    };
+    check(&boot(&file, &raw));
+    let store = WorldStore::new(boot(&save, &raw));
+    slot(&store, &file, &Administration::with_file(dir.join("admin"))).unwrap();
+    check(&store.load());
+    fs::remove_file(file).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}

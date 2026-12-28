@@ -260,11 +260,15 @@ fn router_placement_native_reload_and_reopened_ports_keep_the_proximity_order() 
                             w.tiles.get_mut(p).unwrap().generation = hash;
                         }
                     }
-                    rebuild_footprints(&w);
                     let t = w.tiles.get(&CENTER).unwrap().clone();
                     assert_eq!(t.stored_amount, 1);
                     assert_eq!(t.transport_progress, 0.);
                     assert!(!router::Router::uninitialized(&t));
+                    if hashes.is_some() {
+                        // Loading already indexed the native identities. Recompute
+                        // once with the observed JVM identities substituted above.
+                        router::proximity::initialize(&w, &t, None);
+                    }
                 }
                 let proximity = || {
                     let t = w.tiles.get(&CENTER).unwrap().clone();

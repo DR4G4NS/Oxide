@@ -50,7 +50,7 @@ fn sample_footprint_cells(buf: &mut Vec<u8>, world: &DynamicWorld, cells: &[i32]
 fn restore_vacancy_checkpoint(world: &DynamicWorld) {
     let loaded = checkpoint_roundtrip(world, "vacated-footprint");
     apply_loaded_tiles(world, &loaded);
-    rebuild_footprints(world);
+    assert!(world.strategy.indexed_deletions.read().is_some());
 }
 
 #[test]

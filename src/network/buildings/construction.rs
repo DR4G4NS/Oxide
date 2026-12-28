@@ -1158,22 +1158,23 @@ pub(crate) fn index_world(world: &mut DynamicWorld) {
     world.strategy.base_origins = Some(crate::network::combat::enemy::base_origins(
         &world.base_building_templates,
     ));
-    rebuild_footprints(world);
+    index_footprints(world);
+}
+
+pub(crate) fn rebuild_footprints(world: &DynamicWorld) {
+    index_footprints(world);
+    initialize_proximity(world);
 }
 
 /// Publish a complete origin index before simulating any building. Keep
 /// deletions separate since they hide the original map but do not occupy
 /// a placement site. A checkpoint load can temporarily leave the index
 /// incomplete while the new tiles are installed.
-pub(crate) fn rebuild_footprints(world: &DynamicWorld) {
+pub(crate) fn index_footprints(world: &DynamicWorld) {
     *world.strategy.indexed_deletions.write() = None;
     world.tile_footprint.clear();
     let mut removed = std::collections::HashMap::new();
-    let mut routers = Vec::new();
     for tile in world.tiles.iter() {
-        if super::router::Router::uninitialized(&tile) {
-            routers.push(tile.value().clone());
-        }
         if tile.block == 0 {
             for &cell in &tile.occupied {
                 if cell != tile.position {
@@ -1187,8 +1188,18 @@ pub(crate) fn rebuild_footprints(world: &DynamicWorld) {
         }
     }
     *world.strategy.indexed_deletions.write() = Some(removed);
-    // MSAV and older checkpoints have no ordered proximity. Wait for the
-    // complete footprint index so a neighbouring proxy resolves to its owner.
+}
+
+/// MSAV and older checkpoints have no ordered proximity. Wait until the
+/// complete footprint index and the effective unloader rules are available.
+/// Preserve the saved order and exclusions when restoring a modern checkpoint.
+pub(crate) fn initialize_proximity(world: &DynamicWorld) {
+    let routers: Vec<_> = world
+        .tiles
+        .iter()
+        .filter(|tile| super::router::Router::uninitialized(tile))
+        .map(|tile| tile.value().clone())
+        .collect();
     for tile in routers {
         super::router::proximity::initialize(world, &tile, None);
     }

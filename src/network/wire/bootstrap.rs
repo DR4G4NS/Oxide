@@ -361,7 +361,7 @@ pub(crate) fn prepare_round(
     save_path: PathBuf,
     mode: Option<GameMode>,
 ) -> std::io::Result<DynamicWorld> {
-    prepare_selected_round(
+    let world = prepare_selected_round(
         state,
         network_template,
         map_name,
@@ -369,7 +369,9 @@ pub(crate) fn prepare_round(
         mode,
         None,
         Generation::Raw,
-    )
+    )?;
+    crate::network::buildings::construction::initialize_proximity(&world);
+    Ok(world)
 }
 
 #[derive(Clone, Copy)]
@@ -1008,6 +1010,7 @@ fn switch_match(
     if let Some(admin) = admin.as_ref() {
         apply_wave_rules_overrides(&world, admin);
     }
+    crate::network::buildings::construction::initialize_proximity(&world);
     let rules = world.wave_rules.read().clone();
     let teams = assignment::reload(&old_world, &world, &rules, &sessions);
     let restreamed = sessions.len();

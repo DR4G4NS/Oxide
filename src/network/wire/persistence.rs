@@ -86,13 +86,7 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
         note_building_generation(tile.generation);
         world.tiles.insert(tile.position, tile.value().clone());
     }
-    for tile in world.tiles.iter() {
-        if tile.block != 0 {
-            for &p in &tile.occupied {
-                world.tile_footprint.insert(p, tile.position);
-            }
-        }
-    }
+    crate::network::buildings::construction::index_footprints(world);
     crate::network::combat::enemy::restore_base_buildings(world, &loaded.base_building_health);
     if loaded.core_team_order.is_some() {
         crate::network::buildings::power::restore_saved_links(world);

@@ -103,6 +103,7 @@ fn restore(
         }
     }
     apply_wave_rules_overrides(world, admin);
+    crate::network::buildings::construction::initialize_proximity(world);
     if has_checkpoint {
         *world.enemy_spawns.write() = super::generation::spawns(world, &world.wave_rules.read());
     }
