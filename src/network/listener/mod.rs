@@ -123,7 +123,7 @@ pub use crate::network::wire::persistence::{
     decode_typeio_string, encode_typeio_string, load_tiles, persist_tiles,
 };
 
-pub(crate) use crate::network::outbound::{broadcast, enqueue_outbound, enqueue_outbound_routed};
+pub(crate) use crate::network::outbound::{broadcast, enqueue_outbound};
 pub use crate::network::wire::encode::encode_state_snapshot;
 pub(crate) use crate::network::wire::encode::{
     batch_block_snapshot_entries, block_snapshot_requires_world, coalesce_build_health,

@@ -221,3 +221,63 @@ fn preview_batches_commit_once_on_the_server_clock_and_follow_team_changes() {
         }
     }
 }
+
+#[test]
+fn shared_preview_reaches_only_the_registered_team_over_udp_or_tcp_fallback() {
+    use crate::network::decoders::encode_client_plan_snapshot_received;
+    use std::{
+        net::UdpSocket,
+        sync::{atomic::Ordering, Arc},
+    };
+    use tokio::sync::mpsc;
+    let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+    let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    let registry = Arc::new(dashmap::DashMap::new());
+    let mut queues = Vec::new();
+    for id in 0..5 {
+        let (tx, rx) = mpsc::channel(1);
+        let mut conn = super::handshake_pending("127.0.0.1", tx, mpsc::unbounded_channel().0);
+        if id < 3 {
+            conn.udp_socket = Some(socket.clone());
+            *conn.udp_endpoint.write() = match id {
+                0 => Some(peer.local_addr().unwrap()),
+                1 => None,                             // awaiting RegisterUDP
+                _ => Some("[::1]:9".parse().unwrap()), // cannot send IPv6 on this v4 socket
+            };
+        }
+        registry.insert(id, conn);
+        queues.push(rx);
+    }
+    let frame = encode_client_plan_snapshot_received(17, 4, &[0, 0]).unwrap();
+    let sink: &dyn FrameEmit = &registry;
+    sink.send_to_group(&[0, 1, 2, 3, 500], &frame);
+    let mut received = [0u8; 64];
+    let len = peer.recv(&mut received).unwrap();
+    assert_eq!(&received[..len], &frame[2..]);
+    // Both queue recipients are full for the next call. Preserve their
+    // first frame and count drops independently. Connection 4 is on
+    // another team. It must never receive either frame.
+    sink.send_to_group(
+        &[1, 2, 3],
+        &encode_client_plan_snapshot_received(17, 5, &[0, 0]).unwrap(),
+    );
+    for (id, queue) in queues.iter_mut().enumerate() {
+        let via_tcp = matches!(id, 2 | 3);
+        let conn = registry.get(&(id as i32)).unwrap();
+        assert_eq!(
+            conn.outbound_queued.load(Ordering::Relaxed),
+            u64::from(via_tcp)
+        );
+        assert_eq!(
+            conn.outbound_drops.load(Ordering::Relaxed),
+            u64::from(via_tcp)
+        );
+        assert_eq!(conn.critical_drops.load(Ordering::Relaxed), 0);
+        drop(conn);
+        if via_tcp {
+            assert_eq!(queue.try_recv().unwrap(), frame);
+        }
+        assert!(queue.try_recv().is_err());
+    }
+}

@@ -6,6 +6,7 @@
 //! tick/session coordinators bind the sink after domain mutation.
 
 use dashmap::DashMap;
+use std::borrow::Cow;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tracing::warn;
@@ -24,6 +25,13 @@ pub trait FrameEmit {
         self.broadcast(frame);
     }
     fn enqueue_to(&self, connection_id: i32, frame: Vec<u8>, critical: bool) -> bool;
+    /// One serialized call for a group of peers. A registered datagram
+    /// route can use the borrowed bytes directly.
+    fn send_to_group(&self, targets: &[i32], frame: &[u8]) {
+        for &id in targets {
+            self.enqueue_to(id, frame.to_vec(), false);
+        }
+    }
     fn for_each_connection(&self, visit: &mut dyn FnMut(i32));
     fn connection_ip(&self, connection_id: i32) -> String {
         let _ = connection_id;
@@ -58,6 +66,13 @@ impl FrameEmit for DashMap<i32, PendingConnection> {
             })
             .unwrap_or(false)
     }
+    fn send_to_group(&self, targets: &[i32], frame: &[u8]) {
+        for id in targets {
+            if let Some(connection) = self.get(id) {
+                enqueue_outbound_routed(&connection, frame, false, false);
+            }
+        }
+    }
     fn for_each_connection(&self, visit: &mut dyn FnMut(i32)) {
         for entry in self.iter() {
             visit(*entry.key());
@@ -79,6 +94,9 @@ impl FrameEmit for Arc<DashMap<i32, PendingConnection>> {
     }
     fn enqueue_to(&self, connection_id: i32, frame: Vec<u8>, critical: bool) -> bool {
         self.as_ref().enqueue_to(connection_id, frame, critical)
+    }
+    fn send_to_group(&self, targets: &[i32], frame: &[u8]) {
+        self.as_ref().send_to_group(targets, frame);
     }
     fn for_each_connection(&self, visit: &mut dyn FnMut(i32)) {
         self.as_ref().for_each_connection(visit);
@@ -109,12 +127,13 @@ pub(crate) fn unreliable_body(frame: &[u8]) -> Option<&[u8]> {
 
 /// Only registered ArcNet peers receive game traffic. A TCP-only sink
 /// has no registration phase. A failed UDP send falls back to TCP.
-pub(crate) fn enqueue_outbound_routed(
+fn enqueue_outbound_routed<'a>(
     connection: &PendingConnection,
-    frame: Vec<u8>,
+    frame: impl Into<Cow<'a, [u8]>>,
     critical: bool,
     force_tcp: bool,
 ) -> bool {
+    let frame = frame.into();
     if let Some(socket) = &connection.udp_socket {
         let Some(endpoint) = *connection.udp_endpoint.read() else {
             return false;
@@ -130,12 +149,16 @@ pub(crate) fn enqueue_outbound_routed(
     queue_tcp(connection, frame, critical)
 }
 
-pub(crate) fn queue_tcp(connection: &PendingConnection, frame: Vec<u8>, critical: bool) -> bool {
+pub(crate) fn queue_tcp<'a>(
+    connection: &PendingConnection,
+    frame: impl Into<Cow<'a, [u8]>>,
+    critical: bool,
+) -> bool {
     match connection.outbound.try_reserve() {
         Ok(slot) => {
             // Account for the frame before the writer can receive it.
             connection.outbound_queued.fetch_add(1, Ordering::Relaxed);
-            slot.send(frame);
+            slot.send(frame.into().into_owned());
             true
         }
         Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
@@ -156,7 +179,7 @@ pub(crate) fn queue_tcp(connection: &PendingConnection, frame: Vec<u8>, critical
 
 pub(crate) fn broadcast(connections: &DashMap<i32, PendingConnection>, frame: Vec<u8>) {
     for connection in connections.iter() {
-        enqueue_outbound_routed(connection.value(), frame.clone(), false, false);
+        enqueue_outbound_routed(connection.value(), frame.as_slice(), false, false);
     }
 }
 
@@ -167,7 +190,7 @@ pub(crate) fn enqueue_broadcast_critical(
     frame: Vec<u8>,
 ) {
     for connection in connections.iter() {
-        enqueue_outbound_routed(connection.value(), frame.clone(), true, true);
+        enqueue_outbound_routed(connection.value(), frame.as_slice(), true, true);
     }
 }
 
@@ -195,7 +218,7 @@ pub(crate) fn forward_call(
     );
     for entry in connections.iter() {
         if !omit_sender || *entry.key() != sender {
-            enqueue_outbound_routed(entry.value(), frame.clone(), false, false);
+            enqueue_outbound_routed(entry.value(), frame.as_slice(), false, false);
         }
     }
 }

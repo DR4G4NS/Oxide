@@ -95,9 +95,7 @@ impl Clock {
                 }
             }
             for frame in &frames {
-                for &target in &recipients {
-                    out.enqueue_to(target, frame.clone(), false);
-                }
+                out.send_to_group(&recipients, frame);
             }
         }
         Ok(())
