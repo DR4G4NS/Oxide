@@ -140,19 +140,24 @@ pub(crate) fn drive(
 /// The native save restores the provider even when the aircraft has
 /// negative health. It already moved once under the wreck's own drag.
 pub(super) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUnit, dt: f32) {
-    if unit_stats(u.unit_type).is_some_and(|s| {
-        matches!(
-            s.wave_ai,
-            WaveAI::Flying | WaveAI::FlyingFollow | WaveAI::Defender
-        ) || s.wave_ai == WaveAI::Builder
-            && crate::network::units::controller::builder_uses_wave_ai(world, u.team)
-    }) {
-        update(world, out, &mut Lanes::new(world), u, dt, true);
-    } else {
-        steering::visuals(world, u, None, dt);
-        if unit_stats(u.unit_type).is_some_and(|s| s.wave_ai == WaveAI::Cargo) {
+    let Some(stats) = unit_stats(u.unit_type) else {
+        return;
+    };
+    match stats.wave_ai {
+        WaveAI::Builder
+            if !crate::network::units::controller::builder_uses_wave_ai(world, u.team) =>
+        {
+            crate::network::simulation::units::builder::descending(world, out, u, dt);
+        }
+        WaveAI::Flying | WaveAI::FlyingFollow | WaveAI::Defender | WaveAI::Builder => {
+            update(world, out, &mut Lanes::new(world), u, dt, true);
+        }
+        WaveAI::Cargo => {
+            steering::visuals(world, u, None, dt);
             crate::network::units::cargo::descending(world, out, u, dt);
         }
+        WaveAI::No => {}
+        _ => steering::visuals(world, u, None, dt),
     }
 }
 

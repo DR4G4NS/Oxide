@@ -148,6 +148,18 @@ pub(crate) fn restore_falls(w: &DynamicWorld, checkpoint: Option<Vec<Fall>>) {
             continue;
         };
         w.clear_unit_runtime(id);
+        // A core builder acquires its defense clock on read, before
+        // the first controller step. A lazy fallback sets its own phase.
+        if flight.controller_active
+            && !flight.orphan
+            && unit_stats(unit.unit_type)
+                .is_some_and(|s| s.wave_ai == crate::game::unit_types::WaveAI::Builder)
+            && !crate::network::units::unit_uses_command_ai(Some(w), &unit)
+        {
+            let mut arms = crate::state::weapons::Armament::new(unit.unit_type);
+            arms.tracking.scan_time = *w.game_state.simulation_time.read();
+            w.game_state.extras.weapons.insert(id, arms);
+        }
         super::super::fall(w, &NOOP, &unit, unit.spawned_by_core);
         if let Some(wreck) = w.game_state.extras.destruction.lock().wrecks.last_mut() {
             debug_assert_eq!(wreck.unit.id, id);

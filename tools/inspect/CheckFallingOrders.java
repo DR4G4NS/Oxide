@@ -117,6 +117,17 @@ public final class CheckFallingOrders {
             }
         }
         if(!failures.isEmpty())throw new AssertionError(String.join("\n",failures));
+        if(cases!=102||ticks!=4998||missiles!=10||tracking!=1267||leaders!=96||
+            CheckFallingSave.bodies!=11098||CheckFallingSave.replicated!=11098||
+            CheckFallingSave.mounts!=10633||CheckFallingSave.shooting!=5296)
+            throw new AssertionError("incomplete wave trace");
+        for(int kind:new int[]{35,36,37,58,59,60}){
+            for(int path=10;path<14;path++){
+                try{run(dir,kind,path);}
+                catch(AssertionError error){failures.add(error.getMessage());}
+            }
+        }
+        if(!failures.isEmpty())throw new AssertionError(String.join("\n",failures));
         System.out.println("OK falling orders build="+Version.buildString()+" cases="+cases+
             " ticks="+ticks+" attacks="+attacks+" queued="+queued+
             " missiles="+missiles+" bodies="+CheckFallingSave.bodies+" syncs="+CheckFallingSave.replicated+

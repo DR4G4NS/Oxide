@@ -20,8 +20,7 @@ fn request(id: i32, foe: i32, path: u8) -> CommandUnitsRequest {
 
 fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
     let (mut base, _) = test_world();
-    let wave = path >= 7;
-    let team = if wave { 2 } else { 1 };
+    let team = if path >= 7 { 2 } else { 1 };
     base.floors.fill(33);
     {
         let mut r = base.wave_rules.write();
@@ -30,13 +29,50 @@ fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
         r.unit_crash_damage_multiplier = 0.;
         r.damage_explosions = false;
         r.env = 1;
-        if wave {
-            r.waves_enabled = true;
+        if path >= 7 {
+            r.waves_enabled = path <= 9 || path == 12;
             r.wave_team = team;
+            if path >= 10 {
+                r.attack_mode = true;
+                let rules = r.team_rules.entry(team).or_default();
+                rules.rts_ai = path == 12;
+                rules.prebuild_ai = path == 13;
+            }
         }
     }
+    if path >= 11 {
+        use crate::network::{
+            buildings::construction::block_footprint,
+            world::{register_team_core, DynamicTile, TeamCore},
+        };
+        let position = (32 << 16) | 32;
+        let health = crate::game::content::block_health(339);
+        let occupied = block_footprint(&base, position, 339).unwrap();
+        register_team_core(
+            &base,
+            team,
+            TeamCore {
+                position,
+                block: 339,
+                health,
+                max_health: health,
+            },
+        );
+        base.tiles.insert(
+            position,
+            DynamicTile {
+                position,
+                block: 339,
+                health,
+                team,
+                enabled: true,
+                occupied,
+                ..Default::default()
+            },
+        );
+    }
     let id = spawn_unit_world(&base, kind, team, 80., 160., 90.).unwrap();
-    let x = if matches!(path, 2 | 6 | 7 | 9) {
+    let x = if matches!(path, 2 | 6 | 7 | 9..=13) {
         170.
     } else {
         275.
@@ -180,4 +216,11 @@ fn native_falls_resume_position_and_attack_orders_until_impact() {
         }
     }
     assert_eq!(wave, 2940);
+    let mut builders = 0;
+    for kind in [35, 36, 37, 58, 59, 60] {
+        for path in 10..14 {
+            builders += run(dir.as_deref(), kind, path);
+        }
+    }
+    assert_eq!(builders, 1176);
 }

@@ -377,20 +377,42 @@ fn drive(
     mode: BuilderMode,
     dt: f32,
 ) -> bool {
+    step(world, out, &mut snapshot.clone(), mode, dt, false)
+}
+
+pub(crate) fn descending(world: &DynamicWorld, out: &dyn FrameEmit, u: &mut EnemyUnit, dt: f32) {
+    let mode = if prebuilding(world, u) {
+        BuilderMode::Prebuild
+    } else {
+        BuilderMode::Core
+    };
+    step(world, out, u, mode, dt, true);
+}
+
+/// Live builders move before contributing to a plan. A native descent
+/// reaches the same controller after its own movement and drag update.
+fn step(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    u: &mut EnemyUnit,
+    mode: BuilderMode,
+    dt: f32,
+    descending: bool,
+) -> bool {
     let core = mode == BuilderMode::Core;
     let prebuild = mode == BuilderMode::Prebuild;
-    if !snapshot.update_building && !core && !prebuild {
+    if !u.update_building && !core && !prebuild {
         return false;
     }
-    let Some(stats) = unit_stats(snapshot.unit_type) else {
+    let Some(stats) = unit_stats(u.unit_type) else {
         return false;
     };
     let controls = &world.game_state.extras.builders;
-    let previous = controls.get(&snapshot.id).map(|s| *s);
+    let previous = controls.get(&u.id).map(|s| *s);
     let state = previous.filter(|s| s.mode == mode);
     let now = *world.game_state.simulation_time.read();
     if prebuild && state.is_none() {
-        prebuild::initialize(world, snapshot, now);
+        prebuild::initialize(world, u, now);
     }
     let mut state = state.unwrap_or(BuilderState {
         mode,
@@ -401,51 +423,53 @@ fn drive(
             state.prebuild.beam = last.prebuild.beam;
         }
     }
-    let hold = !core && unit_has_stance(world, snapshot.id, 6);
+    let hold = !core && unit_has_stance(world, u.id, 6);
     let unlimited = work::unrestricted(world);
-    let mut u = snapshot.clone();
-    let drag = terrain_drag(world, &u);
-    integrate_world_velocity(world, out, &mut u, dt, drag);
-    let built = contribute(world, out, &mut u, &mut state.credit, dt, unlimited);
+    let before = (u.x, u.y, u.rotation);
+    let had_plans = !u.build_plans.is_empty();
+    if !descending {
+        let drag = terrain_drag(world, u);
+        integrate_world_velocity(world, out, u, dt, drag);
+    }
+    let built = contribute(world, out, u, &mut state.credit, dt, unlimited);
     if prebuild || core {
-        prebuild::advance(world, &u, &mut state.prebuild, dt);
+        prebuild::advance(world, u, &mut state.prebuild, dt);
     }
     if u.elevation >= 0.09 {
-        update_flight_wobble(&mut u, now, dt);
-        preferred(&mut u, unlimited, state.prebuild.beam, dt);
+        update_flight_wobble(u, now, dt);
+        preferred(u, unlimited, state.prebuild.beam, dt);
     }
-    let aim = Defense::prepare(world, &u, now, dt, prebuild);
+    let aim = Defense::prepare(world, u, now, dt, prebuild);
     let ground = !unit_movement(u.unit_type).flying;
-    if !aim.face(&mut u) && ground {
-        preferred(&mut u, unlimited, state.prebuild.beam, dt);
+    if !aim.face(u) && ground {
+        preferred(u, unlimited, state.prebuild.beam, dt);
     }
     let (moving, lost) = if prebuild {
-        (
-            prebuild::act(world, out, &mut u, &mut state, now, dt),
-            false,
-        )
+        (prebuild::act(world, out, u, &mut state, now, dt), false)
     } else {
         u.update_building = true;
-        work_order(world, &mut u, &mut state, hold, unlimited, now, dt)
+        work_order(world, u, &mut state, hold, unlimited, now, dt)
     };
     if u.build_plans.is_empty() {
         state.blueprint = None;
     }
     // Losing the builder we were assisting ends movement for this frame.
     state.boosting = (!lost).then_some(ground && (stats.boost_when_building || moving));
-    waypoint::commit(world, &u);
-    if let Some(mut live) = world.enemies.get_mut(&u.id) {
-        live.build_plans.clone_from(&u.build_plans);
-        live.update_building = u.update_building;
+    if !descending {
+        waypoint::commit(world, u);
+        if let Some(mut live) = world.enemies.get_mut(&u.id) {
+            live.build_plans.clone_from(&u.build_plans);
+            live.update_building = u.update_building;
+        }
     }
     controls.insert(u.id, state);
-    let fired = aim.fire(world, out, &u, !core && unit_has_stance(world, u.id, 1));
+    let fired = aim.fire(world, out, u, !core && unit_has_stance(world, u.id, 1));
     built
         || fired
         || moving
         || !u.build_plans.is_empty()
-        || u.build_plans != snapshot.build_plans
-        || (u.x, u.y, u.rotation) != (snapshot.x, snapshot.y, snapshot.rotation)
+        || had_plans
+        || (u.x, u.y, u.rotation) != before
 }
 
 fn work_order(
