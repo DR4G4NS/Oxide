@@ -1,5 +1,6 @@
 import java.io.ByteArrayOutputStream;
-import java.lang.reflect.Field;
+import mindustry.gen.Unit;
+import mindustry.gen.Player;
 import java.nio.ByteBuffer;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -108,47 +109,41 @@ public final class SmokeJoin1597 {
             throw new AssertionError("client cannot load the complete world", error);
         }
     }
-    static final Field ENTITY_PACKET_DATA;
+    /** Read complete Syncc batches, including unrelated players, units,
+     * weather and puddles. Every record must consume its own wire layout. */
+    static final class Entities {
+        final java.util.Map<Integer,Unit> units = new java.util.LinkedHashMap<>();
+        final java.util.Map<Integer,Player> players = new java.util.LinkedHashMap<>();
 
-    static {
-        try {
-            ENTITY_PACKET_DATA = EntitySnapshotCallPacket.class.getDeclaredField("DATA");
-            ENTITY_PACKET_DATA.setAccessible(true);
-        } catch (ReflectiveOperationException error) {
-            throw new ExceptionInInitializerError(error);
+        Entities(EntitySnapshotCallPacket packet) {
+            try {
+                packet.handled();
+                var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.data));
+                var read = arc.util.io.Reads.get(in);
+                for (int i = 0; i < packet.amount; i++) {
+                    int id = in.readInt();
+                    var entity = (mindustry.gen.Syncc)mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get();
+                    entity.id(id);
+                    entity.readSync(read);
+                    entity.snapSync();
+                    if (entity instanceof Unit unit) {
+                        if (units.put(id, unit) != null) throw new AssertionError("duplicate unit " + id);
+                        // Resolve Player.unit through the same registry as the client.
+                        if (unit.spawnedByCore && mindustry.gen.Groups.unit.getByID(id) == null)
+                            mindustry.gen.Groups.unit.add(unit);
+                    } else if (entity instanceof Player player) {
+                        if (players.put(id, player) != null) throw new AssertionError("duplicate player " + id);
+                    }
+                }
+                if (in.available() != 0) throw new AssertionError("trailing sync bytes " + in.available());
+            } catch (Exception error) {
+                throw new AssertionError("invalid entity snapshot", error);
+            }
         }
-    }
 
-    private static Integer firstUnitId(EntitySnapshotCallPacket packet) {
-        try {
-            byte[] payload = (byte[])ENTITY_PACKET_DATA.get(packet);
-            if (payload.length < 8) return null;
-            ByteBuffer input = ByteBuffer.wrap(payload);
-            int amount = input.getShort();
-            int dataLength = input.getShort() & 0xffff;
-            if (amount <= 0 || dataLength < 5 || dataLength > input.remaining()) return null;
-            return input.getInt();
-        } catch (IllegalAccessException error) {
-            throw new RuntimeException(error);
-        }
-    }
-
-    private static boolean movedAfterRespawn(EntitySnapshotCallPacket packet, int id) {
-        try {
-            var bytes = (byte[])ENTITY_PACKET_DATA.get(packet);
-            var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
-            if (in.readUnsignedShort() != 2 || in.readUnsignedShort() != in.available()
-                    || in.readInt() != id) return false;
-            if (!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Unit unit))
-                return false;
-            unit.id = id;
-            unit.readSync(arc.util.io.Reads.get(in));
-            unit.snapSync();
-            int playerId = in.readInt();
-            if (Boolean.getBoolean("smoke.events")) System.out.println("replacement " + id + " at " + unit.x + "," + unit.y + " player " + playerId + " expected " + Vars.player.id);
-            return playerId == Vars.player.id && unit.x == 328f && unit.y == 800f;
-        } catch (Exception error) {
-            throw new AssertionError("invalid respawn snapshot", error);
+        Unit ship(Player player) {
+            if (player == null || player.unit() == null) return null;
+            return units.get(player.unit().id);
         }
     }
 
@@ -326,23 +321,11 @@ public final class SmokeJoin1597 {
         int[] original;
         int roleStage;
 
-        void roles(EntitySnapshotCallPacket packet) {
+        void roles(Entities entities) {
             if (roleStage == 3 || failure != null) return;
             try {
-                var bytes = (byte[]) ENTITY_PACKET_DATA.get(packet);
-                var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
-                if (in.readUnsignedShort() != 2 || in.readUnsignedShort() != in.available()) return;
-                int id = in.readInt();
-                if (!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Unit unit)) return;
-                unit.id = id;
-                var read = arc.util.io.Reads.get(in);
-                unit.readSync(read);
-                int playerId = in.readInt();
-                if (playerId != Vars.player.id) return;
-                if (!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Player player)) return;
-                player.id = playerId;
-                player.readSync(read);
-                if (in.available() != 0) throw new AssertionError("extra player data");
+                var player = entities.players.get(Vars.player.id);
+                if (player == null || entities.ship(player) == null) return;
                 if (player.admin == (roleStage == 1)) {
                     System.out.println("ROLE_MATCH " + roleStage + " admin=" + player.admin);
                     roleStage++;
@@ -517,22 +500,15 @@ public final class SmokeJoin1597 {
         volatile Throwable failure;
         volatile String observed = "no unit frame";
 
-        void accept(Connection connection, EntitySnapshotCallPacket packet) {
+        void accept(Connection connection, Entities entities) {
             try {
-                var bytes = (byte[])ENTITY_PACKET_DATA.get(packet);
-                var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
-                int count = in.readUnsignedShort();
-                int length = in.readUnsignedShort();
-                if (count != 1 || length != in.available() || in.readInt() != 3_000_000) return;
-                int classId = in.readUnsignedByte();
-                var unit = mindustry.content.UnitTypes.dagger.create(mindustry.game.Team.sharded);
-                if (classId != unit.classId()) throw new AssertionError("unexpected unit class " + classId);
-                unit.id = 3_000_000;
-                unit.readSync(arc.util.io.Reads.get(in));
-                unit.snapSync();
+                var unit = entities.units.get(3_000_000);
+                if (unit == null) return;
+                var expected = mindustry.content.UnitTypes.dagger.create(mindustry.game.Team.sharded);
+                if (unit.classId() != expected.classId()) throw new AssertionError("unexpected unit class");
                 observed = unit.controller().getClass().getSimpleName() + " flag=" + unit.flag
                     + " player=" + Vars.player.id + " team=" + unit.team + " x=" + unit.x;
-                if (in.available() != 0 || unit.type != mindustry.content.UnitTypes.dagger)
+                if (unit.type != mindustry.content.UnitTypes.dagger)
                     throw new AssertionError("incomplete Dagger frame");
                 if (delayed && requested) {
                     if (!(unit.x>=392f && unit.x<=416f && unit.y==800f) || unit.flag!=37d)
@@ -588,9 +564,8 @@ public final class SmokeJoin1597 {
                 throw new AssertionError("lost position "+Vars.player.x+","+Vars.player.y);
             loads++;
         }
-        void entity(Connection connection,EntitySnapshotCallPacket packet){
-            Integer unit=firstUnitId(packet);
-            if(loads>1 && unit!=null && unit==2_000_000+connection.getID())traffic[loads-2].countDown();
+        void entity(Connection connection, Entities entities) {
+            if(loads>1 && entities.units.containsKey(2_000_000+connection.getID()))traffic[loads-2].countDown();
         }
         void request(Connection connection,int id){
             connection.sendTCP(snapshot(connection,id,0));
@@ -623,15 +598,11 @@ public final class SmokeJoin1597 {
         volatile boolean refresh;
         volatile mindustry.gen.Unit last;
 
-        void entity(EntitySnapshotCallPacket packet){
+        void entity(Entities entities){
             if(id==0 || refresh)return;
             try{
-                var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream((byte[])ENTITY_PACKET_DATA.get(packet)));
-                if(in.readUnsignedShort()!=2 || in.readUnsignedShort()!=in.available() || in.readInt()!=id)return;
-                var unit=(mindustry.gen.Unit)mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get();
-                unit.id=id;
-                unit.readSync(arc.util.io.Reads.get(in));
-                unit.snapSync();
+                var unit=entities.units.get(id);
+                if(unit==null)return;
                 if(unit.type!=mindustry.content.UnitTypes.evoke || !unit.spawnedByCore || unit.team!=Vars.player.team())
                     throw new AssertionError("unexpected ship "+unit);
                 if(mindustry.gen.Groups.unit.getByID(id)==null)mindustry.gen.Groups.unit.add(unit);
@@ -733,17 +704,14 @@ public final class SmokeJoin1597 {
         volatile String last="waiting for a unit";
         volatile mindustry.world.blocks.storage.CoreBlock.CoreBuild core;
 
-        void entity(EntitySnapshotCallPacket packet) {
+        void entity(Entities entities) {
             if(far==null || cargo.getCount()==0)return;
             try{
-                var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(
-                    (byte[])ENTITY_PACKET_DATA.get(packet)));
-                if(in.readUnsignedShort()!=2 || in.readUnsignedShort()!=in.available() || in.readInt()!=unitId)return;
-                var u=(mindustry.gen.Unit)mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get();
-                u.id=unitId;
-                u.readSync(arc.util.io.Reads.get(in));
-                u.snapSync();
-                if(mindustry.gen.Groups.unit.getByID(u.id)==null)mindustry.gen.Groups.unit.add(u);
+                var u=entities.units.get(unitId);
+                if (u == null) {
+                    last = "looking for " + unitId + " in " + entities.units.keySet();
+                    return;
+                }
                 last=u.type+" pos="+u.x+","+u.y+" tile="+u.mineTile+" stack="+u.stack;
                 if(u.mineTile==far && u.stack.item==far.drop()){
                     high=Math.max(high,u.stack.amount);
@@ -868,40 +836,26 @@ public final class SmokeJoin1597 {
         final CountDownLatch ready = new CountDownLatch(1), builderReleased = new CountDownLatch(1);
         int firingUnit;
         final boolean sandbox;
-        final java.util.Map<Integer,mindustry.gen.Unit> units=new java.util.HashMap<>();
+        final java.util.Map<Integer,Integer> kinds=new java.util.HashMap<>();
         Mixed(boolean sandbox){this.sandbox=sandbox;}
         volatile Throwable failure;
         volatile String last = "no player snapshot";
         static final String text = "Ωxide 🌋";
 
-        void accept(EntitySnapshotCallPacket packet) {
+        void accept(Entities entities) {
             if (builderReleased.getCount()==0) return;
+            for (var player : entities.players.values()) {
+                var unit = entities.ship(player);
+                if (unit != null) observe(unit, player);
+            }
+        }
+
+        void observe(Unit unit, Player player) {
             try {
-                var bytes=(byte[])ENTITY_PACKET_DATA.get(packet);
-                var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
-                if(in.readUnsignedShort()!=2 || in.readUnsignedShort()!=in.available()) return;
-                int id=in.readInt();
-                var read=arc.util.io.Reads.get(in);
-                int kind=in.readUnsignedByte();
-                var unit=units.get(id);
-                if(unit==null){
-                    if(!(mindustry.gen.EntityMapping.map(kind).get() instanceof mindustry.gen.Unit next)) return;
-                    unit=next;
-                    units.put(id,unit);
-                }
-                // Local prediction deliberately ignores incoming mount and
-                // queue fields. On the sender, inspect the same bytes as an
-                // initialized observer with no local controller attached.
-                if(unit.isLocal())unit=unit.type.create(unit.team);
-                if(unit.classId()!=kind)throw new AssertionError("changed unit class");
-                unit.id=id;
-                unit.readSync(read);
-                unit.snapSync();
-                int playerId=in.readInt();
-                if(!(mindustry.gen.EntityMapping.map(in.readUnsignedByte()).get() instanceof mindustry.gen.Player player)) return;
-                player.id=playerId;
-                player.readSync(read);
-                if(in.available()!=0) throw new AssertionError("extra player data "+in.available());
+                int id=unit.id;
+                int kind=unit.classId();
+                if(kinds.getOrDefault(id,kind)!=kind)throw new AssertionError("changed unit class");
+                kinds.put(id,kind);
                 if(building.getCount()==0){
                     if(id==firingUnit && !player.shooting && !unit.updateBuilding && unit.plans.isEmpty()){
                         builderReleased.countDown();
@@ -1258,9 +1212,10 @@ public final class SmokeJoin1597 {
                     if (playerSpawns.incrementAndGet() == 2) {
                         playerLifecycle.countDown();
                     }
-                } else if (object instanceof EntitySnapshotCallPacket entities) {
+                } else if (object instanceof EntitySnapshotCallPacket packet) {
                     joinedTraffic.countDown();
                     if (trace != null || campaign!=null) return;
+                    var entities = new Entities(packet);
                     if (operator != null && confirmed.get()) {
                         operator.roles(entities);
                         return;
@@ -1287,8 +1242,10 @@ public final class SmokeJoin1597 {
                         possession.accept(connection, entities);
                         return;
                     }
-                    Integer id = firstUnitId(entities);
-                    if (id == null || !sawPlayerDeath.get() || id == 2_000_000 + connection.getID()
+                    var live = entities.ship(entities.players.get(Vars.player.id));
+                    if (live == null) return;
+                    int id = live.id;
+                    if ( !sawPlayerDeath.get() || id == 2_000_000 + connection.getID()
                             || id < 2_500_000 || id >= 3_000_000) return;
                     if (replacementUnit.compareAndSet(-1, id)) {
                         ClientSnapshotCallPacket moved = snapshot(connection, 500, 0);
@@ -1297,7 +1254,7 @@ public final class SmokeJoin1597 {
                         moved.viewX = 328f;
                         connection.sendUDP(moved);
                     } else if (replacementUnit.get() == id && respawnMovement.getCount() > 0
-                            && movedAfterRespawn(entities, id)) {
+                            && live.x == 328f && live.y == 800f) {
                         respawnMovement.countDown();
                     }
                 } else if (router != null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {

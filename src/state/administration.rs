@@ -77,6 +77,8 @@ struct PersistedAdminData {
     map_index: usize,
     #[serde(default = "default_round_wait_ticks")]
     round_wait_ticks: u32,
+    #[serde(default = "default_snapshot_interval")]
+    snapshot_interval: i32,
     #[serde(default)]
     rules_overrides: HashMap<String, serde_json::Value>,
     #[serde(default = "default_shuffle_mode")]
@@ -88,6 +90,11 @@ struct PersistedAdminData {
     kicked_ips: Vec<(String, u64)>,
     #[serde(default)]
     last_kicked: Vec<(String, u64)>,
+}
+
+/// Keep the historical 20 Hz Oxide default when reading earlier saves.
+pub(crate) const fn default_snapshot_interval() -> i32 {
+    50
 }
 
 fn default_shuffle_mode() -> String {
@@ -161,6 +168,7 @@ pub struct Administration {
     /// default: `Config.roundExtraTime` = 12 s (ServerControl.java:94),
     /// i.e. 720 ticks at 60 tps. Zero is a valid value (no wait).
     round_wait_ticks: Arc<RwLock<u32>>,
+    snapshot_interval: tokio::sync::watch::Sender<i32>,
     /// Global rule overrides applied on world load regardless of map
     /// (official `rules` command backed by `Core.settings` "globalrules").
     rules_overrides: Arc<RwLock<HashMap<String, serde_json::Value>>>,
@@ -247,6 +255,7 @@ impl Administration {
             next_map: Arc::default(),
             map_index: Arc::new(RwLock::new(0)),
             round_wait_ticks: Arc::new(RwLock::new(720)),
+            snapshot_interval: tokio::sync::watch::Sender::new(default_snapshot_interval()),
             rules_overrides: Arc::new(RwLock::new(HashMap::new())),
             action_filters: Arc::new(RwLock::new(Vec::new())),
             interact_rates: Arc::new(DashMap::new()),
@@ -902,6 +911,19 @@ impl Administration {
         self.shuffle_mode.read().clone()
     }
 
+    pub fn snapshot_interval(&self) -> i32 {
+        *self.snapshot_interval.borrow()
+    }
+
+    pub(crate) fn snapshot_changes(&self) -> tokio::sync::watch::Receiver<i32> {
+        self.snapshot_interval.subscribe()
+    }
+
+    pub fn set_snapshot_interval(&self, millis: i32) {
+        self.snapshot_interval.send_replace(millis);
+        self.persist_quiet();
+    }
+
     pub fn set_round_wait_ticks(&self, ticks: u32) {
         *self.round_wait_ticks.write() = ticks;
         self.persist_quiet();
@@ -1044,6 +1066,7 @@ impl Administration {
         *self.map_list.write() = data.map_list;
         *self.map_index.write() = data.map_index;
         *self.round_wait_ticks.write() = data.round_wait_ticks;
+        self.snapshot_interval.send_replace(data.snapshot_interval);
         *self.rules_overrides.write() = data.rules_overrides;
         *self.shuffle_mode.write() = data.shuffle_mode;
         // M4: restore kick cooldowns (persisted as millis-since-epoch
@@ -1104,6 +1127,7 @@ impl Administration {
             map_list: self.map_list(),
             map_index: self.map_index(),
             round_wait_ticks: self.round_wait_ticks(),
+            snapshot_interval: self.snapshot_interval(),
             rules_overrides: self.rules_overrides.read().clone(),
             shuffle_mode: self.shuffle_mode(),
             kicked_ips: {
@@ -1474,6 +1498,7 @@ mod tests {
         {
             let admin = Administration::with_file(path.clone());
             admin.set_server_name("Test Arena");
+            admin.set_snapshot_interval(200);
             admin.set_server_description("desc with spaces");
             admin.set_server_build(159);
             admin.set_server_version_type("custom");
@@ -1484,6 +1509,7 @@ mod tests {
         }
         let reloaded = Administration::with_file(path.clone());
         assert_eq!(reloaded.server_name(), "Test Arena");
+        assert_eq!(reloaded.snapshot_interval(), 200);
         assert_eq!(reloaded.server_description(), "desc with spaces");
         assert_eq!(reloaded.server_build(), 159);
         assert_eq!(reloaded.server_version_type(), "custom");

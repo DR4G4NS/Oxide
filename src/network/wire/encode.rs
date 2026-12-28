@@ -547,6 +547,21 @@ pub(super) fn player_for_view(
     world: Option<&DynamicWorld>,
     viewer: &mut super::visibility::View,
 ) -> std::io::Result<Vec<u8>> {
+    let mut batch = super::snapshots::Entities::single_player();
+    append_player(player, combat, world, viewer, &mut batch)?;
+    Ok(batch
+        .finish()?
+        .pop()
+        .expect("player sync always writes a player"))
+}
+
+pub(super) fn append_player(
+    player: &SessionPlayer,
+    combat: Option<&PlayerCombatState>,
+    world: Option<&DynamicWorld>,
+    viewer: &mut super::visibility::View,
+    batch: &mut super::snapshots::Entities,
+) -> std::io::Result<()> {
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
 
@@ -590,7 +605,7 @@ pub(super) fn player_for_view(
         },
         |state| state.health,
     );
-    let mut entities = Vec::new();
+    let entities = &mut batch.data;
 
     // UnitEntityLegacyAlpha/Beta/Gamma share UnitEntity.writeSync (ASTRA C07).
     let send_avatar = core_controlled
@@ -620,7 +635,7 @@ pub(super) fn player_for_view(
         entities.write_bool(player.shooting && health > 0.0)?;
         entities.write_i(player.mining_position.unwrap_or(-1))?;
         write_unit_mounts(
-            &mut entities,
+            entities,
             world,
             player.unit_id,
             core_content_id,
@@ -632,10 +647,10 @@ pub(super) fn player_for_view(
             let hold = combat.map_or(&[][..], |state| state.payloads.as_slice());
             entities.write_i(hold.len() as i32)?;
             for carried in hold {
-                write_carried_payload(&mut entities, carried)?;
+                write_carried_payload(entities, carried)?;
             }
         }
-        write_unit_plans_queue(&mut entities, &player_builder_plans(player, world), true)?;
+        write_unit_plans_queue(entities, &player_builder_plans(player, world), true)?;
         entities.write_f(player.rotation)?;
         entities.write_f(shield)?;
         entities.write_bool(true)?; // spawned by core
@@ -645,7 +660,7 @@ pub(super) fn player_for_view(
         entities.write_i(carried_amount)?;
         if let Some(state) = combat {
             crate::network::units::unit_fields::write_statuses(
-                &mut entities,
+                entities,
                 &state.statuses,
                 state.status_effect,
                 state.status_duration,
@@ -662,25 +677,16 @@ pub(super) fn player_for_view(
         entities.write_f(world_y)?;
     }
 
+    if send_avatar {
+        batch.complete()?;
+    }
+    let entities = &mut batch.data;
     // Player / Syncc.writeSync.
     entities.write_i(player.id)?;
     entities.write_b(PLAYER_CLASS_ID)?;
-    write_player_body(
-        &mut entities,
-        player,
-        team,
-        health,
-        (world_x, world_y),
-        false,
-    )?;
+    write_player_body(entities, player, team, health, (world_x, world_y), false)?;
 
-    let data_len = i16::try_from(entities.len())
-        .map_err(|_| Error::new(ErrorKind::InvalidData, "entity snapshot is too large"))?;
-    let mut payload = Vec::with_capacity(entities.len() + 4);
-    payload.write_s(if send_avatar { 2 } else { 1 })?;
-    payload.write_s(data_len)?; // TypeIO.writeBytes
-    payload.extend_from_slice(&entities);
-    Ok(payload)
+    batch.complete()
 }
 
 /// Official NetServer.maxSnapshotSize: entity sync data is flushed into
@@ -705,12 +711,17 @@ pub(crate) fn encode_enemy_entity_snapshots_visible_to(
     world: &DynamicWorld,
     viewer_team: Option<u8>,
 ) -> std::io::Result<Vec<Vec<u8>>> {
-    units_for_view(world, &mut super::visibility::View::new(world, viewer_team))
+    units_for_view(
+        world,
+        &mut super::visibility::View::new(world, viewer_team),
+        super::snapshots::Entities::default(),
+    )
 }
 
 pub(super) fn units_for_view(
     world: &DynamicWorld,
     viewer: &mut super::visibility::View,
+    mut batch: super::snapshots::Entities,
 ) -> std::io::Result<Vec<Vec<u8>>> {
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
@@ -736,12 +747,9 @@ pub(super) fn units_for_view(
     let fires = world.puddles.fire_snapshot();
     let weather = world.game_state.extras.weather.read().entries.clone();
     if enemies.is_empty() && puddles.is_empty() && fires.is_empty() && weather.is_empty() {
-        return Ok(Vec::new());
+        return batch.finish();
     }
     let (core_x, core_y) = core_world(world);
-    let mut payloads = Vec::new();
-    let mut entities = Vec::with_capacity(96);
-    let mut batch_count = 0usize;
     for enemy in enemies {
         let controlling_player = controlling_session_for_unit(world, enemy.id);
         if viewer.hide_unit(world, &enemy, controlling_player.as_ref()) {
@@ -787,11 +795,11 @@ pub(super) fn units_for_view(
                 .map(|(_, x, y)| (x, y))
                 .unwrap_or((enemy.x, enemy.y))
         };
-        entities.write_i(enemy.id)?;
-        entities.write_b(enemy.entity_class)?;
+        batch.data.write_i(enemy.id)?;
+        batch.data.write_b(enemy.entity_class)?;
         let assist_plan = assist_visual_plan(world, &enemy);
         write_unit_sync(
-            &mut entities,
+            &mut batch.data,
             Some(world),
             &enemy,
             aim_x,
@@ -799,93 +807,30 @@ pub(super) fn units_for_view(
             mining_position,
             assist_plan.as_ref(),
         )?;
-        batch_count += 1;
-        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
-            let data_len = i16::try_from(entities.len())
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-            let amount = i16::try_from(batch_count)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-            let mut payload = Vec::with_capacity(entities.len() + 4);
-            payload.write_s(amount)?;
-            payload.write_s(data_len)?;
-            payload.extend_from_slice(&entities);
-            payloads.push(payload);
-            entities.clear();
-            batch_count = 0;
-        }
+        batch.complete()?;
     }
     // Puddles ride the same batched stream after the units (official
     // Groups.sync iteration; entity order is irrelevant to the client).
     for (position, puddle) in &puddles {
         let (x, y) = puddle.center;
-        entities.write_i(puddle.entity_id)?;
-        entities.write_b(PUDDLE_ENTITY_CLASS_ID)?;
-        write_puddle_sync(&mut entities, puddle, *position, x, y)?;
-        batch_count += 1;
-        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
-            let data_len = i16::try_from(entities.len())
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-            let amount = i16::try_from(batch_count)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-            let mut payload = Vec::with_capacity(entities.len() + 4);
-            payload.write_s(amount)?;
-            payload.write_s(data_len)?;
-            payload.extend_from_slice(&entities);
-            payloads.push(payload);
-            entities.clear();
-            batch_count = 0;
-        }
+        batch.data.write_i(puddle.entity_id)?;
+        batch.data.write_b(PUDDLE_ENTITY_CLASS_ID)?;
+        write_puddle_sync(&mut batch.data, puddle, *position, x, y)?;
+        batch.complete()?;
     }
     for (position, fire) in &fires {
-        entities.write_i(fire.entity_id)?;
-        entities.write_b(FIRE_ENTITY_CLASS_ID)?;
-        write_fire_sync(&mut entities, *position, fire)?;
-        batch_count += 1;
-        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
-            let data_len = i16::try_from(entities.len())
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-            let amount = i16::try_from(batch_count)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-            let mut payload = Vec::with_capacity(entities.len() + 4);
-            payload.write_s(amount)?;
-            payload.write_s(data_len)?;
-            payload.extend_from_slice(&entities);
-            payloads.push(payload);
-            entities.clear();
-            batch_count = 0;
-        }
+        batch.data.write_i(fire.entity_id)?;
+        batch.data.write_b(FIRE_ENTITY_CLASS_ID)?;
+        write_fire_sync(&mut batch.data, *position, fire)?;
+        batch.complete()?;
     }
     for entry in &weather {
-        entities.write_i(entry.entity_id)?;
-        entities.write_b(super::weather::CLASS_ID)?;
-        super::weather::write_sync(&mut entities, entry)?;
-        batch_count += 1;
-        if entities.len() > ENEMY_SNAPSHOT_BATCH_BYTES {
-            let data_len = i16::try_from(entities.len())
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-            let amount = i16::try_from(batch_count)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-            let mut payload = Vec::with_capacity(entities.len() + 4);
-            payload.write_s(amount)?;
-            payload.write_s(data_len)?;
-            payload.extend_from_slice(&entities);
-            payloads.push(payload);
-            entities.clear();
-            batch_count = 0;
-        }
+        batch.data.write_i(entry.entity_id)?;
+        batch.data.write_b(super::weather::CLASS_ID)?;
+        super::weather::write_sync(&mut batch.data, entry)?;
+        batch.complete()?;
     }
-    if batch_count > 0 {
-        let data_len = i16::try_from(entities.len())
-            .map_err(|_| Error::new(ErrorKind::InvalidData, "enemy snapshot is too large"))?;
-        let amount = i16::try_from(batch_count)
-            .map_err(|_| Error::new(ErrorKind::InvalidData, "too many enemy entities"))?;
-        let mut payload = Vec::with_capacity(entities.len() + 4);
-        payload.write_s(amount)?;
-        payload.write_s(data_len)?;
-        payload.extend_from_slice(&entities);
-        payloads.push(payload);
-    }
-    Ok(payloads)
+    batch.finish()
 }
 
 /// `mindustry.gen.Puddle.classId()` in desktop.jar 158.1 (EntityMapping

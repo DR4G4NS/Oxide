@@ -24,7 +24,7 @@ pub(crate) enum Scope<'a> {
 
 #[derive(Default)]
 pub(crate) struct View {
-    team: Option<u8>,
+    pub(super) team: Option<u8>,
     hidden: Vec<i32>,
 }
 
@@ -166,8 +166,16 @@ pub(crate) fn frames(
     team: Option<u8>,
     scope: Scope<'_>,
 ) -> Result<Vec<(u8, Vec<u8>)>> {
-    let mut view = View::new(world, team);
+    visible_frames(world, View::new(world, team), scope)
+}
+
+pub(super) fn visible_frames(
+    world: &DynamicWorld,
+    mut view: View,
+    scope: Scope<'_>,
+) -> Result<Vec<(u8, Vec<u8>)>> {
     let mut result = Vec::new();
+    let mut batch = super::snapshots::Entities::default();
     match scope {
         Scope::Single(player, combat) => {
             result.push((
@@ -180,16 +188,26 @@ pub(crate) fn frames(
             players.sort_unstable_by_key(|s| s.unit_id);
             for player in players {
                 let combat = world.players.get(&player.unit_id).map(|p| p.clone());
-                result.push((
-                    ENTITY_SNAPSHOT_PACKET_ID,
-                    encode::player_for_view(&player, combat.as_ref(), Some(world), &mut view)?,
-                ));
+                if matches!(scope, Scope::All) {
+                    encode::append_player(
+                        &player,
+                        combat.as_ref(),
+                        Some(world),
+                        &mut view,
+                        &mut batch,
+                    )?;
+                } else {
+                    result.push((
+                        ENTITY_SNAPSHOT_PACKET_ID,
+                        encode::player_for_view(&player, combat.as_ref(), Some(world), &mut view)?,
+                    ));
+                }
             }
         }
         Scope::Units => {}
     }
     if matches!(scope, Scope::Units | Scope::All) {
-        for payload in encode::units_for_view(world, &mut view)? {
+        for payload in encode::units_for_view(world, &mut view, batch)? {
             result.push((ENTITY_SNAPSHOT_PACKET_ID, payload));
         }
     }

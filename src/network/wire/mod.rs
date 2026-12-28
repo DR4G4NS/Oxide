@@ -3,6 +3,7 @@
 
 pub(crate) mod calls;
 pub(crate) mod encode;
+pub(crate) mod snapshots;
 pub(crate) mod visibility;
 pub(crate) mod weather;
 pub(crate) use encode::{

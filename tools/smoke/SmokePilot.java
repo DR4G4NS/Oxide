@@ -165,33 +165,14 @@ final class SmokePilot {
         ready=true;
         notifyAll();
     }
-    synchronized void entity(EntitySnapshotCallPacket packet){
+    synchronized void entity(SmokeJoin1597.Entities entities){
         if(!ready||problem!=null)return;
         try{
-            byte[] body=(byte[])SmokeJoin1597.ENTITY_PACKET_DATA.get(packet);
-            var in=new DataInputStream(new ByteArrayInputStream(body));
-            int count=in.readUnsignedShort();
-            if((count!=1&&count!=2)||in.readUnsignedShort()!=in.available())return;
-            var read=Reads.get(in);
-            Unit ship=null;
-            if(count==2){
-                int id=in.readInt(),kind=in.readUnsignedByte();
-                if(!(EntityMapping.map(kind).get() instanceof Unit unit))return;
-                ship=unit;
-                ship.id=id;
-                ship.readSync(read);
-                ship.snapSync();
-            }
-            int id=in.readInt();
-            if(rejoining && (id==departed || ship!=null && ship.id==original))
+            if(rejoining && (entities.players.containsKey(departed) || entities.units.containsKey(original)))
                 throw new AssertionError("retired entity reappeared");
-            if(id!=watch||in.readUnsignedByte()!=Vars.player.classId())return;
-            if(ship!=null&&Groups.unit.getByID(ship.id)==null)Groups.unit.add(ship);
-            var player=Player.create();
-            player.id=watch;
-            player.readSync(read);
-            player.snapSync();
-            if(in.available()!=0)throw new AssertionError("trailing player snapshot bytes");
+            var player=entities.players.get(watch);
+            if(player==null)return;
+            var ship=entities.ship(player);
             var current=player.unit();
             if(rounds && round>0){
                 var core=Vars.world.tile(expected==5?75:40,100).build;

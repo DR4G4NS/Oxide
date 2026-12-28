@@ -869,6 +869,7 @@ impl ConsoleHandler {
             println!("| maxPlayers: {}", self.admin.get_player_limit());
             println!("| strict: {}", self.admin.strict_connections());
             println!("| enableVotekick: {}", self.admin.votekick_enabled());
+            println!("| snapshotInterval: {}", self.admin.snapshot_interval());
             println!("| roundExtraTime: {}", self.admin.round_wait_ticks() / 60);
             for (key, value) in self.admin.limits().entries() {
                 println!("| {key}: {value}");
@@ -878,6 +879,22 @@ impl ConsoleHandler {
             show_all();
             return;
         };
+        if key.eq_ignore_ascii_case("snapshotInterval") {
+            if let Some(value) = value {
+                if let Ok(millis) = value.parse::<i32>() {
+                    self.admin.set_snapshot_interval(millis);
+                    println!("snapshotInterval set to {millis}.");
+                } else {
+                    warn!("Invalid number of milliseconds for snapshotInterval");
+                }
+            } else {
+                println!(
+                    "'snapshotInterval' is currently {}.",
+                    self.admin.snapshot_interval()
+                );
+            }
+            return;
+        }
         if key.eq_ignore_ascii_case("roundExtraTime") {
             if let Some(value) = value {
                 if let Some(ticks) = value
@@ -1565,6 +1582,13 @@ mod tests {
     #[tokio::test]
     async fn config_command_reads_and_writes_runtime_values() {
         let (handler, _rx) = harness("config");
+        assert_eq!(handler.admin.snapshot_interval(), 50);
+        let mut active = handler.admin.snapshot_changes();
+        for (input, expected) in [("200", 200), ("0", 0), ("50", 50), ("2147483648", 50)] {
+            handler.manage_config(Some("snapshotInterval"), Some(input));
+            assert_eq!(handler.admin.snapshot_interval(), expected);
+            assert_eq!(*active.borrow_and_update(), expected);
+        }
         assert_eq!(handler.admin.round_wait_ticks(), 720);
         for (input, ticks) in [("2", 120), ("-1", 120), ("4294967295", 120), ("0", 0)] {
             handler.manage_config(Some("roundExtraTime"), Some(input));

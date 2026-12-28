@@ -168,12 +168,8 @@ pub async fn handle_tcp(
     // P1 anticheat: wall-clock baseline of the last accepted ClientSnapshot
     // (official NetConnection.lastReceivedClientTime).
     let mut last_client_snapshot_time = std::time::Instant::now();
-    // Official Config.snapshotInterval default is 200 ms (5 Hz). 50 ms (20 Hz)
-    // is a documented deviation: 200 ms made units/conveyors visibly stutter
-    // on desktop 158.1, and the client interpolates the higher rate without
-    // hitting the 20 s UDP timeout.
-    let mut snapshot_interval = tokio::time::interval(crate::network::listener::SNAPSHOT_INTERVAL);
-    snapshot_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut updates = admin.snapshot_changes();
+    let mut snapshot_interval = store.snapshots.schedule(*updates.borrow_and_update());
     // Arc TcpConnection.keepAliveMillis = 8000: if TCP has been quiet that
     // long, send a Framework Ping (the repo's RTT probe; KeepAlive also
     // satisfies the client 12 s read timeout). First tick is delayed so the
@@ -339,33 +335,29 @@ pub async fn handle_tcp(
                 }
                 continue;
             }
-            _ = snapshot_interval.tick(), if joined && !awaiting_confirm => {
+            Ok(()) = updates.changed() => {
+                snapshot_interval = store.snapshots.schedule(*updates.borrow_and_update());
+                continue;
+            }
+            due = snapshot_interval.tick(), if joined && !awaiting_confirm => {
                 // The selected world can have changed while waiting for a
                 // socket event. Never interleave old UDP entity frames with
                 // the new world stream.
                 if host_maps != world.game_state.host_map_events.load(Ordering::Relaxed) {
                     continue;
                 }
-                // P1: the 50 ms state/entity snapshots prefer the client's
-                // registered UDP endpoint (unreliable transport) with a TCP
-                // fallback, so a slow or UDP-less client still gets them.
-                let udp_endpoint = connections
-                    .get(&connection_id)
+                let endpoint = connections.get(&connection_id)
                     .and_then(|connection| *connection.udp_endpoint.read());
-                let state_payload = encode_state_snapshot_for(&world.game_state, Some(&world))?;
-                send_generated_packet_prefer_udp(
-                    &udp_socket,
-                    udp_endpoint,
-                    &mut writer,
-                    STATE_SNAPSHOT_PACKET_ID,
-                    &state_payload,
-                    true,
-                )
-                .await?;
-                let team=session_player.as_ref().map(|p|player_team(&world,p));
-                use crate::network::wire::visibility::{frames,Scope};
-                for (id,payload) in frames(&world,team,Scope::All)? {
-                    send_generated_packet_prefer_udp(&udp_socket,udp_endpoint,&mut writer,id,&payload,true).await?;
+                let team = session_player.as_ref().map(|p| player_team(&world, p));
+                let frames = store.snapshots.for_view(&world, team, due)?;
+                for frame in frames.iter() {
+                    if let Some(address) = endpoint {
+                        // The first two bytes are the ArcNet TCP length only.
+                        if udp_socket.send_to(&frame[2..], address).await.is_ok() {
+                            continue;
+                        }
+                    }
+                    writer.write_all(frame).await?;
                 }
                 continue;
             }

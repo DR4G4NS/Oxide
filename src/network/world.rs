@@ -1196,6 +1196,7 @@ pub type ShutdownReply = tokio::sync::oneshot::Sender<std::io::Result<u64>>;
 /// re-streamed without restarting the server.
 #[derive(Clone)]
 pub struct WorldStore {
+    pub(crate) snapshots: Arc<crate::network::wire::snapshots::Clock>,
     /// Swap or archive a sector between complete simulation frames. Nested
     /// acquisition is needed when the current tick rotates to another map.
     pub(crate) transition: Arc<parking_lot::ReentrantMutex<()>>,
@@ -1207,6 +1208,7 @@ impl WorldStore {
     pub fn new(world: DynamicWorld) -> Self {
         Self {
             current: Arc::new(parking_lot::RwLock::new(Arc::new(world))),
+            snapshots: Arc::default(),
             transition: Arc::default(),
             shutdown: Arc::default(),
         }

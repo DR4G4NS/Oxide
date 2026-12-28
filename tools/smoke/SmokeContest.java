@@ -1,7 +1,4 @@
 import arc.net.Client;
-import arc.util.io.Reads;
-import java.io.ByteArrayInputStream;
-import java.io.DataInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
@@ -38,19 +35,13 @@ final class SmokeContest {
         SmokeJoin1597.awaitGate(folder.resolve(stage + "-" + other).toString());
     }
 
-    synchronized void accept(EntitySnapshotCallPacket packet) {
+    synchronized void accept(SmokeJoin1597.Entities entities) {
         if (!watching || failure != null) return;
         try {
-            byte[] bytes = (byte[])SmokeJoin1597.ENTITY_PACKET_DATA.get(packet);
-            var in = new DataInputStream(new ByteArrayInputStream(bytes));
-            if (in.readUnsignedShort()!=1 || in.readUnsignedShort()!=in.available()
-                || in.readInt()!=DAGGER) return;
-            var unit = UnitTypes.dagger.create(Team.sharded);
-            if (unit.classId()!=in.readUnsignedByte()) throw new AssertionError("unexpected chassis");
-            unit.id = DAGGER;
-            unit.readSync(Reads.get(in));
-            unit.snapSync();
-            if (in.available()!=0 || unit.type!=UnitTypes.dagger || unit.team!=Team.sharded)
+            var unit = entities.units.get(DAGGER);
+            if (unit == null) return;
+            if (unit.type!=UnitTypes.dagger || unit.team!=Team.sharded ||
+                    unit.classId()!=UnitTypes.dagger.create(Team.sharded).classId())
                 throw new AssertionError("invalid unit frame");
             if (unit.stack.item!=Items.lead || unit.stack.amount!=3 || unit.flag!=37d)
                 throw new AssertionError("lost cargo or processor state");

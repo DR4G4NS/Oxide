@@ -244,6 +244,24 @@ observations of raw extraction and net core receipts.
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.
 
+## Entity replication
+
+[CheckFogWire](tools/inspect/CheckFogWire.java) sends the generated packets
+to the client over 180 steps and checks 246 hidden actors and 12 returns.
+[CheckReplication](tools/inspect/CheckReplication.java) runs from the same
+fixture. ArcNet reads the compressed frames for ten groups of 1–100 players.
+`NetServer.writeEntitySnapshotsAll` serializes the same 482 actors to check
+the record counts and uncompressed lengths of all 53 packets. An entity may
+cross the 800-byte threshold. Another packet can begin with its controller.
+
+Use `cargo test --locked --lib periodic_sync -- --test-threads=1` to check
+expiry, fog isolation and population boundaries. The [clock](src/network/wire/snapshots.rs)
+uses 50 ms unless the administrator sets `config snapshotInterval <ms>`.
+The two official builds start at 200 ms. An interval shorter than one
+nominal 60 Hz step runs once per nominal step. The setting survives a
+restart and changes the timer for connected players. It leaves the
+six-second block correction interval unchanged.
+
 ## Client prediction
 
 Rust tests prove the properties they exercise. They do not by themselves prove

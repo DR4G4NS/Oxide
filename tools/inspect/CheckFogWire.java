@@ -121,6 +121,7 @@ public final class CheckFogWire {
             for(int t=0;t<180;t++)step(in,t);
             if(in.read()!=-1)throw new AssertionError("trailing ticks");
         }
+        CheckReplication.check(Path.of(args[0]));
         if(reveals<12 || shooting<24)throw new AssertionError("missing cycles");
         System.out.printf("OK fog network build=%s ticks=180 packets=%d hidden=%d returns=%d firing=%d%n",
             Version.buildString(),frames,hidden,reveals,shooting);

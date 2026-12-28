@@ -207,3 +207,71 @@ fn fog_wire_full_armies_split_removal_packets_without_losing_ids() {
     }
     assert_eq!(all, (401..811).collect::<Vec<_>>());
 }
+
+#[test]
+fn periodic_sync_shares_a_batch_only_for_one_world_deadline_and_visibility() {
+    use crate::network::world::WorldStore;
+    use std::sync::Arc;
+    use tokio::time::Instant;
+    let store = WorldStore::new(arena());
+    let w = store.load();
+    avatar(&w, 1, 1, 480., false);
+    avatar(&w, 2, 2, 912., false);
+    fog::update(&w, 3.);
+    let sync = &store.snapshots;
+    let now = Instant::now();
+    let blue = sync.for_view(&w, Some(1), now).unwrap();
+    assert!(Arc::ptr_eq(
+        &blue,
+        &sync.for_view(&w, Some(1), now).unwrap()
+    ));
+    assert_ne!(blue, sync.for_view(&w, Some(2), now).unwrap());
+    w.wave_rules.write().fog = false;
+    let all = sync.for_view(&w, Some(1), now).unwrap();
+    assert_ne!(all, blue);
+    assert!(Arc::ptr_eq(&all, &sync.for_view(&w, Some(2), now).unwrap()));
+    let later = now + std::time::Duration::from_millis(50);
+    let next = sync.for_view(&w, Some(1), later).unwrap();
+    assert!(!Arc::ptr_eq(&all, &next));
+    store.swap(arena());
+    let reset = sync.for_view(&store.load(), Some(1), later).unwrap();
+    assert_eq!(reset.len(), 1);
+    assert!(next.len() > 1);
+}
+
+#[test]
+fn periodic_sync_chunks_complete_entities_and_keeps_arcnet_lengths() {
+    use crate::network::world::WorldStore;
+    use tokio::time::Instant;
+    let mut trace = vec![];
+    for n in [1i32, 2, 5, 6, 7, 8, 16, 32, 64, 100] {
+        let store = WorldStore::new(arena());
+        let world = store.load();
+        world.wave_rules.write().fog = false;
+        for i in 1..=n {
+            let p = avatar(&world, i, 1, 480., false);
+            world.player_sessions.get_mut(&p.unit_id).unwrap().name =
+                format!("replica-{}-{i}", "a".repeat((i % 12) as usize));
+        }
+        let packets = store
+            .snapshots
+            .for_view(&world, Some(1), Instant::now())
+            .unwrap();
+        assert!(packets.len() >= 2);
+        if n == 2 {
+            assert_eq!(packets.len(), 2);
+        }
+        trace.write_i(n).unwrap();
+        trace.write_i(packets.len() as i32).unwrap();
+        for packet in packets.iter() {
+            assert_eq!(
+                u16::from_be_bytes([packet[0], packet[1]]) as usize,
+                packet.len() - 2
+            );
+            trace.extend_from_slice(packet);
+        }
+    }
+    if let Ok(dir) = std::env::var("OXIDE_FOG_FIXTURES") {
+        std::fs::write(format!("{dir}/replication.bin"), trace).unwrap();
+    }
+}

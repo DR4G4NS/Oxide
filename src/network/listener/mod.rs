@@ -181,15 +181,11 @@ pub(crate) use crate::network::economy::{
     has_requirements, items_for_team, items_for_team_mut, TeamItemsMut,
 };
 
-/// Official `NetServer.blockSyncTime`. Clients simulate conveyor/drill visuals
-/// locally between these correction snapshots; forcing every block back to
-/// authoritative state each second causes the visible one-second snapping
-/// Official `NetServer.healthSyncTime` (0.5 s). Damaged buildings are queued
-/// Official `Administration.Config.snapshotInterval` default is **200 ms**.
-/// This server sends entity/state snapshots every 50 ms (20 Hz) so units and
-/// conveyors interpolate without the stutter seen at vanilla 5 Hz. Desktop
-/// 158.1 accepts the higher rate; the client UDP timeout is 20 s.
-pub(crate) const SNAPSHOT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+/// The 50 ms Oxide default remains available for existing operators.
+/// Both official headless profiles use 200 ms. Block sync stays at 6 s.
+pub(crate) const SNAPSHOT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(
+    crate::state::administration::default_snapshot_interval() as u64,
+);
 pub(crate) const OFFICIAL_SNAPSHOT_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(200);
 /// Arc `TcpConnection.keepAliveMillis`.
