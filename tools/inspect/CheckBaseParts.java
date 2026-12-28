@@ -10,7 +10,7 @@ import mindustry.core.Version;
 import mindustry.game.Schematics;
 import mindustry.io.TypeIO;
 
-/** Verify every design actually used by BaseBuilderAI, including the
+/** Verify designs used by BaseBuilderAI and sector generation, including the
  * ordered tile sequence and transformed configuration objects. */
 public final class CheckBaseParts {
     static int parts, tiles, errors;
@@ -20,7 +20,8 @@ public final class CheckBaseParts {
     }
     static void group(DataInputStream in)throws Exception {
         var id=in.readShort();
-        var expected=id<0 ? Vars.bases.parts : Vars.bases.forResource(Vars.content.item(id));
+        var expected=id==-1 ? Vars.bases.parts : id==-2 ? Vars.bases.cores :
+            id < -2 ? Vars.bases.forResource(Vars.content.liquid(-id-3)) : Vars.bases.forResource(Vars.content.item(id));
         int count=in.readInt();
         if(count!=expected.size)throw new AssertionError("item="+id+" count="+count+" JAR="+expected.size);
         for(int i=0;i<count;i++){
@@ -62,7 +63,8 @@ public final class CheckBaseParts {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"base-registry.bin"))))){
             while(in.available()>0)group(in);
         }
-        int expected=Vars.bases.parts.size;
+        int expected=Vars.bases.parts.size+Vars.bases.cores.size;
+        for(var liquid:Vars.content.liquids())expected+=Vars.bases.forResource(liquid).size;
         for(var item:Vars.content.items())expected+=Vars.bases.forResource(item).size;
         if(errors>0 || expected!=parts || tiles==0)throw new AssertionError("base registry errors="+errors+" parts="+parts);
         System.out.println("OK base designs build="+Version.buildString()+" parts="+parts+" tiles="+tiles);

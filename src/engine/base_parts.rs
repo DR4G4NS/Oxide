@@ -23,11 +23,13 @@ const MAX_BLOCKS: usize = 128 * 128;
 const MAX_CATALOG: usize = 512;
 const MAX_EXPANDED: usize = 16 * 1024 * 1024;
 
-/// The builder only draws free parts or parts keyed by the item under a tile.
-/// Core schematics and liquid-only designs belong to the map generator.
+/// Runtime builders only draw from `groups`. Keep map generation's
+/// resource pumps and starting cores out of that selection stream.
 #[derive(Default)]
 pub struct BaseParts {
     pub(crate) groups: BTreeMap<Option<i16>, Vec<Design>>,
+    pub(crate) cores: Vec<Design>,
+    pub(crate) liquids: BTreeMap<i16, Vec<Design>>,
 }
 
 #[derive(Clone, Debug)]
@@ -231,7 +233,12 @@ impl BaseParts {
         if result.is_empty() {
             return Err(bad("archive contains no base designs"));
         }
-        for designs in result.groups.values_mut() {
+        for designs in result
+            .groups
+            .values_mut()
+            .chain(result.liquids.values_mut())
+            .chain([&mut result.cores])
+        {
             designs.sort_by(|a, b| a.score.total_cmp(&b.score));
         }
         Ok(result)
@@ -252,7 +259,8 @@ impl BaseParts {
         } = Schematic::decode(raw, budget)?;
         let mut tiles = Vec::with_capacity(schematic.len());
         let mut needed = None;
-        let mut skip = false;
+        let mut core = false;
+        let mut liquid = None;
         let (mut sx, mut sy, mut n) = (0i32, 0i32, 0i32);
         let mut score = 0.;
         for tile in schematic {
@@ -264,7 +272,7 @@ impl BaseParts {
                 ..
             } = tile;
             if core_block_unit_type(block).is_some() {
-                skip = true;
+                core = true;
             }
             let stats = block_stats(block);
             if stats.sandbox_only {
@@ -275,7 +283,7 @@ impl BaseParts {
                     }
                     match ty {
                         0 => needed = Some(id),
-                        4 => skip = true,
+                        4 => liquid = Some(id),
                         _ => (),
                     }
                 }
@@ -290,13 +298,20 @@ impl BaseParts {
             score += stats.base_score;
             tiles.push(tile);
         }
-        if !skip && !tiles.is_empty() {
+        if !tiles.is_empty() {
             let center = if n == 0 {
                 (width / 2, height / 2)
             } else {
                 ((sx / n) as i16, (sy / n) as i16)
             };
-            self.groups.entry(needed).or_default().push(Design {
+            let list = if core {
+                &mut self.cores
+            } else if let Some(id) = liquid {
+                self.liquids.entry(id).or_default()
+            } else {
+                self.groups.entry(needed).or_default()
+            };
+            list.push(Design {
                 width,
                 height,
                 center,
@@ -533,8 +548,21 @@ mod tests {
         assert_eq!(registry.groups[&None].len(), 27);
         let mut data = Vec::new();
         let mut tiles = 0;
-        for (item, group) in &registry.groups {
-            data.write_s(item.unwrap_or(-1)).unwrap();
+        let groups = registry
+            .groups
+            .iter()
+            .map(|(id, designs)| (id.unwrap_or(-1), designs))
+            .chain([(-2, &registry.cores)])
+            .chain(
+                registry
+                    .liquids
+                    .iter()
+                    .map(|(id, designs)| (-3 - *id, designs)),
+            );
+        let mut total = 0;
+        for (id, group) in groups {
+            data.write_s(id).unwrap();
+            total += group.len();
             data.write_i(group.len() as i32).unwrap();
             for design in group {
                 data.write_f(design.score).unwrap();
@@ -557,7 +585,7 @@ mod tests {
                 }
             }
         }
-        eprintln!("base registry parts={} tiles={tiles}", registry.len());
+        eprintln!("base registry parts={total} tiles={tiles}");
         std::fs::write(Path::new(&directory).join("base-registry.bin"), data).unwrap();
     }
 }

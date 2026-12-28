@@ -577,7 +577,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckDeployment", f"OK wave deployment build={target.build} cases=32 units=3076 children=160 puddles=882 cleared=73")
         fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [
             "base_designs_sort_anchors_rotate_multiblocks_and_transform_relative_links",
-        ], "CheckBaseParts", f"OK base designs build={target.build} parts=168 tiles=50680")
+        ], "CheckBaseParts", f"OK base designs build={target.build} parts=210 tiles=83920")
         fixture_probe(jar_path, tmp_path, "OXIDE_BASE_FIXTURES", [
             "base_growth_queues_complete_designs_and_reserves_a_ground_route",
         ], "CheckBaseGrowth", f"OK base growth build={target.build} cases=72 ticks=25920 routes=36 designs=1097 tiles=47635")
