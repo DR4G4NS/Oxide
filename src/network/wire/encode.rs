@@ -1047,9 +1047,8 @@ pub(crate) fn encode_set_rules_frame(rules_json: &str) -> std::io::Result<Vec<u8
 }
 
 /// Encodes the reliable/unreliable `DebugStatusClient` calls sent in response
-/// to `RequestDebugStatus`. `DebugStatusClientCallPacket.write` always emits
-/// three ints: flags, the last client snapshot acknowledged by the server, and
-/// `snapshotsSent` (which defaults to zero in NetServer's request path).
+/// to `RequestDebugStatus`. Both supported profiles send connection flags
+/// and the last client snapshot acknowledged by the server.
 pub(crate) fn encode_debug_status_client(
     packet_id: u8,
     flags: i32,
@@ -1067,10 +1066,9 @@ pub(crate) fn encode_debug_status_client(
             "invalid debug status packet id",
         ));
     }
-    let mut payload = Vec::with_capacity(12);
+    let mut payload = Vec::with_capacity(8);
     payload.write_i(flags)?;
     payload.write_i(last_client_snapshot)?;
-    payload.write_i(0)?; // snapshotsSent: NetServer does not populate it.
     frame_generated_packet(packet_id, &payload, false)
 }
 

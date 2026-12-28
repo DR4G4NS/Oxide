@@ -55,6 +55,8 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
 use tracing::{debug, info, warn};
 
+#[cfg(test)]
+mod diagnostics;
 mod replay;
 pub(crate) use replay::replay_active_projectiles;
 pub use replay::{
@@ -140,6 +142,29 @@ pub(crate) fn replace_stale_uuid_session(
     }
 }
 
+async fn send_response(
+    writer: &mut OwnedWriteHalf,
+    socket: &UdpSocket,
+    endpoint: Option<SocketAddr>,
+    frame: &[u8],
+) -> std::io::Result<()> {
+    if let (Some(address), Some(body)) =
+        (endpoint, crate::network::outbound::unreliable_body(frame))
+    {
+        if socket.send_to(body, address).await.is_ok() {
+            return Ok(());
+        }
+    }
+    writer.write_all(frame).await
+}
+
+fn status_flags(disconnected: bool, connected: bool, added: bool, begun: bool) -> i32 {
+    i32::from(disconnected)
+        | (i32::from(connected) << 1)
+        | (i32::from(added) << 2)
+        | (i32::from(begun) << 3)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_tcp(
     socket: TcpStream,
@@ -156,6 +181,11 @@ pub async fn handle_tcp(
     socket.set_nodelay(true)?;
     let (mut reader, mut writer) = socket.into_split();
     let mut inbound = replay::FrameReader::default();
+    let endpoint = || {
+        connections
+            .get(&connection_id)
+            .and_then(|connection| *connection.udp_endpoint.read())
+    };
     writer
         .write_all(&framework_registration(REGISTER_TCP, connection_id))
         .await?;
@@ -346,18 +376,11 @@ pub async fn handle_tcp(
                 if host_maps != world.game_state.host_map_events.load(Ordering::Relaxed) {
                     continue;
                 }
-                let endpoint = connections.get(&connection_id)
-                    .and_then(|connection| *connection.udp_endpoint.read());
+                let destination = endpoint();
                 let team = session_player.as_ref().map(|p| player_team(&world, p));
                 let frames = store.snapshots.for_view(&world, team, due)?;
                 for frame in frames.iter() {
-                    if let Some(address) = endpoint {
-                        // The first two bytes are the ArcNet TCP length only.
-                        if udp_socket.send_to(&frame[2..], address).await.is_ok() {
-                            continue;
-                        }
-                    }
-                    writer.write_all(frame).await?;
+                    send_response(&mut writer, &udp_socket, destination, frame).await?;
                 }
                 continue;
             }
@@ -1146,7 +1169,7 @@ pub async fn handle_tcp(
                                 cost,
                             )?
                         };
-                        writer.write_all(&frame).await?;
+                        send_response(&mut writer, &udp_socket, endpoint(), &frame).await?;
                     }
                     SnapshotTarget::PendingBreak(build) => {
                         let rotation = dynamic_at(&world, build.position)
@@ -1166,12 +1189,12 @@ pub async fn handle_tcp(
                             progress,
                             cost_mult,
                         )?;
-                        writer.write_all(&frame).await?;
+                        send_response(&mut writer, &udp_socket, endpoint(), &frame).await?;
                     }
                     SnapshotTarget::Building(tile) => {
                         let power = compute_power_efficiency(&world);
                         if let Some(frame) = encode_block_snapshot(&world, &tile, &power)? {
-                            writer.write_all(&frame).await?;
+                            send_response(&mut writer, &udp_socket, endpoint(), &frame).await?;
                         }
                     }
                     SnapshotTarget::None => {}
@@ -1419,13 +1442,10 @@ pub async fn handle_tcp(
                 id: PING_PACKET_ID,
                 payload,
             }) if payload.len() == 8 => {
-                // P1: ping responses go over UDP when the endpoint exists.
-                let udp_endpoint = connections
-                    .get(&connection_id)
-                    .and_then(|connection| *connection.udp_endpoint.read());
+                // PingResponse is a reliable RPC in both registered profiles.
                 send_generated_packet_prefer_udp(
                     &udp_socket,
-                    udp_endpoint,
+                    endpoint(),
                     &mut writer,
                     PING_RESPONSE_PACKET_ID,
                     &payload,
@@ -1710,8 +1730,7 @@ pub async fn handle_tcp(
                 let Some(player) = session_player.as_ref() else {
                     continue;
                 };
-                let flags = 8 // ConnectPacket has begun connecting
-                    | if joined { 2 | 4 } else { 0 }; // connected + Player.add()
+                let flags = status_flags(false, joined, joined, true);
                 let reliable = encode_debug_status_client(
                     DEBUG_STATUS_CLIENT_PACKET_ID,
                     flags,
@@ -1723,7 +1742,7 @@ pub async fn handle_tcp(
                     player.last_snapshot,
                 )?;
                 writer.write_all(&reliable).await?;
-                writer.write_all(&unreliable).await?;
+                send_response(&mut writer, &udp_socket, endpoint(), &unreliable).await?;
             }
             Ok(Packet::Unknown {
                 id: MENU_CHOOSE_PACKET_ID,

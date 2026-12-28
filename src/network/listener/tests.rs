@@ -85,7 +85,7 @@ fn desktop_160_client_noop_call_ids_and_payload_guards_are_verified() {
 }
 
 #[test]
-fn debug_status_response_matches_desktop_158_call_layout() {
+fn debug_status_response_matches_both_supported_call_layouts() {
     use crate::network::codec::read_tcp_packet;
     use std::io::Cursor;
 
@@ -98,9 +98,7 @@ fn debug_status_response_matches_desktop_158_call_layout() {
         assert_eq!(packet[0], packet_id);
         assert_eq!(&packet[1..5], &expected_flags.to_be_bytes());
         assert_eq!(&packet[5..9], &42i32.to_be_bytes());
-        // DebugStatusClientCallPacket.snapshotsSent is left at its Java
-        // default (zero) by NetServer.requestDebugStatus.
-        assert_eq!(&packet[9..13], &0i32.to_be_bytes());
+        assert_eq!(packet.len(), 9);
     }
     assert!(encode_debug_status_client(REQUEST_DEBUG_STATUS_PACKET_ID, 0, 0).is_err());
 }

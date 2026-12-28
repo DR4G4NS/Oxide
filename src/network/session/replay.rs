@@ -215,16 +215,8 @@ pub async fn send_generated_packet_prefer_udp(
     payload: &[u8],
     compress: bool,
 ) -> std::io::Result<()> {
-    let _ = compress;
-    let compress = crate::network::codec::should_lz4_compress(packet_id, payload.len());
-    if let Some(endpoint) = endpoint {
-        let mut datagram = Vec::with_capacity(payload.len() + 16);
-        crate::network::codec::write_serialized_packet(&mut datagram, packet_id, payload)?;
-        if udp.send_to(&datagram, endpoint).await.is_ok() {
-            return Ok(());
-        }
-    }
-    send_generated_packet(writer, packet_id, payload, compress).await
+    let frame = frame_generated_packet(packet_id, payload, compress)?;
+    super::send_response(writer, udp, endpoint, &frame).await
 }
 
 #[allow(clippy::too_many_arguments)]

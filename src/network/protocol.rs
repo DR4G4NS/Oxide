@@ -166,25 +166,62 @@ pub(crate) const MAP_HEIGHT: i32 = 300;
 pub(crate) const BUILD_RANGE: f32 = 220.0;
 pub(crate) const FACTORY_COMMAND_MARKER: u8 = 254;
 
-/// Packets annotated `unreliable = true` in desktop 160.9 that this server
-/// emits or accepts.
+/// Transport at the generated Call send sites. Both profiles use the
+/// same IDs, including overloaded packets such as Effect and Label.
 pub(crate) fn packet_unreliable(packet_id: u8) -> bool {
     matches!(
         packet_id,
-        ENTITY_SNAPSHOT_PACKET_ID
-            | HIDDEN_SNAPSHOT_PACKET_ID
-            | STATE_SNAPSHOT_PACKET_ID
-            | BLOCK_SNAPSHOT_PACKET_ID
-            | CREATE_BULLET_PACKET_ID
-            | UNIT_SPAWN_PACKET_ID
-            | SPAWN_EFFECT_PACKET_ID
-            | TAKE_ITEMS_PACKET_ID
-            | TRANSFER_ITEM_TO_PACKET_ID
-            | CLIENT_SNAPSHOT_PACKET_ID
+        BLOCK_SNAPSHOT_PACKET_ID
+            | CLEAR_ITEMS_PACKET_ID
+            | CLEAR_LIQUIDS_PACKET_ID
+            | 22 // ClientBinaryPacketUnreliable
+            | CLIENT_LOGIC_DATA_UNRELIABLE_PACKET_ID
+            | 26 // ClientPacketUnreliable
             | CLIENT_PLAN_SNAPSHOT_PACKET_ID
-            | REQUEST_BLOCK_SNAPSHOT_PACKET_ID
-            | TILE_TAP_PACKET_ID
+            | CLIENT_PLAN_SNAPSHOT_RECEIVED_PACKET_ID
+            | CLIENT_SNAPSHOT_PACKET_ID
+            | CREATE_BULLET_PACKET_ID
+            | 38 // CreateMarker
             | DEBUG_STATUS_CLIENT_UNRELIABLE_PACKET_ID
+            | DELETE_PLANS_PACKET_ID
+            | DESTROY_PAYLOAD_PACKET_ID
+            | 46 // Effect
+            | 47 // Effect2
+            | ENTITY_SNAPSHOT_PACKET_ID
+            | HIDDEN_SNAPSHOT_PACKET_ID
+            | 60 // InfoPopup
+            | 61 // InfoPopup2
+            | 67 // Label
+            | 68 // Label2
+            | 69 // Label3
+            | LOGIC_EXPLOSION_PACKET_ID
+            | 90 // RemoveMarker
+            | REQUEST_BLOCK_SNAPSHOT_PACKET_ID
+            | ROTATE_BLOCK_PACKET_ID
+            | SERVER_BINARY_PACKET_UNRELIABLE_PACKET_ID
+            | SERVER_PACKET_UNRELIABLE_PACKET_ID
+            | 112 // SetCameraPosition
+            | 115 // SetHudText
+            | SET_ITEM_PACKET_ID
+            | SET_ITEMS_PACKET_ID
+            | SET_LIQUID_PACKET_ID
+            | SET_LIQUIDS_PACKET_ID
+            | 133 // SetTileItems
+            | 134 // SetTileLiquids
+            | 138 // Sound
+            | 139 // SoundAt
+            | SPAWN_EFFECT_PACKET_ID
+            | STATE_SNAPSHOT_PACKET_ID
+            | SYNC_VARIABLE_PACKET_ID
+            | TAKE_ITEMS_PACKET_ID
+            | TILE_TAP_PACKET_ID
+            | 151 // TransferItemEffect
+            | TRANSFER_ITEM_TO_PACKET_ID
+            | 153 // TransferItemToUnit
+            | UNIT_SPAWN_PACKET_ID
+            | 168 // UpdateMarker
+            | 169 // UpdateMarkerText
+            | 170 // UpdateMarkerTexture
     )
 }
 

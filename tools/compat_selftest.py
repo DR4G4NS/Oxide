@@ -17,6 +17,7 @@ from compatlib.atomic import canonical_dumps
 from compatlib.classifier import classify_path
 from compatlib.current import current_build
 from compatlib.diff import diff_builds, diff_packets
+from compatlib.rpc import read_transports
 from compatlib.schema import ARTIFACT_KEYS, contains_local_path, validate_artifact_file, validate_provenance
 from compatlib.wrap import provenance, wrap
 
@@ -796,9 +797,28 @@ def test_supported_clients() -> None:
             check(f"shared {key} registry", payloads[0] == payloads[1])
 
 
+def test_transports() -> None:
+    call = ("  12: new #1 // class mindustry/gen/ExampleCallPacket2\n"
+            "  22: iconst_0\n"
+            "  23: invokevirtual #4 // Method mindustry/net/NetConnection.send:(Ljava/lang/Object;Z)V")
+    forward = call.replace("NetConnection.send", "Net.sendExcept")
+    check("numbered RPC and forward", read_transports(call + "\n\n" + forward) == {"ExampleCallPacket2": False})
+    for name, body in [
+        ("conflicting variants", call + "\n\n" + forward.replace("iconst_0", "iconst_1")),
+        ("missing delivery bit", call.replace("iconst_0", "iload_1")),
+    ]:
+        try:
+            read_transports(body)
+        except ValueError:
+            check(name, True)
+        else:
+            check(name, False)
+
+
 def main() -> int:
     print("== compat self-tests ==")
     test_supported_clients()
+    test_transports()
     test_classifier()
     test_packets_shift()
     test_typeio_and_saves()

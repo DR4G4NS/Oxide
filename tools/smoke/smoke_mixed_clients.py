@@ -77,6 +77,7 @@ def main():
                 text = log.read_text()
                 if (f"SMOKE_OK discovery client={build} " not in text
                         or f"SMOKE_OK load-world client={build} " not in text
+                        or f"SMOKE_OK diagnostic client={build} flags=14 ack=" not in text
                         or f"SMOKE_OK mixed client={build} " not in text
                         or f"place=true idle=true break=true mode={args.mode} firingBuilder=true chat=true" not in text):
                     raise RuntimeError(f"missing success marker for {build}")

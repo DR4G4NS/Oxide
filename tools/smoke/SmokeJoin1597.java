@@ -1129,6 +1129,9 @@ public final class SmokeJoin1597 {
         }
         Client client = new Client(16384, 16384, new ArcNetProvider.PacketSerializer());
         CountDownLatch joinedTraffic = new CountDownLatch(3);
+        CountDownLatch statusReplies = new CountDownLatch(2);
+        AtomicInteger tcpAck = new AtomicInteger(-1);
+        AtomicInteger udpAck = new AtomicInteger(-1);
         CountDownLatch interactionResponses = new CountDownLatch(2);
         CountDownLatch constructionResponses = new CountDownLatch(2);
         CountDownLatch deconstructionResponses = new CountDownLatch(2);
@@ -1176,6 +1179,18 @@ public final class SmokeJoin1597 {
 
             @Override
             public synchronized void received(Connection connection, Object object) {
+                if (mixed && object instanceof mindustry.gen.DebugStatusClientCallPacket status) {
+                    status.handled();
+                    if (status.value == 14 && tcpAck.compareAndSet(-1, status.lastClientSnapshot))
+                        statusReplies.countDown();
+                    return;
+                }
+                if (mixed && object instanceof mindustry.gen.DebugStatusClientUnreliableCallPacket status) {
+                    status.handled();
+                    if (status.value == 14 && udpAck.compareAndSet(-1, status.lastClientSnapshot))
+                        statusReplies.countDown();
+                    return;
+                }
                 if (object instanceof mindustry.gen.KickCallPacket2 kick) {
                     kick.handled();
                     correctReason.set(kick.reason == expectedKick);
@@ -1631,6 +1646,11 @@ public final class SmokeJoin1597 {
                         + " finish=" + deconstructFinishSeen);
                 }
                 if (router != null) router.verify();
+                client.sendTCP(new mindustry.gen.RequestDebugStatusCallPacket());
+                int expected = builder ? 3 : 1;
+                if (!statusReplies.await(4, TimeUnit.SECONDS) || tcpAck.get() != expected || udpAck.get() != expected)
+                    throw new AssertionError("status replies TCP=" + tcpAck + " UDP=" + udpAck + " expected=" + expected);
+                System.out.println("SMOKE_OK diagnostic client=" + Version.buildString() + " flags=14 ack=" + expected);
                 System.out.println("SMOKE_OK mixed client=" + Version.buildString()
                     + " role=" + args[1] + " place=true idle=true break=true mode=" + args[2] + " firingBuilder=true chat=true");
                 return;

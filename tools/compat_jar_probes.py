@@ -16,6 +16,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
+from compatlib.rpc import call_transports
 from compatlib.release_jar import ReleaseResolutionError, target_from_file, verify_current_jar
 
 PATCH_SAVE12_EMPTY = bytes(12)
@@ -72,7 +73,7 @@ def fixture_command(test: str) -> list[str]:
 
 def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
                   probe: str, marker: str, *, readback_key: str | None = None,
-                  server: Path | None = None) -> None:
+                  server: Path | None = None, build: str) -> None:
     env = dict(os.environ, CARGO_TERM_COLOR="never", **{env_key: str(directory)})
     if env_key == "OXIDE_BASE_FIXTURES":
         env["OXIDE_BASE_JAR"] = str(jar)
@@ -98,6 +99,14 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
     # its heap for physical RAM instead of the container's memory quota.
     options = ["-Xmx1250m"] if probe in {"CheckCatalog", "CheckFilters", "CheckGeography", "CheckLandscape", "CheckNumbered", "CheckSectorWaves"} else []
     for edition, artifact in editions:
+        if probe == "CheckDiagnostics":
+            registry = REPO_ROOT / "compat" / build / "rpc.json"
+            calls = json.loads(registry.read_text())["rpc"]
+            reference = {row["generated_class"]: row["reliable"] for row in calls}
+            received = call_transports(artifact, set(reference))
+            if received != reference:
+                fail(f"{edition} RPC transport differs: {sorted(received.items() ^ reference.items())}")
+            print(f"[{edition}] OK RPC transports classes={len(calls)} datagrams={sum(not r for r in received.values())}")
         checked = subprocess.run(
             ["java", *options, "-cp", f"{artifact}{os.pathsep}{TOOLS_CLASSES}", probe, str(directory)],
             capture_output=True, text=True,
@@ -323,7 +332,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "CheckGeography": "geography", "CheckSectorWaves": "geography", "CheckLandscape": "landscape", "CheckNumbered": "numbered",
         }.get(probe) or next(groups)
         if args.shard is None or args.shard == group:
-            check_fixture(jar, directory, key, tests, probe, marker, server=server, **kwargs)
+            check_fixture(jar, directory, key, tests, probe, marker, server=server, build=target.build, **kwargs)
             selected += 1
 
     with tempfile.TemporaryDirectory(prefix="jar-probes-") as tmp:
@@ -1098,6 +1107,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "launch_payload_world_stream_and_save_reload_share_cargo_and_expiry",
         ], "CheckLaunchPayload", f"OK launch payloads build={target.build} ticks=2304 saves=12 reads=6")
+        fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
+            "debug_status_calls_match_official_flags_and_acknowledgements",
+        ], "CheckDiagnostics", f"OK status build={target.build} flags=16 replies=128")
     if not selected:
         fail(f"no probes selected for {args.shard}")
     print(f"OK {selected} Rust fixture probes")

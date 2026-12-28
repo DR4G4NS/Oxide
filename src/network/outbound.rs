@@ -1,6 +1,6 @@
 //! Narrow outbound delivery port.
 //!
-//! Domain logic emits completed 158.1 frames through [`FrameEmit`]. It never
+//! Domain logic emits completed protocol frames through [`FrameEmit`]. It never
 //! holds a connection registry or talks to sockets. The registry-backed
 //! implementation lives here so `wire` does not depend on `listener`, and the
 //! tick/session coordinators bind the sink after domain mutation.
@@ -53,7 +53,9 @@ impl FrameEmit for DashMap<i32, PendingConnection> {
     }
     fn enqueue_to(&self, connection_id: i32, frame: Vec<u8>, critical: bool) -> bool {
         self.get(&connection_id)
-            .map(|connection| enqueue_outbound(connection.value(), frame, critical))
+            .map(|connection| {
+                enqueue_outbound_routed(connection.value(), frame, critical, critical)
+            })
             .unwrap_or(false)
     }
     fn for_each_connection(&self, visit: &mut dyn FnMut(i32)) {
@@ -99,6 +101,12 @@ fn generated_tcp_body(frame: &[u8]) -> Option<&[u8]> {
     Some(&frame[2..])
 }
 
+/// The two length bytes belong to TCP only. Fall back to the original
+/// framed bytes on a missing route or a failed datagram.
+pub(crate) fn unreliable_body(frame: &[u8]) -> Option<&[u8]> {
+    generated_tcp_body(frame).filter(|body| packet_unreliable(body[0]))
+}
+
 /// Only registered ArcNet peers receive game traffic. A TCP-only sink
 /// has no registration phase. A failed UDP send falls back to TCP.
 pub(crate) fn enqueue_outbound_routed(
@@ -112,8 +120,8 @@ pub(crate) fn enqueue_outbound_routed(
             return false;
         };
         if !force_tcp {
-            if let Some(body) = generated_tcp_body(&frame) {
-                if packet_unreliable(body[0]) && socket.send_to(body, endpoint).is_ok() {
+            if let Some(body) = unreliable_body(&frame) {
+                if socket.send_to(body, endpoint).is_ok() {
                     return true;
                 }
             }

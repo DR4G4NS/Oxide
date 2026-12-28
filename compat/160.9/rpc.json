@@ -22,6 +22,7 @@
         "java.lang.Object:params"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "adminRequest"
     },
     {
@@ -34,6 +35,7 @@
         "java.lang.String:message"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "announce"
     },
     {
@@ -47,6 +49,7 @@
         "int:id"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "assemblerDroneSpawned"
     },
     {
@@ -59,6 +62,7 @@
         "mindustry.world.Tile:tile"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "assemblerUnitSpawned"
     },
     {
@@ -72,6 +76,7 @@
         "boolean:open"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "autoDoorToggle"
     },
     {
@@ -87,6 +92,7 @@
         "int:y"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "beginBreak"
     },
     {
@@ -105,6 +111,7 @@
         "java.lang.Object:placeConfig"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "beginPlace"
     },
     {
@@ -118,6 +125,7 @@
         "byte[]:data"
       ],
       "priority": 0,
+      "reliable": false,
       "source_remote": "blockSnapshot"
     },
     {
@@ -130,6 +138,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "buildDestroyed"
     },
     {
@@ -142,6 +151,7 @@
         "arc.struct.IntSeq:buildings"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "buildHealthUpdate"
     },
     {
@@ -155,6 +165,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "buildingControlSelect"
     },
     {
@@ -167,6 +178,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "clearItems"
     },
     {
@@ -179,6 +191,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "clearLiquids"
     },
     {
@@ -189,6 +202,7 @@
       "packet_id": 20,
       "parameter_types": [],
       "priority": 1,
+      "reliable": true,
       "source_remote": "clearObjectives"
     },
     {
@@ -202,6 +216,7 @@
         "byte[]:contents"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "clientBinaryPacketReliable"
     },
     {
@@ -215,6 +230,7 @@
         "byte[]:contents"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "clientBinaryPacketUnreliable"
     },
     {
@@ -228,6 +244,7 @@
         "java.lang.Object:value"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "clientLogicDataReliable"
     },
     {
@@ -241,6 +258,7 @@
         "java.lang.Object:value"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "clientLogicDataUnreliable"
     },
     {
@@ -254,6 +272,7 @@
         "java.lang.String:contents"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "clientPacketReliable"
     },
     {
@@ -267,6 +286,7 @@
         "java.lang.String:contents"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "clientPacketUnreliable"
     },
     {
@@ -280,6 +300,7 @@
         "mindustry.io.TypeIO$ClientBuildPlans:plans"
       ],
       "priority": 0,
+      "reliable": false,
       "source_remote": "clientPlanSnapshot"
     },
     {
@@ -294,6 +315,7 @@
         "mindustry.io.TypeIO$ClientBuildPlans:plans"
       ],
       "priority": 0,
+      "reliable": false,
       "source_remote": "clientPlanSnapshotReceived"
     },
     {
@@ -328,6 +350,7 @@
         "float:viewHeight"
       ],
       "priority": 2,
+      "reliable": false,
       "source_remote": "clientSnapshot"
     },
     {
@@ -342,6 +365,7 @@
         "arc.math.geom.Vec2:target"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "commandBuilding"
     },
     {
@@ -360,6 +384,7 @@
         "boolean:finalBatch"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "commandUnits"
     },
     {
@@ -372,6 +397,7 @@
         "int:index"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "completeObjective"
     },
     {
@@ -385,6 +411,7 @@
         "int:port"
       ],
       "priority": 2,
+      "reliable": true,
       "source_remote": "connect"
     },
     {
@@ -395,6 +422,7 @@
       "packet_id": 34,
       "parameter_types": [],
       "priority": 2,
+      "reliable": true,
       "source_remote": "connectConfirm"
     },
     {
@@ -412,6 +440,7 @@
         "java.lang.Object:config"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "constructFinish"
     },
     {
@@ -424,6 +453,7 @@
         "java.lang.String:text"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "copyToClipboard"
     },
     {
@@ -443,6 +473,7 @@
         "float:lifetimeScl"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "createBullet"
     },
     {
@@ -456,6 +487,7 @@
         "mindustry.game.MapObjectives$ObjectiveMarker:marker"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "createMarker"
     },
     {
@@ -472,6 +504,7 @@
         "float:windY"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "createWeather"
     },
     {
@@ -485,6 +518,7 @@
         "int:lastClientSnapshot"
       ],
       "priority": 2,
+      "reliable": true,
       "source_remote": "debugStatusClient"
     },
     {
@@ -498,6 +532,7 @@
         "int:lastClientSnapshot"
       ],
       "priority": 2,
+      "reliable": false,
       "source_remote": "debugStatusClientUnreliable"
     },
     {
@@ -512,6 +547,7 @@
         "mindustry.gen.Unit:builder"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "deconstructFinish"
     },
     {
@@ -525,6 +561,7 @@
         "int[]:positions"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "deletePlans"
     },
     {
@@ -537,6 +574,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "destroyPayload"
     },
     {
@@ -549,6 +587,7 @@
         "float:angle"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "dropItem"
     },
     {
@@ -565,6 +604,25 @@
         "arc.graphics.Color:color"
       ],
       "priority": 1,
+      "reliable": false,
+      "source_remote": "effect"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "EffectCallPacket2",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 47,
+      "parameter_types": [
+        "mindustry.entities.Effect:effect",
+        "float:x",
+        "float:y",
+        "float:rotation",
+        "arc.graphics.Color:color",
+        "java.lang.Object:data"
+      ],
+      "priority": 1,
+      "reliable": false,
       "source_remote": "effect"
     },
     {
@@ -581,6 +639,7 @@
         "arc.graphics.Color:color"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "effectReliable"
     },
     {
@@ -594,6 +653,7 @@
         "byte[]:data"
       ],
       "priority": 0,
+      "reliable": false,
       "source_remote": "entitySnapshot"
     },
     {
@@ -611,6 +671,7 @@
         "mindustry.game.Team:team"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "fillTileBlocks"
     },
     {
@@ -627,6 +688,7 @@
         "mindustry.world.Block:block"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "fillTileFloors"
     },
     {
@@ -643,6 +705,7 @@
         "mindustry.world.Block:block"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "fillTileOverlays"
     },
     {
@@ -658,6 +721,7 @@
         "java.lang.String[][]:options"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "followUpMenu"
     },
     {
@@ -670,6 +734,7 @@
         "mindustry.game.Team:winner"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "gameOver"
     },
     {
@@ -682,6 +747,7 @@
         "arc.struct.IntSeq:ids"
       ],
       "priority": 0,
+      "reliable": false,
       "source_remote": "hiddenSnapshot"
     },
     {
@@ -694,6 +760,7 @@
         "int:menuId"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "hideFollowUpMenu"
     },
     {
@@ -704,6 +771,7 @@
       "packet_id": 57,
       "parameter_types": [],
       "priority": 1,
+      "reliable": true,
       "source_remote": "hideHudText"
     },
     {
@@ -716,6 +784,7 @@
         "int:menuId"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "hideMenuBuilder"
     },
     {
@@ -728,6 +797,7 @@
         "java.lang.String:message"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "infoMessage"
     },
     {
@@ -746,6 +816,27 @@
         "int:right"
       ],
       "priority": 1,
+      "reliable": false,
+      "source_remote": "infoPopup"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "InfoPopupCallPacket2",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 61,
+      "parameter_types": [
+        "java.lang.String:message",
+        "java.lang.String:id",
+        "float:duration",
+        "int:align",
+        "int:top",
+        "int:left",
+        "int:bottom",
+        "int:right"
+      ],
+      "priority": 1,
+      "reliable": false,
       "source_remote": "infoPopup"
     },
     {
@@ -764,6 +855,27 @@
         "int:right"
       ],
       "priority": 1,
+      "reliable": true,
+      "source_remote": "infoPopupReliable"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "InfoPopupReliableCallPacket2",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 63,
+      "parameter_types": [
+        "java.lang.String:message",
+        "java.lang.String:id",
+        "float:duration",
+        "int:align",
+        "int:top",
+        "int:left",
+        "int:bottom",
+        "int:right"
+      ],
+      "priority": 1,
+      "reliable": true,
       "source_remote": "infoPopupReliable"
     },
     {
@@ -777,6 +889,7 @@
         "float:duration"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "infoToast"
     },
     {
@@ -789,6 +902,20 @@
         "java.lang.String:reason"
       ],
       "priority": 2,
+      "reliable": true,
+      "source_remote": "kick"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "KickCallPacket2",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 66,
+      "parameter_types": [
+        "mindustry.net.Packets$KickReason:reason"
+      ],
+      "priority": 2,
+      "reliable": true,
       "source_remote": "kick"
     },
     {
@@ -804,6 +931,42 @@
         "float:worldy"
       ],
       "priority": 1,
+      "reliable": false,
+      "source_remote": "label"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "LabelCallPacket2",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 68,
+      "parameter_types": [
+        "java.lang.String:message",
+        "int:id",
+        "float:duration",
+        "float:worldx",
+        "float:worldy"
+      ],
+      "priority": 1,
+      "reliable": false,
+      "source_remote": "label"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "LabelCallPacket3",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 69,
+      "parameter_types": [
+        "java.lang.String:message",
+        "int:id",
+        "float:duration",
+        "float:worldx",
+        "float:worldy",
+        "int:flags"
+      ],
+      "priority": 1,
+      "reliable": false,
       "source_remote": "label"
     },
     {
@@ -819,6 +982,42 @@
         "float:worldy"
       ],
       "priority": 1,
+      "reliable": true,
+      "source_remote": "labelReliable"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "LabelReliableCallPacket2",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 71,
+      "parameter_types": [
+        "java.lang.String:message",
+        "int:id",
+        "float:duration",
+        "float:worldx",
+        "float:worldy"
+      ],
+      "priority": 1,
+      "reliable": true,
+      "source_remote": "labelReliable"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "LabelReliableCallPacket3",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 72,
+      "parameter_types": [
+        "java.lang.String:message",
+        "int:id",
+        "float:duration",
+        "float:worldx",
+        "float:worldy",
+        "int:flags"
+      ],
+      "priority": 1,
+      "reliable": true,
       "source_remote": "labelReliable"
     },
     {
@@ -831,6 +1030,7 @@
         "mindustry.world.Tile:tile"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "landingPadLanded"
     },
     {
@@ -851,6 +1051,7 @@
         "boolean:effect"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "logicExplosion"
     },
     {
@@ -866,6 +1067,7 @@
         "java.lang.String[][]:options"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "menu"
     },
     {
@@ -884,6 +1086,7 @@
         "mindustry.ui.builder.UiBuilder$NodeBuilder:builder"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "menuBuilder"
     },
     {
@@ -898,6 +1101,7 @@
         "mindustry.ui.builder.MenuResult:results"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "menuBuilderChoose"
     },
     {
@@ -912,6 +1116,7 @@
         "mindustry.ui.builder.UiBuilder$NodeBuilder:builder"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "menuBuilderUpdate"
     },
     {
@@ -926,6 +1131,7 @@
         "int:option"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "menuChoose"
     },
     {
@@ -938,6 +1144,7 @@
         "java.lang.String:uri"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "openURI"
     },
     {
@@ -952,6 +1159,7 @@
         "float:y"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "payloadDropped"
     },
     {
@@ -966,6 +1174,7 @@
         "boolean:onGround"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "pickedBuildPayload"
     },
     {
@@ -979,6 +1188,7 @@
         "mindustry.gen.Unit:target"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "pickedUnitPayload"
     },
     {
@@ -991,6 +1201,7 @@
         "long:time"
       ],
       "priority": 2,
+      "reliable": true,
       "source_remote": "ping"
     },
     {
@@ -1006,6 +1217,7 @@
         "java.lang.String:text"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "pingLocation"
     },
     {
@@ -1018,6 +1230,7 @@
         "long:time"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "pingResponse"
     },
     {
@@ -1031,6 +1244,7 @@
         "boolean:interrupt"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "playMusic"
     },
     {
@@ -1043,6 +1257,7 @@
         "int:playerid"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "playerDisconnect"
     },
     {
@@ -1056,6 +1271,7 @@
         "mindustry.gen.Player:player"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "playerSpawn"
     },
     {
@@ -1068,6 +1284,7 @@
         "int:id"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "removeMarker"
     },
     {
@@ -1082,6 +1299,7 @@
         "boolean:breaking"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "removeQueueBlock"
     },
     {
@@ -1094,6 +1312,7 @@
         "mindustry.world.Tile:tile"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "removeTile"
     },
     {
@@ -1106,6 +1325,7 @@
         "int:id"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "removeWorldLabel"
     },
     {
@@ -1118,6 +1338,7 @@
         "short[]:ids"
       ],
       "priority": 2,
+      "reliable": true,
       "source_remote": "requestAssets"
     },
     {
@@ -1130,6 +1351,7 @@
         "int:pos"
       ],
       "priority": 0,
+      "reliable": false,
       "source_remote": "requestBlockSnapshot"
     },
     {
@@ -1143,6 +1365,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "requestBuildPayload"
     },
     {
@@ -1153,6 +1376,7 @@
       "packet_id": 97,
       "parameter_types": [],
       "priority": 1,
+      "reliable": true,
       "source_remote": "requestDebugStatus"
     },
     {
@@ -1167,6 +1391,7 @@
         "float:y"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "requestDropPayload"
     },
     {
@@ -1182,6 +1407,7 @@
         "int:amount"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "requestItem"
     },
     {
@@ -1195,6 +1421,7 @@
         "mindustry.gen.Unit:target"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "requestUnitPayload"
     },
     {
@@ -1205,6 +1432,7 @@
       "packet_id": 101,
       "parameter_types": [],
       "priority": 2,
+      "reliable": true,
       "source_remote": "requestWorld"
     },
     {
@@ -1217,6 +1445,7 @@
         "mindustry.ctype.Content:content"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "researched"
     },
     {
@@ -1231,6 +1460,7 @@
         "boolean:direction"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "rotateBlock"
     },
     {
@@ -1241,6 +1471,7 @@
       "packet_id": 104,
       "parameter_types": [],
       "priority": 1,
+      "reliable": true,
       "source_remote": "sectorCapture"
     },
     {
@@ -1253,6 +1484,7 @@
         "java.lang.String:message"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "sendChatMessage"
     },
     {
@@ -1265,6 +1497,22 @@
         "java.lang.String:message"
       ],
       "priority": 1,
+      "reliable": true,
+      "source_remote": "sendMessage"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "SendMessageCallPacket2",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 107,
+      "parameter_types": [
+        "java.lang.String:message",
+        "java.lang.String:unformatted",
+        "mindustry.gen.Player:playersender"
+      ],
+      "priority": 1,
+      "reliable": true,
       "source_remote": "sendMessage"
     },
     {
@@ -1278,6 +1526,7 @@
         "byte[]:contents"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "serverBinaryPacketReliable"
     },
     {
@@ -1291,6 +1540,7 @@
         "byte[]:contents"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "serverBinaryPacketUnreliable"
     },
     {
@@ -1304,6 +1554,7 @@
         "java.lang.String:contents"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "serverPacketReliable"
     },
     {
@@ -1317,6 +1568,7 @@
         "java.lang.String:contents"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "serverPacketUnreliable"
     },
     {
@@ -1330,6 +1582,7 @@
         "float:y"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "setCameraPosition"
     },
     {
@@ -1343,6 +1596,7 @@
         "boolean:add"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setFlag"
     },
     {
@@ -1357,6 +1611,7 @@
         "mindustry.world.Block:overlay"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setFloor"
     },
     {
@@ -1369,6 +1624,7 @@
         "java.lang.String:message"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "setHudText"
     },
     {
@@ -1381,6 +1637,7 @@
         "java.lang.String:message"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setHudTextReliable"
     },
     {
@@ -1395,6 +1652,7 @@
         "int:amount"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "setItem"
     },
     {
@@ -1408,6 +1666,7 @@
         "mindustry.type.ItemStack[]:items"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "setItems"
     },
     {
@@ -1422,6 +1681,7 @@
         "float:amount"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "setLiquid"
     },
     {
@@ -1435,6 +1695,7 @@
         "mindustry.type.LiquidStack[]:liquids"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "setLiquids"
     },
     {
@@ -1450,6 +1711,7 @@
         "int:h"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setMapArea"
     },
     {
@@ -1462,6 +1724,7 @@
         "mindustry.game.MapObjectives:executor"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setObjectives"
     },
     {
@@ -1475,6 +1738,7 @@
         "mindustry.world.Block:overlay"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setOverlay"
     },
     {
@@ -1488,6 +1752,7 @@
         "mindustry.game.Team:team"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setPlayerTeamEditor"
     },
     {
@@ -1501,6 +1766,7 @@
         "float:y"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setPosition"
     },
     {
@@ -1514,6 +1780,7 @@
         "java.lang.String:jsonData"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setRule"
     },
     {
@@ -1526,6 +1793,7 @@
         "mindustry.game.Rules:rules"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setRules"
     },
     {
@@ -1539,6 +1807,7 @@
         "mindustry.game.Team:team"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setTeam"
     },
     {
@@ -1552,6 +1821,7 @@
         "mindustry.game.Team:team"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setTeams"
     },
     {
@@ -1567,6 +1837,7 @@
         "int:rotation"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setTile"
     },
     {
@@ -1581,6 +1852,7 @@
         "int[]:positions"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setTileBlocks"
     },
     {
@@ -1594,6 +1866,7 @@
         "int[]:positions"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setTileFloors"
     },
     {
@@ -1608,6 +1881,7 @@
         "int[]:positions"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "setTileItems"
     },
     {
@@ -1622,6 +1896,7 @@
         "int[]:positions"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "setTileLiquids"
     },
     {
@@ -1635,6 +1910,7 @@
         "int[]:positions"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setTileOverlays"
     },
     {
@@ -1649,6 +1925,7 @@
         "mindustry.ai.UnitCommand:command"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setUnitCommand"
     },
     {
@@ -1664,6 +1941,7 @@
         "boolean:enable"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "setUnitStance"
     },
     {
@@ -1679,6 +1957,7 @@
         "float:pan"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "sound"
     },
     {
@@ -1695,6 +1974,7 @@
         "float:pitch"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "soundAt"
     },
     {
@@ -1710,6 +1990,7 @@
         "mindustry.type.UnitType:u"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "spawnEffect"
     },
     {
@@ -1731,6 +2012,7 @@
         "byte[]:coreData"
       ],
       "priority": 0,
+      "reliable": false,
       "source_remote": "stateSnapshot"
     },
     {
@@ -1745,6 +2027,7 @@
         "java.lang.Object:value"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "syncVariable"
     },
     {
@@ -1760,6 +2043,7 @@
         "mindustry.gen.Unit:to"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "takeItems"
     },
     {
@@ -1777,6 +2061,26 @@
         "boolean:numeric"
       ],
       "priority": 1,
+      "reliable": true,
+      "source_remote": "textInput"
+    },
+    {
+      "direction": "server_to_client",
+      "generated_class": "TextInputCallPacket2",
+      "has_handle_client": true,
+      "has_handle_server": false,
+      "packet_id": 145,
+      "parameter_types": [
+        "int:textInputId",
+        "java.lang.String:title",
+        "java.lang.String:message",
+        "int:textLength",
+        "java.lang.String:def",
+        "boolean:numeric",
+        "boolean:allowEmpty"
+      ],
+      "priority": 1,
+      "reliable": true,
       "source_remote": "textInput"
     },
     {
@@ -1791,6 +2095,7 @@
         "java.lang.String:text"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "textInputResult"
     },
     {
@@ -1805,6 +2110,7 @@
         "java.lang.Object:value"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "tileConfig"
     },
     {
@@ -1818,6 +2124,7 @@
         "mindustry.world.Tile:tile"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "tileTap"
     },
     {
@@ -1831,6 +2138,7 @@
         "mindustry.net.Administration$TraceInfo:info"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "traceInfo"
     },
     {
@@ -1844,6 +2152,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "transferInventory"
     },
     {
@@ -1859,6 +2168,7 @@
         "mindustry.gen.Itemsc:to"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "transferItemEffect"
     },
     {
@@ -1876,6 +2186,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "transferItemTo"
     },
     {
@@ -1891,6 +2202,7 @@
         "mindustry.gen.Itemsc:to"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "transferItemToUnit"
     },
     {
@@ -1903,6 +2215,7 @@
         "mindustry.world.Tile:tile"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitBlockSpawn"
     },
     {
@@ -1916,6 +2229,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitBuildingControlSelect"
     },
     {
@@ -1928,6 +2242,7 @@
         "mindustry.gen.Unit:unit"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitCapDeath"
     },
     {
@@ -1940,6 +2255,7 @@
         "mindustry.gen.Player:player"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitClear"
     },
     {
@@ -1953,6 +2269,7 @@
         "mindustry.gen.Unit:unit"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitControl"
     },
     {
@@ -1965,6 +2282,7 @@
         "int:uid"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitDeath"
     },
     {
@@ -1977,6 +2295,7 @@
         "mindustry.gen.Unit:unit"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitDespawn"
     },
     {
@@ -1989,6 +2308,7 @@
         "int:uid"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitDestroy"
     },
     {
@@ -2002,6 +2322,7 @@
         "mindustry.gen.Building:build"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitEnteredPayload"
     },
     {
@@ -2014,6 +2335,7 @@
         "mindustry.gen.Unit:unit"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitEnvDeath"
     },
     {
@@ -2026,6 +2348,7 @@
         "mindustry.gen.Unit:unit"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitSafeDeath"
     },
     {
@@ -2038,6 +2361,7 @@
         "mindustry.entities.Units$UnitSyncContainer:container"
       ],
       "priority": 0,
+      "reliable": false,
       "source_remote": "unitSpawn"
     },
     {
@@ -2051,6 +2375,7 @@
         "int:id"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "unitTetherBlockSpawned"
     },
     {
@@ -2063,6 +2388,7 @@
         "mindustry.game.Team:winner"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "updateGameOver"
     },
     {
@@ -2079,6 +2405,7 @@
         "double:p3"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "updateMarker"
     },
     {
@@ -2094,6 +2421,7 @@
         "java.lang.String:text"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "updateMarkerText"
     },
     {
@@ -2107,6 +2435,7 @@
         "java.lang.Object:texture"
       ],
       "priority": 1,
+      "reliable": false,
       "source_remote": "updateMarkerTexture"
     },
     {
@@ -2120,6 +2449,7 @@
         "java.lang.String:text"
       ],
       "priority": 1,
+      "reliable": true,
       "source_remote": "warningToast"
     },
     {
@@ -2130,6 +2460,7 @@
       "packet_id": 172,
       "parameter_types": [],
       "priority": 1,
+      "reliable": true,
       "source_remote": "worldDataBegin"
     }
   ],

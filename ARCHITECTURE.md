@@ -72,6 +72,14 @@ on failure. Older slots can still refer to previously published generations.
 The local campaign JAR supplies verified-version map and schematic entries
 through a bounded ZIP reader. No Java process runs on the host.
 
+[Launch payloads](src/state/launch.rs) are world entities (class 15).
+The MSAV and initial NetworkIO streams use [one codec](src/engine/msav_roundtrip/launch.rs).
+The host JSON also stores the transient smoke timer. During a live sector
+switch, the server writes the entity region before settling the departing
+group's freight. The restored sector can therefore deliver a saved legacy
+flight again. The checkpoint reader distinguishes objects and legacy tile
+arrays before deserializing numeric keys in sector statistics.
+
 [Serpulo generation](src/engine/serpulo/mod.rs) projects the sector grid,
 carves paths and rivers, deposits resources and places damaged designs in
 schematic order. [Generated campaigns](src/network/wire/bootstrap/campaign/generated.rs)
@@ -91,7 +99,7 @@ preset. A return uses the archived terrain and live state.
 5. Block config, `Building.write` tail, `writeSync`, and `BuildPlan` config are separate domains.
 6. Inbound decoders limit before allocate, validate IDs/counts/finite floats, and consume the payload exactly. Do not mutate the world mid-decode.
 7. Player/Unit/Building references use the exact TypeIO codec, not bare IDs.
-8. `reliable`/`unreliable` includes channel, ordering, loss, coalescing, and fallback.
+8. The [RPC manifest](compat/160.9/rpc.json) records all 166 generated remote calls, including numbered variants. [Transport](src/network/outbound.rs) uses the 51 UDP flags in [the registry](src/network/protocol.rs) for live replies and broadcasts. UDP carries the serializer body only. A failed datagram falls back to framed TCP. Initial join replay and critical construction transfers stay ordered on TCP.
 9. Unknown packets are diagnosed (id, peer, phase, length). **This server logs a warning and keeps the session** (official 158.1 closes). Documented operational deviation.
 10. A baseline change needs an explicit version plus new JAR, hash, registry, and fixtures.
 11. On a fresh play, apply the `Gamemode` preset, then the map's explicit fields, then the dedicated server's global overrides. The world stream, `SetRules` and save must expose the same `Rules`. Preserve the configured `initialWaveSpacing` on the wire even when `Logic.play` derives a countdown of twice `waveSpacing`.

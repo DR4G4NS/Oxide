@@ -122,6 +122,16 @@ relevant `write`/`read`/TypeIO bytecode. Reusable extractors live in
 
 ## Follow a packet
 
+[The extractor](tools/compatlib/rpc.py) reads the send flag directly at the
+generated call sites. All 166 registered RPCs, including ten numbered
+variants, must agree across overloads and editions. There are 51 datagram
+calls in each profile. [CheckDiagnostics](tools/inspect/CheckDiagnostics.java)
+compares 128 replies from NetServer for all 16 flag combinations, then
+reads the Rust frames as the receiving endpoint. Run
+`cargo test --locked --lib session::diagnostics -- --test-threads=1`
+for UDP delivery and TCP fallback. The mixed clients also compare both
+acknowledgements to the most recent input from each player.
+
 For example, `BeginBreak` is an **outbound event**; a player's break request
 arrives as a plan inside `ClientSnapshot`.
 
