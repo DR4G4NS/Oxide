@@ -1,6 +1,6 @@
 pub mod administration;
 pub(crate) mod campaign;
-pub use campaign::CampaignCommand;
+pub use campaign::{CampaignCommand, LaunchSelection};
 pub mod clock;
 pub(crate) mod destruction;
 pub mod game_state;

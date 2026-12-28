@@ -21,6 +21,14 @@ pub(crate) fn initially_unlocked(name: &str) -> Option<bool> {
     UNLOCKS.get(name).copied()
 }
 
+pub(crate) fn default_environment(planet: &str) -> i32 {
+    if planet == "erekir" {
+        17
+    } else {
+        super::unit_types::RULES_ENV_DEFAULT
+    }
+}
+
 pub(crate) fn known_planet(name: &str) -> bool {
     PLANETS.contains_key(name)
 }
@@ -42,6 +50,9 @@ pub(crate) struct Preset {
     pub(crate) add_starting_items: bool,
     pub(crate) require_unlock: bool,
     pub(crate) attack_after_waves: bool,
+    pub(crate) loadout: bool,
+    pub(crate) designs: bool,
+    pub(crate) shields: Vec<&'static str>,
 }
 
 static PRESETS: LazyLock<HashMap<&str, Preset>> = LazyLock::new(|| {
@@ -59,6 +70,9 @@ static PRESETS: LazyLock<HashMap<&str, Preset>> = LazyLock::new(|| {
                     add_starting_items: row[5].parse().unwrap(),
                     require_unlock: row[7].parse().unwrap(),
                     attack_after_waves: row[4].parse().unwrap(),
+                    loadout: row[9].parse().unwrap(),
+                    designs: row[10].parse().unwrap(),
+                    shields: row[11].split(',').filter(|id| *id != "-").collect(),
                 },
             )
         })

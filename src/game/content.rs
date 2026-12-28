@@ -133,6 +133,14 @@ pub struct BlockStats {
     pub power_consumer_only: bool,
 }
 
+impl BlockStats {
+    pub(crate) fn supports_env(&self, env: i32) -> bool {
+        self.env_enabled & env != 0
+            && self.env_disabled & env == 0
+            && self.env_required & env == self.env_required
+    }
+}
+
 static BLOCK_STATS: &[BlockStats] = &include!(concat!(env!("OUT_DIR"), "/block_stats.rs"));
 
 pub(crate) const BLOCK_COUNT: usize = BLOCK_STATS.len();

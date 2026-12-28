@@ -6,14 +6,19 @@ import mindustry.game.Objectives.*;
 /** Export only content identifiers and balance inputs for the vanilla campaign. */
 public final class InspectCampaign {
     static String sectors(){
-        var rows = new StringBuilder("# sector\tpreset\tid\tcaptureWave\tattackAfterWaves\taddStartingItems\talwaysUnlocked\trequireUnlock\tlastSector\n");
+        var rows = new StringBuilder("# sector\tpreset\tid\tcaptureWave\tattackAfterWaves\taddStartingItems\talwaysUnlocked\trequireUnlock\tlastSector\tallowLoadout\tallowDesigns\tshieldSectors\n");
         for(var preset : Vars.content.sectors()){
             if(preset.sector == null || preset.sector.preset != preset) continue;
+            var shields = new java.util.StringJoiner(",");
+            for(var neighbor : preset.shieldSectors) shields.add(neighbor.planet.name+"-"+neighbor.id);
             rows.append(preset.planet.name).append('-').append(preset.sector.id)
                 .append('\t').append(preset.name).append('\t').append(preset.id)
                 .append('\t').append(preset.captureWave).append('\t').append(preset.attackAfterWaves)
                 .append('\t').append(preset.addStartingItems).append('\t').append(preset.alwaysUnlocked)
-                .append('\t').append(preset.requireUnlock).append('\t').append(preset.isLastSector).append('\n');
+                .append('\t').append(preset.requireUnlock).append('\t').append(preset.isLastSector)
+                .append('\t').append(preset.sector.allowLaunchLoadout())
+                .append('\t').append(preset.sector.allowLaunchSchematics())
+                .append('\t').append(shields.length() == 0 ? "-" : shields.toString()).append('\n');
         }
         return rows.toString();
     }

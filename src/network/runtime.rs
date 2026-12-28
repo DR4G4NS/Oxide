@@ -256,6 +256,20 @@ pub fn spawn_runtime_commands(
                                 )
                             })
                         }
+                        CampaignCommand::Launch { sector, selection } => {
+                            crate::network::wire::bootstrap::campaign::launch(
+                                &store,
+                                &connections,
+                                &sector,
+                                selection,
+                            )
+                            .map(|status| {
+                                format!(
+                                    "campaign launched {} clients={}",
+                                    status.map_name, status.restreamed
+                                )
+                            })
+                        }
                         other => crate::network::simulation::campaign::command(
                             &world,
                             &connections,

@@ -72,11 +72,7 @@ pub(crate) fn visible(world: &DynamicWorld, team: u8, block: i16) -> bool {
     if team == rules.wave_team && rules.waves_enabled {
         return !(banned && rules.hide_banned_blocks);
     }
-    let b = block_stats(block);
-    !banned
-        && b.env_enabled & rules.env != 0
-        && b.env_disabled & rules.env == 0
-        && b.env_required & rules.env == b.env_required
+    !banned && block_stats(block).supports_env(rules.env)
 }
 
 pub(crate) fn dark(world: &DynamicWorld, rules: &WaveRules, key: i32) -> bool {

@@ -302,6 +302,33 @@ impl ServerCommand {
                         sector: (*sector).to_owned(),
                         map: (!source.is_empty()).then(|| source.join(" ")),
                     },
+                    ["launch", sector, options @ ..] => {
+                        let mut selection = crate::state::LaunchSelection::default();
+                        for (i, token) in options.iter().enumerate() {
+                            if *token == "--schematic" {
+                                if selection.core.is_some() || i + 1 == options.len() {
+                                    return None;
+                                }
+                                selection.schematic = Some(options[i + 1..].join(" "));
+                                break;
+                            }
+                            let (name, value) = token.split_once('=')?;
+                            if name == "core" {
+                                if value.is_empty()
+                                    || selection.core.replace(value.to_owned()).is_some()
+                                {
+                                    return None;
+                                }
+                            } else {
+                                let count = value.parse::<i32>().ok().filter(|n| *n >= 0)?;
+                                selection.items.push((name.to_owned(), count));
+                            }
+                        }
+                        Launch {
+                            sector: (*sector).to_owned(),
+                            selection,
+                        }
+                    }
                     ["research", name] => Research((*name).to_owned()),
                     ["export", name] => Export((*name).to_owned()),
                     ["pads", "legacy"] => Pads { legacy: true },
@@ -613,6 +640,17 @@ mod tests {
             ("campaign pads legacy", Pads { legacy: true }),
             ("campaign pads modern", Pads { legacy: false }),
             (
+                "campaign launch frozenForest lead=15 --schematic Starter Base.msch",
+                Launch {
+                    sector: "frozenForest".to_owned(),
+                    selection: crate::state::LaunchSelection {
+                        core: None,
+                        items: vec![("lead".into(), 15)],
+                        schematic: Some("Starter Base.msch".into()),
+                    },
+                },
+            ),
+            (
                 "campaign play groundZero",
                 Play {
                     sector: "groundZero".into(),
@@ -644,6 +682,10 @@ mod tests {
             "campaign play",
             "campaign status all",
             "campaign export",
+            "campaign launch",
+            "campaign launch onset lead=-1",
+            "campaign launch frozenForest --schematic",
+            "campaign launch frozenForest core=shard --schematic starter.msch",
             "campaign research x y",
             "campaign cheat",
         ] {

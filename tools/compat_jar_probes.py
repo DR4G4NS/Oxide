@@ -553,6 +553,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "base_growth_queues_complete_designs_and_reserves_a_ground_route",
         ], "CheckBaseGrowth", f"OK base growth build={target.build} cases=72 ticks=25920 routes=36 designs=1097 tiles=47635")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "launch_debits_vanilla_cargo_core_and_schematic_and_maps_content_ids",
+        ], "CheckLaunch", f"OK launch build={target.build} deployments=5 blocks=7 requirements=39405 cargo=1418 environments=894 shields=16")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "sector_loss_tracks_defense_corridors_damage_and_blueprint_order",
         ], "CheckSectorDamage", f"OK sector damage build={target.build} layouts=32 sites=2920 plans=1889 damaged=657")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [

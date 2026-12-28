@@ -14,7 +14,7 @@ use crate::{
 };
 use std::sync::Arc;
 
-fn initial(save: PathBuf, simulation_version: SimulationVersion) -> WorldStore {
+pub(super) fn initial(save: PathBuf, simulation_version: SimulationVersion) -> WorldStore {
     let state = GameState {
         simulation_version,
         ..GameState::new()

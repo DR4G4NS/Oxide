@@ -25,6 +25,8 @@ pub(crate) struct Base {
     /// Never interpret checkpoint strings as file paths.
     pub archive: Option<u64>,
     pub origin: Option<Origin>,
+    pub launched_from: Option<String>,
+    pub attempts: u32,
     pub has_core: bool,
     pub was_captured: bool,
     pub captures: u32,
@@ -124,7 +126,7 @@ impl Campaign {
             if base.capacity < 0 || base.items.iter().any(|&n| n < 0 || n > base.capacity) {
                 return Err(invalid("invalid sector inventory"));
             }
-            if let Some(target) = &base.destination {
+            for target in base.destination.iter().chain(&base.launched_from) {
                 if target == key || playable(target).is_none_or(|(p, _)| p != planet) {
                     return Err(invalid("invalid sector export destination"));
                 }
@@ -157,6 +159,14 @@ impl Campaign {
     pub fn can_enter(&self, id: &str) -> Result<()> {
         let (planet, _) =
             playable(id).ok_or_else(|| invalid("expected a Serpulo or Erekir sector"))?;
+        if campaign::preset(id).is_some_and(|p| {
+            p.shields
+                .iter()
+                .any(|required| !self.bases.get(*required).is_some_and(|b| b.captured()))
+        }) && !self.bases.get(id).is_some_and(|b| b.captured())
+        {
+            return Err(invalid("sector is shielded by uncaptured bases"));
+        }
         if self
             .bases
             .get(id)
@@ -193,12 +203,28 @@ impl Campaign {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaunchSelection {
+    pub core: Option<String>,
+    pub items: Vec<(String, i32)>,
+    pub schematic: Option<String>,
+}
+
 /// Administrative requests arrive exclusively through the local console.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CampaignCommand {
     Status,
-    Play { sector: String, map: Option<String> },
+    Play {
+        sector: String,
+        map: Option<String>,
+    },
+    Launch {
+        sector: String,
+        selection: LaunchSelection,
+    },
     Research(String),
     Export(String),
-    Pads { legacy: bool },
+    Pads {
+        legacy: bool,
+    },
 }

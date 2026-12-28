@@ -29,8 +29,10 @@ Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 ### Campaign transitions
 
 [Managed sectors](src/network/wire/bootstrap/campaign.rs) use supplied maps.
-Procedural terrain generation, custom launch schematics and offline invasions
-still need coverage. [Sector recovery](src/network/simulation/campaign/ruins.rs)
+Procedural terrain generation, automatic launcher selection and optional
+sector invasions still need coverage. [Custom launch tests](tools/inspect/CheckLaunch.java)
+cover MSCH v1 with remapped item IDs, a sorter and a conveyor. Processor
+links, payload configurations and older schematic versions remain open. [Sector recovery](src/network/simulation/campaign/ruins.rs)
 covers fixed spawn positions on Serpulo. Moving a launch point to another
 core, partial construct recovery and cross-map power links need more cases.
 [Freight](tools/inspect/CheckShipping.java) covers two-minute turns and both

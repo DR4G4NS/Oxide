@@ -350,11 +350,22 @@ and [progress validation](src/state/campaign/tests.rs). The
 map transition. The [campaign state](src/state/campaign.rs) owns off-map
 balances while the active team's item module owns live inventory.
 
+[CheckLaunch](tools/inspect/CheckLaunch.java) reads an MSCH v1 design using
+the game's own reader, writes and reloads its Arc content map, then uses
+the same placement and stock operations as the four built-in core designs.
+The [launch tests](src/network/wire/bootstrap/campaign/loadout/tests.rs)
+compare 447 placement priorities, 894 block and planet combinations,
+16 shield states and five launches. They check 39,405 construction items,
+1,418 cargo items, each remaining balance, rotation and sorter content.
+A failed checkpoint leaves both sectors intact on both profiles. Retry
+charges once. Run the campaign tests above or the four-JAR comparison.
+
 The current and previous client groups run
 [smoke_campaign.py](tools/smoke/smoke_campaign.py). Each group connects
 both clients, observes research and sector capture, streams Ground Zero,
-Frozen Forest and Onset, exits the process and checks two more world
-loads on each client after restart. The harness uses a shortened win
+Frozen Forest and Onset, and decodes the 126 copper and 45 lead sent by
+`campaign launch` from the destination's first StateSnapshot. The test exits
+the process and checks two more world loads on each client after restart. The harness uses a shortened win
 wave and maps from the pinned client JAR under a temporary trial directory.
 
 ## Tool troubleshooting

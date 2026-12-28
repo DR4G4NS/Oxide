@@ -63,7 +63,7 @@ def main():
                 # Shorten the victory condition, without calling capture directly.
                 send("rules add winWave 1", "Updated global rule 'winWave'")
                 watch("CAMPAIGN_CAPTURE")
-                send("rules remove winWave\ncampaign play frozenForest", "campaign playing serpulo-64 clients=2")
+                send("rules remove winWave\ncampaign launch frozenForest copper=126 lead=45", "campaign launched serpulo-64 clients=2")
                 watch("CAMPAIGN_READY 1")
                 send("campaign export groundZero", "campaign export serpulo-64 -> serpulo-170")
                 send("campaign pads legacy", "campaign pads legacy")
@@ -85,6 +85,9 @@ def main():
         if (progress["active"] != ("erekir-10" if phase == "start" else "serpulo-170")
                 or progress["bases"]["serpulo-170"]["captures"] != 1
                 or progress["bases"]["serpulo-170"]["losses"] != int(phase == "restart")
+                or progress["bases"]["serpulo-64"]["launched_from"] != "serpulo-170"
+                or progress["bases"]["serpulo-64"]["attempts"] != 1
+                or progress["bases"]["serpulo-64"]["items"][:2] != [126, 45]
                 or progress["bases"]["serpulo-64"]["destination"] != "serpulo-170"
                 or not progress["legacy_pads"]
                 or len(progress["bases"]) != 3

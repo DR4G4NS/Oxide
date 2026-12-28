@@ -202,6 +202,28 @@ public final class SmokeJoin1597 {
         }
     }
 
+    private static int[] coreInventory(StateSnapshotCallPacket packet) {
+        try {
+            var input = new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.coreData));
+            var reads = arc.util.io.Reads.get(input);
+            int[] items = null;
+            for (int n = input.readUnsignedByte(); n > 0; n--) {
+                int team = input.readUnsignedByte();
+                var module = new mindustry.world.modules.ItemModule();
+                module.read(reads);
+                if (team != mindustry.game.Team.sharded.id) continue;
+                items = new int[Vars.content.items().size];
+                for (var item : Vars.content.items()) items[item.id] = module.get(item);
+            }
+            if (input.available() != 0 || items == null || items.length != 22) {
+                throw new AssertionError("incomplete core data");
+            }
+            return items;
+        } catch (java.io.IOException error) {
+            throw new java.io.UncheckedIOException(error);
+        }
+    }
+
     private static final class CampaignTrace {
         final boolean restart;
         final CountDownLatch done=new CountDownLatch(1);
@@ -236,8 +258,15 @@ public final class SmokeJoin1597 {
             }
             pending=true;
         }
-        void state(){
+        void state(StateSnapshotCallPacket packet){
             if(!pending)return;
+            if(!restart && stage==1){
+                packet.handled();
+                int[] items=coreInventory(packet);
+                if(items[0]!=126 || items[1]!=45 || java.util.Arrays.stream(items).sum()!=171)
+                    throw new AssertionError("launch cargo "+java.util.Arrays.toString(items));
+                System.out.println("CAMPAIGN_CARGO "+Version.buildString());
+            }
             pending=false;
             System.out.println("CAMPAIGN_READY "+stage+" "+Version.buildString());
             stage++;
@@ -299,20 +328,7 @@ public final class SmokeJoin1597 {
             try {
                 packet.handled();
                 if (!packet.paused || packet.gameOver) throw new AssertionError("expected a paused game");
-                var input = new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.coreData));
-                var reads = arc.util.io.Reads.get(input);
-                int[] items = null;
-                for (int n = input.readUnsignedByte(); n > 0; n--) {
-                    int team = input.readUnsignedByte();
-                    var module = new mindustry.world.modules.ItemModule();
-                    module.read(reads);
-                    if (team != mindustry.game.Team.sharded.id) continue;
-                    items = new int[Vars.content.items().size];
-                    for (var item : Vars.content.items()) items[item.id] = module.get(item);
-                }
-                if (input.available() != 0 || items == null || items.length != 22) {
-                    throw new AssertionError("incomplete core data");
-                }
+                int[] items = coreInventory(packet);
                 if (stage == 0) {
                     // Maze has one sharded core, with no connected storage.
                     for (var tile : Vars.world.tiles) {
@@ -1255,7 +1271,7 @@ public final class SmokeJoin1597 {
                 } else if (router != null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {
                     router.blocks(packet);
                 } else if (object instanceof StateSnapshotCallPacket state) {
-                    if(campaign!=null && confirmed.get())campaign.state();
+                    if(campaign!=null && confirmed.get())campaign.state(state);
                     if (router != null && confirmed.get()) router.state(state);
                     if (operator != null && confirmed.get()) operator.check(state);
                     joinedTraffic.countDown();

@@ -100,6 +100,7 @@ impl ConsoleHandler {
         println!("dumpsettings       - List server settings");
         println!("yes                - Run the most recent suggested command");
         println!("players            - List connected players (name/uuid/ip/admin)");
+        println!("campaign launch <sector> [item=count ...] [core=name | --schematic path.msch]");
         println!("campaign status | play <sector> [map] | research <name> | export <sector> | pads <modern|legacy>");
         println!("host [map] [mode]  - Start hosting or hot-switch map");
         println!("stop               - Disconnect all players and stop hosting");

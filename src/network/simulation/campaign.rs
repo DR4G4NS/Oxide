@@ -201,9 +201,9 @@ pub(crate) fn command(
         for (key, base) in &campaign.bases {
             let _ = write!(
                 text,
-                "\n{key} core={} captured={} captures={} losses={} wave={} destination={} items={:?}",
+                "\n{key} core={} captured={} captures={} losses={} wave={} destination={} from={} attempts={} items={:?}",
                 base.has_core, base.captured(), base.captures, base.losses, base.wave,
-                base.destination.as_deref().unwrap_or("none"), base.items
+                base.destination.as_deref().unwrap_or("none"), base.launched_from.as_deref().unwrap_or("none"), base.attempts, base.items
             );
             if base.destination.is_some() {
                 let _ = write!(text, " per_second={:?}", base.freight.exports());

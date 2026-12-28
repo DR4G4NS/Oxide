@@ -1,6 +1,7 @@
 //! Opt-in campaign transitions use the ordinary map swap and SaveVersion
 //! codecs. A checkpoint references immutable MSAV generations, so an older
 //! named slot remains restorable after leaving and revisiting a sector.
+mod loadout;
 use super::{
     resolve_host_map, switch_match, DynamicWorld, GameMode, HostMapResult, HostMapSource,
     PendingConnection, WaveRules, WorldStore,
@@ -123,6 +124,7 @@ pub(crate) fn restart(save: &Path) -> Result<Option<(String, PathBuf)>> {
 pub(super) struct Launch {
     id: String,
     resume: bool,
+    deployment: Option<loadout::Deployment>,
 }
 
 pub(crate) fn play(
@@ -131,11 +133,34 @@ pub(crate) fn play(
     name: &str,
     map: Option<&str>,
 ) -> Result<HostMapResult> {
+    select(store, peers, name, map, None)
+}
+
+pub(crate) fn launch(
+    store: &WorldStore,
+    peers: &DashMap<i32, PendingConnection>,
+    name: &str,
+    selection: crate::state::LaunchSelection,
+) -> Result<HostMapResult> {
+    select(store, peers, name, None, Some(selection))
+}
+
+fn select(
+    store: &WorldStore,
+    peers: &DashMap<i32, PendingConnection>,
+    name: &str,
+    map: Option<&str>,
+    selection: Option<crate::state::LaunchSelection>,
+) -> Result<HostMapResult> {
     let _boundary = store.transition.lock();
     let old = store.load();
     let id = resolve_sector(name).ok_or_else(|| invalid("unknown campaign sector"))?;
     let progress = progress::snapshot(&old);
     progress.can_enter(&id)?;
+    let deployment = selection
+        .as_ref()
+        .map(|s| loadout::Deployment::plan(&old, &progress, &id, s))
+        .transpose()?;
     let saved = progress.bases.get(&id).filter(|base| base.has_core);
     let source = if let Some(base) = saved {
         if progress.active.as_ref() == Some(&id) {
@@ -164,7 +189,11 @@ pub(crate) fn play(
         id.clone(),
         mode,
         None,
-        Some(Launch { id, resume }),
+        Some(Launch {
+            id,
+            resume,
+            deployment,
+        }),
     )
 }
 
@@ -180,11 +209,7 @@ pub(super) fn rules(json: &str, id: &str) -> (WaveRules, Vec<String>) {
     r.apply_map_spawns();
     r.details.sector = Some(id.to_owned());
     r.planet = planet.to_owned();
-    r.env = if erekir {
-        17
-    } else {
-        crate::game::unit_types::RULES_ENV_DEFAULT
-    };
+    r.env = crate::game::campaign::default_environment(planet);
     r.attributes.clear();
     if erekir {
         r.attributes.insert("heat".into(), 0.8);
@@ -272,7 +297,12 @@ pub(super) fn transition(
             base.archive = Some(pending.archive(old, id)?);
         }
     }
-    let Some(Launch { id, resume }) = launch else {
+    let Some(Launch {
+        id,
+        resume,
+        deployment,
+    }) = launch
+    else {
         *world.game_state.extras.campaign.lock() = campaign;
         return Ok(None);
     };
@@ -288,11 +318,22 @@ pub(super) fn transition(
         return Err(invalid("the selected map has no living default team core"));
     }
     let mode = rules.effective_mode();
-    let base = campaign.bases.entry(id.clone()).or_default();
     let location = Origin {
         core: team_core_snapshot(world, team)[0].position,
         preset: preset(&id).map(|p| p.name.to_owned()),
     };
+    drop(rules);
+    let cargo = if let Some(design) = deployment {
+        *world.game_state.extras.campaign.lock() = campaign.clone();
+        Some(design.deploy(&mut campaign, &id, world, team, location.core)?)
+    } else {
+        None
+    };
+    let base = campaign.bases.entry(id.clone()).or_default();
+    if !resume {
+        base.attempts = base.attempts.saturating_add(1);
+    }
+    let rules = world.wave_rules.read();
     let recover = !resume
         && id.starts_with("serpulo-")
         && !base.has_core
@@ -324,8 +365,7 @@ pub(super) fn transition(
         // Off-map spending and deliveries supersede archived ItemModules.
         *items = base.items.to_vec();
     } else if id.starts_with("serpulo-") && !preset(&id).is_some_and(|p| p.add_starting_items) {
-        // No optional launch cargo was selected for this fresh sector.
-        items.fill(0);
+        *items = cargo.unwrap_or_default().to_vec();
     }
     base.update_storage(capacity, &items);
     for (item, n) in items.iter().enumerate() {

@@ -51,6 +51,125 @@ fn bounded(stream: impl Read) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// MSCH v1 is shared by installed AI designs and launch loadouts. Keep
+/// validation and content ID mapping identical before classifying a design.
+pub(crate) struct Schematic {
+    pub width: i16,
+    pub height: i16,
+    pub tiles: Vec<TeamBlockPlan>,
+}
+
+impl Schematic {
+    pub fn read(path: &Path) -> io::Result<Self> {
+        let raw = bounded(File::open(path)?)?;
+        let mut limit = MAX_ENTRY;
+        Self::decode(&raw, &mut limit)
+    }
+
+    pub fn decode(raw: &[u8], budget: &mut usize) -> io::Result<Self> {
+        let input = raw
+            .strip_prefix(b"msch\x01")
+            .ok_or_else(|| bad("expected MSCH v1"))?;
+        let bytes = bounded(ZlibDecoder::new(input))?;
+        *budget = budget
+            .checked_sub(bytes.len())
+            .ok_or_else(|| bad("base design catalog too large"))?;
+        let mut data = Cursor::new(&bytes[..]);
+        let (width, height) = (data.read_s()?, data.read_s()?);
+        if !(1..=128).contains(&width) || !(1..=128).contains(&height) {
+            return Err(bad("bad dimensions"));
+        }
+        let mut mappings = None;
+        for _ in 0..data.read_b()? {
+            let name = data.read_utf()?;
+            let value = data.read_utf()?;
+            if name == "contentMap" {
+                // Schematics.write uses Arc's minimal notation, including
+                // unquoted numeric content types and hyphenated names.
+                let strict = crate::network::units::arc_json_to_strict(&value);
+                let names: BTreeMap<u8, BTreeMap<String, i16>> = serde_json::from_str(&strict)
+                    .map_err(|_| bad("invalid schematic content map"))?;
+                let mut mapper = BTreeMap::new();
+                for (kind, entries) in names {
+                    for (name, old) in entries {
+                        let id = match kind {
+                            1 => block_id_from_name(&name),
+                            _ => crate::game::campaign::tree::content(&name)
+                                .filter(|node| node.kind == kind)
+                                .map(|node| node.id),
+                        }
+                        .ok_or_else(|| bad("unknown vanilla schematic content"))?;
+                        if mapper.insert((kind, old), id).is_some() {
+                            return Err(bad("duplicate schematic content ID"));
+                        }
+                    }
+                }
+                mappings = Some(mapper);
+            }
+        }
+        let mut blocks = Vec::new();
+        for _ in 0..data.read_b()? {
+            let name = data.read_utf()?;
+            // Historical spellings still occur in the installed vanilla designs.
+            let key = match name.as_str() {
+                "thermal-pump" => "impulse-pump",
+                "alloy-smelter" => "surge-smelter",
+                "turbine-generator" => "steam-generator",
+                name => name,
+            };
+            blocks.push(
+                block_id_from_name(key).ok_or_else(|| bad(&format!("unknown block {name}")))?,
+            );
+        }
+        let count = data.read_i()? as usize;
+        if count > MAX_BLOCKS {
+            return Err(bad("too many blocks"));
+        }
+        let mut tiles = Vec::with_capacity(count);
+        for _ in 0..count {
+            let block = *blocks
+                .get(data.read_b()? as usize)
+                .ok_or_else(|| bad("invalid block index"))?;
+            let (x, y) = (data.read_s()?, data.read_s()?);
+            if !(0..width).contains(&x) || !(0..height).contains(&y) {
+                return Err(bad("invalid block position"));
+            }
+            let mut config = read_object_bytes(&mut data)?;
+            if let [5, kind, hi, lo] = config.as_mut_slice() {
+                let mut id = i16::from_be_bytes([*hi, *lo]);
+                if let Some(mapper) = &mappings {
+                    id = *mapper
+                        .get(&(*kind, id))
+                        .ok_or_else(|| bad("missing schematic content ID"))?;
+                    [*hi, *lo] = id.to_be_bytes();
+                }
+                if !valid_content_id(*kind, id) {
+                    return Err(bad("invalid schematic content ID"));
+                }
+            }
+            let rotation = i16::from(data.read_b()?);
+            if block == 0 {
+                continue;
+            }
+            tiles.push(TeamBlockPlan {
+                x,
+                y,
+                block,
+                rotation,
+                config,
+            });
+        }
+        if data.position() as usize != bytes.len() {
+            return Err(bad("trailing schematic data"));
+        }
+        Ok(Self {
+            width,
+            height,
+            tiles,
+        })
+    }
+}
+
 impl BaseParts {
     pub fn load(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
@@ -92,61 +211,24 @@ impl BaseParts {
     }
 
     fn parse(&mut self, raw: &[u8], budget: &mut usize) -> io::Result<()> {
-        let input = raw
-            .strip_prefix(b"msch\x01")
-            .ok_or_else(|| bad("expected MSCH v1"))?;
-        let bytes = bounded(ZlibDecoder::new(input))?;
-        *budget = budget
-            .checked_sub(bytes.len())
-            .ok_or_else(|| bad("base design catalog too large"))?;
-        let mut data = Cursor::new(&bytes[..]);
-        let (width, height) = (data.read_s()?, data.read_s()?);
-        if !(1..=128).contains(&width) || !(1..=128).contains(&height) {
-            return Err(bad("bad dimensions"));
-        }
-        for _ in 0..data.read_b()? {
-            let name = data.read_utf()?;
-            let _value = data.read_utf()?;
-            if name == "contentMap" {
-                return Err(bad("expected the vanilla content order"));
-            }
-        }
-        let mut blocks = Vec::new();
-        for _ in 0..data.read_b()? {
-            let name = data.read_utf()?;
-            // Historical spellings still occur in the installed vanilla designs.
-            let key = match name.as_str() {
-                "thermal-pump" => "impulse-pump",
-                "alloy-smelter" => "surge-smelter",
-                "turbine-generator" => "steam-generator",
-                name => name,
-            };
-            blocks.push(
-                block_id_from_name(key).ok_or_else(|| bad(&format!("unknown block {name}")))?,
-            );
-        }
-        let count = data.read_i()? as usize;
-        if count > MAX_BLOCKS {
-            return Err(bad("too many blocks"));
-        }
-        let mut tiles = Vec::with_capacity(count);
+        let Schematic {
+            width,
+            height,
+            tiles: schematic,
+        } = Schematic::decode(raw, budget)?;
+        let mut tiles = Vec::with_capacity(schematic.len());
         let mut needed = None;
         let mut skip = false;
         let (mut sx, mut sy, mut n) = (0i32, 0i32, 0i32);
         let mut score = 0.;
-        for _ in 0..count {
-            let block = *blocks
-                .get(data.read_b()? as usize)
-                .ok_or_else(|| bad("invalid block index"))?;
-            let (x, y) = (data.read_s()?, data.read_s()?);
-            if !(0..width).contains(&x) || !(0..height).contains(&y) {
-                return Err(bad("invalid block position"));
-            }
-            let config = read_object_bytes(&mut data)?;
-            let rotation = i16::from(data.read_b()?);
-            if block == 0 {
-                continue;
-            }
+        for tile in schematic {
+            let TeamBlockPlan {
+                x,
+                y,
+                block,
+                ref config,
+                ..
+            } = tile;
             if core_block_unit_type(block).is_some() {
                 skip = true;
             }
@@ -172,16 +254,7 @@ impl BaseParts {
                 n += 2;
             }
             score += stats.base_score;
-            tiles.push(TeamBlockPlan {
-                x,
-                y,
-                block,
-                rotation,
-                config,
-            });
-        }
-        if data.position() as usize != bytes.len() {
-            return Err(bad("trailing schematic data"));
+            tiles.push(tile);
         }
         if !skip && !tiles.is_empty() {
             let center = if n == 0 {
