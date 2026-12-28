@@ -435,3 +435,38 @@ fn polygon_blocks_construction_outside_numbered_sectors_even_without_border_dark
     r.border_darkness = true;
     assert!(dark(&world, &r, 5));
 }
+
+#[test]
+fn base_footprint_lookups_follow_removal_and_checkpoint_recovery() {
+    use crate::network::combat::enemy::{base_building_at, base_origins, restore_base_buildings};
+    let mut world = block_limit_world();
+    let position = pos(9, 11);
+    let occupied = block_footprint_in(world.width, world.height, position, 346).unwrap();
+    let template = BaseBuildingState {
+        position,
+        block: 346,
+        team: 1,
+        health: 300.,
+        occupied: occupied.clone(),
+        inventory: Vec::new(),
+    };
+    world.base_building_templates.push(template.clone());
+    world.base_buildings.insert(position, template);
+    for indexed in [false, true] {
+        if indexed {
+            world.strategy.base_origins = Some(base_origins(&world.base_building_templates));
+        }
+        assert!(base_building_at(&world, pos(9, 9)).is_none());
+        for &cell in &occupied {
+            assert_eq!(base_building_at(&world, cell).unwrap().position, position);
+        }
+        world.base_buildings.get_mut(&position).unwrap().health = 7.;
+        assert_eq!(base_building_at(&world, pos(10, 12)).unwrap().health, 7.);
+        world.base_buildings.remove(&position);
+        assert!(occupied
+            .iter()
+            .all(|&cell| base_building_at(&world, cell).is_none()));
+        restore_base_buildings(&world, &[]);
+        assert_eq!(base_building_at(&world, pos(10, 12)).unwrap().health, 300.);
+    }
+}

@@ -557,6 +557,9 @@ fn prepare_selected_round(
             inventory: building.inventory.clone(),
         });
     }
+    strategy.base_origins = Some(crate::network::combat::enemy::base_origins(
+        &base_building_templates,
+    ));
     // Map entities are live buildings too. Seed both compatibility base_buildings
     // and the authoritative tiles registry from the same decoded NetworkBuilding;
     // this is also what makes hot-host worlds retain inventories/modules.

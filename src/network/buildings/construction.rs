@@ -1169,13 +1169,23 @@ pub(super) fn index_deletion(world: &DynamicWorld, origin: i32, cells: &[i32]) {
 }
 
 pub(crate) fn dynamic_at(world: &DynamicWorld, position: i32) -> Option<DynamicTile> {
+    project_at(world, position, DynamicTile::clone)
+}
+
+/// Collision tests only need these two fields. Do not allocate copies of
+/// inventories, payloads or logic state for each cell in a hitbox.
+pub(crate) fn collision_block(world: &DynamicWorld, position: i32) -> Option<(i16, bool)> {
+    project_at(world, position, |t| (t.block, t.door_open))
+}
+
+fn project_at<T>(world: &DynamicWorld, position: i32, project: fn(&DynamicTile) -> T) -> Option<T> {
     if let Some(tile) = world.tiles.get(&position) {
-        return Some(tile.clone());
+        return Some(project(tile.value()));
     }
     let origin = world.tile_footprint.get(&position).map(|p| *p);
     if let Some(origin) = origin {
         if let Some(tile) = world.tiles.get(&origin).filter(|t| t.block != 0) {
-            return Some(tile.clone());
+            return Some(project(tile.value()));
         }
     }
     // After publication an absent cell is a genuine miss. Resolve a
@@ -1191,11 +1201,11 @@ pub(crate) fn dynamic_at(world: &DynamicWorld, position: i32) -> Option<DynamicT
             .tiles
             .get(&deleted?)
             .filter(|t| t.block == 0 && t.occupied.contains(&position))
-            .map(|t| t.clone());
+            .map(|t| project(t.value()));
     }
     world.tiles.iter().find_map(|tile| {
         (tile.position == position || tile.occupied.contains(&position))
-            .then(|| tile.value().clone())
+            .then(|| project(tile.value()))
     })
 }
 

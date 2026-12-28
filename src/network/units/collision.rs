@@ -9,8 +9,7 @@ use crate::{
 };
 
 fn resolve(
-    world: &DynamicWorld,
-    unit: &EnemyUnit,
+    passable: &mut impl FnMut(i32, i32) -> bool,
     size: f32,
     mut x: f32,
     mut y: f32,
@@ -25,7 +24,7 @@ fn resolve(
                 || x + size <= cx - 4.
                 || y >= cy + 4.
                 || y + size <= cy - 4.
-                || collision_position_passable(world, unit, cx, cy)
+                || passable(col, row)
             {
                 continue;
             }
@@ -47,6 +46,29 @@ fn resolve(
 /// Sweep each axis in one-unit steps, even when the other component is
 /// zero. The displacement of the translated hitbox determines the result.
 pub(crate) fn slide(world: &DynamicWorld, unit: &EnemyUnit, dx: f32, dy: f32) -> (f32, f32) {
+    // Repeated one-unit substeps and the sweep on the other axis
+    // normally visit the same few tiles. Remember them only for this
+    // move so a door or terrain change is visible on the next one.
+    let mut cells = [None; 16];
+    sweep(unit, dx, dy, |col, row| {
+        let slot = ((col as usize & 3) << 2) | (row as usize & 3);
+        if let Some((x, y, pass)) = cells[slot] {
+            if (col, row) == (x, y) {
+                return pass;
+            }
+        }
+        let pass = collision_position_passable(world, unit, col as f32 * 8., row as f32 * 8.);
+        cells[slot] = Some((col, row, pass));
+        pass
+    })
+}
+
+fn sweep(
+    unit: &EnemyUnit,
+    dx: f32,
+    dy: f32,
+    mut passable: impl FnMut(i32, i32) -> bool,
+) -> (f32, f32) {
     let (mut x, mut y) = (unit.x, unit.y);
     if !dx.is_finite() || !dy.is_finite() {
         return (x, y);
@@ -71,7 +93,7 @@ pub(crate) fn slide(world: &DynamicWorld, unit: &EnemyUnit, dx: f32, dy: f32) ->
             } else {
                 (sx, sy + step)
             };
-            let (nx, ny) = resolve(world, unit, size, ex, ey);
+            let (nx, ny) = resolve(&mut passable, size, ex, ey);
             x += nx - sx;
             y += ny - sy;
             remaining -= step;
@@ -136,4 +158,45 @@ pub(crate) fn displacement(world: &DynamicWorld, id: i32) -> (f32, f32) {
         .lock()
         .get(&id)
         .map_or((0., 0.), |s| s.delta)
+}
+
+#[test]
+fn contact_samples_expire_between_moves_and_distinguish_cells_four_tiles_apart() {
+    use crate::network::{buildings::construction::rebuild_footprints, world::DynamicTile};
+    let mut world = super::authority_tests::authority_world();
+    world.floors.fill(33);
+    let door = (10 << 16) | 10;
+    world.tiles.insert(
+        door,
+        DynamicTile {
+            position: door,
+            block: 228,
+            occupied: vec![door],
+            ..Default::default()
+        },
+    );
+    rebuild_footprints(&world);
+    let unit = EnemyUnit {
+        unit_type: 0,
+        x: 48.,
+        y: 80.,
+        ..Default::default()
+    };
+    for open in [false, true, false] {
+        world.tiles.get_mut(&door).unwrap().door_open = open;
+        let (end, _) = slide(&world, &unit, 112., 0.);
+        if open {
+            assert_eq!(end, 160.);
+        } else {
+            assert!((64. ..76.).contains(&end), "{end}");
+        }
+        for dx in [0.5, 9.25, 35.5, 113., -73.] {
+            for dy in [0., -81.5, 5., 123.75] {
+                let reference = sweep(&unit, dx, dy, |col, row| {
+                    collision_position_passable(&world, &unit, col as f32 * 8., row as f32 * 8.)
+                });
+                assert_eq!(slide(&world, &unit, dx, dy), reference);
+            }
+        }
+    }
 }

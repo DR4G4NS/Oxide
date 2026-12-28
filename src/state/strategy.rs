@@ -11,6 +11,10 @@ pub(crate) struct Strategy {
     /// A complete footprint index includes cleared multiblocks. None
     /// indicates a map which has not been indexed since its last load.
     pub indexed_deletions: parking_lot::RwLock<Option<HashMap<i32, i32>>>,
+    /// Immutable geometry of the original map. The live compatibility
+    /// registry only removes entries or restores a subset of these origins.
+    /// Worlds constructed without a map retain the unindexed lookup.
+    pub base_origins: Option<HashMap<i32, i32>>,
     pub core_order: CoreOrder,
     /// A once-populated map cannot fall back to a fictitious legacy core.
     pub map_has_cores: bool,

@@ -14,7 +14,7 @@ use crate::network::units::*;
 use crate::network::world::*;
 use dashmap::DashMap;
 
-use crate::network::buildings::construction::dynamic_at;
+use crate::network::buildings::construction::collision_block;
 use crate::network::buildings::snapshot::dynamic_tile_health;
 use crate::network::combat::enemy::{base_building_at, navigation_index};
 use crate::network::units::unit_orders::unit_build_speed;
@@ -51,8 +51,7 @@ pub(crate) fn collision_position_passable(
     };
     let position = (tile_x << 16) | (tile_y as u16 as i32);
     let floor_id = crate::network::combat::floor_at_tile(world, tile_x, tile_y);
-    let (block, open) = dynamic_at(world, position)
-        .map(|tile| (tile.block, tile.door_open))
+    let (block, open) = collision_block(world, position)
         .or_else(|| base_building_at(world, position).map(|building| (building.block, false)))
         .unwrap_or_else(|| (world.base_blocks.get(index).copied().unwrap_or(0), false));
     if movement.allow_leg_step {

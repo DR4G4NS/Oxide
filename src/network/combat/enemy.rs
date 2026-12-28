@@ -642,7 +642,26 @@ fn build_navigation_grid(
     }
 }
 
+pub(crate) fn base_origins(templates: &[BaseBuildingState]) -> HashMap<i32, i32> {
+    let mut index = HashMap::new();
+    for template in templates {
+        for &cell in &template.occupied {
+            index.insert(cell, template.position);
+        }
+        index.insert(template.position, template.position);
+    }
+    index
+}
+
 pub(crate) fn base_building_at(world: &DynamicWorld, position: i32) -> Option<BaseBuildingState> {
+    if let Some(index) = &world.strategy.base_origins {
+        // Look up current health, owner and existence at the mapped origin.
+        // A template alone never makes a removed building visible again.
+        return world
+            .base_buildings
+            .get(index.get(&position)?)
+            .map(|t| t.clone());
+    }
     world
         .base_buildings
         .iter()
