@@ -990,8 +990,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_LIMIT_FIXTURES", [
             "native_caps_apply_at_add_in_original_order_and_leave_old_formations_intact",
             "environment_deaths_retire_units_and_core_avatars_without_delayed_wrecks",
+            "team_caps_follow_avatars_and_nested_passengers_until_impact",
         ], "CheckUnitLimits", f"OK unit limits build={target.build} saves=12 bodies=1692 remaining=864 "
-           "over=828 cases=620 pilots=120 incompatible=408 destroyed=1438")
+           "over=828 cases=620 pilots=120 incompatible=408 destroyed=1438 requests=2483 held=56")
         fixture_probe(jar_path, tmp_path, "OXIDE_ORIGIN_FIXTURES", [
             "native_orphaned_avatars_despawn_but_regular_core_ship_types_resume",
             "assembler_spawn_clearance_uses_actual_unit_origin",

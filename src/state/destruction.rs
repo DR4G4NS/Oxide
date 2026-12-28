@@ -46,6 +46,8 @@ pub(crate) struct FallingHitbox {
 
 #[derive(Debug)]
 pub(crate) struct Wreck {
+    /// Teams still count passengers while their carrier is falling.
+    pub passengers: Vec<(u8, i16)>,
     pub field_active: bool,
     pub field_scale: f32,
     pub tether: Option<(i32, u64)>,

@@ -64,6 +64,9 @@ pub(crate) fn update_unit_group(
     for id in untracked {
         live(id);
     }
+    if changed {
+        super::super::enemy::refresh_hostiles(world);
+    }
     changed
 }
 

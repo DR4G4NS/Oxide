@@ -119,6 +119,59 @@ public final class CheckUnitLimits {
         }
     }
 
+    static int decisions, held;
+    static void teamCount(DataInputStream in,int teamId,int kind) throws Exception {
+        var team = Team.get(teamId);
+        var type = Vars.content.unit(kind);
+        int value = in.readInt();
+        check("team "+teamId+" kind "+kind+" count",value,team.data().countType(type));
+        if (in.readBoolean() != Units.canCreate(team,type))
+            throw new AssertionError(context+" creation team "+teamId+" kind "+kind);
+        var old = Vars.state.rules.defaultTeam;
+        Vars.state.rules.defaultTeam = team;
+        var goal = new mindustry.game.MapObjectives.UnitCountObjective(type,value);
+        if (!goal.update()) throw new AssertionError(context+" objective not ready "+type);
+        goal.count++;
+        if (goal.update()) throw new AssertionError(context+" premature objective "+type);
+        Vars.state.rules.defaultTeam = old;
+        decisions++;
+    }
+
+    static void crew(Path dir,DataInputStream in) throws Exception {
+        start();
+        CheckWorldSave.load(dir.resolve("crew.msav"));
+        var oct = Groups.unit.getByID(in.readInt());
+        var rules = Vars.state.rules;
+        Vars.state.teams.updateTeamStats();
+        check("ships",13,Groups.unit.size());
+        for (int sample=0; sample<8; sample++) {
+            context = "rules="+sample;
+            rules.unitCap = sample % 4;
+            rules.pvp = sample>=4;
+            rules.unitWhitelist = sample==3 || sample==7;
+            rules.bannedUnits.clear();
+            if (sample%2==1) for(int kind : new int[]{0,15,37,59,63}) rules.bannedUnits.add(Vars.content.unit(kind));
+            for (int team : new int[]{1,2,5,6})
+                for (int kind=0; kind<70; kind++) teamCount(in,team,kind);
+        }
+        rules.defaultTeam = Team.get(5);
+        rules.waveTeam = Team.sharded;
+        rules.unitCap = 1;
+        rules.unitWhitelist = false;
+        rules.bannedUnits.clear();
+        oct.killed();
+        for (int tick=0;tick<=80;tick++) {
+            context = "fall="+tick;
+            if (tick!=0 && oct.isAdded()) oct.update();
+            Vars.state.teams.updateTeamStats();
+            check("hostiles",in.readInt(),Groups.unit.count(u->u.team==rules.waveTeam && u.isEnemy()));
+            check("destroyed",in.readInt(),Vars.state.stats.enemyUnitsDestroyed);
+            for (int kind : new int[]{24,22,15}) teamCount(in,1,kind);
+            if (oct.isAdded()) held++;
+        }
+        if (in.read()!=-1) throw new AssertionError("extra team data");
+    }
+
     public static void main(String[] args) throws Exception {
         var dir = Path.of(args[0]);
         Version.init();
@@ -151,7 +204,13 @@ public final class CheckUnitLimits {
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("environment.bin"))))) {
             environment(in);
         }
+        int before = destroys;
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("crew.bin"))))) {
+            crew(dir,in);
+        }
+        check("landings",1,destroys-before);
         System.out.println("OK unit limits build="+Version.buildString()+" saves=12 bodies="+bodies+" remaining="+remaining+
-            " over="+cap+" cases="+cases+" pilots="+pilots+" incompatible="+env+" destroyed="+destroys);
+            " over="+cap+" cases="+cases+" pilots="+pilots+" incompatible="+env+" destroyed="+before+
+            " requests="+decisions+" held="+held);
     }
 }

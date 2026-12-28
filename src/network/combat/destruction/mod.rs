@@ -157,6 +157,15 @@ fn remains(unit: &EnemyUnit, spawned_by_core: bool) -> Remains {
     }
 }
 
+fn passengers(unit: &EnemyUnit, aboard: &mut Vec<(u8, i16)>) {
+    for payload in &unit.payloads {
+        if let CarriedPayload::Unit(u) = payload {
+            aboard.push((u.team, u.unit_type));
+            passengers(u, aboard);
+        }
+    }
+}
+
 /// True while a falling unit still owns its slot in Groups.unit.
 pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) -> bool {
     fall(world, out, unit, false)
@@ -180,7 +189,10 @@ fn fall(
     let movement = unit_movement(unit.unit_type);
     let remains = remains(unit, spawned_by_core);
     if movement.flying && stats.create_wreck {
+        let mut aboard = Vec::new();
+        passengers(unit, &mut aboard);
         let wreck = Wreck {
+            passengers: aboard,
             field_active: unit.ability_runtime.as_deref().is_some_and(|a| a.active),
             field_scale: unit
                 .ability_runtime
@@ -279,10 +291,19 @@ fn schedule_building(queue: &mut Destruction, x: f32, y: f32, cargo: CargoExplos
 fn destroy(world: &DynamicWorld, out: &dyn FrameEmit, unit: Remains, crashed: bool) {
     let (x, y) = (unit.x, unit.y);
     let multiplier = crash_multiplier(world, unit.team);
-    let (allow, payloads) = {
+    let (allow, payloads, default) = {
         let rules = world.wave_rules.read();
-        (rules.damage_explosions, rules.unit_payload_explode)
+        (
+            rules.damage_explosions,
+            rules.unit_payload_explode,
+            rules.default_team,
+        )
     };
+    // UnitDestroyEvent runs at impact. Merely killing an aircraft or
+    // losing a tether during its fall is not a destruction event.
+    if unit.team != default {
+        world.game_state.game_stats.write().enemy_units_destroyed += 1;
+    }
     if crashed {
         if let Ok(frame) =
             frame_generated_packet(UNIT_DESTROY_PACKET_ID, &unit.id.to_be_bytes(), false)

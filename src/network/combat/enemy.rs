@@ -30,15 +30,32 @@ use crate::network::wire::encode_build_health_update_frame;
 
 pub(crate) fn hostile_unit_count(world: &DynamicWorld) -> u32 {
     let wave_team = world.wave_rules.read().wave_team;
-    world
+    let counts =
+        |team, kind| team == wave_team && crate::game::unit_types::unit_type_is_enemy(kind);
+    // Logic samples Groups.unit before the update, including falling
+    // aircraft. A passenger never enters that group until it is dropped.
+    let falling = world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .wrecks
+        .iter()
+        .filter(|wreck| counts(wreck.unit.team, wreck.unit.kind))
+        .count();
+    let live = world
         .enemies
         .iter()
-        .filter(|unit| {
-            unit.team == wave_team && crate::game::unit_types::unit_type_is_enemy(unit.unit_type)
-        })
-        .count()
-        .try_into()
-        .unwrap_or(u32::MAX)
+        .filter(|u| counts(u.team, u.unit_type))
+        .count();
+    (live + falling).try_into().unwrap_or(u32::MAX)
+}
+
+pub(crate) fn refresh_hostiles(world: &DynamicWorld) {
+    world.game_state.enemies_count.store(
+        hostile_unit_count(world),
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 
 fn packed_tile(tx: i32, ty: i32) -> i32 {

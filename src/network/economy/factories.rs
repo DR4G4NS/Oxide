@@ -856,44 +856,88 @@ pub(crate) fn default_unit_command(unit_type: i16) -> u8 {
     crate::game::unit_types::unit_stats(unit_type).map_or(0, |stats| stats.default_command)
 }
 
-/// TeamData.unitCap is the rules cap plus the sum of every live core's
-/// modifier. Unlike the old port this applies equally to every team.
+/// Guards for a new production request. Types exempt from caps also
+/// bypass bans. The cap may be reduced below the live count.
 pub(crate) fn can_create_unit(world: &DynamicWorld, team: u8, unit_type: i16) -> bool {
-    // Exact v159.7 Units.canCreate: `!type.useUnitCap ||
-    // (countType(type) < getCap(team) && !type.isBanned())`. The short
-    // circuit intentionally bypasses both cap and ban checks for types whose
-    // canonical UnitType metadata has useUnitCap=false.
     if !crate::game::unit_types::unit_type_use_unit_cap(unit_type) {
         return true;
     }
     let cap = team_unit_cap(world, team);
-    // DynamicWorld.enemies is the authoritative collection for simulated
-    // non-player units. PlayerCombatState is player lifecycle state (its
-    // status adapter reports core Alpha, type 35), not a per-unit TeamData
-    // collection used by factory/spawn counts in this server model.
-    let count = world
-        .enemies
-        .iter()
-        .map(|unit| count_unit_type_with_payloads(&unit, team, unit_type))
-        .sum::<usize>();
-    count < usize::try_from(cap.max(0)).unwrap_or(usize::MAX)
+    team_unit_count(world, team, unit_type) < cap as usize
         && !world.wave_rules.read().unit_banned(unit_type)
 }
 
-pub(crate) fn count_unit_type_with_payloads(unit: &EnemyUnit, team: u8, unit_type: i16) -> usize {
-    // Teams.updateTeamStats counts units carried by live units recursively.
-    // Building payloads remain outside the count until released.
-    usize::from(unit.team == team && unit.unit_type == unit_type)
-        + unit
-            .payloads
+/// Teams.updateTeamStats walks the live bodies and their passengers.
+/// A pilot controlling another unit or a building has no extra hull.
+/// Payloads still inside a building do not count until released.
+pub(crate) fn team_unit_count(world: &DynamicWorld, team: u8, kind: i16) -> usize {
+    // Killed aircraft still occupy their group slot until they land.
+    let falling: usize = world
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .wrecks
+        .iter()
+        .map(|wreck| {
+            usize::from((wreck.unit.team, wreck.unit.kind) == (team, kind))
+                + wreck
+                    .passengers
+                    .iter()
+                    .filter(|&&(t, k)| (t, k) == (team, kind))
+                    .count()
+        })
+        .sum();
+    let ordinary = falling
+        + world
+            .enemies
             .iter()
-            .map(|payload| match payload {
-                CarriedPayload::Unit(carried) => {
-                    count_unit_type_with_payloads(carried, team, unit_type)
-                }
-                CarriedPayload::Build(_) => 0,
+            .map(|u| count_unit_type_with_payloads(&u, team, kind))
+            .sum::<usize>();
+    if world.players.is_empty() {
+        return ordinary;
+    }
+
+    // Release every combat guard before querying an active session.
+    let core_type = is_core_ship_type(kind);
+    let pilots = world
+        .players
+        .iter()
+        .filter(|p| !p.dead && p.health > 0.)
+        .filter_map(|p| {
+            let hull = core_type
+                && p.team == team
+                && crate::network::combat::avatar::core_ship_type(world, &p) == kind;
+            let n = usize::from(hull) + passengers(&p.payloads, team, kind);
+            (n > 0).then_some((p.unit_id, p.player_id, n))
+        })
+        .collect::<Vec<_>>();
+    ordinary
+        + pilots
+            .into_iter()
+            .filter(|&(id, owner, _)| {
+                world
+                    .player_sessions
+                    .get(&id)
+                    .is_some_and(|s| s.id == owner && s.controlled_unit == ControlledUnit::Core)
             })
+            .map(|(_, _, n)| n)
             .sum::<usize>()
+}
+
+fn count_unit_type_with_payloads(unit: &EnemyUnit, team: u8, kind: i16) -> usize {
+    usize::from(unit.team == team && unit.unit_type == kind)
+        + passengers(&unit.payloads, team, kind)
+}
+
+fn passengers(payloads: &[CarriedPayload], team: u8, kind: i16) -> usize {
+    payloads
+        .iter()
+        .map(|payload| match payload {
+            CarriedPayload::Unit(carried) => count_unit_type_with_payloads(carried, team, kind),
+            CarriedPayload::Build(_) => 0,
+        })
+        .sum()
 }
 
 pub(crate) fn core_unit_modifier(block: i16) -> i32 {

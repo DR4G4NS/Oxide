@@ -491,7 +491,14 @@ the surviving IDs, destruction counts and reliable packet bytes. A JSON
 checkpoint keeps existing formations when a rule changes. Another 620
 cases put stationary and moving bodies in ten environments, including
 120 player avatars. The check drains posted calls, compares death shots,
-secondary units, puddles and the next random value. Run
+secondary units, puddles and the next random value.
+
+The same probe checks 2,483 production decisions and two objective
+thresholds per decision against `Teams.updateTeamStats`, `Units.canCreate`
+and `UnitCountObjective`. An Oct carrying a Mega with a Flare occupies
+three type slots during a 56-tick fall. Only the Oct counts as a wave
+enemy, until impact. The destruction statistic increments on landing.
+Run
 `cargo test --locked --lib respawn_tests::limits -- --test-threads=1` and
 `cargo test --locked --lib native_add_enforces_caps_once -- --test-threads=1`.
 

@@ -277,3 +277,134 @@ fn environment_deaths_retire_units_and_core_avatars_without_delayed_wrecks() {
         fs::write(PathBuf::from(dir).join("environment.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn team_caps_follow_avatars_and_nested_passengers_until_impact() {
+    use crate::network::{
+        combat::advance_destruction,
+        economy::{can_create_unit, team_unit_count},
+        units::carried_body,
+        world::CarriedPayload,
+    };
+    let mut w = authority_world();
+    w.floors.fill(33);
+    {
+        let mut r = w.wave_rules.write();
+        r.env = 1;
+        r.unit_cap = 100;
+        r.unit_cap_variable = false;
+        r.unit_crash_damage_multiplier = 0.;
+        r.damage_explosions = false;
+    }
+    for (index, kind) in [35, 36, 37, 58, 59, 60].into_iter().enumerate() {
+        let team = if index % 2 == 0 { 1 } else { 5 };
+        let x = 40. + 40. * index as f32;
+        let regular = spawn_unit_world(&w, kind, team, x, 40., 90.).unwrap();
+        // A player waiting, absent or driving something else does not
+        // contribute another copy of the ship kept in the profile.
+        for state in 0..5 {
+            let mut p = session(10 * index as i32 + 200 + state);
+            p.x = x;
+            p.y = 80.;
+            p.building = false;
+            p.controlled_unit = match state {
+                1 => ControlledUnit::Standard(regular),
+                2 => ControlledUnit::Building(SITE),
+                _ => ControlledUnit::Core,
+            };
+            register_pilot(&w, &p, team, kind);
+            let mut combat = w.players.get_mut(&p.unit_id).unwrap();
+            combat.x = x;
+            combat.y = 80.;
+            combat.dead = state == 3;
+            combat.health = if combat.dead {
+                0.
+            } else {
+                crate::game::unit_types::unit_stats(kind).unwrap().health
+            };
+            if kind >= 58 && state == 0 {
+                combat
+                    .payloads
+                    .push(CarriedPayload::Unit(carried_body(&w, 0, team).unwrap()));
+            }
+            drop(combat);
+            if state != 4 {
+                w.player_sessions.insert(p.unit_id, p);
+            }
+        }
+        assert_eq!(team_unit_count(&w, team, kind), 2);
+    }
+    assert_eq!(team_unit_count(&w, 1, 0), 1);
+    assert_eq!(team_unit_count(&w, 5, 0), 2);
+    let oct = spawn_unit_world(&w, 24, 1, 160., 232., 90.).unwrap();
+    let mut inner = carried_body(&w, 22, 1).unwrap();
+    inner
+        .payloads
+        .push(CarriedPayload::Unit(carried_body(&w, 15, 1).unwrap()));
+    w.enemies
+        .get_mut(&oct)
+        .unwrap()
+        .payloads
+        .push(CarriedPayload::Unit(inner));
+    let msav = save_msav_world(&w).unwrap();
+    let mut data = Vec::new();
+    data.write_i(oct).unwrap();
+    for i in 0..8 {
+        let cap = i % 4;
+        let mut rules = w.wave_rules.write();
+        rules.unit_cap = cap;
+        rules.pvp = i >= 4;
+        rules.unit_whitelist = i == 3 || i == 7;
+        rules.banned_units = if i % 2 == 0 {
+            vec![]
+        } else {
+            vec![0, 15, 37, 59, 63]
+        };
+        drop(rules);
+        for team in [1, 2, 5, 6] {
+            for kind in 0..70 {
+                data.write_i(team_unit_count(&w, team, kind) as i32)
+                    .unwrap();
+                data.write_bool(can_create_unit(&w, team, kind)).unwrap();
+            }
+        }
+    }
+    {
+        let mut rules = w.wave_rules.write();
+        rules.default_team = 5;
+        rules.wave_team = 1;
+        rules.unit_cap = 1;
+        rules.unit_whitelist = false;
+        rules.banned_units.clear();
+    }
+    kill_enemy(&w, &NOOP, oct);
+    let mut held = 0;
+    for tick in 0..=80 {
+        if tick > 0 {
+            advance_destruction(&w, &NOOP, 1.);
+        }
+        let hostiles = w.game_state.enemies_count.load(Ordering::Relaxed);
+        let destroyed = w.game_state.game_stats.read().enemy_units_destroyed;
+        assert_eq!(
+            (hostiles, destroyed),
+            if tick < 56 { (1, 0) } else { (0, 1) }
+        );
+        data.write_i(hostiles as i32).unwrap();
+        data.write_i(destroyed as i32).unwrap();
+        for kind in [24, 22, 15] {
+            let count = team_unit_count(&w, 1, kind);
+            let allowed = can_create_unit(&w, 1, kind);
+            data.write_i(count as i32).unwrap();
+            data.write_bool(allowed).unwrap();
+            assert_eq!(count, usize::from(tick < 56), "tick={tick} kind={kind}");
+            assert_eq!(allowed, count == 0);
+            held += count;
+        }
+    }
+    assert_eq!(held, 168);
+    if let Some(dir) = std::env::var_os("OXIDE_LIMIT_FIXTURES") {
+        let dir = PathBuf::from(dir);
+        fs::write(dir.join("crew.msav"), msav).unwrap();
+        fs::write(dir.join("crew.bin"), data).unwrap();
+    }
+}

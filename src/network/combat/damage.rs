@@ -2,7 +2,7 @@
 //! kill_enemy and unit-death paths.
 
 use crate::network::buildings::construction::dynamic_at;
-use crate::network::combat::enemy::{damage_building, hostile_unit_count};
+use crate::network::combat::enemy::{damage_building, refresh_hostiles};
 use crate::network::units::mining::heal_building_for_team;
 use crate::network::wire::encode::{
     encode_build_destroyed_frame, encode_build_health_update_frame, encode_enemy_entity_snapshots,
@@ -2064,12 +2064,9 @@ pub(crate) fn kill_enemy(
             }
         }
     }
-    let Some(removed) = detach(world, target_id) else {
+    let Some(removed) = remove_body(world, target_id) else {
         return;
     };
-    if removed.team != world.wave_rules.read().default_team {
-        world.game_state.game_stats.write().enemy_units_destroyed += 1;
-    }
     let mut payload = Vec::with_capacity(4);
     use crate::network::codec::Writes;
     if payload.write_i(target_id).is_ok() {
@@ -2087,6 +2084,7 @@ pub(crate) fn kill_enemy(
     if !falling {
         world.release_unit_slot(target_id);
     }
+    refresh_hostiles(world);
 }
 
 /// Remove a body without triggering its weapons, explosion or death abilities.
@@ -2095,9 +2093,10 @@ pub(super) fn safe_death(
     out: &dyn crate::network::outbound::FrameEmit,
     id: i32,
 ) -> bool {
-    if detach(world, id).is_none() {
+    if remove_body(world, id).is_none() {
         return false;
     }
+    refresh_hostiles(world);
     world.unregister_unit_group(id);
     let mut reference = vec![2];
     reference.extend_from_slice(&id.to_be_bytes());
@@ -2105,15 +2104,6 @@ pub(super) fn safe_death(
         out.broadcast(frame);
     }
     true
-}
-
-fn detach(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {
-    let removed = remove_body(world, target_id)?;
-    world
-        .game_state
-        .enemies_count
-        .store(hostile_unit_count(world), Ordering::Relaxed);
-    Some(removed)
 }
 
 pub(super) fn remove_body(world: &DynamicWorld, target_id: i32) -> Option<EnemyUnit> {

@@ -107,7 +107,7 @@ pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bo
     use crate::{
         game::unit_types::core_block_unit_type,
         network::{
-            buildings::construction::building_world_center, economy::count_unit_type_with_payloads,
+            buildings::construction::building_world_center, economy::team_unit_count,
             world::team_core_snapshot,
         },
     };
@@ -118,22 +118,7 @@ pub(crate) fn reinforce(world: &DynamicWorld, team: u8, multiplier: usize) -> bo
     let Some(kind) = core_block_unit_type(first.block) else {
         return false;
     };
-    let count = world
-        .enemies
-        .iter()
-        .map(|u| count_unit_type_with_payloads(&u, team, kind))
-        .sum::<usize>();
-    let players = world
-        .players
-        .iter()
-        .filter(|p| {
-            !p.dead
-                && p.team == team
-                && !world.enemies.contains_key(&p.unit_id)
-                && crate::network::combat::avatar::core_ship_type(world, p) == kind
-        })
-        .count();
-    if count + players >= cores.len() * multiplier {
+    if team_unit_count(world, team, kind) >= cores.len() * multiplier {
         return false;
     }
     // Unit creation initializes the controller timers before the core is drawn.

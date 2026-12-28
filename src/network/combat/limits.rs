@@ -1,6 +1,6 @@
 //! A failed Unit.add cap check and an incompatible environment both
 //! schedule a direct destruction. These are not ordinary health deaths.
-use super::{abilities, avatar, damage, destruction, enemy::hostile_unit_count, mounts};
+use super::{abilities, avatar, damage, destruction, enemy::refresh_hostiles, mounts};
 use crate::game::unit_types::{
     core_block_unit_type, unit_stats, unit_supports_env, unit_type_use_unit_cap,
 };
@@ -12,7 +12,7 @@ use crate::network::{
     wire::encode::frame_generated_packet,
     world::{ControlledUnit, DynamicWorld},
 };
-use std::{collections::HashMap, sync::atomic::Ordering};
+use std::collections::HashMap;
 
 /// Rebuild the per-team counts in native insertion order. Unit.add counts
 /// each body once. Nested passengers are counted later by updateTeamStats.
@@ -140,14 +140,11 @@ fn finish(w: &DynamicWorld, out: &dyn FrameEmit, pending: Vec<Posted>) -> bool {
             destroy(w, out, id);
         }
     }
-    w.game_state
-        .enemies_count
-        .store(hostile_unit_count(w), Ordering::Relaxed);
+    refresh_hostiles(w);
     true
 }
 
 fn destroy(w: &DynamicWorld, out: &dyn FrameEmit, id: i32) {
-    let default = w.wave_rules.read().default_team;
     let unit = if let Some(unit) = damage::remove_body(w, id) {
         unit
     } else if let Some(unit) = avatar::body(w, id) {
@@ -156,9 +153,6 @@ fn destroy(w: &DynamicWorld, out: &dyn FrameEmit, id: i32) {
     } else {
         return;
     };
-    if unit.team != default {
-        w.game_state.game_stats.write().enemy_units_destroyed += 1;
-    }
     destruction::forced(w, out, &unit);
     mounts::on_death(w, out, &unit);
     abilities::spawn_on_death(w, out, &unit);
