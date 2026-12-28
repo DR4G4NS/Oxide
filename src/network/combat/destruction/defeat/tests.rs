@@ -106,6 +106,8 @@ fn core_loss_converts_the_right_buildings_and_schedules_only_eligible_units() {
         }
         assert!(walls.iter().all(|pos| w.tiles.get(pos).unwrap().team == 2));
         w.game_state.extras.destruction.lock().rand.set_seed(seed);
+        // Interrupt between losing the last core and the posted callback.
+        crate::network::combat::checkpoint::replay::interrupt(&w);
         if campaign {
             let ore = (1 << 16) | 1;
             let alt = (1 << 16) | 2;
@@ -189,6 +191,9 @@ fn core_loss_converts_the_right_buildings_and_schedules_only_eligible_units() {
         let mut destroyed = 0i64;
         let mut killed = 0i16;
         for tick in 0..=360 {
+            if matches!(tick, 0 | 30 | 113 | 290) {
+                crate::network::combat::checkpoint::replay::interrupt(&w);
+            }
             if tick > 0 {
                 *w.game_state.simulation_time.write() = 1000. + tick as f32;
                 advance_destruction(&w, &out, 1.);
@@ -299,6 +304,8 @@ fn scheduled_elimination_does_not_retire_replacements_or_new_allies() {
     wall(&w, pos);
     assert_ne!(w.tiles.get(&pos).unwrap().generation, generation);
     w.enemies.get_mut(&id).unwrap().team = 3;
+    crate::network::combat::checkpoint::replay::interrupt(&w);
+    assert_eq!(w.game_state.extras.destruction.lock().effects.len(), 1);
     advance_destruction(&w, &NOOP, 1.);
     assert_eq!(w.tiles.get(&pos).unwrap().block, 216);
     assert_eq!(w.enemies.get(&id).unwrap().team, 3);

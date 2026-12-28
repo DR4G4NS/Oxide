@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, io};
 
 mod callbacks;
+mod effects;
 mod flights;
 #[cfg(test)]
 pub(crate) mod replay;
@@ -25,6 +26,8 @@ pub(crate) struct Saved {
     random: (u64, u64),
     #[serde(default, skip_serializing_if = "Option::is_none")]
     flights: Option<flights::Flights>,
+    #[serde(default, skip_serializing_if = "effects::Effects::empty")]
+    effects: effects::Effects,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     units: Vec<(i32, Armament)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -120,6 +123,7 @@ impl Saved {
         Self {
             random,
             flights: None,
+            effects: effects::Effects::default(),
             units,
             rounds,
         }
@@ -129,6 +133,7 @@ impl Saved {
         let (flights, deliveries) = flights::Flights::capture(world);
         callbacks::retain_live(&mut self.rounds, world, &flights);
         self.flights = Some(flights);
+        self.effects = effects::Effects::capture(world);
         deliveries
     }
 
@@ -137,6 +142,7 @@ impl Saved {
         bodies: &[EnemyUnit],
         deliveries: usize,
         tiles: &dashmap::DashMap<i32, DynamicTile>,
+        within: impl Fn(i32) -> bool,
     ) -> io::Result<()> {
         if self.flights.as_ref().is_some_and(|f| !f.valid(deliveries))
             || !callbacks::valid(&self.rounds, tiles, self.flights.as_ref())
@@ -144,6 +150,12 @@ impl Saved {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid projectile checkpoint",
+            ));
+        }
+        if !self.effects.valid(bodies, tiles, within) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid pending destruction",
             ));
         }
         self.validate(bodies)
@@ -155,6 +167,7 @@ impl Saved {
         } else {
             bolts::restore_driver_bolts(world, deliveries);
         }
+        std::mem::take(&mut self.effects).restore(&mut world.game_state.extras.destruction.lock());
         callbacks::install(&self.rounds, world);
         self.restore(&world.game_state);
     }

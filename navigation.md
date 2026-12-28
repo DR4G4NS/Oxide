@@ -550,6 +550,13 @@ the projectile group, aiming data, timer pool and weapon state from
 JSON at steps 5, 18, 48 and 84 of each simultaneous pursuit scenario.
 `cargo test --locked --lib combat::checkpoint -- --test-threads=1`
 includes the full startup path with both an active volley and cargo in flight.
+The same suite restarts five times around wall damage, a spill and team
+cleanup. It rejects 12 malformed task queues. [CheckDeath](tools/inspect/CheckDeath.java),
+[CheckBuildingDeath](tools/inspect/CheckBuildingDeath.java),
+[CheckFallingCargo](tools/inspect/CheckFallingCargo.java),
+[CheckReactors](tools/inspect/CheckReactors.java) and
+[CheckDefeat](tools/inspect/CheckDefeat.java) interrupt the Rust combat
+state across scheduled tasks while the JAR advances continuously.
 [CheckPlasma](tools/inspect/CheckPlasma.java) compares Navanax's four
 independent mounts over 1,680 ticks, with JSON reloads every 19 ticks.
 [CheckTurretFire](tools/inspect/CheckTurretFire.java) compares 67 ammo

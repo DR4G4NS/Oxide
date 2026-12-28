@@ -75,6 +75,14 @@ computes its RPC from the projectile and muzzle. Saved bytes can never
 supply an outbound frame. Native saves still use the Mindustry unit record
 and omit the transient bullets.
 
+The [destruction queue](src/network/combat/checkpoint/effects.rs)
+saves the delay and insertion order for damage, liquid spills, reactor
+ignitions and team cleanup. The core removal callback waits until the
+next frame so an intervening replacement can still save the team.
+Checkpoints discard expired player sessions and references to replaced
+buildings. An elimination task checks the unit’s team when it runs.
+Two short lists of final positions preserve one last escort update.
+
 [Unit limits](src/network/combat/limits.rs) apply once in native insertion
 order. Wave spawns, reinforcements, death abilities and console spawns
 check the available slots at insertion. The factory and logic paths

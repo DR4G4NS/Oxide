@@ -37,7 +37,9 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     let raw = snapshot(w);
     let (record, cargo): (Saved, Vec<bolts::Saved>) = serde_json::from_slice(&raw).unwrap();
     record
-        .validate_world(&w.synced_units(), cargo.len(), &w.tiles)
+        .validate_world(&w.synced_units(), cargo.len(), &w.tiles, |pos| {
+            (0..w.width).contains(&(pos >> 16)) && (0..w.height).contains(&i32::from(pos as i16))
+        })
         .unwrap();
     let extras = &w.game_state.extras;
     w.projectiles.clear();
@@ -46,8 +48,14 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     extras.projectile_order.lock().clear();
     extras.rounds.lock().clear();
     extras.weapons.clear();
-    extras.destruction.lock().timers = Default::default();
-    extras.destruction.lock().rand.set_seed(100);
+    {
+        let mut queue = extras.destruction.lock();
+        queue.effects.clear();
+        queue.lost_cores.clear();
+        queue.final_positions = Default::default();
+        queue.timers = Default::default();
+        queue.rand.set_seed(100);
+    }
     record.restore_world(w, cargo);
     assert_eq!(snapshot(w), raw);
 }
@@ -298,4 +306,142 @@ fn a_turret_an_aircraft_and_a_laser_keep_callback_order_in_one_world() {
         assert_eq!(count(&other), usize::from(tick < 5));
     }
     assert!(other.game_state.extras.rounds.lock().is_empty());
+}
+
+#[test]
+fn startup_preserves_delayed_damage_spills_and_team_cleanup_once() {
+    use crate::{
+        network::combat::{advance_destruction, tests::insert_wall_at_team},
+        state::destruction::{DeathEffect as Action, TimedEffect},
+    };
+    let (mut base, _) = test_world();
+    base.floors.fill(33);
+    base.wave_rules.write().unit_cap = 100;
+    let id = spawn_unit_world(&base, 0, 2, 133., 128., 0.).unwrap();
+    let native = save_msav_world(&base).unwrap();
+    let world = load_msav_world(&native, "aftermath").unwrap();
+    let pos = (17 << 16) | 16;
+    insert_wall_at_team(&world, pos, 216, 2, 320.);
+    world.tiles.get_mut(&pos).unwrap().generation = 137;
+    {
+        let mut queue = world.game_state.extras.destruction.lock();
+        queue.rand.set_seed(1111);
+        queue.final_positions[0].insert(42, (48., 88.));
+        for (delay, action) in [
+            (
+                0.,
+                Action::TileDamage {
+                    team: Some(1),
+                    damage: 20.,
+                    radius: 24.,
+                },
+            ),
+            (
+                1.5,
+                Action::Wave {
+                    ignore: Some(1),
+                    damage: 8.,
+                    radius: 30.,
+                },
+            ),
+            (
+                2.5,
+                Action::Spill {
+                    liquid: 0,
+                    amount: 3.75,
+                    radius: 4,
+                },
+            ),
+            (
+                4.5,
+                Action::RetireBuilding {
+                    position: pos,
+                    generation: 137,
+                },
+            ),
+            (6., Action::RetireUnit { team: 2, id }),
+        ] {
+            queue.effects.push(TimedEffect {
+                x: 128.,
+                y: 128.,
+                delay,
+                action,
+            });
+        }
+    }
+    reject_invalid_effects(&world);
+    let mut backup = restarted(&world, "aftermath", &native);
+    let hp = world.enemies.get(&id).unwrap().health;
+    for tick in 1..=10 {
+        if matches!(tick, 2 | 4 | 6 | 7) {
+            backup = restarted(&backup, "aftermath", &native);
+        }
+        assert_eq!(snapshot(&world), snapshot(&backup), "queue before {tick}");
+        let trace = |w: &DynamicWorld| {
+            let messages = Messages::default();
+            *w.game_state.simulation_time.write() = tick as f32;
+            advance_destruction(w, &messages, 1.);
+            let wall = w.tiles.get(&pos).map(|t| (t.block, t.health));
+            let unit = w
+                .enemies
+                .get(&id)
+                .map(|u| (u.health, u.velocity_x, u.velocity_y));
+            let puddle = w
+                .puddles
+                .puddles
+                .iter()
+                .next()
+                .map(|p| (*p.key(), p.amount));
+            (snapshot(w), messages.0.take(), wall, unit, puddle)
+        };
+        let step = trace(&world);
+        assert_eq!(step, trace(&backup), "state after {tick}");
+        if tick == 1 {
+            assert!(step.2.unwrap().1 < 320.);
+        }
+        if tick == 2 {
+            assert!(step.3.unwrap().0 < hp);
+        }
+        assert_eq!(step.4.is_some(), tick >= 3);
+        assert_eq!(step.2.is_some_and(|(block, _)| block == 216), tick < 5);
+        assert_eq!(step.3.is_some(), tick < 6);
+    }
+    assert!(backup
+        .game_state
+        .extras
+        .destruction
+        .lock()
+        .effects
+        .is_empty());
+}
+
+fn reject_invalid_effects(world: &DynamicWorld) {
+    use serde_json::{json, Value};
+    let path = checkpoint(world);
+    let initial: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for case in 0..12 {
+        let mut raw = initial.clone();
+        let group = &mut raw["combat"]["effects"];
+        let pending = &mut group["pending"];
+        match case {
+            0 => pending[0]["delay"] = json!(-1.),
+            1 => pending[1]["action"]["wave"]["radius"] = json!(51.),
+            2 => pending[2]["action"]["spill"]["liquid"] = json!(-1),
+            3 => pending[2]["action"]["spill"]["radius"] = json!(i32::MAX),
+            4 => pending[3]["action"]["retire_building"]["generation"] = json!(516),
+            5 => pending[4]["action"]["retire_unit"]["id"] = json!(-445),
+            6 => pending[0]["action"] = json!({"reactor":216}),
+            7 => pending[0]["action"] = json!({"ignite":-1}),
+            8 => pending[0]["action"] = json!({"bolt":{"damage":7.,"length":i32::MAX}}),
+            9 => pending[0]["x"] = json!(f32::MAX),
+            10 => group["last"][0] = json!([[4, [5., 6.]], [4, [6., 5.]]]),
+            _ => group["cores"] = json!([{"team":1,"position":0,"block":216,"destroyed":true}]),
+        }
+        std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert!(
+            load_tiles(&path, Some((world.width, world.height))).is_err(),
+            "accepted invalid effect {case}"
+        );
+    }
+    std::fs::remove_file(path).unwrap();
 }

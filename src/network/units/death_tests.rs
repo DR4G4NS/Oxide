@@ -106,6 +106,9 @@ fn unit_inventory_destruction_matches_every_item_and_damage_rules() {
                 setup(&world, source);
                 let mut count = 0;
                 for tick in 1..=24 {
+                    if matches!(tick, 1 | 4) {
+                        crate::network::combat::checkpoint::replay::interrupt(&world);
+                    }
                     advance_destruction(&world, &NOOP, 1.0);
                     sample(&world, &mut data, &mut count);
                     if mode == 0 && item == 14 && amount == 30 && tick == 2 {
@@ -171,6 +174,9 @@ fn aircraft_fall_before_impact_and_only_carried_buildings_detonate() {
         setup(&world, source);
         let mut count = 0;
         for tick in 1..=80 {
+            if matches!(tick, 1 | 57 | 58 | 61) {
+                crate::network::combat::checkpoint::replay::interrupt(&world);
+            }
             advance_destruction(&world, &NOOP, 1.0);
             let state = world.game_state.extras.destruction.lock();
             data.write_bool(!state.wrecks.is_empty()).unwrap();
@@ -268,7 +274,10 @@ fn building_death_spills_liquids_and_schedules_inventory_and_power_discharge() {
             assert!(damage_building(&world, pos, 4000.0).unwrap().0);
             assert_eq!(world.tiles.get(&pos).unwrap().block, 0);
             let mut seen = 0;
-            for _ in 1..=24 {
+            for tick in 1..=24 {
+                if matches!(tick, 1 | 2 | 5 | 11) {
+                    crate::network::combat::checkpoint::replay::interrupt(&world);
+                }
                 advance_destruction(&world, &NOOP, 1.0);
                 sample(&world, &mut data, &mut seen);
                 let mut pools: Vec<_> = world

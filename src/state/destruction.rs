@@ -77,7 +77,8 @@ pub(crate) struct Wreck {
     pub drag: f32,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum DeathEffect {
     RetireBuilding {
         position: i32,
@@ -111,7 +112,7 @@ pub(crate) enum DeathEffect {
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct TimedEffect {
     pub x: f32,
     pub y: f32,
@@ -119,7 +120,7 @@ pub(crate) struct TimedEffect {
     pub action: DeathEffect,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct CoreLoss {
     pub team: u8,
     pub position: i32,

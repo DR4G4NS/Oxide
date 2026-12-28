@@ -169,6 +169,7 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                     let mut wall = erekir_tile(victim, 345, 0);
                     wall.health = 10.;
                     w.tiles.insert(victim, wall);
+                    crate::network::combat::checkpoint::replay::interrupt(&w);
                     assert_eq!(
                         crate::network::combat::advance_destruction(&w, &NOOP, 1.),
                         n == 6
@@ -194,7 +195,10 @@ fn reactor_trace_checks_temperature_coolant_restart_and_failure_tick() {
                         if block == 315 {
                             assert!(!w.projectiles.is_empty());
                             trace.write_i(w.projectiles.len() as i32).unwrap();
-                            for _ in 0..48 {
+                            for step in 0..48 {
+                                if matches!(step, 0 | 5 | 22 | 39) {
+                                    crate::network::combat::checkpoint::replay::interrupt(&w);
+                                }
                                 crate::network::combat::advance_destruction(&w, &NOOP, 1.);
                                 let positions: Vec<_> = w
                                     .puddles
