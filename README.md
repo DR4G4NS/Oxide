@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.2.0-orange">
+  <img alt="version" src="https://img.shields.io/badge/version-0.5.0-orange">
   <img alt="channel" src="https://img.shields.io/badge/channel-alpha-yellow">
   <img alt="target" src="https://img.shields.io/badge/Mindustry-v8%20160.9%20%2B%20160.5-2ea44f">
   <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue">
@@ -25,8 +25,8 @@
 
 | | |
 |---|---|
-| **Product** | `0.2.0` |
-| **Crate** (`Cargo.toml`) | `0.2.0` |
+| **Product** | `0.5.0` |
+| **Crate** (`Cargo.toml`) | `0.5.0` |
 | **Compatibility target** | Mindustry v8 **160.9** and **160.5** ([release pins](compat/current.toml)) |
 | **Historical smoke baseline** | desktop.jar **158.1** (many harnesses still named `*_158`) |
 | **Original code license** | Apache-2.0 — [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD_PARTY.md](THIRD_PARTY.md) |
@@ -41,7 +41,7 @@
 - [navigation.md](navigation.md) — locate code, query the target JAR, run client harnesses *(English)*
 - [gaps.md](gaps.md) — open divergences with code anchors and closure evidence *(English)*
 - [SECURITY.md](SECURITY.md) — vulnerability reports *(English)*
-- [benchmark.md](benchmark.md) — historical load test with Java 159.7 *(English)*
+- [benchmark.md](benchmark.md) — matched load tests with the pinned headless releases *(English)*
 - [THIRD_PARTY.md](THIRD_PARTY.md) — provenance *(English)*
 
 ---
@@ -107,6 +107,42 @@ With `--save-file world-delta.json`, the example slots are `world-delta-before.j
 
 Legacy admin and whitelist grants may only contain a UUID. The first admitted connection binds an unbound grant to its server-specific client identifier. Oxide persists a fingerprint. Review existing grants before opening the port to other players. See [SECURITY.md](SECURITY.md).
 
+### Managed campaigns
+
+Use a dedicated save file. To make all stock maps and derelict designs available,
+download the matching desktop JAR locally. The Rust server reads it as a ZIP file.
+For 160.5 add `--previous` to the download and `--simulation-version 160.5`
+to the server command, then change the JAR filename to `160.5.jar`.
+
+```sh
+python3 tools/fetch_current_mindustry.py --output-dir .cache/mindustry
+cargo run --release --locked -- --no-tui --save-file campaign.json --campaign-jar .cache/mindustry/160.9.jar
+```
+
+In the host console, enter `campaign play groundZero` for Serpulo or
+`campaign play onset` for Erekir. Check progress with `campaign status`.
+The host owns the campaign. Clients see objective, research and map updates.
+
+| Console command | Effect |
+|---|---|
+| `campaign play <sector>` | Visit a base or open an available sector directly. Unlock and shield checks still apply. |
+| `campaign research conveyor` | Spend available materials on an eligible project. Partial payments persist. |
+| `campaign launch frozenForest copper=126 lead=45` | Pay for the core and cargo from an eligible base once the destination is unlocked. |
+| `campaign export groundZero` | Set a same-planet freight destination. Choose `campaign pads modern` or `campaign pads legacy` for the pad rules. |
+| `campaign rules difficulty hard` | Change the active planet's campaign settings. |
+
+Use names or addresses such as `serpulo-12`. Serpulo has 194 generated
+sectors in addition to the 95 preset maps across both planets. A paid
+launch to a generated sector needs an adjacent captured base with a
+Foundation or Nucleus. Erekir uses its preset launch routes. The normal
+`host` command starts a standalone match.
+
+**Back up the checkpoint, named slots, the adjacent `campaign-sectors/`
+directory and `admin-data.json` together.** Restart with the same arguments
+and no explicit map to resume the active sector. A single MSAV contains
+one world. Other sector balances, research and routes live in the JSON
+checkpoint. Older slots can still reference earlier MSAV generations.
+
 ## Verify
 
 For a reproducible demonstration, use Python 3.11+ and JDK 17. Download the exact desktop releases into the local cache and run the two-client test twice.
@@ -135,7 +171,7 @@ Order-sensitive decisions can differ, including a router placed between existing
 
 ### Gaps — Erekir
 
-The server models ducts, heat, drilling, fabricators, assemblers, drones, payloads and combat. [The unit inventory](src/game/unit_inventory.tsv) marks controller and weapon paths with partial coverage. Loading a sector as a multiplayer map exercises one match. Full campaign progression between sectors remains outside this release.
+The server models ducts, heat, drilling, fabricators, assemblers, drones, payloads and combat. Each entry in the [unit inventory](src/game/unit_inventory.tsv) describes the tested paths. The [comparison guide](navigation.md#unit-inventory-evidence) lists what was verified for controllers, missiles and support units. Off-map production and sector recovery still have [limits](gaps.md#campaign-transitions).
 
 ## Out of scope
 
@@ -145,7 +181,7 @@ The server accepts vanilla clients and rejects incompatible mod lists. Java plug
 
 - [Compatibility targets](compat/current.toml) and [content tables](src/game/) define builds and game data.
 - [Client tests](tools/smoke/) exercise the running server. [JAR probes](tools/inspect/) read fixtures and execute reference behaviour.
-- The [benchmark](benchmark.md) records a workload against 159.7. Use a fresh measurement for performance claims about 160.x.
+- The [benchmark](benchmark.md) compares both servers on the same terrain, player inputs and snapshot interval. It records resource use, TPS, latency and traffic.
 
 ## Contributing
 
@@ -209,6 +245,45 @@ Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json
 
 Los permisos administrativos y las entradas de la lista blanca de instalaciones anteriores pueden contener solo un UUID. La primera conexión admitida asocia cada permiso pendiente a la huella del identificador que el cliente usa en ese servidor. Revisa los permisos antiguos antes de abrir el acceso a otros jugadores.
 
+### Campañas administradas por el servidor
+
+Usa un archivo de guardado propio para la campaña. Para disponer de todos
+los mapas y diseños de ruinas, descarga el JAR de escritorio de la versión
+elegida. Oxide lo lee como archivo ZIP. Para jugar con 160.5, añade
+`--previous` a la descarga y `--simulation-version 160.5` al arranque, y
+cambia el nombre del archivo a `160.5.jar`.
+
+```sh
+python3 tools/fetch_current_mindustry.py --output-dir .cache/mindustry
+cargo run --release --locked -- --no-tui --save-file campaign.json --campaign-jar .cache/mindustry/160.9.jar
+```
+
+En la consola del servidor, usa `campaign play groundZero` para empezar
+en Serpulo o `campaign play onset` para Erekir. Consulta el progreso con
+`campaign status`. El servidor administra la campaña y comunica a los
+clientes los objetivos, las investigaciones y los cambios de mapa.
+
+| Comando | Función |
+|---|---|
+| `campaign play <sector>` | Visitar una base o abrir directamente un sector disponible. Se comprueban los desbloqueos y los escudos. |
+| `campaign research conveyor` | Invertir materiales en una investigación disponible. Se conservan los pagos parciales. |
+| `campaign launch frozenForest copper=126 lead=45` | Pagar el núcleo y la carga desde una base apta cuando el destino esté desbloqueado. |
+| `campaign export groundZero` | Elegir un destino de transporte en el mismo planeta. Se puede usar `campaign pads modern` o `campaign pads legacy`. |
+| `campaign rules difficulty hard` | Cambiar la dificultad del planeta activo. |
+
+Se aceptan nombres y direcciones como `serpulo-12`. Además de los 95
+mapas predefinidos entre ambos planetas, Serpulo tiene 194 sectores
+generados. Para lanzar a uno de ellos hace falta una base vecina capturada
+con un núcleo Foundation o Nucleus. Erekir usa sus rutas predefinidas.
+El comando habitual `host` inicia una partida independiente.
+
+**Guarda juntos el JSON, las partidas con nombre, la carpeta contigua
+`campaign-sectors/` y `admin-data.json`.** Para reanudar el sector activo,
+arranca con los mismos argumentos y sin indicar un mapa. Cada MSAV guarda
+un mundo. El JSON conserva los inventarios de otros sectores, las
+investigaciones y las rutas. Las partidas anteriores pueden seguir usando
+versiones anteriores de los MSAV.
+
 ## Verificar los dos clientes
 
 Con Python 3.11 o posterior y JDK 17, sigue [los comandos de verificación](#verify). Las pruebas descargan los JAR oficiales fijados en [compat/current.toml](compat/current.toml) y validan su identidad. Los dos clientes se conectan por TCP y UDP. El de 160.9 construye y el de 160.5 desmonta. Los dos deben informar `SMOKE_OK mixed`. La prueba de recuperación intenta cargar un archivo truncado y comprueba que se pueden restaurar partidas sin reconectar. Cada ejecución conserva sus registros en la carpeta de prueba indicada bajo `target/`.
@@ -217,9 +292,9 @@ Con Python 3.11 o posterior y JDK 17, sigue [los comandos de verificación](#ver
 
 La simulación cubre minería, producción, transporte, energía, construcción, control de unidades, procesadores lógicos, oleadas y combate. También hay chat, moderación y votaciones. Las pruebas comparan mecánicas concretas y partidas completas. Pueden quedar diferencias en combinaciones de entidades, órdenes de actualización y tiempos de fotograma.
 
-Al colocar un enrutador entre vecinos ya existentes, el orden de salida puede diferir del elegido por la JVM. La [tabla de unidades](src/game/unit_inventory.tsv) identifica los casos con cobertura parcial. La carga de un mapa permite jugar una partida independiente. La progresión completa entre sectores de campaña queda fuera de esta versión. Los clientes con listas de mods incompatibles se rechazan. Los plugins Java, los paquetes personalizados y la distribución de recursos de mods quedan fuera del alcance.
+Al colocar un enrutador entre vecinos ya existentes, el orden de salida puede diferir del elegido por la JVM. La [tabla de unidades](src/game/unit_inventory.tsv) y las [comparaciones reproducibles](navigation.md#unit-inventory-evidence) acotan la cobertura de controladores, misiles y unidades de apoyo. Quedan casos por verificar en la producción de sectores inactivos y la recuperación de bases. Los clientes con listas de mods incompatibles se rechazan. Los plugins Java, los paquetes personalizados y la distribución de recursos de mods quedan fuera del alcance.
 
-Consulta [gaps.md](gaps.md) para ver las diferencias localizadas. El [benchmark histórico](benchmark.md) corresponde a Java 159.7.
+Consulta [gaps.md](gaps.md) para ver las diferencias localizadas. La [prueba de rendimiento](benchmark.md) compara recursos, TPS, latencia y tráfico con el servidor oficial en condiciones equivalentes.
 
 ## Contribuir
 
