@@ -15,6 +15,7 @@ use crate::{
 use std::{cell::RefCell, collections::HashMap};
 
 mod resources;
+mod routes;
 
 /// Sample the raw per-item counters before the one-second average consumes
 /// them. Unchanged entries carry over until the start of the next layout.

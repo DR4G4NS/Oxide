@@ -810,6 +810,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "stack_lines_derive_roles_and_reel_packages_across_rotations_and_power_changes",
         ], "CheckStackLines", f"OK stack lines build={target.build} layouts=2500 ticks=30720 bodies=84480")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "core_routes_keep_objectives_and_sector_totals_through_congestion_and_reopening",
+        ], "CheckCoreRoutes", f"OK core routes build={target.build} cases=84 ticks=40320 bodies=416 "
+            f"arrivals={15036 if target.build == '160.5' else 15086}")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unloader_balances_four_neighbors_and_core_access_over_960_ticks",
             "changed_core_access_waits_for_the_next_proximity_update",
         ], "CheckUnloader", f"OK unloader build={target.build} ticks=5760 campaign=1920 "

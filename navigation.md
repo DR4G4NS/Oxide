@@ -463,6 +463,15 @@ forwards singles but writes stacks directly into its shared module.
 17 miner handoffs in multiplayer and in campaign play. A locked wall plan
 on tick 540 leaves the beam active. The 32,640 ticks include 65,280
 observations of raw extraction and net core receipts.
+[CheckCoreRoutes](tools/inspect/CheckCoreRoutes.java) follows 21 transport
+blocks into Shards and Bastions, directly and through linked containers.
+For 480 ticks per route the JAR checks admission, actual stock, objectives,
+net deposits and raw production through congestion, burning and reopening.
+It reads 416 block bodies. The armored conveyor advances by 0.0801 tiles
+per tick in 160.9 and 0.08 in 160.5. Across the 84 routes, the objectives
+count 15,086 and 15,036 arrivals respectively. Reproduce the fixtures with
+`cargo test --locked --lib core_routes_keep -- --test-threads=1`.
+
 [CheckMinerFlight](tools/inspect/CheckMinerFlight.java) follows eight
 autonomous miners to a near and a distant deposit for 46,080 ticks. The
 92,160 counter readings distinguish the 2,775 extracted items from the
