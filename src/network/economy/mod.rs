@@ -72,6 +72,7 @@ pub(crate) use transport::{
 
 mod attributes;
 pub(crate) mod crafting;
+pub(crate) mod disposal;
 pub(crate) mod drilling;
 mod fires;
 pub(crate) mod generators;

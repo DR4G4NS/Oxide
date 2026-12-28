@@ -228,9 +228,13 @@ pub(crate) fn accept_liquid_from(
     liquid: i16,
     amount: f32,
 ) -> f32 {
-    let Some(target_key) = dynamic_at(world, position).map(|tile| tile.position) else {
+    let Some(receiver) = dynamic_at(world, position) else {
         return 0.0;
     };
+    if receiver.block == 198 {
+        return super::disposal::receive(world, &receiver, liquid, amount);
+    }
+    let target_key = receiver.position;
     // Conduit same-team gate (BuildingComp.moveLiquid, BuildingComp.java:
     // 949-953: `next.team == team` before any flow): read BEFORE taking the
     // target guard — dynamic_at iterates world.tiles and must never run while
@@ -344,7 +348,7 @@ pub(crate) fn accept_liquid_from(
     let Some(mut target) = world.tiles.get_mut(&target_key) else {
         return 0.0;
     };
-    if is_liquid_junction(target.block) || matches!(target.block, 198 | 414) {
+    if is_liquid_junction(target.block) || target.block == 414 {
         return 0.0;
     }
     if crate::game::building::repair_station(target.block).is_some()
@@ -445,7 +449,14 @@ pub(crate) fn simulate_liquids(
         let Some(snapshot) = world.tiles.get(key).map(|tile| tile.clone()) else {
             continue;
         };
-        if is_pump(snapshot.block) {
+        if matches!(snapshot.block, 198 | 209) {
+            changed |= super::disposal::update(
+                world,
+                &snapshot,
+                delta_ticks,
+                power.get(key).copied().unwrap_or(0.),
+            );
+        } else if is_pump(snapshot.block) {
             changed |= super::pumps::run(
                 world,
                 &snapshot,

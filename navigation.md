@@ -341,6 +341,16 @@ restores the outlet order. Native loads share the
 
 Run `cargo test --locked --lib economy::tests::tanks -- --test-threads=1`.
 
+### Incineration
+
+[CheckDisposal](tools/inspect/CheckDisposal.java) compares the two
+incinerators across 1,440 updates with variable delta, power loss, slag,
+logic controls, boost and team cheats. It checks all 22 item types and
+11 liquids, including the effect draws on the shared random stream.
+The JAR reads 12 BlockSnapshot bodies. A native reload resets heat,
+while a JSON checkpoint keeps the current ramp. Run
+`cargo test --locked --lib incinerator -- --test-threads=1`.
+
 ### Sandbox sources and production
 
 [CheckSources](tools/inspect/CheckSources.java) compares 4,320 item and

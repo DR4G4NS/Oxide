@@ -26,6 +26,10 @@ pub enum BuildingData {
         warmup: f32,
         accumulator: f32,
     },
+    Incinerator {
+        heat: f32,
+        efficiency: f32,
+    },
     Craft(crate::network::economy::crafting::Craft),
     Conductor(crate::network::economy::heat::Conductor),
     Separator(crate::network::economy::separation::Separator),
@@ -228,6 +232,14 @@ impl DynamicTile {
             && match self.building_data.as_deref() {
                 Some(BuildingData::Deconstruction) => {
                     super::construction::is_construct_block(self.block)
+                }
+                Some(BuildingData::Incinerator { heat, efficiency }) => {
+                    (0.0..=1.0).contains(efficiency)
+                        && match self.block {
+                            198 => (0.0..=1.0).contains(heat),
+                            209 => *heat == 0.0,
+                            _ => false,
+                        }
                 }
                 Some(BuildingData::Craft(c)) => c.valid(self.block),
                 Some(BuildingData::Conductor(c)) => c.valid(self.block),

@@ -62,6 +62,22 @@ def main():
             world["tiles"].append(dict(tile, position=sink, block=415, occupied=[sink],
                                        inventory=[], power_links=[], health=10.0,
                                        enabled=x != 90, config=[0]))
+        # Two identical feeds distinguish a powered disposal line from
+        # a cold inlet. The slag model holds a non-consuming liquid charge.
+        for x in (84, 90, 96):
+            pos = (x << 16) | 122
+            inlet = pos + (1 << 16)
+            power = inlet - 3
+            world["tiles"].append(dict(tile, position=pos, block=414, occupied=[pos],
+                                       inventory=[], power_links=[], enabled=True, health=10.,
+                                       config=[5, 4, 0, int(x == 96)]))
+            world["tiles"].append(dict(tile, position=inlet, block=209 if x == 96 else 198,
+                                       occupied=[inlet], inventory=[], enabled=True,
+                                       power_links=[power] if x == 84 else [], config=[0]))
+            if x == 84:
+                world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],
+                                           inventory=[], power_links=[inlet], enabled=True,
+                                           health=10., config=[0]))
         world["version"] = 15
     save.write_text(json.dumps(world))
     command = [binary, "--port", str(args.port),
@@ -97,6 +113,8 @@ def main():
                     raise RuntimeError(f"missing switch prediction trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK source client={build} " not in text:
                     raise RuntimeError(f"missing live source trace for {build}")
+                if args.mode == "survival" and f"SMOKE_OK disposal client={build} " not in text:
+                    raise RuntimeError(f"missing incinerator trace for {build}")
                 print(text.strip())
     except Exception:
         for path in trial.glob("*.log"):

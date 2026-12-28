@@ -143,7 +143,10 @@ fn offer(
     if let Some(core) = storage_core(world, &t) {
         return delivery::offer(world, t.team, core, true, item, send);
     }
-    if matches!(t.block, 198 | 413) {
+    if matches!(t.block, 198 | 209) {
+        return super::disposal::offer_item(world, &t, send);
+    }
+    if t.block == 413 {
         return t.enabled;
     }
     if matches!(t.block, 259 | 279)

@@ -167,6 +167,7 @@ Until subclass-typed state exists:
 | Junction 261 | `building_data` / `junction_items` | Four independent queues of absolute entry times, mirrored to relative delays for older JSON readers |
 | Stack conveyor 259/279 | `stack_state` / `stack_link` / `stack_cooldown` / `building_data` | Live dock role, source position, remaining reeling time and the plastanium output cursor. The package lives in `conveyor_items`. The role is derived from adjacent belts. |
 | Cargo loader 281 | `stored_amount` | Tethered manifold ID, or −1 while waiting |
+| Incinerators 198, 209 | `building_data` | Sampled consumption and heat. JSON preserves the ramp, while native saves omit the transient temperature. |
 | Liquid routers, containers and tanks 289–291 and 299–301 | `building_data` | Reuses the ordered perimeter origins of `Router` for pressure equalization. Item cursors remain empty. The liquid quantities live in the usual liquid module. |
 | Cargo unload point 282 | `config` / `stored_item` / `ammo_units` | Item selection, legacy item ID and stale flag |
 | Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0. `BuildingData::Belt` stores lateral offsets and admission state. Its transient `clog_heat` controls the impulse on grounded units and resets on load. |

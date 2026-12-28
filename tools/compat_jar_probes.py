@@ -1112,6 +1112,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckImpacts", f"OK impacts build={target.build} kinds=154 cases=770 "
             "samples=4620 damaged=444 repaired=10")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "incinerators_check_each_inlet_after_heat_slag_and_control_changes",
+        ], "CheckDisposal", f"OK disposal build={target.build} ticks=1440 snapshots=12 items=667 liquids=358")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "configured_sources_keep_transient_stocks_and_production_while_voids_close",
         ], "CheckSources", f"OK sources build={target.build} layouts=3 ticks=2160 bodies=4320 snapshots=36")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [

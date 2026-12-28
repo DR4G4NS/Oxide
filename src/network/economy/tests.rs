@@ -1,4 +1,5 @@
 mod campaign;
+mod disposal;
 #[path = "fire_tests.rs"]
 mod fire_tests;
 mod rebuilt;
@@ -8651,14 +8652,17 @@ fn inverted_overflow_gate_prefers_sides() {
     );
 }
 
-/// Incinerator.acceptItem (Incinerator.java:66-69): burns any item while
-/// enabled; disposal loops must not jam (M5). A disabled incinerator
-/// rejects.
 #[test]
-fn incinerator_burns_any_item_while_enabled_and_rejects_when_disabled() {
+fn incinerator_burns_any_item_after_warmup_and_rejects_when_disabled() {
     let world = erekir_test_world();
     let pos = (10 << 16) | 10;
     logistics_tile(&world, pos, 198, 0);
+    let power = HashMap::from([(pos, 1.)]);
+    for _ in 0..12 {
+        simulate_liquids(&world, &crate::network::outbound::NOOP, 1., &power);
+    }
+    assert!(!accept_logistics_item_from(&world, pos, 18, None, 0));
+    simulate_liquids(&world, &crate::network::outbound::NOOP, 1., &power);
     assert!(accept_logistics_item_from(
         &world,
         pos,

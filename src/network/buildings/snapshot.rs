@@ -1146,7 +1146,17 @@ pub fn encode_basic_modules_sync_with_items(
             0.
         }
         // Unpowered liquid consumers cannot run without their input.
-        209 | 434 if !super::base::has_liquid_input(tile) => 0.,
+        198 | 209 => crate::network::economy::disposal::sample(tile).map_or_else(
+            || {
+                if tile.block == 209 && !super::base::has_liquid_input(tile) {
+                    0.
+                } else {
+                    efficiency
+                }
+            },
+            |(_, active)| active,
+        ),
+        434 if !super::base::has_liquid_input(tile) => 0.,
         426..=428 => super::landing::sample(tile, efficiency),
         323 | 324 => f32::from(super::base::generator_running(tile)),
         404..=407 => super::payload::Motion::get(tile).sample.unwrap_or(0.),
