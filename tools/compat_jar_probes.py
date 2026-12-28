@@ -453,6 +453,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "status_operands_resolve_at_execution_time_and_respect_the_selected_revision",
         ], "CheckProcessors", f"OK logic processors build={target.build} ticks=1920 reloads=4 sync=8 slots=222 statuses=96")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "assembler_source_limits_literal_bits_and_control_flow_follow_each_step",
+        ], "CheckLogicSource", f"OK logic source build={target.build} programs=1546 rejected=18 steps=2733")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "logic_io_matches_packed_canvases_messages_and_displays_after_reload",
         ], "CheckLogicIO", f"OK logic I/O build={target.build} pixels=960 text=228 displays=3 switches=2")
         fixture_probe(jar_path, tmp_path, "OXIDE_CLIENT_FIXTURES", [

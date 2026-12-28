@@ -141,6 +141,19 @@ Balance/content inputs live in `src/game/*.tsv`. Find the table's Rust consumer
 and any exporter in `tools/inspect/`; not every table uses the same generation
 path. Preserve the JAR-derived input as the source of numeric facts.
 
+### Logic source and execution
+
+[CheckLogicSource](tools/inspect/CheckLogicSource.java) compares 1,546
+programs including 18 rejected sources. It checks types, strings, branch
+destinations and the numeric value at each of 2,733 instruction boundaries.
+The numeric comparison is exact except for a single representable step
+allowed for `log10`, `tan` and `atan`. The probe reports the number of
+such differences. It also checks 114 names from the headless palette.
+Run `cargo test --locked --lib logic::tests::source -- --test-threads=1`.
+Regenerate the constants with
+[ExportLogicLiterals](tools/inspect/ExportLogicLiterals.java) and the
+`colors` or `access` argument on each supported JAR.
+
 ### Logic variable IDs and versioned status operands
 
 [CheckProcessors](tools/inspect/CheckProcessors.java) compares the order

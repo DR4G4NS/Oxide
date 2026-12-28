@@ -1,5 +1,7 @@
 //! Logic compiler: source text -> Program (LAssembler + LParser subset).
 
+mod source;
+
 use super::executor::{
     ApplyStatusSpec, DrawSpec, DrawType, ExplosionSpec, Instr, LObject, LVar, LogicRule, RadarSort,
     RadarSpec, RadarTarget, SetPropKey, SetPropSpec, SetRuleSpec, SpawnSpec, UcOp, UlocGroup,
@@ -297,7 +299,7 @@ impl Assembler {
         }
         // string case
         if symbol.len() >= 2 && symbol.starts_with('"') && symbol.ends_with('"') {
-            let value = symbol[1..symbol.len() - 1].replace("\\n", "\n");
+            let value = symbol[1..symbol.len() - 1].to_string();
             let key = format!("___{value}");
             if let Some(idx) = self.name_map.get(&key) {
                 return *idx;
@@ -382,36 +384,19 @@ impl Assembler {
 
     fn compile(&mut self, source: &str, privileged: bool, allow_logic_data: bool) -> Option<()> {
         self.privileged = privileged;
-        // Pass 1: collect labels.
-        for (line_index, raw) in source.lines().enumerate() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
+        let statements = match source::read(source, &mut self.labels) {
+            Ok(lines) => lines,
+            Err(error) => {
+                self.diagnostics.push(error);
+                return None;
             }
-            let tokens = tokenize(line);
-            if tokens.is_empty() {
-                continue;
-            }
-            if tokens[0] == "label" && tokens.len() >= 2 {
-                let idx = self.instructions.len() as i32;
-                self.labels.insert(tokens[1].clone(), idx);
-            }
-            // Reserve an instruction slot per statement so labels align with
-            // the final instruction list.
-            self.instructions.push(Instr::NoOp);
-            let _ = line_index;
-        }
-        // Pass 2: rebuild with real instructions.
-        let mut built: Vec<Instr> = Vec::new();
-        for (line_index, raw) in source.lines().enumerate() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let tokens = tokenize(line);
-            if tokens.is_empty() {
-                continue;
-            }
+        };
+        let mut built = Vec::with_capacity(statements.len());
+        for source::Statement {
+            line: line_index,
+            tokens,
+        } in statements
+        {
             let statement_name = tokens[0].clone();
             if !privileged && world_statement(&statement_name) {
                 built.push(Instr::NoOp);
@@ -493,14 +478,9 @@ fn is_structural_or_client_noop(name: &str) -> bool {
 impl Assembler {
     /// Resolves a jump target token: numeric instruction index or named label.
     fn resolve_label(&self, token: &str) -> i32 {
-        if let Some(index) = parse_i32(token) {
-            return index.clamp(0, self.instructions.len() as i32 - 1);
-        }
-        self.labels
-            .get(token)
-            .copied()
-            .unwrap_or(0)
-            .clamp(0, self.instructions.len() as i32 - 1)
+        parse_i32(token)
+            .or_else(|| self.labels.get(token).copied())
+            .unwrap_or(-1)
     }
 
     /// Bind all fixed fields, including ignored operands. Building the
@@ -1550,7 +1530,7 @@ impl Assembler {
             return Expr::Bin(Op::Not, Box::new(Expr::Num(0.0)), Box::new(inner));
         }
         if token.len() >= 2 && token.starts_with('"') && token.ends_with('"') {
-            return Expr::Str(token[1..token.len() - 1].replace("\\n", "\n"));
+            return Expr::Str(token[1..token.len() - 1].to_string());
         }
         // Official GlobalVars constants (not allocated as user variables).
         match token.as_str() {
@@ -1564,11 +1544,11 @@ impl Assembler {
             "@liquidCount" => return Expr::Num(LookupKind::Liquid.count() as f64),
             "true" => return Expr::Num(1.0),
             "false" => return Expr::Num(0.0),
-            "@pi" | "π" => return Expr::Num(std::f64::consts::PI),
-            "@e" => return Expr::Num(std::f64::consts::E),
+            "@pi" | "π" => return Expr::Num(f64::from(std::f32::consts::PI)),
+            "@e" => return Expr::Num(f64::from(std::f32::consts::E)),
             // Mathf.degRad / Mathf.radDeg (GlobalVars.java:61-63).
-            "@degToRad" => return Expr::Num(std::f64::consts::PI / 180.0),
-            "@radToDeg" => return Expr::Num(180.0 / std::f64::consts::PI),
+            "@degToRad" => return Expr::Num(f64::from(std::f32::consts::PI / 180.)),
+            "@radToDeg" => return Expr::Num(f64::from(180. / std::f32::consts::PI)),
             _ => {}
         }
         if let Some(value) = parse_number(&token.replace(' ', "_")) {
@@ -1695,6 +1675,9 @@ fn parse_cond(token: &str) -> Option<Cond> {
 }
 
 fn parse_number(token: &str) -> Option<f64> {
+    if token.starts_with("@color") || token.starts_with("%[") {
+        return source::color(token);
+    }
     if let Some(hex) = token.strip_prefix('%') {
         if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
             return None;
@@ -1760,40 +1743,4 @@ fn parse_setprop_key(token: &str) -> Option<SetPropKey> {
         return Some(SetPropKey::Liquid(liquid));
     }
     None
-}
-
-/// Splits a line into tokens, respecting double-quoted strings.
-fn tokenize(line: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut in_string = false;
-    for ch in line.chars() {
-        if in_string {
-            current.push(ch);
-            if ch == '"' {
-                in_string = false;
-                tokens.push(std::mem::take(&mut current));
-            }
-            continue;
-        }
-        match ch {
-            '"' => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-                current.push(ch);
-                in_string = true;
-            }
-            c if c.is_whitespace() => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-            }
-            c => current.push(c),
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-    tokens
 }

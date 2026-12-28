@@ -11,6 +11,7 @@ mod messages;
 mod processor;
 mod queries;
 mod radars;
+mod source;
 mod terrain_save;
 use super::view::{mathf_range_from_unit, spawn_world_position, SPAWN_POSITION_JITTER};
 use super::*;
@@ -3983,9 +3984,9 @@ fn globalvars_runtime_constants_reflect_world_state() {
 #[test]
 fn globalvars_math_constants_compile_to_values() {
     let state = run("set e @e\nset d @degToRad\nset r @radToDeg", 1, 10);
-    assert!((var_num(&state, "e") - std::f64::consts::E).abs() < 1e-12);
-    assert!((var_num(&state, "d") - std::f64::consts::PI / 180.0).abs() < 1e-15);
-    assert!((var_num(&state, "r") - 180.0 / std::f64::consts::PI).abs() < 1e-12);
+    assert_eq!(var_num(&state, "e"), f64::from(std::f32::consts::E));
+    assert_eq!(var_num(&state, "d"), f64::from(std::f32::consts::PI / 180.));
+    assert_eq!(var_num(&state, "r"), f64::from(180. / std::f32::consts::PI));
 }
 
 /// Audit H16: the previously-missing senseable LAccess fields resolve to

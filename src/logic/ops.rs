@@ -75,6 +75,16 @@ impl Op {
         )
     }
 
+    pub fn apply_values(&self, a: &LVar, b: &LVar) -> f64 {
+        match self {
+            Op::Equal => u8::from(Cond::Equal.test(a, b)).into(),
+            Op::NotEqual => u8::from(Cond::NotEqual.test(a, b)).into(),
+            Op::StrictEqual => u8::from(Cond::StrictEqual.test(a, b)).into(),
+            _ if self.unary() => self.apply_unary(a.num()),
+            _ => self.apply(a.num(), b.num()),
+        }
+    }
+
     pub fn apply(&self, a: f64, b: f64) -> f64 {
         use Op::*;
         match self {
@@ -95,28 +105,21 @@ impl Op {
             GreaterThan => (a > b) as i64 as f64,
             GreaterThanEq => (a >= b) as i64 as f64,
             StrictEqual => 0.0, // never used (OpI handles it specially)
-            Shl => ((a as i64) << (b as i64)) as f64,
-            Shr => ((a as i64) >> (b as i64)) as f64,
-            Ushr => (((a as u64) >> (b as u64)) as i64) as f64,
+            Shl => (a as i64).wrapping_shl(b as i64 as u32) as f64,
+            Shr => (a as i64).wrapping_shr(b as i64 as u32) as f64,
+            Ushr => (a as i64 as u64).wrapping_shr(b as i64 as u32) as i64 as f64,
             Or => ((a as i64) | (b as i64)) as f64,
             And => ((a as i64) & (b as i64)) as f64,
             Xor => ((a as i64) ^ (b as i64)) as f64,
             Not => !(a as i64) as f64,
             Max => a.max(b),
             Min => a.min(b),
-            Angle => {
+            Angle => crate::game::arc_angle(a as f32, b as f32).into(),
+            AngleDiff => crate::game::angle_distance(a as f32, b as f32).into(),
+            Len => {
                 let (x, y) = (a as f32, b as f32);
-                let deg = y.atan2(x).to_degrees();
-                (if deg < 0.0 { deg + 360.0 } else { deg }) as f64
+                (x * x + y * y).sqrt().into()
             }
-            AngleDiff => {
-                let mut diff = (a - b).abs() % 360.0;
-                if diff > 180.0 {
-                    diff = 360.0 - diff;
-                }
-                diff
-            }
-            Len => ((a * a + b * b) as f32).sqrt() as f64,
             Noise => simplex_raw2d(a, b),
             Abs | Sign | Log | Log10 | Floor | Ceil | Round | Sqrt | Rand | Sin | Cos | Tan
             | Asin | Acos | Atan => {
@@ -129,21 +132,31 @@ impl Op {
     pub fn apply_unary(&self, a: f64) -> f64 {
         use Op::*;
         match self {
+            Not => (!(a as i64)) as f64,
             Abs => a.abs(),
+            Sign if a == 0.0 => a,
             Sign => a.signum(),
             Log => a.ln(),
             Log10 => a.log10(),
             Floor => a.floor(),
             Ceil => a.ceil(),
-            Round => a.round(),
+            // Nearest long with ties towards positive infinity. Keep
+            // large integral doubles intact and saturate outside signed long.
+            Round => {
+                (if a - a.floor() >= 0.5 {
+                    a.ceil()
+                } else {
+                    a.floor()
+                }) as i64 as f64
+            }
             Sqrt => a.sqrt(),
             Rand => rand::random::<f64>() * a,
-            Sin => (a * std::f64::consts::PI / 180.0).sin(),
-            Cos => (a * std::f64::consts::PI / 180.0).cos(),
-            Tan => (a * std::f64::consts::PI / 180.0).tan(),
-            Asin => a.asin() * 180.0 / std::f64::consts::PI,
-            Acos => a.acos() * 180.0 / std::f64::consts::PI,
-            Atan => a.atan() * 180.0 / std::f64::consts::PI,
+            Sin => a.to_radians().sin(),
+            Cos => a.to_radians().cos(),
+            Tan => a.to_radians().tan(),
+            Asin => a.asin().to_degrees(),
+            Acos => a.acos().to_degrees(),
+            Atan => a.atan().to_degrees(),
             _ => 0.0,
         }
     }
@@ -174,7 +187,7 @@ pub(crate) fn simplex_raw2d_seeded(seed: i32, x: f64, y: f64) -> f64 {
     let s = (x + y) * F2;
     let i = simplex_fastfloor(x + s);
     let j = simplex_fastfloor(y + s);
-    let t = (i + j) as f64 * G2;
+    let t = i.wrapping_add(j) as f64 * G2;
     let x0 = x - (i as f64 - t);
     let y0 = y - (j as f64 - t);
     let (i1, j1) = if x0 > y0 { (1, 0) } else { (0, 1) };
@@ -218,7 +231,7 @@ fn simplex_fastfloor(x: f64) -> i32 {
     if x > 0.0 {
         x as i32
     } else {
-        x as i32 - 1
+        (x as i32).wrapping_sub(1)
     }
 }
 
@@ -239,6 +252,8 @@ impl Cond {
     pub fn test(&self, a: &LVar, b: &LVar) -> bool {
         use Cond::*;
         match self {
+            Equal if a.isobj && b.isobj => a.objval == b.objval,
+            NotEqual if a.isobj && b.isobj => a.objval != b.objval,
             StrictEqual => {
                 a.isobj == b.isobj
                     && ((a.isobj && a.objval == b.objval) || (!a.isobj && a.numval == b.numval))

@@ -752,20 +752,7 @@ impl ExecutorState {
             Expr::Bin(op, a, b) => {
                 let av = self.eval(a);
                 let bv = self.eval(b);
-                if *op == Op::StrictEqual {
-                    return LVar::new_num(
-                        "___const",
-                        (av.isobj == bv.isobj
-                            && ((av.isobj && av.objval == bv.objval)
-                                || (!av.isobj && av.numval == bv.numval)))
-                            as i64 as f64,
-                    );
-                }
-                let value = if op.unary() {
-                    op.apply_unary(av.num())
-                } else {
-                    op.apply(av.num(), bv.num())
-                };
+                let value = op.apply_values(&av, &bv);
                 LVar::new_num("___const", value)
             }
         }
@@ -946,24 +933,11 @@ pub fn run_instruction(
                 op.apply_unary(av.num())
             } else if let Some(b) = b {
                 let bv = state.eval(b);
-                if *op == Op::StrictEqual {
-                    (av.isobj == bv.isobj
-                        && ((av.isobj && av.objval == bv.objval)
-                            || (!av.isobj && av.numval == bv.numval))) as i64
-                        as f64
-                } else {
-                    op.apply(av.num(), bv.num())
-                }
+                op.apply_values(&av, &bv)
             } else {
                 0.0
             };
-            if let Some(v) = state.vars.get_mut(*dest) {
-                if !v.constant {
-                    v.isobj = false;
-                    v.numval = value;
-                    v.objval = LObject::Null;
-                }
-            }
+            state.write_sensor(*dest, SensorValue::Num(value));
         }
         Instr::Read(dest, cell, addr) => {
             let cell_obj = state.eval(cell);
@@ -998,8 +972,10 @@ pub fn run_instruction(
         Instr::Jump(target, cond, a, b) => {
             let av = state.eval(a);
             let bv = state.eval(b);
-            if cond.test(&av, &bv) {
-                state.counter = *target as usize;
+            if *target != -1 && cond.test(&av, &bv) {
+                // Keep an out-of-bounds address until the next instruction.
+                // The VM wraps on fetch and saves the actual counter.
+                state.vars[state.program.counter_var].numval = f64::from(*target);
             }
         }
         Instr::Wait(value) => {
