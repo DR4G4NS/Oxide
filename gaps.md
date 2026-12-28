@@ -20,8 +20,8 @@ Keep the remaining case if a test covers only part of a divergence.
 [CheckFallingOrders](tools/inspect/CheckFallingOrders.java) covers six
 aircraft with CommandAI, including saved and newly received destinations,
 attack targets and autonomous weapons. It uses a stationary target.
-Wave and specialist controllers during a native descent and the timing of
-fire across another JSON restart in mid-attack remain unverified.
+The producer repeats each trace across two JSON restarts in mid-attack.
+Wave and specialist controllers during a native descent remain unverified.
 
 ### Unknown packet IDs
 

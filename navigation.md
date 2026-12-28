@@ -536,7 +536,13 @@ steps 13 and 34 and requires the complete byte traces to agree.
 [CheckMounts](tools/inspect/CheckMounts.java) covers 120 controllable
 mounts on 50 types. During each 540-tick run the Rust producer replaces
 the weapon state, random stream and pending unit bursts with their JSON
-round trip every 29 ticks. The JAR runs uninterrupted.
+round trip every 29 ticks. The JAR runs uninterrupted. This covers
+64,800 mount updates, 1,879 bullet launches and 29 missiles per JAR.
+[CheckWreckCombat](tools/inspect/CheckWreckCombat.java) also replaces
+the projectile group, aiming data, timer pool and weapon state from
+JSON at steps 5, 18, 48 and 84 of each simultaneous pursuit scenario.
+`cargo test --locked --lib combat::checkpoint -- --test-threads=1`
+includes the full startup path with both an active volley and cargo in flight.
 Run `cargo test --locked --lib native_falls_resume_position -- --test-threads=1`.
 
 [CheckFormation](tools/inspect/CheckFormation.java) assigns multi-packet

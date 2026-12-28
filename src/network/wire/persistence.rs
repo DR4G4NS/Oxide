@@ -885,7 +885,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         }
     }
     if let Some(saved) = &combat {
-        saved.validate(&enemies)?;
+        saved.validate_world(&enemies, driver_bolts.len())?;
     }
     info!("Loaded {} persisted enemies", enemies.len());
     if saved_players.len() > 1024 {
@@ -1193,6 +1193,9 @@ pub(crate) fn sanitize_unit_payloads(
 }
 
 pub trait CorePersistenceSource {
+    fn live_world(&self) -> Option<&DynamicWorld> {
+        None
+    }
     fn unit_order(&self) -> Option<Vec<i32>> {
         None
     }
@@ -1212,6 +1215,9 @@ pub trait CorePersistenceSource {
 }
 
 impl CorePersistenceSource for &DynamicWorld {
+    fn live_world(&self) -> Option<&DynamicWorld> {
+        Some(self)
+    }
     fn unit_order(&self) -> Option<Vec<i32>> {
         Some(self.unit_group_order.lock().clone())
     }
@@ -1371,6 +1377,11 @@ pub fn snapshot_persisted_world(
     assembler_drones.sort_unstable_by_key(|(position, _)| *position);
     let clock = state.simulation_time.snapshot();
     let campaign = state.extras.campaign.lock().clone();
+    let mut combat = crate::network::combat::checkpoint::Saved::capture(state, &enemy_snapshot);
+    let driver_bolts = match cores.live_world() {
+        Some(w) => combat.capture_projectiles(w),
+        None => cores.driver_bolts(),
+    };
     let saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
@@ -1381,10 +1392,7 @@ pub fn snapshot_persisted_world(
         core_health: *state.core_health.read(),
         // Game-over is intentionally NOT persisted (ephemeral runtime
         // state, official server behavior): a restart boots a live game.
-        combat: Some(crate::network::combat::checkpoint::Saved::capture(
-            state,
-            &enemy_snapshot,
-        )),
+        combat: Some(combat),
         enemies: enemy_snapshot,
         base_building_health,
         players,
@@ -1404,7 +1412,7 @@ pub fn snapshot_persisted_world(
         weather: Some(state.extras.weather.read().clone()),
         falls,
         pending_cap_deaths: state.extras.pending_cap_deaths.lock().clone(),
-        driver_bolts: cores.driver_bolts(),
+        driver_bolts,
         launches: state.extras.launches.lock().clone(),
         logic_random: Some(state.extras.rand_seeds()),
         terrain_seed: *state.extras.terrain_seed.lock(),

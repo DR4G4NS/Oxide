@@ -1749,44 +1749,28 @@ fn spawn_weapon_round(
         aim_x: target_x,
         aim_y: target_y,
     };
-    let mut emitted_angle = angle;
-    let mut emitted_speed = velocity_scale;
-    let mut emitted_life = lifetime_scale;
-    if delay <= 0.0 && physical {
+    if delay > 0. {
+        world.pending_projectiles.insert(
+            projectile_id,
+            PendingProjectile {
+                remaining_ticks: delay,
+                projectile,
+                angle,
+                pattern: [mount_lateral, angle_offset, velocity_scale],
+            },
+        );
+        return projectile_id;
+    }
+    if physical {
         let owner = world
             .enemies
             .get(&shooter_id)
             .map(|u| (u.velocity_x, u.velocity_y))
             .unwrap_or_default();
         projectile.launch_motion(world, projectile_id, angle, velocity_scale, owner);
-        if let Some((a, speed)) = projectile.emission() {
-            emitted_angle = a;
-            emitted_speed = speed;
-            emitted_life = projectile.lifetime_scale;
-        }
     }
+    emit_round(out, &projectile, angle, velocity_scale);
     world.projectiles.insert(projectile_id, projectile);
-    if let Ok(payload) = encode_create_bullet_payload(
-        volley.bullet_id,
-        team,
-        source_x,
-        source_y,
-        emitted_angle,
-        volley.direct_damage * rule,
-        emitted_speed,
-        emitted_life,
-    ) {
-        if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-            launch_or_schedule_projectile(
-                world,
-                out,
-                projectile_id,
-                delay,
-                frame,
-                [mount_lateral, angle_offset, velocity_scale],
-            );
-        }
-    }
     projectile_id
 }
 
@@ -2947,28 +2931,28 @@ pub(crate) fn simulate_projectiles(
     world_changed
 }
 
-fn launch_or_schedule_projectile(
-    world: &DynamicWorld,
+// A queued volley owns simulation data only. Build the RPC from the
+// actual round on release, including after a host checkpoint.
+fn emit_round(
     out: &dyn crate::network::outbound::FrameEmit,
-    id: i32,
-    delay: f32,
-    frame: Vec<u8>,
-    pattern: [f32; 3],
+    p: &Projectile,
+    angle: f32,
+    speed: f32,
 ) {
-    if delay > 0.0 {
-        if let Some((_, projectile)) = world.projectiles.remove(&id) {
-            world.pending_projectiles.insert(
-                id,
-                PendingProjectile {
-                    remaining_ticks: delay,
-                    projectile,
-                    frame,
-                    pattern,
-                },
-            );
+    let (angle, speed) = p.emission().unwrap_or((angle, speed));
+    if let Ok(payload) = encode_create_bullet_payload(
+        p.bullet_id,
+        p.team,
+        p.source_x,
+        p.source_y,
+        angle,
+        p.damage,
+        speed,
+        p.lifetime_scale,
+    ) {
+        if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
+            out.broadcast(frame);
         }
-    } else {
-        out.broadcast(frame);
     }
 }
 
@@ -2993,7 +2977,7 @@ fn advance_pending_projectiles(
                 PendingProjectile {
                     remaining_ticks: remaining,
                     mut projectile,
-                    mut frame,
+                    angle: mut emitted_angle,
                     pattern,
                 },
             )) = world.pending_projectiles.remove(&id)
@@ -3027,34 +3011,12 @@ fn advance_pending_projectiles(
                         pattern[2],
                         (shooter.velocity_x, shooter.velocity_y),
                     );
-                    let (angle, velocity_scale) = projectile
-                        .emission()
-                        .unwrap_or((heading.to_degrees(), pattern[2]));
-                    if let Ok(payload) = encode_create_bullet_payload(
-                        projectile.bullet_id,
-                        projectile.team,
-                        source_x,
-                        source_y,
-                        angle,
-                        projectile.damage,
-                        velocity_scale,
-                        projectile.lifetime_scale,
-                    ) {
-                        if let Ok(updated) =
-                            frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false)
-                        {
-                            frame = updated;
-                        }
-                    }
+                    emitted_angle = heading.to_degrees();
+                } else if projectile.shooter_id < 0 {
+                    projectile.launch_motion(world, id, emitted_angle, pattern[2], (0.0, 0.0));
                 }
-                if projectile.shooter_id < 0 {
-                    let angle = (projectile.target_y - projectile.source_y)
-                        .atan2(projectile.target_x - projectile.source_x)
-                        .to_degrees();
-                    projectile.launch_motion(world, id, angle, pattern[2], (0.0, 0.0));
-                }
+                emit_round(out, &projectile, emitted_angle, pattern[2]);
                 world.projectiles.insert(id, projectile);
-                out.broadcast(frame);
                 launched.insert(id, -remaining);
             }
         }

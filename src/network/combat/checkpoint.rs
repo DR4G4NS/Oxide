@@ -3,7 +3,10 @@
 use crate::{
     engine::arc_rand::ArcRand,
     game::mounts::weapon_mounts,
-    network::world::EnemyUnit,
+    network::{
+        combat::bolts,
+        world::{DynamicWorld, EnemyUnit},
+    },
     state::{
         game_state::GameState,
         weapons::{Armament, Lock, Mount, ProjectileHit, ScheduledRound, ScheduledShot},
@@ -12,9 +15,15 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, io};
 
+mod flights;
+#[cfg(test)]
+pub(crate) mod replay;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Saved {
     random: (u64, u64),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    flights: Option<flights::Flights>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     units: Vec<(i32, Armament)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -108,9 +117,35 @@ impl Saved {
         let random = state.extras.destruction.lock().rand.state();
         Self {
             random,
+            flights: None,
             units,
             rounds,
         }
+    }
+
+    pub(crate) fn capture_projectiles(&mut self, world: &DynamicWorld) -> Vec<bolts::Saved> {
+        let (flights, deliveries) = flights::Flights::capture(world);
+        self.flights = Some(flights);
+        deliveries
+    }
+
+    pub(crate) fn validate_world(&self, bodies: &[EnemyUnit], deliveries: usize) -> io::Result<()> {
+        if self.flights.as_ref().is_some_and(|f| !f.valid(deliveries)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid projectile checkpoint",
+            ));
+        }
+        self.validate(bodies)
+    }
+
+    pub(crate) fn restore_world(mut self, world: &DynamicWorld, deliveries: Vec<bolts::Saved>) {
+        if let Some(group) = self.flights.take() {
+            group.restore(world, deliveries);
+        } else {
+            bolts::restore_driver_bolts(world, deliveries);
+        }
+        self.restore(&world.game_state);
     }
 
     pub(crate) fn validate(&self, bodies: &[EnemyUnit]) -> io::Result<()> {

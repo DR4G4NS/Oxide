@@ -257,6 +257,13 @@ fn mass_driver_json_reopens_live_cargo_and_accepts_legacy_deliveries() {
     write(&state);
     assert!(load_tiles(&path, size).is_err());
     state.as_object_mut().unwrap().remove("driver_bolts");
+    write(&state);
+    assert!(
+        load_tiles(&path, size).is_err(),
+        "a modern slot requires its cargo"
+    );
+    // Legacy receiver timers predate both per-flight records.
+    state.as_object_mut().unwrap().remove("combat");
     state["tiles"][0]["mass_driver_incoming"] = serde_json::json!([[A, 2, 13, 3.0]]);
     write(&state);
     let old = load_tiles(&path, size).unwrap();

@@ -65,7 +65,12 @@ It restores them after the live and falling groups split. It also records
 the combat random stream and the order of outstanding bursts. Reading a
 checkpoint validates the number of mounts and each pending shot against
 the initialized pattern. Player locks expire with the owning session.
-Native saves still use the Mindustry unit record.
+The [projectile group](src/network/combat/checkpoint/flights.rs)
+keeps ordered slots, including references to the existing `driver_bolts`
+array, and a separate queue of rounds that have yet to fire. A release
+computes its RPC from the projectile and muzzle. Saved bytes can never
+supply an outbound frame. Native saves still use the Mindustry unit record
+and omit the transient bullets.
 
 [Unit limits](src/network/combat/limits.rs) apply once in native insertion
 order. Wave spawns, reinforcements, death abilities and console spawns

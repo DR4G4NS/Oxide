@@ -130,7 +130,7 @@ pub(crate) struct CoreLoss {
 /// Pooled bullets retain their Arc Interval. Only the first three slots
 /// participate in vanilla attacks. Slots 0 and 1 are also used by trails,
 /// so an incoming beam can observe a timer left by an artillery shell.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BulletTimers {
     free: Vec<[f32; 3]>,
     retired: Vec<[f32; 3]>,
@@ -139,6 +139,16 @@ pub(crate) struct BulletTimers {
 impl BulletTimers {
     // Arc Pools.get defaults to 5,000 free objects per class.
     const LIMIT: usize = 5000;
+    pub(crate) fn valid(&self) -> bool {
+        self.free.len() <= Self::LIMIT
+            && self.retired.len() <= Self::LIMIT
+            && self
+                .free
+                .iter()
+                .chain(&self.retired)
+                .flatten()
+                .all(|v| v.is_finite())
+    }
     pub fn release(&mut self, timers: [f32; 3]) {
         if self.retired.len() < Self::LIMIT {
             self.retired.push(timers);

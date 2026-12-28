@@ -1681,18 +1681,18 @@ pub(crate) fn enemy_team() -> u8 {
 pub(crate) use crate::state::weapons::ProjectileHit;
 
 /// A scheduled weapon shot, invisible to collision, interception and replay.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub(crate) struct PendingProjectile {
     pub(crate) remaining_ticks: f32,
     pub(crate) projectile: Projectile,
-    pub(crate) frame: Vec<u8>,
+    pub(crate) angle: f32,
     /// Lateral mount offset, pattern angle offset, velocity scale.
     pub(crate) pattern: [f32; 3],
 }
 
 /// A death round can outlive its missile. Keep the missile's own velocity
 /// separate from the controller guiding secondary missiles.
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct MissileOwner {
     pub velocity: (f32, f32),
     pub multiplier: f32,
@@ -1702,7 +1702,7 @@ pub(crate) struct MissileOwner {
 }
 
 /// Mutually exclusive Bullet.data variants used by the simulation.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) enum BulletData {
     #[default]
     Empty,
@@ -1711,7 +1711,7 @@ pub(crate) enum BulletData {
 }
 
 /// Position, velocity and timers for a live bullet, including beam emitters.
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
 pub(crate) struct BulletMotion {
     pub data: BulletData,
     /// Actual displacement across the last movement update, including drag and movers.
@@ -1735,7 +1735,7 @@ pub(crate) struct BulletMotion {
     pub helix: Option<(f32, f32, f32)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub(crate) struct Projectile {
     pub(crate) motion: Option<BulletMotion>,
     pub(crate) target_id: i32,
@@ -1766,7 +1766,9 @@ pub(crate) struct Projectile {
     pub(crate) enemy_target_core: bool,
     pub(crate) apply_direct_on_impact: bool,
     pub(crate) armor_multiplier: f32,
+    #[serde(with = "crate::game::status::duration")]
     pub(crate) remaining_ticks: f32,
+    #[serde(with = "crate::game::status::duration")]
     pub(crate) total_ticks: f32,
     pub(crate) source_x: f32,
     pub(crate) source_y: f32,

@@ -2,7 +2,7 @@
 //! omit transient bullets. Legacy receiver timers continue to land in driver.rs.
 use super::{shot, Load, ID};
 use crate::game::{building::driver, bullet_catalog::bullet_stats};
-use crate::network::world::{BulletData, BulletMotion, DynamicWorld};
+use crate::network::world::{BulletData, BulletMotion, DynamicWorld, Projectile};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
 
@@ -45,29 +45,30 @@ pub(crate) fn capture(w: &DynamicWorld) -> Vec<Saved> {
     let order = w.game_state.extras.projectile_order.lock().clone();
     super::super::flight_order::Group::ordered(w, order)
         .into_iter()
-        .filter_map(|id| {
-            let p = w.projectiles.get(&id)?;
-            let m = p.motion?;
-            let BulletData::Driver(cargo) = m.data else {
-                return None;
-            };
-            Some(Saved {
-                from: p.source_position?,
-                team: p.team,
-                cargo,
-                at: (m.x, m.y),
-                velocity: (m.vx, m.vy),
-                age: m.age,
-                lifetime: p.total_ticks,
-                damage: p.damage,
-                fresh: m.just_spawned,
-            })
-        })
+        .filter_map(|id| w.projectiles.get(&id).and_then(|p| Saved::capture(&p)))
         .collect()
 }
 
-pub(crate) fn restore_driver_bolts(w: &DynamicWorld, saved: Vec<Saved>) {
-    for s in saved {
+impl Saved {
+    pub(crate) fn capture(p: &Projectile) -> Option<Self> {
+        let m = p.motion?;
+        let BulletData::Driver(cargo) = m.data else {
+            return None;
+        };
+        Some(Self {
+            from: p.source_position?,
+            team: p.team,
+            cargo,
+            at: (m.x, m.y),
+            velocity: (m.vx, m.vy),
+            age: m.age,
+            lifetime: p.total_ticks,
+            damage: p.damage,
+            fresh: m.just_spawned,
+        })
+    }
+    pub(crate) fn resume(self) -> Projectile {
+        let s = self;
         // Do not move a second time, apply the damage rules again or draw
         // from the shared random generator while restoring a live bolt.
         let mut shot = shot(s.from, s.team, 1., s.cargo);
@@ -96,6 +97,13 @@ pub(crate) fn restore_driver_bolts(w: &DynamicWorld, saved: Vec<Saved>) {
             keep_alive: false,
             helix: None,
         });
+        p
+    }
+}
+
+pub(crate) fn restore_driver_bolts(w: &DynamicWorld, saved: Vec<Saved>) {
+    for s in saved {
+        let p = s.resume();
         let id = w.next_projectile_id.fetch_add(1, Ordering::Relaxed);
         w.projectiles.insert(id, p);
     }

@@ -186,11 +186,12 @@ fn restore(
         }
         *world.game_state.extras.launches.lock() = loaded.launches;
         *world.game_state.extras.pending_cap_deaths.lock() = loaded.pending_cap_deaths;
-        crate::network::combat::bolts::restore_driver_bolts(world, loaded.driver_bolts);
         world.restore_payload_ids();
         crate::network::combat::restore_falls(world, Some(loaded.falls));
         if let Some(combat) = loaded.combat {
-            combat.restore(&world.game_state);
+            combat.restore_world(world, loaded.driver_bolts);
+        } else {
+            crate::network::combat::bolts::restore_driver_bolts(world, loaded.driver_bolts);
         }
         world.restore_assembler_drones(loaded.assembler_drones);
         *world.team_build_plans.write() = loaded.team_build_plans;

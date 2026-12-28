@@ -202,6 +202,9 @@ fn scenario(
         simulate_allied_units(&w, &out, 1.);
         abilities::after_statuses(&w, &out, 1.);
         simulate_projectiles(&w, &out, 1.);
+        if matches!(tick, 5 | 18 | 48 | 84) {
+            crate::network::combat::checkpoint::replay::interrupt(&w);
+        }
         let falling = !w.game_state.extras.destruction.lock().wrecks.is_empty();
         let gone = out.impacts.take();
         data.write_b(gone.len() as u8).unwrap();
