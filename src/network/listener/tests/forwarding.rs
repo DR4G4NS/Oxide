@@ -86,3 +86,56 @@ fn generated_forwarders_preserve_arguments_and_select_connections_not_players() 
         std::fs::write(Path::new(&dir).join("forwarding.bin"), bytes).unwrap();
     }
 }
+
+#[test]
+fn block_updates_wait_for_tcp_replay_on_join_refresh_and_map_change() {
+    use crate::network::{
+        simulation::teams::assignment,
+        wire::snapshots::{block_replay_complete, periodic_blocks, suspend_blocks},
+    };
+    let (world, clients, _, _) = legacy_weapons_test_world();
+    let (next, _, _, _) = legacy_weapons_test_world();
+    let ids = [i32::MAX, i32::MIN];
+    let [first, other] = ids.map(player_id_for_connection);
+    let mut peers = ids.map(|id| {
+        let (tx, rx) = tokio::sync::mpsc::channel(64);
+        clients.insert(
+            id,
+            handshake_pending("127.0.0.1", tx, tokio::sync::mpsc::unbounded_channel().0),
+        );
+        rx
+    });
+    for w in [&world, &next] {
+        // Hosting a new map immediately retains the confirmed roster.
+        assignment::confirmed(w, first);
+        assignment::confirmed(w, other);
+        let pos = (44 << 16) | 104;
+        w.tiles.insert(pos, erekir_like_tile(pos, 353));
+    }
+    let mut check = |w: &DynamicWorld, ready: [bool; 2]| {
+        let frames = encode_block_snapshots(w, &Default::default()).unwrap();
+        assert!(!frames.is_empty());
+        periodic_blocks(w, &clients, Some(Default::default())).unwrap();
+        for (rx, active) in peers.iter_mut().zip(ready) {
+            if active {
+                for frame in &frames {
+                    assert_eq!(rx.try_recv().unwrap(), *frame);
+                }
+            }
+            assert!(rx.is_empty());
+        }
+    };
+    check(&world, [false, false]);
+    block_replay_complete(&world, first);
+    check(&world, [true, false]);
+    block_replay_complete(&world, other);
+    check(&world, [true, true]);
+    suspend_blocks(&world, first);
+    check(&world, [false, true]);
+    block_replay_complete(&world, first);
+    check(&world, [true, true]);
+    check(&next, [false, false]);
+    block_replay_complete(&next, first);
+    assignment::disconnected(&next, first);
+    check(&next, [false, false]);
+}

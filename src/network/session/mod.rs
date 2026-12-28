@@ -882,6 +882,17 @@ pub async fn handle_tcp(
                 for frame in node_frames {
                     writer.write_all(&frame).await?;
                 }
+                {
+                    // A replacement connection may have claimed this UUID
+                    // during a long write. Do not revive the old recipient.
+                    let id = player.id;
+                    let Some(_turn) =
+                        input::lock_for_packet(&store, &world, session_player.as_mut(), true)
+                    else {
+                        continue;
+                    };
+                    crate::network::wire::snapshots::block_replay_complete(&world, id);
+                }
                 replay_active_projectiles(&mut writer, &world).await?;
                 // A client joining while the game is already over must see
                 // the game-over condition (the packet is only broadcast at
@@ -1434,6 +1445,7 @@ pub async fn handle_tcp(
                 )? {
                     ChatAction::Handled => {}
                     ChatAction::Refresh => {
+                        crate::network::wire::snapshots::suspend_blocks(&world, player.id);
                         drop(turn);
                         transferred = Some(
                             replay::refresh_world(&mut writer, &world, player, player.admin)

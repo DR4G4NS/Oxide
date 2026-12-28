@@ -15,6 +15,7 @@ pub(crate) fn confirmed(world: &DynamicWorld, player: i32) {
 
 pub(crate) fn disconnected(world: &DynamicWorld, player: i32) {
     world.strategy.previews.remove(&player);
+    crate::network::wire::snapshots::suspend_blocks(world, player);
     let mut ids = world.strategy.player_order.lock();
     if let Some(index) = ids.iter().position(|&id| id == player) {
         ids.swap_remove(index);

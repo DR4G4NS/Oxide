@@ -10,6 +10,40 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
+/// The joining socket writes a fresh block batch over TCP. A periodic
+/// datagram sent during that replay could overtake it. Only subscribe a
+/// player after the complete batch, including power link corrections.
+pub(crate) fn block_replay_complete(world: &DynamicWorld, player: i32) {
+    world.strategy.block_ready.lock().insert(player);
+}
+
+pub(crate) fn suspend_blocks(world: &DynamicWorld, player: i32) {
+    world.strategy.block_ready.lock().remove(&player);
+}
+
+pub(crate) fn periodic_blocks(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    supply: Option<std::collections::HashMap<i32, f32>>,
+) -> Result<()> {
+    let peers: Vec<_> = world
+        .strategy
+        .block_ready
+        .lock()
+        .iter()
+        .copied()
+        .map(crate::network::protocol::connection_for_player)
+        .collect();
+    if peers.is_empty() {
+        return Ok(());
+    }
+    let power = supply.unwrap_or_else(|| crate::network::economy::compute_power_efficiency(world));
+    for frame in super::encode::encode_block_snapshots(world, &power)? {
+        out.send_to_group(&peers, &frame);
+    }
+    Ok(())
+}
+
 type Packets = Arc<Series>;
 
 #[derive(Debug, PartialEq)]

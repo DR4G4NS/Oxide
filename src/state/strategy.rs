@@ -22,6 +22,9 @@ pub(crate) struct Strategy {
     pub frame_hostiles: parking_lot::Mutex<Option<u32>>,
     pub winner: parking_lot::Mutex<Option<u8>>,
     pub previews: DashMap<i32, previews::Preview>,
+    /// Player IDs that have received this world's initial block replay.
+    /// A fresh map starts empty even when it retains the entire roster.
+    pub block_ready: parking_lot::Mutex<HashSet<i32>>,
     pub player_order: parking_lot::Mutex<Vec<i32>>,
     /// Shared across sessions rejoining after a hot map change.
     pub host_map: std::sync::OnceLock<std::sync::Arc<crate::network::world::StreamMap>>,

@@ -46,7 +46,6 @@ use crate::network::combat::unit_combat::{
 };
 use crate::network::economy::building_heal_suppressed;
 use crate::network::economy::building_time_scale;
-use crate::network::economy::compute_power_efficiency;
 use crate::network::economy::default_unit_command;
 use crate::network::economy::dump_factory_output;
 use crate::network::economy::has_requirements;
@@ -98,9 +97,9 @@ use crate::network::wire::auth::player_team;
 use crate::network::wire::bootstrap::emit_game_over_packet_with_winner;
 use crate::network::wire::client_snapshot::raw_mine_result;
 use crate::network::wire::encode::{
-    coalesce_build_health, encode_block_snapshot, encode_block_snapshots,
-    encode_build_destroyed_frame, encode_build_health_update_frame, encode_unit_spawn_payload,
-    frame_generated_packet, take_coalesced_build_health,
+    coalesce_build_health, encode_block_snapshot, encode_build_destroyed_frame,
+    encode_build_health_update_frame, encode_unit_spawn_payload, frame_generated_packet,
+    take_coalesced_build_health,
 };
 use crate::network::wire::persistence::{
     checkpoint_rules_json, encode_construct_finish_for_unit, PersistJob, PersistenceWorker,
@@ -645,13 +644,12 @@ pub fn spawn_world_simulation(
                 }
             }
             if last_block_snapshot.elapsed() >= BLOCK_SNAPSHOT_INTERVAL {
-                let power = step
-                    .power
-                    .unwrap_or_else(|| compute_power_efficiency(&world));
-                if let Ok(frames) = encode_block_snapshots(&world, &power) {
-                    for frame in frames {
-                        broadcast(&connections, frame);
-                    }
+                if let Err(err) = crate::network::wire::snapshots::periodic_blocks(
+                    &world,
+                    &connections,
+                    step.power,
+                ) {
+                    warn!("Could not encode block snapshots: {}", err);
                 }
                 last_block_snapshot = std::time::Instant::now();
             }
