@@ -1,6 +1,7 @@
 //! Adapter integration tests.
 
 mod client_chat;
+mod forwarding;
 
 use crate::network::buildings::plans::{assist_visual_plan, rebuild_plan};
 

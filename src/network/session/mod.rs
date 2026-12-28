@@ -19,7 +19,6 @@ use crate::network::economy::payload::{
 use crate::network::listener::apply_client_snapshot;
 use crate::network::listener::apply_rotate_block;
 use crate::network::listener::apply_tile_config;
-use crate::network::listener::broadcast_except;
 use crate::network::listener::broadcast_player_snapshot;
 use crate::network::listener::broadcast_respawn;
 use crate::network::listener::deposit_player_inventory;
@@ -37,8 +36,10 @@ use crate::network::listener::valid_client_noop_payload;
 use crate::network::listener::withdraw_items_to_player;
 use crate::network::listener::SnapshotTarget;
 use crate::network::listener::*;
+use crate::network::outbound::forward_call;
 use crate::network::packets::{KickReason, Packet};
 use crate::network::protocol::*;
+use crate::network::wire::encode::{player_call, request_item_call};
 use crate::network::world::{
     DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection, Projectile,
     SessionPlayer, StreamMap, WorldStore,
@@ -992,7 +993,7 @@ pub async fn handle_tcp(
                 ) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
-                broadcast_except(
+                forward_call(
                     &connections,
                     connection_id,
                     encode_command_building_frame(player, &buildings, target_x, target_y)?,
@@ -1033,7 +1034,7 @@ pub async fn handle_tcp(
                 ) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
-                broadcast_except(
+                forward_call(
                     &connections,
                     connection_id,
                     encode_command_units_frame(player, &payload)?,
@@ -1054,7 +1055,7 @@ pub async fn handle_tcp(
                 if apply_set_unit_command_for_team(&world, actor_team, &unit_ids, command) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
-                broadcast_except(
+                forward_call(
                     &connections,
                     connection_id,
                     encode_set_unit_command_frame(player, &payload)?,
@@ -1072,7 +1073,7 @@ pub async fn handle_tcp(
                 if apply_set_unit_stance_for_team(&world, actor_team, &unit_ids, stance, enable) {
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
-                broadcast_except(
+                forward_call(
                     &connections,
                     connection_id,
                     encode_set_unit_stance_frame(player, &payload)?,
@@ -1097,7 +1098,6 @@ pub async fn handle_tcp(
                 use crate::network::listener::apply_client_snapshot;
                 use crate::network::listener::apply_rotate_block;
                 use crate::network::listener::apply_tile_config;
-                use crate::network::listener::broadcast_except;
                 use crate::network::listener::broadcast_player_snapshot;
                 use crate::network::listener::broadcast_respawn;
                 use crate::network::listener::deposit_player_inventory;
@@ -1245,6 +1245,11 @@ pub async fn handle_tcp(
                                 .unwrap_or(player.unit_id),
                         )?,
                     );
+                    forward_call(
+                        &connections,
+                        connection_id,
+                        request_item_call(player.id, origin, item, amount)?,
+                    );
                     broadcast_player_snapshot(player, &world, &connections)?;
                     let tile_snapshot = world.tiles.get(&origin).map(|t| t.clone());
                     if let Some(tile) = tile_snapshot {
@@ -1281,8 +1286,9 @@ pub async fn handle_tcp(
                         if let Some(origin) =
                             apply_rotate_block(player, &world, position, direction)
                         {
-                            broadcast(
+                            forward_call(
                                 &connections,
+                                connection_id,
                                 encode_rotate_block_frame(player, origin, direction)?,
                             );
                             world.persistence_dirty.store(true, Ordering::Relaxed);
@@ -1348,6 +1354,15 @@ pub async fn handle_tcp(
                             origin,
                         )?,
                     );
+                    forward_call(
+                        &connections,
+                        connection_id,
+                        player_call(
+                            TRANSFER_INVENTORY_PACKET_ID,
+                            player.id,
+                            &origin.to_be_bytes(),
+                        )?,
+                    );
                     broadcast_player_snapshot(player, &world, &connections)?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
@@ -1386,9 +1401,13 @@ pub async fn handle_tcp(
                         ));
                     }
                 }
-                if let Some(old_unit_id) =
-                    crate::network::listener::unit_clear_session_player(player, &world)
-                {
+                let cleared = crate::network::listener::unit_clear_session_player(player, &world);
+                forward_call(
+                    &connections,
+                    connection_id,
+                    player_call(UNIT_CLEAR_PACKET_ID, player.id, &[])?,
+                );
+                if let Some(old_unit_id) = cleared {
                     broadcast_respawn(&connections, player, &world, Some(old_unit_id))?;
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 } else {
@@ -1423,7 +1442,7 @@ pub async fn handle_tcp(
                         Ok(true) => {
                             if apply_tile_config(player, &world, position, &config) {
                                 let frame = encode_tile_config_frame(player, position, &config)?;
-                                broadcast(&connections, frame);
+                                forward_call(&connections, connection_id, frame);
                                 world.persistence_dirty.store(true, Ordering::Relaxed);
                             }
                         }
@@ -1556,7 +1575,7 @@ pub async fn handle_tcp(
                     remove_team_plan(&world, team, (position >> 16) as i16, *position as i16);
                 }
                 let frame = encode_delete_plans_forward(player.id, &positions)?;
-                broadcast_except(&connections, player.id, frame);
+                forward_call(&connections, connection_id, frame);
             }
             Ok(Packet::Unknown {
                 id: PING_LOCATION_PACKET_ID,
@@ -1590,7 +1609,7 @@ pub async fn handle_tcp(
                     }
                 }
                 let frame = encode_ping_location_forward(player.id, x, y, text.as_deref())?;
-                broadcast_except(&connections, player.id, frame);
+                forward_call(&connections, connection_id, frame);
             }
             Ok(Packet::Unknown {
                 id: UNIT_CONTROL_PACKET_ID,
@@ -1616,7 +1635,7 @@ pub async fn handle_tcp(
                     }
                     let frame =
                         encode_unit_control_forward(player.id, control_type, controlled_id)?;
-                    broadcast_except(&connections, connection_id, frame);
+                    forward_call(&connections, connection_id, frame);
                     broadcast_player_snapshot(player, &world, &connections)?;
                     // The controlled unit's controller tag changes from
                     // CommandAI to Player immediately; do not wait for the
@@ -1913,12 +1932,8 @@ pub async fn handle_tcp(
                 // `setPlayerTeamEditor__forward(con, player, team)` — the
                 // editor team visualization is broadcast to other clients.
                 let team = decode_set_player_team_editor(&payload)?;
-                let mut forward = Vec::new();
-                forward.extend_from_slice(&player.id.to_be_bytes());
-                forward.push(team);
-                let frame =
-                    frame_generated_packet(SET_PLAYER_TEAM_EDITOR_PACKET_ID, &forward, false)?;
-                broadcast_except(&connections, player.id, frame);
+                let frame = player_call(SET_PLAYER_TEAM_EDITOR_PACKET_ID, player.id, &[team])?;
+                forward_call(&connections, connection_id, frame);
             }
             Ok(Packet::Unknown {
                 id: CLIENT_LOGIC_DATA_RELIABLE_PACKET_ID | CLIENT_LOGIC_DATA_UNRELIABLE_PACKET_ID,

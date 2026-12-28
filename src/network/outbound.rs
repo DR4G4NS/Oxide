@@ -171,13 +171,32 @@ pub(crate) fn enqueue_broadcast_critical(
     }
 }
 
-pub(crate) fn broadcast_except(
+/// The generated forwarder excludes the calling connection only when
+/// the client already performed the action locally. Player entity IDs
+/// occupy a different namespace and can collide with another socket ID.
+pub(crate) fn forward_call(
     connections: &DashMap<i32, PendingConnection>,
-    excluded: i32,
+    sender: i32,
     frame: Vec<u8>,
 ) {
-    for entry in connections.iter().filter(|entry| *entry.key() != excluded) {
-        enqueue_outbound_routed(entry.value(), frame.clone(), false, false);
+    use crate::network::protocol::{
+        DELETE_PLANS_PACKET_ID, SET_PLAYER_TEAM_EDITOR_PACKET_ID, TILE_CONFIG_PACKET_ID,
+        UNIT_CONTROL_PACKET_ID,
+    };
+    let Some(&kind) = generated_tcp_body(&frame).and_then(|body| body.first()) else {
+        return;
+    };
+    let omit_sender = matches!(
+        kind,
+        DELETE_PLANS_PACKET_ID
+            | SET_PLAYER_TEAM_EDITOR_PACKET_ID
+            | TILE_CONFIG_PACKET_ID
+            | UNIT_CONTROL_PACKET_ID
+    );
+    for entry in connections.iter() {
+        if !omit_sender || *entry.key() != sender {
+            enqueue_outbound_routed(entry.value(), frame.clone(), false, false);
+        }
     }
 }
 

@@ -131,6 +131,11 @@ reads the Rust frames as the receiving endpoint. Run
 `cargo test --locked --lib session::diagnostics -- --test-threads=1`
 for UDP delivery and TCP fallback. The mixed clients also compare both
 acknowledgements to the most recent input from each player.
+[CheckForwarding](tools/inspect/CheckForwarding.java) runs all 13 generated
+forwarders with three connections through the default NetProvider delivery
+methods. It compares packet bytes and 35 recipients. Four calls exclude the
+requester. The [test](src/network/listener/tests/forwarding.rs) makes one
+socket ID equal to the sending player's entity ID.
 
 For example, `BeginBreak` is an **outbound event**; a player's break request
 arrives as a plan inside `ClientSnapshot`.

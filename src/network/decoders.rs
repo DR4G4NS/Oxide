@@ -576,12 +576,7 @@ pub fn encode_command_units_frame(
     player: &SessionPlayer,
     client_payload: &[u8],
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-
-    let mut payload = Vec::with_capacity(4 + client_payload.len());
-    payload.write_i(player.id)?;
-    payload.extend_from_slice(client_payload);
-    frame_generated_packet(COMMAND_UNITS_PACKET_ID, &payload, false)
+    crate::network::wire::encode::player_call(COMMAND_UNITS_PACKET_ID, player.id, client_payload)
 }
 
 pub fn decode_set_unit_command(payload: &[u8]) -> std::io::Result<(Vec<i32>, u8)> {
@@ -894,12 +889,7 @@ pub fn encode_set_unit_command_frame(
     player: &SessionPlayer,
     client_payload: &[u8],
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-
-    let mut payload = Vec::with_capacity(4 + client_payload.len());
-    payload.write_i(player.id)?;
-    payload.extend_from_slice(client_payload);
-    frame_generated_packet(SET_UNIT_COMMAND_PACKET_ID, &payload, false)
+    crate::network::wire::encode::player_call(SET_UNIT_COMMAND_PACKET_ID, player.id, client_payload)
 }
 
 pub fn decode_set_unit_stance(payload: &[u8]) -> std::io::Result<(Vec<i32>, u8, bool)> {
@@ -1071,12 +1061,7 @@ pub fn encode_set_unit_stance_frame(
     player: &SessionPlayer,
     client_payload: &[u8],
 ) -> std::io::Result<Vec<u8>> {
-    use crate::network::codec::Writes;
-
-    let mut payload = Vec::with_capacity(4 + client_payload.len());
-    payload.write_i(player.id)?;
-    payload.extend_from_slice(client_payload);
-    frame_generated_packet(SET_UNIT_STANCE_PACKET_ID, &payload, false)
+    crate::network::wire::encode::player_call(SET_UNIT_STANCE_PACKET_ID, player.id, client_payload)
 }
 
 pub fn decode_rotate_block(payload: &[u8]) -> std::io::Result<(i32, bool)> {

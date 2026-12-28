@@ -951,6 +951,28 @@ pub(crate) fn frame_generated_packet(
     Ok(frame)
 }
 
+/// Calls whose server-to-client layout adds only the authenticated
+/// player before the validated parameters.
+pub(crate) fn player_call(kind: u8, player: i32, fields: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(4 + fields.len());
+    bytes.write_i(player)?;
+    bytes.extend_from_slice(fields);
+    frame_generated_packet(kind, &bytes, false)
+}
+
+pub(crate) fn request_item_call(
+    player: i32,
+    origin: i32,
+    item: i16,
+    amount: i32,
+) -> std::io::Result<Vec<u8>> {
+    let mut fields = Vec::with_capacity(10);
+    fields.write_i(origin)?;
+    fields.write_s(item)?;
+    fields.write_i(amount)?;
+    player_call(REQUEST_ITEM_PACKET_ID, player, &fields)
+}
+
 // ---------------------------------------------------------------------------
 // UI/notification family (audit H14). Wire layouts javap-verified against the
 // official 159.7 desktop.jar generated Call packets:
