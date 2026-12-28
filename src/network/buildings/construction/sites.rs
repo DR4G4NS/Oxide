@@ -38,6 +38,11 @@ pub(crate) fn unlocked(world: &DynamicWorld, team: u8, block: i16) -> bool {
     {
         return true;
     }
+    researched(world, block)
+}
+
+/// Shared host technology once the caller has checked its own exemptions.
+pub(crate) fn researched(world: &DynamicWorld, block: i16) -> bool {
     let progress = world.game_state.extras.campaign.lock();
     progress.active.is_none()
         || crate::game::block_names::block_name_from_id(block)

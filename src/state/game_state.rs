@@ -207,7 +207,7 @@ pub(crate) struct LogicControlState {
     pub mine_tile: Option<i32>,
     /// LExecutor reuses its plan. A break command only changes its position
     /// and flag, so a previous placement can still affect visual rotation.
-    pub last_plan_block: i16,
+    pub last_plan: Option<crate::state::strategy::UnitBuildPlan>,
     pub build_credit: f32,
     pub boost: bool,
     pub aim: Option<LogicAim>,

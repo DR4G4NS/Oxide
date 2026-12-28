@@ -1162,6 +1162,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "building_and_payload_footprints_clear_only_intersecting_team_plans",
         ], "CheckPlanOverlap", f"OK plan overlap build={target.build} cases=128 removed=10308")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
+            "typed_processor_build_plans_keep_permissions_queue_and_reused_config",
+        ], "CheckLogicPlans", f"OK logic orders build={target.build} scenarios=132 steps=3828 queued=2432 breaks=1384 references=80")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDER_FIXTURES", [
             "logic_builders_keep_movement_typed_configs_team_payments_and_break_refunds",
         ], "CheckLogicBuilders", f"OK logic builds build={target.build} cases=120 ticks=57600 packets=183")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLACEMENT_FIXTURES", [

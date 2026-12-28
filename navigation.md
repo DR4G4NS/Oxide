@@ -501,6 +501,14 @@ processor types. Reloading code resets the variables and output buffer
 while preserving the per-type indices. Replacing the building resets both.
 Run `cargo test --locked --lib logic::tests::bindings -- --test-threads=1`.
 
+[CheckLogicPlans](tools/inspect/CheckLogicPlans.java) reads the active
+build queue after each of 3,828 instructions across 11 unit types. It
+compares technology locks, AI and PvP exemptions, editor and world
+processors, typed configuration, rotations and reuse of a plan for
+demolition. [CheckLogicBuilders](tools/inspect/CheckLogicBuilders.java)
+follows 120 builds and demolitions through 57,600 simulation ticks.
+Run `cargo test --locked --lib logic_build_tests -- --test-threads=1`.
+
 ### Logic properties and live measurements
 
 [CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77
