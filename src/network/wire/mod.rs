@@ -4,6 +4,7 @@
 pub(crate) mod calls;
 pub(crate) mod encode;
 pub(crate) mod previews;
+pub(crate) mod registration;
 pub(crate) mod snapshots;
 pub(crate) mod visibility;
 pub(crate) mod weather;

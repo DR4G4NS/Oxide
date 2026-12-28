@@ -45,6 +45,7 @@ import mindustry.world.Tile;
  * Real-socket smoke client using Mindustry desktop 158.1's exact serializer.
  */
 public final class SmokeJoin158 {
+    private static final SpawnReference avatar = new SpawnReference();
     private static final Field ENTITY_PACKET_DATA;
 
     static {
@@ -74,7 +75,7 @@ public final class SmokeJoin158 {
             Connection connection, int snapshotId, int planMode) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
         snapshot.snapshotID = snapshotId;
-        snapshot.unitID = 2_000_000 + connection.getID();
+        snapshot.unitID = avatar.id();
         snapshot.dead = false;
         snapshot.x = 324f;
         snapshot.y = 800f;
@@ -178,6 +179,7 @@ public final class SmokeJoin158 {
 
             @Override
             public synchronized void received(Connection connection, Object object) {
+                avatar.observe(object);
                 if (object instanceof Packets.StreamBegin begin) {
                     streamId.set(begin.id);
                     streamTotal.set(begin.total);
@@ -191,9 +193,10 @@ public final class SmokeJoin158 {
                         if (joinOnly || consoleMode) {
                             return;
                         }
-                        connection.sendUDP(snapshot(connection, 1, 1));
                         Thread buildUpdates = new Thread(() -> {
                             try {
+                                avatar.await();
+                                connection.sendUDP(snapshot(connection, 1, 1));
                                 for (int id = 2; id <= 12; id++) {
                                     Thread.sleep(100);
                                     connection.sendUDP(snapshot(connection, id, 1));
@@ -293,7 +296,7 @@ public final class SmokeJoin158 {
                     death.handled();
                     if (death.uid == 3_000_000) {
                         combatResponses.countDown();
-                    } else if (death.uid == 2_000_000 + connection.getID()) {
+                    } else if (death.uid == avatar.id()) {
                         playerLifecycle.countDown();
                         if (deadBuildSent.compareAndSet(false, true)) {
                             Thread deadBuild = new Thread(() -> {

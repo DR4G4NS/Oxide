@@ -172,11 +172,8 @@ public final class SmokeRotateBlock158 {
         byte[] raw = (byte[])ROTATE_DATA.get(packet);
         ByteArrayInputStream bytes = new ByteArrayInputStream(raw);
         DataInputStream input = new DataInputStream(bytes);
-        // Consume the player entity id. Arc `Server.generateId` is
-        // `Rand.nextInt()` (any i32 except 0); this port uses
-        // `1_000_000.wrapping_add(connection_id)`, so the id is often
-        // negative. Requiring playerId > 0 is false at baseline and flakes
-        // the smoke. The layout is still i32 player + i32 pos + bool.
+        // Player references are signed entity IDs, independent of the
+        // ArcNet registration. The layout is i32 player + i32 pos + bool.
         int playerId = input.readInt();
         int position = input.readInt();
         boolean direction = input.readBoolean();

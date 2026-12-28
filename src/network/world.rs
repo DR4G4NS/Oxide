@@ -1273,6 +1273,8 @@ pub type ShutdownReply = tokio::sync::oneshot::Sender<std::io::Result<u64>>;
 /// re-streamed without restarting the server.
 #[derive(Clone)]
 pub struct WorldStore {
+    /// Transport registrations outlive the current map, including /sync.
+    pub(crate) registrations: crate::network::wire::registration::Registrations,
     pub(crate) snapshots: Arc<crate::network::wire::snapshots::Clock>,
     /// Swap or archive a sector between complete simulation frames. Nested
     /// acquisition is needed when the current tick rotates to another map.
@@ -1286,6 +1288,7 @@ impl WorldStore {
         Self {
             current: Arc::new(parking_lot::RwLock::new(Arc::new(world))),
             snapshots: Arc::default(),
+            registrations: Default::default(),
             transition: Arc::default(),
             shutdown: Arc::default(),
         }

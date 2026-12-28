@@ -46,6 +46,17 @@ import mindustry.world.Tile;
  * Exercises the official JAR on real ArcNet TCP/UDP sockets.
  */
 public final class SmokeJoin1597 {
+    // ArcNet registration only binds the two transports. The initial
+    // world can precede the avatar, so wait for its Player reference.
+    private static final CountDownLatch avatarReady = new CountDownLatch(1);
+    private static volatile int initialShip = -1;
+
+    private static int avatar() throws InterruptedException {
+        if(!avatarReady.await(10, TimeUnit.SECONDS))
+            throw new AssertionError("no linked avatar for player "+Vars.player.id);
+        return initialShip;
+    }
+
     private static Host discover(int port, RuleTrace trace) throws Exception {
         var request = ByteBuffer.allocate(64);
         new ArcNetProvider.PacketSerializer().write(request, arc.net.FrameworkMessage.discoverHost);
@@ -636,8 +647,8 @@ public final class SmokeJoin1597 {
                 throw new AssertionError("lost position "+Vars.player.x+","+Vars.player.y);
             loads++;
         }
-        void entity(Connection connection, Entities entities) {
-            if(loads>1 && entities.units.containsKey(2_000_000+connection.getID()))traffic[loads-2].countDown();
+        void entity(Entities entities) {
+            if(loads>1 && entities.units.containsKey(initialShip))traffic[loads-2].countDown();
         }
         void request(Connection connection,int id){
             connection.sendTCP(snapshot(connection,id,0));
@@ -739,7 +750,7 @@ public final class SmokeJoin1597 {
         }
 
         void check(Client client)throws Exception{
-            id=2_000_000+client.getID();
+            id=avatar();
             waitFor(ready,"spawn");
             var wall=mindustry.content.Blocks.berylliumWall;
             if(prebuilt){
@@ -878,7 +889,7 @@ public final class SmokeJoin1597 {
         }
 
         void check(Client client)throws Exception {
-            unitId=2_000_000+client.getID();
+            unitId=avatar();
             for(var tile:Vars.world.tiles){
                 if(tile.build instanceof mindustry.world.blocks.storage.CoreBlock.CoreBuild b
                     && b.team==Vars.player.team()){core=b;break;}
@@ -1346,7 +1357,7 @@ public final class SmokeJoin1597 {
             Connection connection, int snapshotId, int planMode) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
         snapshot.snapshotID = snapshotId;
-        snapshot.unitID = 2_000_000 + connection.getID();
+        snapshot.unitID = initialShip;
         snapshot.dead = false;
         snapshot.x = 324f;
         snapshot.y = 800f;
@@ -1665,9 +1676,10 @@ public final class SmokeJoin1597 {
                         coreBullet.set(core.unitType.weapons.first().bullet.id);
                         System.out.println("SMOKE_OK spawn core=" + core.name + " ship=" + core.unitType.name
                             + " bullet=" + coreBullet.get());
-                        connection.sendUDP(snapshot(connection, 1, 1));
                         Thread buildUpdates = new Thread(() -> {
                             try {
+                                avatar();
+                                connection.sendUDP(snapshot(connection, 1, 1));
                                 for (int id = 2; id <= 12; id++) {
                                     Thread.sleep(100);
                                     connection.sendUDP(snapshot(connection, id, 1));
@@ -1706,6 +1718,13 @@ public final class SmokeJoin1597 {
                     joinedTraffic.countDown();
                     if (trace != null || campaign!=null) return;
                     var entities = new Entities(packet);
+                    if (initialShip == -1 && confirmed.get()) {
+                        var body = entities.ship(entities.players.get(Vars.player.id));
+                        if (body != null && body.spawnedByCore) {
+                            initialShip = body.id;
+                            avatarReady.countDown();
+                        }
+                    }
                     if (takeover && confirmed.get()) {
                         var self = entities.players.get(Vars.player.id);
                         if (self != null && entities.ship(self) != null) {
@@ -1729,7 +1748,7 @@ public final class SmokeJoin1597 {
                         return;
                     }
                     if(refresh!=null){
-                        refresh.entity(connection,entities);
+                        refresh.entity(entities);
                         return;
                     }
                     if (contest != null) {
@@ -1743,8 +1762,7 @@ public final class SmokeJoin1597 {
                     var live = entities.ship(entities.players.get(Vars.player.id));
                     if (live == null) return;
                     int id = live.id;
-                    if ( !sawPlayerDeath.get() || id == 2_000_000 + connection.getID()
-                            || id < 2_500_000 || id >= 3_000_000) return;
+                    if (!sawPlayerDeath.get() || id == initialShip || !live.spawnedByCore) return;
                     if (replacementUnit.compareAndSet(-1, id)) {
                         ClientSnapshotCallPacket moved = snapshot(connection, 500, 0);
                         moved.unitID = id;
@@ -1892,10 +1910,10 @@ public final class SmokeJoin1597 {
                 } else if (object instanceof UnitDeathCallPacket death) {
                     death.handled();
                     if (Boolean.getBoolean("smoke.events"))
-                        System.out.println("death " + death.uid + " player " + (2_000_000 + connection.getID()));
+                        System.out.println("death " + death.uid + " player " + initialShip);
                     if (death.uid == 3_000_000 && sawEnemyDeath.compareAndSet(false, true)) {
                         combatResponses.countDown();
-                    } else if (death.uid == 2_000_000 + connection.getID() && sawPlayerDeath.compareAndSet(false, true)) {
+                    } else if (death.uid == initialShip && sawPlayerDeath.compareAndSet(false, true)) {
                         playerLifecycle.countDown();
                         if (deadBuildSent.compareAndSet(false, true)) {
                             Thread deadBuild = new Thread(() -> {
@@ -2004,6 +2022,7 @@ public final class SmokeJoin1597 {
             }
             if(refresh!=null){
                 Thread.sleep(550);
+                avatar();
                 refresh.check(client,playerSpawns);
                 return;
             }
@@ -2036,6 +2055,7 @@ public final class SmokeJoin1597 {
                 return;
             }
             if (mixed) {
+                avatar();
                 Thread.sleep(550);
                 if (Vars.state.rules.infiniteResources!=sandbox) throw new AssertionError("unexpected game mode");
                 peers.sendPreview(client, builder);

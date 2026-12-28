@@ -66,7 +66,7 @@ pub(crate) enum BuilderRef {
 
 impl From<i32> for BuilderRef {
     fn from(id: i32) -> Self {
-        // Core ships derive their signed IDs from ArcNet connections.
+        // Core ships in existing saves can have signed IDs.
         // Only the explicit no-unit sentinel means there is no builder.
         if id == -1 {
             Self::None

@@ -244,7 +244,7 @@ mod tests {
         let quota = Arc::new(parking_lot::Mutex::new(DiscoveryWindow::new()));
         let expected =
             encode_server_info(&listener.server_info, &state, &admin, multiplayer.port());
-        listener.spawn_udp(game, Default::default(), quota.clone());
+        listener.spawn_udp(game, Default::default(), quota.clone(), Default::default());
         let lan_task = tokio::spawn(serve_lan_discovery(
             lan,
             state,

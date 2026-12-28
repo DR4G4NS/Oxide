@@ -403,7 +403,12 @@ impl NetworkListener {
             info.version_type.clone(),
         );
         let discovery = Arc::new(parking_lot::Mutex::new(DiscoveryWindow::new()));
-        self.spawn_udp(udp.clone(), connections.clone(), discovery.clone());
+        self.spawn_udp(
+            udp.clone(),
+            connections.clone(),
+            discovery.clone(),
+            store.registrations.clone(),
+        );
         self.spawn_multicast_discovery(discovery);
         self.spawn_tcp(tcp, connections, store, udp, std_udp);
         Ok(())
@@ -431,6 +436,7 @@ impl NetworkListener {
         socket: Arc<UdpSocket>,
         connections: Arc<DashMap<i32, PendingConnection>>,
         discovery: Arc<parking_lot::Mutex<DiscoveryWindow>>,
+        registrations: crate::network::wire::registration::Registrations,
     ) {
         let state = self.state.clone();
         let admin = self.admin.clone();
@@ -465,8 +471,13 @@ impl NetworkListener {
                             }
                         }
                         REGISTER_UDP if len == FRAMEWORK_PACKET_LEN => {
-                            let id = i32::from_be_bytes([buf[2], buf[3], buf[4], buf[5]]);
-                            match apply_register_udp(&connections, id, source) {
+                            let wire = i32::from_be_bytes([buf[2], buf[3], buf[4], buf[5]]);
+                            let Some((id, outcome)) = registrations.with_slot(wire, |id| {
+                                (id, apply_register_udp(&connections, id, source))
+                            }) else {
+                                continue;
+                            };
+                            match outcome {
                                 RegisterUdpOutcome::Bound => {
                                     info!(
                                         "Registered UDP endpoint {} for connection {}",
@@ -531,7 +542,14 @@ impl NetworkListener {
                     continue;
                 }
 
-                let id = allocate_connection_id(&connections);
+                let Some(lease) = store.registrations.reserve(&store.load()) else {
+                    warn!(
+                        "Rejected {} because no free player or avatar slot remained",
+                        peer
+                    );
+                    continue;
+                };
+                let id = lease.slot;
                 // P0-9: bounded outbound queues. A slow consumer fills the
                 // queue, drops are counted, and the connection is torn down
                 // past the drop limit instead of growing without bound.
@@ -561,7 +579,7 @@ impl NetworkListener {
                 let task_store = store.clone();
                 let task_udp = udp_socket.clone();
                 tokio::spawn(async move {
-                    info!("TCP client {} assigned ArcNet connection {}", peer, id);
+                    info!("TCP client {} assigned session {}", peer, id);
                     if let Err(err) = handle_tcp(
                         socket,
                         peer,
@@ -599,26 +617,10 @@ impl NetworkListener {
                         player_id,
                         unit_id,
                     );
+                    drop(lease);
                 });
             }
         });
-    }
-}
-
-/// Arc `Server.generateId`: `Rand.nextInt()` until the id is unused in
-/// pending/active connections. Keep the handshake and the two derived
-/// entity references distinct from the protocol's unset values.
-pub(crate) fn allocate_connection_id(connections: &DashMap<i32, PendingConnection>) -> i32 {
-    loop {
-        let id: i32 = rand::random();
-        if id != 0
-            && id != -1
-            && !matches!(player_id_for_connection(id), 0 | -1)
-            && !matches!(initial_unit_for_connection(id), 0 | -1)
-            && !connections.contains_key(&id)
-        {
-            return id;
-        }
     }
 }
 

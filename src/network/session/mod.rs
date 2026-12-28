@@ -184,8 +184,14 @@ pub async fn handle_tcp(
             .get(&connection_id)
             .and_then(|connection| *connection.udp_endpoint.read())
     };
+    // Public handle_tcp callers may supply their own registry and ID.
+    // Listener sessions always hold a separate ArcNet registration.
+    let wire = store
+        .registrations
+        .wire_id(connection_id)
+        .unwrap_or(connection_id);
     writer
-        .write_all(&framework_registration(REGISTER_TCP, connection_id))
+        .write_all(&framework_registration(REGISTER_TCP, wire))
         .await?;
     let mut joined = false;
     let mut refreshing = false;

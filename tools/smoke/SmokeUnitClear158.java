@@ -26,6 +26,7 @@ import mindustry.net.Packets;
 
 /** Requests a voluntary core-unit respawn through exact desktop 158.1 UnitClear. */
 public final class SmokeUnitClear158 {
+    private static final SpawnReference avatar = new SpawnReference();
     private static final Field ENTITY_DATA;
     private static final Field DESPAWN_DATA;
 
@@ -91,7 +92,6 @@ public final class SmokeUnitClear158 {
         client.addListener(new NetListener() {
             @Override
             public void connected(Connection connection) {
-                oldUnitId.set(2_000_000 + connection.getID());
                 Packets.ConnectPacket packet = new Packets.ConnectPacket();
                 packet.versionType = "official";
                 packet.mods = new Seq<>();
@@ -116,11 +116,12 @@ public final class SmokeUnitClear158 {
                         if (total == streamTotal.get()) {
                             connection.sendTCP(new ConnectConfirmCallPacket());
                         }
+                    } else if (avatar.observe(object)) {
+                        oldUnitId.set(avatar.id());
+                        connection.sendTCP(new UnitClearCallPacket());
                     } else if (object instanceof PlayerSpawnCallPacket) {
                         int count = spawnCount.incrementAndGet();
-                        if (count == 1) {
-                            connection.sendTCP(new UnitClearCallPacket());
-                        } else if (count == 2) {
+                        if (count == 2) {
                             verified.countDown();
                         }
                     } else if (object instanceof UnitDespawnCallPacket packet) {

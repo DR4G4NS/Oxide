@@ -6,6 +6,7 @@ mod forwarding;
 mod input;
 mod interactions;
 mod previews;
+mod registration;
 
 use crate::network::buildings::plans::{assist_visual_plan, rebuild_plan};
 
@@ -19959,24 +19960,26 @@ fn handshake_pending(
 
 #[test]
 fn p011_register_tcp_connection_id_is_nonzero_and_unique() {
-    let connections = DashMap::new();
+    let (world, _, _, _) = legacy_weapons_test_world();
+    let registrations = crate::network::wire::registration::Registrations::default();
+    let mut leases = Vec::new();
     let mut ids = Vec::new();
     for _ in 0..16 {
-        let id = allocate_connection_id(&connections);
+        let lease = registrations.reserve(&world).unwrap();
+        let id = lease.wire;
+        assert_eq!(registrations.wire_id(lease.slot), Some(id));
+        assert_eq!(registrations.with_slot(id, |n| n), Some(lease.slot));
+        assert_ne!(id, lease.slot);
         assert_ne!(id, 0, "RegisterTCP connectionID must not be 0");
         assert_ne!(id, -1);
-        assert!(!matches!(player_id_for_connection(id), 0 | -1));
-        assert!(!matches!(initial_unit_for_connection(id), 0 | -1));
+        assert!(!matches!(player_id_for_connection(lease.slot), 0 | -1));
+        assert!(!matches!(initial_unit_for_connection(lease.slot), 0 | -1));
         let frame = framework_registration(REGISTER_TCP, id);
         assert_eq!(&frame[..2], &(FRAMEWORK_PACKET_LEN as u16).to_be_bytes());
         assert_eq!(frame[2] as i8, FRAMEWORK_MESSAGE_ID);
         assert_eq!(frame[3], REGISTER_TCP);
         assert_eq!(&frame[4..8], &id.to_be_bytes());
-        let (tx, _) = tokio::sync::mpsc::channel(1);
-        connections.insert(
-            id,
-            handshake_pending("127.0.0.1", tx, tokio::sync::mpsc::unbounded_channel().0),
-        );
+        leases.push(lease);
         ids.push(id);
     }
     ids.sort();

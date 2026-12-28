@@ -22,7 +22,7 @@ case "${OXIDE_SMOKE_PROFILE:-release}" in
     *) echo "OXIDE_SMOKE_PROFILE must be release or debug" >&2; exit 2 ;;
 esac
 mkdir -p "$class_dir"
-javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SmokeSandboxBuild1597.java
+javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SpawnReference.java tools/smoke/SmokeSandboxBuild1597.java
 run_dir="$(mktemp -d "$project_dir/target/smoke-sandbox-build-160.XXXXXX")"
 server_log="$run_dir/server.log"
 client_log="$run_dir/client.log"

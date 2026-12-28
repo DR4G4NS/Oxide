@@ -19,7 +19,7 @@ cd "$project_dir"
 echo "[$(now)] building release"
 cargo build --release
 mkdir -p "$class_dir"
-javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/E2ELong158.java
+javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SpawnReference.java tools/smoke/E2ELong158.java
 
 run_dir="$(mktemp -d "$project_dir/target/e2e-long-158.XXXXXX")"
 phase1_dir="$run_dir/phase1"

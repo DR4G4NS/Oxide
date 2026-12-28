@@ -45,6 +45,7 @@ import mindustry.world.blocks.production.Drill;
  * which fails the smoke.
  */
 public class SmokeSandboxContinuity158 {
+    private static final SpawnReference avatar = new SpawnReference();
     private static final int CONTAINER_X = 50;
     private static final int SOURCE_X = 46;
     private static final int DRILL_X = 35;
@@ -115,8 +116,7 @@ public class SmokeSandboxContinuity158 {
                         if (world.size() == streamTotal.get()) {
                             connection.sendTCP(new ConnectConfirmCallPacket());
                         }
-                    } else if (object instanceof PlayerSpawnCallPacket
-                            || object instanceof StateSnapshotCallPacket) {
+                    } else if (avatar.observe(object)) {
                         if (placed.getCount() != 0) {
                             // Build the chain: ItemSource -> conveyors ->
                             // container, plus a drill on the copper patch.
@@ -223,7 +223,7 @@ public class SmokeSandboxContinuity158 {
     private static ClientSnapshotCallPacket snapshot(Connection connection, int snapshotId) {
         ClientSnapshotCallPacket snapshot = new ClientSnapshotCallPacket();
         snapshot.snapshotID = snapshotId;
-        snapshot.unitID = 2_000_000 + connection.getID();
+        snapshot.unitID = avatar.id();
         snapshot.dead = false;
         snapshot.x = 420f; // near the build chain at x=50
         snapshot.y = 800f;

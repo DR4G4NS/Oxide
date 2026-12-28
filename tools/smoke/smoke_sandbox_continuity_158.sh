@@ -12,7 +12,7 @@ class_dir="$project_dir/target/protocol-158-classes"
 cd "$project_dir"
 cargo build --release
 mkdir -p "$class_dir"
-javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SmokeSandboxContinuity158.java
+javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SpawnReference.java tools/smoke/SmokeSandboxContinuity158.java
 run_dir="$(mktemp -d "$project_dir/target/smoke-sandbox-continuity-158.XXXXXX")"
 server_log="$run_dir/server.log"
 save_file="$run_dir/world.json"

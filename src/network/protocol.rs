@@ -3,8 +3,8 @@
 //! Verified against official Mindustry v8 Build 160.9 desktop JAR bytecode
 //! and the Call.registerPackets generated registry.
 
-// ArcNet generates signed connection IDs across the entire i32 range.
-// Preserve the same mapping on either side of the signed boundary.
+// Connections use local slots. Signed values from older callers still
+// round-trip across the i32 boundary. ArcNet wire IDs stay in registration.
 pub(crate) const fn player_id_for_connection(connection: i32) -> i32 {
     connection.wrapping_add(1_000_000)
 }

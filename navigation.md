@@ -218,6 +218,13 @@ number reach player history after name validation. List and type refusals
 come earlier. The reconnect smoke also exercises a custom type during a
 device handoff. The rules smoke checks the private message before the kick.
 
+Use `cargo test --locked --lib registration -- --test-threads=1` to check
+the UDP handshake on loopback, including late registrations after TCP exit.
+ArcNet connection IDs are opaque. Clients should read the controlled entity
+from the player's world and snapshot records. The smoke clients check the
+initial ship before mining, possession, handoff or a new world stream.
+Calculating the player or avatar ID from `getID()` no longer works.
+
 [CheckMembership](tools/inspect/CheckMembership.java) compares 288 role
 and admission checks plus grants to a replacement device in either order of
 connection IDs. Oxide keeps the prior reconnect policy. With `strict` off,
