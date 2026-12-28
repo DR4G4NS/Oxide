@@ -32,7 +32,7 @@ import mindustry.net.NetConnection;
 import mindustry.net.Packets;
 import mindustry.world.blocks.defense.ShockMine.ShockMineBuild;
 
-/** Verifies ShockMine base sync, official lightning bullets and combat state. */
+/** Verifies ShockMine base sync, damage on the wire and server-side lightning. */
 public final class SmokeMine158 {
     private static final int MINE = (58 << 16) | 100;
 
@@ -74,7 +74,8 @@ public final class SmokeMine158 {
         AtomicInteger streamTotal = new AtomicInteger(-1);
         AtomicBoolean requested = new AtomicBoolean();
         AtomicBoolean snapshotVerified = new AtomicBoolean();
-        AtomicInteger lightning = new AtomicInteger();
+        AtomicInteger duplicateShots = new AtomicInteger();
+        CountDownLatch damaged = new CountDownLatch(1);
         CountDownLatch snapshotLatch = new CountDownLatch(1);
 
         client.addListener(new NetListener() {
@@ -116,8 +117,15 @@ public final class SmokeMine158 {
                                 && snapshotVerified.compareAndSet(false, true)) {
                             snapshotLatch.countDown();
                         }
+                    } else if (object instanceof mindustry.gen.BuildHealthUpdateCallPacket health) {
+                        health.handled();
+                        for (int i = 0; i < health.buildings.size; i += 2) {
+                            if (health.buildings.get(i) == MINE
+                                    && Float.intBitsToFloat(health.buildings.get(i + 1)) <= 43f)
+                                damaged.countDown();
+                        }
                     } else if (object instanceof CreateBulletCallPacket) {
-                        lightning.incrementAndGet();
+                        duplicateShots.incrementAndGet();
                     }
                 } catch (Throwable error) {
                     error.printStackTrace();
@@ -140,19 +148,15 @@ public final class SmokeMine158 {
             if (!snapshotLatch.await(5, TimeUnit.SECONDS) || !snapshotVerified.get()) {
                 throw new AssertionError("ShockMine snapshot was not verified");
             }
-            long deadline = System.currentTimeMillis() + 15000;
-            while (client.isConnected() && lightning.get() < 4
-                    && System.currentTimeMillis() < deadline) {
-                Thread.sleep(200);
-            }
-            if (!client.isConnected() || lightning.get() < 4) {
+            if (!damaged.await(15, TimeUnit.SECONDS) || !client.isConnected() || duplicateShots.get() != 0) {
                 throw new AssertionError(
                     "mine combat failed: connected=" + client.isConnected()
-                        + " lightning=" + lightning.get());
+                        + " damaged=" + damaged.getCount() + " duplicate=" + duplicateShots.get());
             }
+            Thread.sleep(1100); // wait through a legacy JSON checkpoint
             System.out.println(
                 "ok shockMine=true officialReadSync=true"
-                    + " lightningBulletId2=" + lightning.get());
+                    + " damaged=true duplicateCalls=0");
         } finally {
             client.stop();
         }

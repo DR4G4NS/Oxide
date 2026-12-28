@@ -16,12 +16,14 @@ javac -d "$class_dir" -cp "$desktop_jar" tools/smoke/SpawnReference.java tools/s
 run_dir="$(mktemp -d "$project_dir/target/smoke-join-158.XXXXXX")"
 server_log="$run_dir/server.log"
 save_file="$run_dir/world.json"
-cp "$project_dir/tools/smoke/smoke-world-158.json" "$save_file"
+python3 tools/smoke/lifecycle_seed.py "$save_file"
 
-target/release/oxide \
+# A cold desktop JVM may take longer to start than the first wave.
+printf '%s\n' '{"hosting":{"autoPause":true}}' >"$run_dir/admin-data.json"
+(cd "$run_dir" && exec "$project_dir/target/release/oxide" --no-tui \
     --port "$smoke_port" \
     --save-file "$save_file" \
-    >"$server_log" 2>&1 &
+    >"$server_log" 2>&1) &
 server_pid=$!
 
 cleanup() {
@@ -47,7 +49,7 @@ if ! grep -q '"x": 328.0' "$save_file"; then
     echo "Server did not accept movement from the replacement unit. Save: $save_file" >&2
     exit 1
 fi
-if grep -q '"block": 216' "$save_file" || ! grep -q '9998' "$save_file"; then
+if ! jq -e '.core_items[0] == 9998 and all(.tiles[]; .block != 216)' "$save_file" >/dev/null; then
     echo "Server did not deconstruct/refund/mine as expected. Save: $save_file" >&2
     exit 1
 fi

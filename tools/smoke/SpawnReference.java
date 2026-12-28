@@ -46,6 +46,37 @@ final class SpawnReference {
         return false;
     }
 
+    // The legacy smoke has no NetClient world. Inspect the first core
+    // unit up through TypeIO.writeMounts, matching both owner and target.
+    boolean firingAt(EntitySnapshotCallPacket packet, float x, float y) {
+        if (unit == -1) return false;
+        ByteBuffer in = fields(packet);
+        if (in.getShort() < 1 || in.getShort() != in.remaining() || in.remaining() < 41
+                || in.getInt() != unit) return false;
+        in.get(); // class
+        if (in.get() != 0 || in.getFloat() != x || in.getFloat() != y
+                || in.get() != 0 || in.getInt() != player) return false;
+        in.getFloat(); // elevation
+        in.getLong(); // flag
+        if (in.getFloat() <= 0f || in.get() == 0) return false;
+        in.getInt(); // mining position
+        int count = in.get() & 255;
+        for (int i = 0; i < count; i++) {
+            int flags = in.get();
+            float aimX = in.getFloat(), aimY = in.getFloat();
+            if ((flags & 1) != 0 && aimX == x && aimY == y) return true;
+        }
+        return false;
+    }
+
+    boolean deliveredCopper(mindustry.gen.TransferItemToCallPacket packet) {
+        ByteBuffer in = fields(packet);
+        return in.remaining() == 23 && in.get() == 2 && in.getInt() == unit
+            && in.getShort() == 0 && in.getInt() == 1
+            && Math.abs(in.getFloat() - 280f) <= 4f && Math.abs(in.getFloat() - 800f) <= 4f
+            && in.getInt() == ((40 << 16) | 100);
+    }
+
     int id() {
         if (unit == -1) throw new AssertionError("missing avatar for player " + player);
         return unit;

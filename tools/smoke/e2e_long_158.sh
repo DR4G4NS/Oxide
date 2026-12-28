@@ -114,7 +114,7 @@ accel_pid=$!
 # to the core (as an earlier draft did) legitimately destroyed the 6000 HP
 # core in seconds (crawler DPS ~200 each), which is correct game behavior but
 # not what this harness wants to demonstrate. The client observes combat RPCs
-# (CreateBullet/UnitDeath) as the Duo kills the trickling units.
+# (UnitDeath) as the Duo kills the trickling units.
 combat() {
     local fd="$1"
     sleep 8

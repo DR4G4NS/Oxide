@@ -149,6 +149,9 @@ public final class SmokeJoin158 {
         CountDownLatch constructionResponses = new CountDownLatch(2);
         CountDownLatch deconstructionResponses = new CountDownLatch(2);
         CountDownLatch combatResponses = new CountDownLatch(2);
+        AtomicBoolean shooting = new AtomicBoolean(), enemyDown = new AtomicBoolean();
+        AtomicInteger duplicateShots = new AtomicInteger();
+        CountDownLatch mined = new CountDownLatch(1);
         CountDownLatch playerLifecycle = new CountDownLatch(2);
         CountDownLatch consolePackets = new CountDownLatch(4);
         AtomicBoolean confirmed = new AtomicBoolean();
@@ -220,6 +223,8 @@ public final class SmokeJoin158 {
                     }
                 } else if (object instanceof EntitySnapshotCallPacket entities) {
                     joinedTraffic.countDown();
+                    if (avatar.firingAt(entities, 400f, 800f) && shooting.compareAndSet(false, true))
+                        combatResponses.countDown();
                     Integer id = firstUnitId(entities);
                     if (id != null && id >= 2_500_000 && id < 3_000_000
                             && postRespawnMovementSent.compareAndSet(false, true)) {
@@ -272,12 +277,17 @@ public final class SmokeJoin158 {
                     if (miningStarted.compareAndSet(false, true)) {
                         Thread miningUpdates = new Thread(() -> {
                             try {
-                                for (int id = 200; id <= 202; id++) {
-                                    connection.sendUDP(snapshot(connection, id, 3));
-                                    Thread.sleep(100);
-                                }
+                                connection.sendUDP(snapshot(connection, 200, 3));
+                                if (!mined.await(4, TimeUnit.SECONDS)) return;
                                 for (int id = 300; id <= 308; id++) {
                                     connection.sendUDP(snapshot(connection, id, 4));
+                                    Thread.sleep(100);
+                                }
+                                // Get clear of the core before the anti-air volley.
+                                for (int id = 309; id <= 324 && !deadBuildSent.get(); id++) {
+                                    var exposed = snapshot(connection, id, 0);
+                                    exposed.x = exposed.viewX = 324f + (id - 308) * 5f;
+                                    connection.sendUDP(exposed);
                                     Thread.sleep(100);
                                 }
                             } catch (InterruptedException interrupted) {
@@ -287,14 +297,14 @@ public final class SmokeJoin158 {
                         miningUpdates.setDaemon(true);
                         miningUpdates.start();
                     }
+                } else if (miningStarted.get() && object instanceof mindustry.gen.TransferItemToCallPacket item) {
+                    if (avatar.deliveredCopper(item)) mined.countDown();
                 } else if (object instanceof CreateBulletCallPacket bullet) {
                     bullet.handled();
-                    if (bullet.type != null && bullet.type.id == 65) {
-                        combatResponses.countDown();
-                    }
+                    if (bullet.type != mindustry.content.Bullets.fireball) duplicateShots.incrementAndGet();
                 } else if (object instanceof UnitDeathCallPacket death) {
                     death.handled();
-                    if (death.uid == 3_000_000) {
+                    if (death.uid == 3_000_000 && enemyDown.compareAndSet(false, true)) {
                         combatResponses.countDown();
                     } else if (death.uid == avatar.id()) {
                         playerLifecycle.countDown();
@@ -378,9 +388,10 @@ public final class SmokeJoin158 {
                     "missing deconstruction responses=" + deconstructionResponses.getCount()
                         + " protocolError=" + client.getLastProtocolError());
             }
-            if (!combatResponses.await(5, TimeUnit.SECONDS)) {
+            if (!mined.await(5, TimeUnit.SECONDS)) throw new AssertionError("no copper delivery");
+            if (!combatResponses.await(5, TimeUnit.SECONDS) || duplicateShots.get() != 0) {
                 throw new AssertionError(
-                    "missing combat responses=" + combatResponses.getCount()
+                    "missing combat responses=" + combatResponses.getCount() + " shooting=" + shooting + " duplicate=" + duplicateShots
                         + " protocolError=" + client.getLastProtocolError());
             }
             if (!playerLifecycle.await(10, TimeUnit.SECONDS)) {
@@ -400,7 +411,7 @@ public final class SmokeJoin158 {
                     + " movement=true pingResponse=true chatEcho=true"
                     + " beginPlace=true constructFinish=true"
                     + " beginBreak=true deconstructFinish=true"
-                    + " mining=true createBullet=true unitDeath=true"
+                    + " mining=true mountFiring=true duplicateCalls=0 unitDeath=true"
                     + " playerDeath=true respawn=true deadBuildBlocked=true");
         } finally {
             client.stop();
