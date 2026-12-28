@@ -210,6 +210,7 @@ pub(crate) struct Defense {
     view: EnemyUnit,
     main: Option<Sight>,
     tracking: Tracking,
+    can_fire: bool,
     scan: bool,
     dt: f32,
 }
@@ -223,10 +224,12 @@ impl Defense {
         prebuild: bool,
     ) -> Self {
         let mut view = u.clone();
-        // PrebuildAI uses the default shooting predicate, even on a queued plan.
-        if prebuild {
-            view.build_plans.clear();
-        }
+        // Repair-only builders still acquire a main target. Only aiming
+        // and firing depend on BuilderAI.shouldShoot. PrebuildAI uses
+        // the default predicate even when a plan is queued.
+        let stats = unit_stats(u.unit_type).filter(|s| s.mounts != 0);
+        let can_fire =
+            prebuild || (view.build_plans.is_empty() && stats.is_some_and(|s| s.can_attack));
         (view.velocity_x, view.velocity_y) = velocity(world, u.id, dt);
         let search = Search {
             world,
@@ -234,7 +237,7 @@ impl Defense {
             dt,
             attack: None,
             flying_ai: false,
-            building: !view.build_plans.is_empty(),
+            building: !can_fire,
         };
         let mut tracking = world
             .game_state
@@ -250,11 +253,10 @@ impl Defense {
         let interval = if tracking.main.is_some() { 90. } else { 40. };
         let scan = due(&mut tracking.scan_time, now, interval);
         let main = if scan {
-            unit_stats(u.unit_type)
-                .filter(|s| s.can_attack)
+            stats
                 .and_then(|s| search.choose((u.x, u.y), s.max_range, s.target_air, s.target_ground))
         } else {
-            search.recall(tracking.main)
+            search.recall_main(&mut tracking, now)
         };
         tracking.main = main.map(|v| v.lock);
         tracking.idle = if main.is_some() {
@@ -266,13 +268,14 @@ impl Defense {
             view,
             main,
             tracking,
+            can_fire,
             scan,
             dt,
         }
     }
 
     pub(crate) fn face(&self, u: &mut EnemyUnit) -> bool {
-        if let Some(t) = self.main.filter(|_| self.view.build_plans.is_empty()) {
+        if let Some(t) = self.main.filter(|_| self.can_fire) {
             let (x, y) = t.target.point;
             let heading = arc_angle(x - u.x, y - u.y);
             steering::look(u, heading, self.dt);
@@ -294,7 +297,7 @@ impl Defense {
             unit: &self.view,
             attack: None,
             flying_ai: false,
-            building: !self.view.build_plans.is_empty(),
+            building: !self.can_fire,
             dt: self.dt,
         };
         let changed = search.fire(out, u, self.scan, self.main, hold, self.tracking.idle);
