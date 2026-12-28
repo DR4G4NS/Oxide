@@ -54,7 +54,6 @@ mod diagnostics;
 mod ingress;
 pub(crate) mod input;
 mod replay;
-pub(crate) use replay::replay_active_projectiles;
 pub use replay::{
     encode_all_player_snapshots, read_frame, replay_dynamic_tiles, replay_pending_breaks,
     replay_pending_builds, send_all_player_snapshots, send_generated_packet,
@@ -851,7 +850,6 @@ pub async fn handle_tcp(
                     snapshots.mark_unchanged();
                     crate::network::wire::snapshots::block_replay_complete(&world, id);
                 }
-                replay_active_projectiles(&mut writer, &world).await?;
                 // A client joining while the game is already over must see
                 // the game-over condition (the packet is only broadcast at
                 // the moment the game ends; without this re-send the client

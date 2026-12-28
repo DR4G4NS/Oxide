@@ -926,7 +926,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckReused", f"OK reused bullets build={target.build} reused=319 updates=1277 fragments=7")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "initialized_unit_mounts_track_turns_alternation_charging_and_delayed_rounds",
-        ], "CheckMounts", f"OK Weapon clocks and launches build={target.build}")
+            "explicit_fireball_calls_use_arguments_before_local_randomization",
+        ], "CheckMounts", f"OK Weapon clocks and launches build={target.build} predicted=0 fireballs=32 bytes=896")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
             "death_weapons_use_the_actual_muzzle_and_wait_for_projectile_update",
         ], "CheckDeathWeapons", f"OK Death weapons build={target.build}")

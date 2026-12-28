@@ -237,34 +237,6 @@ pub async fn send_state_snapshot(
     send_generated_packet(writer, STATE_SNAPSHOT_PACKET_ID, &payload, true).await
 }
 
-pub(crate) async fn replay_active_projectiles(
-    writer: &mut OwnedWriteHalf,
-    world: &DynamicWorld,
-) -> std::io::Result<()> {
-    let mut projectiles: Vec<_> = world
-        .projectiles
-        .iter()
-        // Locally predicted mass-driver data has no createBullet encoding.
-        .filter(|p| p.bullet_id != crate::network::combat::bolts::ID)
-        .map(|projectile| (*projectile.key(), projectile.value().clone()))
-        .collect();
-    projectiles.sort_unstable_by_key(|(id, _)| *id);
-    for (_, projectile) in projectiles {
-        let target = (projectile.team == 1)
-            .then(|| {
-                world
-                    .enemies
-                    .get(&projectile.target_id)
-                    .map(|enemy| (enemy.x, enemy.y))
-            })
-            .flatten();
-        let payload =
-            crate::network::combat::encode_projectile_replay_payload(&projectile, target)?;
-        send_generated_packet(writer, CREATE_BULLET_PACKET_ID, &payload, false).await?;
-    }
-    Ok(())
-}
-
 fn changed_cells<T: Eq>(
     prior: &[(i32, T)],
     now: &[(i32, T)],

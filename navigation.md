@@ -922,6 +922,17 @@ mounts on 50 types. During each 540-tick run the Rust producer replaces
 the weapon state, random stream and pending unit bursts with their JSON
 round trip every 29 ticks. The JAR runs uninterrupted. This covers
 64,800 mount updates, 1,879 bullet launches and 29 missiles per JAR.
+The probe records the generated calls with networking active. The 1,879
+ordinary shots produce zero `CreateBullet` calls. Both peers simulate the
+mounts, even though only the server applies authoritative damage. A join
+or a `/sync` must not reissue the projectile group as free shots.
+For explicit fireball creation it compares 896 bytes from 32 calls,
+including the generator velocity scale before local randomization.
+Run `cargo test --locked --lib explicit_fireball_calls initialized_unit_mounts -- --test-threads=1`.
+The [mixed client test](tools/smoke/smoke_mixed_clients.py) checks that
+both clients can fire the official weapon using the builder's decoded
+mount data and that neither receives a duplicate creation call.
+
 [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) also replaces
 the projectile group, aiming data, timer pool and weapon state from
 JSON at steps 5, 18, 48 and 84 of each simultaneous pursuit scenario.

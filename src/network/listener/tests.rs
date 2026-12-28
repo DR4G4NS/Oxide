@@ -9730,13 +9730,8 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
     assert!(lightning_count > 1);
     simulate_projectiles(&world, &connections, 1.0);
     assert_eq!(world.enemies.get(&enemy_id).unwrap().health, 88.0);
-    for _ in 0..lightning_count {
-        let frame = packet_rx.try_recv().unwrap();
-        assert_eq!(
-            read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0],
-            CREATE_BULLET_PACKET_ID
-        );
-    }
+    // The initialized arc produced both the parent and its segments.
+    // A standalone CreateBullet packet would repeat them on the client.
     assert!(packet_rx.try_recv().is_err());
     world.projectiles.clear();
 
@@ -9844,10 +9839,7 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         world.enemies.get(&enemy_id).unwrap().health,
         5_000.0 - 49.0 * 78.0
     );
-    assert_eq!(
-        read_packet(std::io::Cursor::new(&packet_rx.try_recv().unwrap()[2..])).unwrap()[0],
-        CREATE_BULLET_PACKET_ID
-    );
+    // Continuous beams are reconstructed from their firing turret too.
     assert!(packet_rx.try_recv().is_err());
     cool();
     cancel_transient_world_actions(&world);
@@ -10570,7 +10562,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     while let Ok(frame) = death_rx.try_recv() {
         packet_ids.push(read_packet(std::io::Cursor::new(&frame[2..])).unwrap()[0]);
     }
-    assert!(packet_ids.contains(&CREATE_BULLET_PACKET_ID));
+    assert!(!packet_ids.contains(&CREATE_BULLET_PACKET_ID));
     assert!(packet_ids.contains(&UNIT_DEATH_PACKET_ID));
 
     world.enemies.insert(

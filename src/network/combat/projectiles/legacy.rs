@@ -1576,7 +1576,7 @@ pub(crate) fn spawn_enemy_projectile(
 #[allow(clippy::too_many_arguments)]
 fn spawn_weapon_round(
     world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
+    _out: &dyn crate::network::outbound::FrameEmit,
     shooter_id: i32,
     target_id: i32,
     target_position: Option<i32>,
@@ -1723,7 +1723,6 @@ fn spawn_weapon_round(
             .unwrap_or_default();
         projectile.launch_motion(world, projectile_id, angle, velocity_scale, owner);
     }
-    emit_round(out, &projectile, angle, velocity_scale);
     world.projectiles.insert(projectile_id, projectile);
     projectile_id
 }

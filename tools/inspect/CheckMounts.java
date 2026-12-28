@@ -7,6 +7,9 @@ import mindustry.Vars;
 import mindustry.core.Version;
 import mindustry.game.Team;
 import mindustry.gen.*;
+import mindustry.net.Net;
+import mindustry.content.Bullets;
+import arc.util.io.Writes;
 import mindustry.type.weapons.*;
 
 /** Exercise actual initialized Weapon.update and Time.run across a change of orders. */
@@ -36,6 +39,19 @@ public final class CheckMounts {
     public static void main(String[] args) throws Exception {
         Version.init();
         CheckTerrain.init();
+        var calls = new ByteArrayOutputStream();
+        Vars.net = new Net(null) {
+            @Override public boolean active() {return true;}
+            @Override public boolean server() {return true;}
+            @Override public boolean client() {return false;}
+            @Override public void send(Object object, boolean reliable) {
+                if (object instanceof CreateBulletCallPacket packet) {
+                    if (reliable) throw new AssertionError("unexpected TCP creation");
+                    calls.write(Net.getPacketId(packet));
+                    packet.write(new Writes(new DataOutputStream(calls)));
+                }
+            }
+        };
         int cases=0,mounts=0,rounds=0,missiles=0;
         try(var stream=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"bullet-mounts-"+Version.buildString()+".bin"))))){
             in=stream;
@@ -130,6 +146,18 @@ public final class CheckMounts {
         }
         System.out.println("Units="+cases+" mounts="+mounts+" ticks="+(mounts*540)+" shots="+rounds+" missiles="+missiles);
         if(failed!=0)throw new AssertionError("Mount differences="+failed);
-        System.out.println("OK Weapon clocks and launches build="+Version.buildString());
+        if (calls.size() != 0) throw new AssertionError("ordinary weapon emitted a free network shot");
+        for (int i = 0; i < 32; i++) {
+            Mathf.rand.setSeed(711 + i);
+            float angle = Mathf.random(360f);
+            float speed = i % 2 == 1 ? Mathf.random(0.5f, 1f) : 1f;
+            Bullets.fireball.createNet(Team.derelict, 41f + i, 85f, angle, -1f, speed, 1f);
+        }
+        var expected = Files.readAllBytes(Path.of(args[0], "fireball-calls.bin"));
+        int mismatch = Arrays.mismatch(expected, calls.toByteArray());
+        if (mismatch != -1 || calls.size() != 32 * 28)
+            throw new AssertionError("fireball calls differ at byte " + mismatch + " of " + calls.size());
+        System.out.println("OK Weapon clocks and launches build="+Version.buildString()
+            + " predicted=0 fireballs=32 bytes=" + calls.size());
     }
 }

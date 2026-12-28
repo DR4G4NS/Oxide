@@ -288,7 +288,12 @@ fn environment_deaths_retire_units_and_core_avatars_without_delayed_wrecks() {
                     data.write_bool(moving).unwrap();
                     data.write_i(env).unwrap();
                     data.write_i(id).unwrap();
-                    let shots = out.2.get();
+                    let shots = w.projectiles.len();
+                    assert_eq!(
+                        out.2.get(),
+                        0,
+                        "environment death shots are predicted locally"
+                    );
                     let removed = out.write(&mut data);
                     assert_eq!(
                         removed,

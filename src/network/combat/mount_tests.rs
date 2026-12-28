@@ -1,6 +1,26 @@
 use super::*;
 use crate::network::outbound::NOOP;
 
+#[derive(Default)]
+pub(super) struct Creations(std::cell::RefCell<Vec<u8>>);
+impl crate::network::outbound::FrameEmit for Creations {
+    fn broadcast(&self, frame: Vec<u8>) {
+        let packet = crate::network::codec::read_packet(&frame[2..]).unwrap();
+        if packet[0] == CREATE_BULLET_PACKET_ID {
+            self.0.borrow_mut().extend(packet);
+        }
+    }
+    fn enqueue_to(&self, _: i32, _: Vec<u8>, _: bool) -> bool {
+        false
+    }
+    fn for_each_connection(&self, _: &mut dyn FnMut(i32)) {}
+}
+impl Creations {
+    pub(super) fn packets(self) -> Vec<u8> {
+        self.0.into_inner()
+    }
+}
+
 fn save(name: &str, data: Vec<u8>) {
     if let Some(dir) = std::env::var_os("OXIDE_BULLET_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join(name), data).unwrap();
@@ -153,6 +173,7 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
     let mut data = Vec::new();
     let mut count = 0;
     let mut kinds = 0;
+    let out = Creations::default();
     let mut spawned = 0;
     let mut queued = 0;
     for kind in 0..69 {
@@ -191,7 +212,7 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
         };
         for tick in 1..=540 {
             *world.game_state.simulation_time.write() = (240 + tick) as f32;
-            mounts::advance_scheduled(&world, &NOOP, 1.0);
+            mounts::advance_scheduled(&world, &out, 1.0);
             unit.x = 85.0 + ((tick / 4) % 7) as f32;
             unit.y = 88.0 + ((tick / 8) % 3) as f32;
             unit.rotation = match tick {
@@ -237,7 +258,7 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
             data.write_bool(command.shoot).unwrap();
             data.write_bool(command.rotate).unwrap();
             world.enemies.insert(unit.id, unit.clone());
-            mounts::update(&world, &NOOP, &unit, command, 1.0);
+            mounts::update(&world, &out, &unit, command, 1.0);
             let state = world.game_state.extras.weapons.get(&42).unwrap();
             for w in &weapons {
                 let m = state.mounts[usize::from(w.index)];
@@ -324,6 +345,7 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
     }
     assert_eq!((kinds, count), (50, 120));
     assert!(spawned > 1200);
+    assert!(out.packets().is_empty());
     assert!(queued > 0);
     save(&format!("bullet-mounts-{}.bin", version.name()), data);
 }

@@ -78,23 +78,24 @@ pub(crate) mod mounts;
 mod projectiles;
 pub(crate) mod shockwave;
 pub(crate) use projectiles::{
-    encode_create_bullet_payload, encode_projectile_replay_payload, projectile_armor_multiplier,
+    encode_create_bullet_payload, projectile_armor_multiplier,
     projectile_building_damage_multiplier, sap_strength, simulate_projectiles,
     spawn_unit_bullet_payload, volley_shot_delay,
 };
 #[cfg(test)]
 pub(crate) use projectiles::{
-    enemy_projectile_volley, naval_weapon_volleys, projectile_maximum_travel,
-    retusa_mine_shots_between, spawn_allied_unit_projectile, spawn_allied_unit_projectile_lateral,
-    spawn_continuous_projectile, spawn_continuous_projectile_for_team, spawn_enemy_horizon_bomb,
-    spawn_enemy_projectile, spawn_enemy_volley, spawn_projectile, spawn_projectile_for_team,
-    spawn_unit_frag_carrier, spawn_unit_projectile_for_team, unit_weapon_beam_length,
-    volley_mount_count, volley_mount_lateral, volley_with_mount_offset, EnemyProjectileVolley,
-    AEGIRES_PD, ANTUMBRA_CANNON, ANTUMBRA_MISSILE, ARKYID_ARTILLERY, ARKYID_SAP, ATRAX_SLAG,
-    BRYDE_ARTILLERY, BRYDE_MISSILES, CORVUS_LASER, ECLIPSE_FLAK, ECLIPSE_LASER, FLARE_BOLT,
-    MEGA_HEAL_A, MEGA_HEAL_B, MINKE_ARTILLERY, MINKE_GUN, OMURA_RAIL, POLY_MISSILE, QUAD_BOMB,
-    RETUSA_BOLT, RETUSA_MINE, RISSO_GUN, RISSO_MISSILE, SCEPTER_BOLT, SCEPTER_MOUNT, SEI_CANNON,
-    SEI_LAUNCHER, SPIROCT_SAP, SPIROCT_SAP_MOUNT, TOXOPID_CANNON, TOXOPID_SHRAPNEL, VELA_BEAM,
+    encode_projectile_replay_payload, enemy_projectile_volley, naval_weapon_volleys,
+    projectile_maximum_travel, retusa_mine_shots_between, spawn_allied_unit_projectile,
+    spawn_allied_unit_projectile_lateral, spawn_continuous_projectile,
+    spawn_continuous_projectile_for_team, spawn_enemy_horizon_bomb, spawn_enemy_projectile,
+    spawn_enemy_volley, spawn_projectile, spawn_projectile_for_team, spawn_unit_frag_carrier,
+    spawn_unit_projectile_for_team, unit_weapon_beam_length, volley_mount_count,
+    volley_mount_lateral, volley_with_mount_offset, EnemyProjectileVolley, AEGIRES_PD,
+    ANTUMBRA_CANNON, ANTUMBRA_MISSILE, ARKYID_ARTILLERY, ARKYID_SAP, ATRAX_SLAG, BRYDE_ARTILLERY,
+    BRYDE_MISSILES, CORVUS_LASER, ECLIPSE_FLAK, ECLIPSE_LASER, FLARE_BOLT, MEGA_HEAL_A,
+    MEGA_HEAL_B, MINKE_ARTILLERY, MINKE_GUN, OMURA_RAIL, POLY_MISSILE, QUAD_BOMB, RETUSA_BOLT,
+    RETUSA_MINE, RISSO_GUN, RISSO_MISSILE, SCEPTER_BOLT, SCEPTER_MOUNT, SEI_CANNON, SEI_LAUNCHER,
+    SPIROCT_SAP, SPIROCT_SAP_MOUNT, TOXOPID_CANNON, TOXOPID_SHRAPNEL, VELA_BEAM,
 };
 mod lightning;
 mod liquid_rounds;
@@ -1342,21 +1343,14 @@ mod tests {
             "wave-team units are not CommandAI and ignore the queue"
         );
     }
-    /// Captured CreateBullet payloads from a single-connection registry.
-    use crate::network::codec::Reads;
-    fn capture_create_bullet_payloads(rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<i16> {
-        let mut ids = Vec::new();
-        while let Ok(frame) = rx.try_recv() {
-            // Frame layout: [u16 BE tcp_len][packet...]; the packet body may
-            // be compressed, so decode it through the codec.
-            let packet =
-                crate::network::codec::read_packet(std::io::Cursor::new(&frame[2..])).unwrap();
-            assert_eq!(packet[0], CREATE_BULLET_PACKET_ID, "CreateBullet frame");
-            let mut cursor = std::io::Cursor::new(&packet[1..]);
-            let bullet_id = cursor.read_s().unwrap();
-            ids.push(bullet_id);
-        }
-        ids
+    /// Count the actual lightning rounds. These are predicted by the
+    /// remote weapon owner and never duplicated as free network shots.
+    fn lightning_rounds(
+        world: &DynamicWorld,
+        rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>,
+    ) -> Vec<i16> {
+        assert!(rx.try_recv().is_err(), "duplicate creation packet");
+        world.projectiles.iter().map(|p| p.bullet_id).collect()
     }
 
     fn recording_connections() -> (
@@ -1960,7 +1954,7 @@ mod tests {
     #[test]
     fn scepter_impact_spawns_authoritative_lightning_chains_deterministically() {
         // Scepter main bolt (10): lightning = 2 roots x length 6 → 3 segments each,
-        // 20 dmg per segment, emitted as free wire id 1 (damageLightning).
+        // 20 dmg per segment, registered as type 1 (damageLightning).
         let run = || {
             let (world, _) = test_world();
             let (connections, mut rx) = recording_connections();
@@ -1971,20 +1965,28 @@ mod tests {
             world
                 .projectiles
                 .insert(7, lightning_test_projectile(7, 10, 100.0));
+            let next = || {
+                world
+                    .next_projectile_id
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            };
+            let first = next();
             simulate_projectiles(&world, &connections, 1.0);
+            assert_eq!(next() - first, 6, "2 roots x 3 lightning segments");
+            let rounds = lightning_rounds(&world, &mut rx);
+            assert_eq!(
+                rounds.len(),
+                4,
+                "one segment from each root struck the unit"
+            );
             simulate_projectiles(&world, &connections, 1.0);
             let healths: Vec<f32> = world.enemies.iter().map(|u| u.health).collect();
-            (healths, capture_create_bullet_payloads(&mut rx))
+            (healths, rounds)
         };
-        let (healths_a, frames_a) = run();
-        let (healths_b, _frames_b) = run();
-
-        assert_eq!(frames_a.len(), 6, "2 roots x 3 segments of CreateBullet");
-        assert!(
-            frames_a.iter().all(|id| *id == LIGHTNING_BULLET_ALL),
-            "every chain segment uses the free all-target lightning id, got {:?}",
-            frames_a
-        );
+        let (healths_a, rounds_a) = run();
+        let (healths_b, rounds_b) = run();
+        assert_eq!(rounds_a, rounds_b);
+        assert!(rounds_a.iter().all(|id| *id == LIGHTNING_BULLET_ALL));
         assert_eq!(healths_a, healths_b, "chains are deterministic per seed");
         assert!(
             healths_a[0] < 100.0,
@@ -2003,14 +2005,14 @@ mod tests {
             .projectiles
             .insert(11, lightning_test_projectile(11, 15, 90.0));
         simulate_projectiles(&world, &connections, 1.0);
-        let pulsar_frames = capture_create_bullet_payloads(&mut rx);
+        let pulsar_rounds = lightning_rounds(&world, &mut rx);
         assert!(
-            (4..=7).contains(&pulsar_frames.len()),
+            (4..=7).contains(&pulsar_rounds.len()),
             "pulsar chain walks length/2 segments, got {}",
-            pulsar_frames.len()
+            pulsar_rounds.len()
         );
         assert!(
-            pulsar_frames.iter().all(|id| *id == 16),
+            pulsar_rounds.iter().all(|id| *id == 16),
             "Pulsar uses its own healing lightning type"
         );
 
@@ -2022,10 +2024,10 @@ mod tests {
             .projectiles
             .insert(12, lightning_test_projectile(12, 26, 90.0));
         simulate_projectiles(&world, &connections, 1.0);
-        let arkyid_frames = capture_create_bullet_payloads(&mut rx);
-        assert_eq!(arkyid_frames.len(), 15, "3 roots x 5 segments");
+        let arkyid_rounds = lightning_rounds(&world, &mut rx);
+        assert_eq!(arkyid_rounds.len(), 15, "3 roots x 5 segments");
         assert!(
-            arkyid_frames
+            arkyid_rounds
                 .iter()
                 .all(|id| *id == LIGHTNING_BULLET_GROUND),
             "Arkyid chains use the ground lightning id"
@@ -2075,13 +2077,16 @@ mod tests {
             100.0,
             "ground-only chain never visits a flying unit"
         );
-        let ground_frames = capture_create_bullet_payloads(&mut rx);
-        assert!(!ground_frames.is_empty(), "segments are still emitted");
+        let ground_rounds = lightning_rounds(&world, &mut rx);
         assert!(
-            ground_frames
+            !ground_rounds.is_empty(),
+            "segments remain in the projectile group"
+        );
+        assert!(
+            ground_rounds
                 .iter()
                 .all(|id| *id == LIGHTNING_BULLET_GROUND),
-            "ground-only chains use free wire id 2"
+            "ground-only chains use lightning type 2"
         );
 
         let (world, _) = test_world();
@@ -2098,10 +2103,10 @@ mod tests {
             100.0,
             "air-only chain never visits a grounded unit"
         );
-        let air_frames = capture_create_bullet_payloads(&mut rx);
+        let air_rounds = lightning_rounds(&world, &mut rx);
         assert!(
-            air_frames.iter().all(|id| *id == LIGHTNING_BULLET_AIR),
-            "air-only chains use free wire id 3"
+            air_rounds.iter().all(|id| *id == LIGHTNING_BULLET_AIR),
+            "air-only chains use lightning type 3"
         );
     }
 

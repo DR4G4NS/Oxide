@@ -11,7 +11,7 @@ use crate::network::combat::enemy::{
 };
 use crate::network::simulation::{simulate_enemy_point_defense, simulate_enemy_statuses};
 use crate::network::units::mining::heal_building_for_team;
-use crate::network::wire::encode::{encode_build_destroyed_frame, frame_generated_packet};
+use crate::network::wire::encode::encode_build_destroyed_frame;
 use crate::network::world::*;
 use dashmap::DashMap;
 
@@ -104,6 +104,8 @@ pub(crate) fn encode_create_bullet_payload(
     Ok(payload)
 }
 
+// Keep the legacy single-round encoding covered independently of live joins.
+#[cfg(test)]
 pub(crate) fn encode_projectile_replay_payload(
     projectile: &Projectile,
     current_target: Option<(f32, f32)>,
@@ -515,7 +517,7 @@ pub(crate) fn simulate_projectiles(
     super::contacts::end(world);
     prune_weapon_aims(world);
     let mut world_changed = super::mounts::plasma::update(world, out, delta_ticks);
-    let newly_launched = advance_pending_projectiles(world, out, delta_ticks);
+    let newly_launched = advance_pending_projectiles(world, delta_ticks);
     let mut group = super::flight_order::Group::begin(world);
     while let Some(slot) = group.next(world) {
         let id = slot.id;
@@ -1102,36 +1104,7 @@ pub(crate) fn simulate_projectiles(
     world_changed
 }
 
-// A queued volley owns simulation data only. Build the RPC from the
-// actual round on release, including after a host checkpoint.
-fn emit_round(
-    out: &dyn crate::network::outbound::FrameEmit,
-    p: &Projectile,
-    angle: f32,
-    speed: f32,
-) {
-    let (angle, speed) = p.emission().unwrap_or((angle, speed));
-    if let Ok(payload) = encode_create_bullet_payload(
-        p.bullet_id,
-        p.team,
-        p.source_x,
-        p.source_y,
-        angle,
-        p.damage,
-        speed,
-        p.lifetime_scale,
-    ) {
-        if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false) {
-            out.broadcast(frame);
-        }
-    }
-}
-
-fn advance_pending_projectiles(
-    world: &DynamicWorld,
-    out: &dyn crate::network::outbound::FrameEmit,
-    delta: f32,
-) -> HashMap<i32, f32> {
+fn advance_pending_projectiles(world: &DynamicWorld, delta: f32) -> HashMap<i32, f32> {
     let mut ids: Vec<_> = world.pending_projectiles.iter().map(|p| *p.key()).collect();
     ids.sort_unstable();
     let mut launched = HashMap::new();
@@ -1148,7 +1121,7 @@ fn advance_pending_projectiles(
                 PendingProjectile {
                     remaining_ticks: remaining,
                     mut projectile,
-                    angle: mut emitted_angle,
+                    angle,
                     pattern,
                 },
             )) = world.pending_projectiles.remove(&id)
@@ -1182,11 +1155,9 @@ fn advance_pending_projectiles(
                         pattern[2],
                         (shooter.velocity_x, shooter.velocity_y),
                     );
-                    emitted_angle = heading.to_degrees();
                 } else if projectile.shooter_id < 0 {
-                    projectile.launch_motion(world, id, emitted_angle, pattern[2], (0.0, 0.0));
+                    projectile.launch_motion(world, id, angle, pattern[2], (0.0, 0.0));
                 }
-                emit_round(out, &projectile, emitted_angle, pattern[2]);
                 world.projectiles.insert(id, projectile);
                 launched.insert(id, -remaining);
             }

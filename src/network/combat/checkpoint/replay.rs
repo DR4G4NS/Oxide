@@ -114,7 +114,7 @@ fn json_resumes_a_volley_alongside_a_driver_without_rebroadcasting_the_first_rou
     let initial = w.enemies.get(&foe).unwrap().health;
     let mut other = restarted(&w, "volley", &native);
     assert_eq!(snapshot(&w), snapshot(&other));
-    let mut emitted = 0usize;
+    let mut released = 0usize;
     // There is deliberately no receiving barrel. The driver keeps the
     // cargo in flight until the full initialized lifetime elapses.
     let life = crate::game::building::driver(271).unwrap().bullet_lifetime as i32;
@@ -122,6 +122,7 @@ fn json_resumes_a_volley_alongside_a_driver_without_rebroadcasting_the_first_rou
         if tick == 5 || tick == 22 {
             other = restarted(&other, "second volley", &native);
         }
+        let remaining = other.pending_projectiles.len();
         let trace = |world: &DynamicWorld| {
             let messages = Messages::default();
             *world.game_state.simulation_time.write() = tick as f32;
@@ -140,13 +141,13 @@ fn json_resumes_a_volley_alongside_a_driver_without_rebroadcasting_the_first_rou
             assert_eq!(last.bullet_id, bolts::ID);
             assert_eq!(last.remaining_ticks, (life - tick) as f32);
         }
-        emitted += step
+        released += remaining - other.pending_projectiles.len();
+        assert!(step
             .0
             .iter()
-            .filter(|m| m[2] == crate::network::protocol::CREATE_BULLET_PACKET_ID)
-            .count();
+            .all(|m| m[2] != crate::network::protocol::CREATE_BULLET_PACKET_ID));
     }
-    assert_eq!(emitted, 2);
+    assert_eq!(released, 2);
     assert!(other.enemies.get(&foe).unwrap().health < initial);
     assert!(other.pending_projectiles.is_empty());
     assert!(other.projectiles.is_empty());

@@ -1,10 +1,6 @@
 //! Creation of fragments, interval bullets and the short-lived bullets in a lightning chain.
 //! Each child belongs to the original shooter and has its own lifetime and collision history.
-use super::projectiles::{
-    encode_create_bullet_payload, fire_damage_rule, projectile_armor_multiplier,
-    spawn_launcher_unit,
-};
-use super::{frame_generated_packet, CREATE_BULLET_PACKET_ID};
+use super::projectiles::{fire_damage_rule, projectile_armor_multiplier, spawn_launcher_unit};
 use crate::game::bullet_catalog::{bullet_collision, bullet_stats, BulletStats};
 use crate::game::{arc_angle, offset_degrees};
 use crate::network::outbound::FrameEmit;
@@ -90,7 +86,7 @@ fn cap(pierce: bool, stats: &BulletStats) -> u8 {
 
 #[derive(Clone, Copy)]
 enum Creation {
-    Replicated,
+    Predicted,
     Driver(crate::network::buildings::driver::Load),
     Processor { parent_velocity: Option<Point> },
 }
@@ -190,7 +186,7 @@ impl Shot {
         unit: Option<&crate::network::world::EnemyUnit>,
         aim: Point,
     ) -> Option<i32> {
-        self.launch_as(world, out, unit, aim, Creation::Replicated)
+        self.launch_as(world, out, unit, aim, Creation::Predicted)
     }
 
     /// A processor executes on both peers. A second createBullet RPC
@@ -283,24 +279,10 @@ impl Shot {
             p.target_x = at.0 + x;
             p.target_y = at.1 + y;
         }
-        let (angle, speed) = p.emission().unwrap_or((angle, speed));
-        if matches!(creation, Creation::Replicated) {
-            if let Ok(payload) = encode_create_bullet_payload(
-                kind,
-                owner.team,
-                at.0,
-                at.1,
-                angle,
-                p.damage,
-                speed,
-                p.lifetime_scale,
-            ) {
-                if let Ok(frame) = frame_generated_packet(CREATE_BULLET_PACKET_ID, &payload, false)
-                {
-                    out.broadcast(frame);
-                }
-            }
-        }
+        // Weapon, turret, fragment and lightning rounds are predicted from
+        // their source on both peers. Only explicit network creations send
+        // a CreateBullet call (see destruction::hazards).
+        let angle = p.emission().map_or(angle, |a| a.0);
         world.projectiles.insert(id, p);
         for kind in b.spawn_first..b.spawn_first + b.spawn_count {
             let angle = heading
