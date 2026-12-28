@@ -53,11 +53,16 @@ fn campaign_play_preserves_sector_state_and_rejects_bad_transitions() {
         let research = |w: &DynamicWorld, name: &str| {
             progress::command(w, &NOOP, CampaignCommand::Research(name.into())).unwrap()
         };
+        use crate::network::buildings::construction::sites::unlocked;
+        assert!(!unlocked(&world, 1, 266));
+        assert!(unlocked(&world, 2, 266)); // active wave team
         world.game_state.core_items.write()[0] = 380;
         for tech in ["conveyor", "junction", "router"] {
             assert!(research(&world, tech).contains("finished=true"));
         }
         assert_eq!(items_for_team(&world, 1)[0], 175);
+        assert!(unlocked(&world, 1, 266));
+        assert!(!unlocked(&world, 1, 218));
         assert!(world
             .wave_rules
             .read()
@@ -81,6 +86,7 @@ fn campaign_play_preserves_sector_state_and_rejects_bad_transitions() {
         assert_eq!(fs::read(&original).unwrap(), original_bytes);
         assert_eq!(restart(&save).unwrap().unwrap().0, "serpulo-64");
         assert_eq!(second.wave_rules.read().win_wave, 15);
+        assert!(unlocked(&second, 1, 266));
         let loaded = load_tiles(&save, Some((second.width, second.height))).unwrap();
         assert_eq!(loaded.campaign, progress);
         assert!(!second

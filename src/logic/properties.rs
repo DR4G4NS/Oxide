@@ -8,8 +8,7 @@ use crate::{
     },
     network::{
         buildings::{base, bridge, cargo, conveyor, duct, turret},
-        core_inventory,
-        economy::{self, inventory::items_for_owner_mut},
+        core_inventory, economy,
         world::DynamicTile,
     },
 };
@@ -58,30 +57,7 @@ impl WorldView<'_> {
     }
 
     fn set_shared_stock(&self, tile: &DynamicTile, item: i16, amount: i32) {
-        let core = core_inventory::core_block_capacity(tile.block) > 0;
-        let cap = core_inventory::capacity_for_owner(self.world, tile.team);
-        let incinerates = self.world.wave_rules.read().core_incinerates;
-        let mut items = items_for_owner_mut(self.world, tile.team);
-        let slot = item as usize;
-        if slot >= items.len() {
-            items.resize(slot + 1, 0);
-        }
-        let stored = &mut items[slot];
-        if amount <= *stored {
-            *stored = amount;
-        } else if core {
-            // The Erekir core's handleStack burns non-buildable inputs.
-            if !block_stats(tile.block).incinerate_non_buildable
-                || item_stats(item).is_some_and(|s| s.buildable)
-            {
-                *stored = amount.min(cap);
-            }
-        } else {
-            // Linked StorageBuild shares getMaximumAccepted with its core,
-            // but its own handleStack adds directly to the shared module.
-            let limit = if incinerates { i32::MAX / 2 } else { cap };
-            *stored = (*stored).max(amount.min(limit));
-        }
+        core_inventory::delivery::set(self.world, tile.team, tile.block, item, amount);
     }
 
     pub(super) fn set_building_liquid(&self, pos: i32, liquid: i16, amount: f32) {

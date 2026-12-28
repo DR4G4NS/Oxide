@@ -116,10 +116,7 @@ public final class CheckCoreStorage {
             Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
         Vars.world.setGenerating(false);
         var sector=mindustry.content.Planets.serpulo.sectors.get(170);
-        sector.info=new mindustry.game.SectorInfo();
-        Vars.state.rules.sector=sector;
-        var counters=mindustry.game.SectorInfo.class.getDeclaredField("coreDeltas");
-        counters.setAccessible(true);
+        var counters=new CheckCampaign.Deltas(sector);
         var core=put(40,40,block,team);
         var storage=put(40+block.size/2+1,40,Blocks.container,team);
         int cap=team.core().storageCapacity;
@@ -143,11 +140,10 @@ public final class CheckCoreStorage {
                                 accepted=target.acceptItem(core,item)?1:0;
                                 if(accepted>0)target.handleItem(core,item);
                             }
-                            var delta=(int[])counters.get(sector.info);
                             same("accepted",in.readInt(),accepted);
                             same("balance",in.readInt(),core.items.get(item));
                             same("objectives",in.readInt(),Vars.state.stats.coreItemCount.get(item));
-                            same("production",in.readInt(),delta==null?0:delta[item.id]);
+                            same("production",in.readInt(),counters.core(item));
                             same("effect RNG",in.readInt(),Float.floatToIntBits(arc.math.Mathf.rand.nextFloat()));
                             deposits++;
                         }

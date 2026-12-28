@@ -140,6 +140,7 @@ fn shared_setprop_reads_one_inventory_through_cores_and_linked_storage() {
             for storage in 345..=348 {
                 for burn in [false, true] {
                     let world = logic_test_world("shared-setprop");
+                    crate::network::simulation::campaign::test_base(&world, "serpulo-170");
                     world.wave_rules.write().core_incinerates = burn;
                     world.wave_rules.write().only_deposit_core = true;
                     let center = (12 << 16) | 12;
@@ -199,6 +200,11 @@ fn shared_setprop_reads_one_inventory_through_cores_and_linked_storage() {
                                 data.write_i(amount).unwrap();
                                 stock[i] = amount;
                             }
+                            let delta = world.game_state.extras.campaign.lock().bases
+                                ["serpulo-170"]
+                                .freight
+                                .core_delta(id as usize);
+                            data.write_i(delta).unwrap();
                             if storage <= 346 {
                                 assert_eq!(stock[0], stock[1]);
                             }

@@ -464,6 +464,7 @@ pub(crate) fn advance_mine_tile(
     }
     unit.mine_progress = 0.0;
     drop(unit);
+    crate::network::simulation::campaign::mined(world, snapshot.team, item);
     if accepts {
         world.game_state.extras.pending_mined_items.lock().push(
             crate::state::game_state::MinedItem {

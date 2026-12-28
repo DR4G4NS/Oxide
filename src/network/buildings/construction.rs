@@ -499,6 +499,9 @@ fn apply_authorized(
     let unlimited = construction_is_instant(world);
     for plan in plans {
         let key = (plan.breaking, plan.position, plan.block);
+        if !plan.breaking && !sites::unlocked(world, team, plan.block) {
+            continue;
+        }
         if !update_building || !body.is_some_and(|body| unlimited || body.reaches(plan.position)) {
             continue;
         }

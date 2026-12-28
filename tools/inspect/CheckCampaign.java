@@ -17,6 +17,26 @@ import mindustry.world.Tile;
 /** Official save reader, planet presets, host research, objective and wire
  * behavior for both vanilla trees. No render loop or local game files. */
 public final class CheckCampaign {
+    /** Observe the pending one-second samples before SectorInfo.update clears them. */
+    static final class Deltas {
+        final SectorInfo info;
+        final java.lang.reflect.Field net,raw;
+        Deltas(Sector sector) throws ReflectiveOperationException {
+            Vars.state.rules.sector=sector;
+            info=sector.info=new SectorInfo();
+            net=SectorInfo.class.getDeclaredField("coreDeltas");
+            raw=SectorInfo.class.getDeclaredField("productionDeltas");
+            net.setAccessible(true);
+            raw.setAccessible(true);
+        }
+        int get(java.lang.reflect.Field field,Item item) throws IllegalAccessException {
+            var counts=(int[])field.get(info);
+            return counts==null?0:counts[item.id];
+        }
+        int core(Item item) throws IllegalAccessException {return get(net,item);}
+        int produced(Item item) throws IllegalAccessException {return get(raw,item);}
+    }
+
     static String step;
     static int paid, payments, unlocks, scenarios, maps;
     static void eq(String key,Object rust,Object jar){

@@ -216,6 +216,7 @@ fn tick(world: &DynamicWorld, out: &dyn FrameEmit, s: &SessionPlayer, delta: f32
     if !ready {
         return false;
     }
+    crate::network::simulation::campaign::mined(world, u.team, item);
     let deposit = nearest_mining_core(world, &u)
         .filter(|&(_, cx, cy)| within(u.x, u.y, cx, cy, 220.))
         .filter(|&(pos, _, _)| {

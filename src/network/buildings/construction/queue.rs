@@ -117,6 +117,9 @@ fn step(
         .as_ref()
         .map_or_else(|| base_origin(world, p), |t| t.position);
     if let Some(t) = site {
+        if !plan.breaking && !sites::unlocked(world, team, plan.block) {
+            return Ok(false);
+        }
         if t.team != team
             || (!plan.breaking && (p != origin || t.stored_amount != i32::from(plan.block)))
         {

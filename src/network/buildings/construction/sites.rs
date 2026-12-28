@@ -28,7 +28,23 @@ fn core_zone_present(world: &DynamicWorld) -> bool {
     })
 }
 
-/// Vanilla build visibility in an active, non-campaign match. Team-specific
+/// BuilderComp checks the host's technology separately from visibility.
+/// Existing construction sites are retained while a technology is locked.
+pub(crate) fn unlocked(world: &DynamicWorld, team: u8, block: i16) -> bool {
+    let rules = world.wave_rules.read_recursive();
+    if rules.details.sector.is_none()
+        || rules.editor
+        || (rules.waves_enabled && team == rules.wave_team)
+    {
+        return true;
+    }
+    let progress = world.game_state.extras.campaign.lock();
+    progress.active.is_none()
+        || crate::game::block_names::block_name_from_id(block)
+            .is_some_and(|name| progress.has(name))
+}
+
+/// Vanilla build visibility in an active match. Team-specific
 /// infinite resources pay for construction but do not reveal sandbox blocks.
 pub(crate) fn visible(world: &DynamicWorld, team: u8, block: i16) -> bool {
     let spec = environment(block);

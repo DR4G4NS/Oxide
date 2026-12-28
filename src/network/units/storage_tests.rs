@@ -173,28 +173,14 @@ fn attached_storage_joins_and_splits_when_cores_leave_or_switch_teams() {
 }
 
 fn ingress(version: SimulationVersion, block: i16, team: u8, data: &mut Vec<u8>) {
-    use crate::{
-        network::{
-            economy::spec::{accept_logistics_item, can_receive},
-            wire::transfer::item_storage_target,
-        },
-        state::campaign::Base,
+    use crate::network::{
+        economy::spec::{accept_logistics_item, can_receive},
+        wire::transfer::item_storage_target,
     };
     let mut w = builder_world();
     w.game_state.simulation_version = version;
     let sector = "serpulo-170";
-    w.wave_rules.write().details.sector = Some(sector.to_owned());
-    {
-        let mut c = w.game_state.extras.campaign.lock();
-        c.active = Some(sector.to_owned());
-        c.bases.insert(
-            sector.to_owned(),
-            Base {
-                has_core: true,
-                ..Default::default()
-            },
-        );
-    }
+    crate::network::simulation::campaign::test_base(&w, sector);
     core(&w, CENTER, block, team);
     let container = CENTER + ((i32::from(block_size(block)) / 2 + 1) << 16);
     place(&w, container, 345, team);

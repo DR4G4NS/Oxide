@@ -61,7 +61,7 @@ pub(crate) enum Progress {
 }
 
 fn allowed(world: &DynamicWorld, team: u8, block: i16) -> bool {
-    if !sites::visible(world, team, block) {
+    if !sites::visible(world, team, block) || !sites::unlocked(world, team, block) {
         return false;
     }
     let rules = world.wave_rules.read();
@@ -272,6 +272,9 @@ pub(crate) fn contribute(
 ) -> Progress {
     if p.breaking {
         return super::dismantle::advance(world, out, u, p, speed);
+    }
+    if !matches!(u.id, BuilderRef::Building(_)) && !sites::unlocked(world, u.team, p.block) {
+        return Progress::Blocked;
     }
     let rules = world.wave_rules.read().clone();
     let rate = rules.build_speed_for(u.team).max(0.);

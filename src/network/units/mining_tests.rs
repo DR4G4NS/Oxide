@@ -70,8 +70,7 @@ fn packet(tick: i32, unit_id: i32, wall: bool) -> ClientSnapshot {
     }
 }
 
-#[test]
-fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
+fn mining_replay(managed: bool) -> Vec<u8> {
     let admin = Administration::with_file("target/test-player-mining/admin.json".into());
     let mut data = vec![];
     let mut counts = [0usize; 8];
@@ -107,6 +106,11 @@ fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
                 r.planet = if wall { "erekir" } else { "serpulo" }.into();
                 r.env = if wall { 17 } else { RULES_ENV_DEFAULT };
                 r.core_incinerates = false;
+            }
+            let sector = if wall { "erekir-10" } else { "serpulo-170" };
+            data.write_bool(managed).unwrap();
+            if managed {
+                crate::network::simulation::campaign::test_base(&w, sector);
             }
             place(&w, CORE, core, 1);
             *w.game_state.core_items.write() = vec![0; 22];
@@ -257,6 +261,14 @@ fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
                 data.write_i(stock).unwrap();
                 data.write_i(w.game_state.core_items.read()[second as usize])
                     .unwrap();
+                if managed {
+                    let c = w.game_state.extras.campaign.lock();
+                    let f = &c.bases[sector].freight;
+                    for i in [item, second] {
+                        data.write_i(f.production_delta(i as usize)).unwrap();
+                        data.write_i(f.core_delta(i as usize)).unwrap();
+                    }
+                }
                 counts[1] += 1;
                 counts[4] += (stock - before) as usize;
                 counts[5] += live.carried_amount.saturating_sub(carried).max(0) as usize;
@@ -268,7 +280,19 @@ fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
     }
     // Cases, ticks, changes of owner, switches with cargo still in flight,
     // items sent to cores, pickups, beam ticks, deposits without fresh input.
-    assert_eq!(counts, [17, 16320, 66, 33, 437, 666, 13286, 406]);
+    if managed {
+        // The requested walls are still locked, so work never interrupts mining.
+        assert_eq!(counts, [17, 16320, 66, 32, 436, 707, 13248, 405]);
+    } else {
+        assert_eq!(counts, [17, 16320, 66, 33, 437, 666, 13286, 406]);
+    }
+    data
+}
+
+#[test]
+fn player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs() {
+    let mut data = mining_replay(false);
+    data.extend(mining_replay(true));
     if let Some(dir) = std::env::var_os("OXIDE_PLAYER_ORE_FIXTURES") {
         std::fs::write(std::path::Path::new(&dir).join("player-ore.bin"), data).unwrap();
     }

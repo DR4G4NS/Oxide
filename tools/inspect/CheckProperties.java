@@ -93,6 +93,7 @@ public final class CheckProperties {
                 var storage=(mindustry.world.blocks.storage.StorageBlock)Vars.content.block(store);
                 if(in.readUnsignedByte()!=team || in.readShort()!=id || in.readShort()!=store || in.readBoolean()!=burn)
                     throw new AssertionError("shared inventory order");
+                var deltas=new CheckCampaign.Deltas(mindustry.content.Planets.serpulo.sectors.get(170));
                 Vars.state.rules.coreIncinerates=burn;
                 Vars.state.rules.onlyDepositCore=true;
                 var core=(CoreBuild)coreBlock.newBuilding().create(coreBlock,t);
@@ -111,6 +112,7 @@ public final class CheckProperties {
                         same(coreBlock,"core via "+storage,in.readInt(),core.items.get(item));
                         same(storage,"storage via "+coreBlock,in.readInt(),neighbor.items.get(item));
                         n++;
+                        same(coreBlock,"campaign via "+storage,in.readInt(),deltas.core(item));
                         shared++;
                     }
                 }
@@ -133,6 +135,6 @@ public final class CheckProperties {
             throw new AssertionError("mismatched properties="+errors.size());
         }
         System.out.println("OK properties build="+Version.buildString()+" stacks="+stacks+" fluids="+fluids+
-            " energy="+energy+" shields="+shields+" enabled="+enabled+" shared="+shared);
+            " energy="+energy+" shields="+shields+" enabled="+enabled+" shared="+shared+" sectorDeltas="+shared);
     }
 }

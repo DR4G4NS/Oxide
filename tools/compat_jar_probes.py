@@ -463,7 +463,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "building_properties_use_live_stacks_fluids_shields_and_batteries",
             "shared_setprop_reads_one_inventory_through_cores_and_linked_storage",
-        ], "CheckProperties", f"OK properties build={target.build} stacks=37224 fluids=21714 energy=846 shields=4 enabled=282 shared=22176")
+        ], "CheckProperties", f"OK properties build={target.build} stacks=37224 fluids=21714 energy=846 shields=4 enabled=282 shared=22176 sectorDeltas=22176")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "unit_properties_preserve_dynamic_fields_and_status_durations_in_seconds",
         ], "CheckUnitProperties", f"OK unit properties build={target.build} units=70 dynamic=210 durations=6440 teams=490")
@@ -964,7 +964,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckMinerFlight", f"OK miner flight build={target.build} ticks=46080 delivered=2390")
         fixture_probe(jar_path, tmp_path, "OXIDE_PLAYER_ORE_FIXTURES", [
             "player_mining_keeps_unit_timers_and_delayed_cargo_across_handoffs",
-        ], "CheckPlayerMining", f"OK player mining build={target.build} cases=17 ticks=16320 changes=66 toCore=437 pickups=666 beam=13286 quiet=406")
+        ], "CheckPlayerMining", f"OK player mining build={target.build} cases=34 ticks=32640 changes=132 toCore=873 pickups=1373 beam=26534 quiet=811 sectorDeltas=65280")
         fixture_probe(jar_path, tmp_path, "OXIDE_ORDERS_FIXTURES", [
             "command_stances_and_miner_targets_follow_live_ore_quadrants",
             "miner_transfer_ticks_and_command_queue_match_client",

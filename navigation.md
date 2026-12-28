@@ -153,6 +153,13 @@ next random draw after a burn. Run
 items from stacks even if the stack contains only one item. Linked storage
 forwards singles but writes stacks directly into its shared module.
 
+[CheckPlayerMining](tools/inspect/CheckPlayerMining.java) replays the same
+17 miner handoffs in multiplayer and in campaign play. A locked wall plan
+on tick 540 leaves the beam active. The 32,640 ticks include 65,280
+observations of raw extraction and net core receipts.
+[CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
+changes to the sector balance through processor writes.
+
 ## Client prediction
 
 Rust tests prove the properties they exercise. They do not by themselves prove

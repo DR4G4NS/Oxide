@@ -20,6 +20,21 @@ use std::{
     sync::atomic::Ordering,
 };
 
+#[cfg(test)]
+pub(crate) fn test_base(w: &DynamicWorld, id: &str) {
+    w.wave_rules.write().details.sector = Some(id.to_owned());
+    let mut campaign = w.game_state.extras.campaign.lock();
+    campaign.active = Some(id.to_owned());
+    campaign.bases.insert(
+        id.to_owned(),
+        crate::state::campaign::Base {
+            has_core: true,
+            archive: Some(1),
+            ..Default::default()
+        },
+    );
+}
+
 pub(crate) fn managed(w: &DynamicWorld) -> bool {
     w.game_state.extras.campaign.lock().active.is_some()
 }
@@ -110,6 +125,17 @@ pub(crate) fn produced(w: &DynamicWorld, team: u8, kind: u8, id: i16, amount: i3
         }
         if let Some(node) = campaign.discover(kind, id) {
             campaign.notify.push(node);
+        }
+    }
+}
+
+/// A unit completing a mining cycle records raw production even before
+/// the pickup has reached a core. It does not unlock the item yet.
+pub(crate) fn mined(w: &DynamicWorld, team: u8, item: i16) {
+    let rules = w.wave_rules.read_recursive();
+    if rules.details.sector.is_some() && rules.default_team == team {
+        if let Some(freight) = w.game_state.extras.campaign.lock().freight() {
+            freight.produce(item, 1);
         }
     }
 }

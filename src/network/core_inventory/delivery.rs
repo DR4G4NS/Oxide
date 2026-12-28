@@ -82,21 +82,24 @@ pub(crate) fn offer(
     true
 }
 
+enum Operation {
+    Offered,
+    WholeStack,
+    Set,
+}
+
+pub(crate) fn set(w: &DynamicWorld, team: u8, block: i16, item: i16, amount: i32) {
+    deposit(w, team, block, item, amount, Operation::Set);
+}
+
 /// Return the number removed from the source. Linked storage uses its
 /// core's acceptance limit but adds directly to the shared module.
 pub(crate) fn stack(w: &DynamicWorld, team: u8, block: i16, item: i16, amount: i32) -> i32 {
-    deposit(w, team, block, item, amount, false)
+    deposit(w, team, block, item, amount, Operation::Offered)
 }
 
-fn deposit(
-    w: &DynamicWorld,
-    team: u8,
-    block: i16,
-    item: i16,
-    amount: i32,
-    all_if_accepted: bool,
-) -> i32 {
-    if !(0..ITEM_COUNT as i16).contains(&item) || amount <= 0 {
+fn deposit(w: &DynamicWorld, team: u8, block: i16, item: i16, amount: i32, op: Operation) -> i32 {
+    if !(0..ITEM_COUNT as i16).contains(&item) || amount < 0 {
         return 0;
     }
     let cap = capacity_for_owner(w, team);
@@ -108,14 +111,20 @@ fn deposit(
     items.resize(ITEM_COUNT, 0);
     let stored = &mut items[item as usize];
     *stored = (*stored).max(0);
-    let room = limit(cap, burn).saturating_sub(*stored);
-    if room <= 0 {
-        return 0;
-    }
-    let accepted = if all_if_accepted {
-        amount
-    } else {
-        amount.min(room)
+    let room = limit(cap, burn).saturating_sub(*stored).max(0);
+    let accepted = match op {
+        // SetPropI uses removeStack for both the core and linked storage.
+        Operation::Set if amount <= *stored => {
+            let delta = amount - *stored;
+            *stored = amount;
+            drop(items);
+            core_delta(w, team, item, delta);
+            return 0;
+        }
+        Operation::Set => (amount - *stored).min(room),
+        _ if room == 0 || amount == 0 => return 0,
+        Operation::WholeStack => amount,
+        Operation::Offered => amount.min(room),
     };
     if !is_core(block) {
         *stored = stored.saturating_add(accepted);
@@ -144,5 +153,16 @@ pub(crate) fn at_core(
         .or_else(|| w.tiles.get(&pos).map(|t| t.block))
         .unwrap_or_else(|| base_block(w, pos));
     let block = if is_core(block) { block } else { 339 };
-    deposit(w, team, block, item, amount, all_if_accepted)
+    deposit(
+        w,
+        team,
+        block,
+        item,
+        amount,
+        if all_if_accepted {
+            Operation::WholeStack
+        } else {
+            Operation::Offered
+        },
+    )
 }

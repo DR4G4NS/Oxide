@@ -72,6 +72,15 @@ pub(crate) fn sync_unit_build_plans(
 /// visual mounts. An order can stay queued while paused or out of range.
 pub(crate) fn active_build_target(world: &DynamicWorld, unit: &EnemyUnit) -> Option<(f32, f32)> {
     let plan = unit.build_plans.first().filter(|_| unit.update_building)?;
+    if !plan.breaking
+        && !super::construction::sites::unlocked(world, unit.team, plan.block)
+        && !world
+            .tiles
+            .get(&plan.position)
+            .is_some_and(|t| super::construction::is_construct_block(t.block))
+    {
+        return None;
+    }
     let block = if plan.breaking {
         super::construction::effective_block(world, plan.position)
     } else {
