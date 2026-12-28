@@ -1,7 +1,7 @@
 use super::*;
 use crate::network::wire::registration::Registrations;
 
-async fn register(client: &UdpSocket, id: i32) {
+async fn send_registration_and_query(client: &UdpSocket, id: i32) {
     let frame = framework_registration(REGISTER_UDP, id);
     client.send(&frame[2..]).await.unwrap();
     // A discovery reply shows the loop has processed the registration.
@@ -45,22 +45,22 @@ async fn registration_uses_the_arcnet_id_only_while_the_tcp_lease_is_alive() {
         registry,
     );
 
-    register(&client, lease.slot).await;
+    send_registration_and_query(&client, lease.slot).await;
     assert_eq!(*endpoint.read(), None);
     assert!(rx.try_recv().is_err());
-    register(&client, wire).await;
+    send_registration_and_query(&client, wire).await;
     assert_eq!(*endpoint.read(), Some(client.local_addr().unwrap()));
     assert_eq!(
         rx.try_recv().unwrap(),
         framework_registration(REGISTER_UDP, 0)
     );
-    register(&client, wire).await;
+    send_registration_and_query(&client, wire).await;
     assert!(rx.try_recv().is_err());
 
     // Simulate an unbound connection occupying this slot after teardown.
     drop(lease);
     *endpoint.write() = None;
-    register(&client, wire).await;
+    send_registration_and_query(&client, wire).await;
     assert_eq!(*endpoint.read(), None);
     assert!(rx.try_recv().is_err());
 }
