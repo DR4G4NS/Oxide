@@ -187,3 +187,121 @@ fn only_disabled_derelicts_keep_a_former_owners_unit() {
         assert_eq!(u.health, if t.enabled { 200. } else { 150. });
     }
 }
+
+/// Old JSON used a list of damaged map origins alongside its tile overlay.
+/// Decode from disk so the compatibility path cannot silently switch to
+/// the complete-topology format of a newly written checkpoint.
+pub(crate) fn base_overlay(
+    version: u8,
+    size: (i32, i32),
+    damage: &[(i32, f32)],
+    tiles: &[DynamicTile],
+) -> std::io::Result<crate::network::world::LoadedWorld> {
+    use crate::network::world::PersistedBaseBuildingHealth;
+    let health: Vec<_> = damage
+        .iter()
+        .map(|&(position, health)| PersistedBaseBuildingHealth { position, health })
+        .collect();
+    let path = PathBuf::from(format!("target/base-health-{}.json", std::process::id()));
+    fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({
+            "version": version, "map_name": "legacy", "tiles": tiles, "core_items": [0,0],
+            "base_building_health": health,
+        }))?,
+    )?;
+    let result = load_tiles(&path, Some(size));
+    fs::remove_file(path)?;
+    result
+}
+
+#[test]
+fn legacy_damage_updates_the_live_copy_until_a_replacement_or_removal_takes_precedence() {
+    use crate::network::{buildings::construction::dynamic_at, world::BaseBuildingState};
+    let p = (8 << 16) | 12;
+    let template = crate::engine::world_stream::embedded_map_template().unwrap();
+    let mut w = crate::network::wire::bootstrap::fresh_world_from_template(
+        &crate::state::game_state::GameState::new(),
+        template,
+        "maze".into(),
+        PathBuf::new(),
+    )
+    .unwrap();
+    let base = w.base_building_templates.len();
+    for version in 1..=15 {
+        w.base_building_templates.truncate(base);
+        let mut tiles = Vec::new();
+        for position in p..p + 5 {
+            w.base_building_templates.push(BaseBuildingState {
+                position,
+                block: 216,
+                team: 1,
+                health: 320.,
+                occupied: vec![position],
+                inventory: vec![],
+            });
+            let tile = DynamicTile {
+                position,
+                block: 216,
+                team: 1,
+                health: 320.,
+                occupied: vec![position],
+                config: vec![0],
+                ..Default::default()
+            };
+            w.tiles.insert(position, tile.clone());
+            tiles.push(tile);
+        }
+        tiles[1].health = 127.;
+        tiles[2].block = 218;
+        tiles[2].health = 83.;
+        tiles[3].block = 0;
+        tiles[3].health = 0.;
+        let overlay = base_overlay(
+            version,
+            (w.width, w.height),
+            &[
+                (p, 41.5),
+                (p + 1, 62.),
+                (p + 2, 3.),
+                (p + 3, 4.),
+                (p + 4, 500.),
+            ],
+            &tiles[1..4],
+        )
+        .unwrap();
+        super::apply_loaded_tiles(&w, &overlay);
+        for (id, pos, hp) in [
+            (216, p, 41.5),
+            (216, p + 1, 127.),
+            (218, p + 2, 83.),
+            (216, p + 4, 320.),
+        ] {
+            let t = dynamic_at(&w, pos).unwrap();
+            assert_eq!((t.block, t.health), (id, hp), "v{version} at {pos}");
+        }
+        assert!(!w.base_buildings.contains_key(&(p + 2)));
+        assert!(!w.base_buildings.contains_key(&(p + 3)));
+        assert_eq!(w.tiles.get(&(p + 3)).unwrap().block, 0);
+        let path = checkpoint(&w);
+        let current = load_tiles(&path, Some((w.width, w.height))).unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(current.core_team_order.is_some());
+        super::apply_loaded_tiles(&w, &current);
+        assert_eq!(w.tiles.get(&p).unwrap().health, 41.5);
+        assert_eq!(w.tiles.get(&(p + 1)).unwrap().health, 127.);
+    }
+}
+
+#[test]
+fn damaged_map_entries_can_span_a_large_world_but_cannot_repeat_unboundedly() {
+    let mut damage: Vec<_> = (0..4097)
+        .map(|n| (((n / 65) << 16) | (n % 65), 32.))
+        .collect();
+    let full = base_overlay(15, (65, 65), &damage, &[]).unwrap();
+    assert_eq!(full.base_building_health.len(), 4097);
+    damage.push(damage[0]);
+    assert!(base_overlay(15, (65, 65), &damage, &[]).is_err());
+    damage.pop();
+    assert!(base_overlay(15, (64, 64), &damage, &[]).is_err());
+}

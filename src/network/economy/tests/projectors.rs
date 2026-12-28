@@ -16,7 +16,13 @@ use std::collections::HashMap;
 fn mend_and_overdrive_heat_charge_and_targets_follow_960_power_and_booster_updates() {
     let mut data = Vec::new();
     for s in PROJECTORS {
-        let world = erekir_test_world();
+        let mut world = erekir_test_world();
+        world.width = 128;
+        world.height = 128;
+        world.base_blocks.resize(128 * 128, 0);
+        world.base_centers.resize(128 * 128, false);
+        world.floors.resize(128 * 128, 33);
+        world.overlays.resize(128 * 128, 0);
         let pos = (48 << 16) | 48;
         let mut tile = DynamicTile {
             position: pos,
@@ -47,13 +53,25 @@ fn mend_and_overdrive_heat_charge_and_targets_follow_960_power_and_booster_updat
         for (block, team, dx, dy) in targets {
             let position = ((48 + dx) << 16) | (48 + dy);
             positions.push(position);
+            let health = block_health(block);
+            world
+                .base_building_templates
+                .push(crate::network::world::BaseBuildingState {
+                    position,
+                    block,
+                    team,
+                    health,
+                    occupied: vec![position],
+                    inventory: vec![],
+                });
             world.tiles.insert(
                 position,
                 DynamicTile {
                     position,
                     block,
                     team,
-                    health: 70.,
+                    health,
+                    occupied: vec![position],
                     ..Default::default()
                 },
             );
@@ -62,6 +80,19 @@ fn mend_and_overdrive_heat_charge_and_targets_follow_960_power_and_booster_updat
             data.write_b(team).unwrap();
             data.write_f(center.0).unwrap();
             data.write_f(center.1).unwrap();
+        }
+        // Recover only the damage overlay of a pre-topology save.
+        let damage: Vec<_> = positions.iter().map(|&p| (p, 70.)).collect();
+        let old = crate::network::wire::persistence::tile_tests::base_overlay(
+            14,
+            (world.width, world.height),
+            &damage,
+            &[],
+        )
+        .unwrap();
+        crate::network::wire::persistence::apply_loaded_tiles(&world, &old);
+        for p in &positions {
+            assert_eq!(world.tiles.get(p).unwrap().health, 70.);
         }
         let mut pulses = 0;
         for tick in 1..=960 {

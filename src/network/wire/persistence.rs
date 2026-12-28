@@ -56,6 +56,24 @@ pub(crate) fn apply_loaded_puddles(world: &DynamicWorld, puddles: &[PersistedPud
     }
 }
 
+// Small legacy lists retain the original acceptance rules. Dense maps
+// can exceed that historical ceiling. Bound the additional records by
+// actual map area and require distinct, in-bounds origins.
+fn bounded_map_damage(rows: &[PersistedBaseBuildingHealth], width: i32, height: i32) -> bool {
+    if rows.len() <= 4096 {
+        return true;
+    }
+    if rows.len() > (width.max(0) as usize).saturating_mul(height.max(0) as usize) {
+        return false;
+    }
+    let mut seen = HashSet::with_capacity(rows.len());
+    rows.iter().all(|row| {
+        (0..width).contains(&(row.position >> 16))
+            && (0..height).contains(&i32::from(row.position as i16))
+            && seen.insert(row.position)
+    })
+}
+
 /// Reinstall the complete dynamic map for new snapshots. Legacy saves
 /// only contain changes to the template, including explicit empty cells.
 pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
@@ -100,6 +118,22 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
     if loaded.core_team_order.is_some() {
         crate::network::buildings::power::restore_saved_links(world);
     } else {
+        // Before full tile snapshots, damage on unedited map buildings
+        // lived in a separate origin list. Both the block and owner were
+        // checked against the template when restoring the base registry.
+        // A saved tile, even at the same origin, takes precedence.
+        for entry in &loaded.base_building_health {
+            let pos = entry.position;
+            if loaded.tiles.contains_key(&pos) {
+                continue;
+            }
+            let hp = world.base_buildings.get(&pos).map(|b| b.health);
+            if let Some(health) = hp {
+                if let Some(mut live) = world.tiles.get_mut(&pos) {
+                    live.health = health;
+                }
+            }
+        }
         crate::network::buildings::power::normalize_power_links(world);
     }
     crate::network::units::mining::reload_ores(world);
@@ -365,7 +399,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 || saved.wave_time < 0.0
                 || !saved.core_health.is_finite()
                 || !(0.0..=health_limit).contains(&saved.core_health)
-                || saved.base_building_health.len() > 4096
+                || !bounded_map_damage(&saved.base_building_health, map_width, map_height)
                 || saved
                     .base_building_health
                     .iter()

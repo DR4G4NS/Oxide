@@ -86,6 +86,14 @@ OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --shard maps --serv
 OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --previous --shard maps --server-jar .cache/mindustry/server-160.5.jar
 ```
 
+[CheckProjectors](tools/inspect/CheckProjectors.java) starts with twenty
+damaged targets restored in Rust from revision 14 `base_building_health`
+lists. The JAR follows their health, speed and boost timers over 3,840
+projector updates and reads 52 sync records. The Rust loader also tests
+versions 1 through 15 against replacements, deletions and a complete
+second save. Run
+`cargo test --locked --lib legacy_damage_updates damaged_map_entries mend_and_overdrive -- --test-threads=1`.
+
 [CheckSavedPlans](tools/inspect/CheckSavedPlans.java) compares the ten
 tables from `SaveVersion.writeContentHeader` byte for byte. Four inputs
 exercise V3 raw integers, repeated teams and positions, mixed TypeIO
