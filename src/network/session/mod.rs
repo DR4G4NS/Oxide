@@ -25,7 +25,6 @@ use crate::network::listener::encode_tile_config_frame;
 use crate::network::listener::encode_transfer_item_to_frame;
 use crate::network::listener::player_team;
 use crate::network::listener::request_block_snapshot_target;
-use crate::network::listener::respawn_session_player;
 use crate::network::listener::unit_control_allowed;
 use crate::network::listener::valid_client_noop_payload;
 use crate::network::listener::withdraw_items_to_player;
@@ -1623,39 +1622,29 @@ pub async fn handle_tcp(
                         "BuildingControlSelect before ConnectPacket",
                     )
                 })?;
-                // InputHandler.buildingControlSelect invokes the generated
-                // UnitBuildingControlSelect call (packet 140), then the
-                // building's onControlSelect. The core implementation clears
-                // the possessed unit and requests a fresh core unit.
+                use crate::network::wire::unit_control::select;
                 let build = decode_building_control_select(&payload)?;
-                match session_action_allowed(
-                    &admin,
-                    player,
-                    &connections,
-                    crate::state::administration::ActionType::BuildSelect,
-                    Some(build),
-                    None,
-                    None,
-                ) {
-                    Ok(true) if building_control_select_allowed(&world, player, build) => {
-                        let before = player.controlled_unit;
-                        broadcast(
-                            &connections,
-                            encode_unit_building_control_select_frame(player, before, build)?,
-                        );
-                        if let Some(old_unit_id) = respawn_session_player(player, &world) {
-                            broadcast_respawn(&connections, player, &world, Some(old_unit_id))?;
-                            world.persistence_dirty.store(true, Ordering::Relaxed);
+                if let Some(tile) = select::candidate(&world, player, build) {
+                    match session_action_allowed(
+                        &admin,
+                        player,
+                        &connections,
+                        crate::state::administration::ActionType::BuildSelect,
+                        Some(tile.position),
+                        None,
+                        None,
+                    ) {
+                        Ok(true) => {
+                            select::apply(&world, player, &tile, &connections)?;
                         }
-                    }
-                    Ok(true) => {}
-                    Ok(false) => {}
-                    Err(frame) => {
-                        writer.write_all(&frame).await?;
-                        return Err(Error::new(
-                            ErrorKind::ConnectionAborted,
-                            "kicked by anti-spam",
-                        ));
+                        Ok(false) => {}
+                        Err(frame) => {
+                            writer.write_all(&frame).await?;
+                            return Err(Error::new(
+                                ErrorKind::ConnectionAborted,
+                                "kicked by anti-spam",
+                            ));
+                        }
                     }
                 }
             }

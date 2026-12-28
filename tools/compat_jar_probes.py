@@ -978,6 +978,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
         ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SELECT_FIXTURES", [
+            "selecting_a_core_or_entering_a_payload_keeps_the_previous_unit_reference",
+        ], "CheckControlSelect", f"OK select build={target.build} cases=1296 filters=1107 selections=373 "
+           "spawns=189 despawns=27 passengers=130")
         fixture_probe(jar_path, tmp_path, "OXIDE_ORIGIN_FIXTURES", [
             "native_orphaned_avatars_despawn_but_regular_core_ship_types_resume",
             "assembler_spawn_clearance_uses_actual_unit_origin",

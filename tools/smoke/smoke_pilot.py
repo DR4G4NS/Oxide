@@ -18,6 +18,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--builder", action="store_true")
     mode.add_argument("--core-loss", action="store_true")
+    mode.add_argument("--select", action="store_true")
     mode.add_argument("--dock", action="store_true")
     mode.add_argument("--editor", action="store_true")
     mode.add_argument("--rounds", action="store_true")
@@ -33,14 +34,16 @@ def main():
     world.update(tiles=[tower], version=15, wave_time=10000)
     if args.editor:
         world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True))
-    if args.rounds:
+    if args.rounds or args.select:
         cores = []
-        for team, x, block, health in [(1, 40, 341, 6000.0), (5, 75, 343, 16000.0)]:
+        second = (1, 53, 339, 1100.0) if args.select else (5, 75, 343, 16000.0)
+        for team, x, block, health in [(1, 40, 341, 6000.0), second]:
             core = dict(team=team, position=(x << 16) | 100, block=block, health=health)
-            footprint = [(i << 16) | y for i in range(x-2, x+3) for y in range(98, 103)]
+            r = 1 if block == 339 else 2
+            footprint = [(i << 16) | y for i in range(x-r, x+r+1) for y in range(100-r, 101+r)]
             world["tiles"].append(dict(tower, **core, occupied=footprint))
             cores.append(dict(core, max_health=health))
-        world.update(core_health=6000.0, core_team_order=[1, 5], team_cores=cores)
+        world.update(core_health=6000.0, core_team_order=[1, 5] if args.rounds else [1], team_cores=cores)
     if args.dock:
         center = (40 << 16) | 100
         core = dict(team=1, position=center, block=343, health=16000.0)
@@ -79,7 +82,7 @@ stop"""
             dict(tower, block=431, position=switch, occupied=[switch], health=10.0, config=[10, 1]),
         ])
     save.write_text(json.dumps(world))
-    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor) else "sandbox", "--save-file", save]
+    command = [binary, "--port", str(args.port), "--no-tui", "--mode", "survival" if (args.dock or args.editor or args.select) else "sandbox", "--save-file", save]
     pilot = "previous" if args.simulation_version else "target"
     if args.simulation_version:
         command += ["--simulation-version", args.simulation_version]
@@ -99,8 +102,8 @@ stop"""
                     cmd.append("rounds")
                 if args.editor:
                     cmd.append("editor")
-                if args.dock:
-                    cmd.append("dock")
+                if args.dock or args.select:
+                    cmd.append("dock" if args.dock else "select")
                 if args.builder:
                     cmd.append("builder")
                 if args.core_loss:
@@ -152,11 +155,12 @@ stop"""
                     evidence.add(m[1])
                     print(text.strip(), flush=True)
                     continue
-                if args.dock:
-                    m = re.search(rf"SMOKE_OK dock client={re.escape(build)} owner={pilot} "
-                                  r"old=(-?\d+) new=(-?\d+) incite ticks=(\d+) blocks=(\d+) spawns=0", text)
+                if args.dock or args.select:
+                    action, ship, spawns = ("dock", "incite", 0) if args.dock else ("select", "alpha", 1)
+                    m = re.search(rf"SMOKE_OK {action} client={re.escape(build)} owner={pilot} "
+                                  rf"old=(-?\d+) new=(-?\d+) {ship} ticks=(\d+) blocks=(\d+) spawns={spawns}", text)
                     if not m or m[1] == m[2] or int(m[3]) <= 360 or int(m[4]) == 0:
-                        raise RuntimeError(f"incomplete docking trace for {build}")
+                        raise RuntimeError(f"incomplete {action} trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)
                     continue

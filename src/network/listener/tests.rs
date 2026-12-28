@@ -13322,28 +13322,18 @@ fn unit_control_requires_friendly_alive_ai_unit_and_possession_rule() {
         turret_position
     ));
 
-    // BuildingControlSelect back to a friendly core requires the player unit
-    // (BlockUnit possession cannot core-respawn per official canControlSelect).
+    // A turret with a player controller is a player unit for CoreBuild.
+    // The team and the presence of the old building still matter.
     let core_position = (61 << 16) | 100;
     let mut core = erekir_like_tile(core_position, 339);
     core.team = 5;
     world.tiles.insert(core_position, core);
-    assert!(!building_control_select_allowed(
-        &world,
-        &team5,
-        core_position
-    ));
+    assert!(can_select_core(&world, &team5, core_position));
+    world.tiles.remove(&turret_position);
+    assert!(!can_select_core(&world, &team5, core_position));
     team5.controlled_unit = ControlledUnit::Core;
-    assert!(building_control_select_allowed(
-        &world,
-        &team5,
-        core_position
-    ));
-    assert!(!building_control_select_allowed(
-        &world,
-        &team1,
-        core_position
-    ));
+    assert!(can_select_core(&world, &team5, core_position));
+    assert!(!can_select_core(&world, &team1, core_position));
     let frame =
         encode_unit_building_control_select_frame(&team5, team5.controlled_unit, core_position)
             .unwrap();
@@ -21968,6 +21958,11 @@ fn best_core_equal_size_equal_distance_preserves_registration_order() {
     );
 }
 
+fn can_select_core(world: &DynamicWorld, player: &SessionPlayer, position: i32) -> bool {
+    crate::network::wire::unit_control::select::candidate(world, player, position)
+        .is_some_and(|tile| tile.team == player_team(world, player) && is_core_block(tile.block))
+}
+
 #[test]
 fn building_control_select_when_possession_disabled_accepts_only_best_core() {
     let (mut world, _, _, _) = legacy_weapons_test_world();
@@ -21978,8 +21973,8 @@ fn building_control_select_when_possession_disabled_accepts_only_best_core() {
     let mut player = player();
     player.x = 400.0;
     player.y = 400.0;
-    assert!(building_control_select_allowed(&world, &player, foundation));
-    assert!(!building_control_select_allowed(&world, &player, shard));
+    assert!(can_select_core(&world, &player, foundation));
+    assert!(!can_select_core(&world, &player, shard));
 }
 
 #[test]
@@ -21992,14 +21987,8 @@ fn building_control_select_rejects_non_best_core() {
     let mut player = player();
     player.x = 13.0;
     player.y = 13.0;
-    assert!(!building_control_select_allowed(
-        &world, &player, near_shard
-    ));
-    assert!(building_control_select_allowed(
-        &world,
-        &player,
-        far_nucleus
-    ));
+    assert!(!can_select_core(&world, &player, near_shard));
+    assert!(can_select_core(&world, &player, far_nucleus));
 }
 
 #[test]
@@ -22017,14 +22006,14 @@ fn best_core_multi_core_regression() {
     )
     .unwrap();
     assert_eq!(best, acropolis);
-    assert!(building_control_select_allowed(&world, &player, acropolis));
-    assert!(!building_control_select_allowed(&world, &player, citadel));
+    assert!(can_select_core(&world, &player, acropolis));
+    assert!(!can_select_core(&world, &player, citadel));
     world.wave_rules.write().possession_allowed = true;
-    assert!(building_control_select_allowed(&world, &player, citadel));
+    assert!(can_select_core(&world, &player, citadel));
 }
 
 #[test]
-fn building_control_select_rejects_block_unit_core_respawn() {
+fn building_control_select_rejects_missing_block_unit_core_respawn() {
     let (mut world, _, _, _) = legacy_weapons_test_world();
     world.wave_rules.write().possession_allowed = true;
     let core_position = core_tile_at(&mut world, 1, 40, 40, 340);
@@ -22032,17 +22021,9 @@ fn building_control_select_rejects_block_unit_core_respawn() {
     player.x = 320.0;
     player.y = 320.0;
     player.controlled_unit = ControlledUnit::Building((50 << 16) | 100);
-    assert!(!building_control_select_allowed(
-        &world,
-        &player,
-        core_position
-    ));
+    assert!(!can_select_core(&world, &player, core_position));
     player.controlled_unit = ControlledUnit::Core;
-    assert!(building_control_select_allowed(
-        &world,
-        &player,
-        core_position
-    ));
+    assert!(can_select_core(&world, &player, core_position));
 }
 
 #[test]

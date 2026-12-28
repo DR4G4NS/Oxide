@@ -16,6 +16,8 @@ use crate::network::world::*;
 use dashmap::DashMap;
 
 use super::*;
+mod pilot;
+pub(crate) use pilot::embark;
 mod technology;
 pub(crate) use technology::{accepts_upgrade, choose_initial_plan};
 
@@ -1054,6 +1056,16 @@ fn within_entry_range(world: &DynamicWorld, unit: &EnemyUnit, t: &DynamicTile) -
     }
 }
 
+fn can_enter(world: &DynamicWorld, t: &DynamicTile, unit: &EnemyUnit) -> bool {
+    !unit.spawned_by_core
+        && unit_allowed_in_payloads(unit.unit_type)
+        && t.payload.is_none()
+        && entry_destination(t, unit)
+        && (reconstructor_recipe(t.block).is_none()
+            || accepts_upgrade(world, t, unit.unit_type, true))
+        && within_entry_range(world, unit, t)
+}
+
 /// CommandAI checks canControlSelect and the same acceptPayload used by
 /// the cargo transport. The active order becomes move before the unit is
 /// serialized inside its holder.
@@ -1102,14 +1114,7 @@ pub(crate) fn admit(
     let Some(t) = dynamic_at(world, pos.unwrap_or_else(|| unit_tile_position(&unit))) else {
         return false;
     };
-    if !entry_destination(&t, &unit)
-        || t.payload.is_some()
-        || (reconstructor_recipe(t.block).is_some()
-            && !accepts_upgrade(world, &t, unit.unit_type, true))
-        || !unit_allowed_in_payloads(unit.unit_type)
-        || unit.spawned_by_core
-        || !within_entry_range(world, &unit, &t)
-    {
+    if !can_enter(world, &t, &unit) {
         return false;
     }
     unit.authority = UnitAuthority::Command;

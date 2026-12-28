@@ -47,10 +47,9 @@ pub(crate) use client_snapshot::{
 };
 pub(crate) mod unit_control;
 pub(crate) use unit_control::{
-    apply_unit_control, building_control_select_allowed, encode_unit_building_control_select_frame,
-    encode_unit_despawn_frame, encode_unit_reference, is_controllable_block,
-    request_block_snapshot_target, resolve_controllable_building, unit_control_allowed,
-    SnapshotTarget,
+    apply_unit_control, encode_unit_building_control_select_frame, encode_unit_despawn_frame,
+    encode_unit_reference, is_controllable_block, request_block_snapshot_target,
+    resolve_controllable_building, unit_control_allowed, SnapshotTarget,
 };
 pub(crate) mod bootstrap;
 pub(crate) use bootstrap::{

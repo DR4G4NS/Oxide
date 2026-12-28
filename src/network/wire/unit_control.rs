@@ -215,41 +215,7 @@ pub(crate) fn encode_unit_despawn_frame(
     frame_generated_packet(UNIT_DESPAWN_PACKET_ID, &payload, false)
 }
 
-pub(crate) fn building_control_select_allowed(
-    world: &DynamicWorld,
-    player: &SessionPlayer,
-    position: i32,
-) -> bool {
-    let team = player_team(world, player);
-    let (origin, block) = if let Some(tile) = dynamic_at(world, position).filter(|tile| {
-        tile.team == team
-            && tile.block != 0
-            && (is_core_block(tile.block) || is_controllable_block(tile.block))
-    }) {
-        (tile.position, tile.block)
-    } else if let Some(building) = base_building_at(world, position).filter(|building| {
-        building.team == team
-            && building.health > 0.0
-            && (is_core_block(building.block) || is_controllable_block(building.block))
-    }) {
-        (building.position, building.block)
-    } else {
-        return false;
-    };
-    // Official Build.canControlSelect: CoreBlock requires unit.isPlayer().
-    if is_core_block(block) && player.controlled_unit != ControlledUnit::Core {
-        return false;
-    }
-    let possession_allowed = world.wave_rules.read().possession_allowed;
-    if possession_allowed {
-        return true;
-    }
-    let best_core_pos = best_core_position_for_team(world, team, player.x, player.y);
-    match best_core_pos {
-        Some(pos) => pos == origin,
-        None => false,
-    }
-}
+pub(crate) mod select;
 
 pub(crate) fn best_core_position_for_team(
     world: &DynamicWorld,

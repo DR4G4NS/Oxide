@@ -327,8 +327,19 @@ pub(crate) fn request(world: &DynamicWorld, player: &mut SessionPlayer) -> Optio
     if state.dead {
         return None;
     }
-    let spawn = best_team_core(world, state.team, player.x, player.y)
-        .and_then(|core| spawn_kind(world, core).map(|kind| (core, kind)));
+    let core = best_team_core(world, state.team, player.x, player.y);
+    request_at(world, player, state, core)
+}
+
+/// BuildingControlSelect asks the chosen core. UnitClear uses bestCore.
+/// Both requests clear the previous controller even in an incompatible environment.
+pub(crate) fn request_at(
+    world: &DynamicWorld,
+    player: &mut SessionPlayer,
+    state: PlayerCombatState,
+    core: Option<TeamCore>,
+) -> Option<i32> {
+    let spawn = core.and_then(|core| spawn_kind(world, core).map(|kind| (core, kind)));
     if let Some((core, kind)) = spawn {
         return Some(install(
             world,

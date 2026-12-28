@@ -1,0 +1,90 @@
+//! A player entering a payload block relinquishes control. Unlike a
+//! commanded entry, onControlSelect does not call handlePayload.
+use super::*;
+
+pub(crate) fn embark(world: &DynamicWorld, p: &mut SessionPlayer, t: &DynamicTile) -> bool {
+    let ControlledUnit::Standard(id) = p.controlled_unit else {
+        return false;
+    };
+    let Some(body) = world.enemies.get(&id).map(|u| u.clone()) else {
+        return false;
+    };
+    let driver = UnitAuthority::Player { player_id: p.id };
+    if body.authority != driver || body.health <= 0. || !can_enter(world, t, &body) {
+        return false;
+    }
+    let authority = default_unit_authority(world, &body);
+    let (team, kind, x, y, elevation) = (body.team, body.unit_type, body.x, body.y, body.elevation);
+    if !front_accepts_payload(world, t, t, &CarriedPayload::Unit(body)) {
+        return false;
+    }
+    // Keep the old ID for the call being broadcast. The payload has its
+    // own identity before it can be dumped back into the entity group.
+    let Some((_, original)) = world.enemies.remove_if(&id, |_, u| {
+        u.authority == driver
+            && u.health > 0.
+            && u.team == team
+            && u.unit_type == kind
+            && u.x == x
+            && u.y == y
+            && u.elevation == elevation
+            && !u.spawned_by_core
+    }) else {
+        return false;
+    };
+    let Some(mut target) = world.tiles.get_mut(&t.position).filter(|v| {
+        v.identity() == t.identity()
+            && v.team == t.team
+            && v.block == t.block
+            && v.payload.is_none()
+    }) else {
+        world.enemies.insert(id, original);
+        return false;
+    };
+    // Use the live body so a concurrent damage or inventory update
+    // between admission and removal cannot be undone by an old snapshot.
+    let mut held = original;
+    held.authority = authority;
+    held.id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    if held.authority == UnitAuthority::Command {
+        let command = p
+            .last_command
+            .filter(|&c| crate::network::decoders::unit_allows_command(held.unit_type, c))
+            .unwrap_or_else(|| default_unit_command(held.unit_type));
+        held.stored_order = Some(Box::new(fresh_command_order(held.id, command)));
+    }
+    let angle = held.rotation;
+    target.payload = Some(Box::new(CarriedPayload::Unit(held)));
+    if matches!(t.block, 398..=401) {
+        if matches!(t.block, 399 | 401) {
+            target.stored_amount = i32::from(target.rotation) + 1;
+        }
+    } else {
+        let (cx, cy) = building_center(target.position, target.block);
+        let half = unit_block_half(t.block);
+        set_pay_vector(
+            &mut target,
+            (x - cx).clamp(-half, half),
+            (y - cy).clamp(-half, half),
+        );
+        target.payload_rotation = angle;
+        if is_unit_payload_block(target.block) {
+            target.stored_amount = i32::from(kind) + 1;
+        } else if matches!(t.block, 404 | 405) {
+            let mut motion = Motion::get(&target);
+            motion.inbound = true;
+            motion.store(&mut target);
+        }
+    }
+    drop(target);
+    world.unregister_unit_group(id);
+    detach_unit_control(world, id);
+    if let Some(current) = world
+        .player_sessions
+        .get(&p.unit_id)
+        .filter(|v| v.id == p.id)
+    {
+        *p = current.clone();
+    }
+    true
+}

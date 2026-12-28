@@ -14,11 +14,11 @@ import mindustry.world.blocks.storage.CoreBlock;
 
 /** Same live player as seen by the pilot and by the peer dismantling its tower. */
 final class SmokePilot {
-    private static final int SITE=(45<<16)|100, CORE=(40<<16)|100;
+    private static final int SITE=(45<<16)|100, CORE=(40<<16)|100, SHARD=(53<<16)|100;
     private final Path folder;
     private final String me,peer,pilot;
-    private final boolean owner,builder,loss,returning,dock,editor;
-    private int forwarded;
+    private final boolean owner,builder,loss,returning,dock,editor,select;
+    private int forwarded,selections;
     final boolean rounds;
     private int round,seen,pvpTeam,expected,previousHull,liveHull;
     private int blocks;
@@ -41,6 +41,7 @@ final class SmokePilot {
         returning=args.length>4 && args[4].equals("return");
         rounds=args.length>4 && args[4].equals("rounds");
         dock=args.length>4 && args[4].equals("dock");
+        select=args.length>4 && args[4].equals("select");
         editor=args.length>4 && args[4].equals("editor");
         loss=returning || args.length>4 && args[4].equals("loss");
         builder=args.length>4 && args[4].equals("builder");
@@ -66,7 +67,18 @@ final class SmokePilot {
             notifyAll();
             return true;
         }
-        if((dock && replacement!=0) || (editor && post>0)){
+        if(select && packet instanceof UnitBuildingControlSelectCallPacket changed){
+            try{
+                changed.handled();
+                if(spawns!=1 || ++selections!=1 || !(changed.unit instanceof BlockUnitc source) ||
+                   source.tile()==null || source.tile().pos()!=SITE ||
+                   changed.build==null || changed.build.pos()!=SHARD)
+                    throw new AssertionError("expected a spawn followed by Duo to Shard");
+            }catch(Throwable e){problem=e;}
+            notifyAll();
+            return true;
+        }
+        if(((dock || select) && replacement!=0) || (editor && post>0)){
             try{
                 if(packet instanceof StateSnapshotCallPacket state){
                     state.handled();
@@ -131,7 +143,7 @@ final class SmokePilot {
         if(!ready||!claimed)return;
         try{
             packet.handled();
-            int spawnSite=rounds && expected==5?(75<<16)|100:CORE;
+            int spawnSite=select?SHARD:rounds && expected==5?(75<<16)|100:CORE;
             if(packet.player==null||packet.player.id!=watch||packet.tile==null||packet.tile.pos()!=spawnSite)
                 throw new AssertionError("wrong core or player in respawn packet at "+packet.tile+" for "+packet.player);
             spawns++;
@@ -216,14 +228,17 @@ final class SmokePilot {
                 if(ship==null||ship.id!=current.id||!ship.spawnedByCore)throw new AssertionError("invalid player reference");
                 last=ship.type.name+" id="+ship.id+" at="+ship.x+","+ship.y;
                 if(!claimed){
+                    if(select && ship.type!=mindustry.content.UnitTypes.gamma)
+                        throw new AssertionError("expected the larger starting core "+last);
                     if(dock && ship.type!=mindustry.content.UnitTypes.incite)
                         throw new AssertionError("wrong initial ship "+last);
                     original=ship.id;
                     started=true;
                 }else if(ship.id!=original){
-                    if(ship.type!=((CoreBlock)Vars.world.tile(CORE).block()).unitType ||
+                    int target=select?SHARD:CORE;
+                    if(ship.type!=((CoreBlock)Vars.world.tile(target).block()).unitType ||
                         ship.health!=ship.type.health || ship.stack.amount!=0 ||
-                        !ship.within(Vars.world.tile(dock?SITE:CORE).build,dock?0.1f:8f))
+                        !ship.within(Vars.world.tile(dock?SITE:target).build,dock?0.1f:8f))
                         throw new AssertionError("invalid replacement "+last);
                     if(replacement!=0&&replacement!=ship.id)throw new AssertionError("changed ship twice");
                     replacement=ship.id;
@@ -331,6 +346,23 @@ final class SmokePilot {
             }
             if(problem!=null||!client.isConnected())throw new AssertionError("failed to reload",problem);
             System.out.println("SMOKE_OK rounds client="+Version.buildString()+" pvp="+pvpTeam+" survival="+expected+" resets="+round);
+            return;
+        }
+        if(select){
+            if(owner){
+                var action=new BuildingControlSelectCallPacket();
+                action.build=Vars.world.build(SHARD);
+                client.sendTCP(action);
+            }
+            until("spawn in the smaller core",()->replacement!=0 && selections==1);
+            meet("selected");
+            if(owner)stale(client,1);
+            until("selected core across a normal sync",()->elapsed>361 && blocks>0 && post>10);
+            meet("checked");
+            if(!client.isConnected()||spawns!=1||selections!=1||waiting!=0||problem!=null)
+                throw new AssertionError("invalid core selection",problem);
+            System.out.println("SMOKE_OK select client="+Version.buildString()+" owner="+pilot+
+                " old="+original+" new="+replacement+" alpha ticks="+(int)elapsed+" blocks="+blocks+" spawns="+spawns);
             return;
         }
         if(dock){

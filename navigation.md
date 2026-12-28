@@ -486,6 +486,16 @@ three assemblers. [CheckUnitEntry](tools/inspect/CheckUnitEntry.java)
 distinguishes both origins in 26,448 attempts to enter a payload block.
 The JAR accepts 1,757. The routes to entry cover 1,907 movement steps.
 
+### Explicit core selection and payload entry
+
+[CheckControlSelect](tools/inspect/CheckControlSelect.java) runs the generated
+server handler with 24 buildings, nine pilot states and six scenarios.
+It compares the action filter, the exact order and bytes of all three
+outbound calls, the previous unit, the new avatar or the carried body and
+its offset. The 1,296 attempts include team, range, environment and possession
+checks. The Rust test is
+`cargo test --locked --lib selecting_a_core_or_entering -- --test-threads=1`.
+
 ## Client prediction
 
 Rust tests prove the properties they exercise. They do not by themselves prove
@@ -518,6 +528,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Replace an open or unconfirmed session across patches | `python3 tools/smoke/smoke_reconnect.py` | [Reconnect test](tools/smoke/smoke_reconnect.py) |
 | Paused shutdown, restart, signals and failed writes | `python3 tools/smoke/smoke_shutdown.py` | [Shutdown test](tools/smoke/smoke_shutdown.py) |
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
+| Switch from a Duo to a chosen Shard with a Nucleus still alive, check the old ID and one new Alpha | `python3 tools/smoke/smoke_pilot.py 6627 --select` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckControlSelect.java](tools/inspect/CheckControlSelect.java) |
 | Lose the last core, exit while piloting, rejoin without an avatar, restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
 | Release a turret and observe one new Incite at the tower for over 360 ticks and a periodic tower snapshot | `python3 tools/smoke/smoke_pilot.py 6624 --dock` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Change team while controlling a Duo in the editor and observe the transfer through a periodic block snapshot | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |
