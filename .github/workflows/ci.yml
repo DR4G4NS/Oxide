@@ -42,6 +42,7 @@ jobs:
           "$RUNNER_TEMP/actionlint"
       - run: cargo fmt --all -- --check
       - run: python3 tools/compat_selftest.py
+      - run: python3 -m unittest discover -s tools/bench
       - run: python3 tools/mindustry_manifest.py
       - run: cargo test --locked --quiet --manifest-path tools/dashmap_guard/Cargo.toml -- --test-threads=1
       # Includes the architecture self-tests and the strict DashMap scan.

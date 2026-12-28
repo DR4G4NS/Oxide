@@ -1,0 +1,70 @@
+"""The benchmark must reject incomplete or unrepresentative measurements."""
+import unittest
+import zlib
+from types import SimpleNamespace
+
+from bench import distribution, fixed_map, parse_clients, resources
+
+
+DATA = """MAP 500 500 126 93 true
+SITES 123,93 129,93
+JOIN_US [10000, 50000]
+RTT_US [1000, 1500, 2000, 5000]
+TPS [59, 60]
+RESULT 8192 32768 8100 0
+BOT 0 80 20 8 2 2 3 1 4 4 300000 true
+BOT 1 80 20 8 2 3 4 2 4 4 900000 true
+"""
+BUILD = SimpleNamespace(workload="build", duration=8, hz=10)
+
+
+class BenchTest(unittest.TestCase):
+    def test_benchmark_map_keeps_world_regions_and_other_tags(self):
+        for version, original in [(4, {}), (5, {b"genfilters": b"[{class:scatter}]"})]:
+            tags = {b"name": b"Original", b"mapname": b"\xc0\x80", **original}
+            head = b"MSAV" + version.to_bytes(4)
+            meta = len(tags).to_bytes(2) + b"".join(
+                len(field).to_bytes(2) + field for t in tags.items() for field in t)
+            payload = zlib.compress(head + len(meta).to_bytes(4) + meta + b"world data")
+            fixed = zlib.decompress(fixed_map(payload))
+            self.assertEqual(fixed[:8], head)
+            self.assertEqual(fixed[12+int.from_bytes(fixed[8:12]):], b"world data")
+            self.assertIn(b"genfilters\0\x02[]", fixed)
+            self.assertIn(b"mapname\0\x02\xc0\x80", fixed)
+            self.assertIn(b"BenchArena", fixed)
+            self.assertEqual(int.from_bytes(fixed[12:14]), 3)
+
+    def test_cpu_uses_the_whole_interval_and_all_threads(self):
+        result = resources([(4, 10, 12), (5, 10.5, 18), (8, 16, 11)])
+        self.assertEqual(result["cpu_pct"], 150)
+        self.assertEqual(result["rss_mib"]["max"], 18)
+        self.assertEqual(result["measured_sec"], 4)
+
+    def test_nearest_rank_and_unit_conversions(self):
+        self.assertEqual(distribution(range(1, 101))["p95"], 95)
+        self.assertEqual(distribution([1, 2])["p50"], 1)
+        result = parse_clients(DATA, BUILD, 2)
+        self.assertEqual(result["pings"], 16)
+        self.assertEqual(result["replies"], 4)
+        self.assertEqual(result["tps"]["mean"], 59.5)
+        self.assertEqual(result["max_state_gap_ms"], 900)
+        self.assertEqual(result["join_ms"]["mean"], 30)
+        self.assertEqual(result["rtt_ms"]["p95"], 5)
+        self.assertEqual(result["places"], 4)  # broadcasts reported once
+        self.assertEqual(result["upload_kib_s"], 1)
+        self.assertEqual(result["download_kib_s"], 4)
+        self.assertNotIn("RTT_US", result)
+
+    def test_failed_samples_never_become_a_successful_pair(self):
+        for old, new in [
+                ("129,93", "123,93"), ("500 500 126 93 true", "500 500 126 93 false"),
+                ("900000 true", "900000 false"), ("80 20", "79 20"), ("4 4 900000", "0 4 900000"),
+                ("TPS [59, 60]", "TPS [59]"), ("8100 0", "1000100 0"), ("RTT_US", "MISSING"),
+                ("1000, 1500", "1000"), ("BOT 1", "BOT 0")]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                parse_clients(DATA.replace(old, new), BUILD, 2)
+
+    def test_idle_has_no_build_acknowledgements(self):
+        idle = SimpleNamespace(workload="idle", duration=8, hz=10)
+        raw = DATA.replace("80 20", "80 0").replace("4 4 300000", "0 0 300000").replace("SITES", "IDLE")
+        self.assertEqual(parse_clients(raw, idle, 2)["places"], 0)

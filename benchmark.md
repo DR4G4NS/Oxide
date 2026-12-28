@@ -1,131 +1,75 @@
-# Benchmark: Java 159.7 vs Oxide
+# Comparing Oxide and the official headless server
 
-Reproducible measurement of the same harness against:
+[bench.py](tools/bench/bench.py) measures the same local clients, map,
+workload and snapshot setting against the two servers, one process at a
+time. The 159.7 results in earlier revisions used different waves, UUID
+widths and build sites. They are unsuitable as a performance baseline.
 
-- **Rust:** `target/release/oxide` from this repository
-- **Java:** official v159.7 `server-release.jar` (`tools/bench/server-release-159.7.jar`, not committed)
+## Reproduction
 
-| | |
-|---|---|
-| generated_utc | `2026-08-21T01:52:53Z` |
-| harness | `tools/bench/bench_workload_suite.sh` + `tools/bench/BenchLoadN.java` |
-| workload | `build`: ClientSnapshot place copper-wall → shoot → break |
-| map / mode | maze survival @ 60 TPS |
-| window | duration 25 s, warmup 5 s, snapshot_hz 10 |
-| scales | 10, 100, 500 players |
-| raw artifacts | `target/bench-workload-full/comparison.json` (local, untracked) |
-
-The tables below record that run (join_ms, rss_mb, construct rx, UPS/FPS). The raw JSON is a local, untracked artifact; a new run produces new measurements, not a verification of those historical bytes.
-
-## How to read this (fidelity)
-
-This is **not** “identical simulation, two languages”:
-
-1. **Different enemy pressure.** Rust injects `waves` + `spawn dagger/crawler/flare` (peak ~120–180). Java uses `runwave` (status peaked around ~23 enemies in these runs).
-2. **Build ACKs.** Both sides receive the same build/break/shoot TX. Rust returns `BeginPlace` / `ConstructFinish` / `DeconstructFinish` / `UnitDeath` to the load clients. Headless Java did **not** show those Call packets on this harness (`rx = 0`). That is a harness observability gap, not proof that Java ignored the plans.
-3. **UUID.** `--uuid-bytes 16` against Rust (official write is 16 + CRC) and `8` against Java (`ConnectPacket.read` skips CRC).
-4. **Low Java CPU% with 1 FPS at 500 players** means the simulation loop is starved, not that Java is cheaper.
-5. At 500 players, ping rises to ~1.7–2.3 s avg on both sides; joins remain 500/500.
-
-Reproduce:
+Use Linux with procfs, taskset, JDK 17, Python 3.11+ and the Rust toolchain.
+Run from the repository root. The [pins](compat/current.toml) select and
+verify the desktop and server JARs for each profile.
 
 ```bash
-# desktop 159.7 JAR + server-release.jar 159.7
-export MINDUSTRY_DESKTOP_JAR=/path/to/159.7.jar
-export MINDUSTRY_SERVER_JAR=/path/to/server-release.jar
-SCALES="10 100 500" DURATION_SEC=25 bash tools/bench/bench_workload_suite.sh
+python3 tools/fetch_current_mindustry.py
+python3 tools/fetch_current_mindustry.py --server
+python3 tools/fetch_current_mindustry.py --previous
+python3 tools/fetch_current_mindustry.py --server --previous
+python3 -m unittest discover -s tools/bench
+python3 tools/bench/bench.py --players 8 32 --map archipelago --duration 60
+python3 tools/bench/bench.py --previous --players 8 32 --map archipelago --duration 60
 ```
 
-Cheap smoke scale: `SCALES=10 DURATION_SEC=15`.
+Use `--workload idle` for stationary input, `--map maze` for 256 × 256,
+`--interval 200` for the official state interval and `--trials 2` to
+reverse the order of a pair on the second trial. The default is 50 ms on
+both servers. A trial needs a new output directory. With no `--out`, the
+script creates one below `target/`. Use `--no-build` only after building
+`cargo build --locked --release --bin oxide` at the measured revision.
 
-After the tools were reorganized, a shorter 10-player run (12 s) reproduced the same qualitative result (Rust ~15 MB vs Java ~280 MB; Java construct rx still 0). The published table below is still the 25 s full suite.
+The original shell entry points still accept `DURATION_SEC`, `WARMUP_SEC`,
+`SNAPSHOT_HZ` and `OUT_DIR`. Use `SCALES="8 32"` on
+`tools/bench/bench_workload_suite.sh` or `PLAYERS=8` on
+`tools/bench/bench_e2e_compare.sh`. Both start their own isolated servers.
+Use an isolated machine. Both servers listen on a temporary game port and
+the clients connect to loopback.
 
-## Verdict
+## Workload and measurements
 
-| Scale | Winner (memory) | Winner (join) | Simulation under load |
-|------:|-----------------|---------------|------------------------|
-| 10 | **Rust** (~15 MB vs ~280 MB) | **Rust** | Both hold ~60 UPS/FPS |
-| 100 | **Rust** (avg 23.4 MB vs 347.4 MB) | **Rust** | Rust 60 UPS; Java ~57 FPS |
-| 500 | **Rust** (avg 65.2 MB vs 430.9 MB) | **Rust** (~6× faster avg join) | Rust ~33 UPS; **Java collapses to 1 FPS** |
-
-## Summary table
-
-| players | server | joined | join_ms avg/p95 | rss_mb avg/max | steady_cpu% avg/max | sim (UPS/FPS) | enemies | construct/deconstruct rx | unit_deaths |
-|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 10 | rust | 10/10 | 6.6 / 31 | 14.7 / 15.3 | 1.3 / 1.6 | 60.0 | 121 | 250/210 | 40 |
-| 10 | java | 10/10 | 30.2 / 108 | 278.6 / 283.3 | 0.5 / 1.1 | 61 | 23 | 0/0 | 0 |
-| 100 | rust | 100/100 | 4.2 / 5 | 23.4 / 24.3 | 23.1 / 29.1 | 60.0 | 153 | 42506/37100 | 2500 |
-| 100 | java | 100/100 | 12.1 / 39 | 347.4 / 385.1 | 1.2 / 2.6 | 57 | 23 | 0/0 | 0 |
-| 500 | rust | 500/500 | 20.2 / 47 | 65.2 / 101.2 | 55.1 / 60.0 | 33.4 | 178 | 67289/2 | 0 |
-| 500 | java | 500/500 | 119.6 / 523 | 430.9 / 512.6 | 4.4 / 9.3 | 1 | 23 | 0/0 | 0 |
-
-At 500 players, Rust `still_connected=481` at window end (UPS 33); Java keeps 500 connected at 1 FPS.
-
-## Scale 10
-
-#### RUST — 10 players
-- joined: **10/10** (confirmed=10, kicked=0, still_connected=10)
-- join_ms: avg=6.6 p50=4 p95=31 p99=31 max=31
-- ping_rtt_ms: avg=0.2 max=2 samples=2990
-- workload tx: build_snap=1120 break_snap=980 shoot_snap=690
-- workload rx: begin_place=240 construct_finish=250 begin_break=210 deconstruct_finish=210 unit_death=40 bullets=15929
-- traffic: snapshots_tx=3000 entity_rx=126318 state_rx=6060 packets_rx=160124
-- rss_mb: avg=14.7 p50=15.1 p95=15.3 max=15.3
-- steady_cpu_pct: avg=1.3 max=1.6
-- threads: avg=36 max=36
-- develop: ups_last=60.0 ups_min=59.9 tick_avg_us=928 enemies_max=121 rss_mb=15
-
-#### JAVA — 10 players
-- joined: **10/10**
-- join_ms: avg=30.2 p50=12 p95=108 max=108
-- ping_rtt_ms: avg=8.6 max=18 samples=2989
-- workload tx: build_snap=1120 break_snap=980 shoot_snap=689
-- workload rx: construct/deconstruct/deaths/bullets = 0 (harness)
-- traffic: snapshots_tx=2999 entity_rx=4829 state_rx=1501 packets_rx=15039
-- rss_mb: avg=278.6 max=283.3
-- steady_cpu_pct: avg=0.5 max=1.1
-- status: fps_last=61 fps_min=47 heap_mb=103 enemies=23
-
-## Scale 100
-
-#### RUST — 100 players
-- joined: **100/100**
-- join_ms: avg=4.2 p50=4 p95=5 max=38
-- ping_rtt_ms: avg=2.4 max=59 samples=29900
-- workload tx: build_snap=11200 break_snap=9800 shoot_snap=6900
-- workload rx: begin_place=40863 construct_finish=42506 begin_break=37100 deconstruct_finish=37100 unit_death=2500 bullets=187415
-- traffic: snapshots_tx=30000 entity_rx=8594176 packets_rx=9113583
-- rss_mb: avg=23.4 max=24.3
-- steady_cpu_pct: avg=23.1 max=29.1
-- develop: ups_last=60.0 ups_min=59.2 tick_avg_us=1890 enemies_max=153
-
-#### JAVA — 100 players
-- joined: **100/100**
-- join_ms: avg=12.1 p50=7 p95=39 max=124
-- ping_rtt_ms: avg=10.9 max=54 samples=29899
-- workload tx: build_snap=11200 break_snap=9800 shoot_snap=6899
-- rss_mb: avg=347.4 max=385.1
-- steady_cpu_pct: avg=1.2 max=2.6
-- status: fps_last=57 fps_min=44 heap_mb=166 enemies=23
-
-## Scale 500
-
-#### RUST — 500 players
-- joined: **500/500** (still_connected=481 at cutoff)
-- join_ms: avg=20.2 p50=18 p95=47 max=84
-- ping_rtt_ms: avg=2279.8 max=15998 samples=5420
-- workload tx: build_snap=54623 break_snap=47790 shoot_snap=33144
-- workload rx: begin_place=19776 construct_finish=67289 begin_break=54 deconstruct_finish=2 unit_death=0 bullets=525253
-- traffic: snapshots_tx=145788 entity_rx=26775971 packets_rx=27636262
-- rss_mb: avg=65.2 max=101.2
-- steady_cpu_pct: avg=55.1 max=60.0
-- develop: ups_last=33.4 ups_min=29.2 tick_avg_us=17145 enemies_max=178 rss_mb=100
-
-#### JAVA — 500 players
-- joined: **500/500** (still_connected=500)
-- join_ms: avg=119.6 p50=26 p95=523 max=850
-- ping_rtt_ms: avg=1683.9 max=2271 samples=8472
-- workload tx: build_snap=55737 break_snap=49000 shoot_snap=34332
-- rss_mb: avg=430.9 max=512.6
-- steady_cpu_pct: avg=4.4 max=9.3
-- status: fps_last=1 fps_min=1 heap_mb=104 enemies=23
+* Each process gets a fresh directory. Servers use the same one or two
+  logical CPUs. The [load generator](tools/bench/BenchLoadN.java) runs on
+  disjoint CPUs and uses the selected release's desktop ArcNet serializer.
+  Each client has a distinct eight-byte UUID. Both servers get the same
+  player limit and disable only the per-IP UUID change cap for this run.
+* The desktop and headless copies of the map must match. The harness gives
+  each server an identical local copy named BenchArena. Setting the map's
+  `genfilters` to `[]` prevents random decorations from changing the
+  build sites. All regions following the metadata remain byte-for-byte
+  intact. The first client also compares a digest of every received floor,
+  overlay and block, the spawn and all work sites between the two runs.
+* Sandbox keeps automatic waves off. Clients send 10 UDP snapshots per
+  second and keep their authoritative spawn position. The four-second
+  cycle places a copper wall on each client's distinct cell, fires, breaks
+  the wall and idles. Warm-up uses complete cycles only. One TCP ping per
+  client per second measures application RTT. Each client counts placements
+  and demolitions broadcast by the server. Counts in the summary use one
+  observer to avoid counting a single building once per recipient.
+* The measurement window starts after streaming, confirmation and warm-up.
+  CPU is process user plus system time over wall time. 100% means one
+  logical CPU. RSS samples at roughly 1 Hz include JVM runtime and heap for
+  Java. TPS comes from the first client's unsigned `StateSnapshot.tps`
+  (headless FPS for Java). Equal configured intervals can give different
+  observed rates because the Java check runs on game updates.
+* Join time runs from opening the connection through receipt of the last
+  world chunk. RTT uses the matching echoed timestamp. Quantiles use the
+  nearest rank. Upload and download count compressed ArcNet bytes across
+  all clients, including framework messages, excluding transport headers,
+  TCP lengths and the initial world transfer. These are loopback results.
+* Inspect `comparison.json`, the raw `clients.log`, `server.log`,
+  `argv.json` and `samples.csv` in the printed directory. The report
+  retains reply counts, first and last RSS, longest state gap, worst input
+  burst duration, TPS, per-client minima and packet totals. Check the
+  process exit status too. A failed pair can leave partial measurements.
+  Client loss, mismatched terrain or sites, missing actions, a paused game
+  and load generator delays of a second or more invalidate the run.
