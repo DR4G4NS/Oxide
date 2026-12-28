@@ -17,22 +17,18 @@ use crate::network::economy::payload::{
 use crate::network::listener::apply_client_snapshot;
 use crate::network::listener::broadcast_player_snapshot;
 use crate::network::listener::broadcast_respawn;
-use crate::network::listener::deposit_player_inventory;
 use crate::network::listener::encode_block_snapshot;
 use crate::network::listener::encode_construct_finish;
-use crate::network::listener::encode_take_items_frame;
 use crate::network::listener::encode_tile_config_frame;
-use crate::network::listener::encode_transfer_item_to_frame;
 use crate::network::listener::player_team;
 use crate::network::listener::request_block_snapshot_target;
 use crate::network::listener::valid_client_noop_payload;
-use crate::network::listener::withdraw_items_to_player;
 use crate::network::listener::SnapshotTarget;
 use crate::network::listener::*;
 use crate::network::outbound::forward_call;
 use crate::network::packets::{KickReason, Packet};
 use crate::network::protocol::*;
-use crate::network::wire::encode::{player_call, request_item_call};
+use crate::network::wire::encode::player_call;
 use crate::network::world::{
     DynamicTile, DynamicWorld, PendingBreak, PendingBuild, PendingConnection, Projectile,
     SessionPlayer, StreamMap, WorldStore,
@@ -1176,65 +1172,76 @@ pub async fn handle_tcp(
                 }
             }
             Ok(Packet::Unknown {
-                id: REQUEST_ITEM_PACKET_ID,
+                id: id @ (REQUEST_ITEM_PACKET_ID | TRANSFER_INVENTORY_PACKET_ID),
                 payload,
             }) if joined => {
+                use crate::network::wire::transfer::actions::{process, Action, Reply};
                 let player = session_player.as_mut().ok_or_else(|| {
-                    Error::new(ErrorKind::InvalidData, "RequestItem before ConnectPacket")
+                    Error::new(ErrorKind::InvalidData, "item action before ConnectPacket")
                 })?;
-                let (position, item, amount) = decode_request_item(&payload)?;
-                // Official InputHandler.withdrawItem runs
-                // `admins.allowAction(player, ActionType.withdrawItem)`.
-                match session_action_allowed(
-                    &admin,
+                let (position, action) = if id == REQUEST_ITEM_PACKET_ID {
+                    let (pos, item, amount) = decode_request_item(&payload)?;
+                    (pos, Action::Withdraw(item, amount))
+                } else {
+                    (
+                        decode_building_reference(&payload, "TransferInventory")?,
+                        Action::Deposit,
+                    )
+                };
+                match process(
+                    &world,
                     player,
-                    &connections,
-                    crate::state::administration::ActionType::WithdrawItem,
-                    Some(position),
-                    None,
-                    None,
-                ) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(frame) => {
+                    position,
+                    action,
+                    &mut deposit_rate,
+                    |actor, context| {
+                        if admin.allow_action(&context) {
+                            Ok(true)
+                        } else if let Some(kick) =
+                            rejected_action_aftermath(&admin, actor, &connections)
+                        {
+                            Err(kick)
+                        } else {
+                            Ok(false)
+                        }
+                    },
+                )? {
+                    Reply::Denied => continue,
+                    Reply::Kick(frame) => {
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
                             "kicked by anti-spam",
                         ));
                     }
-                }
-                if let Some((origin, taken)) =
-                    withdraw_items_to_player(player, &world, position, item, amount)
-                {
-                    world.player_sessions.insert(player.unit_id, player.clone());
-                    broadcast(
-                        &connections,
-                        encode_take_items_frame(
-                            origin,
-                            item,
-                            taken,
-                            player
-                                .controlled_unit
-                                .standard_id()
-                                .unwrap_or(player.unit_id),
-                        )?,
-                    );
-                    forward_call(
-                        &connections,
-                        connection_id,
-                        request_item_call(player.id, origin, item, amount)?,
-                    );
-                    broadcast_player_snapshot(player, &world, &connections)?;
-                    let tile_snapshot = world.tiles.get(&origin).map(|t| t.clone());
-                    if let Some(tile) = tile_snapshot {
-                        let power = compute_power_efficiency(&world);
-                        if let Some(snapshot_frame) = encode_block_snapshot(&world, &tile, &power)?
-                        {
-                            broadcast(&connections, snapshot_frame);
+                    Reply::Forward {
+                        origin,
+                        echo,
+                        delivery,
+                        moved,
+                    } => {
+                        if moved > 0 {
+                            world.player_sessions.insert(player.unit_id, player.clone());
+                        }
+                        if let Some(frame) = delivery {
+                            broadcast(&connections, frame);
+                        }
+                        forward_call(&connections, connection_id, echo);
+                        if moved == 0 {
+                            continue;
+                        }
+                        world.persistence_dirty.store(true, Ordering::Relaxed);
+                        broadcast_player_snapshot(player, &world, &connections)?;
+                        if id == REQUEST_ITEM_PACKET_ID {
+                            let tile_snapshot = world.tiles.get(&origin).map(|t| t.clone());
+                            if let Some(tile) = tile_snapshot {
+                                let power = compute_power_efficiency(&world);
+                                if let Some(frame) = encode_block_snapshot(&world, &tile, &power)? {
+                                    broadcast(&connections, frame);
+                                }
+                            }
                         }
                     }
-                    world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
             }
             Ok(Packet::Unknown {
@@ -1285,69 +1292,6 @@ pub async fn handle_tcp(
                             "kicked by anti-spam",
                         ));
                     }
-                }
-            }
-            Ok(Packet::Unknown {
-                id: TRANSFER_INVENTORY_PACKET_ID,
-                payload,
-            }) if joined => {
-                let player = session_player.as_mut().ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::InvalidData,
-                        "TransferInventory before ConnectPacket",
-                    )
-                })?;
-                let position = decode_building_reference(&payload, "TransferInventory")?;
-                // Official InputHandler.depositItem runs
-                // `admins.allowAction(player, ActionType.depositItem)`.
-                match session_action_allowed(
-                    &admin,
-                    player,
-                    &connections,
-                    crate::state::administration::ActionType::DepositItem,
-                    Some(position),
-                    None,
-                    None,
-                ) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(frame) => {
-                        writer.write_all(&frame).await?;
-                        return Err(Error::new(
-                            ErrorKind::ConnectionAborted,
-                            "kicked by anti-spam",
-                        ));
-                    }
-                }
-                if let Some((origin, item, transferred)) =
-                    deposit_player_inventory(player, &world, position, &mut deposit_rate)
-                {
-                    world.player_sessions.insert(player.unit_id, player.clone());
-                    broadcast(
-                        &connections,
-                        encode_transfer_item_to_frame(
-                            player
-                                .controlled_unit
-                                .standard_id()
-                                .unwrap_or(player.unit_id),
-                            item,
-                            transferred,
-                            player.x,
-                            player.y,
-                            origin,
-                        )?,
-                    );
-                    forward_call(
-                        &connections,
-                        connection_id,
-                        player_call(
-                            TRANSFER_INVENTORY_PACKET_ID,
-                            player.id,
-                            &origin.to_be_bytes(),
-                        )?,
-                    );
-                    broadcast_player_snapshot(player, &world, &connections)?;
-                    world.persistence_dirty.store(true, Ordering::Relaxed);
                 }
             }
             Ok(Packet::Unknown {

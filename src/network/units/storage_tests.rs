@@ -1,4 +1,5 @@
 //! Containers and vaults enter, leave and transfer between live networks.
+mod transfers;
 use super::{builder_tests::builder_world, wave_tests::place};
 use crate::{
     compat_target::SimulationVersion,

@@ -1,6 +1,8 @@
 //! Player item-transfer RPC frames, respawn and snapshot broadcast helpers.
 //! The listener adapter re-exports these through crate::network::listener::*.
 
+pub(crate) mod actions;
+
 use crate::network::economy::*;
 use crate::network::world::*;
 
@@ -40,6 +42,9 @@ pub(crate) struct ItemStorageTarget {
 }
 
 impl ItemStorageTarget {
+    fn has_items(self) -> bool {
+        self.shared || crate::game::content::block_stats(self.block).has_items
+    }
     pub(crate) fn team(self) -> u8 {
         self.team
     }
@@ -80,6 +85,10 @@ pub(crate) fn item_storage_target(
     world: &DynamicWorld,
     requested: i32,
 ) -> Option<ItemStorageTarget> {
+    resolve(world, requested).filter(|target| target.has_items())
+}
+
+fn resolve(world: &DynamicWorld, requested: i32) -> Option<ItemStorageTarget> {
     let origin = base_origin(world, requested);
     let block = base_block(world, origin);
     if matches!(block, 339..=344) && !world.tiles.contains_key(&origin) {
@@ -97,7 +106,7 @@ pub(crate) fn item_storage_target(
         });
     }
     let t = dynamic_at(world, requested)?;
-    if !crate::game::content::block_stats(t.block).has_items {
+    if t.block == 0 {
         return None;
     }
     Some(ItemStorageTarget {
@@ -130,70 +139,32 @@ pub(crate) fn store_controlled_stack(world: &DynamicWorld, player: &SessionPlaye
     }
 }
 
-pub(crate) fn player_can_transfer(
-    player: &SessionPlayer,
-    world: &DynamicWorld,
-    target: ItemStorageTarget,
-) -> bool {
-    const ITEM_TRANSFER_RANGE: f32 = 220.0;
-    match player.controlled_unit {
-        ControlledUnit::Core => {}
-        ControlledUnit::Building(_) => return false,
-        ControlledUnit::Standard(id) => {
-            if !world.enemies.get(&id).is_some_and(|unit| {
-                unit.health > 0.0
-                    && unit.authority
-                        == (UnitAuthority::Player {
-                            player_id: player.id,
-                        })
-            }) {
-                return false;
-            }
-        }
-    }
-    let (x, y) = building_center(target.position(), target.block);
-    (player.x - x).hypot(player.y - y) <= ITEM_TRANSFER_RANGE
-        && world
-            .players
-            .get(&player.unit_id)
-            .is_none_or(|combat| !combat.dead)
-        && {
-            // SOL-002: only transfer items with the owner team (or derelict).
-            let owner = target.team();
-            owner == 0 || owner == player_team(world, player)
-        }
-}
-
+// Small entry points for the existing direct-call regression tests.
+// They use the same admission and mutation path as a connected client.
+#[cfg(test)]
 pub(crate) fn deposit_player_inventory(
     player: &mut SessionPlayer,
     world: &DynamicWorld,
     requested: i32,
-    limiter: &mut super::outbound::ChatRateLimiter,
+    limiter: &mut super::ChatRateLimiter,
 ) -> Option<(i32, i16, i32)> {
-    let target = item_storage_target(world, requested)?;
-    if !player_can_transfer(player, world, target)
-        || !(0..22).contains(&player.carried_item)
-        || player.carried_amount <= 0
-        || !target.allow_deposit(world)
-        // The server groups two consecutive packets to tolerate network jitter.
-        || !super::outbound::ChatRateLimiter::allow(limiter, (world.wave_rules.read().item_deposit_cooldown * 2000.) as u64, 2)
-    {
-        return None;
-    }
     let item = player.carried_item;
-    let requested_amount = player.carried_amount;
-    let accepted = target.deposit(world, item, requested_amount);
-    if accepted <= 0 {
-        return None;
+    match actions::process(
+        world,
+        player,
+        requested,
+        actions::Action::Deposit,
+        limiter,
+        |_, _| Ok(true),
+    )
+    .ok()?
+    {
+        actions::Reply::Forward { origin, moved, .. } if moved > 0 => Some((origin, item, moved)),
+        _ => None,
     }
-    player.carried_amount -= accepted;
-    if player.carried_amount == 0 {
-        player.carried_item = -1;
-    }
-    store_controlled_stack(world, player);
-    Some((target.position(), item, accepted))
 }
 
+#[cfg(test)]
 pub(crate) fn withdraw_items_to_player(
     player: &mut SessionPlayer,
     world: &DynamicWorld,
@@ -201,31 +172,19 @@ pub(crate) fn withdraw_items_to_player(
     item: i16,
     amount: i32,
 ) -> Option<(i32, i32)> {
-    let target = item_storage_target(world, requested)?;
-    if !player_can_transfer(player, world, target)
-        || (player.carried_amount > 0 && player.carried_item != item)
+    match actions::process(
+        world,
+        player,
+        requested,
+        actions::Action::Withdraw(item, amount),
+        &mut super::ChatRateLimiter::new(),
+        |_, _| Ok(true),
+    )
+    .ok()?
     {
-        return None;
+        actions::Reply::Forward { origin, moved, .. } if moved > 0 => Some((origin, moved)),
+        _ => None,
     }
-    let content = match player.controlled_unit {
-        ControlledUnit::Core => {
-            crate::network::combat::avatar::session_kind(world, player, player_team(world, player))
-        }
-        ControlledUnit::Standard(id) => world.enemies.get(&id)?.unit_type,
-        ControlledUnit::Building(_) => return None,
-    };
-    let capacity = crate::game::unit_types::unit_stats(content)?
-        .item_capacity
-        .saturating_sub(player.carried_amount);
-    let wanted = amount.min(capacity);
-    if wanted <= 0 {
-        return None;
-    }
-    let taken = withdraw_storage_items(world, target, item, wanted)?;
-    player.carried_item = item;
-    player.carried_amount += taken;
-    store_controlled_stack(world, player);
-    Some((target.position(), taken))
 }
 
 /// Withdraw a prevalidated quantity from the same inventory used by
@@ -265,14 +224,24 @@ pub(crate) fn encode_take_items_frame(
     amount: i32,
     unit: i32,
 ) -> std::io::Result<Vec<u8>> {
+    take_items_frame(building, item, amount, unit, None)
+}
+
+fn take_items_frame(
+    building: i32,
+    item: i16,
+    amount: i32,
+    unit: i32,
+    proxy: Option<i32>,
+) -> std::io::Result<Vec<u8>> {
     use crate::network::codec::Writes;
 
     let mut payload = Vec::with_capacity(15);
     payload.write_i(building)?;
     payload.write_s(item)?;
     payload.write_i(amount)?;
-    payload.write_b(2)?; // TypeIO.writeUnit: standard unit reference
-    payload.write_i(unit)?;
+    payload.write_b(if proxy.is_some() { 1 } else { 2 })?;
+    payload.write_i(proxy.unwrap_or(unit))?;
     frame_generated_packet(TAKE_ITEMS_PACKET_ID, &payload, false)
 }
 

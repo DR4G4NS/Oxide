@@ -1264,6 +1264,8 @@ pub struct PlayerAction {
     pub unit_id: Option<i32>,
     /// Item id for withdraw/deposit actions.
     pub item: Option<i16>,
+    /// Requested stack before capacity and stock limits.
+    pub item_amount: i32,
     /// Packed positions for removePlanned actions.
     pub plans: Vec<i32>,
     /// Unit ids for commandUnits actions.
@@ -1283,6 +1285,7 @@ impl PlayerAction {
             block: None,
             unit_id: None,
             item: None,
+            item_amount: 0,
             plans: Vec::new(),
             unit_ids: Vec::new(),
             building_positions: Vec::new(),

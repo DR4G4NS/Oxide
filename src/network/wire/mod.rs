@@ -29,10 +29,9 @@ pub(crate) use auth::{
 
 pub(crate) mod transfer;
 pub(crate) use transfer::{
-    broadcast_player_snapshot, broadcast_respawn, deposit_player_inventory,
-    encode_take_items_frame, encode_transfer_item_to_frame, enemy_weapon_mount_count,
-    item_storage_target, nearest_opposing_unit, player_can_transfer, respawn_session_player,
-    unit_clear_session_player, withdraw_items_to_player, ItemStorageTarget,
+    broadcast_player_snapshot, broadcast_respawn, encode_take_items_frame,
+    encode_transfer_item_to_frame, enemy_weapon_mount_count, item_storage_target,
+    nearest_opposing_unit, respawn_session_player, unit_clear_session_player, ItemStorageTarget,
 };
 pub(crate) mod tile_config;
 pub(crate) use tile_config::{

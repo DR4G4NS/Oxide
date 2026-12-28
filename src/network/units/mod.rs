@@ -1635,7 +1635,10 @@ mod possession_tests {
 
     const ACTOR: u8 = 1;
 
-    fn combat(session: &crate::network::world::SessionPlayer, team: u8) -> PlayerCombatState {
+    pub(super) fn combat(
+        session: &crate::network::world::SessionPlayer,
+        team: u8,
+    ) -> PlayerCombatState {
         PlayerCombatState {
             core_kind: None,
             flag: 0.,
