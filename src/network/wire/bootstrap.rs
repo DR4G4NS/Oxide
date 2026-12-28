@@ -567,6 +567,7 @@ fn prepare_selected_round(
     // First wave uses the map's initial spacing (official Logic.play()).
     *state.wave_time.write() = wave_rules.initial_wave_spacing;
     wave_rules.publish_settings(state);
+    let puddles = crate::network::buildings::puddles::PuddleSystem::in_group(&strategy.synced);
     let mut world = DynamicWorld {
         game_state: state.clone(),
         width,
@@ -627,7 +628,7 @@ fn prepare_selected_round(
         persistence_dirty: AtomicBool::new(false),
         persistence_lock: parking_lot::Mutex::new(()),
         wave_rules: parking_lot::RwLock::new(wave_rules),
-        puddles: crate::network::buildings::puddles::PuddleSystem::new(),
+        puddles,
         building_last_damage: DashMap::new(),
     };
     world.game_state.extras.assembler_drones.lock().clear();
@@ -1012,6 +1013,7 @@ fn switch_match(
             session.uuid.clone(),
         );
         respawn::reset_for_round(session, &combat);
+        assignment::confirmed(&world, session.id);
         if !combat.dead {
             world.register_unit_group(session.unit_id);
         }
@@ -1020,7 +1022,6 @@ fn switch_match(
         world
             .player_sessions
             .insert(session.unit_id, session.clone());
-        assignment::confirmed(&world, session.id);
     }
     for profile in profiles {
         if world.player_profiles.contains_key(&profile.uuid) {

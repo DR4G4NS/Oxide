@@ -9,6 +9,7 @@ use crate::{
         wire::calls::encode_create_weather_frame,
         world::DynamicWorld,
     },
+    state::strategy::sync::Member,
     state::weather::{WeatherEntry, WeatherState},
 };
 use std::sync::atomic::Ordering;
@@ -49,8 +50,10 @@ fn spawn(w: &DynamicWorld, state: &mut WeatherState, id: i16, intensity: f32, li
     } else {
         state.free -= 1
     }
+    let entity_id = w.next_enemy_id.fetch_add(1, Ordering::Relaxed);
+    w.strategy.synced.add(Member::Weather(entity_id));
     state.entries.push(WeatherEntry {
-        entity_id: w.next_enemy_id.fetch_add(1, Ordering::Relaxed),
+        entity_id,
         weather_id: id,
         intensity: intensity.clamp(0., 1.),
         remaining: life,
@@ -166,6 +169,7 @@ pub(crate) fn advance(w: &DynamicWorld, delta: f32) -> bool {
     let count = state.entries.len();
     state.entries.retain_mut(|entry| {
         let Some(spec) = get(entry.weather_id) else {
+            w.strategy.synced.remove(Member::Weather(entry.entity_id));
             return false;
         };
         if entry.remaining < FADE {
@@ -193,7 +197,11 @@ pub(crate) fn advance(w: &DynamicWorld, delta: f32) -> bool {
                 impulse,
             });
         }
-        entry.remaining >= 0.
+        let live = entry.remaining >= 0.;
+        if !live {
+            w.strategy.synced.remove(Member::Weather(entry.entity_id));
+        }
+        live
     });
     state.queued = count - state.entries.len();
     drop(state);

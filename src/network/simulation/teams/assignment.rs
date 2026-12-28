@@ -7,6 +7,10 @@ use crate::network::{
 };
 
 pub(crate) fn confirmed(world: &DynamicWorld, player: i32) {
+    world
+        .strategy
+        .synced
+        .add(crate::state::strategy::sync::Member::Player(player));
     let mut ids = world.strategy.player_order.lock();
     if !ids.contains(&player) {
         ids.push(player);
@@ -14,6 +18,10 @@ pub(crate) fn confirmed(world: &DynamicWorld, player: i32) {
 }
 
 pub(crate) fn disconnected(world: &DynamicWorld, player: i32) {
+    world
+        .strategy
+        .synced
+        .remove(crate::state::strategy::sync::Member::Player(player));
     world.strategy.motion.remove(&player);
     world.strategy.previews.remove(&player);
     crate::network::wire::snapshots::suspend_blocks(world, player);

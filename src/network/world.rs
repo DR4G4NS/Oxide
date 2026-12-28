@@ -1038,6 +1038,9 @@ impl DynamicWorld {
         let mut order = self.unit_group_order.lock();
         if !order.contains(&id) {
             order.push(id);
+            self.strategy
+                .synced
+                .add(crate::state::strategy::sync::Member::Unit(id));
         }
     }
 
@@ -1171,6 +1174,9 @@ impl DynamicWorld {
         let mut order = self.unit_group_order.lock();
         if let Some(index) = order.iter().position(|&live| live == id) {
             order.swap_remove(index);
+            self.strategy
+                .synced
+                .remove(crate::state::strategy::sync::Member::Unit(id));
         }
     }
 

@@ -146,7 +146,7 @@ pub(crate) fn simulate_fires(
         fire.time += delta * rate;
         if fire.time >= fire.lifetime || !fire.time.is_finite() {
             drop(fire);
-            world.puddles.fires.remove(&tile);
+            world.puddles.remove_fire(tile);
             continue;
         }
         let fuel = material + fire.puddle_flammability;
@@ -203,7 +203,7 @@ pub(crate) fn simulate_fires(
             burn_units(world, out, tile);
         }
         if expired {
-            world.puddles.fires.remove(&tile);
+            world.puddles.remove_fire(tile);
         }
     }
     (true, destroyed)

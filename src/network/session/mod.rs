@@ -74,12 +74,12 @@ pub(crate) fn release_player(
     player_id: i32,
     unit_id: i32,
 ) {
-    if let Some((_, mut session)) = world
+    let session = world
         .player_sessions
-        .remove_if(&unit_id, |_, player| player.id == player_id)
-    {
+        .remove_if(&unit_id, |_, player| player.id == player_id);
+    let confirmed = session.is_some();
+    if let Some((_, mut session)) = session {
         crate::network::wire::snapshots::retire(world);
-        crate::network::simulation::teams::assignment::disconnected(world, session.id);
         crate::network::units::formation::disconnected(world, session.id);
         presence::announce(connections, admin, session.id, &session.name, false);
         if let Ok(frames) = encode_player_disconnect_frames(&session, world) {
@@ -107,6 +107,10 @@ pub(crate) fn release_player(
         }
         world.game_state.extras.weapons.remove(&unit_id);
         world.persistence_dirty.store(true, Ordering::Relaxed);
+    }
+    // A living core ship leaves Groups.sync before its controller.
+    if confirmed {
+        crate::network::simulation::teams::assignment::disconnected(world, player_id);
     }
 }
 
@@ -787,13 +791,13 @@ pub async fn handle_tcp(
                 if first {
                     presence::announce(&connections, &admin, player.id, &player.name, true);
                 }
+                crate::network::simulation::teams::assignment::confirmed(&world, player.id);
                 // A world transfer can outlive its spawn point. Never clear
                 // an existing pilot when a /sync refreshes the same session.
                 if !refreshed {
                     crate::network::units::respawn::confirm_join(&world, player);
                 }
                 world.player_sessions.insert(player.unit_id, player.clone());
-                crate::network::simulation::teams::assignment::confirmed(&world, player.id);
                 drop(turn);
                 if !refreshed {
                     send_player_spawn(&mut writer, player, &world).await?;

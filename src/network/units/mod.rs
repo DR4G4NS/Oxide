@@ -386,6 +386,8 @@ mod authority_tests {
             "authority-test".into(),
             crate::state::game_state::GameMode::Survival,
         );
+        let strategy = crate::state::strategy::Strategy::default();
+        let puddles = crate::network::buildings::puddles::PuddleSystem::in_group(&strategy.synced);
         DynamicWorld {
             game_state: state,
             width: 40,
@@ -413,7 +415,7 @@ mod authority_tests {
             next_player_unit_id: std::sync::atomic::AtomicI32::new(2_500_000),
             next_enemy_id: std::sync::atomic::AtomicI32::new(3_000_100),
             unit_group_order: parking_lot::Mutex::new(Vec::new()),
-            strategy: Default::default(),
+            strategy,
             projectiles: dashmap::DashMap::new(),
             pending_projectiles: Default::default(),
             weapon_aims: Default::default(),
@@ -445,7 +447,7 @@ mod authority_tests {
                     ..Default::default()
                 }
             }),
-            puddles: crate::network::buildings::puddles::PuddleSystem::new(),
+            puddles,
             building_last_damage: dashmap::DashMap::new(),
         }
     }

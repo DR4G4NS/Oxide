@@ -294,6 +294,8 @@ fn periodic_sync_chunks_complete_entities_and_keeps_arcnet_lengths() {
         world.wave_rules.write().fog = false;
         for i in 1..=n {
             let p = avatar(&world, i, 1, 480., false);
+            crate::network::simulation::teams::assignment::confirmed(&world, p.id);
+            world.register_unit_group(p.unit_id);
             world.player_sessions.get_mut(&p.unit_id).unwrap().name =
                 format!("replica-{}-{i}", "a".repeat((i % 12) as usize));
         }
@@ -389,4 +391,68 @@ fn simulation_publishes_latest_batch_by_team_and_never_crosses_worlds() {
     assert!(current.if_current(&w, || ()).is_none());
     store.swap(arena());
     assert!(clock.current(&store.load(), Some(1), second).is_none());
+}
+
+/// HiddenSnapshot uses an IntSeq per team, with the same group order as
+/// visible records. Crossing the visible packet limit need not split it.
+#[test]
+fn periodic_sync_hides_armies_in_group_order_and_respects_the_client_buffer() {
+    use crate::network::{codec::MAX_PACKET_SIZE, wire::encode::frame_generated_packet};
+    let mut trace = vec![];
+    let mut changes = 0;
+    for count in [1, 198, 199, 200, 410, 1_024, 4_096, 7_000] {
+        let w = arena();
+        let id = |i| 200_000 - i * 7;
+        let mut wanted = Vec::new();
+        for i in 0..count {
+            scout(&w, id(i), 0, 2, 1040., 1040., false);
+            w.register_unit_group(id(i));
+            wanted.push(id(i));
+        }
+        for stage in 0..2 {
+            if stage == 1 {
+                for victim in (0..count).step_by(9) {
+                    w.enemies.remove(&id(victim)).unwrap();
+                    w.unregister_unit_group(id(victim));
+                    let index = wanted
+                        .iter()
+                        .position(|&actor| actor == id(victim))
+                        .unwrap();
+                    wanted.swap_remove(index);
+                }
+            }
+            let batches = frames(&w, Some(1), Scope::All).unwrap();
+            let mut observed = Vec::new();
+            let compare = count <= 4096;
+            if compare {
+                trace.write_i(count).unwrap();
+                trace.write_b(stage).unwrap();
+                trace.write_i(batches.len() as i32).unwrap();
+                changes += 1;
+            }
+            for (kind, data) in batches {
+                assert_eq!(kind, HIDDEN_SNAPSHOT_PACKET_ID);
+                let length = i32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
+                assert_eq!(data.len(), 4 + length * 4);
+                observed.extend(
+                    data[4..]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .copied()
+                        .map(i32::from_be_bytes),
+                );
+                let encoded = frame_generated_packet(kind, &data, true).unwrap();
+                assert!(encoded.len() - 2 <= MAX_PACKET_SIZE);
+                if compare {
+                    trace.extend(encoded);
+                }
+            }
+            assert_eq!(observed, wanted);
+        }
+    }
+    assert_eq!(changes, 14);
+    if let Ok(dir) = std::env::var("OXIDE_FOG_FIXTURES") {
+        std::fs::write(format!("{dir}/hidden-sync.bin"), trace).unwrap();
+    }
 }

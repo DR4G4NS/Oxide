@@ -223,7 +223,7 @@ fn convert(
             here.amount += volume;
         }
         if replace {
-            world.puddles.puddles.remove(&dest);
+            world.puddles.remove_puddle(dest);
             add(dest, pos, volume.max(full / 3.0));
         }
     }

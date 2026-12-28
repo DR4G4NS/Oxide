@@ -24,6 +24,7 @@
 //! attempted with 50% probability when `liquid.temperature > 0.7` and a building is
 //! present. Mix reactions stay in `react_liquids` and are not duplicated.
 
+use crate::state::strategy::sync::{Member, SyncGroup};
 use dashmap::DashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
@@ -126,6 +127,7 @@ pub const FIRE_BALL_BULLET_ID: i16 = 4;
 /// P1: puddle service owned by the coordinator; pure domain transitions
 /// (deposit/tick) never touch network or DashMap guards of other maps.
 pub struct PuddleSystem {
+    synced: SyncGroup,
     pub puddles: Arc<DashMap<i32, PuddleState>>,
     /// Entity-id allocator for puddles (see `PuddleState.entity_id`).
     next_entity_id: AtomicI32,
@@ -138,6 +140,7 @@ pub struct PuddleSystem {
 impl Default for PuddleSystem {
     fn default() -> Self {
         Self {
+            synced: SyncGroup::default(),
             puddles: Arc::new(DashMap::new()),
             next_entity_id: AtomicI32::new(100),
             fires: Arc::new(DashMap::new()),
@@ -172,19 +175,50 @@ impl PuddleSystem {
         Self::default()
     }
 
+    pub(crate) fn in_group(group: &SyncGroup) -> Self {
+        Self {
+            synced: group.clone(),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn remove_fire(&self, position: i32) {
+        if let Some((_, fire)) = self.fires.remove(&position) {
+            self.synced.remove(Member::Fire(fire.entity_id));
+        }
+    }
+
+    pub(crate) fn remove_puddle(&self, position: i32) {
+        if let Some((_, puddle)) = self.puddles.remove(&position) {
+            self.synced.remove(Member::Puddle(puddle.entity_id));
+        }
+    }
+
     /// Restores a persisted puddle (JSON checkpoint / MSAV read) with its
     /// stable entity id; the allocator advances so future puddles never
     /// reuse the loaded ids.
     pub fn restore(&self, tile: i32, state: PuddleState) {
         self.next_entity_id
             .fetch_max(state.entity_id.saturating_add(1), Ordering::Relaxed);
-        self.puddles.insert(tile, state);
+        let id = state.entity_id;
+        if let Some(old) = self.puddles.insert(tile, state) {
+            if old.entity_id != id {
+                self.synced.remove(Member::Puddle(old.entity_id));
+            }
+        }
+        self.synced.add(Member::Puddle(id));
     }
 
     pub fn restore_fire(&self, tile: i32, state: FireState) {
         self.next_entity_id
             .fetch_max(state.entity_id.saturating_add(1), Ordering::Relaxed);
-        self.fires.insert(tile, state);
+        let id = state.entity_id;
+        if let Some(old) = self.fires.insert(tile, state) {
+            if old.entity_id != id {
+                self.synced.remove(Member::Fire(old.entity_id));
+            }
+        }
+        self.synced.add(Member::Fire(id));
     }
 
     pub(crate) fn fire_snapshot(&self) -> Vec<(i32, FireState)> {
@@ -226,8 +260,10 @@ impl PuddleSystem {
             Entry::Vacant(entry) => {
                 let (x, y) = puddle_world_center(tile);
                 let (sx, sy) = puddle_world_center(source);
+                let entity_id = self.allocate_entity_id();
+                self.synced.add(Member::Puddle(entity_id));
                 entry.insert(PuddleState {
-                    entity_id: self.next_entity_id.fetch_add(1, Ordering::Relaxed),
+                    entity_id,
                     center: ((x + sx) * 0.5, (y + sy) * 0.5),
                     liquid,
                     amount: amount.min(PUDDLE_MAX_LIQUID),
@@ -302,7 +338,7 @@ impl PuddleSystem {
             changed = true;
             if amount <= 0.0 {
                 drop(entry);
-                self.puddles.remove(&tile);
+                self.remove_puddle(tile);
                 continue;
             }
             let fraction = ((amount - PUDDLE_MAX_LIQUID / 1.5) / 4.0).clamp(0.0, 0.3 * delta);
@@ -350,6 +386,12 @@ impl PuddleSystem {
 
     /// Removes every puddle (map teardown / game reset).
     pub fn clear(&self) {
+        for puddle in self.puddles.iter() {
+            self.synced.remove(Member::Puddle(puddle.entity_id));
+        }
+        for fire in self.fires.iter() {
+            self.synced.remove(Member::Fire(fire.entity_id));
+        }
         self.puddles.clear();
         self.fires.clear();
     }
@@ -379,7 +421,7 @@ impl PuddleSystem {
         if let Some(rand) = rng {
             fire.randomize_timers(rand);
         }
-        self.fires.insert(tile, fire);
+        self.restore_fire(tile, fire);
     }
 
     /// Shared stable-id allocator for puddles and fires (never collides).

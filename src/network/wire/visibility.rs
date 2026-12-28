@@ -12,7 +12,20 @@ use crate::network::{
     protocol::{ENTITY_SNAPSHOT_PACKET_ID, HIDDEN_SNAPSHOT_PACKET_ID},
     world::{DynamicWorld, EnemyUnit, PlayerCombatState, SessionPlayer},
 };
+use crate::state::strategy::sync::{Member, SyncGroup};
 use std::{collections::BTreeMap, io::Result};
+
+/// NetServer sends the entire IntSeq at once, even when it exceeds the
+/// visible snapshot threshold. Leave room for a worst-case LZ4 block
+/// when an exceptionally large list approaches ArcNet's input limit.
+const HIDDEN_IDS_PER_FRAME: usize = {
+    let cap = crate::network::codec::MAX_PAYLOAD_SIZE;
+    let mut ids = cap / 4 - 1;
+    while lz4_flex::block::get_maximum_output_size((ids + 1) * 4) > cap {
+        ids -= 1;
+    }
+    ids
+};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Scope<'a> {
@@ -80,11 +93,21 @@ impl View {
         true
     }
 
-    fn append_hidden(&mut self, frames: &mut Vec<(u8, Vec<u8>)>) -> Result<()> {
+    fn append_hidden(
+        &mut self,
+        frames: &mut Vec<(u8, Vec<u8>)>,
+        order: Option<&SyncGroup>,
+    ) -> Result<()> {
         // TypeIO.writeIntSeq uses a 32-bit count followed by 32-bit IDs.
         self.hidden.sort_unstable();
         self.hidden.dedup();
-        let limit = super::outbound::MAX_SNAPSHOT_SIZE / 4 - 1;
+        let limit = if let Some(order) = order {
+            order.order(&mut self.hidden, |&id| Member::Unit(id));
+            HIDDEN_IDS_PER_FRAME
+        } else {
+            // Retain the previous directed update size outside the periodic batch.
+            super::outbound::MAX_SNAPSHOT_SIZE / 4 - 1
+        };
         for ids in self.hidden.chunks(limit) {
             let mut payload = Vec::with_capacity((ids.len() + 1) * 4);
             payload.write_i(ids.len() as i32)?;
@@ -167,7 +190,12 @@ pub(super) fn visible_frames(
     scope: Scope<'_>,
 ) -> Result<Vec<(u8, Vec<u8>)>> {
     let mut result = Vec::new();
-    let mut batch = super::snapshots::Entities::default();
+    let order = matches!(scope, Scope::All).then_some(&world.strategy.synced);
+    let mut batch = if let Some(group) = order {
+        super::snapshots::Entities::periodic(group)
+    } else {
+        super::snapshots::Entities::default()
+    };
     match scope {
         Scope::Single(player, combat) => {
             result.push((
@@ -203,7 +231,7 @@ pub(super) fn visible_frames(
             result.push((ENTITY_SNAPSHOT_PACKET_ID, payload));
         }
     }
-    view.append_hidden(&mut result)?;
+    view.append_hidden(&mut result, order)?;
     Ok(result)
 }
 

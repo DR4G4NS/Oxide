@@ -23,6 +23,7 @@ use std::io::{Error, ErrorKind};
 use std::sync::atomic::Ordering;
 
 use crate::state::game_state::GameState;
+use crate::state::strategy::sync::Member;
 
 pub(crate) fn encode_block_snapshots(
     world: &DynamicWorld,
@@ -678,7 +679,7 @@ pub(super) fn append_player(
     }
 
     if send_avatar {
-        batch.complete()?;
+        batch.complete(Member::Unit(player.unit_id));
     }
     let entities = &mut batch.data;
     // Player / Syncc.writeSync.
@@ -690,7 +691,8 @@ pub(super) fn append_player(
         .unwrap_or((world_x, world_y));
     write_player_body(entities, player, team, health, view_position, false)?;
 
-    batch.complete()
+    batch.complete(Member::Player(player.id));
+    Ok(())
 }
 
 /// Official NetServer.maxSnapshotSize: entity sync data is flushed into
@@ -811,28 +813,27 @@ pub(super) fn units_for_view(
             mining_position,
             assist_plan.as_ref(),
         )?;
-        batch.complete()?;
+        batch.complete(Member::Unit(enemy.id));
     }
-    // Puddles ride the same batched stream after the units (official
-    // Groups.sync iteration; entity order is irrelevant to the client).
+    // The periodic batch will interleave these with units in group order.
     for (position, puddle) in &puddles {
         let (x, y) = puddle.center;
         batch.data.write_i(puddle.entity_id)?;
         batch.data.write_b(PUDDLE_ENTITY_CLASS_ID)?;
         write_puddle_sync(&mut batch.data, puddle, *position, x, y)?;
-        batch.complete()?;
+        batch.complete(Member::Puddle(puddle.entity_id));
     }
     for (position, fire) in &fires {
         batch.data.write_i(fire.entity_id)?;
         batch.data.write_b(FIRE_ENTITY_CLASS_ID)?;
         write_fire_sync(&mut batch.data, *position, fire)?;
-        batch.complete()?;
+        batch.complete(Member::Fire(fire.entity_id));
     }
     for entry in &weather {
         batch.data.write_i(entry.entity_id)?;
         batch.data.write_b(super::weather::CLASS_ID)?;
         super::weather::write_sync(&mut batch.data, entry)?;
-        batch.complete()?;
+        batch.complete(Member::Weather(entry.entity_id));
     }
     batch.finish()
 }

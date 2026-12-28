@@ -8,7 +8,7 @@ import mindustry.core.*;
 import mindustry.gen.*;
 import mindustry.net.*;
 
-/** Compare the packet boundaries produced by NetServer on the same Syncc order.
+/** Check real admission order before comparing the serializer boundaries.
  * The serializer consumes the compressed TCP (and UDP, after the length) body. */
 final class CheckReplication {
     record Size(int count, int bytes) {}
@@ -35,7 +35,11 @@ final class CheckReplication {
         int actors = 0, snapshots = 0;
         try (var in = new DataInputStream(Files.newInputStream(directory.resolve("replication.bin")))) {
             for (int players : new int[]{1, 2, 5, 6, 7, 8, 16, 32, 64, 100}) {
+                var expected = CheckSyncOrder.population(players);
+                if (expected.size() != 2 * players) throw new AssertionError("lost players");
+                int slot = 0;
                 Groups.clear();
+                Vars.net = client;
                 List<Size> rust = new ArrayList<>();
                 int observed = in.readInt(), packets = in.readInt();
                 if (observed != players || packets < 2) throw new AssertionError("population " + observed);
@@ -53,6 +57,10 @@ final class CheckReplication {
                     var input = new DataInputStream(new ByteArrayInputStream(entity.data));
                     for (int j=0; j<entity.amount; j++) {
                         int id = input.readInt();
+                        if (expected.get(slot) != id)
+                            throw new AssertionError(players + " players, slot " + slot +
+                                " Rust=" + id + " Java=" + expected.get(slot));
+                        slot++;
                         var actor = (Syncc)EntityMapping.map(input.readUnsignedByte()).get();
                         actor.id(id);
                         actor.readSync(Reads.get(input));
@@ -77,6 +85,8 @@ final class CheckReplication {
             }
             if (in.read()!=-1) throw new AssertionError("trailing replication trace");
         }
+        CheckSyncOrder.changes(directory);
+        Vars.net = client;
         System.out.println("OK replication groups=10 actors=" + actors + " packets=" + snapshots);
     }
 }

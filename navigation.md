@@ -871,10 +871,19 @@ subsequent snapshots, which use `isSyncHidden`.
 complete streams with 80 units, including a pilot with cargo and a
 firing enemy on each side of the sight boundary.
 [CheckReplication](tools/inspect/CheckReplication.java) runs from the same
-fixture. ArcNet reads the compressed frames for ten groups of 1–100 players.
-`NetServer.writeEntitySnapshotsAll` serializes the same 482 actors to check
-the record counts and uncompressed lengths of all 53 packets. An entity may
-cross the 800-byte threshold. Another packet can begin with its controller.
+fixture. The JAR first populates its own groups via `NetServer.connectConfirm`.
+ArcNet reads the compressed frames for ten groups of 1–100 players.
+The test compares the order of 482 actors and the counts and lengths of
+52 packets with `NetServer.writeEntitySnapshotsAll`. A complete entity may
+cross the 800-byte threshold. The initial TCP replay keeps the core body
+before its player's reference.
+
+[CheckSyncOrder](tools/inspect/CheckSyncOrder.java) also checks 41 changes
+of membership across five entity families, including disconnections,
+respawns and the final empty group. It compares 531 records in 67 packets.
+With fog enabled, `writeEntitySnapshotsTeam` produces 13 hidden lists
+containing 11,571 IDs across 14 group states. A local case with 7,000
+hidden units also checks splitting for the client's 25,000-byte limit.
 
 Use `cargo test --locked --lib periodic_sync -- --test-threads=1` to check
 expiry, fog isolation and population boundaries. A turret release in the

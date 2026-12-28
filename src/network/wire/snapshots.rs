@@ -3,6 +3,7 @@
 use super::encode::{encode_state_snapshot_for, frame_generated_packet};
 use super::visibility::{visible_frames, Scope, View};
 use crate::network::{protocol::STATE_SNAPSHOT_PACKET_ID, world::DynamicWorld};
+use crate::state::strategy::sync::{Member, SyncGroup};
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::io::Result;
@@ -168,17 +169,25 @@ impl Clock {
     }
 }
 
-/// A packet can end after *any* complete Syncc, including the ship before
-/// its Player. Join and immediate single-player RPCs retain their old shape.
+/// Record boundaries before splitting the stream. The normal encoder
+/// visits one type at a time. NetServer measures batches in Groups.sync
+/// order across all types. Directed replies retain their original order.
 #[derive(Default)]
 pub(super) struct Entities {
     pub data: Vec<u8>,
-    count: usize,
+    records: Vec<(Member, std::ops::Range<usize>)>,
+    order: Option<SyncGroup>,
     single: bool,
-    payloads: Vec<Vec<u8>>,
 }
 
 impl Entities {
+    pub fn periodic(order: &SyncGroup) -> Self {
+        Self {
+            order: Some(order.clone()),
+            ..Self::default()
+        }
+    }
+
     pub fn single_player() -> Self {
         Self {
             single: true,
@@ -186,33 +195,42 @@ impl Entities {
         }
     }
 
-    pub fn complete(&mut self) -> Result<()> {
-        self.count += 1;
-        if !self.single && self.data.len() > super::encode::ENEMY_SNAPSHOT_BATCH_BYTES {
-            self.flush()?;
-        }
-        Ok(())
-    }
-
-    fn flush(&mut self) -> Result<()> {
-        use std::io::{Error, ErrorKind};
-        let width = |n| {
-            i16::try_from(n)
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "entity batch too large"))
-        };
-        let mut packet = Vec::with_capacity(self.data.len() + 4);
-        packet.extend_from_slice(&width(self.count)?.to_be_bytes());
-        packet.extend_from_slice(&width(self.data.len())?.to_be_bytes());
-        packet.append(&mut self.data);
-        self.payloads.push(packet);
-        self.count = 0;
-        Ok(())
+    pub fn complete(&mut self, actor: Member) {
+        let start = self.records.last().map_or(0, |(_, range)| range.end);
+        self.records.push((actor, start..self.data.len()));
     }
 
     pub fn finish(mut self) -> Result<Vec<Vec<u8>>> {
-        if self.count > 0 {
-            self.flush()?;
+        if let Some(order) = self.order {
+            order.order(&mut self.records, |&(actor, _)| actor);
         }
-        Ok(self.payloads)
+        let mut payloads = Vec::new();
+        let mut start = 0;
+        let mut size = 0;
+        for (i, (_, record)) in self.records.iter().enumerate() {
+            size += record.len();
+            if i + 1 == self.records.len()
+                || (!self.single && size > super::encode::ENEMY_SNAPSHOT_BATCH_BYTES)
+            {
+                let count = i + 1 - start;
+                let mut packet = Vec::with_capacity(size + 4);
+                for n in [count, size] {
+                    let length = i16::try_from(n).map_err(|_| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "entity batch too large",
+                        )
+                    })?;
+                    packet.extend_from_slice(&length.to_be_bytes());
+                }
+                for (_, range) in &self.records[start..=i] {
+                    packet.extend_from_slice(&self.data[range.clone()]);
+                }
+                payloads.push(packet);
+                start = i + 1;
+                size = 0;
+            }
+        }
+        Ok(payloads)
     }
 }

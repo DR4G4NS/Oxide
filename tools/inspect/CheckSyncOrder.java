@@ -1,0 +1,240 @@
+import java.util.*;
+import java.io.*;
+import java.nio.file.*;
+import arc.util.io.Reads;
+import mindustry.content.*;
+import arc.util.Time;
+import mindustry.Vars;
+import mindustry.ai.BlockIndexer;
+import mindustry.core.GameState;
+import mindustry.core.NetServer;
+import mindustry.game.Team;
+import mindustry.gen.*;
+import mindustry.net.Administration.Config;
+import mindustry.world.Tile;
+
+/** Collect real group entries before decoding any Rust payloads. Only
+ * translate IDs. EntityGroup chooses every insertion and removal slot. */
+final class CheckSyncOrder {
+    final IdentityHashMap<Syncc, Integer> labels = new IdentityHashMap<>();
+    final Map<Integer, Player> players = new HashMap<>();
+
+    CheckSyncOrder() {
+        Groups.clear();
+        Vars.net = CheckReplication.server;
+        Vars.state = new GameState();
+        Vars.state.rules.unitCap = 2000;
+        Vars.state.rules.waves = true; // Match survival and the Crux controller on the other side.
+        Vars.state.rules.fog = false;
+        Vars.indexer = new BlockIndexer();
+        Config.showConnectMessages.set(false);
+        Config.motd.set("off");
+        Time.delta = 1;
+        for (int y = 54; y <= 66; y++) for (int x = 54; x <= 66; x++)
+            Vars.world.tiles.set(x, y, new Tile(x, y, 33, 0, 0));
+        CheckRespawn.core(Team.sharded, 60, 60, 339);
+    }
+
+    void confirm(int slot) {
+        var player = Player.create();
+        player.name = "replica-" + "a".repeat(slot % 12) + "-" + slot;
+        player.id = 1_000_000 + slot;
+        player.team(Team.sharded);
+        player.con = new CheckPlayerMotion.Local();
+        player.con.hasBegunConnecting = true;
+        player.con.player = player;
+        NetServer.connectConfirm(player);
+        if (player.dead() || !player.isAdded()) throw new AssertionError("no ship for " + slot);
+        players.put(slot, player);
+        labels.put(player, player.id);
+        labels.put(player.unit(), 3_500_000 + slot);
+    }
+
+    List<Integer> members() {
+        var sequence = new ArrayList<Integer>();
+        for (Syncc actor : Groups.sync) {
+            var id = labels.get(actor);
+            if (id == null) throw new AssertionError("unknown actor " + actor);
+            sequence.add(id);
+        }
+        return sequence;
+    }
+
+    private final Map<Integer, Syncc> others = new HashMap<>();
+    private int steps, packets, records;
+
+    private void register(int id, Syncc actor) {
+        actor.add();
+        labels.put(actor, id);
+        others.put(id, actor);
+    }
+
+    private void apply(int op, int slot, int key) {
+        switch (op) {
+            case 0 -> {
+                confirm(slot);
+                if (labels.get(players.get(slot).unit()) != key) throw new AssertionError("wrong ship ID");
+            }
+            case 1 -> NetServer.onDisconnect(players.remove(slot), "fixture");
+            case 2 -> {
+                var player = players.get(slot);
+                var old = player.unit();
+                Call.unitDespawn(old);
+                player.clearUnit();
+                player.checkSpawn();
+                if (player.dead() || old == player.unit()) throw new AssertionError("no respawn");
+                labels.put(player.unit(), key);
+            }
+            case 3 -> register(key, UnitTypes.dagger.create(Team.crux));
+            case 4, 6, 8, 10 -> others.remove(key).remove();
+            case 5 -> {
+                var puddle = Puddle.create();
+                puddle.tile = Vars.world.tile(62 + slot, 66);
+                puddle.liquid = Liquids.water;
+                puddle.amount = 5;
+                register(key, puddle);
+            }
+            case 7 -> {
+                var fire = Fire.create();
+                fire.tile = Vars.world.tile(62 + slot, 66);
+                register(key, fire);
+            }
+            case 9 -> {
+                var state = WeatherState.create();
+                state.weather = Weathers.rain;
+                register(key, state);
+            }
+            default -> throw new AssertionError("unknown edit " + op);
+        }
+    }
+
+    private void compare(DataInputStream in) throws Exception {
+        int op = in.readUnsignedByte(), slot = in.readInt(), key = in.readInt();
+        apply(op, slot, key);
+        String label = "change " + (++steps) + " op=" + op + " slot=" + slot;
+        var expected = members();
+        CheckReplication.official.clear();
+        Vars.netServer.writeEntitySnapshotsAll();
+        int count = in.readInt(), next = 0;
+        if (CheckReplication.official.size() != count)
+            throw new AssertionError(label + " packets Rust=" + count + " Java=" + CheckReplication.official);
+        for (int i = 0; i < count; i++) {
+            var size = new CheckReplication.Size(in.readUnsignedShort(), in.readUnsignedShort());
+            var official = CheckReplication.official.get(i);
+            if (!size.equals(official))
+                throw new AssertionError(label + " envelope Rust=" + size + " Java=" + official);
+            for (int j = 0; j < size.count(); j++) {
+                var actor = Groups.sync.index(next);
+                checks.add(new Expected(expected.get(next++), actor.classId(), label));
+            }
+            frames.add(new Frame(size.count(), in.readNBytes(size.bytes())));
+        }
+        if (next != expected.size()) throw new AssertionError(label + " actors=" + next);
+        records += next;
+        packets += count;
+    }
+
+    record Expected(int id, int type, String label) {}
+    record Frame(int count, byte[] payload) {}
+    private final Deque<Expected> checks = new ArrayDeque<>();
+    private final List<Frame> frames = new ArrayList<>();
+
+    private void decode() throws IOException {
+        // A decoded player controller can take over a unit with that ID.
+        // Decode only after closing the independent comparison world.
+        Groups.clear();
+        for (var frame : frames) {
+            var body = new DataInputStream(new ByteArrayInputStream(frame.payload()));
+            for (int j = 0; j < frame.count(); j++) {
+                int id = body.readInt(), type = body.readUnsignedByte();
+                var expected = checks.remove();
+                if (expected.id() != id || expected.type() != type)
+                    throw new AssertionError(expected.label() + " Rust=" + id + "/" + type +
+                        " Java=" + expected.id() + "/" + expected.type());
+                ((Syncc)EntityMapping.map(type).get()).readSync(Reads.get(body));
+            }
+            if (body.available() > 0) throw new AssertionError("trailing group bytes");
+        }
+        if (!checks.isEmpty()) throw new AssertionError("incomplete group trace");
+    }
+
+    static void hidden(Path directory) throws Exception {
+        var client = Vars.net;
+        Vars.netServer = new NetServer();
+        Vars.state.rules.unitCap = 10_000;
+        var expected = new ArrayList<int[]>();
+        var server = new mindustry.net.Net(null) {
+            public boolean active() { return true; }
+            public boolean server() { return true; }
+            public boolean client() { return false; }
+            public void send(Object packet, boolean reliable) {}
+            public void send(Object packet, Iterable<mindustry.net.NetConnection> connections, boolean reliable) {
+                if (reliable || !(packet instanceof HiddenSnapshotCallPacket p))
+                    throw new AssertionError("unexpected team snapshot " + packet);
+                expected.add(p.ids.toArray());
+            }
+        };
+        var viewer = Player.create();
+        viewer.con = new CheckPlayerMotion.Local();
+        viewer.team(Team.sharded);
+        int steps = 0, ids = 0, frames = 0;
+        var actors = new ArrayList<Unit>();
+        try (var in = new DataInputStream(new BufferedInputStream(
+                 Files.newInputStream(directory.resolve("hidden-sync.bin"))))) {
+            while (in.available() > 0) {
+                Vars.net = server;
+                int count = in.readInt(), stage = in.readUnsignedByte();
+                if (stage == 0) {
+                    Groups.clear();
+                    actors.clear();
+                    for (int i = 0; i < count; i++) {
+                        var unit = UnitTypes.dagger.create(Team.crux);
+                        unit.id = 200_000 - i * 7;
+                        unit.set(1040, 1040);
+                        unit.add();
+                        actors.add(unit);
+                    }
+                } else {
+                    for (int i = 0; i < count; i += 9) actors.get(i).remove();
+                }
+                expected.clear();
+                Vars.netServer.writeEntitySnapshotsTeam(Team.sharded, arc.struct.Seq.with(viewer));
+                Vars.net = client;
+                int packets = in.readInt();
+                if (expected.size() != packets) throw new AssertionError("hidden frames " + count +
+                    " Rust=" + packets + " Java=" + expected.size());
+                for (var list : expected) {
+                    var bytes = java.nio.ByteBuffer.wrap(in.readNBytes(in.readUnsignedShort()));
+                    var packet = (HiddenSnapshotCallPacket)CheckReplication.codec.read(bytes);
+                    packet.handled();
+                    if (bytes.hasRemaining() || !Arrays.equals(list, packet.ids.toArray()))
+                        throw new AssertionError("hidden IDs " + count + " stage " + stage);
+                    ids += list.length;
+                    frames++;
+                }
+                steps++;
+            }
+        }
+        Groups.clear();
+        if (steps != 14 || frames != 13) throw new AssertionError("missing populations");
+        System.out.println("OK hidden groups=" + steps + " packets=" + frames + " ids=" + ids);
+    }
+
+    static void changes(Path directory) throws Exception {
+        var trace = new CheckSyncOrder();
+        try (var in = new DataInputStream(new BufferedInputStream(
+                 Files.newInputStream(directory.resolve("sync-order.bin"))))) {
+            while (in.available() > 0) trace.compare(in);
+        }
+        if (trace.steps != 41 || !trace.members().isEmpty()) throw new AssertionError("incomplete removals");
+        trace.decode();
+        System.out.println("OK group changes=" + trace.steps + " packets=" + trace.packets +
+            " records=" + trace.records);
+    }
+
+    static List<Integer> population(int count) {
+        var stage = new CheckSyncOrder();
+        for (int i = 1; i <= count; i++) stage.confirm(i);
+        return stage.members();
+    }
+}
