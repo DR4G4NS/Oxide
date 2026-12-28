@@ -370,26 +370,30 @@ impl<'a> WorldView<'a> {
             return;
         }
         let index = state.bind_cursor(unit_type) % candidates.len();
-        state.advance_bind_cursor(unit_type);
+        state.record_binding(unit_type, index);
         state.bound_unit = Some(candidates[index]);
+        state.remember_binding(candidates[index], team, unit_type);
     }
 
-    /// Official `UnitBindI.run` Unit-object branch (desktop 158.1
-    /// LExecutor.java:200-202, confirmed in the jar bytecode): bind the GIVEN
-    /// unit when `(u.team == exec.team || exec.privileged) &&
-    /// u.type.logicControllable`; otherwise null. Controller-level
-    /// eligibility (`unit.controller().isLogicControllable()`, Player /
-    /// CommandAI with an active target) is a `ucontrol`/`checkLogicAI` gate,
-    /// not a `ubind` gate — a held reference still binds. Java does not
-    /// re-check liveness here (a dead unit object still binds); the port
-    /// keeps that, except that a unit id no longer present in the world maps
-    /// to null (the port materializes unit objects from the live table).
-    /// Like `bind_unit`, this never acquires Logic authority.
-    pub fn bind_unit_object(&self, state: &ExecutorState, unit_id: i32) -> Option<i32> {
-        let unit = self.world.enemies.get(&unit_id)?;
-        let team_ok = unit.team == self.processor_team() || state.privileged;
-        let type_ok = crate::game::unit_types::unit_type_logic_controllable(unit.unit_type);
-        if team_ok && type_ok {
+    /// Binding an object also works for player-controlled bodies. Control
+    /// itself is checked when the processor issues an order. A retained
+    /// reference never puts a removed unit back in the active group.
+    pub fn bind_unit_object(&self, state: &mut ExecutorState, unit_id: i32) -> Option<i32> {
+        let live = self
+            .world
+            .enemies
+            .get(&unit_id)
+            .map(|u| (u.team, u.unit_type));
+        let (team, kind) = live
+            .or_else(|| {
+                crate::network::combat::avatar::body(self.world, unit_id)
+                    .map(|p| (p.team, p.unit_type))
+            })
+            .or_else(|| state.unit_refs.get(&unit_id).copied())?;
+        if (team == self.processor_team() || state.privileged)
+            && crate::game::unit_types::unit_type_logic_controllable(kind)
+        {
+            state.remember_binding(unit_id, team, kind);
             Some(unit_id)
         } else {
             None

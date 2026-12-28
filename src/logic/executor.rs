@@ -648,6 +648,8 @@ pub struct ExecutorState {
     pub(super) instance_id: u64,
     /// Unit bound by `ubind` (id), if any.
     pub bound_unit: Option<i32>,
+    /// A copied Unit still carries its type and team after leaving the group.
+    pub(super) unit_refs: std::collections::HashMap<i32, (u8, i16)>,
     /// Per-unit-type round-robin cursors (`LExecutor.binds`, indexed by
     /// unit content id and grown lazily). A fresh executor starts every
     /// cursor at 0; recompiling a processor rebuilds the ExecutorState and
@@ -692,6 +694,7 @@ impl ExecutorState {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             },
             bound_unit: None,
+            unit_refs: Default::default(),
             bind_cursors: Vec::new(),
             privileged: false,
             rejected: false,
@@ -709,13 +712,31 @@ impl ExecutorState {
             .unwrap_or(0)
     }
 
-    /// Advances the per-type cursor (`binds[type.id] ++` in UnitBindI).
-    pub fn advance_bind_cursor(&mut self, unit_type: i16) {
+    pub(super) fn remember_binding(&mut self, id: i32, team: u8, kind: i16) {
+        // Bound storage by the number of variables, even if a long-running
+        // program cycles through thousands of newly manufactured units.
+        if self.unit_refs.len() >= self.vars.len() && !self.unit_refs.contains_key(&id) {
+            let held: std::collections::HashSet<_> = self
+                .vars
+                .iter()
+                .filter_map(|v| match v.objval {
+                    LObject::Unit(id) if v.isobj => Some(id),
+                    _ => None,
+                })
+                .collect();
+            self.unit_refs.retain(|id, _| held.contains(id));
+        }
+        self.unit_refs.insert(id, (team, kind));
+    }
+
+    /// Store the next index after reducing the old one to the live list.
+    /// An intervening shrink must affect which unit a later growth selects.
+    pub(super) fn record_binding(&mut self, unit_type: i16, selected: usize) {
         if let Ok(index) = usize::try_from(unit_type) {
             if index >= self.bind_cursors.len() {
                 self.bind_cursors.resize(index + 1, 0);
             }
-            self.bind_cursors[index] = self.bind_cursors[index].wrapping_add(1);
+            self.bind_cursors[index] = selected + 1;
         }
     }
 
@@ -1295,30 +1316,28 @@ pub fn run_instruction(
                 v.numval = state.rate;
             }
         }
-        Instr::Ubind(unit_type) => {
-            // Official UnitBindI (desktop 158.1 offsets 177-206): the
-            // executor's team's unit cache for this type, round-robin.
-            // Without a world view there is no team data at all — the bind
-            // clears (a standalone executor has no candidates).
-            if let Some(w) = world {
-                w.bind_unit(state, *unit_type);
-            } else {
-                state.bound_unit = None;
+        Instr::Ubind(_) | Instr::UbindExpr(_) => {
+            if !state.privileged
+                && world.is_some_and(|w| !w.world.wave_rules.read().logic_unit_control)
+            {
+                return !state.yield_flag;
             }
-            sync_bound_unit_var(state);
-        }
-        Instr::UbindExpr(expr) => {
-            let operand = state.eval(expr);
-            if let (true, LObject::Unit(unit_id)) = (operand.isobj, &operand.objval) {
-                // Unit-object branch of UnitBindI: bind that exact unit.
-                state.bound_unit = match world {
-                    Some(w) => w.bind_unit_object(state, *unit_id),
-                    None => None,
-                };
-            } else {
-                // Official: `type.obj()` is neither a UnitType nor a Unit
-                // (numbers, strings, null) -> bind nothing.
-                state.bound_unit = None;
+            let operand = match instr {
+                Instr::Ubind(ty) => LObject::UnitType(*ty),
+                Instr::UbindExpr(expr) => {
+                    let value = state.eval(expr);
+                    if value.isobj {
+                        value.objval
+                    } else {
+                        LObject::Null
+                    }
+                }
+                _ => unreachable!(),
+            };
+            match (world, operand) {
+                (Some(w), LObject::UnitType(kind)) => w.bind_unit(state, kind),
+                (Some(w), LObject::Unit(id)) => state.bound_unit = w.bind_unit_object(state, id),
+                _ => state.bound_unit = None,
             }
             sync_bound_unit_var(state);
         }
@@ -2145,7 +2164,7 @@ impl ExecutorState {
         }
         // @unit = the ubind-bound unit, or null.
         if let Some(v) = self.vars.get_mut(self.program.unit_var) {
-            v.isobj = self.bound_unit.is_some();
+            v.isobj = true;
             v.objval = self.bound_unit.map(LObject::Unit).unwrap_or(LObject::Null);
         }
         // Official GlobalVars.update() state constants (GlobalVars.java:184-211):
@@ -2260,7 +2279,7 @@ impl ExecutorState {
 /// executor bound to the same unit.
 pub(crate) fn sync_bound_unit_var(state: &mut ExecutorState) {
     if let Some(v) = state.vars.get_mut(state.program.unit_var) {
-        v.isobj = state.bound_unit.is_some();
+        v.isobj = true;
         v.numval = 0.0;
         v.objval = state.bound_unit.map(LObject::Unit).unwrap_or(LObject::Null);
     }

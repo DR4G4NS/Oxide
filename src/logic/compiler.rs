@@ -132,12 +132,11 @@ pub(crate) fn compile_processor(
     privileged: bool,
     allow_logic_data: bool,
 ) -> (Option<Arc<Program>>, Vec<String>) {
-    compile_for(
-        source,
-        privileged,
-        allow_logic_data,
-        SimulationVersion::Current,
-    )
+    // Keep standalone callers that use numeric unit aliases and quoted
+    // block names. Installed processors use typed runtime operands.
+    let mut asm = Assembler::new();
+    asm.legacy_aliases = true;
+    assemble(asm, source, privileged, allow_logic_data)
 }
 
 pub(crate) fn compile_for(
@@ -148,6 +147,15 @@ pub(crate) fn compile_for(
 ) -> (Option<Arc<Program>>, Vec<String>) {
     let mut asm = Assembler::new();
     asm.version = version;
+    assemble(asm, source, privileged, allow_logic_data)
+}
+
+fn assemble(
+    mut asm: Assembler,
+    source: &str,
+    privileged: bool,
+    allow_logic_data: bool,
+) -> (Option<Arc<Program>>, Vec<String>) {
     if asm.compile(source, privileged, allow_logic_data).is_none() {
         return (None, asm.diagnostics);
     }
@@ -193,6 +201,7 @@ pub struct Assembler {
     /// strict mode so callers can reject silently-degraded programs.
     pub(crate) diagnostics: Vec<String>,
     privileged: bool,
+    legacy_aliases: bool,
     version: SimulationVersion,
 }
 
@@ -212,6 +221,7 @@ impl Assembler {
             warned: std::collections::HashSet::new(),
             diagnostics: Vec::new(),
             privileged: true,
+            legacy_aliases: false,
             version: SimulationVersion::Current,
         };
         // Standard constants (LAssembler constructor).
@@ -759,15 +769,16 @@ impl Assembler {
             }
             "ubind" => {
                 if !args.is_empty() {
-                    let name = args[0].trim_start_matches('@');
-                    if let Some(unit_type) = crate::network::units::parse_unit_type(name) {
-                        return Instr::Ubind(unit_type);
+                    if self.legacy_aliases {
+                        let name = args[0].trim_start_matches('@');
+                        if let Some(unit_type) = crate::network::units::parse_unit_type(name) {
+                            return Instr::Ubind(unit_type);
+                        }
                     }
-                    // Runtime operand (official UnitBindI evaluates
-                    // `type.obj()` when the instruction runs): a variable
-                    // holding a Unit object — a radar/fetch/ubind result —
-                    // binds that exact unit; anything else binds nothing.
-                    return Instr::UbindExpr(self.expr(&args[0..1]));
+                    return match self.expr(&args[0..1]) {
+                        Expr::UnitType(kind) => Instr::Ubind(kind),
+                        operand => Instr::UbindExpr(operand),
+                    };
                 }
                 self.warn_unsupported("ubind");
                 Instr::NoOp
@@ -838,14 +849,16 @@ impl Assembler {
                         let x = self.expr(&rest[0..1]);
                         let y = self.expr(&rest[1..2]);
                         let name = rest[2].trim_start_matches('@').trim_matches('"');
-                        let block =
-                            if let Some(id) = crate::game::block_names::block_id_from_name(name) {
-                                Some(Expr::Content(LObject::Block(id)))
-                            } else if !rest[2].starts_with(['@', '"']) {
-                                Some(self.expr(&rest[2..3]))
-                            } else {
-                                None
-                            };
+                        let block = if !self.legacy_aliases {
+                            Some(self.expr(&rest[2..3]))
+                        } else if let Some(id) = crate::game::block_names::block_id_from_name(name)
+                        {
+                            Some(Expr::Content(LObject::Block(id)))
+                        } else if !rest[2].starts_with(['@', '"']) {
+                            Some(self.expr(&rest[2..3]))
+                        } else {
+                            None
+                        };
                         if let Some(block) = block {
                             let rotation = self.expr(&rest[3..4]);
                             let config = if rest.len() >= 5 {
@@ -1576,7 +1589,7 @@ impl Assembler {
                 }
             }
             if let Some(name) = token.strip_prefix('@') {
-                if let Some(id) = crate::network::units::parse_unit_type(name) {
+                if let Some(id) = crate::game::unit_types::unit_id_from_name(name) {
                     return Expr::UnitType(id);
                 }
                 if let Some(team) = crate::logic::ops::team_id_from_token(&token) {

@@ -490,6 +490,14 @@ The [processor fixtures](src/logic/tests/processor.rs) also check
 `@thisx` and `@thisy` on four processor sizes through native reloads.
 Run `cargo test --locked --lib logic::tests::processor -- --test-threads=1`.
 
+[CheckBindings](tools/inspect/CheckBindings.java) executes 3,520 instructions
+against changing team lists. It checks direct unit references, variables
+holding unit types, the per-type cursor after shrinking and growing a list,
+and changes to `logicUnitControl` with and without privileges. An empty
+selection is an object-valued null. A variable can still hold a reference
+to a removed unit without granting control of that unit.
+Run `cargo test --locked --lib logic::tests::bindings -- --test-threads=1`.
+
 ### Logic properties and live measurements
 
 [CheckLogicAccess](tools/inspect/CheckLogicAccess.java) sends all 77

@@ -1,4 +1,5 @@
 mod area;
+mod bindings;
 mod bullet;
 mod clock;
 mod control;
@@ -1351,7 +1352,7 @@ fn ubind_without_candidates_binds_null() {
         state.run_tick(Some(&view), 1);
         assert_eq!(state.bound_unit, None, "bind {bind} with no units");
         assert_eq!(unit_var_value(&state), LObject::Null);
-        assert!(!state.vars[state.program.unit_var].isobj);
+        assert!(state.vars[state.program.unit_var].isobj);
     }
 }
 
@@ -1725,17 +1726,17 @@ fn ubind_cursor_stays_valid_across_len_changes() {
     state.run_tick(Some(&view), 1); // 2 (cursor -> 2)
     ubind_remove_unit(&world, 3_000_001);
     ubind_remove_unit(&world, 3_000_003);
-    // Only unit 2 remains: 2 % 1 = 0 -> unit 2, cursor -> 3.
+    // Only unit 2 remains: 2 % 1 = 0 -> unit 2, cursor -> 1.
     state.run_tick(Some(&view), 1);
     assert_eq!(state.bound_unit, Some(3_000_002));
     ubind_insert_unit(&world, 3_000_004, 1, 0, 4.0);
     ubind_insert_unit(&world, 3_000_005, 1, 0, 5.0);
-    // Candidates [2,4,5]: 3 % 3 = 0 -> unit 2, cursor -> 4; then 4 % 3
-    // = 1 -> unit 4.
-    state.run_tick(Some(&view), 1);
-    assert_eq!(state.bound_unit, Some(3_000_002));
+    // After the shrink the next index is 1 in [2, 4, 5].
+    assert_eq!(state.bind_cursor(0), 1);
     state.run_tick(Some(&view), 1);
     assert_eq!(state.bound_unit, Some(3_000_004));
+    state.run_tick(Some(&view), 1);
+    assert_eq!(state.bound_unit, Some(3_000_005));
 }
 
 #[test]
