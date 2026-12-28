@@ -69,6 +69,8 @@ public final class CheckLiquidRouting {
                 Vars.state.rules.sector = null;
                 Vars.world.setGenerating(false);
                 Block block = Vars.content.block(in.readShort());
+                var liquid = Vars.content.liquid(in.readShort());
+                var production = liquid == Liquids.water ? null : new TraceProduction();
                 int mode = in.readUnsignedByte(), count = in.readUnsignedByte();
                 var source = place(18 << 16 | 18, block, 0, 1);
                 var sinks = new ArrayList<Building>();
@@ -91,22 +93,23 @@ public final class CheckLiquidRouting {
                     source.enabled = in.readBoolean();
                     boolean open = in.readBoolean();
                     for (var bridge : junctions) bridge.enabled = open;
-                    source.liquids.set(Liquids.water, in.readFloat());
-                    for (var sink : sinks) sink.liquids.set(Liquids.water, in.readFloat());
+                    source.liquids.set(liquid, in.readFloat());
+                    for (var sink : sinks) sink.liquids.set(liquid, in.readFloat());
                     source.update();
-                    float remaining = source.liquids.get(Liquids.water);
+                    float remaining = source.liquids.get(liquid);
                     check("source", in.readFloat(), remaining);
                     for (var sink : sinks) {
                         sink.update();
-                        check("outlet " + sink.pos(), in.readFloat(), sink.liquids.get(Liquids.water));
+                        check("outlet " + sink.pos(), in.readFloat(), sink.liquids.get(liquid));
                     }
                     if (tick % 120 == 0) {
                         var buf = new DataInputStream(new ByteArrayInputStream(in.readNBytes(in.readUnsignedShort())));
                         source.readSync(Reads.get(buf), source.version());
                         check("unread", buf.available(), 0);
-                        check("sync", source.liquids.get(Liquids.water), remaining);
+                        check("sync", source.liquids.get(liquid), remaining);
                         snapshots++;
                     }
+                    if (production != null) production.compare(in, where);
                     ticks++;
                 }
                 layouts++;
@@ -121,6 +124,7 @@ public final class CheckLiquidRouting {
         Vars.state.rules.sector = null;
         admissions(folder);
         outlets(folder);
+        TraceProduction.report();
         if (errors != 0) throw new AssertionError(errors + " liquid mismatches");
         System.out.println("OK liquid routing build=" + Version.buildString() + " inputs=" + inputs
             + " layouts=" + layouts + " ticks=" + ticks + " snapshots=" + snapshots);

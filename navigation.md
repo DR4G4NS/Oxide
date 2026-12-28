@@ -367,16 +367,34 @@ observations of raw extraction and net core receipts.
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.
 
+[TraceProduction](tools/inspect/TraceProduction.java) reads the official
+production counters and records item and liquid unlock events. The drills,
+crafters, separators, pumps and generators report these alongside their
+existing sensor and save checks for 253,200 ticks across 310 cases.
+The [Rust fixture](src/network/economy/tests/campaign.rs) records changes
+before the one-second average can consume them.
+
 ### Liquid routing and capacity
 
 [CheckLiquidRouting](tools/inspect/CheckLiquidRouting.java) checks the 107
 liquid modules with all 11 liquids, including a disabled receiver and the
 two sides of the residual-stock threshold. Six routers, containers and tanks
-feed every edge in 30 layouts over 14,400 ticks. The JAR reads 120 complete
+feed every edge in 60 layouts over 28,800 ticks. The JAR reads 240 complete
 bodies from BlockSnapshot packets. The tests cover reversed construction,
 hostile neighbours, disabled junctions and chains of 19 junctions. JSON
 restores the outlet order. Native loads share the
 [router identity limitation](gaps.md#router-identity-across-processes).
+
+Half the layouts replay in a campaign with slag, oil, cryofluid,
+arkycite or gallium. [CheckBridges](tools/inspect/CheckBridges.java) compares
+5,760 updates, including two active sector routes and 24 endpoint reloads.
+The two ends can differ in the tick of their first dump.
+
+[CheckPayloadLoaders](tools/inspect/CheckPayloadLoaders.java) now follows
+16,800 ticks. In four layouts an unloader offers newly extracted liquid
+immediately. The receiving router stays disabled. The test drains part of
+the contents after the container leaves to exercise residual transfers.
+It compares the full sync records of both buildings and all discoveries.
 
 Run `cargo test --locked --lib economy::tests::tanks -- --test-threads=1`.
 

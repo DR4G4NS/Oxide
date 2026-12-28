@@ -106,7 +106,7 @@ fn outlets(block: i16, mode: u8) -> Vec<(i32, i32)> {
     edges
 }
 
-fn route(bytes: &mut Vec<u8>, block: i16, mode: u8) {
+fn route(bytes: &mut Vec<u8>, block: i16, mode: u8, liquid: i16) {
     let w = erekir_test_world();
     place(&w, CENTER, block, 0, 1);
     let capacity = block_stats(block).liquid_capacity;
@@ -114,6 +114,8 @@ fn route(bytes: &mut Vec<u8>, block: i16, mode: u8) {
     let mut sinks = Vec::new();
     let mut junctions = Vec::new();
     bytes.write_s(block).unwrap();
+    bytes.write_s(liquid).unwrap();
+    let mut production = (liquid != 0).then(|| super::campaign::Production::start(&w));
     bytes.extend([mode, edges.len() as u8]);
     for (slot, (start, step)) in edges.into_iter().enumerate() {
         let team = if mode == 2 && slot % 3 == 1 { 2 } else { 1 };
@@ -147,7 +149,7 @@ fn route(bytes: &mut Vec<u8>, block: i16, mode: u8) {
         {
             let mut tile = w.tiles.get_mut(&CENTER).unwrap();
             tile.enabled = enabled;
-            set_liquid(&mut tile, 0, source);
+            set_liquid(&mut tile, liquid, source);
         }
         let open = tick % 33 >= 11;
         for p in &junctions {
@@ -158,12 +160,12 @@ fn route(bytes: &mut Vec<u8>, block: i16, mode: u8) {
         bytes.write_f(source).unwrap();
         for (i, p) in sinks.iter().enumerate() {
             let amount = ((tick * 3 + i * 29) % 121) as f32;
-            set_liquid(&mut w.tiles.get_mut(p).unwrap(), 0, amount);
+            set_liquid(&mut w.tiles.get_mut(p).unwrap(), liquid, amount);
             bytes.write_f(amount).unwrap();
         }
         simulate_liquids(&w, &crate::network::outbound::NOOP, 1., &HashMap::new());
         let tile = w.tiles.get(&CENTER).unwrap().clone();
-        let remaining = stored_liquid_amount(&tile, 0);
+        let remaining = stored_liquid_amount(&tile, liquid);
         bytes.write_f(remaining).unwrap();
         if !enabled || (!open && mode >= 3) {
             assert_eq!(remaining, source);
@@ -171,7 +173,7 @@ fn route(bytes: &mut Vec<u8>, block: i16, mode: u8) {
         delivered |= remaining < source;
         for p in &sinks {
             bytes
-                .write_f(stored_liquid_amount(&w.tiles.get(p).unwrap(), 0))
+                .write_f(stored_liquid_amount(&w.tiles.get(p).unwrap(), liquid))
                 .unwrap();
         }
         if tick % 120 == 0 {
@@ -186,6 +188,9 @@ fn route(bytes: &mut Vec<u8>, block: i16, mode: u8) {
             w.tiles
                 .insert(CENTER, serde_json::from_slice(&saved).unwrap());
         }
+        if let Some(production) = &mut production {
+            production.record(&w, bytes);
+        }
     }
     assert!(delivered, "no delivery from {block} mode {mode}");
 }
@@ -195,7 +200,8 @@ fn liquid_tanks_dump_across_every_edge_with_order_and_junctions() {
     let mut bytes = Vec::new();
     for block in [289, 290, 291, 299, 300, 301] {
         for mode in 0..5 {
-            route(&mut bytes, block, mode);
+            route(&mut bytes, block, mode, 0);
+            route(&mut bytes, block, mode, [1, 2, 3, 5, 6][mode as usize]);
         }
     }
     record("tank-outlets.bin", &bytes);
