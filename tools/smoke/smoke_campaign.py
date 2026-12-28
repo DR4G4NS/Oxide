@@ -64,6 +64,10 @@ def main():
                 watch("CAMPAIGN_READY 1")
                 send("pause off", "Game unpaused.")
                 watch("CAMPAIGN_CLOCK")
+                # Discover both effects on the incoming wave. Neither has
+                # a tech node, so they must disappear from join research.
+                send("runwave", "Spawned wave")
+                watch("CAMPAIGN_STATUS")
                 send("pause on\ncampaign status", "campaign active=serpulo-64")
                 send("campaign export groundZero", "campaign export serpulo-64 -> serpulo-170")
                 send("campaign pads legacy", "campaign pads legacy")
@@ -97,6 +101,7 @@ def main():
                 or progress["settings"]["serpulo"]["difficulty"] != "hard"
                 or not progress["settings"]["serpulo"]["hide_spawns"]
                 or "erekir" in progress["settings"]
+                or not {3, 21} <= set(progress.get("effects", []))
                 or not progress["legacy_pads"]
                 or len(progress["bases"]) != 4
                 or progress["bases"]["serpulo-12"]["attempts"] != 1

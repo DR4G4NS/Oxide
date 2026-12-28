@@ -88,6 +88,11 @@ group's freight. The restored sector can therefore deliver a saved legacy
 flight again. The checkpoint reader distinguishes objects and legacy tile
 arrays before deserializing numeric keys in sector statistics.
 
+[Status discovery](src/network/simulation/campaign.rs) records effects
+separately from research nodes. First applications queue typed unlock
+packets in observation order. Immunity and explicit removals are silent.
+A subsequent world transfer includes only the research tree in the rules.
+
 [Sector statistics](src/state/campaign/shipping.rs) use one clock for all
 active campaign maps and a sampling timestamp per sector. In-process travel
 and named slots retain the rolling windows. On startup the saved fractional

@@ -461,7 +461,7 @@ pub(super) fn update_with(
     velocity: (f32, f32),
     mut command_for: impl FnMut(&MountStats, &mut Mount) -> Command,
 ) -> bool {
-    use crate::network::units::StatusContainer;
+    use crate::network::units::apply_status_in_world;
     super::abilities::before_mounts(world, out, unit, delta);
     let weapons = weapon_mounts(unit.unit_type);
     if weapons.is_empty() {
@@ -506,7 +506,7 @@ pub(super) fn update_with(
         }
         if w.shoot_status > 0 {
             if let Some(mut firing) = world.enemies.get_mut(&unit.id) {
-                firing.apply_status(w.shoot_status, w.shoot_status_duration);
+                apply_status_in_world(&mut *firing, world, w.shoot_status, w.shoot_status_duration);
             }
         }
         if w.delay > 0.0 {

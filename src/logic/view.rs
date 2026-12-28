@@ -980,7 +980,7 @@ impl<'a> WorldView<'a> {
             crate::network::units::new_body(self.world, spec, team, point, rotation as f32, true);
         let id = unit.id;
         if effect {
-            crate::network::combat::enemy::spawn_effect(self.out, &mut unit);
+            crate::network::combat::enemy::spawn_effect(self.world, self.out, &mut unit);
         }
         self.world.register_unit_group(id);
         self.world.enemies.insert(id, unit.clone());

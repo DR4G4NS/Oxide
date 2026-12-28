@@ -296,6 +296,10 @@ public final class SmokeJoin1597 {
             boolean progressed=restart||stage>0;
             boolean serpulo=id.startsWith("serpulo");
             difficulty(rules,serpulo && progressed,serpulo && restart);
+            for(var effect : Vars.content.statusEffects()){
+                if(rules.researched.contains(effect))
+                    throw new AssertionError("status in join research "+id+" "+effect);
+            }
             for(String key:new String[]{"conveyor","junction","router","frozenForest"}){
                 var node=mindustry.content.TechTree.all.find(n->n.content.name.equals(key));
                 if(rules.researched.contains(node.content)!=progressed)
@@ -330,6 +334,9 @@ public final class SmokeJoin1597 {
                 var content=(mindustry.ctype.UnlockableContent)p.content;
                 if(!Vars.state.rules.researched.contains(content)||!received.add(content.name))
                     throw new AssertionError("duplicate or missing notification "+content);
+                if(content instanceof mindustry.type.StatusEffect &&
+                    received.containsAll(java.util.List.of("unmoving", "invincible")))
+                    System.out.println("CAMPAIGN_STATUS "+Version.buildString());
             }else if(packet instanceof mindustry.gen.SectorCaptureCallPacket p){
                 p.handled();
                 capture=true;

@@ -103,3 +103,85 @@ fn only_campaign_owners_discover_produced_items_and_dumped_liquids() {
         std::fs::write(std::path::Path::new(&dir).join("discoveries.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn campaign_status_discovery_obeys_immunity_and_ignores_the_affected_team() {
+    use crate::network::units::{
+        apply_status_in_world, carried_body, set_status_duration_in_world,
+    };
+    let mut data = vec![];
+    for (sector, team) in [(None, 1), (Some("serpulo-170"), 2), (Some("erekir-10"), 1)] {
+        let w = erekir_test_world();
+        w.game_state.core_items.write().fill(0);
+        if let Some(id) = sector {
+            campaign::test_base(&w, id);
+        }
+        let state = &w.game_state.extras.campaign;
+        let tech = state.lock().visible_research();
+        for kind in 0..crate::game::unit_types::UNIT_COUNT as i16 {
+            for id in 0..=crate::game::status::STATUS_DYNAMIC {
+                state.lock().effects.clear();
+                let mut unit = carried_body(&w, kind, team).unwrap();
+                let events = Events::default();
+                set_status_duration_in_world(&mut unit, &w, id, 0.);
+                assert!(state.lock().notify.is_empty());
+                let apply = |unit: &mut crate::network::world::EnemyUnit| {
+                    if team == 1 {
+                        set_status_duration_in_world(unit, &w, id, 1.);
+                    } else {
+                        apply_status_in_world(unit, &w, id, 60.);
+                    }
+                };
+                apply(&mut unit);
+                campaign::discoveries(&w, &events);
+                let frames = events.0.take();
+                data.write_b(frames.len() as u8).unwrap();
+                for frame in frames {
+                    data.extend_from_slice(&frame);
+                }
+                if kind == 0 {
+                    let saved = serde_json::to_vec(&*state.lock()).unwrap();
+                    *state.lock() = serde_json::from_slice(&saved).unwrap();
+                    state.lock().validate().unwrap();
+                }
+                apply(&mut unit);
+                assert!(state.lock().notify.is_empty());
+            }
+        }
+        assert_eq!(tech, state.lock().visible_research());
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_CORE_FIXTURES") {
+        std::fs::write(
+            std::path::Path::new(&dir).join("status-discovery.bin"),
+            data,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn spawning_a_wave_discovers_enemy_effects_once_in_application_order() {
+    use crate::network::{
+        combat::enemy::spawn_effect,
+        units::{apply_status_in_world, carried_body},
+    };
+    let w = erekir_test_world();
+    campaign::test_base(&w, "serpulo-170");
+    w.game_state.core_items.write().fill(0);
+    let events = Events::default();
+    for _ in 0..2 {
+        let mut unit = carried_body(&w, 0, 2).unwrap();
+        spawn_effect(&w, &events, &mut unit);
+        apply_status_in_world(&mut unit, &w, 16, 60.);
+    }
+    campaign::discoveries(&w, &events);
+    let frames = events.0.into_inner();
+    let events: Vec<_> = frames
+        .iter()
+        .map(|f| read_tcp_packet(f.as_slice()).unwrap()[1..].to_vec())
+        .collect();
+    assert_eq!(events, [vec![5, 0, 3], vec![5, 0, 21], vec![5, 0, 16]]);
+    let mut invalid = w.game_state.extras.campaign.lock().clone();
+    invalid.effects.insert(23);
+    assert!(invalid.validate().is_err());
+}

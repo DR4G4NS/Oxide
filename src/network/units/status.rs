@@ -101,12 +101,9 @@ pub(crate) trait StatusContainer {
         None
     }
 
+    #[cfg(test)]
     fn apply_status(&mut self, status: i16, duration: f32) {
-        self.apply_status_scaled(status, duration, self.unit_type_id(), 1.);
-    }
-
-    fn apply_status_scaled(&mut self, status: i16, duration: f32, kind: i16, rule: f32) {
-        self.change_status_scaled(status, duration, kind, rule, false)
+        self.change_status_scaled(status, duration, self.unit_type_id(), 1., false);
     }
 
     fn change_status_scaled(
@@ -116,11 +113,11 @@ pub(crate) trait StatusContainer {
         kind: i16,
         rule: f32,
         shorten: bool,
-    ) {
+    ) -> bool {
         if !(1..=crate::game::status::STATUS_DYNAMIC).contains(&status)
             || immune_to_status(kind, status)
         {
-            return;
+            return false;
         }
         let reaction = {
             let (effect, time, statuses) = self.status_fields();
@@ -142,6 +139,9 @@ pub(crate) trait StatusContainer {
             }
             vitals.commit(self);
         }
+        // StatusComp unlocks the incoming effect even when a transition
+        // consumes it immediately. Explicit removals do not unlock it.
+        !shorten || duration != 0.
     }
 
     fn clear_statuses(&mut self) {
@@ -230,13 +230,7 @@ pub(crate) fn set_status_duration_in_world(
     seconds: f32,
 ) {
     let ticks = (seconds * 60.).clamp(-f32::MAX, f32::MAX);
-    unit.change_status_scaled(
-        status,
-        ticks,
-        status_kind(unit, world),
-        unit_health_rule(world, unit.status_team()),
-        true,
-    );
+    change_in_world(unit, world, status, ticks, true);
 }
 
 /// Keep permanent durations finite in JSON and translate the sentinel at
@@ -266,12 +260,25 @@ pub(crate) fn apply_status_in_world(
     status: i16,
     duration: f32,
 ) {
-    unit.apply_status_scaled(
+    change_in_world(unit, world, status, duration, false);
+}
+
+fn change_in_world(
+    unit: &mut (impl StatusContainer + ?Sized),
+    world: &DynamicWorld,
+    status: i16,
+    duration: f32,
+    shorten: bool,
+) {
+    if unit.change_status_scaled(
         status,
         duration,
         status_kind(unit, world),
         unit_health_rule(world, unit.status_team()),
-    );
+        shorten,
+    ) {
+        crate::network::simulation::campaign::observed_status(world, status);
+    }
 }
 
 pub(crate) fn status_multipliers_composite(

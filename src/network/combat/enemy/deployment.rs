@@ -13,8 +13,8 @@ use crate::{
         combat::{world_to_tile, AreaDamage},
         outbound::FrameEmit,
         units::{
-            carried_body, initial_official_wave_groups, map_wave_spawns, new_body, StatusContainer,
-            WaveSpawn,
+            apply_status_in_world, carried_body, initial_official_wave_groups, map_wave_spawns,
+            new_body, WaveSpawn,
         },
         wire::encode::encode_spawn_effect,
         world::{team_core_snapshot, CarriedPayload, DynamicWorld, EnemyUnit, TeamCore},
@@ -240,9 +240,9 @@ fn spawn_at(world: &DynamicWorld, out: &dyn FrameEmit, group: &WaveSpawn, at: Po
             world.height as f32 * 4. - point.1,
         );
         let mut unit = new_body(world, group.spec, team, point, rotation, true);
-        spawn_effect(out, &mut unit);
+        spawn_effect(world, out, &mut unit);
         if group.status_effect > 0 {
-            unit.apply_status(group.status_effect, 999_999.);
+            apply_status_in_world(&mut unit, world, group.status_effect, 999_999.);
         }
         if let Some(&(item, amount)) = group.items.first() {
             let amount = amount.min(stats.item_capacity);
@@ -264,17 +264,9 @@ fn spawn_at(world: &DynamicWorld, out: &dyn FrameEmit, group: &WaveSpawn, at: Po
     }
 }
 
-pub(crate) fn spawn_effect(out: &dyn FrameEmit, unit: &mut EnemyUnit) {
-    crate::network::units::StatusContainer::apply_status(
-        unit,
-        crate::game::status::STATUS_UNMOVING,
-        30.,
-    );
-    crate::network::units::StatusContainer::apply_status(
-        unit,
-        crate::game::status::STATUS_INVINCIBLE,
-        60.,
-    );
+pub(crate) fn spawn_effect(world: &DynamicWorld, out: &dyn FrameEmit, unit: &mut EnemyUnit) {
+    apply_status_in_world(unit, world, crate::game::status::STATUS_UNMOVING, 30.);
+    apply_status_in_world(unit, world, crate::game::status::STATUS_INVINCIBLE, 60.);
     if let Ok(frame) = encode_spawn_effect(unit) {
         out.broadcast(frame);
     }

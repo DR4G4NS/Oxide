@@ -94,14 +94,22 @@ pub(crate) fn snapshot(w: &DynamicWorld) -> Campaign {
 /// Server progress is the source for reconnects. Notifications contain a
 /// content-type byte as well as an ID, even for items and sector presets.
 fn publish(w: &DynamicWorld, out: &dyn FrameEmit, entries: Vec<&Node>) {
+    publish_content(
+        w,
+        out,
+        entries.into_iter().map(|n| (n.kind, n.id)).collect(),
+    );
+}
+
+fn publish_content(w: &DynamicWorld, out: &dyn FrameEmit, entries: Vec<(u8, i16)>) {
     if entries.is_empty() {
         return;
     }
     let researched = w.game_state.extras.campaign.lock().visible_research();
     w.wave_rules.write().details.researched = researched;
     w.persistence_dirty.store(true, Ordering::Release);
-    for entry in entries {
-        if let Ok(frame) = encode_researched_frame(entry.kind, entry.id) {
+    for (kind, id) in entries {
+        if let Ok(frame) = encode_researched_frame(kind, id) {
             out.broadcast(frame);
         }
     }
@@ -124,8 +132,20 @@ pub(crate) fn produced(w: &DynamicWorld, team: u8, kind: u8, id: i16, amount: i3
             }
         }
         if let Some(node) = campaign.discover(kind, id) {
-            campaign.notify.push(node);
+            campaign.notify.push((node.kind, node.id));
         }
+    }
+}
+
+/// StatusComp discovers even a hostile or immediately reactive effect.
+/// The caller has already rejected immunity and explicit removals.
+pub(crate) fn observed_status(w: &DynamicWorld, id: i16) {
+    if w.wave_rules.read_recursive().details.sector.is_none() {
+        return;
+    }
+    let mut progress = w.game_state.extras.campaign.lock();
+    if progress.active.is_some() && progress.effects.insert(id) {
+        progress.notify.push((5, id));
     }
 }
 
@@ -221,15 +241,15 @@ pub(crate) fn discoveries(w: &DynamicWorld, out: &dyn FrameEmit) {
     for (item, n) in amounts.into_iter().enumerate() {
         if n > 0 {
             if let Some(node) = campaign.discover(0, item as i16) {
-                grants.push(node);
+                grants.push((node.kind, node.id));
             }
         }
     }
-    if !grants.is_empty() {
-        grants.extend(campaign.automatic());
+    if grants.iter().any(|(kind, _)| *kind != 5) {
+        grants.extend(campaign.automatic().into_iter().map(|n| (n.kind, n.id)));
     }
     drop(campaign);
-    publish(w, out, grants);
+    publish_content(w, out, grants);
 }
 
 /// ConstructBlock discards whole accumulated refunds for locked items.

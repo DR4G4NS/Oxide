@@ -865,11 +865,20 @@ OXIDE_EXHAUSTIVE_SECTORS=1 bash tools/compat_jar_gate.sh --shard numbered --serv
 OXIDE_EXHAUSTIVE_SECTORS=1 bash tools/compat_jar_gate.sh --previous --shard numbered --server-jar .cache/mindustry/server-160.5.jar
 ```
 
+### Status discovery
+
+[CheckStatusDiscovery](tools/inspect/CheckStatusDiscovery.java) exercises
+70 unit types and 23 effects in a standalone match and two sectors. It
+compares immunity, explicit removal, first application and repetition for
+4,830 combinations. The official reader consumes all 3,030 reliable
+notifications. Enemy wave spawns can discover an effect for the host.
+
 ### Campaign clients
 
 The current and previous client groups run
 [smoke_campaign.py](tools/smoke/smoke_campaign.py). Each group connects
-both clients, observes difficulty changes, research and sector capture,
+both clients, observes difficulty changes, research, sector capture and
+the first wave's unmoving and invincible effects,
 streams Ground Zero, Frozen Forest and Onset, and decodes the 126 copper and 45 lead sent by
 `campaign launch` from the destination's first StateSnapshot. The test exits
 the process and checks three more world loads on each client after restart.

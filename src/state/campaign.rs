@@ -111,10 +111,13 @@ pub(crate) struct Campaign {
     pub bases: BTreeMap<String, Base>,
     pub unlocked: BTreeSet<String>,
     pub paid: BTreeMap<String, Stock>,
-    /// Newly produced items and liquids awaiting the end-of-frame
-    /// notification. The authoritative unlock already lives in unlocked.
+    /// Status effects have unlock events but no technology nodes. They
+    /// never go into the join-time Rules.researched list.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub effects: BTreeSet<i16>,
+    /// Content type and ID in the order observed this update.
     #[serde(skip)]
-    pub notify: Vec<&'static tree::Node>,
+    pub notify: Vec<(u8, i16)>,
 }
 
 fn invalid(reason: &str) -> Error {
@@ -139,6 +142,7 @@ impl Campaign {
             && self.settings.is_empty()
             && self.bases.is_empty()
             && self.unlocked.is_empty()
+            && self.effects.is_empty()
             && self.paid.is_empty()
     }
 
@@ -181,6 +185,13 @@ impl Campaign {
                     return Err(invalid("invalid sector export destination"));
                 }
             }
+        }
+        if self
+            .effects
+            .iter()
+            .any(|id| !(1..=crate::game::status::STATUS_DYNAMIC).contains(id))
+        {
+            return Err(invalid("unknown campaign status"));
         }
         for name in &self.unlocked {
             if tree::content(name).is_none() {
