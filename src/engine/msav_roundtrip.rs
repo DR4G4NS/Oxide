@@ -9,13 +9,11 @@ pub(crate) mod launch;
 pub(crate) mod resume;
 
 use super::world_stream::entity_content::EntityContent;
-use crate::engine::save_io::{
-    read_saved_unit, read_unit_write_preamble, write_msav_complete, MsavWorld,
-};
+use crate::engine::save_io::{read_saved_unit, write_msav_complete, MsavWorld};
 use crate::engine::world_stream;
 use crate::network::simulation::{simulate_logic, simulate_logic_control_leases};
 use crate::network::units::controller::{
-    apply_controller_snapshot, finalize_controller_after_load, read_unit_controller,
+    apply_controller_snapshot, finalize_controller_after_load,
 };
 use crate::network::world::{DynamicWorld, PendingConnection, UnitAuthority};
 use crate::state::game_state::GameState;
@@ -575,27 +573,15 @@ fn restore_unit(
     ids: &EntityContent,
 ) -> std::io::Result<()> {
     let mut cursor = Cursor::new(body);
-    let mut unit = read_saved_unit(&mut cursor, class_id, ids)?;
-    unit.id = id;
-    unit.entity_class = class_id;
-    let snapshot = {
-        // Re-read the controller from the same body so afterRead can drop
-        // missing refs. `read_saved_unit` already applied authority; we still
-        // run the shared afterRead pipeline for queue pruning.
-        let mut again = Cursor::new(body);
-        let _ = read_unit_write_preamble(&mut again, class_id)?;
-        read_unit_controller(&mut again, id).ok()
-    };
+    let (mut unit, snapshot) = read_saved_unit(&mut cursor, class_id, id, 0, ids)?;
     // A saved player ID identifies a previous session. Start from the
     // unit's own AI and allow only a known player to replace it below.
-    if snapshot.as_ref().is_some_and(|s| s.tag == 0) {
+    if snapshot.tag == 0 {
         unit.authority = crate::network::units::default_unit_authority(world, &unit);
     }
     world.enemies.insert(id, unit);
     world.register_unit_group(id);
-    if let Some(snapshot) = snapshot {
-        apply_controller_snapshot(world, id, snapshot);
-    }
+    apply_controller_snapshot(world, id, snapshot);
     check_next_id(world, id);
     Ok(())
 }

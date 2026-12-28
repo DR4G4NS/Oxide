@@ -119,9 +119,9 @@ impl EntityContent {
     }
 
     /// ContentLoader.getByID uses entry zero for a missing name in a
-    /// nonempty temporary table. This applies to plans and their configs.
+    /// nonempty temporary table. This applies to orders and plans.
     /// Entity bodies above require a known layout for safe deserialization.
-    pub(crate) fn plan(&self, kind: u8, id: i16) -> Option<i16> {
+    pub(crate) fn content(&self, kind: u8, id: i16) -> Option<i16> {
         let table = self.tables.get(usize::from(kind))?;
         if id < 0 {
             return None;

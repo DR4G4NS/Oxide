@@ -193,7 +193,7 @@ fn read_object_bytes_nested<R: Read + Seek>(
             let kind = if tag == 23 { 16 } else { cursor.read_u8()? };
             let id = cursor.read_i16::<BigEndian>()?;
             if let Some(ids) = ids {
-                let Some(id) = ids.plan(kind, id) else {
+                let Some(id) = ids.content(kind, id) else {
                     return Ok(vec![0]);
                 };
                 if tag == 9 && crate::game::campaign::tree::by_id(kind, id).is_none() {

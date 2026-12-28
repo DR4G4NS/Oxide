@@ -331,6 +331,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         tmp_path = Path(tmp)
         fixture_probe(jar_path, tmp_path, "OXIDE_SAVED_PLANS", [
             "restored_team_plans_keep_large_queues_and_resolve_the_source_registry",
+            "saved_orders_rebind_commands_and_apply_stances_in_stream_order",
         ], "CheckSavedPlans", f"OK saved plans build={target.build} cases=4 groups=12 plans=15843 configs=11681 saves=1 joins=1")
         fixture_probe(jar_path, tmp_path, "OXIDE_RESUME_FIXTURES", [
             "native_msav_keeps_clocks_resources_and_named_statistics_through_official_saves",
@@ -1165,7 +1166,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckForwarding", f"OK forwarding build={target.build} classes=13 recipients=35")
         fixture_probe(jar_path, tmp_path, "OXIDE_RPC_FIXTURES", [
             "configure_and_rotate_calls_check_ownership_before_filters_and_undo_private_predictions",
-        ], "CheckBuildingActions", f"OK building actions build={target.build} cases=608 filters=409 undos=351 forwarded=217")
+        ], "CheckBuildingActions", f"OK building actions build={target.build} cases=1168 filters=969 undos=631 forwarded=497")
         fixture_probe(jar_path, tmp_path, "OXIDE_TRANSFER_FIXTURES", [
             "player_inventory_calls_preserve_request_filter_and_campaign_quantities",
         ], "CheckItemActions", f"OK inventory actions build={target.build} cases=10560 "

@@ -37,7 +37,7 @@ pub(super) fn restore(bytes: &[u8], ids: &EntityContent, legacy: bool) -> Result
                 continue;
             }
             plan.block = ids
-                .plan(1, plan.block)
+                .content(1, plan.block)
                 .ok_or_else(|| Error::new(ErrorKind::InvalidData, "invalid team plan block"))?;
             if matches!(plan.config.first(), Some(4 | 5 | 9 | 10 | 15 | 22 | 23)) {
                 plan.config = read_plan_config(&mut Cursor::new(plan.config), ids)?;

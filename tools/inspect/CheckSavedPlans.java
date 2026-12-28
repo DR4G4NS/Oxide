@@ -85,6 +85,7 @@ public final class CheckSavedPlans {
         }
         CheckWorldSave.load(dir.resolve("plans.msav"));
         verifyWorld(dir,"MSAV");
+        CheckSavedOrders.check(dir);
         Vars.netClient = new NetClient();
         Vars.net.setClientConnected();
         Vars.fogControl = new FogControl();

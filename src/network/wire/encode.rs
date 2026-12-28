@@ -1164,12 +1164,31 @@ pub(crate) fn encode_player_disconnect_frames(
     Ok(frames)
 }
 
-/// Official `TypeIO.getMaxPlans`: cap 20, stop early when config bytes > 500.
+/// TypeIO.getMaxPlans counts byte-array payloads and Java string length.
+/// Include the plan that crosses 500, with at most twenty plans total.
 pub(crate) fn max_synced_plans(plans: &[crate::network::world::UnitBuildPlan]) -> usize {
     let mut used = plans.len().min(20);
     let mut total = 0usize;
     for (index, plan) in plans.iter().take(used).enumerate() {
-        total += plan.config.len();
+        total += match plan.config.as_slice() {
+            [4, rest @ ..] => {
+                use crate::network::codec::Reads;
+                std::io::Cursor::new(rest)
+                    .read_typeio_string()
+                    .ok()
+                    .flatten()
+                    .map_or(0, |s| s.encode_utf16().count())
+            }
+            [14, a, b, c, d, bytes @ ..] => {
+                let len = u32::from_be_bytes([*a, *b, *c, *d]) as usize;
+                if len <= bytes.len() && len <= 40_000 {
+                    len
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        };
         if total > 500 {
             used = index + 1;
             break;

@@ -1782,7 +1782,7 @@ fn read_saved_payload<R: crate::network::codec::Reads + std::io::Seek>(
     match input.read_b()? {
         0 => {
             let class_id = input.read_b()?;
-            let unit = read_unit_at_depth(input, class_id, depth + 1, ids)?;
+            let (unit, _) = read_saved_unit(input, class_id, 0, depth + 1, ids)?;
             Ok(Some(CarriedPayload::Unit(unit)))
         }
         1 => Ok(Some(CarriedPayload::Build(nested::read(input, depth + 1)?))),
@@ -1965,24 +1965,22 @@ pub(crate) fn read_unit_write<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
     class_id: u8,
 ) -> std::io::Result<crate::network::world::EnemyUnit> {
-    read_saved_unit(input, class_id, &EntityContent::default())
+    read_saved_unit(input, class_id, 0, 0, &EntityContent::default()).map(|(body, _)| body)
 }
 
+/// Keep the controller from the original read. The top-level entity
+/// installs it after registration. A passenger owns its stored order.
 pub(crate) fn read_saved_unit<R: crate::network::codec::Reads + std::io::Seek>(
     input: &mut R,
     class_id: u8,
-    ids: &EntityContent,
-) -> std::io::Result<crate::network::world::EnemyUnit> {
-    read_unit_at_depth(input, class_id, 0, ids)
-}
-
-fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
-    input: &mut R,
-    class_id: u8,
+    unit_id: i32,
     depth: usize,
     ids: &EntityContent,
-) -> std::io::Result<crate::network::world::EnemyUnit> {
-    use crate::network::units::controller::read_unit_controller;
+) -> std::io::Result<(
+    crate::network::world::EnemyUnit,
+    crate::network::units::controller::ControllerSnapshot,
+)> {
+    use crate::network::units::controller::read_saved_controller;
     use crate::network::world::EnemyUnit;
 
     let UnitPreamble {
@@ -1991,7 +1989,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         owner,
         mech_base_rotation,
     } = read_unit_write_preamble(input, class_id)?;
-    let controller = read_unit_controller(input, 0)?;
+    let mut controller = read_saved_controller(input, unit_id, ids)?;
     let latest = crate::network::units::controller::unit_save_revision(class_id);
     let age = latest - revision;
     // The oldest oct had no deactivated flag and gained flag/mineTile
@@ -2129,8 +2127,8 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     {
         return Err(Error::new(ErrorKind::InvalidData, "non-finite unit state"));
     }
-    Ok(EnemyUnit {
-        id: 0,
+    let body = EnemyUnit {
+        id: unit_id,
         unit_type,
         entity_class: class_id,
         team,
@@ -2186,6 +2184,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
             // Legacy tag 4 has no command field.
             controller
                 .order
+                .take()
                 .filter(|order| {
                     matches!(controller.tag, 6..=9)
                         || order.target_x.is_some()
@@ -2197,7 +2196,8 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         } else {
             None
         },
-    })
+    };
+    Ok((body, controller))
 }
 
 // ---------------------------------------------------------------------------

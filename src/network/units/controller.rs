@@ -183,12 +183,20 @@ pub(crate) struct ControllerSnapshot {
     pub order: Option<crate::network::world::UnitOrder>,
 }
 
-/// Exact desktop 158.1 `TypeIO.readController`. Missing buildings/units in
-/// the queue are dropped; a missing attack unit id is kept for `afterRead`.
-/// Unknown/negative command ids become move (0). Tag 2 is generic AI.
+/// Decode without a temporary registry (live IDs).
 pub(crate) fn read_unit_controller(
     input: &mut impl crate::network::codec::Reads,
     unit_id: i32,
+) -> std::io::Result<ControllerSnapshot> {
+    read_saved_controller(input, unit_id, &Default::default())
+}
+
+/// TypeIO.readController uses signed command bytes and unsigned stances.
+/// A missing command falls back to move. Stop is an action, not a bit.
+pub(crate) fn read_saved_controller(
+    input: &mut impl crate::network::codec::Reads,
+    unit_id: i32,
+    ids: &crate::engine::world_stream::entity_content::EntityContent,
 ) -> std::io::Result<ControllerSnapshot> {
     use crate::network::codec::Reads;
     use crate::network::world::{UnitAuthority, UnitOrder, UnitOrderTarget};
@@ -243,15 +251,8 @@ pub(crate) fn read_unit_controller(
                 target_kind = if entity_type == 1 { 1 } else { 2 };
             }
             let command = if matches!(tag, 6..=9) {
-                // TypeIO.read.b() is signed; null (-1) and unknown ids
-                // become UnitCommand.moveCommand (id 0). Vanilla 158.1
-                // registers 10 unit commands (0..=9).
-                let id = input.read_b()? as i8;
-                if (0..10).contains(&id) {
-                    id as u8
-                } else {
-                    0
-                }
+                ids.content(16, i16::from(input.read_b()? as i8))
+                    .unwrap_or(0) as u8
             } else {
                 0
             };
@@ -293,18 +294,16 @@ pub(crate) fn read_unit_controller(
                 }
             }
             let mut stances = 0u32;
-            if tag == 8 {
-                let stance = input.read_b()?;
-                if stance < 30 {
-                    stances |= 1 << stance;
-                }
-            } else if tag == 9 {
-                let count = input.read_b()? as usize;
-                for _ in 0..count {
-                    let stance = input.read_b()?;
-                    if stance < 30 {
-                        stances |= 1 << stance;
-                    }
+            let count = match tag {
+                8 => 1,
+                9 => input.read_b()?,
+                _ => 0,
+            };
+            for _ in 0..count {
+                let raw = input.read_b()?;
+                if crate::game::content::valid_content_id(17, i16::from(raw)) {
+                    let stance = ids.content(17, i16::from(raw)).unwrap_or(0);
+                    stances = crate::game::unit_types::enable_stance(stances, stance as u8);
                 }
             }
             Ok(ControllerSnapshot {
