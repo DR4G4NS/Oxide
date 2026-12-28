@@ -18,151 +18,39 @@ use super::*;
 mod batteries;
 pub(super) mod carried;
 mod graph;
+mod inputs;
 use batteries::Bank;
+pub(super) use inputs::ready as inputs_ready;
 
 pub(crate) fn power_role(block: i16) -> Option<PowerRole> {
-    let (production, demand, node_range, battery_capacity) = match block {
-        id if crate::game::turrets::turret(id).is_some_and(|s| s.power > 0.0) => {
-            (0.0, crate::game::turrets::turret(id)?.power, 0.0, 0.0)
-        }
-        199..=203 | 210 | 212..=214 => (
-            0.,
-            crate::game::content::block_stats(block).power_usage,
-            0.,
-            0.,
-        ),
-        327 | 328 | 333..=338 => (
-            0.,
-            crate::game::content::block_stats(block).power_usage,
-            0.,
-            0.,
-        ),
-        302 => (0.0, 0.0, 6.0 * 8.0, 0.0),
-        303 => (0.0, 0.0, 15.0 * 8.0, 0.0),
-        304 => (0.0, 0.0, 40.0 * 8.0, 0.0),
-        306 => (0.0, 0.0, 0.0, 4_000.0),
-        307 => (0.0, 0.0, 0.0, 50_000.0),
-        // Beam nodes build four derived cardinal links; their range is not
-        // an isotropic live graph radius. LongPowerNode (319) is an ordinary
-        // configured PowerNode. Topology for all three is handled below.
-        317 => (0.0, 0.0, 0.0, 1_000.0),
-        318 => (0.0, 0.0, 0.0, 40_000.0),
-        319 => (0.0, 0.0, 0.0, 0.0),
-        // Sandbox PowerSource extends PowerNode (laserRange 6, maxNodes 100)
-        // and PowerVoid consumes Float.MAX_VALUE.
-        410 => (1_000_000.0 / 60.0, 0.0, 6.0 * 8.0, 0.0),
-        411 => (0.0, f32::MAX, 0.0, 0.0),
-        id if super::generators::handles(id) => (
-            crate::game::content::block_stats(id).power_production,
-            crate::game::content::block_stats(id).power_usage,
-            0.,
-            0.,
-        ),
-        284 => (0.0, 0.3, 0.0, 0.0),
-        285 => (0.0, 1.3, 0.0, 0.0),
-        249 | 263 | 279 | 280 | 294 => (
-            0.0,
-            crate::game::content::block_stats(block).power_usage,
-            0.0,
-            0.0,
-        ),
-        271 => (0.0, 1.75, 0.0, 0.0),
-        329 => (0.0, 1.5, 0.0, 0.0),
-        330 => (0.0, 80.0 / 60.0, 0.0, 0.0), // consumePower(80f/60f)
-        id if crate::game::building::projector(id).is_some() => (
-            0.,
-            crate::game::content::block_stats(id).power_usage,
-            0.,
-            0.,
-        ),
-        REGEN_PROJECTOR_BLOCK => (0., crate::game::building::REGEN.power, 0., 0.),
-        SHOCKWAVE_TOWER_BLOCK => (0., crate::game::building::SHOCKWAVE.power, 0., 0.),
-        182 => (0.0, 1.8, 0.0, 0.0),
-        183 => (0.0, 0.5, 0.0, 0.0),
-        184 => (0.0, 4.0, 0.0, 0.0),
-        185 => (0.0, 0.6, 0.0, 0.0),
-        186 => (0.0, 3.0, 0.0, 0.0),
-        187 => (0.0, 5.0, 0.0, 0.0),
-        188 => (0.0, 4.0, 0.0, 0.0),
-        189 => (0.0, 1.0, 0.0, 0.0),
-        190 => (0.0, 0.2, 0.0, 0.0),
-        191 => (0.0, 0.4, 0.0, 0.0),
-        196 => (0.0, 0.5, 0.0, 0.0),
-        194 => (0.0, 4.0, 0.0, 0.0),
-        252 => (0.0, 3.0, 0.0, 0.0),
-        281 => (0.0, 8.0 / 60.0, 0.0, 0.0),
-        331 => (0.0, 3.0, 0.0, 0.0),
-        332 => (0.0, 0.5, 0.0, 0.0),
-        377..=379 => (0.0, 1.2, 0.0, 0.0),
-        380 => (0.0, 3.0, 0.0, 0.0),
-        381 => (0.0, 6.0, 0.0, 0.0),
-        382 => (0.0, 13.0, 0.0, 0.0),
-        383 => (0.0, 25.0, 0.0, 0.0),
-        386..=388 => (0.0, 1.5, 0.0, 0.0),
-        389 => (0.0, 3.0, 0.0, 0.0),
-        390 | 391 => (0.0, 2.5, 0.0, 0.0),
-        404..=407 => (
-            0.,
-            crate::game::content::block_stats(block).power_usage,
-            0.,
-            0.,
-        ),
-        408 | 409 => (
-            0.,
-            crate::game::building::payload(block)?.base_power,
-            0.,
-            0.,
-        ),
-        426 | 427 => (
-            0.,
-            crate::game::content::block_stats(block).power_usage,
-            0.,
-            0.,
-        ),
-        429 => (0.0, 10.0, 0.0, 0.0),
-        192 => (0.0, 1.0, 0.0, 0.0),
-        195 => (0.0, 0.7, 0.0, 0.0),
-        197 => (0.0, 0.7, 0.0, 0.0),
-        211 => (0.0, 2.0 / 60.0, 0.0, 0.0),
-        251 => (0.0, 0.6, 0.0, 0.0),
-
-        id if crate::game::turrets::support(id).is_some() => (
-            0.0,
-            crate::game::content::block_stats(id).power_usage,
-            0.0,
-            0.0,
-        ),
-        id if crate::game::building::repair_station(id).is_some() => {
-            (0., crate::game::building::repair_station(id)?.power, 0., 0.)
-        }
-        392 => (0.0, 4.5, 0.0, 0.0),
-        393 | 394 => (0.0, 2.5, 0.0, 0.0),
-        395 => (0.0, 3.0, 0.0, 0.0),
-        396 => (0.0, 3.5, 0.0, 0.0),
-        420 => (0.0, 0.05, 0.0, 0.0),
-        // Round 74f: every official hasPower block (JAR 158.1 probe) must
-        // have a role — the relink sweep and link_valid_for_node reject
-        // and PRUNE links to buildings missing here, which made manual
-        // node->machine links disappear instantly and split the graph
-        // (factories without power). Values: 158.1-era consumePower.
-        193 => (0.0, 1.1, 0.0, 0.0),  // separator
-        198 => (0.0, 0.5, 0.0, 0.0),  // incinerator
-        244 => (0.0, 0.05, 0.0, 0.0), // shielded-wall
-        255 => (0.0, 0.15, 0.0, 0.0), // shield-projector
-        256 => (0.0, 0.15, 0.0, 0.0), // large-shield-projector
-        402 => (0.0, 1.75, 0.0, 0.0), // payload-mass-driver
-        403 => (0.0, 2.5, 0.0, 0.0),  // large-payload-mass-driver
-        421 => (0.0, 1.0, 0.0, 0.0),  // legacy-mech-pad
-        422 => (0.0, 1.0, 0.0, 0.0),  // legacy-unit-factory
-        423 => (0.0, 1.0, 0.0, 0.0),  // legacy-unit-factory-air
-        424 => (0.0, 1.0, 0.0, 0.0),  // legacy-unit-factory-ground
-        _ => return None,
+    let stats = crate::game::content::block_stats(block);
+    if !stats.has_power {
+        return None;
+    }
+    // PowerSource extends PowerNode. Its nominal output is separate
+    // from the PowerGenerator production column.
+    let production = match block {
+        410 => 1_000_000. / 60.,
+        _ => stats.power_production,
+    };
+    // Only auto-linking uses a radius. Beam nodes have cardinal links.
+    let node_range = match block {
+        302 | 410 => 6. * 8.,
+        303 => 15. * 8.,
+        304 => 40. * 8.,
+        _ => 0.,
+    };
+    let demand = match block {
+        REGEN_PROJECTOR_BLOCK => crate::game::building::REGEN.power,
+        SHOCKWAVE_TOWER_BLOCK => crate::game::building::SHOCKWAVE.power,
+        _ => crate::game::building::repair_station(block).map_or(stats.power_usage, |s| s.power),
     };
     Some(PowerRole {
         production,
         demand,
+        inputs_ready: true,
         node_range,
-        battery_capacity,
+        battery_capacity: stats.power_capacity,
     })
 }
 
@@ -228,10 +116,8 @@ pub(crate) fn output_item_fits(
         <= cap
 }
 
-/// Approximation of Building.shouldConsumePower/shouldConsume using the
-/// authoritative state the Rust model actually retains. Mandatory item and
-/// liquid consumers used by the implemented simulations are included; ammo
-/// and optional boosters intentionally do not gate ordinary idle demand.
+/// Demand also depends on output space, target locks and cooldowns.
+/// Idle buildings can still have all their mandatory inputs.
 pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     // BuildTurret queries the queue and the previous supply sample.
     // Disabling clears that sample during updateConsumption.
@@ -312,6 +198,7 @@ pub(crate) fn should_consume_power(world: &DynamicWorld, tile: &DynamicTile) -> 
         return super::separation::requests_power(world, tile);
     }
     match tile.block {
+        429 => inputs_ready(world, tile, 1.),
         393..=395 => super::assembly::requests_power(world, tile),
         377..=383 | 386..=392 => unit_block_consumption_ready(
             tile,
@@ -336,13 +223,16 @@ fn sample_role(
     delta_ticks: f32,
     mut role: PowerRole,
 ) -> Option<PowerRole> {
+    role.inputs_ready = !crate::game::content::block_stats(tile.block).unbuffered_consumer
+        || inputs_ready(world, tile, delta_ticks)
+        || world.wave_rules.read().team_rule(tile.team).cheat;
     if !tile.enabled && tile.block != 252 {
         role.production = 0.0;
         role.demand = 0.0;
         role.battery_capacity = 0.0;
         return Some(role);
     }
-    if !should_consume_power(world, tile) {
+    if !role.inputs_ready || !should_consume_power(world, tile) {
         role.demand = 0.0;
     }
     if tile.block == 408 {
@@ -580,7 +470,7 @@ impl Supply {
     }
 
     fn estimate(&self, extra: f32) -> f32 {
-        if self.demand + extra > 0. {
+        if self.demand + extra > 0. || self.available > 0. {
             (self.available / (self.demand + extra)).clamp(0., 1.)
         } else {
             0.
@@ -610,9 +500,9 @@ pub(crate) fn calculate_power_network(
             .read()
             .team_rule(vertices[start].0.team)
             .cheat
-            && component
-                .iter()
-                .any(|&i| crate::game::content::block_stats(vertices[i].0.block).power_usage > 0.)
+            && component.iter().any(|&i| {
+                crate::game::content::block_stats(vertices[i].0.block).unbuffered_consumer
+            })
         {
             for i in component {
                 efficiency.insert(vertices[i].0.position, 1.);
@@ -641,15 +531,7 @@ pub(crate) fn calculate_power_network(
             let mut supplied = supply.status;
             // Unavailable consumers estimate the coverage they would
             // receive if they started drawing power now.
-            if (super::drilling::handles(tile.block)
-                && !super::drilling::ready_for_power(tile, delta))
-                || (tile.block == 281 && !super::loader::supplied(world, tile))
-                || (tile.block == REGEN_PROJECTOR_BLOCK && !super::regen::supplied(tile))
-                || (crate::game::building::repair_station(tile.block).is_some()
-                    && !super::stations::supplied(tile))
-                || (tile.block == SHOCKWAVE_TOWER_BLOCK
-                    && !crate::network::combat::shockwave::supplied(tile))
-            {
+            if !vertices[index].1.inputs_ready {
                 let extra = crate::game::content::block_stats(tile.block).power_usage
                     * (delta * tile.modifiers.time_scale);
                 supplied = supply.estimate(extra);

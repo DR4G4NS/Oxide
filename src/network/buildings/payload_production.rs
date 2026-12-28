@@ -47,6 +47,13 @@ fn inputs(block: i16, multiplier: f32) -> impl Iterator<Item = (i16, i32)> {
         .map(move |&(item, amount)| (item as i16, (amount as f32 * multiplier).ceil() as i32))
 }
 
+pub(crate) fn supplied(world: &DynamicWorld, t: &DynamicTile) -> bool {
+    decode_constructor_recipe(t.block, &t.config).is_none_or(|block| {
+        let cost = world.wave_rules.read().build_cost_multiplier.max(0.);
+        inputs(block, cost).all(|(id, amount)| inventory_count(&t.inventory, id) >= amount)
+    })
+}
+
 pub(crate) fn recipe(
     world: &DynamicWorld,
     t: &DynamicTile,

@@ -125,6 +125,20 @@ fn eligible(world: &DynamicWorld, tile: &DynamicTile, plan: AssemblerPlan, stock
     active && can_create_unit(world, tile.team, plan.0)
 }
 
+pub(super) fn supplied(w: &DynamicWorld, t: &DynamicTile, delta: f32) -> bool {
+    if let Some(c) = Cycle::get(t) {
+        return c.supplied;
+    }
+    let tier = assembler_tier(w, t).min(1);
+    let cost = assembler_cost_multiplier(w, t.team);
+    assembler_plan(t.block, tier).is_some_and(|plan| {
+        loaded(t, plan, cost)
+            && (cost == 0.
+                || stored_liquid_amount(t, CYANOGEN_LIQUID)
+                    > assembler_cyanogen_per_tick(t.block) * delta * cost * 1e-7)
+    })
+}
+
 pub(super) fn requests_power(world: &DynamicWorld, tile: &DynamicTile) -> bool {
     if Cycle::get(tile).is_some_and(|c| !c.supplied) {
         return false;

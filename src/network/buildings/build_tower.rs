@@ -152,6 +152,13 @@ pub(crate) fn multiplier(t: &DynamicTile) -> f32 {
     Tower::get(t).map_or(0., |s| s.multiplier)
 }
 
+pub(crate) fn supplied(t: &DynamicTile, dt: f32) -> bool {
+    Tower::get(t).map_or_else(
+        || stored_liquid_amount(t, NITROGEN) > FLOW * dt * 1e-7,
+        |s| s.supplied,
+    )
+}
+
 pub(crate) fn requests_power(w: &DynamicWorld, t: &DynamicTile) -> bool {
     Tower::get(t).is_some_and(|s| s.supplied && !s.plans.is_empty())
         && !building_heal_suppressed(w, t.position, t.block)

@@ -361,6 +361,7 @@ pub(crate) fn projectile_building_hit(
 pub(crate) struct PowerRole {
     pub(crate) production: f32,
     pub(crate) demand: f32,
+    pub(crate) inputs_ready: bool,
     pub(crate) node_range: f32,
     pub(crate) battery_capacity: f32,
 }

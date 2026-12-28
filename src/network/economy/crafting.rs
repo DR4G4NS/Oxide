@@ -139,6 +139,19 @@ fn boost(world: &DynamicWorld, t: &DynamicTile) -> Boost {
     }
 }
 
+fn heat_scale(r: &Recipe, heat: f32) -> f32 {
+    let over = (heat - r.heat).max(0.);
+    ((heat / r.heat).clamp(0., 1.) + over / r.heat * r.overheat).min(r.maximum)
+}
+
+pub(super) fn consumption_scale(w: &DynamicWorld, t: &DynamicTile, r: &Recipe) -> f32 {
+    if r.heat > 0. {
+        heat_scale(r, Craft::get(t).map_or(0., |c| c.heat))
+    } else {
+        boost(w, t).consumption
+    }
+}
+
 fn can_produce(t: &DynamicTile, r: &Recipe, output: f32) -> bool {
     let b = block_stats(t.block);
     if !t.enabled
@@ -343,9 +356,7 @@ fn cycle(
     let before = c;
     let mut scale = boost(w, t);
     if r.heat > 0. {
-        let over = (c.heat - r.heat).max(0.);
-        let rate = (c.heat / r.heat).clamp(0., 1.) + over / r.heat * r.overheat;
-        scale.consumption = rate.min(r.maximum);
+        scale.consumption = heat_scale(r, c.heat);
     }
     let cheat = w.wave_rules.read().team_rule(t.team).cheat;
     let dt = delta * t.modifiers.time_scale;

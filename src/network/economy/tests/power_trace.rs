@@ -218,3 +218,82 @@ fn chained_diodes_follow_placement_order_and_keep_disabled_buffers_isolated() {
     }
     assert_eq!(counts, [5760, 14227, 288]);
 }
+
+#[test]
+fn all_power_modules_measure_consumer_admission_and_partial_supply() {
+    use crate::{
+        game::content::{block_stats, BLOCK_COUNT},
+        network::economy::power_role,
+    };
+    let mut data = Vec::new();
+    let mut counts = [0; 3];
+    let key = at(20);
+    for block in 0..BLOCK_COUNT as i16 {
+        let s = block_stats(block);
+        if !s.has_power {
+            continue;
+        }
+        counts[0] += 1;
+        data.write_s(block).unwrap();
+        let role = power_role(block).unwrap();
+        data.write_f(role.demand).unwrap();
+        data.write_f(role.production).unwrap();
+        data.write_f(role.battery_capacity).unwrap();
+        if !s.unbuffered_consumer {
+            continue;
+        }
+        counts[1] += 1;
+        for mode in 0..16 {
+            let w = erekir_test_world();
+            let panel = at(20 + i32::from(s.size) / 2 + 1);
+            place(&w, panel, 313, 1);
+            place(&w, key, block, 2);
+            let dt = [0.75, 1., 2.][mode % 3];
+            let n = [
+                0, 1, 20, 0, 100, 0, 50, 0, 50, 1, 0, 100, 9000, 9000, 50, 1000,
+            ][mode];
+            let fluid = [
+                0., 0., 0., 2., 2., 0.0002, 0.0002, 100., 100., 0.002, 0., 100., 100., 50., 2e-9,
+                1e-8,
+            ][mode];
+            let boosted = (6..10).contains(&mode) && s.can_overdrive;
+            let t = {
+                let mut t = w.tiles.get_mut(&key).unwrap();
+                t.enabled = !(10..12).contains(&mode);
+                if s.has_items && n > 0 {
+                    for id in (0..22).filter(|id| mode < 13 || s.item_filter & (1 << id) != 0) {
+                        t.inventory.push((id, n));
+                    }
+                }
+                if s.has_liquids && fluid > 0. {
+                    for id in (0..11).filter(|id| mode < 13 || s.liquid_filter & (1 << id) != 0) {
+                        set_liquid(&mut t, id, fluid);
+                    }
+                }
+                if boosted {
+                    t.modifiers.apply_boost(1.75, 4.);
+                }
+                t.modifiers.update(dt);
+                t.clone()
+            };
+            data.write_f(dt).unwrap();
+            data.write_i(n).unwrap();
+            data.write_f(fluid).unwrap();
+            data.write_bool(boosted).unwrap();
+            data.write_bool(t.enabled).unwrap();
+            let role = effective_power_role(&w, &t, dt).unwrap();
+            let demand = role.demand * (dt * t.modifiers.time_scale);
+            let supplied = update_power_network(&w, dt)[&key];
+            assert!(role.inputs_ready || demand == 0.);
+            assert!((0. ..=1.).contains(&supplied));
+            data.write_bool(role.inputs_ready).unwrap();
+            data.write_f(demand).unwrap();
+            data.write_f(supplied).unwrap();
+            counts[2] += 1;
+        }
+    }
+    assert_eq!(counts, [129, 103, 1648]);
+    if let Some(dir) = std::env::var_os("OXIDE_GRID_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("demand.bin"), data).unwrap();
+    }
+}

@@ -63,6 +63,9 @@ pub(crate) fn efficiency(t: &DynamicTile) -> f32 {
     Cycle::get(t).efficiency
 }
 pub(crate) fn supplied(t: &DynamicTile) -> bool {
+    if t.building_data.is_none() {
+        return stored_liquid_amount(t, SPEC.liquid) > SPEC.rate * t.modifiers.time_scale * 1e-7;
+    }
     Cycle::get(t).supplied
 }
 pub(crate) fn requests_power(t: &DynamicTile) -> bool {

@@ -141,6 +141,23 @@ Balance/content inputs live in `src/game/*.tsv`. Find the table's Rust consumer
 and any exporter in `tools/inspect/`; not every table uses the same generation
 path. Preserve the JAR-derived input as the source of numeric facts.
 
+### Grid demand and supply
+
+[CheckPowerDemand](tools/inspect/CheckPowerDemand.java) measures all 129
+powered blocks. For each of the 103 unbuffered consumers it compares
+mandatory input availability, requested energy and the status returned
+by a small solar panel. The 1,648 cases include filtered inventories,
+disabled blocks, fractional deltas, overdrive and residual liquids.
+[Input checks](src/network/economy/power/inputs.rs) also apply to idle
+consumers. Missing inputs cause the graph to estimate the power the
+machine would receive on activation. Full output alone leaves the
+machine on the normal supply calculation.
+
+Run `cargo test --locked --lib power_trace:: -- --test-threads=1` to
+exercise these fixtures, shared batteries and diode transfers. The
+[JAR grid test](tools/inspect/CheckGrid.java) compares 11,520 ticks and
+480 snapshots of mixed supply, plus 5,760 ticks of chained diodes.
+
 ### Core deposits and statistics
 
 [CheckCoreStorage](tools/inspect/CheckCoreStorage.java) covers 384 topology

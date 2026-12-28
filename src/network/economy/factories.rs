@@ -490,16 +490,9 @@ pub(crate) fn unit_factory_item_capacity(block: i16, item: i16) -> i32 {
         .unwrap_or(0)
 }
 
-/// Shared consumption gate for the power graph and client prediction. The
-/// held payload is authoritative; `stored_amount` is only a legacy marker.
-pub(crate) fn unit_block_consumption_ready(
-    tile: &DynamicTile,
-    rules: &WaveRules,
-    tick: f32,
-) -> bool {
-    if !tile.enabled || !rules.activate_unit_factories(tile.team, tick) {
-        return false;
-    }
+/// Resources are checked even while the output is occupied or the
+/// reconstructor is waiting for a unit. A cleared plan has no item cost.
+pub(super) fn stocked(tile: &DynamicTile, rules: &WaveRules, dt: f32) -> bool {
     let cost = rules.unit_cost_multiplier.max(0.0)
         * rules.team_rule(tile.team).unit_cost_multiplier.max(0.0);
     let has_items = |items: &[(i16, i32)]| {
@@ -508,19 +501,38 @@ pub(crate) fn unit_block_consumption_ready(
         })
     };
     if let Some(recipe) = reconstructor_recipe(tile.block) {
+        return has_items(recipe.items)
+            && (recipe.liquid_rate <= 0.0
+                || cost == 0.0
+                || stored_liquid_amount(tile, recipe.liquid_id)
+                    > recipe.liquid_rate * dt * cost * 1e-7);
+    }
+    unit_factory_recipe(tile.block, &tile.config).is_none_or(|plan| has_items(plan.requirements))
+}
+
+/// Shared consumption gate for the power graph and client prediction. The
+/// held payload is authoritative; `stored_amount` is only a legacy marker.
+pub(crate) fn unit_block_consumption_ready(
+    tile: &DynamicTile,
+    rules: &WaveRules,
+    tick: f32,
+) -> bool {
+    if !tile.enabled
+        || !rules.activate_unit_factories(tile.team, tick)
+        || !(rules.team_rule(tile.team).cheat || stocked(tile, rules, tile.modifiers.time_scale))
+    {
+        return false;
+    }
+    if reconstructor_recipe(tile.block).is_some() {
         let Some(CarriedPayload::Unit(unit)) = tile.payload.as_deref() else {
             return false;
         };
         return reconstructor_upgrade(tile.block, unit.unit_type).is_some()
-            && !rules.unit_banned(unit.unit_type)
-            && has_items(recipe.items)
-            && (recipe.liquid_rate <= 0.0
-                || cost == 0.0
-                || stored_liquid_amount(tile, recipe.liquid_id) > 0.0);
+            && !rules.unit_banned(unit.unit_type);
     }
     tile.payload.is_none()
         && unit_factory_recipe(tile.block, &tile.config)
-            .is_some_and(|plan| !rules.unit_banned(plan.unit_type) && has_items(plan.requirements))
+            .is_some_and(|plan| !rules.unit_banned(plan.unit_type))
 }
 
 pub(crate) fn simulate_unit_factories(

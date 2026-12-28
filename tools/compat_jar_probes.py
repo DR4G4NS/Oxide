@@ -379,6 +379,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "fog_exploration_survives_a_checkpoint_msav_and_late_join_without_the_scout",
         ], "CheckFogSave", f"OK fog persistence build={target.build} teams=2 MSAV and NetworkIO")
         fixture_probe(jar_path, tmp_path, "OXIDE_GRID_FIXTURES", [
+            "all_power_modules_measure_consumer_admission_and_partial_supply",
+        ], "CheckPowerDemand", f"OK demand build={target.build} blocks=129 consumers=103 cases=1648")
+        fixture_probe(jar_path, tmp_path, "OXIDE_GRID_FIXTURES", [
             "power_connections_for_every_initialized_pair_include_idle_consumers",
         ], "CheckPowerGrid", f"OK power grid build={target.build} blocks=129 pairs=83205 connected=29115")
         fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
