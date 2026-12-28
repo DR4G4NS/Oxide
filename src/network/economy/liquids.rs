@@ -318,8 +318,8 @@ pub(crate) fn accept_liquid_from(
     }
     // LiquidVoid.handleLiquid records flow statistics but stores no liquid.
     // Return the whole offer so the source removes it synchronously.
-    if dynamic_at(world, target_key).is_some_and(|target| target.block == 415) {
-        return amount.max(0.0);
+    if let Some(t) = dynamic_at(world, target_key).filter(|t| t.block == 415) {
+        return if t.enabled { amount.max(0.0) } else { 0. };
     }
     // ArmoredConduitBuild.acceptLiquid (ArmoredConduit.java:21-28): an
     // armored conduit only accepts from another Conduit (286/287/288/296),
@@ -508,10 +508,10 @@ pub(crate) fn simulate_liquids(
         {
             continue;
         }
+        if !snapshot.enabled && matches!(snapshot.block, 298 | 414) {
+            continue;
+        }
         if snapshot.block == 298 {
-            if !snapshot.enabled {
-                continue;
-            }
             crate::network::buildings::duct::update_link(world, &snapshot);
         }
         let bridge = matches!(snapshot.block, 293 | 294);
@@ -537,7 +537,25 @@ pub(crate) fn simulate_liquids(
         {
             continue;
         }
-        let (source_liquid, source_amount, separate_output) = if pump {
+        let is_liquid_source = snapshot.block == 414;
+        let (source_liquid, source_amount, separate_output) = if is_liquid_source {
+            let Some(liquid) =
+                crate::network::buildings::config::selected_liquid(&snapshot.config).flatten()
+            else {
+                if let Some(mut live) = world
+                    .tiles
+                    .get_mut(&key)
+                    .filter(|t| t.identity() == snapshot.identity())
+                {
+                    changed |= live.stored_liquid != -1 || !live.liquid_inventory.is_empty();
+                    live.stored_liquid = -1;
+                    live.liquid_amount = 0.;
+                    live.liquid_inventory.clear();
+                }
+                continue;
+            };
+            (liquid, liquid_capacity(snapshot.block).unwrap(), false)
+        } else if pump {
             let (id, amount) = super::pumps::current(world, &snapshot);
             (id, amount, false)
         } else if snapshot.block == 189 {
@@ -546,7 +564,6 @@ pub(crate) fn simulate_liquids(
             (snapshot.stored_liquid, snapshot.liquid_amount, false)
         };
         let conduit = is_conduit(snapshot.block);
-        let is_liquid_source = snapshot.block == 414;
         // Official cadence (A4, supersedes the A3 1 Hz reading):
         // Conduit$ConduitBuild.updateTile runs `moveLiquidForward` on every
         // update while `liquids.currentAmount() > 0.0001f &&
@@ -573,7 +590,7 @@ pub(crate) fn simulate_liquids(
         };
         let bridge_link = bridge_range.and_then(|range| valid_bridge_link(world, &snapshot, range));
         let directional_liquid_bridge = snapshot.block == 298;
-        let targets: Vec<i32> = if pump {
+        let targets: Vec<i32> = if pump || is_liquid_source {
             crate::network::buildings::router::neighbors(world, &snapshot)
                 .into_iter()
                 .map(|(p, _)| p)
@@ -634,7 +651,7 @@ pub(crate) fn simulate_liquids(
             if snapshot.occupied.contains(&dest) {
                 continue;
             }
-            let live_amount = if pump {
+            let live_amount = if pump || is_liquid_source {
                 remaining_transfer
             } else if separate_output {
                 world
@@ -708,6 +725,10 @@ pub(crate) fn simulate_liquids(
             let accepted = accept_liquid_from(world, Some(key), dest, source_liquid, offered);
             if accepted > 0.0 {
                 remaining_transfer -= accepted;
+                if is_liquid_source {
+                    changed = true;
+                    continue;
+                }
                 if let Some(mut source) = world.tiles.get_mut(&key) {
                     if bridge {
                         crate::network::buildings::bridge::mark_flow(&mut source, accepted);
@@ -737,6 +758,24 @@ pub(crate) fn simulate_liquids(
                     }
                 }
                 changed = true;
+            }
+        }
+        if is_liquid_source {
+            // A snapshot request can arrive while the server is routing
+            // the liquid. Publish only the final balance and preserve any
+            // previous selection still stored in the module.
+            if let Some(mut live) = world
+                .tiles
+                .get_mut(&key)
+                .filter(|t| t.identity() == snapshot.identity())
+            {
+                changed |=
+                    live.stored_liquid != source_liquid || live.liquid_amount != remaining_transfer;
+                crate::network::buildings::base::set_liquid(
+                    &mut live,
+                    source_liquid,
+                    remaining_transfer,
+                );
             }
         }
         if conduit && snapshot.block != 288 {

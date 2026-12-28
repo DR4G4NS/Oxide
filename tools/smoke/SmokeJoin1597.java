@@ -792,20 +792,31 @@ public final class SmokeJoin1597 {
         }
     }
 
-    /** Routers are client-predicted. Observe the two synced vaults on
-     * the ordinary six-second cadence without requesting extra packets. */
+    /** Observe the two vaults and drivers on the normal six-second cadence.
+     * Sources lack BlockFlag.synced and require separate requests. */
     private static final class RouterTrace {
         final CountDownLatch done = new CountDownLatch(1);
         float first = Float.NaN, elapsed;
-        int prior = -1, samples, north, south, rate, sent, delivered;
+        int prior = -1, samples, north, south, rate, sent, delivered, sources;
+        float requestedAt = Float.NEGATIVE_INFINITY;
+        boolean periodic;
         Throwable failure;
 
-        void state(StateSnapshotCallPacket packet) {
+        void state(arc.net.Connection connection, StateSnapshotCallPacket packet) {
             if (done.getCount() == 0) return;
             packet.handled();
             if (Float.isNaN(first)) first = packet.waveTime;
             elapsed = first - packet.waveTime;
             rate = Byte.toUnsignedInt(packet.tps);
+            if (elapsed > 360 && sources != 7 && elapsed - requestedAt >= 60) {
+                requestedAt = elapsed;
+                for (int i = 0; i < 3; i++) {
+                    if ((sources & 1 << i) != 0) continue;
+                    var request = new mindustry.gen.RequestBlockSnapshotCallPacket();
+                    request.pos = ((84 + 6 * i) << 16) | 109;
+                    connection.sendTCP(request);
+                }
+            }
             // This world has no processors. Snapshots must preserve both
             // GlobalVars.rand words from the initial NetworkIO stream.
             if (packet.rand0 != mindustry.logic.GlobalVars.rand.seed0
@@ -827,6 +838,19 @@ public final class SmokeJoin1597 {
                     var block = Vars.content.block(in.readShort());
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
+                    int x = pos >> 16;
+                    if ((pos & 65535) == 109 && (x == 84 || x == 90 || x == 96)) {
+                        if (block != mindustry.content.Blocks.liquidSource)
+                            throw new AssertionError("missing liquid source at " + pos);
+                        float water = build.liquids.get(mindustry.content.Liquids.water);
+                        float slag = build.liquids.get(mindustry.content.Liquids.slag);
+                        if (build.enabled != (x != 96) || slag != 320f ||
+                                water != (x == 84 ? 5000f : x == 90 ? 10000f : 0f))
+                            throw new AssertionError("source x=" + x + " water=" + water
+                                + " slag=" + slag + " enabled=" + build.enabled);
+                        if (elapsed > 360) sources |= 1 << ((x - 84) / 6);
+                        continue;
+                    }
                     if (pos == ((80 << 16) | 100) || pos == ((100 << 16) | 100)) {
                         if (block != mindustry.content.Blocks.massDriver)
                             throw new AssertionError("missing mass driver at " + pos);
@@ -851,11 +875,14 @@ public final class SmokeJoin1597 {
                     else { south = count; lower = true; }
                 }
                 if (in.available() != 0) throw new AssertionError("trailing BlockSnapshot bytes");
-                if (!upper && !lower) return;
-                if (!upper || !lower || north + south <= prior || Math.abs(north - south) > 1)
-                    throw new AssertionError("uneven or stalled distribution " + north + "/" + south);
-                prior = north + south;
-                if (++samples >= 2 && elapsed > 360 && prior > 360 && sent > 0 && delivered > 0)
+                if (upper || lower) {
+                    if (!upper || !lower || north + south <= prior || Math.abs(north - south) > 1)
+                        throw new AssertionError("uneven or stalled distribution " + north + "/" + south);
+                    prior = north + south;
+                    samples++;
+                    if (elapsed > 360) periodic = true;
+                }
+                if (samples >= 2 && periodic && prior > 360 && sent > 0 && delivered > 0 && sources == 7)
                     done.countDown();
             } catch (Throwable error) {
                 failure = error;
@@ -866,7 +893,9 @@ public final class SmokeJoin1597 {
         void verify() throws Exception {
             if (!done.await(22, TimeUnit.SECONDS) || failure != null || rate == 0)
                 throw new AssertionError("router samples=" + samples + " elapsed=" + elapsed
-                    + " copper=" + north + "/" + south, failure);
+                    + " copper=" + north + "/" + south + " sources=" + sources, failure);
+            System.out.println("SMOKE_OK source client=" + Version.buildString()
+                + " water=5000/10000/0 slag=320 ticks=" + elapsed);
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
                 + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             System.out.println("SMOKE_OK router client=" + Version.buildString()
@@ -1299,10 +1328,10 @@ public final class SmokeJoin1597 {
                         respawnMovement.countDown();
                     }
                 } else if (router != null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {
-                    router.blocks(packet);
+                    if (confirmed.get() && !Float.isNaN(router.first)) router.blocks(packet);
                 } else if (object instanceof StateSnapshotCallPacket state) {
                     if(campaign!=null && confirmed.get())campaign.state(state);
-                    if (router != null && confirmed.get()) router.state(state);
+                    if (router != null && confirmed.get()) router.state(connection, state);
                     if (operator != null && confirmed.get()) operator.check(state);
                     joinedTraffic.countDown();
                 } else if (object instanceof PingResponseCallPacket) {

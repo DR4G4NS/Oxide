@@ -1414,7 +1414,7 @@ pub fn write_liquid_module(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io:
 
     if (matches!(
         tile.block,
-        200 | 201 | 249 | 281 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 427 | 428
+        200 | 201 | 249 | 281 | 283..=285 | 295 | 329 | 331 | 335 | 336 | 382 | 383 | 389..=392 | 414 | 427 | 428
     ) || crate::game::turrets::turret(tile.block).is_some()
         || crate::network::economy::crafting::handles(tile.block)
         || crate::network::economy::generators::handles(tile.block)

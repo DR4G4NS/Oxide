@@ -197,10 +197,13 @@ fn step(w: &DynamicWorld, mut t: DynamicTile, delta: f32, power: f32) -> bool {
         for &(id, n) in &r.items {
             inventory_remove(&mut t.inventory, id, n);
         }
-        if inventory_count(&t.inventory, selected) < block_stats(t.block).item_capacity
-            && state.offer(w, &t, &adj, Some(selected)).is_none()
-        {
-            inventory_add(&mut t.inventory, selected, 1);
+        if inventory_count(&t.inventory, selected) < block_stats(t.block).item_capacity {
+            // Record one output for offload, whether it stays here or goes
+            // straight to a neighbour. A later dump is just a transfer.
+            crate::network::simulation::campaign::produced(w, t.team, 0, selected, 1);
+            if state.offer(w, &t, &adj, Some(selected)).is_none() {
+                inventory_add(&mut t.inventory, selected, 1);
+            }
         }
     }
     let mut sent = false;

@@ -27,6 +27,12 @@ public final class CheckSeparators {
         return (SeparatorBuild)tile.build;
     }
     static void test(DataInputStream in)throws Exception{
+        boolean campaign=in.readBoolean();
+        var sector=Planets.serpulo.sectors.get(170);
+        sector.info=new mindustry.game.SectorInfo();
+        Vars.state.rules.sector=campaign?sector:null;
+        var deltas=mindustry.game.SectorInfo.class.getDeclaredField("productionDeltas");
+        deltas.setAccessible(true);
         var block=(Separator)Vars.content.block(in.readShort());
         int pos=in.readInt();
         var b=place(block,pos);
@@ -61,6 +67,13 @@ public final class CheckSeparators {
             int before=b.seed;
             b.update();
             if(before!=b.seed)drops++;
+            if(campaign){
+                int[] made=(int[])deltas.get(sector.info);
+                for(int i=0;i<22;i++){
+                    int actual=made==null?0:made[i],rust=in.readInt();
+                    if(actual!=rust)difference("item "+i+" production Rust="+rust+" JAR="+actual);
+                }
+            }
             for(var sensor:new LAccess[]{LAccess.efficiency,LAccess.totalLiquids,LAccess.progress}){
                 float expected=in.readFloat(),actual=(float)b.sense(sensor);
                 if(expected!=actual)difference("logic "+sensor+" Rust="+expected+" JAR="+actual);

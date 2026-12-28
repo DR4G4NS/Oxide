@@ -43,6 +43,18 @@ def main():
             world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],
                                        inventory=[], power_links=[pos], enabled=True,
                                        health=10.0, config=[0]))
+        # Water selected after slag. A disabled void leaves a full source,
+        # and a disabled source must preserve its pre-existing module.
+        for x in (84, 90, 96):
+            pos = (x << 16) | 109
+            sink = pos + (1 << 16)
+            world["tiles"].append(dict(tile, position=pos, block=414, occupied=[pos],
+                                       inventory=[], power_links=[], health=10.0,
+                                       enabled=x != 96, stored_liquid=1, liquid_amount=320.0,
+                                       liquid_inventory=[[1, 320.0]], config=[5, 4, 0, 0]))
+            world["tiles"].append(dict(tile, position=sink, block=415, occupied=[sink],
+                                       inventory=[], power_links=[], health=10.0,
+                                       enabled=x != 90, config=[0]))
         world["version"] = 15
     save.write_text(json.dumps(world))
     command = [binary, "--port", str(args.port),
@@ -72,6 +84,8 @@ def main():
                     raise RuntimeError(f"missing live router trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK mass driver client={build} cargo=35/18" not in text:
                     raise RuntimeError(f"missing live mass driver trace for {build}")
+                if args.mode == "survival" and f"SMOKE_OK source client={build} " not in text:
+                    raise RuntimeError(f"missing live source trace for {build}")
                 print(text.strip())
     except Exception:
         for path in trial.glob("*.log"):

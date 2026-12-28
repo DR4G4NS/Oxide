@@ -24,6 +24,11 @@ fn separator_material_sequence_tracks_tile_seed_block_snapshots_and_save_version
         for n in 0..10 {
             counts[0] += 1;
             let w = erekir_test_world();
+            let sector = "serpulo-170";
+            if n >= 5 {
+                crate::network::simulation::campaign::test_base(&w, sector);
+            }
+            trace.write_bool(n >= 5).unwrap();
             let key = ((4 + n * 2) << 16) | (8 + (n * 7) % 18);
             let mut t = erekir_tile(key, block, 0);
             t.occupied = block_footprint(&w, key, block).unwrap();
@@ -118,6 +123,13 @@ fn separator_material_sequence_tracks_tile_seed_block_snapshots_and_save_version
                     outputs += 1;
                 }
                 assert!(stored_liquid_amount(&current, 1) >= 0.);
+                if n >= 5 {
+                    let progress = w.game_state.extras.campaign.lock();
+                    let f = &progress.bases[sector].freight;
+                    for i in 0..22 {
+                        trace.write_i(f.production_delta(i)).unwrap();
+                    }
+                }
                 write_production_sensors(&w, key, true, &mut trace);
                 let mut body = vec![];
                 encode_dynamic_tile_sync(&mut body, &current, &power, Some(&w)).unwrap();

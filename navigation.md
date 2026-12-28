@@ -269,6 +269,21 @@ observations of raw extraction and net core receipts.
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.
 
+### Sandbox sources and production
+
+[CheckSources](tools/inspect/CheckSources.java) compares 4,320 item and
+liquid source bodies over 2,160 updates, including the counter, raw
+production, changes of material, slowdown, overdrive and disabled voids.
+The [Rust tests](src/network/economy/tests/sources.rs) also check 36
+individual BlockSnapshot packets and MSAV chunks. Sources lack
+`BlockFlag.synced`. The mixed-client survival test requests three liquid
+sources after 360 ticks. Each retains 320 slag while the water balances
+are 5,000 with a working void, 10,000 with a closed void and zero with
+the source disabled. Vault and mass driver snapshots are still periodic.
+[CheckSeparators](tools/inspect/CheckSeparators.java) checks the production
+counters for all 22 items in ten of its 20 cases across both separator
+types. Sending a stored item after it was produced cannot count it twice.
+
 ### Projectiles and interceptions
 
 [CheckBulletInventory](tools/inspect/CheckBulletInventory.java) walks the

@@ -11749,6 +11749,7 @@ mod payload_motion;
 mod payload_production;
 mod payload_sources;
 mod shipping;
+mod sources;
 mod stack_lines;
 mod unloader;
 
