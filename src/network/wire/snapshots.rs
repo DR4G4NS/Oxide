@@ -7,8 +7,7 @@ use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::io::Result;
 use std::sync::{Arc, Weak};
-use std::time::Duration;
-use tokio::time::{Instant, Interval, MissedTickBehavior};
+use tokio::{sync::watch, time::Instant};
 
 /// The joining socket writes a fresh block batch over TCP. A periodic
 /// datagram sent during that replay could overtake it. Only subscribe a
@@ -68,7 +67,7 @@ impl Series {
 }
 
 pub(crate) struct Clock {
-    epoch: Instant,
+    pulse: watch::Sender<Instant>,
     batch: Mutex<Option<Batch>>,
 }
 
@@ -81,23 +80,52 @@ struct Batch {
 impl Default for Clock {
     fn default() -> Self {
         Self {
-            epoch: Instant::now(),
+            pulse: watch::Sender::new(Instant::now()),
             batch: Mutex::default(),
         }
     }
 }
 
 impl Clock {
-    pub fn schedule(&self, millis: i32) -> Interval {
-        // A nonpositive interval in NetServer means every update. Bound it
-        // by the nominal game clock instead of spinning even while paused.
-        let step =
-            Duration::from_millis(millis.max(0) as u64).max(Duration::from_secs_f64(1. / 60.));
-        let now = Instant::now();
-        let offset = (now.duration_since(self.epoch).as_nanos() % step.as_nanos()) as u64;
-        let mut timer = tokio::time::interval_at(now + step - Duration::from_nanos(offset), step);
-        timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        timer
+    pub fn subscribe(&self) -> watch::Receiver<Instant> {
+        self.pulse.subscribe()
+    }
+
+    /// Serialize a complete frame under the simulation boundary. A slow
+    /// session receives only the most recent batch when it can write again.
+    pub fn publish(&self, world: &Arc<DynamicWorld>, due: Instant) -> Result<()> {
+        if self.pulse.receiver_count() == 0 || world.player_sessions.is_empty() {
+            return Ok(());
+        }
+        if world.wave_rules.read().fog {
+            let players: Vec<_> = world.player_sessions.iter().map(|p| p.clone()).collect();
+            let mut seen = [false; 256];
+            for player in players {
+                let team = super::auth::player_team(world, &player);
+                if !std::mem::replace(&mut seen[usize::from(team)], true) {
+                    self.for_view(world, Some(team), due)?;
+                }
+            }
+        } else {
+            self.for_view(world, None, due)?;
+        }
+        self.pulse.send_replace(due);
+        Ok(())
+    }
+
+    pub fn current(
+        &self,
+        world: &Arc<DynamicWorld>,
+        team: Option<u8>,
+        due: Instant,
+    ) -> Option<Packets> {
+        let view = View::new(world, team);
+        let cache = self.batch.lock();
+        let batch = cache.as_ref()?;
+        if batch.due != due || !std::ptr::eq(batch.world.as_ptr(), Arc::as_ptr(world)) {
+            return None;
+        }
+        batch.views.get(&view.team).cloned()
     }
 
     pub fn for_view(

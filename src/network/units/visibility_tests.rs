@@ -353,3 +353,40 @@ fn empty_server_owns_its_pause_until_a_player_confirms_or_the_operator_takes_ove
     worker.update_hosting(&w, Policy::default()).unwrap();
     assert!(!paused());
 }
+
+#[test]
+fn simulation_publishes_latest_batch_by_team_and_never_crosses_worlds() {
+    use crate::network::world::WorldStore;
+    use std::sync::Arc;
+    use tokio::time::Instant;
+    let store = WorldStore::new(arena());
+    let w = store.load();
+    avatar(&w, 1, 1, 480., false);
+    avatar(&w, 2, 2, 912., false);
+    fog::update(&w, 3.);
+    let clock = &store.snapshots;
+    let mut fast = clock.subscribe();
+    let mut stalled = clock.subscribe();
+    let first = Instant::now();
+    clock.publish(&w, first).unwrap();
+    assert!(fast.has_changed().unwrap());
+    assert_eq!(*fast.borrow_and_update(), first);
+    let blue = clock.current(&w, Some(1), first).unwrap();
+    let red = clock.current(&w, Some(2), first).unwrap();
+    assert_ne!(blue, red);
+    let second = first + std::time::Duration::from_millis(50);
+    w.wave_rules.write().fog = false;
+    clock.publish(&w, second).unwrap();
+    assert_eq!(*stalled.borrow_and_update(), second);
+    assert!(!stalled.has_changed().unwrap());
+    assert!(clock.current(&w, Some(1), first).is_none());
+    let current = clock.current(&w, Some(1), second).unwrap();
+    assert!(Arc::ptr_eq(
+        &current,
+        &clock.current(&w, Some(2), second).unwrap()
+    ));
+    crate::network::wire::snapshots::retire(&w);
+    assert!(current.if_current(&w, || ()).is_none());
+    store.swap(arena());
+    assert!(clock.current(&store.load(), Some(1), second).is_none());
+}

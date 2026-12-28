@@ -479,6 +479,7 @@ pub(crate) mod logic;
 pub(crate) mod objectives;
 pub(crate) mod outcome;
 pub(crate) mod remaining;
+mod sync;
 pub(crate) mod weather;
 pub(crate) use logic::{empty_logic_program, logic_config_hash};
 pub use logic::{
@@ -525,10 +526,8 @@ pub fn spawn_world_simulation(
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut dirty = false;
         let mut last_save = std::time::Instant::now();
-        let mut last_block_snapshot = std::time::Instant::now();
-        let mut last_health_sync = std::time::Instant::now();
-        let mut pending_health: std::collections::HashMap<i32, f32> =
-            std::collections::HashMap::new();
+        let mut sync = sync::Sync::new();
+        let mut interval_changes = admin.snapshot_changes();
         // P2: Administration lifecycle hooks — periodic autosave slots and
         // game-over -> round wait -> next map rotation.
         let mut last_autosave = std::time::Instant::now();
@@ -618,7 +617,18 @@ pub fn spawn_world_simulation(
             } else {
                 rotation = None;
             }
+            sync.select(&world);
+            let snapshot_interval = *interval_changes.borrow_and_update();
             if !world.game_state.is_active() {
+                if world.game_state.is_hosting.load(Ordering::Acquire) {
+                    sync.send(
+                        &world,
+                        &connections,
+                        &store.snapshots,
+                        snapshot_interval,
+                        None,
+                    );
+                }
                 // Pause/hot-swap freezes game time: reset the wall-clock
                 // baseline so a resume never bursts stale elapsed time.
                 last_step = std::time::Instant::now();
@@ -630,32 +640,20 @@ pub fn spawn_world_simulation(
             last_step = now;
             let iteration = std::time::Instant::now();
             let delta = world.game_state.simulation_time.advance(elapsed);
-            let step = frame::update(&world, &connections, delta, &mut pending_health);
+            let step = frame::update(&world, &connections, delta, &mut sync.damage);
             dirty |= step.changed;
-            if last_health_sync.elapsed() >= HEALTH_SYNC_INTERVAL {
-                let updates = take_coalesced_build_health(&mut pending_health);
-                if !updates.is_empty() {
-                    if let Ok(frame) = encode_build_health_update_frame(&updates) {
-                        broadcast(&connections, frame);
-                    }
-                }
-                last_health_sync = std::time::Instant::now();
-            }
             for position in step.destroyed {
                 if let Ok(frame) = encode_build_destroyed_frame(position) {
                     broadcast(&connections, frame);
                 }
             }
-            if last_block_snapshot.elapsed() >= BLOCK_SNAPSHOT_INTERVAL {
-                if let Err(err) = crate::network::wire::snapshots::periodic_blocks(
-                    &world,
-                    &connections,
-                    step.power,
-                ) {
-                    warn!("Could not encode block snapshots: {}", err);
-                }
-                last_block_snapshot = std::time::Instant::now();
-            }
+            sync.send(
+                &world,
+                &connections,
+                &store.snapshots,
+                snapshot_interval,
+                step.power,
+            );
             // P0-9: slow-consumer teardown. A connection whose bounded
             // outbound queue has dropped more frames than it can ever drain
             // is removed from the registry; dropping the sender makes the

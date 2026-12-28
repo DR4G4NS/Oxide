@@ -195,8 +195,7 @@ pub async fn handle_tcp(
     // P1 anticheat: wall-clock baseline of the last accepted ClientSnapshot
     // (official NetConnection.lastReceivedClientTime).
     let mut last_client_snapshot_time = std::time::Instant::now();
-    let mut updates = admin.snapshot_changes();
-    let mut snapshot_interval = store.snapshots.schedule(*updates.borrow_and_update());
+    let mut snapshots = store.snapshots.subscribe();
     // Arc TcpConnection.keepAliveMillis = 8000: if TCP has been quiet that
     // long, send a Framework Ping (the repo's RTT probe; KeepAlive also
     // satisfies the client 12 s read timeout). First tick is delayed so the
@@ -364,11 +363,8 @@ pub async fn handle_tcp(
                 }
                 continue;
             }
-            Ok(()) = updates.changed() => {
-                snapshot_interval = store.snapshots.schedule(*updates.borrow_and_update());
-                continue;
-            }
-            due = snapshot_interval.tick(), if joined && !awaiting_confirm => {
+            Ok(()) = snapshots.changed(), if joined && !awaiting_confirm => {
+                let due = *snapshots.borrow_and_update();
                 // The selected world can have changed while waiting for a
                 // socket event. Never interleave old UDP entity frames with
                 // the new world stream.
@@ -377,7 +373,7 @@ pub async fn handle_tcp(
                 }
                 let destination = endpoint();
                 let team = session_player.as_ref().map(|p| player_team(&world, p));
-                let series = store.snapshots.for_view(&world, team, due)?;
+                let Some(series) = store.snapshots.current(&world,team,due) else {continue};
                 if destination.is_some() {
                     udp_socket.writable().await?;
                 }
@@ -896,6 +892,7 @@ pub async fn handle_tcp(
                     else {
                         continue;
                     };
+                    snapshots.mark_unchanged();
                     crate::network::wire::snapshots::block_replay_complete(&world, id);
                 }
                 replay_active_projectiles(&mut writer, &world).await?;

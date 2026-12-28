@@ -772,10 +772,20 @@ middle of a shared deadline invalidates both cached control and frames
 waiting for their first UDP write. The disconnect path retires them too.
 The [clock](src/network/wire/snapshots.rs)
 uses 50 ms unless the administrator sets `config snapshotInterval <ms>`.
-The two official builds start at 200 ms. An interval shorter than one
-nominal 60 Hz step runs once per nominal step. The setting survives a
-restart and changes the timer for connected players. It leaves the
-six-second block correction interval unchanged.
+The two official builds start at 200 ms. The setting survives a restart.
+The [server loop](src/network/simulation/sync.rs) checks it once per
+update against the last actual publication. Even an interval of zero
+cannot trigger more than one batch per update. Clients share the newest
+complete batch for their visibility team and skip superseded deadlines.
+
+[CheckSnapshotClock](tools/inspect/CheckSnapshotClock.java) calls the
+paused server 192 times. It compares entity and state deadlines at six
+settings and block corrections after more than 6,000 ms. Damage polling
+after more than 500 ms rereads the current building at each position.
+The probe changes 264 positions and compares 220 surviving health values
+and three packet sizes. It compares position/value pairs independent of
+the iteration order of Arc's IntSet. Oxide uses sorted positions.
+Run `cargo test --locked --lib simulation::sync -- --test-threads=1`.
 
 ### Movement after a restart
 
