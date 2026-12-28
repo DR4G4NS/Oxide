@@ -9,6 +9,7 @@ use crate::network::{
     },
     world::{registered_core_teams, team_core_snapshot, DynamicWorld, EnemyUnit, ProjectileHit},
 };
+use crate::state::weapons::Lock;
 
 type Point = (f32, f32);
 
@@ -99,6 +100,24 @@ pub(super) fn structure(world: &DynamicWorld, hit: ProjectileHit) -> Option<Stru
         _ => None,
     };
     s.filter(|t| t.health > 0.0 && t.block > 0)
+}
+
+/// Occupation of a tile can change between two AI target searches.
+pub(super) fn lock_on(world: &DynamicWorld, hit: ProjectileHit) -> Lock {
+    let generation = match hit {
+        ProjectileHit::Building(pos) | ProjectileHit::Core(_, pos) => {
+            world.tiles.get(&pos).map_or(0, |t| t.generation)
+        }
+        _ => 0,
+    };
+    Lock { hit, generation }
+}
+
+pub(super) fn resolve_lock(world: &DynamicWorld, team: u8, lock: Lock) -> Option<Target> {
+    if lock_on(world, lock.hit).generation != lock.generation {
+        return None;
+    }
+    locked(world, team, lock.hit)
 }
 
 pub(super) fn locked(world: &DynamicWorld, team: u8, hit: ProjectileHit) -> Option<Target> {

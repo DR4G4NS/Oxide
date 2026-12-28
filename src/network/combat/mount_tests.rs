@@ -836,10 +836,14 @@ fn trace_plasma(version: crate::compat_target::SimulationVersion) {
                 data.write_f(y).unwrap();
             }
             simulate_projectiles(&world, &NOOP, 1.0);
+            if tick % 19 == 0 {
+                checkpoint::replay::reload_body(&world, 42);
+                checkpoint::replay::interrupt(&world);
+            }
             let locks = world.enemies.get(&42).unwrap().navanax_lasers.clone();
             let state = world.game_state.extras.weapons.get(&42).unwrap().clone();
             for (lock, m) in locks.into_iter().zip(&state.mounts[2..]) {
-                let target = match lock.target {
+                let target = match lock.target.map(|l| l.hit) {
                     None => 0,
                     Some(ProjectileHit::Unit(id)) => id,
                     _ => panic!("unexpected lock"),

@@ -67,6 +67,10 @@ fn launched_missiles_follow_moving_aim_until_expiry_or_shooter_loss() {
                     world.unregister_unit_group(owner);
                 }
                 world.weapon_aims.insert((false, owner), aim);
+                if matches!(step, 2 | 11 | 31 | 33 | 77 | 151) {
+                    super::checkpoint::replay::reload_body(&world, id);
+                    super::checkpoint::replay::interrupt(&world);
+                }
                 age += dt;
                 *world.game_state.simulation_time.write() = 240. + age;
                 assert!(simulate_missile_units(&world, &NOOP, dt));
@@ -179,6 +183,62 @@ fn missile_locks_use_building_centers_discovery_and_shooter_intent() {
     }
 }
 
+fn compare_replacements(trace: &mut Vec<u8>, profile: crate::compat_target::SimulationVersion) {
+    use super::tests::insert_wall_at_team;
+    use crate::network::units::StatusContainer;
+    let position = (17 << 16) | 16;
+    for bullet in [92, 104, 106, 186, 189, 192, 194] {
+        for replace in [false, true] {
+            let (mut world, _) = test_world();
+            world.floors.fill(33);
+            world.core_position = -1;
+            world.game_state.simulation_version = profile;
+            let owner = spawn_unit_world(&world, 45, 1, 64., 64., 0.).unwrap();
+            let id =
+                spawn_launcher_unit(&world, bullet, 1, Some(owner), None, 128., 128., 0.).unwrap();
+            {
+                let mut missile = world.enemies.get_mut(&id).unwrap();
+                missile.velocity_x = 0.;
+                missile.velocity_y = 0.;
+                // Prevent the proximity weapon from firing immediately.
+                missile.apply_status(crate::game::status::STATUS_DISARMED, 8.);
+            }
+            insert_wall_at_team(&world, position, 257, 2, 45.);
+            world.tiles.get_mut(&position).unwrap().generation = 91;
+            trace.write_s(bullet).unwrap();
+            trace.write_i(id).unwrap();
+            trace.write_bool(replace).unwrap();
+            for tick in 1..=2 {
+                if tick == 2 {
+                    super::checkpoint::replay::reload_body(&world, id);
+                    if replace {
+                        insert_wall_at_team(&world, position, 257, 2, 45.);
+                        world.tiles.get_mut(&position).unwrap().generation = 92;
+                    }
+                }
+                world
+                    .weapon_aims
+                    .insert((false, owner), (if tick == 1 { 136. } else { 240. }, 128.));
+                *world.game_state.simulation_time.write() = 240. + tick as f32;
+                simulate_missile_units(&world, &NOOP, 1.);
+                let missile = world
+                    .enemies
+                    .get(&id)
+                    .expect("disarmed carrier before contact");
+                let lock = missile.missile_target;
+                assert_eq!(
+                    lock.map(|l| l.generation),
+                    (tick == 1 || !replace).then_some(91),
+                    "bullet={bullet}, tick={tick}, replace={replace}"
+                );
+                trace.write_bool(lock.is_some()).unwrap();
+                trace.write_f(missile.x).unwrap();
+                trace.write_f(missile.y).unwrap();
+            }
+        }
+    }
+}
+
 #[test]
 fn missiles_retain_locks_between_scans_and_trigger_one_death_weapon() {
     use super::{projectiles::simulate_projectiles, tests::insert_wall_at_team};
@@ -245,6 +305,10 @@ fn missiles_retain_locks_between_scans_and_trigger_one_death_weapon() {
                     world.enemies.get_mut(&victim).unwrap().x = x;
                     trace.write_f(x).unwrap();
                     trace.write_f(aim).unwrap();
+                    if matches!(tick, 2 | 4 | 6) {
+                        super::checkpoint::replay::reload_body(&world, id);
+                        super::checkpoint::replay::interrupt(&world);
+                    }
                     simulate_missile_units(&world, &NOOP, 1.);
                     let live = world.enemies.contains_key(&id);
                     simulate_projectiles(&world, &NOOP, 1.);
@@ -274,6 +338,7 @@ fn missiles_retain_locks_between_scans_and_trigger_one_death_weapon() {
         }
         // Scenarios, carrier ticks, detonations, shield penetrations, splits.
         assert_eq!(counts, [70, 1723, 61, 39, 45], "{profile:?}");
+        compare_replacements(&mut trace, profile);
         if let Some(folder) = std::env::var_os("OXIDE_BULLET_FIXTURES") {
             std::fs::write(
                 std::path::Path::new(&folder)

@@ -26,6 +26,13 @@ fn snapshot(w: &DynamicWorld) -> Vec<u8> {
     serde_json::to_vec(&(record, cargo)).unwrap()
 }
 
+pub(crate) fn reload_body(world: &DynamicWorld, id: i32) {
+    let original = world.enemies.get(&id).unwrap().value().clone();
+    let raw = serde_json::to_vec(&original).unwrap();
+    let read = serde_json::from_slice(&raw).unwrap();
+    world.enemies.insert(id, read);
+}
+
 pub(crate) fn interrupt(w: &DynamicWorld) {
     let raw = snapshot(w);
     let (record, cargo): (Saved, Vec<bolts::Saved>) = serde_json::from_slice(&raw).unwrap();

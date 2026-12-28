@@ -275,19 +275,19 @@ fn parity_navanax_autonomous_mounts_select_separate_targets() {
     simulate_projectiles(&world, &out, 1.0);
     let shooter = world.enemies.get(&42).unwrap();
     assert_eq!(
-        shooter.navanax_lasers[0].target,
+        shooter.navanax_lasers[0].target.map(|l| l.hit),
         Some(ProjectileHit::Unit(43))
     );
     assert_eq!(
-        shooter.navanax_lasers[1].target,
+        shooter.navanax_lasers[1].target.map(|l| l.hit),
         Some(ProjectileHit::Unit(44))
     );
     assert_eq!(
-        shooter.navanax_lasers[2].target,
+        shooter.navanax_lasers[2].target.map(|l| l.hit),
         Some(ProjectileHit::Unit(43))
     );
     assert_eq!(
-        shooter.navanax_lasers[3].target,
+        shooter.navanax_lasers[3].target.map(|l| l.hit),
         Some(ProjectileHit::Unit(44))
     );
 }

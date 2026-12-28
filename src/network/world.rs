@@ -1584,8 +1584,8 @@ pub struct EnemyUnit {
     pub missile_time: f32,
     #[serde(default)]
     pub missile_retarget: f32,
-    #[serde(skip)]
-    pub(crate) missile_target: Option<ProjectileHit>,
+    #[serde(default, skip_serializing_if = "skip_session_lock")]
+    pub(crate) missile_target: Option<crate::state::weapons::Lock>,
     /// Launcher ownership, retained separately from missile control authority.
     #[serde(default)]
     pub missile_shooter: Option<i32>,
@@ -1612,17 +1612,21 @@ pub struct EnemyUnit {
     pub stored_order: Option<Box<UnitOrder>>,
 }
 
-/// Independent autonomous Navanax plasma mount state. Runtime target/beam
-/// handles are reacquired after loading a checkpoint.
+fn skip_session_lock(lock: &Option<crate::state::weapons::Lock>) -> bool {
+    lock.is_none_or(|l| matches!(l.hit, ProjectileHit::Player(_)))
+}
+
+/// Independent Navanax plasma mounts. JSON carries the current beam ID
+/// and search clock along with the ordered projectile group.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct NavanaxLaserMount {
     pub reload: f32,
     pub rotation: f32,
-    #[serde(skip)]
+    #[serde(default)]
     pub retarget: f32,
-    #[serde(skip)]
-    pub(crate) target: Option<ProjectileHit>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "skip_session_lock")]
+    pub(crate) target: Option<crate::state::weapons::Lock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beam: Option<i32>,
 }
 

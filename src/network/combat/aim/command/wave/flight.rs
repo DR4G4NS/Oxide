@@ -61,10 +61,7 @@ fn flagged(search: &Search<'_>, at: Point, flag: u8, active: bool) -> Option<Sig
                 .then(a.pos.cmp(&b.pos))
         })?;
     Some(Sight {
-        lock: Lock {
-            hit: b.id(),
-            generation: generation(world, b.id()),
-        },
+        lock: targeting::lock_on(world, b.id()),
         target: b.target(),
     })
 }

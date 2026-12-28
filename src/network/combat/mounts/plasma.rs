@@ -61,7 +61,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> b
             m.reload = lock.reload;
             m.retarget = lock.retarget - delta;
             if m.retarget <= 0.0 {
-                lock.target = acquire(world, &u, w, at);
+                lock.target = acquire(world, &u, w, at).map(|hit| targeting::lock_on(world, hit));
                 m.retarget = if lock.target.is_some() {
                     w.target_switch_interval
                 } else {
@@ -70,7 +70,7 @@ pub(crate) fn update(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> b
             }
             let aim = lock
                 .target
-                .and_then(|hit| targeting::locked(world, u.team, hit))
+                .and_then(|l| targeting::resolve_lock(world, u.team, l))
                 .filter(|t| t.within(at, w.range + w.shoot_y.abs()));
             if aim.is_none() {
                 lock.target = None;

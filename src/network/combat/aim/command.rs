@@ -27,13 +27,6 @@ struct Sight {
     target: Target,
 }
 
-fn generation(world: &DynamicWorld, hit: ProjectileHit) -> u64 {
-    if let ProjectileHit::Building(p) = hit {
-        return world.tiles.get(&p).map_or(0, |t| t.generation);
-    }
-    0
-}
-
 fn velocity(world: &DynamicWorld, id: i32, dt: f32) -> Point {
     if dt <= 0. {
         return (0., 0.);
@@ -44,10 +37,7 @@ fn velocity(world: &DynamicWorld, id: i32, dt: f32) -> Point {
 
 impl Sight {
     fn get(world: &DynamicWorld, team: u8, lock: Lock, dt: f32) -> Option<Self> {
-        if generation(world, lock.hit) != lock.generation {
-            return None;
-        }
-        let mut target = targeting::locked(world, team, lock.hit)?;
+        let mut target = targeting::resolve_lock(world, team, lock)?;
         if let ProjectileHit::Unit(id) | ProjectileHit::Player(id) = lock.hit {
             if world.enemies.get(&id).is_some_and(|u| {
                 unit_stats(u.unit_type).is_some_and(|s| {
@@ -62,15 +52,7 @@ impl Sight {
     }
 
     fn new(world: &DynamicWorld, team: u8, hit: ProjectileHit, dt: f32) -> Option<Self> {
-        Self::get(
-            world,
-            team,
-            Lock {
-                hit,
-                generation: generation(world, hit),
-            },
-            dt,
-        )
+        Self::get(world, team, targeting::lock_on(world, hit), dt)
     }
 
     fn ordered(world: &DynamicWorld, u: &EnemyUnit, order: &UnitOrder, dt: f32) -> Option<Self> {

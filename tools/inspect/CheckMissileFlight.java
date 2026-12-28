@@ -147,8 +147,66 @@ public final class CheckMissileFlight {
                 }
                 if (block != 0) tile.setAir();
             }
+            replacements(in, next);
             if (in.read() != -1) throw new AssertionError("trailing contacts");
         }
+    }
+
+    // A temporary disarm isolates the two target searches from contact
+    // damage. The old and new belts occupy exactly the same tile.
+    static void replacements(DataInputStream in, java.lang.reflect.Field next) throws Exception {
+        var lock = mindustry.entities.units.AIController.class.getDeclaredField("target");
+        lock.setAccessible(true);
+        int acquired = 0, retained = 0;
+        for (int i=0; i<14; i++) {
+            int bullet=in.readShort(), id=in.readInt();
+            boolean replace=in.readBoolean();
+            Groups.clear();
+            Vars.state = new GameState();
+            Vars.indexer = new BlockIndexer();
+            var tile=Vars.world.tile(17,16);
+            tile.setBlock(Vars.content.block(257),Team.crux,0);
+            Vars.indexer.addIndex(tile);
+            var original=tile.build;
+            var owner=Vars.content.unit(45).create(Team.sharded);
+            owner.set(64,64);
+            Time.clear();
+            Time.setInternalTime(240);
+            Time.time=240;
+            Time.delta=1;
+            next.setInt(null,id);
+            Vars.content.bullet(bullet).create(owner,Team.sharded,128,128,0);
+            Unit missile=Groups.unit.getByID(id);
+            missile.vel.setZero();
+            missile.apply(mindustry.content.StatusEffects.disarmed,8f);
+            missile.updateLastPosition();
+            for(int tick=1;tick<=2;tick++){
+                if (tick==2 && replace) {
+                    tile.setAir();
+                    tile.setBlock(Vars.content.block(257), Team.crux,0);
+                    Vars.indexer.addIndex(tile);
+                    if (tile.build==original) throw new AssertionError("replacement kept its identity");
+                }
+                Time.update();
+                owner.aimX=tick==1?136:240;
+                owner.aimY=128;
+                Vars.state.teams.updateTeamStats();
+                Groups.unit.updatePhysics();
+                missile.update();
+                boolean selected=in.readBoolean();
+                Object actual=lock.get(missile.controller());
+                if(missile.dead || actual != (selected ? original : null))
+                    throw new AssertionError("carrier="+bullet+" tick="+tick+" replace="+replace+" selected="+selected+" actual="+actual+" dead="+missile.dead);
+                compare("carrier x",in.readFloat(),missile.x);
+                compare("carrier y",in.readFloat(),missile.y);
+                if(tick==1 && selected) acquired++;
+                if(tick==2 && selected) retained++;
+            }
+            tile.setAir();
+        }
+        if(error!=null) throw new AssertionError(error);
+        if(acquired!=14 || retained!=7) throw new AssertionError("belt locks "+acquired+"/"+retained);
+        System.out.println("Missile identity acquired="+acquired+" retained="+retained+" replaced=7");
     }
 
     static int locks;

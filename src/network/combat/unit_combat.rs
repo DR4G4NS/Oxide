@@ -896,14 +896,15 @@ pub(crate) fn simulate_missile_units(
                 let key = (super::world_to_tile(x) << 16) | (super::world_to_tile(y) as u16 as i32);
                 super::targeting::at_tile(world, key).map(|s| s.pos)
             });
-            missile.missile_target = missile_proximity_target(world, &missile, spec, aimed);
+            missile.missile_target = missile_proximity_target(world, &missile, spec, aimed)
+                .map(|hit| super::targeting::lock_on(world, hit));
             missile.missile_retarget = 4.0;
         } else {
             missile.missile_retarget -= delta;
         }
         let target = missile
             .missile_target
-            .and_then(|hit| super::targeting::locked(world, missile.team, hit));
+            .and_then(|lock| super::targeting::resolve_lock(world, missile.team, lock));
         if target.is_none() {
             missile.missile_target = None;
         }
@@ -921,7 +922,9 @@ pub(crate) fn simulate_missile_units(
             && super::targeting::at_tile(world, position).is_some_and(|building| {
                 building.team != missile.team
                     && (!crate::game::content::block_under_bullets(building.block)
-                        || missile.missile_target == Some(building.id()))
+                        || missile
+                            .missile_target
+                            .is_some_and(|lock| lock.hit == building.id()))
             });
         // TimedKill runs last. Include the final displacement in the
         // explosion and expose the pre-update age to homing and acceleration.
