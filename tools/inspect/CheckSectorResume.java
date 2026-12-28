@@ -49,7 +49,7 @@ public final class CheckSectorResume {
                             enemyCores++;
                         }
                     }
-                    Events.fire(new WorldLoadEvent());
+                    CheckCampaign.loadWorld();
                     Events.fire(new SaveLoadEvent(false));
                     r.cloudColor=sector.planet.landCloudColor;
                     var rust=JsonIO.read(Rules.class,in.readUTF());

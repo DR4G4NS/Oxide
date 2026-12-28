@@ -47,7 +47,23 @@ public final class CheckCampaign {
         if(!Objects.equals(rust,jar))throw new AssertionError(step+" "+key+" Rust="+rust+" JAR="+jar);
     }
 
-    static void rules(DataInputStream input) throws IOException {
+    // Pathfinder stops a worker by interrupting it without waiting. A
+    // second WorldLoadEvent can then replace the shared frontier while
+    // the previous worker is still running. These traces have no ticks
+    // between worlds. Finish the worker before resetting the next map.
+    static void loadWorld() throws Exception {
+        Events.fire(new WorldLoadEvent());
+        var slot=mindustry.ai.Pathfinder.class.getDeclaredField("thread");
+        slot.setAccessible(true);
+        var worker=(Thread)slot.get(Vars.pathfinder);
+        if(worker!=null){
+            worker.interrupt();
+            worker.join(5000);
+            if(worker.isAlive())throw new AssertionError("path worker still processing the previous sector");
+        }
+    }
+
+    static void rules(DataInputStream input) throws Exception {
         Vars.waves=new Waves();
         for(var preset:Vars.content.sectors()){
             if(preset.sector==null || preset.sector.preset!=preset)continue;
@@ -71,7 +87,7 @@ public final class CheckCampaign {
                 SaveIO.getSaveWriter().readRules(save);
                 Rules official=Vars.state.rules;
                 preset.rules.get(official);
-                Events.fire(new WorldLoadEvent());
+                loadWorld();
                 official.cloudColor=preset.planet.landCloudColor;
                 preset.planet.applyRules(official);
                 var encoded=i==2?new String(input.readNBytes(input.readInt()),java.nio.charset.StandardCharsets.UTF_8):input.readUTF();
