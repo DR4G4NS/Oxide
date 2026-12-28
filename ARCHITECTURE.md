@@ -101,6 +101,14 @@ The world has one logic random stream for all processors. `op rand` draws a doub
 
 [Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map. The worker checks the originating world and load generation at the final rename. A map switch commits the candidate checkpoint before publishing the new world or disconnecting clients that were still loading. Failed writes keep the previous round live.
 
+[Team queues](src/engine/world_stream/plans.rs) use the save's temporary
+content table when restored. The raw codec retains the input bytes. A
+modern load clears each named team and takes the first plan per position.
+V3 appends every record and stores integer configs. Queue growth is bounded
+by the aggregate map tile limit. The 1,000 initial slots only limit the
+reservation. Project the map and live queue under the same
+[registry](src/engine/world_stream/entity_content.rs) before sending them.
+
 The [tile loader](src/network/wire/persistence.rs) validates the live range
 of each saved rotation. Sorters and gates use four side bits. Payload
 routers can transiently reach direction 4. A disabled derelict carrier may

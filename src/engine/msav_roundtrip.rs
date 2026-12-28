@@ -157,8 +157,12 @@ fn encode_world(
 /// - v6–v9 (`ShortChunkSaveVersion`): count i32, chunk length u16, classId + i32 id + body
 /// - v10–v11 (`SaveVersion.readWorldEntities`): count i32, chunk length i32, classId + i32 id + body
 pub fn apply_msav_entities(world: &DynamicWorld, msav: &[u8]) -> std::io::Result<()> {
-    let (section, ids) = world_stream::msav_entity_data(msav)?;
+    let (section, ids, legacy_plans) = world_stream::msav_entity_data(msav)?;
     apply_msav_world_entity_section(world, &section, &ids)?;
+    if let Some(plans) = legacy_plans {
+        *world.team_build_plans.write() = plans;
+        crate::network::simulation::units::builder::prebuild::sort_plans(world);
+    }
     world.restore_payload_ids();
     Ok(())
 }

@@ -1,6 +1,7 @@
 pub(crate) mod entity_content;
 pub(crate) mod exploration;
 pub(crate) mod markers;
+mod plans;
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
@@ -604,16 +605,15 @@ pub fn inspect_custom_chunks(compressed: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(world[tail.custom_start..].to_vec())
 }
 
-/// Decodes the `SaveVersion.writeTeamBlocks` section that follows the map
-/// region of a network world stream (team ID → non-empty build plans).
-/// The extracted plans are re-emitted verbatim by the world stream, so a
-/// decoded `TeamBlocks` value is the authoritative per-team plan table.
+/// Interpret the network queue in its own content namespace. Builders
+/// and future joins use current IDs after loading a map.
 pub fn inspect_team_plans(compressed: &[u8]) -> std::io::Result<crate::engine::typeio::TeamBlocks> {
     let world = decompress_limited(compressed, "world stream")?;
     let (_, map_end) = locate_network_map_range(&world)?;
     let tail = locate_trailing_sections(&world, map_end)?;
-    let (plans, _) = crate::engine::typeio::TeamBlocks::decode(&world[tail.plans])?;
-    Ok(plans)
+    let (start, end) = locate_network_content_range(&world)?;
+    let ids = entity_content::EntityContent::read(&world[start..end])?;
+    plans::restore(&world[tail.plans], &ids, false)
 }
 
 /// Replaces the `SaveVersion.writeMap` section of a network-world template with
@@ -700,10 +700,8 @@ pub fn replace_rules(compressed_template: &[u8], rules_json: &str) -> std::io::R
 }
 
 /// Replaces the `SaveVersion.writeTeamBlocks` section of a network-world
-/// template with the given live plans, exactly like the official server's
-/// `NetServer.sendWorldData` (which writes the current `TeamData.plans` of
-/// every active team on each connection). The template's own plans (from host
-/// time) are superseded; late joiners see the current ghost builds.
+/// template, keeping its content namespace. Live joins use
+/// `replace_team_state` to replace the map and content header together.
 pub fn replace_team_blocks(
     compressed_template: &[u8],
     plans: &crate::engine::typeio::TeamBlocks,
@@ -1193,9 +1191,16 @@ pub fn msav_world_entity_section(
 
 pub(crate) fn msav_entity_data(
     compressed_msav: &[u8],
-) -> std::io::Result<(MsavWorldEntitySection, entity_content::EntityContent)> {
+) -> std::io::Result<(
+    MsavWorldEntitySection,
+    entity_content::EntityContent,
+    Option<super::typeio::TeamBlocks>,
+)> {
     let extracted = extract_msav_regions(compressed_msav)?;
     let ids = entity_content::EntityContent::read(&extracted.content)?;
+    let legacy_plans = (extracted.save_version == 3)
+        .then(|| plans::restore(&extracted.team_blocks, &ids, true))
+        .transpose()?;
     Ok((
         MsavWorldEntitySection {
             save_version: extracted.save_version,
@@ -1203,6 +1208,7 @@ pub(crate) fn msav_entity_data(
             bytes: extracted.world_entities,
         },
         ids,
+        legacy_plans,
     ))
 }
 
@@ -1695,17 +1701,12 @@ fn extract_legacy_entities(entities: &[u8], version: i32) -> std::io::Result<Vec
                 "invalid legacy team count",
             ));
         }
+        let mut budget = super::typeio::PLAN_BUDGET;
         let mut teams = Vec::with_capacity(team_count as usize);
         for _ in 0..team_count {
             let team = cursor.read_i32::<BigEndian>()?;
-            let plan_count = cursor.read_i32::<BigEndian>()?;
-            if !(0..=1000).contains(&plan_count) {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    "invalid legacy plan count",
-                ));
-            }
-            let mut plans = Vec::with_capacity(plan_count as usize);
+            let plan_count = super::typeio::plan_count(&mut cursor, &mut budget)?;
+            let mut plans = Vec::with_capacity(plan_count.min(1000));
             for _ in 0..plan_count {
                 let x = cursor.read_i16::<BigEndian>()?;
                 let y = cursor.read_i16::<BigEndian>()?;

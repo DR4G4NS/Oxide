@@ -312,7 +312,18 @@ final class SmokePilot {
     }
     synchronized void worldLoaded(){
         if(environment!=null)environment.world();
-        if(!rounds || round==0)return;
+        if(!rounds)return;
+        var plans=mindustry.game.Team.sharded.data().plans;
+        int index=0;
+        for(var plan:plans){
+            if(plan.x!=80+index%131 || plan.y!=40+index/131 || plan.rotation!=index%8 ||
+               plan.block!=Blocks.sorter || plan.config!=Vars.content.item(index%22))
+                throw new AssertionError("round="+round+" bad plan "+index);
+            index++;
+        }
+        if(index!=(round<2?1301:0))throw new AssertionError("round="+round+" plans="+index);
+        System.out.println("ROUND_PLANS "+round+" "+index);
+        if(round==0)return;
         watch=Vars.player.id;
         if(Groups.sync.getByID(watch)==null)Groups.sync.add(Vars.player);
         expected=Vars.player.team().id;

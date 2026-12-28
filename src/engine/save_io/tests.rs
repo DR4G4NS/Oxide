@@ -445,7 +445,7 @@ fn content_region_has_official_type_order() {
         s
     };
     let mapped = read_u8(&mut pos) as usize;
-    assert_eq!(mapped, 4);
+    assert_eq!(mapped, 10);
     let mut seen = Vec::new();
     for _ in 0..mapped {
         let ty = read_u8(&mut pos);
@@ -465,17 +465,31 @@ fn content_region_has_official_type_order() {
     assert_eq!(seen[2].0, 4);
     assert_eq!(seen[2].1, 11);
     assert_eq!(seen[2].2[0], "water");
-    assert_eq!(seen[3].0, 6);
-    // 69 unit ids: the full desktop 158.1 unit registry (jar dump).
-    assert_eq!(seen[3].1, crate::game::unit_types::UNIT_COUNT);
-    assert_eq!(seen[3].2[0], "dagger");
     assert_eq!(
-        seen[3].2.last().map(String::as_str),
+        seen.iter()
+            .map(|(kind, n, _)| (*kind, *n))
+            .collect::<Vec<_>>(),
+        [
+            (0, 22),
+            (1, 447),
+            (4, 11),
+            (5, 23),
+            (6, crate::game::unit_types::UNIT_COUNT),
+            (7, 6),
+            (9, 95),
+            (13, 7),
+            (16, 10),
+            (17, 30)
+        ]
+    );
+    assert_eq!(seen[4].2[0], "dagger");
+    assert_eq!(
+        seen[4].2.last().map(String::as_str),
         Some("turret-unit-build-tower"),
-        "last unit id 68 has its official name"
+        "last unit has its official name"
     );
     assert!(
-        seen[3].2.iter().all(|name| !name.is_empty()),
+        seen[4].2.iter().all(|name| !name.is_empty()),
         "every unit id carries an official name (no empty placeholders)"
     );
     assert_eq!(pos, region.len(), "no trailing bytes");
@@ -867,6 +881,46 @@ fn legacy_v3_save_parses_team_plans() {
     assert_eq!(save.team_plans[1].config, 5);
     assert_eq!(save.skipped_entity_chunks, 0);
     assert!(save.warnings.is_empty());
+}
+
+#[test]
+fn legacy_queues_larger_than_the_initial_reservation_append_duplicate_positions() {
+    use crate::engine::{msav_roundtrip, world_stream};
+    use crate::network::wire::bootstrap::fresh_world_from_template;
+    let mut entities = vec![];
+    for i in [1i32, 1, 1501] {
+        entities.extend(i.to_be_bytes());
+    }
+    for label in 0i32..1501 {
+        for value in [1i16, 2, 0, 264] {
+            entities.extend(value.to_be_bytes());
+        }
+        entities.extend(label.to_be_bytes());
+    }
+    entities.push(0);
+    // Use an empty 4x4 map. The separate parser example intentionally
+    // puts a five-tile core at the edge and cannot be hosted.
+    let mut map = legacy_map_fixture()[..9].to_vec();
+    map.extend([0, 0, 15]);
+    let bytes = legacy_msav_fixture(3, &map, &entities);
+    let save = SaveIO::read_legacy_save(&bytes[..]).unwrap();
+    assert_eq!(save.team_plans.len(), 1501);
+    assert_eq!(save.team_plans.last().unwrap().config, 1500);
+    // The modern client processes this queue through readTeamBlocks.
+    let network =
+        world_stream::replace_map_from_msav(world_stream::embedded_template(), &bytes).unwrap();
+    let world = fresh_world_from_template(
+        &crate::state::game_state::GameState::new(),
+        network,
+        "legacy".into(),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(world.team_build_plans.read().teams[0].plans.len(), 1);
+    msav_roundtrip::apply_msav_entities(&world, &bytes).unwrap();
+    let native = world.team_build_plans.read();
+    assert_eq!(native.teams[0].plans.len(), 1501);
+    assert_eq!(native.teams[0].plans[1500].config, [1, 0, 0, 5, 220]);
 }
 
 #[test]

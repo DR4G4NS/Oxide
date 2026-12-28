@@ -50,6 +50,11 @@ def main():
                           dict(id=3005207, drag=.01)]
     if args.editor:
         world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True))
+    if args.rounds:
+        # The Java queue's initial capacity is smaller than this save.
+        plans = [dict(x=80 + i % 131, y=40 + i // 131, rotation=i % 8, block=264,
+                      config=[5, 0, 0, i % 22]) for i in range(1301)]
+        world["team_build_plans"] = {"teams": [dict(team=1, plans=plans)]}
     if args.rounds or args.select:
         cores = []
         second = (1, 53, 339, 1100.0) if args.select else (5, 75, 343, 16000.0)
@@ -186,7 +191,9 @@ stop"""
                     continue
                 if args.rounds:
                     m = re.search(rf"SMOKE_OK rounds client={re.escape(build)} pvp=(1|5) survival=1 resets=2", text)
-                    if not m or text.count("SMOKE_OK load-world ") != 3:
+                    queues = re.findall(r"ROUND_PLANS (\d+) (\d+)", text)
+                    if (not m or text.count("SMOKE_OK load-world ") != 3
+                            or queues != [("0", "1301"), ("1", "1301"), ("2", "0")]):
                         raise RuntimeError(f"missing round trace for {build}")
                     evidence.add(int(m[1]))
                     print(text.strip(), flush=True)

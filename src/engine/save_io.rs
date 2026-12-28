@@ -14,7 +14,7 @@ pub const SAVE_HEADER: &[u8; 4] = b"MSAV";
 /// Highest MSAV SaveVersion the current target accepts (Save1..Save13).
 pub const MAX_BASELINE_SAVE_VERSION: i32 = crate::compat_target::CURRENT_SAVE_VERSION;
 const MAX_REGION_SIZE: usize = 64 * 1024 * 1024;
-const MAX_MAP_TILES: usize = 4_000_000;
+pub(super) const MAX_MAP_TILES: usize = 4_000_000;
 
 /// SaveVersion bounds each side, including the legacy readers. Retain the
 /// server's independent allocation budget for dense maps.
@@ -626,15 +626,10 @@ impl SaveIO {
             ));
         }
         let mut plans = Vec::new();
+        let mut budget = super::typeio::PLAN_BUDGET;
         for _ in 0..team_count {
             let team = reader.read_i32::<BigEndian>()?;
-            let plan_count = reader.read_i32::<BigEndian>()?;
-            if !(0..=1000).contains(&plan_count) {
-                return Err(Error::new(
-                    ErrorKind::InvalidData,
-                    "invalid legacy team plan count",
-                ));
-            }
+            let plan_count = super::typeio::plan_count(reader, &mut budget)?;
             for _ in 0..plan_count {
                 plans.push(LegacyPlan {
                     team,
@@ -776,43 +771,21 @@ pub fn write_msav_meta(map: &HashMap<String, String>, version: i32) -> std::io::
     encoder.finish()
 }
 
-/// Official `SaveVersion.writeContentHeader`: the content region maps every
-/// mappable content type to its official names in id order. The port writes
-/// the four types it fully registers (items, blocks, liquids, units) with
-/// the exact v158.1 names from the jar-derived tables, so the official
-/// reader maps the save's content ids identically.
+/// The order matches SaveVersion.writeContentHeader, including command
+/// and stance references inside TypeIO arrays.
 pub fn write_msav_content_region() -> std::io::Result<Vec<u8>> {
-    use crate::game::block_names::block_name_from_id;
-    use crate::logic::{item_name_from_id, liquid_name_from_id, unit_name_from_id};
-    let mut out = Vec::new();
-    // writeByte(mappable) = 4 types.
-    out.push(4);
-    // items (ContentType.item ordinal 0), 22 entries.
-    out.push(0);
-    out.extend_from_slice(&22u16.to_be_bytes());
-    for id in 0..22 {
-        write_utf8(&mut out, item_name_from_id(id).unwrap_or_default())?;
-    }
-    // blocks (ContentType.block ordinal 1), 447 entries.
-    out.push(1);
-    out.extend_from_slice(&(crate::game::content::BLOCK_COUNT as u16).to_be_bytes());
-    for id in 0..crate::game::content::BLOCK_COUNT as i16 {
-        write_utf8(&mut out, block_name_from_id(id).unwrap_or_default())?;
-    }
-    // liquids (ContentType.liquid ordinal 4), 11 entries.
-    out.push(4);
-    out.extend_from_slice(&11u16.to_be_bytes());
-    for id in 0..11 {
-        write_utf8(&mut out, liquid_name_from_id(id).unwrap_or_default())?;
-    }
-    // units (ContentType.unit ordinal 6), 69 entries (desktop 158.1 jar
-    // dump: Vars.content.units() size). The port previously wrote 60 with
-    // empty names for the ids its old table did not cover, which the
-    // official reader cannot map; the unified registry fixes the names.
-    out.push(6);
-    out.extend_from_slice(&(crate::game::unit_types::UNIT_COUNT as u16).to_be_bytes());
-    for id in 0..crate::game::unit_types::UNIT_COUNT as i16 {
-        write_utf8(&mut out, unit_name_from_id(id).unwrap_or_default())?;
+    let names = &*super::world_stream::entity_content::NAMES;
+    let mut out = vec![names.iter().filter(|table| !table.is_empty()).count() as u8];
+    for (kind, entries) in names
+        .iter()
+        .enumerate()
+        .filter(|(_, table)| !table.is_empty())
+    {
+        out.push(kind as u8);
+        out.extend_from_slice(&(entries.len() as u16).to_be_bytes());
+        for name in entries {
+            write_utf8(&mut out, name)?;
+        }
     }
     Ok(out)
 }
@@ -2094,7 +2067,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
             }
             let rotation = crate::game::content::plan_rotation(block, input.read_b()?);
             let has_config = input.read_b()? == 1;
-            let config = crate::engine::typeio::read_object_bytes(input)?;
+            let config = super::typeio::read_plan_config(input, ids)?;
             (block, rotation, if has_config { config } else { vec![0] })
         };
         build_plans.push(crate::network::world::UnitBuildPlan {

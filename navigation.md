@@ -86,6 +86,16 @@ OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --shard maps --serv
 OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --previous --shard maps --server-jar .cache/mindustry/server-160.5.jar
 ```
 
+[CheckSavedPlans](tools/inspect/CheckSavedPlans.java) compares the ten
+tables from `SaveVersion.writeContentHeader` byte for byte. Four inputs
+exercise V3 raw integers, repeated teams and positions, mixed TypeIO
+objects, modified UTF-8 and reordered content. Each JAR observes 15,843
+plans including 4,097 read back from each of a complete MSAV and a
+personalized world stream. The Rust test first reopens a JSON checkpoint.
+Use `cargo test --locked --lib restored_team_plans -- --test-threads=1`
+for that path. The `--rounds` clients verify 1,301 configured sorters
+on the initial join, the same queue in PvP and an empty queue on Maze.
+
 The `terrain` shard runs [CheckFilters](tools/inspect/CheckFilters.java) in the
 official `World.FilterContext` with a fixed random seed per load. It checks
 all 19,586,152 stock tiles plus four custom recipes with 377,696 more tiles.
