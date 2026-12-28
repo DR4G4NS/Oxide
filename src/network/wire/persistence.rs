@@ -115,6 +115,10 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
     }
     crate::network::buildings::construction::index_footprints(world);
     crate::network::combat::enemy::restore_base_buildings(world, &loaded.base_building_health);
+    crate::network::buildings::construction::replacement::reconcile_map_origins(
+        world,
+        loaded.core_team_order.is_some(),
+    );
     if loaded.core_team_order.is_some() {
         crate::network::buildings::power::restore_saved_links(world);
     } else {

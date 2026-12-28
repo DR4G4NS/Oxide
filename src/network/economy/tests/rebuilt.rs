@@ -35,9 +35,6 @@ pub(super) fn rebuild(w: &mut DynamicWorld, mut original: DynamicTile) {
     }
     w.base_building_templates.push(template.clone());
     w.base_buildings.insert(pos, template);
-    w.base_drill_progress.insert(pos, 18.);
-    w.base_factory_progress.insert(pos, 24.);
-    w.base_mender_progress.insert(pos, 60.);
     w.tiles.insert(pos, original.clone());
     placement::after_placement(w, pos, &original.config);
     assert_eq!(
@@ -45,9 +42,6 @@ pub(super) fn rebuild(w: &mut DynamicWorld, mut original: DynamicTile) {
         Some((true, 0.))
     );
     assert!(!w.base_buildings.contains_key(&pos));
-    assert!(!w.base_drill_progress.contains_key(&pos));
-    assert!(!w.base_factory_progress.contains_key(&pos));
-    assert!(!w.base_mender_progress.contains_key(&pos));
     let plan = w
         .team_build_plans
         .read()
@@ -109,9 +103,21 @@ fn rebuilt_map_drills_and_factories_no_longer_use_the_legacy_core_fallback() {
         rebuild(&mut w, original);
         w.game_state.core_items.write().fill(200);
         let stock = w.game_state.core_items.read().clone();
-        assert!(!simulate_base_drills(&w, 1200.));
-        assert!(!simulate_base_factories(&w, 1200.));
+        let generation = w.tiles.get(&p).unwrap().generation;
+        crate::network::buildings::construction::replacement::reconcile_map_origins(&w, false);
+        assert_eq!(w.tiles.get(&p).unwrap().generation, generation);
+        let power = std::collections::HashMap::new();
+        for _ in 0..1200 {
+            simulate_logistics(&w, 1., &power);
+            simulate_factories(&w, 1., &power);
+        }
         assert_eq!(*w.game_state.core_items.read(), stock);
-        assert!(w.tiles.get(&p).unwrap().inventory.is_empty());
+        if block == 181 {
+            assert!(w.tiles.get(&p).unwrap().inventory.is_empty());
+        } else {
+            let drill = w.tiles.get(&p).unwrap();
+            assert_eq!(drill.stored_item, 0);
+            assert!(drill.stored_amount > 0);
+        }
     }
 }

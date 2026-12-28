@@ -137,9 +137,6 @@ fn buildings_and_projectiles(
             out.broadcast(frame);
         }
     }
-    dirty |= simulate_base_drills(world, delta);
-    dirty |= simulate_base_factories(world, delta);
-    dirty |= simulate_base_menders(world, delta);
     dirty |= crate::network::buildings::payload_source::advance(world, out, delta);
     dirty |= simulate_payload_conveyors(world, out, delta);
     dirty |= simulate_payload_mass_drivers(world, out, delta, power);

@@ -5363,9 +5363,6 @@ fn unit_factory_and_reconstructor_produce_persisted_sharded_units() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -6639,9 +6636,6 @@ fn live_team_plans_are_spliced_into_the_personalized_world_stream() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -6830,9 +6824,6 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -8701,9 +8692,6 @@ fn navanax_suppression_blocks_allied_healing() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -8886,9 +8874,6 @@ fn emp_bullet_heals_boosts_and_strikes_power_buildings() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -9048,9 +9033,6 @@ fn ground_enemies_damage_and_remove_route_buildings() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -9489,9 +9471,6 @@ fn power_turrets_require_energy_and_meltdown_damage_is_continuous() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -9906,9 +9885,6 @@ fn logistics_and_alpha_weapon_are_authoritative() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -11904,9 +11880,6 @@ fn legacy_weapons_test_world() -> (DynamicWorld, DashMap<i32, PendingConnection>
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -16694,9 +16667,6 @@ fn item_bridge_transfers_across_linked_endpoints() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -21392,9 +21362,6 @@ fn ulocate_ore_finds_overlay_with_official_158_content_ids() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {
@@ -21604,9 +21571,6 @@ fn enemy_projectile_collides_with_building_in_flight() {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             crate::network::units::WaveRules {

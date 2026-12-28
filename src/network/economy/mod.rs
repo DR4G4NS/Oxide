@@ -65,8 +65,8 @@ pub(crate) use transport::simulate_logistics;
 pub(crate) use transport::{
     accept_plain_conveyor_item, aligned_conveyor_next_max, conveyor_accept_minitem,
     conveyor_facing_edge, conveyor_rotates, conveyor_side_insert_index, is_plain_conveyor,
-    normalized_conveyor_items, routed_transport, sanitize_conveyor_queue, simulate_base_drills,
-    simulate_base_factories, tile_relative_to, update_transport,
+    normalized_conveyor_items, routed_transport, sanitize_conveyor_queue, tile_relative_to,
+    update_transport,
 };
 
 pub(crate) mod active;

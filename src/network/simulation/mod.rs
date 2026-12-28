@@ -21,7 +21,6 @@ use crate::network::combat::apply_enemy_direct_damage;
 use crate::network::combat::apply_enemy_splash_damage;
 use crate::network::combat::apply_incoming_unit_damage;
 use crate::network::combat::damage_player;
-use crate::network::combat::damaged_allied_building_on_ray;
 use crate::network::combat::enemy::{
     apply_enemy_support_abilities, base_building_at, base_building_tombstone, damage_building,
     enemy_max_health, hostile_unit_count, navigation_index, spawn_wave,
@@ -31,9 +30,7 @@ use crate::network::combat::kill_enemy;
 use crate::network::combat::point_hits_segment;
 use crate::network::combat::point_segment_distance;
 use crate::network::combat::projectile_direct_heal_percent;
-use crate::network::combat::resolve_manual_aim;
 use crate::network::combat::shockwave::advance as simulate_shockwave_towers;
-use crate::network::combat::simulate_base_menders;
 use crate::network::combat::simulate_drowning;
 use crate::network::combat::simulate_player_combat;
 use crate::network::combat::simulate_projectiles;
@@ -60,8 +57,6 @@ use crate::network::economy::payload::{
 use crate::network::economy::power_role;
 use crate::network::economy::projectile_position;
 use crate::network::economy::simulate_auto_doors;
-use crate::network::economy::simulate_base_drills;
-use crate::network::economy::simulate_base_factories;
 use crate::network::economy::simulate_erekir_assemblers;
 use crate::network::economy::simulate_heat_network;
 use crate::network::economy::simulate_menders;

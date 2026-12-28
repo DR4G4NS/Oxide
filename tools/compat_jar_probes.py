@@ -805,6 +805,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "tractor_and_point_defense_track_turns_hits_and_power_over_two_sync_periods",
         ], "CheckSupportTurrets", f"OK support turrets build={target.build} ticks=1440 snapshots=18")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
+            "map_damage_local_production_and_power_survive_promotion_and_two_reloads",
+        ], "CheckMapRecords", f"OK compact map build={target.build} ticks=1500 "
+            "syncs=6000 copper=2 graphite=2 coal=10")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "mend_and_overdrive_heat_charge_and_targets_follow_960_power_and_booster_updates",
         ], "CheckProjectors", f"OK projectors build={target.build} ticks=3840 snapshots=52")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [

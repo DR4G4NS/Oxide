@@ -140,6 +140,40 @@ fn materialize(world: &DynamicWorld, pos: i32, block: i16, owner: u8, rotation: 
     true
 }
 
+/// Run once while the loaded world is private. A compact legacy base
+/// record is an ordinary building with local modules after migration.
+/// Only an overlay may inherit a missing building. A complete snapshot
+/// with no live tile or explicit origin must mask the original terrain.
+pub(crate) fn reconcile_map_origins(world: &DynamicWorld, complete: bool) {
+    for template in &world.base_building_templates {
+        let pos = template.position;
+        if world.tiles.contains_key(&pos) || !world.base_buildings.contains_key(&pos) {
+            continue;
+        }
+        let blocked = complete
+            || template
+                .occupied
+                .iter()
+                .any(|&p| dynamic_at(world, p).is_some());
+        if !blocked {
+            if let Some(mut base) = world.base_buildings.get_mut(&pos) {
+                base.inventory.clone_from(&template.inventory);
+            }
+            if materialize(
+                world,
+                pos,
+                template.block,
+                template.team,
+                base_rotation(world, pos),
+            ) {
+                continue;
+            }
+        }
+        world.base_buildings.remove(&pos);
+        mark_vacant(world, &template.occupied);
+    }
+}
+
 pub(crate) fn change_controlled_team(world: &DynamicWorld, pos: i32, owner: u8, team: u8) {
     if owner == team {
         return;

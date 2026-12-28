@@ -387,10 +387,12 @@ Until subclass-typed state exists:
 - Resolve destructive events after the domain transition.
 - A tile in both `base_buildings` and `tiles` is simulated once.
   [Removal](src/network/buildings/placement.rs) retires the prebuilt copy
-  and its timers with the live instance. A builder or tower completing
-  the same plan creates a new live tile, even for a map building with no
-  power module. Only older saves without a live tile use the base-only
-  drill, factory and mender paths.
+  with the live instance. A builder or tower completing the same plan
+  creates a new live tile, even for a map building with no power module.
+  [Checkpoint loading](src/network/wire/persistence.rs) restores damage on
+  unedited map origins before normal play. It [converts compact records](src/network/buildings/construction/replacement.rs)
+  into live inventory, power and turret modules once. A complete topology
+  masks missing origins. Legacy overlays retain unchanged map buildings.
 
 Enforced by `tools/dashmap_guard` (DM001–DM005) and `tools/architecture_guard.sh`.
 

@@ -916,12 +916,6 @@ pub struct DynamicWorld {
     pub(crate) team_build_plans: parking_lot::RwLock<crate::engine::typeio::TeamBlocks>,
     /// Global logic flags (setflag/getflag), keyed by name.
     pub logic_flags: DashMap<String, f64>,
-    /// Progress for old base-only records. MSAV buildings use live tiles.
-    pub(crate) base_drill_progress: DashMap<i32, f32>,
-    /// Craft progress (ticks) for prebuilt map item factories.
-    pub(crate) base_factory_progress: DashMap<i32, f32>,
-    /// Reload progress (ticks) for prebuilt map menders.
-    pub(crate) base_mender_progress: DashMap<i32, f32>,
     /// Live logic executors for processor tiles (432-434), keyed by position.
     pub(crate) logic_executors: DashMap<i32, crate::logic::ExecutorState>,
     /// Pending packed DisplayCmd values for logic displays. This mirrors
@@ -1360,8 +1354,8 @@ pub struct BaseBuildingState {
     pub team: u8,
     pub health: f32,
     pub occupied: Vec<i32>,
-    /// Item inventory (SOL-001: prebuilt map factories/drills participate in
-    /// production). Not persisted: rebuilt from the map on load.
+    /// Native starting items for a compact map entry. Production and
+    /// checkpointing use the live tile after migration.
     pub inventory: Vec<(i16, i32)>,
 }
 

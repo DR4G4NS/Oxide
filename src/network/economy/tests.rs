@@ -2,6 +2,7 @@ mod campaign;
 mod disposal;
 #[path = "fire_tests.rs"]
 mod fire_tests;
+mod map_records;
 mod rays;
 mod reactions;
 mod rebuilt;
@@ -508,11 +509,25 @@ fn liquid_factory_rates_match_official_per_tick_semantics() {
     );
 }
 
+fn load_compact_map(w: &mut DynamicWorld) {
+    w.base_building_templates = w.base_buildings.iter().map(|b| b.value().clone()).collect();
+    let overlay = crate::network::wire::persistence::tile_tests::base_overlay(
+        7,
+        (w.width, w.height),
+        &[],
+        &[],
+    )
+    .unwrap();
+    crate::network::wire::persistence::apply_loaded_tiles(w, &overlay);
+    for template in &w.base_building_templates {
+        let t = w.tiles.get(&template.position).unwrap();
+        assert_eq!(t.block, template.block);
+        assert_eq!(t.team, template.team);
+    }
+}
+
 #[test]
-fn base_map_drills_feed_the_team_core() {
-    // SOL-001: a prebuilt mechanical drill (325) over copper produces into
-    // the owning team's core (delay = drillTime 600 + hardness 1*50 = 650
-    // ticks per copper).
+fn base_map_drills_keep_their_output_until_a_receiver_accepts_it() {
     let mut world = erekir_test_world();
     // Give the world a real map-sized overlay array (erekir_test_world has
     // none) and a width/height for raw_mine_result indexing.
@@ -539,12 +554,16 @@ fn base_map_drills_feed_the_team_core() {
         },
     );
     let before = crate::network::economy::items_for_team(&world, 1)[0];
-    simulate_base_drills(&world, 650.0);
-    let after = crate::network::economy::items_for_team(&world, 1)[0];
-    assert_eq!(after, before + 1, "one copper mined into the core");
-    simulate_base_drills(&world, 650.0);
-    let after = crate::network::economy::items_for_team(&world, 1)[0];
-    assert_eq!(after, before + 2, "progress persists across ticks");
+    load_compact_map(&mut world);
+    for expected in 1..=2 {
+        for _ in 0..750 {
+            simulate_logistics(&world, 1., &HashMap::new());
+        }
+        let drill = world.tiles.get(&pos).unwrap();
+        assert_eq!((drill.stored_item, drill.stored_amount), (0, expected));
+        drop(drill);
+        assert_eq!(items_for_team(&world, 1)[0], before);
+    }
 }
 
 #[test]
@@ -616,7 +635,13 @@ fn loaded_drill_is_not_simulated_twice_through_base_registry() {
     drill.occupied = vec![pos];
     world.tiles.insert(pos, drill);
     let before = crate::network::economy::items_for_team(&world, 1)[0];
-    assert!(!simulate_base_drills(&world, 650.0));
+    load_compact_map(&mut world);
+    for _ in 0..750 {
+        simulate_logistics(&world, 1., &HashMap::new());
+    }
+    let drill = world.tiles.get(&pos).unwrap();
+    assert_eq!((drill.stored_item, drill.stored_amount), (0, 1));
+    drop(drill);
     assert_eq!(
         crate::network::economy::items_for_team(&world, 1)[0],
         before,
@@ -625,10 +650,8 @@ fn loaded_drill_is_not_simulated_twice_through_base_registry() {
 }
 
 #[test]
-fn base_map_factories_craft_from_the_team_core() {
-    // SOL-001: a prebuilt multi-press (181: 2 coal -> 1 graphite, 90 s)
-    // consumes coal from the team core and delivers graphite to it.
-    let world = erekir_test_world();
+fn base_map_factories_consume_local_coal_and_never_charge_the_team_core() {
+    let mut world = erekir_test_world();
     let pos = (12 << 16) | 12;
     world.base_buildings.insert(
         pos,
@@ -637,32 +660,30 @@ fn base_map_factories_craft_from_the_team_core() {
             block: 181,
             team: 1,
             health: 100.0,
-            occupied: vec![pos],
-            inventory: Vec::new(),
+            occupied: block_footprint(&world, pos, 181).unwrap(),
+            inventory: vec![(5, 4)],
         },
     );
-    // Seed the core: 10 coal (item 5). Scope the guard so simulate_base_
-    // factories (which takes items_for_team_mut) does not deadlock.
-    let graphite_before = {
-        let mut items = crate::network::economy::items_for_team_mut(&world, 1);
-        items[5] = 10;
-        items[3]
-    };
-    simulate_base_factories(&world, 90.0);
-    let items = crate::network::economy::items_for_team(&world, 1);
-    assert_eq!(items[5], 8, "two coal consumed");
-    assert_eq!(items[3], graphite_before + 1, "one graphite crafted");
-    simulate_base_factories(&world, 90.0);
-    let items = crate::network::economy::items_for_team(&world, 1);
-    assert_eq!(items[5], 6, "second craft");
-    assert_eq!(items[3], graphite_before + 2);
+    items_for_team_mut(&world, 1)[5] = 10;
+    let before = items_for_team(&world, 1);
+    load_compact_map(&mut world);
+    for expected in [1, 2, 2, 2] {
+        for _ in 0..100 {
+            simulate_factories(&world, 1., &HashMap::new());
+        }
+        let tile = world.tiles.get(&pos).unwrap();
+        assert_eq!(inventory_count(&tile.inventory, 5), 4 - 2 * expected);
+        assert_eq!(inventory_count(&tile.inventory, 3), expected);
+        drop(tile);
+        assert_eq!(items_for_team(&world, 1), before);
+    }
 }
 
 #[test]
 fn base_map_turrets_fire_at_enemies_in_range() {
     // SOL-001: a prebuilt duo (349) fires its default copper ammo at a
     // dagger in range (reload 20 ticks).
-    let world = erekir_test_world();
+    let mut world = erekir_test_world();
     let pos = (14 << 16) | 14;
     world.base_buildings.insert(
         pos,
@@ -675,6 +696,7 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             inventory: Vec::new(),
         },
     );
+    load_compact_map(&mut world);
     // A dagger 100 px away (duo range 160).
     world.enemies.insert(
         3_000_100,
@@ -777,7 +799,7 @@ fn loaded_mender_does_not_simulate_compatibility_copy_twice() {
     world.tiles.insert(wall_pos, wall);
 
     let power = std::collections::HashMap::from([(mender_pos, 1.0)]);
-    simulate_base_menders(&world, 220.0);
+    crate::network::buildings::construction::replacement::reconcile_map_origins(&world, false);
     simulate_menders(&world, 220.0, &power);
 
     let dynamic_health = world.tiles.get(&wall_pos).unwrap().health;
@@ -792,7 +814,7 @@ fn loaded_mender_does_not_simulate_compatibility_copy_twice() {
 fn base_map_menders_repair_damaged_buildings() {
     // SOL-001: a prebuilt mender (245) heals a damaged wall (216) of the
     // same team in range (reload 200 ticks, 4% max health).
-    let world = erekir_test_world();
+    let mut world = erekir_test_world();
     let mender_pos = (16 << 16) | 16;
     let wall_pos = (17 << 16) | 16; // 8 px away, within range 60
     world.base_buildings.insert(
@@ -819,8 +841,17 @@ fn base_map_menders_repair_damaged_buildings() {
     );
     let max = crate::game::content::block_health(216);
     assert!(world.base_buildings.get(&wall_pos).unwrap().health < max);
-    simulate_base_menders(&world, 200.0);
-    let healed = world.base_buildings.get(&wall_pos).unwrap().health;
+    load_compact_map(&mut world);
+    let mut power = HashMap::from([(mender_pos, 0.)]);
+    for _ in 0..420 {
+        simulate_menders(&world, 1., &power);
+    }
+    assert_eq!(world.tiles.get(&wall_pos).unwrap().health, 200.);
+    power.insert(mender_pos, 1.);
+    for _ in 0..420 {
+        simulate_menders(&world, 1., &power);
+    }
+    let healed = world.tiles.get(&wall_pos).unwrap().health;
     assert!(healed > 200.0, "wall repaired: {healed}");
     assert!(healed <= max + 0.001, "not over max: {healed} vs {max}");
 }
@@ -1524,9 +1555,6 @@ pub(super) fn erekir_test_world() -> DynamicWorld {
         logic_flags: DashMap::new(),
         logic_executors: DashMap::new(),
         logic_display_commands: DashMap::new(),
-        base_drill_progress: DashMap::new(),
-        base_factory_progress: DashMap::new(),
-        base_mender_progress: DashMap::new(),
         team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
         wave_rules: parking_lot::RwLock::new({
             // Test maps have no cores: set their unit cap explicitly.

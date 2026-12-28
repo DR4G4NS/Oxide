@@ -1,26 +1,16 @@
-//! Transport / logistics base simulation: conveyors, ducts, factories and
-//! drills base maps. The economy facade re-exports these through
-//! crate::network::economy::*.
+//! Conveyor queues, transport routing and floor-drill logistics.
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
-
-use crate::network::buildings::conveyor::Belt;
-use crate::network::buildings::power as power_nodes;
-use crate::network::buildings::snapshot::*;
-use crate::network::world::*;
-use crate::state::game_state::GameState;
-use dashmap::DashMap;
-
-use super::*;
-
-use crate::network::buildings::construction::dynamic_at;
-use crate::network::economy::spec::{
-    accept_logistics_item_from, dominant_drill_ore, drill_parameters, factory_recipe,
-    inventory_count, inventory_remove, item_transport_speed, offset_position,
+#[cfg(test)]
+use super::{active, drilling};
+use super::{
+    spec::{accept_logistics_item_from, item_transport_speed, offset_position},
+    CONVEYOR_CAPACITY, CONVEYOR_ITEM_SPACE,
 };
-use crate::network::economy::{items_for_team, items_for_team_mut};
+use crate::network::{
+    buildings::{construction::dynamic_at, conveyor::Belt},
+    world::{DynamicTile, DynamicWorld},
+};
+
 pub(crate) fn is_plain_conveyor(block: i16) -> bool {
     matches!(block, 257 | 258 | 260)
 }
@@ -280,188 +270,6 @@ pub(crate) fn aligned_conveyor_next_max(world: &DynamicWorld, tile: &DynamicTile
             .unwrap_or(1.0)
     });
     (1.0 - (CONVEYOR_ITEM_SPACE - next_min).max(0.0)).clamp(0.0, 1.0)
-}
-
-/// Compatibility for legacy saves with a base entry but no live tile.
-/// MSAV factories have a DynamicTile and use normal inventory routing.
-pub(crate) fn simulate_base_factories(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    // Only old saves without a live building use this core-backed path.
-    // Dynamic factories must consume local stacks once in the crafting pass.
-    // Snapshot the base registry before consulting tiles; acquiring a second
-    // DashMap shard from inside the base iterator can deadlock under load.
-    let base_candidates: Vec<i32> = world
-        .base_buildings
-        .iter()
-        .filter(|building| factory_recipe(building.block).is_some())
-        .map(|building| *building.key())
-        .collect();
-    let mut changed = false;
-    for key in base_candidates {
-        if world.tiles.contains_key(&key) {
-            continue;
-        }
-        let Some(building) = world.base_buildings.get(&key).map(|b| b.clone()) else {
-            continue;
-        };
-        let (block, team, mut inventory) = (building.block, building.team, building.inventory);
-        let Some(recipe) = factory_recipe(block) else {
-            continue;
-        };
-        let mut progress = *world
-            .base_factory_progress
-            .entry(key)
-            .or_insert(0.0)
-            .value();
-        progress += delta_ticks;
-        let mut crafted = 0;
-        while progress >= recipe.craft_time {
-            // Official consumption order is the building's ItemModule first,
-            // then its team core. Work on a clone so a failed craft is atomic.
-            let mut local = inventory.clone();
-            let mut from_core = Vec::new();
-            for (item, amount) in recipe.inputs {
-                let owned = inventory_count(&local, *item).min(*amount);
-                if owned > 0 {
-                    let _ = inventory_remove(&mut local, *item, owned);
-                }
-                if owned < *amount {
-                    from_core.push((*item, *amount - owned));
-                }
-            }
-            let affordable = {
-                let items = items_for_team(world, team);
-                from_core.iter().all(|(item, amount)| {
-                    items.get(*item as usize).copied().unwrap_or(0) >= *amount
-                })
-            };
-            if !affordable {
-                break;
-            }
-            if !from_core.is_empty() {
-                let mut items = items_for_team_mut(world, team);
-                for (item, amount) in from_core {
-                    if let Some(stored) = items.get_mut(item as usize) {
-                        *stored -= amount;
-                    }
-                }
-            }
-            crate::network::core_inventory::deposit_core_items(
-                world,
-                team,
-                recipe.output.0,
-                recipe.output.1,
-            );
-            inventory = local;
-            progress -= recipe.craft_time;
-            crafted += 1;
-        }
-        world.base_factory_progress.insert(key, progress);
-        if crafted > 0 {
-            if let Some(mut live) = world.base_buildings.get_mut(&key) {
-                live.inventory = inventory;
-            }
-        }
-        changed |= crafted > 0;
-    }
-    changed
-}
-
-/// Only a legacy drill lacking a live tile sends ore directly to the core.
-pub(crate) fn simulate_base_drills(world: &DynamicWorld, delta_ticks: f32) -> bool {
-    let keys: Vec<i32> = world
-        .base_buildings
-        .iter()
-        .filter(|building| drill_parameters(building.block).is_some())
-        .map(|building| *building.key())
-        .collect();
-    let mut changed = false;
-    for key in keys {
-        // Loaded MSAV buildings are registered in both the compatibility
-        // base map and the authoritative DynamicTile registry. The dynamic
-        // path below owns those drills; simulating this copy too duplicated
-        // their production directly into the core.
-        if world.tiles.contains_key(&key) {
-            continue;
-        }
-        let Some(building) = world.base_buildings.get(&key).map(|b| b.clone()) else {
-            continue;
-        };
-        let Some((tier, _, _)) = drill_parameters(building.block) else {
-            continue;
-        };
-        let synthetic = DynamicTile {
-            logic_control: None,
-            payload_inventory: Vec::new(),
-            position: building.position,
-            block: building.block,
-            rotation: 0,
-            config: Vec::new(),
-            enabled: true,
-            message: None,
-            occupied: building.occupied.clone(),
-            stored_item: -1,
-            stored_amount: 0,
-            production_progress: 0.0,
-            transport_progress: 0.0,
-            ammo_units: 0.0,
-            inventory: Vec::new(),
-            power_stored: 0.0,
-            power_links: Vec::new(),
-            liquid_inventory: Vec::new(),
-            stored_liquid: -1,
-            liquid_amount: 0.0,
-            output_liquid_amount: 0.0,
-            junction_items: Vec::new(),
-            mass_driver_incoming: Vec::new(),
-            mass_driver_rotation: 90.0,
-            mass_driver_waiting: Vec::new(),
-            payload: None,
-            payload_progress: 0.0,
-            payload_rotation: 0.0,
-            payload_accum: Vec::new(),
-            health: 1000.0,
-            door_open: false,
-            shield: 0.0,
-            light_color: crate::network::world::default_light_color(),
-            modifiers: Default::default(),
-            building_data: None,
-            memory: Vec::new(),
-            duct_rec_dir: 0,
-            unloader_offset: 0,
-            conveyor_items: Vec::new(),
-            team: building.team,
-            turret: None,
-            factory_command: None,
-            stack_state: 0,
-            stack_link: -1,
-            stack_cooldown: 0.0,
-            generation: 0,
-        };
-        let Some((item, _, _)) = dominant_drill_ore(world, &synthetic, tier) else {
-            continue;
-        };
-        let mut progress = *world.base_drill_progress.entry(key).or_insert(0.0).value();
-        progress += delta_ticks;
-        let delay = crate::game::drilling::drill(building.block)
-            .unwrap()
-            .delay(item);
-        let mut produced = 0;
-        while progress >= delay {
-            progress -= delay;
-            produced += 1;
-        }
-        world.base_drill_progress.insert(key, progress);
-        if produced > 0 {
-            crate::network::core_inventory::deposit_core_items(
-                world,
-                building.team,
-                item,
-                produced,
-            );
-            changed = true;
-        }
-    }
-    changed
 }
 
 pub(crate) fn routed_transport(block: i16) -> bool {

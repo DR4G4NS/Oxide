@@ -312,13 +312,7 @@ fn refresh_neighbors(world: &DynamicWorld, origin: i32, cells: &[i32], removed_w
 /// that copy with the building so it cannot receive more hits, operate
 /// without modules or reappear after a payload pickup.
 fn forget_prebuilt(world: &DynamicWorld, origin: i32) -> bool {
-    if world.base_buildings.remove(&origin).is_none() {
-        return false;
-    }
-    world.base_drill_progress.remove(&origin);
-    world.base_factory_progress.remove(&origin);
-    world.base_mender_progress.remove(&origin);
-    true
+    world.base_buildings.remove(&origin).is_some()
 }
 
 /// Older checkpoints can have just the registry copy of a block unit.
@@ -650,9 +644,6 @@ mod tests {
             logic_flags: DashMap::new(),
             logic_executors: DashMap::new(),
             logic_display_commands: DashMap::new(),
-            base_drill_progress: DashMap::new(),
-            base_factory_progress: DashMap::new(),
-            base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),

@@ -55,9 +55,8 @@ pub(crate) mod rts;
 mod targeting;
 mod turrets;
 pub(crate) use turrets::{
-    damaged_allied_building_on_ray, defense_driver, projectile_direct_heal_percent,
-    projectile_splash_heal_percent, resolve_manual_aim, simulate_base_menders, simulate_turrets,
-    ManualAim,
+    defense_driver, projectile_direct_heal_percent, projectile_splash_heal_percent,
+    simulate_turrets,
 };
 pub(crate) mod abilities;
 pub(crate) mod aim;
@@ -196,9 +195,6 @@ mod tests {
             logic_flags: DashMap::new(),
             logic_executors: DashMap::new(),
             logic_display_commands: DashMap::new(),
-            base_drill_progress: DashMap::new(),
-            base_factory_progress: DashMap::new(),
-            base_mender_progress: DashMap::new(),
             team_build_plans: parking_lot::RwLock::new(crate::engine::typeio::TeamBlocks::default()),
             wave_rules: parking_lot::RwLock::new(crate::network::units::WaveRules::default()),
             puddles: crate::network::buildings::puddles::PuddleSystem::new(),
