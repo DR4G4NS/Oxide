@@ -541,7 +541,10 @@ the record counts and uncompressed lengths of all 53 packets. An entity may
 cross the 800-byte threshold. Another packet can begin with its controller.
 
 Use `cargo test --locked --lib periodic_sync -- --test-threads=1` to check
-expiry, fog isolation and population boundaries. The [clock](src/network/wire/snapshots.rs)
+expiry, fog isolation and population boundaries. A turret release in the
+middle of a shared deadline invalidates both cached control and frames
+waiting for their first UDP write. The disconnect path retires them too.
+The [clock](src/network/wire/snapshots.rs)
 uses 50 ms unless the administrator sets `config snapshotInterval <ms>`.
 The two official builds start at 200 ms. An interval shorter than one
 nominal 60 Hz step runs once per nominal step. The setting survives a

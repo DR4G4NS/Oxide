@@ -1,5 +1,5 @@
 //! Match NetServer's serialization scope. Sessions keep their own transport
-//! and backpressure. The world, deadline and fog view identify a shared batch.
+//! and backpressure. Share a deadline and fog view until an immediate update.
 use super::encode::{encode_state_snapshot_for, frame_generated_packet};
 use super::visibility::{visible_frames, Scope, View};
 use crate::network::{protocol::STATE_SNAPSHOT_PACKET_ID, world::DynamicWorld};
@@ -10,7 +10,28 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
-type Packets = Arc<[Vec<u8>]>;
+type Packets = Arc<Series>;
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Series {
+    revision: u64,
+    pub frames: Vec<Vec<u8>>,
+}
+
+/// An immediate update can race another session's periodic deadline. A
+/// cached Player from before UnitControl must never be sent afterwards.
+/// No world lookups, serialization or await while holding this lock.
+pub(crate) fn retire(world: &DynamicWorld) {
+    let mut revision = world.game_state.extras.snapshot_revision.write();
+    *revision = revision.wrapping_add(1);
+}
+
+impl Series {
+    pub fn if_current<T>(&self, world: &DynamicWorld, send: impl FnOnce() -> T) -> Option<T> {
+        let revision = world.game_state.extras.snapshot_revision.read();
+        (*revision == self.revision).then(send)
+    }
+}
 
 pub(crate) struct Clock {
     epoch: Instant,
@@ -51,6 +72,7 @@ impl Clock {
         team: Option<u8>,
         due: Instant,
     ) -> Result<Packets> {
+        let revision = *world.game_state.extras.snapshot_revision.read();
         let view = View::new(world, team);
         let key = view.team;
         let mut cache = self.batch.lock();
@@ -66,7 +88,7 @@ impl Clock {
                 views: BTreeMap::new(),
             }),
         };
-        if let Some(frames) = batch.views.get(&key) {
+        if let Some(frames) = batch.views.get(&key).filter(|p| p.revision == revision) {
             return Ok(frames.clone());
         }
         let state = encode_state_snapshot_for(&world.game_state, Some(world))?;
@@ -78,7 +100,7 @@ impl Clock {
         for (kind, data) in visible_frames(world, view, Scope::All)? {
             frames.push(frame_generated_packet(kind, &data, true)?);
         }
-        let packets: Packets = frames.into();
+        let packets = Arc::new(Series { revision, frames });
         batch.views.insert(key, packets.clone());
         Ok(packets)
     }

@@ -240,8 +240,47 @@ fn periodic_sync_shares_a_batch_only_for_one_world_deadline_and_visibility() {
     assert!(!Arc::ptr_eq(&all, &next));
     store.swap(arena());
     let reset = sync.for_view(&store.load(), Some(1), later).unwrap();
-    assert_eq!(reset.len(), 1);
-    assert!(next.len() > 1);
+    assert_eq!(reset.frames.len(), 1);
+    assert!(next.frames.len() > 1);
+}
+
+#[test]
+fn periodic_sync_retires_cached_and_in_flight_control_on_turret_release() {
+    use crate::network::{
+        outbound::NOOP,
+        world::{ControlledUnit, WorldStore},
+    };
+    use tokio::time::Instant;
+
+    let store = WorldStore::new(arena());
+    let w = store.load();
+    w.wave_rules.write().fog = false;
+    let mut pilot = avatar(&w, 1, 1, 480., false);
+    let due = Instant::now();
+    let periodic = || store.snapshots.for_view(&w, Some(1), due).unwrap();
+    {
+        let mut state = w.players.get_mut(&pilot.unit_id).unwrap();
+        state.dead = true;
+        state.health = 0.;
+    }
+    pilot.controlled_unit = ControlledUnit::Building(42 << 16 | 100);
+    w.player_sessions.insert(pilot.unit_id, pilot.clone());
+    let old = periodic();
+    assert_eq!(old.if_current(&w, || true), Some(true));
+
+    pilot.controlled_unit = ControlledUnit::Core;
+    w.player_sessions.insert(pilot.unit_id, pilot.clone());
+    crate::network::wire::transfer::broadcast_player_snapshot(&pilot, &w, &NOOP).unwrap();
+    assert_eq!(old.if_current(&w, || panic!("late turret")), None::<()>);
+    let released = periodic();
+    assert_ne!(old.frames, released.frames);
+    assert_eq!(released.if_current(&w, || true), Some(true));
+    assert!(std::sync::Arc::ptr_eq(&released, &periodic()));
+
+    w.player_sessions.remove(&pilot.unit_id);
+    crate::network::wire::snapshots::retire(&w);
+    assert_eq!(released.if_current(&w, || true), None);
+    assert_eq!(periodic().frames.len(), 1);
 }
 
 #[test]
@@ -262,6 +301,7 @@ fn periodic_sync_chunks_complete_entities_and_keeps_arcnet_lengths() {
             .snapshots
             .for_view(&world, Some(1), Instant::now())
             .unwrap();
+        let packets = &packets.frames;
         assert!(packets.len() >= 2);
         if n == 2 {
             assert_eq!(packets.len(), 2);

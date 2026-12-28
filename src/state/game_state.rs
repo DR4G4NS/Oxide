@@ -94,6 +94,8 @@ pub(crate) struct MotionSample {
 /// fog vision, map objectives, queued S→C Call packets, map-area clamp).
 #[derive(Debug)]
 pub struct WorldExtras {
+    /// Immediate entity updates retire unsent periodic packets for the same world.
+    pub(crate) snapshot_revision: RwLock<u64>,
     pub(crate) terrain_seed: Mutex<Option<i64>>,
     pub(crate) campaign: Mutex<super::campaign::Campaign>,
     pub(crate) launches: Mutex<Vec<super::launch::Flight>>,
@@ -256,6 +258,7 @@ pub struct GroundItem {
 impl Default for WorldExtras {
     fn default() -> Self {
         Self {
+            snapshot_revision: RwLock::default(),
             weather: Default::default(),
             pending_calls: Mutex::new(Vec::new()),
             logic_transfer_times: DashMap::new(),

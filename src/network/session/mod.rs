@@ -73,6 +73,7 @@ pub(crate) fn release_player(
         .player_sessions
         .remove_if(&unit_id, |_, player| player.id == player_id)
     {
+        crate::network::wire::snapshots::retire(world);
         crate::network::simulation::teams::assignment::disconnected(world, session.id);
         crate::network::units::formation::disconnected(world, session.id);
         if let Ok(frames) = encode_player_disconnect_frames(&session, world) {
@@ -371,9 +372,22 @@ pub async fn handle_tcp(
                 }
                 let destination = endpoint();
                 let team = session_player.as_ref().map(|p| player_team(&world, p));
-                let frames = store.snapshots.for_view(&world, team, due)?;
-                for frame in frames.iter() {
-                    send_response(&mut writer, &udp_socket, destination, frame).await?;
+                let series = store.snapshots.for_view(&world, team, due)?;
+                if destination.is_some() {
+                    udp_socket.writable().await?;
+                }
+                for frame in &series.frames {
+                    let sent = series.if_current(&world, || {
+                        destination.zip(crate::network::outbound::unreliable_body(frame))
+                            .is_some_and(|(address, body)| udp_socket.try_send_to(body, address).is_ok())
+                    });
+                    // Only this session writes TCP. An immediate TCP update
+                    // queued after the check will follow this write.
+                    match sent {
+                        Some(true) => {}
+                        Some(false) => writer.write_all(frame).await?,
+                        None => break,
+                    }
                 }
                 continue;
             }

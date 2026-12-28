@@ -210,6 +210,7 @@ pub(super) fn visible_frames(
 /// Immediate control, team and death updates use the same filters as
 /// periodic snapshots. Build a team's packet once, then fan it out.
 pub(crate) fn emit(world: &DynamicWorld, out: &dyn FrameEmit, scope: Scope<'_>) -> Result<()> {
+    super::snapshots::retire(world);
     if !world.wave_rules.read().fog {
         for (kind, data) in frames(world, None, scope)? {
             out.broadcast(frame_generated_packet(kind, &data, true)?);
