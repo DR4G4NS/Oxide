@@ -141,6 +141,10 @@ fn step(
     }
     let previous = site.map_or(0., |t| t.production_progress);
     apply_authorized(world, actor, std::slice::from_ref(&plan), out, true)?;
+    if !plan.breaking && block_placement(plan.block).instant_build {
+        discard(queue);
+        return Ok(true);
+    }
     let pos = if plan.breaking { origin } else { p };
     let speed = rules.build_speed_for(team).max(0.);
     let build = world.pending_builds.get(&pos).map(|row| row.clone());
@@ -176,11 +180,7 @@ fn step(
         }
     } else if !replacement::pending(world, team, &plan) {
         changed = true;
-        if !plan.breaking && block_placement(plan.block).instant_build {
-            discard(queue);
-        } else {
-            queue.initialized.insert(key);
-        }
+        queue.initialized.insert(key);
     } else {
         queue.stalled.insert(key);
     }

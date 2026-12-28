@@ -535,6 +535,11 @@ impl Tower {
             match work::contribute(w, out, worker, plan, speed) {
                 work::Progress::Blocked => (),
                 work::Progress::Building => changed = true,
+                work::Progress::Instant => {
+                    self.plans.remove(0);
+                    self.blueprint = None;
+                    changed = true;
+                }
                 work::Progress::Invalid => {
                     self.plans.remove(0);
                     self.blueprint = None;

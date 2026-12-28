@@ -4,9 +4,8 @@ use super::{ops::TileLayer, WorldView};
 use crate::{
     game::{block_names::block_name_from_id, content::block_navigation},
     network::{
-        buildings::construction::{self, effective_block},
+        buildings::construction::{self, terrain},
         combat::{floor_at_tile, overlay_at_tile},
-        units::mining::update_ore_index,
         wire::calls,
     },
 };
@@ -31,17 +30,14 @@ impl WorldView<'_> {
             {
                 // Tile.setFloorNet(floor) uses the empty overlay. Changing to
                 // the current floor is a no-op and preserves its ore.
-                extras.floor_overrides.insert(pos, block);
-                extras.overlay_overrides.insert(pos, 0);
-                update_ore_index(world, &[pos], effective_block(world, pos));
-                world.navigation_revision.fetch_add(1, Ordering::Relaxed);
+                terrain::floor(world, pos, block);
+                terrain::overlay(world, pos, 0);
                 calls::encode_set_floor_frame(pos, block, 0)
             }
             TileLayer::Ore
                 if (properties.overlay || block == 0) && overlay_at_tile(world, x, y) != block =>
             {
-                extras.overlay_overrides.insert(pos, block);
-                update_ore_index(world, &[pos], effective_block(world, pos));
+                terrain::overlay(world, pos, block);
                 calls::encode_set_overlay_frame(pos, block)
             }
             TileLayer::Block if !properties.floor || block == 0 => {

@@ -105,7 +105,8 @@ fn restore(
     apply_wave_rules_overrides(world, admin);
     crate::network::buildings::construction::initialize_proximity(world);
     if has_checkpoint {
-        *world.enemy_spawns.write() = super::generation::markers(world);
+        *world.enemy_spawns.write() =
+            super::generation::ordered_markers(world, &loaded.terrain.spawn_order);
     }
     if let Some(simulation_time) = loaded.simulation_time {
         world.game_state.simulation_time.restore(simulation_time);

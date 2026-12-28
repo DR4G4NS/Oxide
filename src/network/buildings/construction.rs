@@ -9,6 +9,7 @@ mod queue;
 pub(crate) mod replacement;
 mod resources;
 pub(crate) mod sites;
+pub(crate) mod terrain;
 pub(crate) mod work;
 
 use crate::network::codec::Writes;
@@ -533,6 +534,14 @@ fn apply_authorized(
             continue;
         }
         if !update_building || !body.is_some_and(|body| unlimited || body.reaches(plan.position)) {
+            continue;
+        }
+        if !plan.breaking && crate::game::content::block_placement(plan.block).instant_build {
+            if work::valid(world, team, plan)
+                && !work::occupied_by_ground_unit(world, plan.position, plan.block)
+            {
+                terrain::place(world, out, session_builder_ref(player), team, plan)?;
+            }
             continue;
         }
         if plan.breaking {

@@ -135,9 +135,8 @@ pub(super) fn encode(
             let mut bytes = [0; 7];
             if let Some(live) = world.runtime {
                 bytes[0] = live.tile_data.get(i).copied().unwrap_or(0);
-                if let Ok(index) = live.tile_extras.binary_search_by_key(&i, |entry| entry.0) {
-                    bytes[1..].copy_from_slice(&live.tile_extras[index].1);
-                }
+                let pos = (((i % width) as i32) << 16) | (i / width) as i32;
+                bytes[1..].copy_from_slice(&layers.data_at(live, pos, i));
             }
             out.extend_from_slice(&bytes);
         }

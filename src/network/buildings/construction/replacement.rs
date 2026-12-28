@@ -231,6 +231,18 @@ pub(crate) fn pending(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool
     if p.breaking {
         return effective_block(world, p.position) != 0;
     }
+    let requested = block_placement(p.block);
+    if requested.instant_build && !requested.rotate {
+        let layer = crate::game::content::block_navigation(p.block);
+        let (x, y) = (p.position >> 16, i32::from(p.position as i16));
+        return if layer.overlay {
+            crate::network::combat::overlay_at_tile(world, x, y) != p.block
+        } else if layer.floor {
+            crate::network::combat::floor_at_tile(world, x, y) != p.block
+        } else {
+            effective_block(world, p.position) != p.block
+        };
+    }
     // The placement footprint reserves the destination block immediately.
     // A ConstructBuild at that position still needs its builder.
     let live = dynamic_at(world, p.position);
@@ -353,6 +365,9 @@ pub(crate) fn set_block(
     rotation: u8,
 ) -> Option<building_placement::PlacementChanges> {
     let owner = replace(world, pos, block, team, rotation)?;
+    if block == 160 {
+        terrain::default_color(world, pos);
+    }
     let changes = building_placement::after_placement(world, pos, &[]);
     cores::register(world, owner, pos, block);
     Some(changes)

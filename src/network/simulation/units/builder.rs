@@ -87,6 +87,10 @@ pub(crate) fn contribute(
             continue;
         }
         match work::advance(world, out, u, p, speed) {
+            work::Progress::Instant => {
+                u.build_plans.remove(0);
+                changed = true;
+            }
             work::Progress::Invalid => {
                 u.build_plans.remove(0);
             }

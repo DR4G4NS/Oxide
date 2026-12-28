@@ -42,6 +42,12 @@ fn sample(world: &DynamicWorld, source: &str, chosen: i16, data: &mut Vec<u8>) {
         data.write_i(frame.len() as i32).unwrap();
         data.extend_from_slice(&frame);
     }
+    let markers = world.enemy_spawns.read().clone();
+    data.write_i(markers.len() as i32).unwrap();
+    for (x, y) in markers {
+        data.write_s(x).unwrap();
+        data.write_s(y).unwrap();
+    }
     // Include proxy tiles. A change to one corner can retire the entire
     // previous structure, including the former origin.
     for (x, y) in (6..=11).flat_map(|x| (6..=11).map(move |y| (x, y))).chain([
@@ -59,6 +65,14 @@ fn sample(world: &DynamicWorld, source: &str, chosen: i16, data: &mut Vec<u8>) {
             .as_ref()
             .map_or_else(|| base_block(world, pos), |b| b.block);
         data.write_s(block).unwrap();
+        let color = world
+            .game_state
+            .extras
+            .terrain_data
+            .get(&pos)
+            .map(|d| i32::from_be_bytes([d[2], d[3], d[4], d[5]]))
+            .unwrap_or_default();
+        data.write_i(color).unwrap();
         if let Some(t) =
             building.filter(|t| crate::game::content::block_stats(t.block).has_building)
         {
@@ -123,6 +137,24 @@ fn processor_layer_edits_replace_footprints_and_persist_ore_clearing() {
     ] {
         sample(&world, program, -1, &mut data);
     }
+    for program in [
+        "setblock ore chosen 11 9 0 0",
+        "setblock ore chosen 10 10 0 0",
+        "setblock ore chosen 10 10 0 0",
+        "setblock ore chosen 9 9 0 0",
+        "setblock ore chosen 8 9 0 0",
+        "setblock floor @ice 10 10 0 0",
+        "setblock ore @ore-copper 11 9 0 0",
+        "setblock ore chosen 7 9 0 0",
+    ] {
+        sample(
+            &world,
+            program,
+            if program.contains("chosen") { 1 } else { -1 },
+            &mut data,
+        );
+    }
+    assert_eq!(*world.enemy_spawns.read(), [(9, 9), (8, 9), (7, 9)]);
     assert_eq!(
         floor_at_tile(&world, 8, 8),
         block_id_from_name("ice").unwrap()
@@ -150,11 +182,20 @@ fn processor_layer_edits_replace_footprints_and_persist_ore_clearing() {
     )
     .unwrap();
     let loaded = load_tiles(&world.save_path, Some((32, 32))).unwrap();
+    assert_eq!(loaded.terrain.spawn_order, [(9, 9), (8, 9), (7, 9)]);
     let bytes = std::fs::read(&world.save_path).unwrap();
     let mut invalid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    invalid["terrain"]["overlays"][0] = serde_json::json!([-1, copper]);
-    std::fs::write(&world.save_path, serde_json::to_vec(&invalid).unwrap()).unwrap();
-    assert!(load_tiles(&world.save_path, Some((32, 32))).is_err());
+    for (layer, bad) in [
+        ("overlays", serde_json::json!([-1, copper])),
+        ("data", serde_json::json!([1 << 28, [1, 2, 3, 4, 5, 6]])),
+        ("spawn_order", serde_json::json!([32, 9])),
+    ] {
+        let data = &mut invalid["terrain"][layer][0];
+        let old = std::mem::replace(data, bad);
+        std::fs::write(&world.save_path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+        assert!(load_tiles(&world.save_path, Some((32, 32))).is_err());
+        invalid["terrain"][layer][0] = old;
+    }
     std::fs::remove_file(&world.save_path).unwrap();
     execute(
         &world,

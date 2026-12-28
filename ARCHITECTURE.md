@@ -105,6 +105,16 @@ this per-instance flag. MSAV loads rebuild membership under the file's
 rules, before applying host overrides. Network delivery and periodic
 saves stay in the scheduler.
 
+[Terrain changes](src/network/buildings/construction/terrain.rs) go through
+the same live ore and spawn indexes for builders and world processors.
+A floor placed with an editor plan retains its overlay. A processor
+changing the floor clears it. Instant editor plans emit a single
+`BeginPlace` with their configuration. JSON keeps sparse layer data
+and live spawn order, including swap removal. MSAV and the join stream
+store the seven native tile bytes where requested by any layer.
+[Join reconciliation](src/network/session/replay.rs) applies changed
+color and glyph configurations after any wall replacements.
+
 [Building activity](src/network/buildings/activity.rs) walks the live group
 once for item sources, drills, crafters without heat inputs, separators,
 belts, ducts, stack conveyors and defenses. [Item updates](src/network/economy/active.rs)

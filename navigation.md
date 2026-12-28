@@ -309,6 +309,18 @@ readings, then loads two MSAV files with opposite editor settings and
 observes the first 32 building turns of each. Run
 `cargo test --locked --lib team_tests::editor -- --test-threads=1`.
 
+[CheckEditorTerrain](tools/inspect/CheckEditorTerrain.java) runs 1,125
+plans for all 138 instant environment blocks through the official
+builder. It compares 813 legal placements, 781 emitted packets, ten
+ordered spawns and 1,109 cells after an MSAV reload. The [Rust test](src/network/units/tower_tests/terrain.rs)
+also resumes the edited world from JSON. Run
+`cargo test --locked --lib editor_terrain -- --test-threads=1` and
+`cargo test --locked --lib editor_color -- --test-threads=1` for the
+changes between world serialization and confirmation.
+[CheckTileLayers](tools/inspect/CheckTileLayers.java) exercises the
+processor path across 934 programs and 38,294 cell observations,
+including marker removal, ore clearing and colored floors.
+
 For example, `BeginBreak` is an **outbound event**; a player's break request
 arrives as a plan inside `ClientSnapshot`.
 
@@ -926,7 +938,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Start with `--start-paused`, check two falls before the first step, turn a descending Flare around, check the Quasar inside the Oct, both impact notices in order, then remove two core avatars by changing the environment. Check their absence for over 360 ticks and a periodic block snapshot before both new IDs appear | `python3 tools/smoke/smoke_pilot.py 6628 --environment` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckUnitLimits.java](tools/inspect/CheckUnitLimits.java) |
 | Lose the last core, exit while piloting, rejoin without an avatar, reclaim and release the turret, then restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
 | Release a turret and observe one new Incite at the tower for over 360 ticks and a periodic tower snapshot | `python3 tools/smoke/smoke_pilot.py 6624 --dock` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
-| Change team while controlling a Duo in the editor, then disable the editor. Check the pilot, two vaults and a conveyor built in the editor across the rule change | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |
+| Change team while controlling a Duo in the editor, then disable the editor. Check both clients across the rule change, the pilot, two vaults, the conveyor and two edits to its surroundings. Rejoin to read the floor color and glyph orientation | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |
 | Change maps with two pilots, enter PvP and return to survival. Check both teams, hull identities and control after each reload | `python3 tools/smoke/smoke_pilot.py 6625 --rounds` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckTeamCores](tools/inspect/CheckTeamCores.java) for 1,728 joins and 1,440 reassignments with seeded tie breaks |
 | Administration, live rule edits and rejoining | `python3 tools/smoke/smoke_rules.py` | [Rules test](tools/smoke/smoke_rules.py) |
 | Three-player voting | `python3 tools/smoke/smoke_votes.py 6615` | [SmokeVotes.java](tools/smoke/SmokeVotes.java) |

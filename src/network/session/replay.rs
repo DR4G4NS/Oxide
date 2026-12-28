@@ -265,6 +265,68 @@ pub(crate) async fn replay_active_projectiles(
     Ok(())
 }
 
+fn changed_cells<T: Eq>(
+    prior: &[(i32, T)],
+    now: &[(i32, T)],
+    changed: &mut std::collections::BTreeSet<i32>,
+) {
+    for (a, b) in [(prior, now), (now, prior)] {
+        for (pos, value) in a {
+            if b.binary_search_by_key(pos, |e| e.0).ok().map(|i| &b[i].1) != Some(value) {
+                changed.insert(*pos);
+            }
+        }
+    }
+}
+
+// SetFloor and SetTile carry layer IDs but not the config from placeEnded.
+// Apply the integer config after any wall replacement. Unlike BeginPlace,
+// ConstructFinish can update a layer already present on the receiver.
+fn terrain_frames(
+    world: &DynamicWorld,
+    data: &TerrainEdits,
+    changed: &std::collections::BTreeSet<i32>,
+    frames: &mut Vec<Vec<u8>>,
+) -> std::io::Result<()> {
+    use crate::network::buildings::construction::effective_block;
+    use crate::network::combat::{floor_at_tile, overlay_at_tile};
+    for &pos in changed {
+        let (x, y) = (pos >> 16, i32::from(pos as i16));
+        let raw = data.data_at(world, pos, (y * world.width + x) as usize);
+        let mut finish = |block, rotation, value: i32| -> std::io::Result<()> {
+            let mut config = vec![1];
+            config.extend_from_slice(&value.to_be_bytes());
+            let payload = crate::network::wire::encode_construct_finish_for_unit(
+                BuilderRef::None,
+                pos,
+                block,
+                rotation,
+                0,
+                &config,
+            )?;
+            frames.push(frame_generated_packet(
+                CONSTRUCT_FINISH_PACKET_ID,
+                &payload,
+                false,
+            )?);
+            Ok(())
+        };
+        let color = i32::from_be_bytes([raw[2], raw[3], raw[4], raw[5]]);
+        if floor_at_tile(world, x, y) == 159 {
+            finish(159, 0, color)?;
+        } else if effective_block(world, pos) == 160 {
+            finish(160, 0, color)?;
+        }
+        let overlay = overlay_at_tile(world, x, y);
+        match overlay {
+            161 | 162 => finish(overlay, raw[1] >> 6, i32::from(raw[1] & 63))?,
+            163 | 164 => finish(overlay, 0, i32::from(raw[1]))?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Replay only mutations since this connection's map was serialized. In
 /// particular, a second ConstructFinish on an unchanged building discards
 /// the inventory, progress and custom data already read from the map.
@@ -279,6 +341,8 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
         .collect();
     snapshot.sort_unstable_by_key(|tile| tile.position);
     let mut removed = std::collections::BTreeSet::new();
+    let mut changed = std::collections::BTreeSet::new();
+    let now = TerrainEdits::capture(&world.game_state);
     if let Some(before) = before {
         for (&pos, old) in &before.buildings {
             let current = snapshot
@@ -296,21 +360,9 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
         }
         // Reconcile edits in either direction, including a checkpoint
         // restored while the client was reading its stream.
-        let now = TerrainEdits::capture(&world.game_state);
-        let mut changed = std::collections::BTreeSet::new();
-        for (prior, current) in [
-            (&before.terrain.floors, &now.floors),
-            (&before.terrain.overlays, &now.overlays),
-        ] {
-            for (a, b) in [(prior, current), (current, prior)] {
-                for &(pos, value) in a {
-                    if b.binary_search_by_key(&pos, |e| e.0).ok().map(|i| b[i].1) != Some(value) {
-                        changed.insert(pos);
-                    }
-                }
-            }
-        }
-        for pos in changed {
+        changed_cells(&before.terrain.floors, &now.floors, &mut changed);
+        changed_cells(&before.terrain.overlays, &now.overlays, &mut changed);
+        for &pos in &changed {
             let (x, y) = (pos >> 16, i32::from(pos as i16));
             frames.push(calls::encode_set_floor_frame(
                 pos,
@@ -318,7 +370,9 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
                 crate::network::combat::overlay_at_tile(world, x, y),
             )?);
         }
+        changed_cells(&before.terrain.data, &now.data, &mut changed);
     } else {
+        changed.extend(now.data.iter().map(|v| v.0));
         removed.extend(snapshot.iter().filter(|t| t.block == 0).map(|t| t.position));
     }
     for pos in removed {
@@ -352,6 +406,9 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
             continue;
         }
         if is_construct_block(t.block) || !crate::game::content::block_stats(t.block).has_building {
+            if t.block == 160 {
+                changed.insert(t.position);
+            }
             frames.push(calls::encode_set_tile_frame(
                 t.position,
                 t.block,
@@ -369,6 +426,7 @@ fn tile_frames(world: &DynamicWorld, before: Option<&StreamMap>) -> std::io::Res
             )?);
         }
     }
+    terrain_frames(world, &now, &changed, &mut frames)?;
     for chunk in health.chunks(1024) {
         frames.push(encode_build_health_update_frame(chunk)?);
     }
@@ -534,6 +592,56 @@ mod stream_tests {
         let rollback = tile_frames(&world, Some(&resync.map)).unwrap();
         assert_eq!(rollback.len(), 1);
         assert_eq!(rollback[0][2], SET_FLOOR_PACKET_ID);
+    }
+
+    #[test]
+    fn editor_color_and_overlay_config_reach_a_player_confirming_an_older_stream() {
+        use crate::network::buildings::construction::{replacement, terrain};
+        let world = crate::network::wire::bootstrap::fresh_world_from_template(
+            &crate::state::game_state::GameState::new(),
+            crate::engine::world_stream::embedded_map_template().unwrap(),
+            "drop".to_owned(),
+            std::path::PathBuf::from("target/stream-color.json"),
+        )
+        .unwrap();
+        let pos = (17 << 16) | 19;
+        let sent = project_world(&world).unwrap();
+        terrain::floor(&world, pos, 159);
+        terrain::overlay(&world, pos, 161);
+        replacement::set_block(&world, pos, 160, 1, 0);
+        let data = &world.game_state.extras.terrain_data;
+        data.insert(pos, [0, 0xcd, 1, 2, 3, 4]);
+        let frames = tile_frames(&world, Some(&sent.map)).unwrap();
+        let (layers, configs) = frames.split_at(frames.len() - 2);
+        assert_eq!(layers.first().unwrap()[2], SET_FLOOR_PACKET_ID);
+        assert_eq!(layers.last().unwrap()[2], SET_TILE_PACKET_ID);
+        for (packet, (block, rot, value)) in
+            configs.iter().zip([(159, 0, 0x0102_0304i32), (161, 3, 13)])
+        {
+            let mut config = vec![1];
+            config.extend_from_slice(&value.to_be_bytes());
+            let expected = crate::network::wire::encode_construct_finish_for_unit(
+                BuilderRef::None,
+                pos,
+                block,
+                rot,
+                0,
+                &config,
+            )
+            .unwrap();
+            assert_eq!(
+                packet,
+                &frame_generated_packet(CONSTRUCT_FINISH_PACKET_ID, &expected, false).unwrap()
+            );
+        }
+        let current = project_world(&world).unwrap();
+        assert!(tile_frames(&world, Some(&current.map)).unwrap().is_empty());
+        data.insert(pos, [0, 0x12, 0, 0, 0, 0]);
+        let changed = tile_frames(&world, Some(&current.map)).unwrap();
+        assert_eq!(changed.len(), 2);
+        assert!(changed
+            .iter()
+            .all(|frame| frame[2] == CONSTRUCT_FINISH_PACKET_ID));
     }
 
     #[tokio::test]

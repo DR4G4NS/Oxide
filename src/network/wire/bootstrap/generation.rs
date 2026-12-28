@@ -36,6 +36,21 @@ pub(crate) fn markers(world: &DynamicWorld) -> Vec<(i16, i16)> {
         .collect()
 }
 
+/// A rule change or server checkpoint keeps the active sequence when
+/// it still describes exactly the same set of markers. A stale or edited
+/// list must never introduce a second origin or hide a valid one.
+pub(crate) fn ordered_markers(world: &DynamicWorld, order: &[(i16, i16)]) -> Vec<(i16, i16)> {
+    let live = markers(world);
+    if order.len() == live.len() && order != live {
+        let mut sorted = order.to_vec();
+        sorted.sort_unstable_by_key(|&(x, y)| (y, x));
+        if sorted == live {
+            return order.to_vec();
+        }
+    }
+    live
+}
+
 fn apply_changes(world: &mut DynamicWorld, before: NetworkMap, after: NetworkMap) {
     let width = world.width as usize;
     let extras = &world.game_state.extras;

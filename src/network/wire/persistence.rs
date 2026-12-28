@@ -60,6 +60,10 @@ pub(crate) fn apply_loaded_tiles(world: &DynamicWorld, loaded: &LoadedWorld) {
     let extras = &world.game_state.extras;
     extras.floor_overrides.clear();
     extras.overlay_overrides.clear();
+    extras.terrain_data.clear();
+    for &(position, data) in &loaded.terrain.data {
+        extras.terrain_data.insert(position, data);
+    }
     for &(pos, floor) in &loaded.terrain.floors {
         extras.floor_overrides.insert(pos, floor);
     }
@@ -531,6 +535,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
     use crate::game::content::block_navigation;
     if !terrain.floors.is_sorted_by(|a, b| a.0 < b.0)
         || !terrain.overlays.is_sorted_by(|a, b| a.0 < b.0)
+        || !terrain.data.is_sorted_by(|a, b| a.0 < b.0)
+        || terrain.data.iter().any(|e| !within_map(e.0))
+        || terrain.spawn_order.iter().any(|&(x, y)| {
+            !(0..map_width).contains(&i32::from(x)) || !(0..map_height).contains(&i32::from(y))
+        })
         || terrain
             .floors
             .iter()
@@ -1378,6 +1387,15 @@ pub fn snapshot_persisted_world(
         Some(w) => combat.capture_projectiles(w),
         None => cores.driver_bolts(),
     };
+    let mut terrain = TerrainEdits::capture(state);
+    if !terrain.overlays.is_empty() {
+        if let Some(w) = cores.live_world() {
+            let order = w.enemy_spawns.read();
+            if !order.is_sorted_by_key(|&(x, y)| (y, x)) {
+                terrain.spawn_order = order.clone();
+            }
+        }
+    }
     let saved = PersistedWorld {
         version: 15,
         map_name: state.map_name.read().clone(),
@@ -1415,7 +1433,7 @@ pub fn snapshot_persisted_world(
         campaign,
         static_fog: cores.exploration(),
         markers: cores.marker_data(),
-        terrain: TerrainEdits::capture(state),
+        terrain,
         rules_json,
     };
     saved

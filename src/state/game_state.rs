@@ -136,10 +136,11 @@ pub struct WorldExtras {
     /// between successive controllers of a unit.
     pub(crate) logic_controls: DashMap<i32, LogicControlState>,
     pub(crate) pending_mined_items: Mutex<Vec<MinedItem>>,
-    /// Logic `setblock floor` live layer (Vec floors is otherwise read-only).
+    /// Live terrain changes from processors and editor plans.
     pub floor_overrides: DashMap<i32, i16>,
-    /// Logic `setblock ore` live layer.
     pub overlay_overrides: DashMap<i32, i16>,
+    /// floorData, overlayData, extraData (big endian) at packed positions.
+    pub(crate) terrain_data: DashMap<i32, [u8; 6]>,
     /// Terrain contact depends on the previous step for walkers and crawlers.
     pub(crate) ground_contacts: DashMap<i32, GroundContact>,
     pub limit_x: AtomicI32,
@@ -289,6 +290,7 @@ impl Default for WorldExtras {
             rounds: Mutex::default(),
             floor_overrides: DashMap::new(),
             overlay_overrides: DashMap::new(),
+            terrain_data: DashMap::new(),
             ground_contacts: DashMap::new(),
             limit_x: AtomicI32::new(0),
             limit_y: AtomicI32::new(0),
@@ -565,6 +567,7 @@ impl GameState {
     pub fn start_hosting(&self, map: String, mode: GameMode) {
         self.extras.floor_overrides.clear();
         self.extras.overlay_overrides.clear();
+        self.extras.terrain_data.clear();
         self.extras.logic_transfer_times.clear();
         self.extras.builders.clear();
         self.extras.weapons.clear();

@@ -40,7 +40,7 @@ public final class CheckTileLayers {
     }
     static void cell(DataInputStream in,int x,int y)throws IOException{
         var t=Vars.world.tile(x,y);
-        int floor=in.readShort(),ore=in.readShort(),block=in.readShort(),origin=in.readInt();
+        int floor=in.readShort(),ore=in.readShort(),block=in.readShort(),color=in.readInt(),origin=in.readInt();
         int team=-1,rotation=-1;
         float hp=-1;
         if(origin!=-1){
@@ -48,6 +48,7 @@ public final class CheckTileLayers {
             rotation=in.readUnsignedByte();
             hp=in.readFloat();
         }
+        if(t.extraData!=color)fail("color "+x+","+y+" Rust="+color+" Java="+t.extraData);
         var b=t.build;
         if(t.floorID()!=floor || t.overlayID()!=ore || t.blockID()!=block || (b==null?-1:b.pos())!=origin ||
            (b!=null && (b.team.id!=team || b.rotation!=rotation || b.health!=hp))){
@@ -75,6 +76,13 @@ public final class CheckTileLayers {
             }
             packets++;
         }
+        var spawns=Vars.spawner.getSpawns();
+        int n=in.readInt();
+        if(n!=spawns.size)fail("marker count "+code+" Rust="+n+" Java="+spawns.size);
+        for(int i=0;i<n;i++){
+            int pos=in.readInt();
+            if(i<spawns.size && pos!=spawns.get(i).pos())fail("marker order "+code+" index="+i);
+        }
         for(int x=6;x<=11;x++)for(int y=6;y<=11;y++)cell(in,x,y);
         for(int x=0;x<=1;x++)for(int y=0;y<=1;y++)cell(in,x,y);
         cell(in,31,31);
@@ -91,10 +99,10 @@ public final class CheckTileLayers {
         CheckWorldSave.load(dir.resolve("layers-before.msav"));
         Vars.net=new Server();
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("layers.bin"))))){
-            for(int i=0;i<926;i++)run(in);
+            for(int i=0;i<934;i++)run(in);
             if(in.read()!=-1)throw new AssertionError("trailing data");
         }
         if(errors>0)throw new AssertionError(errors+" layer mismatches");
-        System.out.println("OK layers build="+Version.buildString()+" programs="+programs+" cells="+cells+" packets="+packets);
+        System.out.println("OK layers build="+Version.buildString()+" programs="+programs+" cells="+cells+" packets="+packets+" markers="+Vars.spawner.countSpawns());
     }
 }

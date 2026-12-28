@@ -81,8 +81,8 @@ pub(crate) fn apply_mode_switch_world_state(
     // Official Logic.play(): the first wave countdown uses the newly
     // selected rules' initial spacing.
     *world.game_state.wave_time.write() = world.wave_rules.read().initial_wave_spacing;
-    // Re-stream the map in overlay order. The mode controls whether a
-    // wave also uses the current core list.
+    // A rules update keeps live marker order. The mode controls whether
+    // a wave also uses the current core list.
     *world.enemy_spawns.write() = next_enemy_spawns;
     let mut removed_wave_units = 0usize;
     if matches!(
@@ -664,7 +664,10 @@ pub fn spawn_runtime_commands(
                     };
                     crate::network::wire::bootstrap::apply_global_rules(&mut next_rules, &admin);
                     let next_enemy_spawns =
-                        crate::network::wire::bootstrap::generation::markers(&world);
+                        crate::network::wire::bootstrap::generation::ordered_markers(
+                            &world,
+                            &world.enemy_spawns.read(),
+                        );
                     // Vanilla `Call.setRules` (id 119). WorldDataBegin plus a
                     // full world restream is the host-map path. ConstructBlock
                     // re-reads `infiniteResources` every update, so pending
@@ -858,6 +861,10 @@ mod tests {
         assert_eq!(spawns(&world, &rules), [(5, 1), (9, 3)]);
         rules.waves_spawn_at_cores = true;
         assert_eq!(spawns(&world, &rules), [(5, 1), (9, 3), (2, 1)]);
+        let refresh = crate::network::wire::bootstrap::generation::ordered_markers;
+        assert_eq!(refresh(&world, &[(9, 3), (5, 1)]), [(9, 3), (5, 1)]);
+        assert_eq!(refresh(&world, &[(9, 3), (9, 3)]), [(5, 1), (9, 3)]);
+        assert_eq!(refresh(&world, &[(9, 3), (2, 1)]), [(5, 1), (9, 3)]);
     }
 
     fn test_world() -> DynamicWorld {

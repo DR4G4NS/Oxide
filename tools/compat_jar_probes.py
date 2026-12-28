@@ -564,7 +564,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckTime", f"OK clock build={target.build} frames=16384 globals=81920 draws=4096 snapshots=64")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "processor_layer_edits_replace_footprints_and_persist_ore_clearing",
-        ], "CheckTileLayers", f"OK layers build={target.build} programs=926 cells=37966 packets=128")
+        ], "CheckTileLayers", f"OK layers build={target.build} programs=934 cells=38294 packets=135 markers=3")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "live_maps_keep_terrain_data_building_modules_and_pending_work_without_mutation",
             "bundled_maps_stream_with_current_ids_and_one_body_per_center",
@@ -665,6 +665,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "wave_dispatch_distinguishes_an_already_due_wave_from_a_suspended_timer",
         ], "CheckWaveClock", f"OK wave clock build={target.build} ticks=640 dispatched=74")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "editor_terrain_changes_only_the_requested_layer_and_replays_native_data",
+        ], "CheckEditorTerrain", f"OK editor terrain build={target.build} blocks=138 steps=1125 valid=813 placed=781 restored=1109 markers=10")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance",
             "editor_map_load_registers_buildings_under_the_saved_rules_before_the_host_preset",

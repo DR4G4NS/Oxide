@@ -490,6 +490,12 @@ pub struct PersistedWorld {
 pub(crate) struct TerrainEdits {
     pub floors: Vec<(i32, i16)>,
     pub overlays: Vec<(i32, i16)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data: Vec<(i32, [u8; 6])>,
+    /// Only a JSON continuation preserves WaveSpawner's live unordered
+    /// list. A native map load scans the saved overlay layer in row order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spawn_order: Vec<(i16, i16)>,
 }
 
 /// Identity and configuration actually sent to a joining player. Health,
@@ -555,13 +561,38 @@ impl TerrainEdits {
             layer.sort_unstable_by_key(|entry| entry.0);
             layer
         };
+        let mut data: Vec<_> = state
+            .extras
+            .terrain_data
+            .iter()
+            .map(|entry| (*entry.key(), *entry))
+            .collect();
+        data.sort_unstable_by_key(|entry| entry.0);
         Self {
+            data,
+            spawn_order: Vec::new(),
             floors: sorted_layer(&state.extras.floor_overrides),
             overlays: sorted_layer(&state.extras.overlay_overrides),
         }
     }
+    pub(crate) fn base_data(world: &DynamicWorld, index: usize) -> [u8; 6] {
+        world
+            .tile_extras
+            .binary_search_by_key(&index, |e| e.0)
+            .map(|i| world.tile_extras[i].1)
+            .unwrap_or_default()
+    }
+    pub(crate) fn data_at(&self, world: &DynamicWorld, pos: i32, index: usize) -> [u8; 6] {
+        self.data
+            .binary_search_by_key(&pos, |e| e.0)
+            .map(|i| self.data[i].1)
+            .unwrap_or_else(|_| Self::base_data(world, index))
+    }
     fn empty(&self) -> bool {
-        self.floors.is_empty() && self.overlays.is_empty()
+        self.floors.is_empty()
+            && self.overlays.is_empty()
+            && self.data.is_empty()
+            && self.spawn_order.is_empty()
     }
 }
 

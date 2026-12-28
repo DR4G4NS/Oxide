@@ -57,6 +57,7 @@ pub(crate) enum Progress {
     Blocked,
     Invalid,
     Building,
+    Instant,
     Finished(Site),
 }
 
@@ -100,6 +101,9 @@ pub(crate) fn valid(world: &DynamicWorld, team: u8, p: &UnitBuildPlan) -> bool {
         if is_construct_block(t.block) {
             return matches_plan(&t, team, p);
         }
+    }
+    if crate::game::content::block_placement(p.block).instant_build {
+        return terrain::permitted(world, team, p);
     }
     if !allowed(world, team, p.block)
         || placement_blocked_by_cores(world, p.position, p.block, team)
@@ -326,6 +330,12 @@ pub(crate) fn contribute(
         }
         if occupied_by_ground_unit(world, p.position, p.block) {
             return Progress::Blocked;
+        }
+        if crate::game::content::block_placement(p.block).instant_build {
+            return match terrain::place(world, out, u.id, u.team, p) {
+                Ok(()) => Progress::Instant,
+                Err(_) => Progress::Invalid,
+            };
         }
         if replacement::reuse(world, out, u.id, u.team, p.position, p.block, p.rotation)
             .unwrap_or(false)

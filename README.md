@@ -83,6 +83,8 @@ The profile also controls build plans and teammate previews. For rotating blocks
 
 ### Worlds and recovery
 
+In editor mode you can paint floors and overlays under existing buildings. A floor plan keeps the ore on that tile. A world processor changing the floor with `setblock floor` clears the ore. JSON restores the current order of wave markers. Loading an MSAV scans them in map order.
+
 Start a custom map from a local Mindustry file. Keep a separate checkpoint for each base map.
 
 ```bash
@@ -233,6 +235,8 @@ Ambos clientes pueden entrar con cualquiera de los dos perfiles. Mantén `--buil
 El perfil también afecta a los planos de construcción y a las previsualizaciones del equipo. En los bloques giratorios, 160.5 conserva el byte de rotación recibido y 160.9 lo reduce a una de cuatro orientaciones. La misma regla se aplica a las colas de constructores y torres al cargar un MSAV.
 
 ### Mapas y partidas
+
+En el editor puedes cambiar el suelo y los revestimientos bajo edificios existentes. Al colocar un suelo se conserva el mineral de la casilla. Si un procesador del mundo cambia el suelo con `setblock floor`, el mineral se borra. El guardado JSON recupera el orden actual de los puntos de aparición de oleadas. Al cargar un MSAV se leen en el orden del mapa.
 
 Guarda una copia del mapa original, el punto de control y `admin-data.json` antes de actualizar. Usa un archivo de estado distinto por mapa.
 
