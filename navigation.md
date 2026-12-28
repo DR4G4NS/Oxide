@@ -432,7 +432,10 @@ individual BlockSnapshot packets and MSAV chunks. Sources lack
 `BlockFlag.synced`. The mixed-client survival test requests three liquid
 sources after 360 ticks. Each retains 320 slag while the water balances
 are 5,000 with a working void, 10,000 with a closed void and zero with
-the source disabled. Vault and mass driver snapshots are still periodic.
+the source disabled. After 360 ticks the same clients check a payload
+unloader holding 40 water and a disabled receiver holding the other 48
+from the original container. Each client also waits for a periodic
+snapshot of the vaults and mass driver.
 [CheckSeparators](tools/inspect/CheckSeparators.java) checks the production
 counters for all 22 items in ten of its 20 cases across both separator
 types. Sending a stored item after it was produced cannot count it twice.
@@ -535,10 +538,14 @@ The same probe then loads 20 wave aircraft, including all six builder
 types acting through their flight controller. Each sees a nearby target,
 a distant target or a nearby target with an ally to escort. At tick 44
 of the close Antumbra run the aircraft stops flying before it grounds.
-The controller stops backing away below 0.09 elevation. Across all 102
-descents each JAR compares 4,998 ticks, 11,098 bodies and sync records,
-10,633 mounts, 5,296 firing commands, ten missile launches, 1,267 nonempty
-AI targets and 96 leader references. The Rust producer repeats every run
+The controller stops backing away below 0.09 elevation. Another 24
+descents exercise all six core builders in attack mode with and without
+an allied core, on an RTS wave team and with prebuilding enabled.
+Evoke, Incite and Emanate can track an enemy even when their repair
+tools cannot fire at it. Across the 126 descents each JAR compares 6,174
+ticks, 13,474 bodies and sync records, 12,985 mounts, 6,238 firing
+commands, ten missile launches, 1,786 nonempty AI targets and 96 leader
+references. The Rust producer repeats every run
 with JSON restarts before steps 13 and 34 and requires identical bytes.
 
 [CheckFallingLoader](tools/inspect/CheckFallingLoader.java) follows a

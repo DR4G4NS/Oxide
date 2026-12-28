@@ -21,10 +21,11 @@ Keep the remaining case if a test covers only part of a divergence.
 aircraft with CommandAI, including saved and newly received destinations,
 attack targets and autonomous weapons. It uses a stationary target.
 The producer repeats each trace across two JSON restarts in mid-attack.
-The same check covers 20 wave types including the six builder fallbacks.
+The same check covers 20 wave types including the six builder fallbacks
+and 24 attack, RTS and prebuild cases with the core builders.
 [CheckFallingLoader](tools/inspect/CheckFallingLoader.java) covers the
-Manifold and replacement of its loader. Non-wave BuilderAI and an
-active construction plan during a descent still need comparisons.
+Manifold and replacement of its loader. An active construction plan
+during a descent still needs a comparison.
 
 ### Unknown packet IDs
 
