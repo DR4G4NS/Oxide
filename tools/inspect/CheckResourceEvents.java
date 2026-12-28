@@ -17,6 +17,8 @@ public final class CheckResourceEvents {
 
     static void compare(DataInputStream in, int scenario, UnlockableContent content) throws Exception {
         Vars.state = new GameState();
+        Vars.state.map = new mindustry.maps.Map(null, 40, 40,
+            arc.struct.StringMap.of("name", "Resources"), false, 1);
         Vars.indexer = new mindustry.ai.BlockIndexer();
         var rules = Vars.state.rules;
         rules.defaultTeam = scenario == 2 ? Team.malis : Team.sharded;
