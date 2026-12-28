@@ -118,9 +118,9 @@ fn encode_world(
         );
     }
     let enemy_units: Vec<_> = world
-        .enemies
-        .iter()
-        .map(|entry| entry.value().clone())
+        .active_unit_ids()
+        .into_iter()
+        .filter_map(|id| world.enemies.get(&id).map(|unit| unit.value().clone()))
         .collect();
     let puddles: Vec<_> = world
         .puddles

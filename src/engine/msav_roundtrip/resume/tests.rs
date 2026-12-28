@@ -1,3 +1,4 @@
+mod movement;
 use super::*;
 use crate::{
     console::command::ServerCommand,

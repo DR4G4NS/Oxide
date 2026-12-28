@@ -341,6 +341,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "native_msav_keeps_clocks_resources_and_named_statistics_through_official_saves",
         ], "CheckResumeSave", f"OK resume build={target.build} wave=18 tick=1257.25 countdown=76.125 copper=299 counters=11",
             readback_key="OXIDE_RESUME_READBACK")
+        fixture_probe(jar_path, tmp_path, "OXIDE_MOTION_FIXTURES", [
+            "serialized_unit_order_and_velocity_survive_a_checkpoint_and_the_next_movement_step",
+        ], "CheckUnitResume", f"OK unit resume build={target.build} bodies=65 steps=130",
+            readback_key="OXIDE_MOTION_READBACK")
         with zipfile.ZipFile(jar_path) as archive:
             (tmp_path / "canyon.msav").write_bytes(archive.read("maps/default/canyon.msav"))
             catalog = tmp_path / "catalog"

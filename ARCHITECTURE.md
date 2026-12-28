@@ -61,6 +61,9 @@ still hold a unit from the old team. In JSON, a present null status duration
 represents a permanent effect from a native sector. Missing duration fields
 keep their legacy defaults. A wave passenger acquires a unique entity ID
 on deployment. Its placeholder ID can be zero while carried.
+Native saves and JSON follow the live unit group order, including the
+last member replacing a removed one. Both retain velocity for the next
+movement step. A detached snapshot without a live group uses ID order.
 
 [Rule metadata](src/network/units/rules/metadata.rs) validates client display
 settings, mission text, tags and research hints through the same assignments

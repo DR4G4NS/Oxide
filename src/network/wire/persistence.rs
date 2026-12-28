@@ -790,7 +790,9 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         let Some(spec) = enemy_spec(enemy.unit_type) else {
             continue;
         };
-        let mut candidate_ids = enemy_ids.clone();
+        // Validate this carrier and its passengers together. An invalid
+        // subtree cannot reserve an ID, or mask a subsequent valid unit.
+        let mut candidate_ids = HashSet::new();
         let valid = enemy.id > 0
             && candidate_ids.insert(enemy.id)
             && enemy.x.is_finite()
@@ -798,6 +800,8 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (-128.0..=(map_width as f32 * 8.0 + 128.0)).contains(&enemy.x)
             && (-128.0..=(map_height as f32 * 8.0 + 128.0)).contains(&enemy.y)
             && enemy.rotation.is_finite()
+            && enemy.velocity_x.is_finite()
+            && enemy.velocity_y.is_finite()
             && enemy.health.is_finite()
             && (0.0..=spec.health).contains(&enemy.health)
             && enemy.shield.is_finite()
@@ -814,15 +818,14 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 || (0..=crate::game::status::STATUS_DYNAMIC).contains(&enemy.status_effect))
             && (enemy.status_duration >= 0.0 && enemy.status_duration.is_finite()
                 || infinite_effect(enemy.status_effect, enemy.status_duration, &enemy.statuses))
-            && sanitize_unit_payloads(&mut enemy, &mut candidate_ids, 0);
+            && sanitize_unit_payloads(&mut enemy, &mut candidate_ids, 0)
+            && candidate_ids.is_disjoint(&enemy_ids);
         if !valid {
             warn!("Ignored invalid persisted enemy {}", enemy.id);
             continue;
         }
-        enemy_ids = candidate_ids;
+        enemy_ids.extend(candidate_ids);
         enemy.entity_class = spec.entity_class;
-        enemy.velocity_x = 0.0;
-        enemy.velocity_y = 0.0;
         enemy.move_speed = spec.speed;
         enemy.attack_damage = spec.attack_damage;
         enemy.attack_reload_time = spec.attack_reload;
@@ -1122,6 +1125,9 @@ pub(crate) fn sanitize_unit_payloads(
 }
 
 pub trait CorePersistenceSource {
+    fn unit_order(&self) -> Option<Vec<i32>> {
+        None
+    }
     fn driver_bolts(&self) -> Vec<crate::network::combat::bolts::Saved> {
         Vec::new()
     }
@@ -1138,6 +1144,9 @@ pub trait CorePersistenceSource {
 }
 
 impl CorePersistenceSource for &DynamicWorld {
+    fn unit_order(&self) -> Option<Vec<i32>> {
+        Some(self.active_unit_ids())
+    }
     fn driver_bolts(&self) -> Vec<crate::network::combat::bolts::Saved> {
         crate::network::combat::bolts::capture(self)
     }
@@ -1217,8 +1226,17 @@ pub fn snapshot_persisted_world(
 ) -> PersistedWorld {
     let mut snapshot: Vec<_> = tiles.iter().map(|tile| tile.value().clone()).collect();
     snapshot.sort_unstable_by_key(|tile| tile.position);
-    let mut enemy_snapshot: Vec<_> = enemies.iter().map(|enemy| enemy.value().clone()).collect();
-    enemy_snapshot.sort_unstable_by_key(|enemy| enemy.id);
+    // Startup registers the units in file order. The group swaps its last
+    // member into a removed slot, so sorting by ID changes targeting ties.
+    let order = cores.unit_order().unwrap_or_else(|| {
+        let mut ids: Vec<_> = enemies.iter().map(|enemy| *enemy.key()).collect();
+        ids.sort_unstable();
+        ids
+    });
+    let enemy_snapshot = order
+        .into_iter()
+        .filter_map(|id| enemies.get(&id).map(|unit| unit.value().clone()))
+        .collect();
     let mut base_building_health: Vec<_> = base_buildings
         .iter()
         .filter_map(|building| {

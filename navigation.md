@@ -469,6 +469,16 @@ nominal 60 Hz step runs once per nominal step. The setting survives a
 restart and changes the timer for connected players. It leaves the
 six-second block correction interval unchanged.
 
+### Movement after a restart
+
+[CheckUnitResume](tools/inspect/CheckUnitResume.java) loads a native save and
+a second MSAV after a JSON restart. Four removals and reinsertions permute
+the 65 bodies, including all seven timed missiles. The JAR checks the ID,
+type, position and velocity in group order and runs 130 movement updates
+with steering disabled on open terrain. Rust reopens the JAR's own save.
+Run the [Rust regression](src/engine/msav_roundtrip/resume/tests/movement.rs)
+with `cargo test --locked --lib serialized_unit_order -- --test-threads=1`.
+
 ## Client prediction
 
 Rust tests prove the properties they exercise. They do not by themselves prove
