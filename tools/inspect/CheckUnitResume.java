@@ -48,6 +48,20 @@ public final class CheckUnitResume {
         }
     }
 
+    static void duplicates(Path dir, String name, boolean save) throws Exception {
+        CheckWorldSave.load(dir.resolve(name));
+        if (Groups.unit.size() != 8) throw new AssertionError(name+" count "+Groups.unit.size());
+        try (var in = new DataInputStream(Files.newInputStream(dir.resolve("duplicates.bin")))) {
+            for (var unit : Groups.unit.copy()) {
+                int kind = in.readShort(), id = in.readInt();
+                if (unit.id != id || unit.type.id != kind || Groups.unit.getByID(id) != unit)
+                    throw new AssertionError(name+" expected "+kind+"#"+id+" actual "+unit.type.id+"#"+unit.id);
+            }
+            if (in.read() != -1) throw new AssertionError("extra collision data");
+        }
+        if (save) SaveIO.write(new arc.files.Fi(dir.resolve("duplicates-official.msav").toFile()));
+    }
+
     public static void main(String[] args) throws Exception {
         Version.init();
         var dir=Path.of(args[0]);
@@ -56,6 +70,8 @@ public final class CheckUnitResume {
         Vars.collisions=new EntityCollisions();
         verify(dir,"motion.msav",false);
         verify(dir,"motion-restored.msav",true);
-        System.out.println("OK unit resume build="+Version.buildString()+" bodies=65 steps="+steps);
+        duplicates(dir,"duplicates.msav",true);
+        duplicates(dir,"duplicates-restored.msav",false);
+        System.out.println("OK unit resume build="+Version.buildString()+" bodies=65 steps="+steps+" collisions=3 reads=16");
     }
 }

@@ -480,6 +480,10 @@ type, position and velocity in group order and runs 130 movement updates
 with steering disabled on open terrain. Rust reopens the JAR's own save.
 Run the [Rust regression](src/engine/msav_roundtrip/resume/tests/movement.rs)
 with `cargo test --locked --lib serialized_unit_order -- --test-threads=1`.
+A second save deliberately repeats three IDs. Both runtimes keep the
+first five distinct IDs and append three reassigned bodies in encounter
+order. The JAR reopens the recovered save and Rust checks the JAR's output.
+Use `cargo test --locked --lib duplicate_native_ids -- --test-threads=1`.
 
 [CheckCoreOrigins](tools/inspect/CheckCoreOrigins.java) restores six
 player avatars alongside ordinary AI units of the same six types. It

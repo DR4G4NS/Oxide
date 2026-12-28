@@ -343,7 +343,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
             readback_key="OXIDE_RESUME_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_MOTION_FIXTURES", [
             "serialized_unit_order_and_velocity_survive_a_checkpoint_and_the_next_movement_step",
-        ], "CheckUnitResume", f"OK unit resume build={target.build} bodies=65 steps=130",
+            "duplicate_native_ids_do_not_claim_the_id_of_a_later_unique_unit",
+        ], "CheckUnitResume", f"OK unit resume build={target.build} bodies=65 steps=130 collisions=3 reads=16",
             readback_key="OXIDE_MOTION_READBACK")
         with zipfile.ZipFile(jar_path) as archive:
             (tmp_path / "canyon.msav").write_bytes(archive.read("maps/default/canyon.msav"))

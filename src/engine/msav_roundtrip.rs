@@ -193,6 +193,24 @@ fn apply_msav_world_entity_section(
     let reassign_duplicates = save_version >= 10;
     let mut used_ids = HashSet::new();
     let mut restored_units = Vec::new();
+    let mut deferred = Vec::new();
+    let mut add = |slot, class_id, assigned_id, body: &[u8]| -> std::io::Result<()> {
+        match slot {
+            WorldEntitySlot::Launch => launch::restore_entity(world, assigned_id, body, ids)?,
+            WorldEntitySlot::Weather => {
+                crate::network::wire::weather::restore_entity(world, assigned_id, body)?
+            }
+            WorldEntitySlot::Fire => restore_fire(world, assigned_id, body)?,
+            WorldEntitySlot::Puddle => restore_puddle(world, assigned_id, body, ids)?,
+            WorldEntitySlot::Unit => {
+                restore_unit(world, assigned_id, class_id, body, ids)?;
+                restored_units.push(assigned_id);
+            }
+            WorldEntitySlot::Skip => {}
+            WorldEntitySlot::Unknown => {}
+        }
+        Ok(())
+    };
     for _ in 0..count {
         let len = if short_chunks {
             usize::from(cursor.read_u16::<BigEndian>()?)
@@ -218,47 +236,40 @@ fn apply_msav_world_entity_section(
             continue;
         }
         let rest = &chunk[1..];
+        let body = if serialized_ids {
+            rest.get(4..)
+                .ok_or_else(|| Error::new(ErrorKind::UnexpectedEof, "truncated entity id"))?
+        } else {
+            rest
+        };
         let assigned_id = if serialized_ids {
-            if rest.len() < 4 {
-                return Err(Error::new(ErrorKind::UnexpectedEof, "truncated entity id"));
-            }
             let id = i32::from_be_bytes(rest[..4].try_into().unwrap());
             check_next_id(world, id);
-            if reassign_duplicates {
-                if used_ids.insert(id) {
-                    id
-                } else {
-                    let new_id = next_entity_id(world);
-                    used_ids.insert(new_id);
-                    new_id
-                }
-            } else {
-                id
+            if reassign_duplicates && !used_ids.insert(id) {
+                // SaveVersion adds colliding bodies after every first
+                // occurrence, in the order the collisions were read.
+                deferred.push((slot, class_id, body));
+                continue;
             }
+            id
         } else {
             next_entity_id(world)
         };
-        let body = if serialized_ids { &rest[4..] } else { rest };
-        match slot {
-            WorldEntitySlot::Launch => launch::restore_entity(world, assigned_id, body, ids)?,
-            WorldEntitySlot::Weather => {
-                crate::network::wire::weather::restore_entity(world, assigned_id, body)?
-            }
-            WorldEntitySlot::Fire => restore_fire(world, assigned_id, body)?,
-            WorldEntitySlot::Puddle => restore_puddle(world, assigned_id, body, ids)?,
-            WorldEntitySlot::Unit => {
-                restore_unit(world, assigned_id, class_id, body, ids)?;
-                restored_units.push(assigned_id);
-            }
-            WorldEntitySlot::Skip => {}
-            WorldEntitySlot::Unknown => {}
-        }
+        add(slot, class_id, assigned_id, body)?;
     }
     if cursor.position() != bytes.len() as u64 {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "world entity region has trailing bytes",
         ));
+    }
+    for (slot, class_id, body) in deferred {
+        // On counter wrap, avoid reclaiming any live record's ID.
+        let mut id = next_entity_id(world);
+        while !used_ids.insert(id) {
+            id = next_entity_id(world);
+        }
+        add(slot, class_id, id, body)?;
     }
     // Snapshot ids first: DashMap deadlocks if `iter()` is held across
     // `enemies.get_mut` inside `finalize_controller_after_load`.
@@ -279,7 +290,7 @@ fn next_entity_id(world: &DynamicWorld) -> i32 {
     // EntityGroup.nextId, wrapping near i32::MAX like the 158.1 static counter.
     let id = world.next_enemy_id.fetch_add(1, Ordering::Relaxed);
     if id >= i32::MAX - 2 {
-        world.next_enemy_id.store(0, Ordering::Relaxed);
+        world.next_enemy_id.store(1, Ordering::Relaxed);
         0
     } else {
         id
