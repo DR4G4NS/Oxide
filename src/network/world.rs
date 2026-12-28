@@ -1269,6 +1269,7 @@ impl WorldStore {
 
     /// Atomically replaces the active world and returns the previous one.
     pub fn swap(&self, world: DynamicWorld) -> Arc<DynamicWorld> {
+        let _boundary = self.transition.lock();
         std::mem::replace(&mut *self.current.write(), Arc::new(world))
     }
 }

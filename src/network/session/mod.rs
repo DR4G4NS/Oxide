@@ -50,6 +50,7 @@ pub(crate) use operator::admin_request;
 #[cfg(test)]
 mod diagnostics;
 mod ingress;
+pub(crate) mod input;
 mod replay;
 pub(crate) use replay::replay_active_projectiles;
 pub use replay::{
@@ -482,18 +483,6 @@ pub async fn handle_tcp(
             // building at the same coordinates on the replacement map.
             continue;
         }
-        if joined {
-            if let Some(local) = session_player.as_mut() {
-                if let Some(active) = world
-                    .player_sessions
-                    .iter()
-                    .find(|active| active.id == local.id)
-                {
-                    *local = active.value().clone();
-                }
-            }
-        }
-
         let id = packet_data[0];
         // Generated handlers return immediately if the connection has
         // no Player yet. ConnectPacket creates it before confirmation.
@@ -505,16 +494,29 @@ pub async fn handle_tcp(
         {
             continue;
         }
-        match Packet::read(std::io::Cursor::new(&packet_data[1..]), id)
-            .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")))
-        {
+        let packet = Packet::read(std::io::Cursor::new(&packet_data[1..]), id)
+            .map_err(|err| Error::new(err.kind(), format!("packet {id}: {err}")));
+        // Commit synchronous actions and queue their effects before another
+        // frame or map can run. Release the turn before every socket write.
+        let Some(turn) = input::begin(&store, &world, session_player.as_mut(), joined) else {
+            if !joined && session_player.is_none() {
+                return Err(Error::new(
+                    ErrorKind::Interrupted,
+                    "world retired during admission",
+                ));
+            }
+            continue;
+        };
+        match packet {
             Ok(Packet::MissingIdentity) => {
+                drop(turn);
                 writer
                     .write_all(&kick_reason_frame(&KickReason::IdInUse)?)
                     .await?;
                 return Ok(());
             }
             Ok(Packet::ConnectPacket(mut connect)) => {
+                drop(turn);
                 use crate::state::administration::display::{display_name, raw_name, strip_colors};
                 // P0-11: the 158.1 client does not send ConnectPacket until
                 // RegisterUDP completes. Reject an early ConnectPacket so a
@@ -662,6 +664,12 @@ pub async fn handle_tcp(
                         .await?;
                     return Ok(());
                 };
+                let Some(registration) = input::begin(&store, &world, None, false) else {
+                    return Err(Error::new(
+                        ErrorKind::Interrupted,
+                        "world retired during login",
+                    ));
+                };
                 let is_admin_player = active.is_admin();
                 login = Some(active);
                 info!(
@@ -785,6 +793,7 @@ pub async fn handle_tcp(
                     chat_rate: crate::network::listener::ChatRateLimiter::new(),
                 };
                 session_player = Some(session);
+                drop(registration);
                 send_world_stream(&mut writer, &world_stream).await?;
                 awaiting_confirm = true;
             }
@@ -834,6 +843,7 @@ pub async fn handle_tcp(
                 }
                 world.player_sessions.insert(player.unit_id, player.clone());
                 crate::network::simulation::teams::assignment::confirmed(&world, player.id);
+                drop(turn);
                 if !refreshed {
                     send_player_spawn(&mut writer, player, &world).await?;
                 }
@@ -1023,6 +1033,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1064,6 +1075,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1125,6 +1137,7 @@ pub async fn handle_tcp(
                 id: REQUEST_BLOCK_SNAPSHOT_PACKET_ID,
                 payload,
             }) if joined => {
+                drop(turn);
                 let mut input = std::io::Cursor::new(payload);
                 let position = input.read_i()?;
                 // Official NetServer.requestBlockSnapshot (158.1): the
@@ -1243,6 +1256,7 @@ pub async fn handle_tcp(
                 )? {
                     Reply::Denied => continue,
                     Reply::Kick(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1313,7 +1327,10 @@ pub async fn handle_tcp(
                     )
                 })? {
                     Reply::Ignore => {}
-                    Reply::Undo(frame) => writer.write_all(&frame).await?,
+                    Reply::Undo(frame) => {
+                        drop(turn);
+                        writer.write_all(&frame).await?;
+                    }
                     Reply::Forward { frame, changed } => {
                         forward_call(&connections, connection_id, frame);
                         if changed {
@@ -1321,6 +1338,7 @@ pub async fn handle_tcp(
                         }
                     }
                     Reply::Kick(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1356,6 +1374,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1381,6 +1400,7 @@ pub async fn handle_tcp(
                 id: PING_PACKET_ID,
                 payload,
             }) if payload.len() == 8 => {
+                drop(turn);
                 // PingResponse is a reliable RPC in both registered profiles.
                 send_generated_packet_prefer_udp(
                     &udp_socket,
@@ -1410,6 +1430,7 @@ pub async fn handle_tcp(
                 )? {
                     ChatAction::Handled => {}
                     ChatAction::Refresh => {
+                        drop(turn);
                         transferred = Some(
                             replay::refresh_world(&mut writer, &world, player, player.admin)
                                 .await?,
@@ -1428,6 +1449,7 @@ pub async fn handle_tcp(
                             admin.blacklist_flood(&ip);
                         }
                         admin.handle_kicked(&player.uuid, &ip, duration);
+                        drop(turn);
                         if let Some(frame) = warning {
                             writer.write_all(&frame).await?;
                         }
@@ -1481,6 +1503,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1521,6 +1544,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1556,6 +1580,7 @@ pub async fn handle_tcp(
                     world.persistence_dirty.store(true, Ordering::Relaxed);
                 } else if let Some(frame) = rejected_action_aftermath(&admin, player, &connections)
                 {
+                    drop(turn);
                     writer.write_all(&frame).await?;
                     return Err(Error::new(
                         ErrorKind::ConnectionAborted,
@@ -1615,6 +1640,7 @@ pub async fn handle_tcp(
                         }
                         Ok(false) => {}
                         Err(frame) => {
+                            drop(turn);
                             writer.write_all(&frame).await?;
                             return Err(Error::new(
                                 ErrorKind::ConnectionAborted,
@@ -1668,6 +1694,7 @@ pub async fn handle_tcp(
                     flags,
                     player.last_snapshot,
                 )?;
+                drop(turn);
                 writer.write_all(&reliable).await?;
                 send_response(&mut writer, &udp_socket, endpoint(), &unreliable).await?;
             }
@@ -1738,6 +1765,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,
@@ -1783,6 +1811,7 @@ pub async fn handle_tcp(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(frame) => {
+                        drop(turn);
                         writer.write_all(&frame).await?;
                         return Err(Error::new(
                             ErrorKind::ConnectionAborted,

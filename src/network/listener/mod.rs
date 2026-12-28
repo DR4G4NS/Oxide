@@ -583,6 +583,7 @@ impl NetworkListener {
                             warn!("Connection {} ({}) closed: {}", id, peer, err);
                         }
                     }
+                    let _boundary = task_store.transition.lock();
                     task_connections.remove(&id);
                     // Resolve the current world so a hot-swapped map is cleaned
                     // against its own player tables.
