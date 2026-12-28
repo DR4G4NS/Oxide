@@ -49,17 +49,21 @@ def wait_ready(process, log, marker, *, timeout=25):
 
 
 def compile_client(jar, classes):
-    # Each CI group owns an empty temporary directory. Never mix patched clients.
+    # A local run can reuse the same directory across edits. Both the
+    # official API and the client observations determine the class files.
+    sources = [ROOT / "tools/smoke" / name for name in
+               ("SmokeJoin1597.java", "SmokeContest.java", "SmokePilot.java")]
     if root := os.environ.get("OXIDE_SMOKE_CLASSES"):
         with jar.open("rb") as stream:
-            classes = Path(root) / hashlib.file_digest(stream, "sha256").hexdigest()
+            digest = hashlib.file_digest(stream, "sha256")
+        for source in sources:
+            digest.update(hashlib.sha256(source.read_bytes()).digest())
+        classes = Path(root) / digest.hexdigest()
         if (classes / ".compiled").is_file():
             return classes
     classes.mkdir(parents=True, exist_ok=True)
     print(f"Compiling client for {jar.name}", file=sys.stderr, flush=True)
-    subprocess.run(["javac", "-cp", jar, "-d", classes,
-                    "tools/smoke/SmokeJoin1597.java", "tools/smoke/SmokeContest.java",
-                    "tools/smoke/SmokePilot.java"], cwd=ROOT, check=True)
+    subprocess.run(["javac", "-cp", jar, "-d", classes, *sources], cwd=ROOT, check=True)
     (classes / ".compiled").touch()
     return classes
 

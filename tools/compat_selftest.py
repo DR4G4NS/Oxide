@@ -797,6 +797,31 @@ def test_supported_clients() -> None:
             check(f"shared {key} registry", payloads[0] == payloads[1])
 
 
+def test_smoke_cache() -> None:
+    from smoke import client_smoke
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        sources = root / "tools/smoke"
+        sources.mkdir(parents=True)
+        for file in ("SmokeJoin1597.java", "SmokeContest.java", "SmokePilot.java"):
+            (sources / file).write_text(file)
+        jar = root / "example.jar"
+        jar.write_bytes(b"first")
+        with (patch.object(client_smoke, "ROOT", root),
+              patch.dict(client_smoke.os.environ, OXIDE_SMOKE_CLASSES=tmp),
+              patch.object(client_smoke.subprocess, "run") as javac):
+            initial = client_smoke.compile_client(jar, None)
+            same = client_smoke.compile_client(jar, None)
+            check("client cache hits when unchanged", initial == same and javac.call_count == 1)
+            (sources / "SmokePilot.java").write_text("new observation")
+            edited = client_smoke.compile_client(jar, None)
+            jar.write_bytes(b"second")
+            updated = client_smoke.compile_client(jar, None)
+            check("client cache keys include sources and JAR",
+                  len({initial, edited, updated}) == javac.call_count == 3)
+
+
 def test_transports() -> None:
     call = ("  12: new #1 // class mindustry/gen/ExampleCallPacket2\n"
             "  22: iconst_0\n"
@@ -818,6 +843,7 @@ def test_transports() -> None:
 def main() -> int:
     print("== compat self-tests ==")
     test_supported_clients()
+    test_smoke_cache()
     test_transports()
     test_classifier()
     test_packets_shift()
