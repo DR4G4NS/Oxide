@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     game::content::{block_build_time, block_requirements, block_size, block_stats},
     network::{
-        core_inventory::{core_item_capacity, deposit_core_items},
+        core_inventory::{core_item_capacity, delivery},
         units::mining,
         world::team_core_snapshot,
     },
@@ -197,7 +197,7 @@ fn gather(
             return;
         };
         if within(u.x, u.y, cx, cy, stats.range) {
-            if deposit_core_items(world, u.team, item, n) > 0 {
+            if delivery::at_core(world, u.team, core, item, n, true) > 0 {
                 if let Ok(frame) = crate::network::wire::encode_transfer_item_to_frame(
                     u.id, item, n, u.x, u.y, core,
                 ) {

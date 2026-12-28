@@ -257,6 +257,12 @@ pub(crate) fn core_destroyed(world: &DynamicWorld, team: u8, position: i32) {
 }
 
 fn removed(world: &DynamicWorld, team: u8, position: i32, destroyed: bool) {
+    world
+        .game_state
+        .extras
+        .suppressed_core_effects
+        .lock()
+        .remove(&position);
     let Some(transfer) = unbind(world, team, position, false) else {
         return;
     };

@@ -141,6 +141,18 @@ Balance/content inputs live in `src/game/*.tsv`. Find the table's Rust consumer
 and any exporter in `tools/inspect/`; not every table uses the same generation
 path. Preserve the JAR-derived input as the source of numeric facts.
 
+### Core deposits and statistics
+
+[CheckCoreStorage](tools/inspect/CheckCoreStorage.java) covers 384 topology
+changes and 8,448 deposits to cores and linked containers. It compares
+acceptance, stock, objective counts, campaign production deltas and the
+next random draw after a burn. Run
+`cargo test --locked --lib storage_tests:: -- --test-threads=1` for the
+[fixtures](src/network/units/storage_tests.rs) and a mixed-core regression.
+[Delivery](src/network/core_inventory/delivery.rs) distinguishes single
+items from stacks even if the stack contains only one item. Linked storage
+forwards singles but writes stacks directly into its shared module.
+
 ## Client prediction
 
 Rust tests prove the properties they exercise. They do not by themselves prove

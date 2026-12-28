@@ -2,14 +2,14 @@
 //!
 //! Mindustry shares one item module across every core owned by a team. The
 //! per-item capacity is the sum of all core capacities plus adjacent Serpulo
-//! containers/vaults (`StorageBlock.coreMerge`). All ingress paths must use
-//! this module so a loaded or live world can never retain more than the HUD's
-//! advertised capacity.
+//! containers/vaults (`StorageBlock.coreMerge`). Direct stacks delivered
+//! through linked storage can take this module over the HUD limit.
 
 use crate::network::economy::items_for_team_mut;
 use crate::network::world::{team_core_snapshot, DynamicWorld, TeamCore};
 use std::collections::HashSet;
 
+pub(crate) mod delivery;
 pub(crate) mod storage;
 
 pub(crate) const ITEM_COUNT: usize = 22;
@@ -23,6 +23,12 @@ pub(crate) fn initialize_loadout(world: &DynamicWorld) {
     teams.sort_unstable();
     teams.dedup();
     world.game_state.extras.legacy_core_links.write().clear();
+    world
+        .game_state
+        .extras
+        .suppressed_core_effects
+        .lock()
+        .clear();
     world.game_state.team_items.clear();
     for team in teams {
         let capacity = core_item_capacity(world, team);
@@ -201,43 +207,13 @@ pub(crate) fn capacity_for_owner(world: &DynamicWorld, team: u8) -> i32 {
     capacity.max(0)
 }
 
-/// Deposit an item stack and return the amount consumed from the source.
-///
-/// With vanilla's default `coreIncinerates=true`, a full core consumes the
-/// excess while keeping its stored amount capped. When the rule is disabled,
-/// only the available space is accepted.
+/// Legacy producers and building refunds target the team's primary core.
 pub(crate) fn deposit_core_items(world: &DynamicWorld, team: u8, item: i16, amount: i32) -> i32 {
-    if !(0..ITEM_COUNT as i16).contains(&item) || amount <= 0 {
-        return 0;
-    }
-    let capacity = core_item_capacity(world, team);
-    if capacity <= 0 {
-        return 0;
-    }
-    let core_incinerates = world.wave_rules.read().core_incinerates;
-    let mut items = items_for_team_mut(world, team);
-    if items.len() < ITEM_COUNT {
-        items.resize(ITEM_COUNT, 0);
-    }
-    let stored = &mut items[item as usize];
-    *stored = (*stored).max(0);
-    let stored_amount = amount.min(capacity.saturating_sub(*stored).max(0));
-    *stored += stored_amount;
-    let accepted = if core_incinerates {
-        amount
-    } else {
-        stored_amount
-    };
-    drop(items);
-    crate::network::simulation::campaign::core_delta(world, team, item, accepted);
-    if stored_amount > 0 {
-        crate::state::game_state::GameStats::bump_amount(
-            &mut world.game_state.game_stats.write().core_item_count,
-            item,
-            stored_amount as u32,
-        );
-    }
-    accepted
+    let owner = if team == 0 { 1 } else { team };
+    let position = team_core_snapshot(world, owner)
+        .first()
+        .map_or(world.core_position, |c| c.position);
+    delivery::at_core(world, owner, position, item, amount, false)
 }
 
 /// Partial checkpoints overlay a different topology and need capacity

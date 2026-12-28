@@ -102,20 +102,6 @@ pub(crate) fn can_receive(
     offer(world, position, item, source, depth, false)
 }
 
-fn offer_core(world: &DynamicWorld, team: u8, item: i16, send: bool) -> bool {
-    if send {
-        return crate::network::core_inventory::deposit_core_items(world, team, item, 1) == 1;
-    }
-    let cap = crate::network::core_inventory::core_item_capacity(world, team);
-    cap > 0
-        && (world.wave_rules.read().core_incinerates
-            || items_for_team(world, team)
-                .get(item as usize)
-                .copied()
-                .unwrap_or(0)
-                < cap)
-}
-
 fn offer(
     world: &DynamicWorld,
     position: i32,
@@ -128,12 +114,19 @@ fn offer(
     if depth >= 8 || !(0..22).contains(&item) {
         return false;
     }
-    if matches!(base_block(world, position), 339..=344) {
-        let team = crate::network::world::core_team_at_position(world, position).unwrap_or(1);
-        return offer_core(world, team, item, send);
-    }
+    use crate::network::core_inventory::delivery;
     let Some(mut t) = dynamic_at(world, position) else {
-        return false;
+        // A legacy unmodified core can exist only in the base map.
+        let block = base_block(world, position);
+        if !crate::game::content::is_core(block) {
+            return false;
+        }
+        let pos = crate::network::buildings::construction::base_origin(world, position);
+        if world.tiles.contains_key(&pos) {
+            return false;
+        }
+        let team = crate::network::world::core_team_at_position(world, pos).unwrap_or(1);
+        return delivery::offer(world, team, (pos, block), false, item, send);
     };
     if t.block == 409
         || t.block == 408
@@ -144,8 +137,11 @@ fn offer(
         return false;
     }
     let key = t.position;
-    if matches!(t.block, 339..=344) || storage_linked_to_core(world, &t) {
-        return offer_core(world, t.team, item, send);
+    if crate::game::content::is_core(t.block) {
+        return delivery::offer(world, t.team, (key, t.block), false, item, send);
+    }
+    if let Some(core) = storage_core(world, &t) {
+        return delivery::offer(world, t.team, core, true, item, send);
     }
     if matches!(t.block, 198 | 413) {
         return t.enabled;
@@ -238,27 +234,38 @@ pub(crate) fn storage_capacity(block: i16) -> Option<i32> {
 }
 
 pub(crate) fn storage_linked_to_core(world: &DynamicWorld, storage: &DynamicTile) -> bool {
+    storage_core(world, storage).is_some()
+}
+
+fn storage_core(world: &DynamicWorld, storage: &DynamicTile) -> Option<(i32, i16)> {
     if !crate::game::content::block_stats(storage.block).core_merge {
-        return false;
+        return None;
     }
     let cores = crate::network::world::team_core_snapshot(world, storage.team);
     if !cores.is_empty() {
-        return cores.iter().any(|core| {
-            core.health > 0.0
-                && crate::network::core_inventory::touches_core(&storage.occupied, core)
-        });
+        return cores
+            .into_iter()
+            .find(|core| {
+                core.health > 0.
+                    && crate::network::core_inventory::touches_core(&storage.occupied, core)
+            })
+            .map(|c| (c.position, c.block));
     }
-    // Some legacy maps provide the core only through base terrain.
-    storage.team == 1
-        && world.cores.is_empty()
-        && storage.occupied.iter().any(|occupied| {
-            (0..4).any(|rotation| {
-                matches!(
-                    base_block(world, offset_position(*occupied, rotation)),
-                    339..=344
+    if storage.team != 1 || !world.cores.is_empty() {
+        return None;
+    }
+    storage.occupied.iter().find_map(|pos| {
+        (0..4).find_map(|rotation| {
+            let cell = offset_position(*pos, rotation);
+            let block = base_block(world, cell);
+            crate::game::content::is_core(block).then(|| {
+                (
+                    crate::network::buildings::construction::base_origin(world, cell),
+                    block,
                 )
             })
         })
+    })
 }
 
 pub(crate) fn simulate_unloaders(world: &DynamicWorld, delta_ticks: f32) -> bool {

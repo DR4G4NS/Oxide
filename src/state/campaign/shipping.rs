@@ -303,6 +303,10 @@ impl Campaign {
 
 #[cfg(test)]
 impl Freight {
+    pub(crate) fn core_delta(&self, item: usize) -> i32 {
+        self.flows.get(&item).map_or(0, |flow| flow.counters[CORE])
+    }
+
     pub(crate) fn source(&mut self, item: usize, core: f32, export: f32) {
         let flow = self.flows.entry(item).or_default();
         flow.mean = [core, core.max(0.) + export, export, 0.];

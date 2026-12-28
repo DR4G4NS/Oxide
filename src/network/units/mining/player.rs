@@ -218,9 +218,10 @@ fn tick(world: &DynamicWorld, out: &dyn FrameEmit, s: &SessionPlayer, delta: f32
     }
     let deposit = nearest_mining_core(world, &u)
         .filter(|&(_, cx, cy)| within(u.x, u.y, cx, cy, 220.))
-        .filter(|_| {
+        .filter(|&(pos, _, _)| {
             let _transaction = world.persistence_lock.lock();
-            crate::network::core_inventory::deposit_core_items(world, u.team, item, 1) == 1
+            crate::network::core_inventory::delivery::at_core(world, u.team, pos, item, 1, false)
+                == 1
         });
     let accepts =
         s.carried_amount == 0 || (s.carried_item == item && s.carried_amount < stats.item_capacity);

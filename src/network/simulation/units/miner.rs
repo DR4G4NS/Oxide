@@ -99,11 +99,13 @@ pub fn simulate_mono_mining(
             world.mono_mining_targets.insert(unit_id, target);
             return true;
         }
-        let accepted = crate::network::core_inventory::deposit_core_items(
+        let accepted = crate::network::core_inventory::delivery::at_core(
             world,
             team,
+            core_pos,
             carried_item,
             carried_amount,
+            true,
         );
         target.returning = false;
         world.mono_mining_targets.insert(unit_id, target);

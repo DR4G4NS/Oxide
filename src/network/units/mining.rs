@@ -421,11 +421,13 @@ pub(crate) fn advance_mine_tile(
             if let Some((core, _, _)) = nearest_mining_core(world, snapshot)
                 .filter(|&(_, cx, cy)| crate::game::within(cx, cy, snapshot.x, snapshot.y, 220.0))
             {
-                let accepted = crate::network::core_inventory::deposit_core_items(
+                let accepted = crate::network::core_inventory::delivery::at_core(
                     world,
                     snapshot.team,
+                    core,
                     held,
                     amount,
+                    false,
                 );
                 if accepted > 0 {
                     if let Some(mut unit) = world.enemies.get_mut(&snapshot.id) {

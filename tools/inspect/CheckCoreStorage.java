@@ -102,6 +102,61 @@ public final class CheckCoreStorage {
         cases++;
     }
 
+    static int deposits;
+
+    static void ingress(DataInputStream in,Block block,Team team) throws Exception {
+        Vars.world.setGenerating(true);
+        Groups.clear();
+        Vars.state=new GameState();
+        Vars.indexer=new BlockIndexer();
+        Vars.state.set(GameState.State.playing);
+        Vars.state.rules.waves=false;
+        Vars.state.rules.canGameOver=false;
+        for(int y=0;y<144;y++)for(int x=0;x<144;x++)
+            Vars.world.tiles.set(x,y,new Tile(x,y,33,0,0));
+        Vars.world.setGenerating(false);
+        var sector=mindustry.content.Planets.serpulo.sectors.get(170);
+        sector.info=new mindustry.game.SectorInfo();
+        Vars.state.rules.sector=sector;
+        var counters=mindustry.game.SectorInfo.class.getDeclaredField("coreDeltas");
+        counters.setAccessible(true);
+        var core=put(40,40,block,team);
+        var storage=put(40+block.size/2+1,40,Blocks.container,team);
+        int cap=team.core().storageCapacity;
+        context=block.name+" owner="+team;
+        same("capacity",in.readInt(),cap);
+        arc.math.Mathf.rand.setSeed(7123);
+        for(boolean burn:new boolean[]{false,true}){
+            Vars.state.rules.coreIncinerates=burn;
+            for(int initial:new int[]{0,cap-1,cap,cap+3}){
+                for(var item:Vars.content.items()){
+                    for(var target:new Building[]{core,storage}){
+                        for(boolean stack:new boolean[]{false,true}){
+                            context=block.name+" team="+team+" burn="+burn+" stock="+initial+
+                                " item="+item.name+" to="+target.block.name+" stack="+stack;
+                            core.items.set(item,initial);
+                            int accepted;
+                            if(stack){
+                                accepted=target.acceptStack(item,7,null);
+                                if(accepted>0)target.handleStack(item,accepted,null);
+                            }else{
+                                accepted=target.acceptItem(core,item)?1:0;
+                                if(accepted>0)target.handleItem(core,item);
+                            }
+                            var delta=(int[])counters.get(sector.info);
+                            same("accepted",in.readInt(),accepted);
+                            same("balance",in.readInt(),core.items.get(item));
+                            same("objectives",in.readInt(),Vars.state.stats.coreItemCount.get(item));
+                            same("production",in.readInt(),delta==null?0:delta[item.id]);
+                            same("effect RNG",in.readInt(),Float.floatToIntBits(arc.math.Mathf.rand.nextFloat()));
+                            deposits++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         mindustry.graphics.CacheLayer.init();
         CheckBuilderOrders.setup();
@@ -109,8 +164,15 @@ public final class CheckCoreStorage {
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))){
             while(in.available()>0)run(in);
         }
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(
+            Path.of(args[0],"ingress-"+Version.buildString()+".bin"))))){
+            for(int id=339;id<=344;id++){
+                for(int team:new int[]{1,2})ingress(in,Vars.content.block(id),Team.get(team));
+            }
+            if(in.read()!=-1) throw new AssertionError("trailing ingress data");
+        }
         if(!failures.isEmpty())throw new AssertionError(failures);
         System.out.println("OK core storage build="+Version.buildString()+" cases="+cases
-            +" moved="+moved+" items="+items+" bodies="+bodies);
+            +" moved="+moved+" items="+items+" bodies="+bodies+" deposits="+deposits);
     }
 }

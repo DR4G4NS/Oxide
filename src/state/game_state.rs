@@ -116,6 +116,7 @@ pub struct WorldExtras {
     /// Only 160.5 can retain one live ItemModule across a core team change.
     /// Serialized cores each receive a copy, so aliases end on map load.
     pub(crate) legacy_core_links: RwLock<HashMap<u8, u8>>,
+    pub(crate) suppressed_core_effects: Mutex<std::collections::HashSet<i32>>,
     pub(crate) bullet_frame: Mutex<Option<super::physics::BulletFrame>>,
     pub(crate) projectile_order: Mutex<Vec<i32>>,
     pub(crate) weapons: DashMap<i32, super::weapons::Armament>,
@@ -261,6 +262,7 @@ impl Default for WorldExtras {
             pending_regen: Mutex::default(),
             buildings: Mutex::default(),
             legacy_core_links: RwLock::default(),
+            suppressed_core_effects: Mutex::default(),
             bullet_frame: Mutex::default(),
             projectile_order: Mutex::default(),
             builders: DashMap::new(),
@@ -559,6 +561,7 @@ impl GameState {
         self.extras.projectile_order.lock().clear();
         *self.extras.buildings.lock() = Default::default();
         self.extras.legacy_core_links.write().clear();
+        self.extras.suppressed_core_effects.lock().clear();
         self.extras.rounds.lock().clear();
         self.extras.pending_mined_items.lock().clear();
         *self.map_name.write() = map;

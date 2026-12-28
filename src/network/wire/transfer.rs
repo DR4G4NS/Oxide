@@ -62,7 +62,7 @@ impl ItemStorageTarget {
             if item_storage_target(world, self.position()) != Some(self) {
                 return 0;
             }
-            crate::network::core_inventory::deposit_core_items(world, self.team, item, n)
+            crate::network::core_inventory::delivery::stack(world, self.team, self.block, item, n)
         } else {
             crate::network::buildings::cargo::deposit(
                 world,
