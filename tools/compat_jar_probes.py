@@ -883,6 +883,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_WALL_FIXTURES", [
             "wall_damage_deflection_and_return_lightning_match_the_contact_tick",
             "mine_trigger_uses_rounded_tiles_ground_state_and_the_bullet_phase",
+            "mine_wear_respects_team_health_cooldown_and_rebuild_rules",
             "shield_charge_break_pause_and_regeneration_across_sync_boundaries",
         ], "CheckWallContact", f"OK Wall contacts and shield sync build={target.build}")
         fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [

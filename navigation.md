@@ -513,6 +513,12 @@ consumer list and 433 applicable effects for 200 distinct IDs in the
 identifies a supported code path. The inventory alone cannot prove the
 result of a collision. The JAR gate also runs these comparisons.
 
+- [CheckWallContact](tools/inspect/CheckWallContact.java) compares 140
+  single mine contacts and 1,988 samples across 28 repeated-contact
+  sequences. They include a grounded Flare, an allied unit, a disabled
+  mine, global and team health multipliers and both values of
+  `ghostBlocks`. Each JAR records 248 triggers, 28 destroyed mines and
+  14 rebuild plans. The probe also checks recent damage for repair beams.
 - [CheckImpacts](tools/inspect/CheckImpacts.java) checks 154 projectile types
   against a shielded Dagger, shielded Flare, armored Scepter, enemy wall
   and damaged allied wall. Its 4,620 samples cover health, shields,

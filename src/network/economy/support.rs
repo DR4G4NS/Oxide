@@ -3,15 +3,6 @@
 //! and projectile-hit handling. Economy facade re-exports through
 //! crate::network::economy::*.
 
-use crate::network::buildings::snapshot::dynamic_tile_health;
-use crate::network::buildings::snapshot::*;
-use crate::network::wire::encode::{
-    encode_build_destroyed_frame, encode_build_health_update_frame,
-};
-use crate::network::world::*;
-use dashmap::DashMap;
-use std::sync::atomic::Ordering;
-
 use super::*;
 
 pub(crate) fn lerp_delta(current: f32, target: f32, rate: f32, delta_ticks: f32) -> f32 {
@@ -94,6 +85,7 @@ pub(crate) fn simulate_shock_mines(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> bool {
+    const COOLDOWN: f32 = 80.;
     let keys: Vec<_> = world
         .tiles
         .iter()
@@ -101,66 +93,66 @@ pub(crate) fn simulate_shock_mines(
         .map(|tile| *tile.key())
         .collect();
     let mut changed = false;
+    let mut armed = false;
     for key in keys {
-        let Some(snapshot) = world.tiles.get(&key).map(|tile| tile.clone()) else {
+        let Some(mut mine) = world
+            .tiles
+            .get_mut(&key)
+            .filter(|tile| tile.block == SHOCK_MINE_BLOCK)
+        else {
             continue;
         };
-        if snapshot.production_progress > 0.0 {
-            let next = (snapshot.production_progress - delta_ticks).max(0.0);
-            if let Some(mut mine) = world.tiles.get_mut(&key) {
-                mine.production_progress = next;
-            }
+        if mine.production_progress > 0. {
+            mine.production_progress = (mine.production_progress - delta_ticks).max(0.);
             changed = true;
-            if next > 0.0 {
+        }
+        armed |= mine.enabled && mine.production_progress == 0.;
+    }
+    if !armed || *world.game_state.simulation_time.read() < COOLDOWN {
+        return changed;
+    }
+
+    // Unit contacts consume the random stream in unit group order. Two
+    // contacts at the same position in one tick share the mine's timer.
+    for id in world.active_unit_ids() {
+        let Some((tx, ty, unit_team)) = world
+            .enemies
+            .get(&id)
+            .filter(|u| {
+                u.health > 0.
+                    && crate::network::units::unit_is_grounded(u.elevation)
+                    && !crate::game::content::unit_hovering(u.unit_type)
+            })
+            .map(|u| (world_to_tile(u.x), world_to_tile(u.y), u.team))
+        else {
+            continue;
+        };
+        if !(0..world.width).contains(&tx) || !(0..world.height).contains(&ty) {
+            continue;
+        }
+        let key = (tx << 16) | ty;
+        let team = {
+            let Some(mut mine) = world.tiles.get_mut(&key).filter(|tile| {
+                tile.block == SHOCK_MINE_BLOCK
+                    && tile.enabled
+                    && tile.production_progress == 0.
+                    && tile.team != unit_team
+            }) else {
                 continue;
-            }
-        }
-        if !snapshot.enabled || *world.game_state.simulation_time.read() < 80.0 {
-            continue;
-        }
-        let tx = snapshot.position >> 16;
-        let ty = i32::from(snapshot.position as i16);
-        if !world.enemies.iter().any(|enemy| {
-            enemy.team != snapshot.team
-                && enemy.health > 0.0
-                && enemy.elevation < 0.001
-                && !crate::game::content::unit_movement(enemy.unit_type).flying
-                && !crate::game::content::unit_hovering(enemy.unit_type)
-                && crate::network::combat::world_to_tile(enemy.x) == tx
-                && crate::network::combat::world_to_tile(enemy.y) == ty
-        }) {
-            continue;
-        }
+            };
+            mine.production_progress = COOLDOWN;
+            mine.team
+        };
         crate::network::combat::shock_mine_lightning(
             world,
             out,
-            snapshot.team,
-            tx as f32 * 8.0,
-            ty as f32 * 8.0,
+            team,
+            tx as f32 * 8.,
+            ty as f32 * 8.,
         );
-
-        let mut destroyed = false;
-        let mut health_update = None;
-        if let Some(mut mine) = world.tiles.get_mut(&key) {
-            mine.production_progress = 80.0;
-            let current = dynamic_tile_health(&mine);
-            mine.health = (current - 7.0).max(0.0);
-            destroyed = mine.health <= 0.0;
-            if !destroyed {
-                health_update = Some(mine.health);
-            }
-        }
-        if destroyed {
-            world.tiles.remove(&key);
-            world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-            if let Ok(frame) = encode_build_destroyed_frame(key) {
-                out.broadcast(frame);
-            }
-        } else if let Some(health) = health_update {
-            if let Ok(frame) = encode_build_health_update_frame(&[(key, health)]) {
-                out.broadcast(frame);
-            }
-        }
+        // Wear is ordinary building damage, including team health modifiers,
+        // recent damage for repair beams and ghost plans on destruction.
+        apply_enemy_direct_damage(world, out, Some(key), false, 7.);
         changed = true;
     }
     changed

@@ -151,6 +151,62 @@ public final class CheckWallContact {
         System.out.println("ShockMine contacts="+cases+" triggered="+triggered);
     }
 
+    // Drive only the contact phase so that a killed unit cannot mask later triggers.
+    static void wear(Path dir) throws IOException {
+        Vars.logic=new mindustry.core.Logic();
+        var tile=Vars.world.tile(16,16);
+        var plans=Team.sharded.data().plans;
+        int cases=0, samples=0, triggers=0, lost=0, queued=0;
+        try(var in=new DataInputStream(Files.newInputStream(dir.resolve("mine-wear.bin")))){
+            while(in.available()>0){
+                Groups.isClearing=true;
+                Groups.unit.clear();
+                Groups.isClearing=false;
+                Time.clear();
+                Vars.state.rules.blockHealthMultiplier=in.readFloat();
+                Vars.state.rules.teams.get(Team.sharded).blockHealthMultiplier=in.readFloat();
+                Vars.state.rules.ghostBlocks=in.readBoolean();
+                var u=Vars.content.unit(in.readShort()).create(Team.crux);
+                u.set(128f,128f);
+                u.elevation=0;
+                u.add();
+                u.updateLastPosition();
+                tile.setAir();
+                plans.clear();
+                tile.setBlock(mindustry.content.Blocks.shockMine,Team.sharded,0);
+                Vars.state.teams.updateTeamStats();
+                Groups.unit.updatePhysics();
+                for(int step=0;step<71;++step){
+                    int now=in.readInt();
+                    Time.setInternalTime(now);
+                    Time.time=now;
+                    Groups.isClearing=true;
+                    Groups.bullet.clear();
+                    Groups.isClearing=false;
+                    u.team=now==161?Team.sharded:Team.crux;
+                    if(tile.build!=null){
+                        tile.build.enabled=now!=160;
+                        if(u.isGrounded()&&!u.type.hovering&&u.tileOn()==tile) tile.build.unitOn(u);
+                        if(tile.build==null) ++lost;
+                    }
+                    if(!Groups.bullet.isEmpty()) ++triggers;
+                    String label="wear="+cases+" clock="+now+" unit="+u.type.name;
+                    check(label,"health",in.readFloat(),tile.build==null?0:tile.build.health);
+                    check(label,"bolts",in.readInt(),Groups.bullet.size());
+                    check(label,"recent",in.readByte(),tile.build!=null&&tile.build.wasRecentlyDamaged()?1:0);
+                    check(label,"plans",in.readInt(),plans.size);
+                    check(label,"pending",in.readShort(),plans.isEmpty()?-1:plans.first().block.id);
+                    ++samples;
+                }
+                queued+=plans.size;
+                ++cases;
+            }
+        }
+        if(cases!=28 || samples!=1988 || triggers!=248 || lost!=28 || queued!=14)
+            throw new AssertionError("Mine wear coverage "+cases+"/"+samples+"/"+triggers+"/"+lost+"/"+queued);
+        System.out.println("Mine wear cases="+cases+" samples="+samples+" triggers="+triggers+" lost="+lost+" queued="+queued);
+    }
+
     public static void main(String[] args) throws IOException {
         Version.init();
         CheckTerrain.init();
@@ -159,6 +215,7 @@ public final class CheckWallContact {
         hits(Path.of(args[0]));
         charge(Path.of(args[0]));
         mines(Path.of(args[0]));
+        wear(Path.of(args[0]));
         if(differences!=0) throw new AssertionError("Wall differences="+differences);
         System.out.println("OK Wall contacts and shield sync build="+Version.buildString());
     }

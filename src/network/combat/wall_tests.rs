@@ -208,3 +208,105 @@ fn mine_trigger_uses_rounded_tiles_ground_state_and_the_bullet_phase() {
     assert_eq!(triggers, 16);
     save("mine-hits.bin", data);
 }
+
+#[test]
+fn mine_wear_respects_team_health_cooldown_and_rebuild_rules() {
+    use crate::network::buildings::construction::{dynamic_at, rebuild_footprints};
+    let mut data = Vec::new();
+    let mut hits = 0;
+    let mut destroyed = 0;
+    let mut ghosts = 0;
+    for (global, team) in [
+        (0.0, 1.0),
+        (1.0, 0.0),
+        (0.5, 1.0),
+        (1., 1.),
+        (1., 1.5),
+        (2., 0.5),
+        (2., 2.),
+    ] {
+        for ghost in [false, true] {
+            for kind in [0, 15] {
+                let (world, _) = tests::test_world();
+                {
+                    let mut rules = world.wave_rules.write();
+                    let mut personal = rules.team_rule(1).clone();
+                    personal.block_health_multiplier = team;
+                    rules.team_rules.insert(1, personal);
+                    rules.block_health_multiplier = global;
+                    rules.ghost_blocks = ghost;
+                }
+                tests::insert_wall_at_team(&world, POSITION, 250, 1, 50.);
+                rebuild_footprints(&world);
+                let mut u = tests::enemy_unit(1);
+                u.x = 128.;
+                u.y = 128.;
+                u.unit_type = kind;
+                u.elevation = 0.;
+                world.enemies.insert(1, u);
+                data.write_f(global).unwrap();
+                data.write_f(team).unwrap();
+                data.write_b(u8::from(ghost)).unwrap();
+                data.write_s(kind).unwrap();
+                // Skip several frames, including the first ready instant.
+                let checkpoints = [1, 79, 80, 81, 159, 160, 161, 239, 240, 241, 242]
+                    .into_iter()
+                    .chain((1..=30).flat_map(|i| [242 + 80 * i - 1, 242 + 80 * i]));
+                let mut last = 0;
+                for tick in checkpoints {
+                    let enabled = tick != 160;
+                    let enemy = tick != 161;
+                    if let Some(mut mine) =
+                        world.tiles.get_mut(&POSITION).filter(|t| t.block == 250)
+                    {
+                        mine.enabled = enabled;
+                    }
+                    world.enemies.get_mut(&1).unwrap().team = if enemy { 2 } else { 1 };
+                    *world.game_state.simulation_time.write() = tick as f32;
+                    world.projectiles.clear();
+                    crate::network::economy::simulate_shock_mines(
+                        &world,
+                        &NOOP,
+                        (tick - last) as f32,
+                    );
+                    let health = dynamic_at(&world, POSITION)
+                        .filter(|t| t.block == 250)
+                        .map_or(0., |t| t.health);
+                    let recent = health > 0.
+                        && world
+                            .building_last_damage
+                            .get(&POSITION)
+                            .is_some_and(|when| *when + 300. >= tick as f32);
+                    let plans = world.team_build_plans.read();
+                    let team_plans = plans
+                        .teams
+                        .iter()
+                        .filter(|a| a.team == 1)
+                        .flat_map(|a| &a.plans)
+                        .collect::<Vec<_>>();
+                    let pending = team_plans.first().map_or(-1, |p| p.block);
+                    data.write_i(tick).unwrap();
+                    data.write_f(health).unwrap();
+                    data.write_i(world.projectiles.len() as i32).unwrap();
+                    data.write_b(u8::from(recent)).unwrap();
+                    data.write_i(team_plans.len() as i32).unwrap();
+                    data.write_s(pending).unwrap();
+                    hits += i32::from(!world.projectiles.is_empty());
+                    if health <= 0. && !world.projectiles.is_empty() {
+                        destroyed += 1;
+                    }
+                    last = tick;
+                }
+                ghosts += world
+                    .team_build_plans
+                    .read()
+                    .teams
+                    .iter()
+                    .map(|a| a.plans.len())
+                    .sum::<usize>();
+            }
+        }
+    }
+    save("mine-wear.bin", data);
+    assert_eq!((hits, destroyed, ghosts), (248, 28, 14));
+}
