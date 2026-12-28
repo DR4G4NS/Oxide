@@ -81,7 +81,7 @@ pub enum ServerCommand {
     QueueMap(String),
     /// `saves` — lists the save slots found next to the active save file.
     Saves,
-    /// `loadautosave` — loads the autosave1 slot.
+    /// `loadautosave` selects a native save or the legacy autosave1 slot.
     LoadAutosave,
     /// `reloadmaps` — rescans the maps directory and refreshes the rotation.
     ReloadMaps,

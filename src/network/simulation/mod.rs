@@ -568,6 +568,9 @@ pub fn spawn_world_simulation(
             // teams, resume as soon as a second team joins. Runs before the
             // is_active gate so the paused world can still be evaluated.
             crate::network::combat::limits::drain_cap_deaths(&world, &connections);
+            if let Err(e) = persistence_worker.update_hosting(&world, admin.policy()) {
+                warn!("Could not capture autosave: {e}");
+            }
             update_pvp_auto_pause(&world);
             if world.game_state.is_hosting.load(Ordering::Acquire) {
                 if let Err(err) = previews.poll(&world, &connections, std::time::Instant::now()) {
@@ -712,9 +715,8 @@ pub fn spawn_world_simulation(
                 dirty = false;
                 last_save = std::time::Instant::now();
             }
-            // P2: periodic autosave into a named slot (official
-            // `Config.autosaveSpacing` lifecycle). The main save keeps the
-            // live state; the autosave slot is a durable rotation point.
+            // Older Oxide installations use this independent wall-clock
+            // JSON slot, which also captures the cross-sector campaign.
             if admin.autosave_due(last_autosave.elapsed().as_secs_f64()) {
                 if let Ok(path) = save_slot_path(&world.save_path, "autosave1") {
                     let job = PersistJob::capture(&world, path.clone());

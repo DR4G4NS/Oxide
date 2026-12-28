@@ -144,6 +144,8 @@ The world has one logic random stream for all processors. `op rand` draws a doub
 
 [Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map. The worker checks the originating world and load generation at the final rename. A map switch commits the candidate checkpoint before publishing the new world or disconnecting clients that were still loading. Failed writes keep the previous round live.
 
+[Dedicated server settings](src/state/administration/hosting.rs) persist in the administration file. Empty-room pause ownership and the native save timer belong to each running world. The simulation checks the timer before applying the pause. [Native rotation](src/network/wire/persistence/autosave.rs) captures a consistent MSAV at that boundary. One native job may wait for the shared writer, which checks the same generation as JSON before committing and only then retires old files in the dedicated directory. The original JSON autosave uses its independent wall clock. Restoring that slot preserves the managed campaign ledger.
+
 [Team queues](src/engine/world_stream/plans.rs) use the save's temporary
 content table when restored. The raw codec retains the input bytes. A
 modern load clears each named team and takes the first plan per position.

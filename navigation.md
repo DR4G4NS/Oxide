@@ -207,6 +207,8 @@ test](src/network/listener/discovery.rs) also changes the source port per
 request and verifies two matches can bind the same LAN discovery port.
 Run `cargo test --locked --lib listener::discovery -- --test-threads=1`.
 
+### Administration and sessions
+
 [CheckMembership](tools/inspect/CheckMembership.java) compares 288 role
 and admission checks plus grants to a replacement device in either order of
 connection IDs. Oxide keeps the prior reconnect policy. With `strict` off,
@@ -216,6 +218,32 @@ to the confirmed connection even if the previous task is still exiting.
 The chat and vote handlers consult live permissions for recipients and
 targets. Run `python3 tools/smoke/smoke_reconnect.py` and repeat with
 `--simulation-version 160.5` to exercise both directions of the handoff.
+
+[CheckHosting](tools/inspect/CheckHosting.java) checks 18 updates of the
+dedicated server clock, eight due saves, file selection under distinct
+and tied modification times, and a live MSAV recorded at wave 47. The
+server JARs also execute the actual console commands, including manual
+pause, retention and `loadautosave`. The desktop JARs provide Arc's
+interval and collection behavior and the official save reader.
+
+`config autoPause true` pauses a hosted game with no confirmed players.
+It is independent of team readiness in PvP. `config autosave true`
+enables [native rotation](src/network/wire/persistence/autosave.rs).
+`autosaveSpacing` defaults to 300 seconds of Arc time and `autosaveAmount`
+to ten files. The first unpaused frame after loading is eligible. An
+interval of zero checks every frame. Oxide limits pending native writes
+to one, rejects invalid retention counts, uses UTC and a safe map name,
+and prunes previous MSAVs only after an atomic replacement. Files live
+in `<save stem>.autosaves/` next to the JSON checkpoint. `saves` lists
+them as `auto/<filename>.msav` for `load-msav`.
+
+Both dedicated builds select the **minimum** modification time through
+`Seq.min`, with the last directory entry winning ties after conversion
+to a float. `loadautosave` follows that behavior for committed files.
+The independent `autosave1` JSON slot keeps its original wall-clock
+interval and can still be restored with `load autosave1`. Managed campaign
+games and installations without native autosaves use this slot for
+`loadautosave` as it retains the sector ledger.
 
 [CheckPresence](tools/inspect/CheckPresence.java) compares the recipients,
 order and serialized calls in 32 combinations of first confirmation,

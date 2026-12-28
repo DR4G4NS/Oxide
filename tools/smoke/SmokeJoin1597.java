@@ -187,7 +187,7 @@ public final class SmokeJoin1597 {
                     if(java.util.Arrays.stream(opening).sum()<=0 || opening[0]>=capacity)
                         throw new AssertionError("expected starting resources, got "+java.util.Arrays.toString(stock));
                 }
-                boolean full=stage==2;
+                boolean full=stage>0 && stage%2==0;
                 // Joins carry a double. SaveVersion.readMeta restores tick via
                 // StringMap.getFloat. Check the exact resulting value.
                 double expectedTick=stage==0 ? tick : (double)(float)tick;
@@ -200,7 +200,7 @@ public final class SmokeJoin1597 {
                     throw new AssertionError("loadout changed "+java.util.Arrays.toString(stock));
                 }
                 System.out.println("RESUME_MATCH "+stage+" "+Version.buildString()+" wave="+Vars.state.wave+" copper="+stock[0]);
-                if(++stage==4)done.countDown();
+                if(++stage==8)done.countDown();
             }catch(Throwable error){
                 failure=error;
                 done.countDown();

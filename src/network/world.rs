@@ -1924,6 +1924,7 @@ pub enum RuntimeCommand {
     SaveMsav(String),
     LoadMsav(String),
     Load(String),
+    LoadAutosave,
     Kick {
         target: String,
         reason: crate::network::packets::KickReason,

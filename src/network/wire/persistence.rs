@@ -2,6 +2,8 @@
 //! envelope codecs and construct-finish frames. The listener adapter
 //! re-exports these through crate::network::listener::*.
 
+pub(crate) mod autosave;
+
 #[cfg(test)]
 pub(crate) mod tile_tests;
 
@@ -1466,6 +1468,10 @@ fn persist_checked(
     permit: Option<&SavePermit>,
 ) -> std::io::Result<u64> {
     let bytes = serde_json::to_vec_pretty(saved).map_err(Error::other)?;
+    write_atomic(path, &bytes, permit)
+}
+
+fn write_atomic(path: &Path, bytes: &[u8], permit: Option<&SavePermit>) -> std::io::Result<u64> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -1487,7 +1493,7 @@ fn persist_checked(
     );
     let temporary = path.with_file_name(unique);
     let mut file = std::fs::File::create_new(&temporary)?;
-    let result = std::io::Write::write_all(&mut file, &bytes).and_then(|()| file.sync_all());
+    let result = std::io::Write::write_all(&mut file, bytes).and_then(|()| file.sync_all());
     drop(file);
     // Only the final rename is serialized with a reload. Serialization,
     // writing and fsync stay off the tick even on a slow disk.
@@ -1528,9 +1534,25 @@ pub struct PersistJob {
     pub world: PersistedWorld,
 }
 
+enum Snapshot {
+    Checkpoint(Box<PersistedWorld>),
+    Native(autosave::Archive),
+}
+
 pub(crate) struct ScheduledSave {
-    job: PersistJob,
+    path: PathBuf,
+    data: Snapshot,
     permit: Option<SavePermit>,
+}
+
+impl ScheduledSave {
+    fn write(&self) -> std::io::Result<u64> {
+        let permit = self.permit.as_ref();
+        match &self.data {
+            Snapshot::Checkpoint(saved) => persist_checked(&self.path, saved, permit),
+            Snapshot::Native(archive) => archive.write(&self.path, permit),
+        }
+    }
 }
 
 impl PersistJob {
@@ -1552,7 +1574,8 @@ impl PersistJob {
             checkpoint_rules_json(world),
         );
         ScheduledSave {
-            job: Self { path, world: saved },
+            path,
+            data: Snapshot::Checkpoint(Box::new(saved)),
             permit,
         }
     }
@@ -1565,6 +1588,8 @@ impl PersistJob {
 /// written concurrently. The worker is detached: a failed save logs a
 /// warning and the next periodic save retries.
 pub struct PersistenceWorker {
+    // No more than one full native export can wait behind a slow disk.
+    native_slot: Arc<()>,
     sender: std::sync::mpsc::Sender<(ScheduledSave, Option<ShutdownReply>)>,
 }
 
@@ -1576,31 +1601,37 @@ impl PersistenceWorker {
             .name("persistence-worker".into())
             .spawn(move || {
                 while let Ok((scheduled, completion)) = receiver.recv() {
-                    let job = scheduled.job;
-                    let result = persist_checked(&job.path, &job.world, scheduled.permit.as_ref());
+                    let result = scheduled.write();
                     if let Some(reply) = completion {
                         let _ = reply.send(result);
                     } else if let Err(err) = result {
                         if err.kind() == ErrorKind::Interrupted {
-                            debug!("Superseded checkpoint for {}", job.path.display());
+                            debug!("Superseded checkpoint for {}", scheduled.path.display());
                             continue;
                         }
                         warn!(
                             "Persistence worker could not save {}: {}",
-                            job.path.display(),
+                            scheduled.path.display(),
                             err
                         );
                     }
                 }
             })
             .expect("persistence worker thread spawns");
-        PersistenceWorker { sender }
+        PersistenceWorker {
+            sender,
+            native_slot: Arc::new(()),
+        }
     }
 
     /// Submits a snapshot for durable persistence. Returns false when the
     /// worker has stopped (channel closed); the caller logs and retries.
     pub fn submit(&self, job: PersistJob) -> bool {
-        self.submit_snapshot(ScheduledSave { job, permit: None })
+        self.submit_snapshot(ScheduledSave {
+            path: job.path,
+            data: Snapshot::Checkpoint(Box::new(job.world)),
+            permit: None,
+        })
     }
 
     pub(crate) fn submit_snapshot(&self, job: ScheduledSave) -> bool {

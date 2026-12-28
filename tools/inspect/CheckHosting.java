@@ -1,0 +1,148 @@
+import arc.Events;
+import arc.files.Fi;
+import arc.util.*;
+import java.io.*;
+import java.lang.reflect.Field;
+import java.nio.file.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import mindustry.core.GameState.State;
+import mindustry.core.Version;
+import mindustry.game.EventType.*;
+import mindustry.gen.*;
+import mindustry.io.SaveIO;
+import mindustry.net.Administration.Config;
+import static mindustry.Vars.*;
+
+/** Shared Arc timers and save reader on desktop. On the dedicated JAR
+ * execute the registered Trigger and the real console handlers as well. */
+public final class CheckHosting {
+    static void eq(String what,Object rust,Object jar){CheckRoundState.eq(what,rust,jar);}
+    static CommandHandler commands;
+    static Object server;
+    static Field pause;
+    static int saves, restores, steps, opens;
+    static void init(Path root) throws Exception {
+        var folder=Files.createTempDirectory(root,"hosting-");
+        CheckRoundState.init(folder);
+        dataDirectory=new Fi(folder.toFile());
+        customMapDirectory=dataDirectory.child("maps");
+        saveDirectory=dataDirectory.child("saves");
+        waves=new mindustry.game.Waves();
+        tree=new mindustry.core.FileTree();
+        maps=new mindustry.maps.Maps();
+        mods=new mindustry.mod.Mods();
+        state.map=new mindustry.maps.Map(customMapDirectory.child("test file.msav"),40,40,
+            arc.struct.StringMap.of("name","checking"),false,1);
+        netServer=new mindustry.core.NetServer(){public void openServer(){opens++;}};
+        eq("pause default",false,Config.autoPause.bool());
+        eq("enabled default",false,Config.autosave.bool());
+        eq("spacing default",300,Config.autosaveSpacing.num());
+        eq("amount default",10,Config.autosaveAmount.num());
+        if(CheckHosting.class.getResource("/mindustry/server/ServerControl.class")!=null){
+            Class<?> cls=Class.forName("mindustry.server.ServerControl");
+            server=cls.getConstructor(String[].class).newInstance((Object)new String[0]);
+            commands=(CommandHandler)cls.getField("handler").get(server);
+            pause=cls.getDeclaredField("autoPaused");
+            pause.setAccessible(true);
+        }
+        Log.level=Log.LogLevel.err;
+        Config.autosaveSpacing.set(2);
+        Time.time=0f;
+        state.set(State.playing);
+        CheckCampaign.loadWorld();
+    }
+    static void timeline(DataInputStream in) throws Exception {
+        var timer=new Interval();
+        timer.reset(0,120f);
+        boolean before=false;
+        int total=in.readUnsignedByte();
+        for(;steps<total;steps++){
+            CheckRoundState.context="frame "+steps;
+            Time.time=in.readFloat();
+            int spacing=in.readInt();
+            boolean saving=in.readBoolean(), automatic=in.readBoolean(), empty=in.readBoolean();
+            int manual=in.readByte();
+            boolean paused=in.readBoolean(), owner=in.readBoolean(), due=in.readBoolean();
+            if(manual>=0)before=manual==1;
+            eq("interval",due,!before && saving && timer.get(spacing*60f));
+            before=paused;
+            if(due)saves++;
+            if(server==null)continue;
+            saveDirectory=dataDirectory.child("step-"+steps);
+            saveDirectory.mkdirs();
+            Groups.player.clear();
+            if(!empty)Groups.player.add(Player.create());
+            Config.autoPause.set(automatic);
+            Config.autosave.set(saving);
+            Config.autosaveSpacing.set(spacing);
+            if(manual>=0)commands.handleMessage(manual==1 ? "pause on" : "pause off");
+            Events.fire(Trigger.update);
+            eq("paused",paused,state.isPaused());
+            eq("automatic owner",owner,pause.getBoolean(server));
+            var files=saveDirectory.findAll(f->f.name().startsWith("auto_test_file_"));
+            eq("saved",due?1:0,files.size);
+            if(due)eq("valid",true,SaveIO.isSaveValid(files.first()));
+        }
+        Groups.player.clear();
+    }
+    static void selection(DataInputStream in) throws Exception {
+        boolean tied=in.readBoolean();
+        int answer=in.readUnsignedByte();
+        CheckRoundState.context="tied="+tied;
+        saveDirectory=dataDirectory.child("selection-"+tied);
+        saveDirectory.mkdirs();
+        for(int id:new int[]{10,11,12,13}){
+            var file=saveDirectory.child("auto_"+id+".msav");
+            state.wave=id;
+            SaveIO.save(file);
+            long date=1795000000000L+(id==12 ? 0 : id)*(tied ? 1L : 500000L);
+            eq("file time",true,file.file().setLastModified(date));
+        }
+        var files=saveDirectory.findAll(f->f.name().startsWith("auto_"));
+        int expected=tied?Integer.parseInt(files.get(answer).nameWithoutExtension().substring(5)):answer;
+        var pick=files.min(Fi::lastModified);
+        eq("choice","auto_"+expected+".msav",pick.name());
+        state.set(State.menu);
+        state.wave=0;
+        if(server!=null){
+            commands.handleMessage("loadautosave");
+            eq("opened",restores+1,opens);
+        }else{
+            SaveIO.load(pick);
+        }
+        CheckCampaign.stopPathfinder();
+        eq("restored",expected,state.wave);
+        restores++;
+        if(server==null)return;
+        commands.handleMessage("config autosaveAmount 3");
+        commands.handleMessage("config autosaveSpacing 0");
+        commands.handleMessage("config autosave true");
+        Events.fire(Trigger.update);
+        files.sort(f -> -f.lastModified());
+        var kept=saveDirectory.findAll(f->f.name().startsWith("auto_"));
+        eq("retention",3,kept.size);
+        for(int i=0;i<2;i++)eq("kept "+files.get(i).name(),true,kept.contains(files.get(i)));
+    }
+    public static void main(String[] args)throws Exception{
+        var root=Path.of(args[0]);
+        init(root);
+        try(var in=new DataInputStream(Files.newInputStream(root.resolve("hosting.bin")))){
+            timeline(in);
+            selection(in);
+            selection(in);
+            var format=DateTimeFormatter.ofPattern("MM-dd-yyyy_HH-mm-ss").withZone(ZoneOffset.UTC);
+            int dates=in.readUnsignedByte();
+            for(int i=0;i<dates;i++){
+                var time=Instant.ofEpochSecond(in.readLong());
+                eq("stamp "+time,in.readUTF(),format.format(time));
+            }
+            eq("end",-1,in.read());
+        }
+        SaveIO.load(new Fi(root.resolve("autosaved.msav").toFile()));
+        CheckCampaign.stopPathfinder();
+        eq("Oxide save",47,state.wave);
+        System.out.println("OK hosting build="+Version.buildString()+" steps="+steps+" saves="+saves+
+            " restores="+restores+" wave="+state.wave+" serverCommands="+opens);
+    }
+}

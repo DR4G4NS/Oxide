@@ -104,10 +104,15 @@ The server runs without a JVM. For autonomous base construction, place the selec
 | `save before`, `load before` | Write or restore an Oxide JSON slot |
 | `save-msav before`, `load-msav before` | Export or resume a native Mindustry match |
 | `saves` | List available slots |
+| `config autoPause true` | Pause when the last confirmed player leaves |
+| `config autosave true`, `config autosaveAmount 10`, `config autosaveSpacing 300` | Rotate native saves every 300 seconds of play |
+| `config motd Welcome`, `config showConnectMessages false` | Set a private greeting or hide public connection notices |
 
 Use `reloadmaps` to rebuild the rotation. Bare `nextmap` advances it immediately. Slot names can contain up to 64 ASCII letters, digits, hyphens or underscores. `saves` lists both formats alongside the configured checkpoint.
 
 With `--save-file world-delta.json`, the example slots are `world-delta-before.json` and `world-delta-before.msav`. JSON readers accept existing Oxide revisions 1–15 and write revision 15. Native exports use Mindustry Save13. **Back up the original map, checkpoint and `admin-data.json` before upgrading.** Use `--map-file` to start from a map and `load-msav` to resume a running match with its saved rules and clocks.
+
+Native rotation is off by default. When enabled, the first active frame after loading can save immediately. Choose an exact file from `saves` with `load-msav auto/<filename>.msav`. Both official builds select the **oldest** modification time for `loadautosave`, with ties possible after rounding. Oxide preserves that choice and uses the older JSON slot `autosave1` for managed campaigns or when no native autosave exists. See the [recovery checks](navigation.md#administration-and-sessions).
 
 Legacy admin and whitelist grants may only contain a UUID. The first admitted connection binds an unbound grant to its server-specific client identifier. Oxide persists a fingerprint. Review existing grants before opening the port to other players. See [SECURITY.md](SECURITY.md).
 
@@ -257,10 +262,15 @@ El servidor funciona sin una JVM. Para que la IA pueda usar los diseños origina
 | `save antes`, `load antes` | Guardar o restaurar un punto de control de Oxide |
 | `save-msav antes`, `load-msav antes` | Exportar o reanudar una partida nativa de Mindustry |
 | `saves` | Consultar las partidas disponibles |
+| `config autoPause true` | Pausar al salir el último jugador confirmado |
+| `config autosave true`, `config autosaveAmount 10`, `config autosaveSpacing 300` | Rotar guardados nativos cada 300 segundos de partida |
+| `config motd Bienvenido`, `config showConnectMessages false` | Configurar un saludo privado u ocultar los avisos públicos de conexión |
 
 Usa `reloadmaps` para actualizar la rotación. `nextmap` sin argumentos cambia de mapa de inmediato. Los nombres de partida admiten hasta 64 letras ASCII, dígitos, guiones o guiones bajos. `saves` incluye ambos formatos junto al archivo de control configurado.
 
 Con `--save-file world-delta.json`, estos ejemplos crean `world-delta-antes.json` y `world-delta-antes.msav`. Oxide lee las revisiones JSON 1 a 15 y escribe la 15. La exportación nativa usa Save13. Usa `--map-file` para empezar desde el mapa y `load-msav` para recuperar una partida en marcha, con sus reglas y temporizadores.
+
+La rotación nativa viene desactivada. Al activarla, la primera actualización tras la carga ya puede guardar. Para elegir un archivo de `saves`, usa `load-msav auto/<archivo>.msav`. En ambas versiones oficiales, `loadautosave` selecciona la fecha de modificación **más antigua**, con posibles empates por redondeo. Oxide conserva esa selección. En campañas gestionadas o si faltan guardados automáticos nativos, recurre al archivo JSON `autosave1`. Consulta las [pruebas de recuperación](navigation.md#administration-and-sessions).
 
 Los permisos administrativos y las entradas de la lista blanca de instalaciones anteriores pueden contener solo un UUID. La primera conexión admitida asocia cada permiso pendiente a la huella del identificador que el cliente usa en ese servidor. Revisa los permisos antiguos antes de abrir el acceso a otros jugadores.
 

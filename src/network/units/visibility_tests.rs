@@ -320,3 +320,36 @@ fn periodic_sync_chunks_complete_entities_and_keeps_arcnet_lengths() {
         std::fs::write(format!("{dir}/replication.bin"), trace).unwrap();
     }
 }
+
+#[test]
+fn empty_server_owns_its_pause_until_a_player_confirms_or_the_operator_takes_over() {
+    use crate::{
+        network::wire::persistence::PersistenceWorker, state::administration::hosting::Policy,
+    };
+    use std::sync::atomic::Ordering;
+    let w = arena();
+    let state = &w.game_state;
+    state.is_hosting.store(true, Ordering::Relaxed);
+    let worker = PersistenceWorker::spawn();
+    let policy = Policy {
+        auto_pause: true,
+        ..Policy::default()
+    };
+    let paused = || state.is_paused.load(Ordering::Relaxed);
+    let pilot = avatar(&w, 1, 1, 480., false);
+    w.player_sessions.remove(&pilot.unit_id);
+    worker.update_hosting(&w, policy).unwrap();
+    assert!(paused());
+    w.player_sessions.insert(pilot.unit_id, pilot.clone());
+    worker.update_hosting(&w, policy).unwrap();
+    assert!(!paused());
+    state.is_paused.store(true, Ordering::Relaxed);
+    worker.update_hosting(&w, policy).unwrap();
+    worker.update_hosting(&w, Policy::default()).unwrap();
+    assert!(paused());
+    w.player_sessions.remove(&pilot.unit_id);
+    worker.update_hosting(&w, policy).unwrap();
+    assert!(paused());
+    worker.update_hosting(&w, Policy::default()).unwrap();
+    assert!(!paused());
+}

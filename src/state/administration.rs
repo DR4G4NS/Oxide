@@ -2,7 +2,7 @@
 
 pub(crate) mod display;
 mod history;
-mod hosting;
+pub(crate) mod hosting;
 use hosting::Hosting;
 mod identity;
 use identity::Identities;

@@ -137,7 +137,7 @@ impl ConsoleHandler {
         println!("rules [add k v]    - Inspect/set global rules (rules remove <k>)");
         println!("nextmap [name]     - Queue a named map, or advance now without a name");
         println!("saves              - List save slots");
-        println!("loadautosave       - Load the autosave1 slot");
+        println!("loadautosave       - Recover a native autosave or the autosave1 checkpoint");
         println!("reloadmaps         - Rescan the maps directory and refresh the rotation");
         println!("shuffle [m]        - Show/set shuffle mode (none/all/custom/builtin)");
     }
@@ -428,11 +428,7 @@ impl ConsoleHandler {
                     Err(_) => warn!("Network runtime is not available"),
                 }
             }
-            ServerCommand::LoadAutosave => {
-                self.network
-                    .send(RuntimeCommand::Load("autosave1".to_string()));
-                println!("Loading autosave1 slot.");
-            }
+            ServerCommand::LoadAutosave => self.network.send(RuntimeCommand::LoadAutosave),
             ServerCommand::ReloadMaps => {
                 let maps = available_maps(MapFilter::All);
                 self.admin.set_map_list(maps.clone());

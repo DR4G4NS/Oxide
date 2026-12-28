@@ -21,6 +21,7 @@ pub(crate) struct Strategy {
     pub map_has_cores: bool,
     pub frame_hostiles: parking_lot::Mutex<Option<u32>>,
     pub winner: parking_lot::Mutex<Option<u8>>,
+    pub activity: parking_lot::Mutex<super::administration::hosting::Activity>,
     pub previews: DashMap<i32, previews::Preview>,
     /// Player IDs that have received this world's initial block replay.
     /// A fresh map starts empty even when it retains the entire roster.

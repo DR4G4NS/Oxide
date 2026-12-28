@@ -4,6 +4,8 @@
 //! `spawn_runtime_commands` task that executes console/runtime commands
 //! (save/load/map cycle/team ops/kick) against the world store.
 
+mod restore;
+
 use crate::network::combat::enemy::cancel_transient_world_actions;
 use crate::network::combat::enemy::hostile_unit_count;
 use crate::network::listener::mode_transition_rules;
@@ -187,6 +189,7 @@ fn list_save_slots(base: &Path) -> std::io::Result<Vec<String>> {
             files.push(name);
         }
     }
+    files.extend(crate::network::wire::persistence::autosave::list(base)?);
     files.sort();
     Ok(files)
 }
@@ -305,46 +308,20 @@ pub fn spawn_runtime_commands(
                     }
                 }
                 RuntimeCommand::LoadMsav(slot) => {
-                    let result = save_slot_path(&world.save_path, &slot).and_then(|path| {
-                        let path = path.with_extension("msav");
-                        let save = std::fs::read(path)?;
-                        crate::network::wire::bootstrap::resume_match(
-                            &store,
-                            &connections,
-                            save,
-                            &slot,
-                            Some(&admin),
-                        )
-                    });
-                    match result {
-                        Ok(status) => info!(
-                            "Resumed .msav slot '{}' on '{}' for {} players",
-                            slot, status.map_name, status.restreamed
-                        ),
-                        Err(err) => warn!("Could not load .msav slot '{}': {}", slot, err),
-                    }
+                    restore::restore_slot(
+                        restore::Slot::Native(slot),
+                        &store,
+                        &connections,
+                        &admin,
+                    );
                 }
                 RuntimeCommand::Load(slot) => {
-                    let result = save_slot_path(&world.save_path, &slot).and_then(|path| {
-                        crate::network::wire::bootstrap::checkpoint::slot(&store, &path, &admin)?;
-                        Ok(path)
-                    });
-                    match result {
-                        Ok(path) => {
-                            info!("Loaded runtime world from {}", path.display());
-                            if let Ok(payload) = encode_typeio_string(
-                                "[accent]World loaded by console; reconnecting is required.",
-                            ) {
-                                if let Ok(frame) =
-                                    frame_generated_packet(KICK_PACKET_ID, &payload, false)
-                                {
-                                    broadcast(&connections, frame);
-                                }
-                            }
-                        }
-                        Err(err) => warn!("Could not load slot '{}': {}", slot, err),
-                    }
+                    restore::restore_slot(restore::Slot::Json(slot), &store, &connections, &admin);
                 }
+                RuntimeCommand::LoadAutosave => match restore::automatic(&world) {
+                    Ok(slot) => restore::restore_slot(slot, &store, &connections, &admin),
+                    Err(err) => warn!("Could not select an autosave: {err}"),
+                },
                 RuntimeCommand::Kick { target, reason } => {
                     use crate::network::packets::KickReason;
                     let wanted = target.to_lowercase();
@@ -549,6 +526,7 @@ pub fn spawn_runtime_commands(
                     }
                 }
                 RuntimeCommand::Pause(paused) => {
+                    world.strategy.activity.lock().empty_pause = false;
                     // Manual pause/resume: clear the auto-pause marker so the
                     // PvP auto-pause logic never overrides an explicit
                     // console command (official `pause`/`resume`).
