@@ -298,14 +298,22 @@ fn refresh_neighbors(world: &DynamicWorld, origin: i32, cells: &[i32], removed_w
     }
 }
 
-/// P1-D1: shared teardown for every path that retires a live building.
-/// When `remove_tile` is true the origin is erased from `tiles` and its
-/// footprint cells are cleared; when false the tile may be tombstoned in
-/// place (combat destruction).
-/// The map may keep a building only in its prebuilt table. Retire a
-/// block unit here as well, even if another building takes the same cell.
+/// An MSAV initially mirrors each live tile in the legacy registry. Drop
+/// that copy with the building so it cannot receive more hits, operate
+/// without modules or reappear after a payload pickup.
+fn forget_prebuilt(world: &DynamicWorld, origin: i32) -> bool {
+    if world.base_buildings.remove(&origin).is_none() {
+        return false;
+    }
+    world.base_drill_progress.remove(&origin);
+    world.base_factory_progress.remove(&origin);
+    world.base_mender_progress.remove(&origin);
+    true
+}
+
+/// Older checkpoints can have just the registry copy of a block unit.
 pub(crate) fn retire_base_building(world: &DynamicWorld, origin: i32) {
-    if world.base_buildings.remove(&origin).is_some() {
+    if forget_prebuilt(world, origin) {
         crate::network::units::respawn::detach(
             world,
             crate::network::world::ControlledUnit::Building(origin),
@@ -319,6 +327,7 @@ fn retire_building(
     tile: &crate::network::world::DynamicTile,
     remove_tile: bool,
 ) {
+    forget_prebuilt(world, origin);
     crate::network::units::respawn::detach(
         world,
         crate::network::world::ControlledUnit::Building(origin),

@@ -213,6 +213,18 @@ and the product. The [host gates](src/network/economy/factories/technology.rs)
 use saved campaign progress. A named standalone map keeps the regular
 multiplayer defaults.
 
+The [reconstruction regression](src/network/economy/tests/rebuilt.rs)
+destroys a prebuilt map tile, completes its team plan and checks that
+only a new live building can work. [CheckRouting](tools/inspect/CheckRouting.java)
+then follows rebuilt sorters and gates. [CheckProximity](tools/inspect/CheckProximity.java)
+covers six rebuilt layouts before and after MSAV reload.
+[CheckDrills](tools/inspect/CheckDrills.java) includes twelve rebuilt ore
+layouts among its 80 cases. Run the corresponding Rust checks together.
+
+```bash
+cargo test --locked --lib -- --test-threads=1 rebuilt_map_drills per_item_router_cycles router_placement_native drill_trace_checks_mixed
+```
+
 ### Logic source and execution
 
 [CheckLogicSource](tools/inspect/CheckLogicSource.java) compares 1,546

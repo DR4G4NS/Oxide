@@ -12,7 +12,8 @@ const CENTER: i32 = (16 << 16) | 16;
 fn per_item_router_cycles_and_instant_side_selection_track_960_ticks() {
     let mut data = Vec::new();
     for id in [264, 265, 266, 267, 268, 269] {
-        let world = erekir_test_world();
+        let mut world = erekir_test_world();
+        world.floors.fill(33);
         let mut center = erekir_tile(CENTER, id, 0);
         center.occupied = if id == 267 {
             vec![CENTER, CENTER + 1, CENTER + 65536, CENTER + 65537]
@@ -22,7 +23,11 @@ fn per_item_router_cycles_and_instant_side_selection_track_960_ticks() {
         if matches!(id, 264 | 265) {
             center.config = sorter_config(1);
         }
-        world.tiles.insert(CENTER, center);
+        if matches!(id, 264 | 265 | 268 | 269) {
+            super::rebuilt::rebuild(&mut world, center);
+        } else {
+            world.tiles.insert(CENTER, center);
+        }
         let ports: Vec<i32> = if id == 267 {
             vec![
                 (2, 0),
@@ -208,7 +213,13 @@ fn router_placement_native_reload_and_reopened_ports_keep_the_proximity_order() 
                     for &i in &order[..before] {
                         place(&w, ports[i], 266, identity(i));
                     }
-                    place(&w, CENTER, id, None);
+                    if variant >= 3 {
+                        let world = Arc::get_mut(&mut w).unwrap();
+                        world.floors.fill(33);
+                        super::rebuilt::rebuild(world, erekir_tile(CENTER, id, 0));
+                    } else {
+                        place(&w, CENTER, id, None);
+                    }
                     for &i in &order[before..] {
                         place(&w, ports[i], 266, identity(i));
                     }

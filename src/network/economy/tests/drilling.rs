@@ -160,7 +160,11 @@ fn drill_trace_checks_mixed_ore_batches_wall_lanes_and_consumer_state() {
             trace.write_s(block).unwrap();
             trace.write_b(rotation).unwrap();
             terrain(&mut w, &t, n, &mut trace);
-            w.tiles.insert(key, t);
+            if matches!(block, 325..=328) && matches!(n, 0 | 1 | 7) {
+                super::rebuilt::rebuild(&mut w, t);
+            } else {
+                w.tiles.insert(key, t);
+            }
             let output = if n >= 6 {
                 ((16 - (i32::from(stats.size) - 1) / 2 - 2) << 16) | 16
             } else {

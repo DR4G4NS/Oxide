@@ -1,6 +1,7 @@
 mod campaign;
 #[path = "fire_tests.rs"]
 mod fire_tests;
+mod rebuilt;
 #[path = "spill_tests.rs"]
 mod spill_tests;
 mod technology;

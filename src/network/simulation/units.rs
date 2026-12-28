@@ -429,81 +429,63 @@ pub(crate) fn finish_ai_reconstruction(
     }) {
         return false;
     }
-    if let Some(template) = world
-        .base_building_templates
-        .iter()
-        .find(|template| {
-            template.position == position && template.block == block && template.team == team
-        })
-        // Powered rebuilds must stay in the dynamic authoritative registry:
-        // placement lifecycle and the server PowerGraph both consume it.
-        .filter(|_| power_role(block).is_none())
-    {
-        world.tiles.remove(&position);
-        world.base_buildings.insert(
+    // A map template describes the building that died. Every completed
+    // site has new modules, a new identity and its own local inventory.
+    // Base-only registry entries remain a compatibility path for old saves.
+    let generation = crate::network::world::assign_new_building_generation(world, position);
+    world.tiles.insert(
+        position,
+        DynamicTile {
+            logic_control: None,
+            payload_inventory: Vec::new(),
             position,
-            BaseBuildingState {
-                health: crate::game::content::block_health(block),
-                inventory: Vec::new(),
-                ..template.clone()
-            },
-        );
-    } else {
-        let generation = crate::network::world::assign_new_building_generation(world, position);
-        world.tiles.insert(
-            position,
-            DynamicTile {
-                logic_control: None,
-                payload_inventory: Vec::new(),
-                position,
-                block,
-                rotation,
-                team,
-                config: config.clone(),
-                enabled: true,
-                message: None,
-                occupied,
-                stored_item: -1,
-                stored_amount: 0,
-                production_progress: 0.0,
-                transport_progress: 0.0,
-                ammo_units: 0.0,
-                inventory: Vec::new(),
-                power_stored: 0.0,
-                power_links: Vec::new(),
-                liquid_inventory: Vec::new(),
-                stored_liquid: -1,
-                liquid_amount: 0.0,
-                output_liquid_amount: 0.0,
-                junction_items: Vec::new(),
-                mass_driver_incoming: Vec::new(),
-                mass_driver_rotation: 90.0,
-                mass_driver_waiting: Vec::new(),
-                payload: None,
-                payload_progress: 0.0,
-                payload_rotation: 0.0,
-                payload_accum: Vec::new(),
-                health: crate::game::content::block_health(block),
-                door_open: false,
-                shield: crate::game::content::block_stats(block).shield_health,
-                light_color: crate::network::world::default_light_color(),
-                modifiers: Default::default(),
-                building_data: None,
-                memory: crate::network::economy::memory_capacity(block)
-                    .map(|capacity| vec![0.0; capacity])
-                    .unwrap_or_default(),
-                duct_rec_dir: 0,
-                unloader_offset: 0,
-                conveyor_items: Vec::new(),
-                turret: None,
-                factory_command: None,
-                stack_state: 0,
-                stack_link: -1,
-                stack_cooldown: 0.0,
-                generation,
-            },
-        );
-    }
+            block,
+            rotation,
+            team,
+            config: config.clone(),
+            enabled: true,
+            message: None,
+            occupied,
+            stored_item: -1,
+            stored_amount: 0,
+            production_progress: 0.0,
+            transport_progress: 0.0,
+            ammo_units: 0.0,
+            inventory: Vec::new(),
+            power_stored: 0.0,
+            power_links: Vec::new(),
+            liquid_inventory: Vec::new(),
+            stored_liquid: -1,
+            liquid_amount: 0.0,
+            output_liquid_amount: 0.0,
+            junction_items: Vec::new(),
+            mass_driver_incoming: Vec::new(),
+            mass_driver_rotation: 90.0,
+            mass_driver_waiting: Vec::new(),
+            payload: None,
+            payload_progress: 0.0,
+            payload_rotation: 0.0,
+            payload_accum: Vec::new(),
+            health: crate::game::content::block_health(block),
+            door_open: false,
+            shield: crate::game::content::block_stats(block).shield_health,
+            light_color: crate::network::world::default_light_color(),
+            modifiers: Default::default(),
+            building_data: None,
+            memory: crate::network::economy::memory_capacity(block)
+                .map(|capacity| vec![0.0; capacity])
+                .unwrap_or_default(),
+            duct_rec_dir: 0,
+            unloader_offset: 0,
+            conveyor_items: Vec::new(),
+            turret: None,
+            factory_command: None,
+            stack_state: 0,
+            stack_link: -1,
+            stack_cooldown: 0.0,
+            generation,
+        },
+    );
     crate::network::buildings::construction::cores::register(world, team, position, block);
     crate::network::buildings::plans::placed(world, team, position, block);
     let placement_changes = building_placement::after_placement(world, position, &config);

@@ -174,6 +174,7 @@ Until subclass-typed state exists:
 | Battery / BeamNode 306-307 and 317-318 | `power_stored` / `building_data` | The graph and diodes update the fractional status and derive the stored energy from it. Direct writes to the legacy energy field are recognized on the next read. |
 | Payload unloader 409 | `output_liquid_amount` | Last energy extraction, the value returned by the unloader's power production query. |
 | Payload loaders 408-409 / constructors 406-407 | `production_progress` | Export flag for loaders or elapsed construction time. |
+| UnitFactory 377-379 / 386-388 | `config` | During campaign placement [the host](src/network/economy/factories/technology.rs) selects the first researched plan. An explicit integer of −1 keeps a configurable factory idle after reload. Fixed fabricators retry their single plan on update. |
 | UnitFactory 377-379 / 386-388, Reconstructor 380-383 / 389-392 | `payload` | held `UnitPayload` (incoming or completed); released only after `moveOutPayload` |
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_accum` | official `payVector.x`, `payVector.y` (length 2); empty means the origin |
 | UnitFactory / Reconstructor / UnitAssembler / Module 393-396 | `payload_rotation` | official `payRotation` (degrees) |
@@ -203,6 +204,11 @@ Until subclass-typed state exists:
 - Do not take `persistence_lock` from a tick path that already holds it.
 - Resolve destructive events after the domain transition.
 - A tile in both `base_buildings` and `tiles` is simulated once.
+  [Removal](src/network/buildings/placement.rs) retires the prebuilt copy
+  and its timers with the live instance. A builder or tower completing
+  the same plan creates a new live tile, even for a map building with no
+  power module. Only older saves without a live tile use the base-only
+  drill, factory and mender paths.
 
 Enforced by `tools/dashmap_guard` (DM001–DM005) and `tools/architecture_guard.sh`.
 
