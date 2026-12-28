@@ -151,6 +151,9 @@ python3 tools/bench/report.py target/longcurrent target/longprevious > target/lo
   client per second measures application RTT. Each client counts placements
   and demolitions broadcast by the server. Counts in the summary use one
   observer to avoid counting a single building once per recipient.
+  Current runs require a decoded, firing core ship aimed at the commanded
+  point. The clients reject duplicate `CreateBullet` calls and count explicit
+  fireball calls separately. Historical rows leave these fields empty.
 * The measurement window starts after streaming, confirmation and warm-up.
   CPU is process user plus system time over wall time. 100% means one
   logical CPU. RSS samples at roughly 1 Hz include JVM runtime and heap for

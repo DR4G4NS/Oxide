@@ -30,6 +30,8 @@ public final class BenchLoadN {
     static volatile boolean closing;
     static final AtomicReference<Throwable> error = new AtomicReference<>();
     static final LongAdder rx = new LongAdder(), tx = new LongAdder();
+    static final LongAdder unexpected = new LongAdder(), fireballs = new LongAdder();
+    static volatile boolean firing;
     static final ConcurrentLinkedQueue<Long> pingMicros = new ConcurrentLinkedQueue<>();
     static final ConcurrentLinkedQueue<Integer> tps = new ConcurrentLinkedQueue<>();
 
@@ -132,6 +134,25 @@ public final class BenchLoadN {
         packet.handled();
     }
 
+    // One observer verifies the shooting phase once. A successful UDP
+    // send does not prove that the server applied any weapon input.
+    static void observe(EntitySnapshotCallPacket packet) throws IOException {
+        decode(packet);
+        var input = new DataInputStream(new ByteArrayInputStream(packet.data));
+        var read = arc.util.io.Reads.get(input);
+        for (int i = 0; i < packet.amount; i++) {
+            int id = input.readInt(), kind = input.readUnsignedByte();
+            var entity = (Syncc)EntityMapping.map(kind).get();
+            entity.id(id);
+            entity.readSync(read);
+            if (entity instanceof Unit u && u.team == Vars.player.team() && u.spawnedByCore
+                    && u.isShooting && u.aimX == x + 100 && u.aimY == y) {
+                firing = true;
+                return;
+            }
+        }
+    }
+
     static final class Bot implements NetListener {
         final int index;
         final Client client = new Client(131072, 131072, new Meter());
@@ -207,8 +228,14 @@ public final class BenchLoadN {
                             tps.add(Byte.toUnsignedInt(state.tps));
                             enemies = Math.max(enemies, state.enemies);
                         }
-                    } else if (packet instanceof EntitySnapshotCallPacket) entities++;
-                    else if (packet instanceof BlockSnapshotCallPacket) blocks++;
+                    } else if (packet instanceof EntitySnapshotCallPacket frame) {
+                        entities++;
+                        if (build && index == 0 && !firing) observe(frame);
+                    } else if (packet instanceof CreateBulletCallPacket shot) {
+                        decode(shot);
+                        if (shot.type == mindustry.content.Bullets.fireball) fireballs.increment();
+                        else unexpected.increment();
+                    } else if (packet instanceof BlockSnapshotCallPacket) blocks++;
                     else if (packet instanceof ConstructFinishCallPacket) places++;
                     else if (packet instanceof DeconstructFinishCallPacket) breaks++;
                 }
@@ -326,6 +353,7 @@ public final class BenchLoadN {
             for (var group : Traffic.values()) {
                 System.out.printf("RX %s %d %d%n", group.name(), group.packets.sum(), group.bytes.sum());
             }
+            System.out.printf("WEAPONS %b %d %d%n", firing, unexpected.sum(), fireballs.sum());
             System.out.printf("RESULT %d %d %d %d%n", tx.sum(), rx.sum(), maxLate / 1000, bots.get(0).enemies);
             for (var b : bots) {
                 long gap = Math.max(b.maxGap, to - Math.max(from, b.lastState));

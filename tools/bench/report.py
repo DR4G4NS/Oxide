@@ -22,6 +22,11 @@ def rows(report):
                 or first.get("SITES") != second.get("SITES")):
             raise ValueError("different profile, loaded map or work sites")
         for entry in pair:
+            weapon_data = ("firing", "duplicate_calls", "fireballs")
+            if any(key in entry for key in weapon_data) and (
+                    entry.get("firing") is not (config["workload"] == "build")
+                    or entry.get("duplicate_calls") != 0 or entry.get("fireballs", -1) < 0):
+                raise ValueError("incomplete shooting evidence or unexpected projectile calls")
             if (entry["clients"] != count or entry["players"] != count
                     or entry["pings"] != config["duration"] * count
                     or not 0 < entry["replies"] <= entry["pings"]
@@ -44,6 +49,7 @@ def rows(report):
                 "up_kib_s": round(entry["upload_kib_s"], 3), "down_kib_s": round(entry["download_kib_s"], 3),
                 **{name + "_kib_s": round(entry["traffic"][name]["bytes"]/config["duration"]/1024, 3)
                    if "traffic" in entry else "" for name in ("entity", "state", "block", "preview", "other")},
+                **{name: entry.get(name, "") for name in weapon_data},
                 "preview_packets": entry.get("traffic", {}).get("preview", {}).get("packets", ""),
                 "states_s_client": round(entry["state_packets"] / count / config["duration"], 3),
                 **{key: entry[key] for key in ("pings", "replies", "min_states", "min_blocks", "max_state_gap_ms",

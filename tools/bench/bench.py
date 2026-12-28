@@ -115,6 +115,12 @@ def parse_clients(raw, args, count):
                     or (packets == 0) != (size == 0)):
                 raise ValueError(f"invalid compressed traffic sample {value}")
             traffic[group] = {"packets": packets, "bytes": size}
+        if name == "WEAPONS":
+            observed, unexpected, fireballs = value.split()
+            if ("firing" in data or observed not in ("true", "false") or int(unexpected) != 0
+                    or int(fireballs) < 0 or (observed == "true") != (args.workload == "build")):
+                raise ValueError(f"unexpected shooting or duplicate projectile calls {value}")
+            data.update(firing=observed == "true", duplicate_calls=0, fireballs=int(fireballs))
         if name == "RESULT":
             up, down, late, enemies = map(int, value.split())
             data.update(upload_kib_s=up/args.duration/1024, download_kib_s=down/args.duration/1024,
@@ -124,7 +130,7 @@ def parse_clients(raw, args, count):
             if len(fields) != 12 or fields[-1] != "true":
                 raise ValueError(f"failed client {value}")
             bots.append(list(map(int, fields[:-1])))
-    if not {"MAP", "JOIN_US", "RTT_US", "TPS", "worst_batch_ms"}.issubset(data):
+    if not {"MAP", "JOIN_US", "RTT_US", "TPS", "worst_batch_ms", "firing"}.issubset(data):
         raise ValueError("incomplete client report")
     if len(traffic) != len(TRAFFIC) or sum(v["bytes"] for v in traffic.values()) != down:
         raise ValueError("missing traffic class or inconsistent download total")

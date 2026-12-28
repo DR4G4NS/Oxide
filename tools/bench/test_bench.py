@@ -17,6 +17,7 @@ RX state 5 8192
 RX block 3 4096
 RX preview 32 1024
 RX other 4 3072
+WEAPONS true 0 0
 RESULT 8192 32768 8100 0
 BOT 0 80 20 8 2 2 3 1 4 4 300000 true
 BOT 1 80 20 8 2 3 4 2 4 4 900000 true
@@ -70,6 +71,16 @@ class BenchTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 parse_clients(DATA.replace("RX preview 32 1024", change), BUILD, 2)
 
+    def test_firing_requires_both_replication_and_no_duplicate_calls(self):
+        line = "WEAPONS true 0 0"
+        for invalid in ["", "WEAPONS false 0 0", "WEAPONS true 1 0", "WEAPONS true 0 -1", line + "\n" + line]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse_clients(DATA.replace(line, invalid), BUILD, 2)
+        result = parse_clients(DATA.replace(line, "WEAPONS true 0 2"), BUILD, 2)
+        self.assertTrue(result["firing"])
+        self.assertEqual(result["fireballs"], 2)
+        self.assertEqual(result["duplicate_calls"], 0)
+
     def test_failed_samples_never_become_a_successful_pair(self):
         for old, new in [
                 ("129,93", "123,93"), ("500 500 126 93 true", "500 500 126 93 false"),
@@ -82,6 +93,7 @@ class BenchTest(unittest.TestCase):
     def test_idle_has_no_build_acknowledgements(self):
         idle = SimpleNamespace(workload="idle", duration=8, hz=10)
         raw = DATA.replace("80 20", "80 0").replace("4 4 300000", "0 0 300000").replace("SITES", "IDLE")
+        raw = raw.replace("WEAPONS true", "WEAPONS false")
         self.assertEqual(parse_clients(raw, idle, 2)["places"], 0)
 
     def test_export_preserves_details_and_rejects_incomplete_pairs(self):
@@ -97,11 +109,18 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(first["rss_mean_mib"], 20)
         self.assertEqual(first["rss_peak_mib"], 24)
         self.assertEqual(first["states_s_client"], 0.312)
+        self.assertTrue(first["firing"])
+        self.assertEqual(first["duplicate_calls"], 0)
+        with self.assertRaises(ValueError):
+            list(rows(dict(report, runs=[records[0], dict(records[1], duplicate_calls=1)])))
         self.assertEqual(first["preview_packets"], 32)
         self.assertEqual(first["entity_kib_s"], 2)
         historical = [dict(rec) for rec in records]
         for rec in historical:
             rec.pop("traffic")
+            for key in ("firing", "duplicate_calls", "fireballs"):
+                rec.pop(key)
+        self.assertEqual(next(rows(dict(report, runs=historical)))["firing"], "")
         self.assertEqual(next(rows(dict(report, runs=historical)))["preview_kib_s"], "")
         self.assertEqual(first["pings"] - first["replies"], 12)
         for change in [dict(MAP=[]), dict(SITES=[]), dict(profile="160.5"), dict(server="oxide"),
