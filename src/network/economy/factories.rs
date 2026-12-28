@@ -879,14 +879,7 @@ pub(crate) fn team_unit_count(world: &DynamicWorld, team: u8, kind: i16) -> usiz
         .lock()
         .wrecks
         .iter()
-        .map(|wreck| {
-            usize::from((wreck.unit.team, wreck.unit.kind) == (team, kind))
-                + wreck
-                    .passengers
-                    .iter()
-                    .filter(|&&(t, k)| (t, k) == (team, kind))
-                    .count()
-        })
+        .map(|wreck| count_unit_type_with_payloads(&wreck.unit, team, kind))
         .sum();
     let ordinary = falling
         + world

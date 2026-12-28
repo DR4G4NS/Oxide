@@ -337,13 +337,14 @@ pub(in crate::network::combat) fn falling(
     w: &mut crate::state::destruction::Wreck,
     dt: f32,
 ) {
-    let Some(stats) = crate::game::abilities::barrier(w.unit.kind).filter(|s| s.sides > 0) else {
+    let Some(stats) = crate::game::abilities::barrier(w.unit.unit_type).filter(|s| s.sides > 0)
+    else {
         return;
     };
     let mut body = EnemyUnit {
         id: w.unit.id,
         team: w.unit.team,
-        unit_type: w.unit.kind,
+        unit_type: w.unit.unit_type,
         x: w.unit.x,
         y: w.unit.y,
         shield: w.shield,

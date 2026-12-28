@@ -341,6 +341,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "native_msav_keeps_clocks_resources_and_named_statistics_through_official_saves",
         ], "CheckResumeSave", f"OK resume build={target.build} wave=18 tick=1257.25 countdown=76.125 copper=299 counters=11",
             readback_key="OXIDE_RESUME_READBACK")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FALL_FIXTURES", [
+            "falling_aircraft_restore_their_hold_and_group_slot_on_every_world_stream",
+        ], "CheckFallingSave", f"OK falling save build={target.build} samples=305 bodies=1174 "
+           "frames=305 syncs=1174 passengers=450", readback_key="OXIDE_FALL_READBACK")
         fixture_probe(jar_path, tmp_path, "OXIDE_MOTION_FIXTURES", [
             "serialized_unit_order_and_velocity_survive_a_checkpoint_and_the_next_movement_step",
             "duplicate_native_ids_do_not_claim_the_id_of_a_later_unique_unit",

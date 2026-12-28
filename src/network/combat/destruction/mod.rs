@@ -157,18 +157,9 @@ fn remains(unit: &EnemyUnit, spawned_by_core: bool) -> Remains {
     }
 }
 
-fn passengers(unit: &EnemyUnit, aboard: &mut Vec<(u8, i16)>) {
-    for payload in &unit.payloads {
-        if let CarriedPayload::Unit(u) = payload {
-            aboard.push((u.team, u.unit_type));
-            passengers(u, aboard);
-        }
-    }
-}
-
 /// True while a falling unit still owns its slot in Groups.unit.
 pub(super) fn unit_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) -> bool {
-    fall(world, out, unit, false)
+    fall(world, out, unit, unit.spawned_by_core)
 }
 
 pub(super) fn avatar_death(world: &DynamicWorld, out: &dyn FrameEmit, unit: &EnemyUnit) {
@@ -187,12 +178,11 @@ fn fall(
         return false;
     };
     let movement = unit_movement(unit.unit_type);
-    let remains = remains(unit, spawned_by_core);
     if movement.flying && stats.create_wreck {
-        let mut aboard = Vec::new();
-        passengers(unit, &mut aboard);
+        let mut body = Box::new(unit.clone());
+        body.spawned_by_core = spawned_by_core;
         let wreck = Wreck {
-            passengers: aboard,
+            orphan: false,
             field_active: unit.ability_runtime.as_deref().is_some_and(|a| a.active),
             field_scale: unit
                 .ability_runtime
@@ -202,7 +192,7 @@ fn fall(
                 let pos = crate::network::units::tether::position(Some(world), unit);
                 (pos, world.tiles.get(&pos).map_or(0, |t| t.generation))
             }),
-            unit: remains,
+            unit: body,
             previous: (unit.x, unit.y),
             health: unit.health.min(0.),
             shield: unit.shield,
@@ -225,7 +215,7 @@ fn fall(
             .push(wreck);
         true
     } else {
-        destroy(world, out, remains, false);
+        destroy(world, out, remains(unit, spawned_by_core), false);
         false
     }
 }

@@ -726,7 +726,7 @@ pub(super) fn units_for_view(
     use crate::network::codec::{write_tcp_packet, Writes};
     use crate::network::decoders::BuildPlan;
 
-    let enemies: Vec<_> = world.enemies.iter().map(|entry| entry.clone()).collect();
+    let enemies = world.synced_units();
     // Authoritative puddles (round 73 A2): the official server syncs them in
     // the same entity snapshot stream (classId 13, `Puddle.writeSync` = f
     // amount, s liquid.id, TypeIO.writeTile (i packed pos), f x, f y). Sorted
@@ -1261,7 +1261,7 @@ pub(crate) fn write_unit_sync(
         output.write_f(unit.mech_base_rotation.unwrap_or(unit.rotation))?; // mech base rotation
     }
     write_unit_controller_sync(output, world, unit)?;
-    output.write_f(if unit.entity_class == 3 {
+    output.write_f(if unit.entity_class == 3 && unit.health > 0. {
         1.0
     } else {
         unit.elevation.clamp(0.0, 1.0)

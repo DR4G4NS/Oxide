@@ -6,13 +6,23 @@ use super::{unit_movement, DynamicWorld, Wreck};
 use crate::{game::bullet_catalog::BulletCollision, network::world::ProjectileHit};
 
 use crate::state::destruction::FallingHitbox;
+mod checkpoint;
+#[cfg(test)]
+mod restart;
+pub(crate) use checkpoint::{restore_falls, saved_bodies};
 type Point = (f32, f32);
+
+impl Wreck {
+    pub(crate) fn remains(&self) -> super::Remains {
+        super::remains(&self.unit, self.unit.spawned_by_core)
+    }
+}
 
 fn hitbox(w: &Wreck) -> Option<FallingHitbox> {
     w.hittable.then_some(FallingHitbox {
         id: w.unit.id,
         team: w.unit.team,
-        kind: w.unit.kind,
+        kind: w.unit.unit_type,
         position: (w.unit.x, w.unit.y),
         previous: w.previous,
         elevation: w.elevation,
@@ -93,12 +103,21 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
         };
         state.wrecks.remove(index)
     };
-    let Some(stats) = super::unit_stats(w.unit.kind) else {
+    let Some(stats) = super::unit_stats(w.unit.unit_type) else {
         return false;
     };
     w.previous = (w.unit.x, w.unit.y);
     w.unit.x += w.vx * dt;
     w.unit.y += w.vy * dt;
+    if !w.unit.payloads.is_empty() {
+        let pose = (w.unit.x, w.unit.y, w.unit.rotation);
+        crate::network::economy::payload::flight::advance_hold(
+            world,
+            &mut w.unit.payloads,
+            pose,
+            dt,
+        );
+    }
     let friction = (1. - w.drag * dt).max(0.);
     w.vx *= friction;
     w.vy *= friction;
@@ -107,14 +126,15 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
     sample_fall(world, dt);
     w.elevation -= stats.fall_speed * dt;
     let landed = w.elevation < 0.001 || w.health <= -stats.health * stats.wreck_health_multiplier;
-    let orphan = w.tether.is_some_and(|(pos, generation)| {
-        world.tiles.get(&pos).is_none_or(|t| {
-            t.generation != generation
-                || t.team != w.unit.team
-                || !matches!(t.block, 393..=395)
-                || t.health <= 0.
-        })
-    });
+    let orphan = w.orphan
+        || w.tether.is_some_and(|(pos, generation)| {
+            world.tiles.get(&pos).is_none_or(|t| {
+                t.generation != generation
+                    || t.team != w.unit.team
+                    || !matches!(t.block, 393..=395)
+                    || t.health <= 0.
+            })
+        });
     if !landed && !orphan {
         queue.lock().wrecks.push(w);
         return false;
@@ -122,9 +142,8 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
     if let Some(body) = hitbox(&w) {
         queue.lock().landed.push(body);
     }
-    let slot = (!w.unit.spawned_by_core).then_some(w.unit.id);
     if landed {
-        super::destroy(world, out, w.unit, true);
+        super::destroy(world, out, w.remains(), true);
     } else {
         let mut payload = vec![2];
         payload.extend_from_slice(&w.unit.id.to_be_bytes());
@@ -136,9 +155,7 @@ fn advance(world: &DynamicWorld, out: &dyn super::FrameEmit, dt: f32, id: i32) -
             out.broadcast(frame);
         }
     }
-    if let Some(id) = slot {
-        world.release_unit_slot(id);
-    }
+    world.release_unit_slot(w.unit.id);
     true
 }
 
@@ -184,7 +201,7 @@ pub(in crate::network::combat) fn impulse(
 ) {
     let mut state = world.game_state.extras.destruction.lock();
     if let Some(w) = state.wrecks.iter_mut().find(|w| w.unit.id == id) {
-        if let Some((dx, dy)) = velocity(w.unit.kind, w.unit.x, w.unit.y) {
+        if let Some((dx, dy)) = velocity(w.unit.unit_type, w.unit.x, w.unit.y) {
             w.vx += dx;
             w.vy += dy;
         }
@@ -224,7 +241,7 @@ pub(in crate::network::combat) fn splash(
         if Some(w.unit.team) == ignore || w.elevation < 0.09 || !w.hittable {
             continue;
         }
-        let size = unit_movement(w.unit.kind).hit_size;
+        let size = unit_movement(w.unit.unit_type).hit_size;
         let Some(amount) = scale(w.unit.x, w.unit.y, size) else {
             continue;
         };

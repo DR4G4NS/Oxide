@@ -966,6 +966,7 @@ fn switch_match(
     if let HostMapSource::Msav(msav) = &source {
         crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
         crate::network::combat::limits::native_caps(&world, &crate::network::outbound::NOOP);
+        crate::network::combat::restore_falls(&world, None);
         crate::network::simulation::remaining::restore_pending_from_construct(&world);
         crate::network::buildings::power::restore_saved_links(&world);
     }

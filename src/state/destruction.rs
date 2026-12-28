@@ -44,14 +44,24 @@ pub(crate) struct FallingHitbox {
     pub elevation: f32,
 }
 
+/// Only the transient fields missing from the ordinary unit record.
+/// Native saves reconstruct these from the unit type and the core flag.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Fall {
+    pub id: i32,
+    pub drag: f32,
+    #[serde(default)]
+    pub orphan: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct Wreck {
-    /// Teams still count passengers while their carrier is falling.
-    pub passengers: Vec<(u8, i16)>,
+    pub orphan: bool,
     pub field_active: bool,
     pub field_scale: f32,
     pub tether: Option<(i32, u64)>,
-    pub unit: Remains,
+    /// Retain the body and its hold through the final network/save frame.
+    pub unit: Box<crate::network::world::EnemyUnit>,
     pub previous: (f32, f32),
     pub health: f32,
     pub shield: f32,

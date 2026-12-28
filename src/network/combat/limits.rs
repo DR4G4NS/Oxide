@@ -30,7 +30,7 @@ pub(crate) fn native_caps(w: &DynamicWorld, out: &dyn FrameEmit) -> bool {
         let Some((team, kind, exempt)) = w
             .enemies
             .get(&id)
-            .map(|u| (u.team, u.unit_type, u.spawned_by_core || u.health <= 0.))
+            .map(|u| (u.team, u.unit_type, u.spawned_by_core))
         else {
             continue;
         };

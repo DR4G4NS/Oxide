@@ -131,10 +131,8 @@ pub(crate) fn world_units(world: &DynamicWorld, team: u8) -> Vec<EnemyUnit> {
 pub(crate) fn snapshot_units(world: &DynamicWorld, team: Option<u8>) -> Vec<EnemyUnit> {
     let mut view = View::new(world, team);
     let mut units = Vec::new();
-    for id in world.active_unit_ids() {
-        let Some(unit) = world.enemies.get(&id).map(|t| t.value().clone()) else {
-            continue;
-        };
+    for unit in world.synced_units() {
+        let id = unit.id;
         let controller = view.team.and_then(|_| {
             crate::network::units::controller::controlling_session_for_unit(world, id)
         });

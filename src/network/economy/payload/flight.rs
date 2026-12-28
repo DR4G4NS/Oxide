@@ -68,17 +68,28 @@ fn apply(w: &DynamicWorld, u: &EnemyUnit, dt: f32) -> bool {
 }
 
 fn step(w: &DynamicWorld, u: &EnemyUnit, hold: &mut Vec<CarriedPayload>, dt: f32) -> bool {
-    let mut changed = carried::distribute(w, hold, dt);
-    let update = w.wave_rules.read().unit_payload_update;
     // VelComp runs before PayloadComp and the controller turns afterward.
     // Sample that pose without applying movement twice or boarding early.
     let (x, y) =
         crate::network::units::collision::slide(w, u, u.velocity_x * dt, u.velocity_y * dt);
+    advance_hold(w, hold, (x, y, u.rotation), dt)
+}
+
+/// The same PayloadComp follows a falling carrier. A wreck already has
+/// its position after velocity integration and needs no extra slide.
+pub(crate) fn advance_hold(
+    w: &DynamicWorld,
+    hold: &mut Vec<CarriedPayload>,
+    (x, y, rotation): (f32, f32, f32),
+    dt: f32,
+) -> bool {
+    let mut changed = carried::distribute(w, hold, dt);
+    let update = w.wave_rules.read().unit_payload_update;
     hold.retain_mut(|payload| {
         match payload {
             CarriedPayload::Unit(p) => {
-                changed |= (p.x, p.y, p.rotation) != (x, y, u.rotation);
-                (p.x, p.y, p.rotation) = (x, y, u.rotation);
+                changed |= (p.x, p.y, p.rotation) != (x, y, rotation);
+                (p.x, p.y, p.rotation) = (x, y, rotation);
             }
             CarriedPayload::Build(b) if update => {
                 let t = &mut b.tile;

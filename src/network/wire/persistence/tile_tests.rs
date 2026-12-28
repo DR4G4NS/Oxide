@@ -29,6 +29,10 @@ pub(crate) fn checkpoint(w: &DynamicWorld) -> PathBuf {
 /// Reopen the same native source and the JSON checkpoint through the
 /// server startup path. CheckCatalog reads the resulting Save13 file.
 pub(crate) fn reboot(w: &DynamicWorld, name: &str, source: &[u8]) -> Vec<u8> {
+    save_msav_world(&restarted(w, name, source)).unwrap()
+}
+
+pub(crate) fn restarted(w: &DynamicWorld, name: &str, source: &[u8]) -> DynamicWorld {
     use crate::{
         network::wire::bootstrap::checkpoint::startup,
         state::{administration::Administration, game_state::GameState},
@@ -69,7 +73,7 @@ pub(crate) fn reboot(w: &DynamicWorld, name: &str, source: &[u8]) -> Vec<u8> {
         );
     }
     assert_eq!(w.tiles.len(), boot.tiles.len(), "tiles on {name}");
-    save_msav_world(&boot).unwrap()
+    boot
 }
 
 #[test]

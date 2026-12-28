@@ -40,6 +40,7 @@ pub fn load_msav_world(msav: &[u8], save_name: &str) -> std::io::Result<Arc<Dyna
         None,
     )?;
     apply_msav_entities(&world, msav)?;
+    crate::network::combat::restore_falls(&world, None);
     world.game_state.enemies_count.store(
         crate::network::combat::enemy::hostile_unit_count(&world),
         Ordering::Relaxed,

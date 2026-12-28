@@ -224,8 +224,10 @@ fn falling_core_ships_keep_the_cargo_until_impact_and_respawn_empty() {
             assert_eq!(q.wrecks.len(), 1);
             let wreck = &q.wrecks[0];
             assert!(wreck.hittable && wreck.unit.spawned_by_core);
-            assert!(wreck.unit.stack.is_none());
-            assert_eq!(wreck.unit.cargo.len(), 1);
+            assert_eq!(wreck.unit.payloads.len(), 1);
+            let impact = wreck.remains();
+            assert!(impact.stack.is_none());
+            assert_eq!(impact.cargo.len(), 1);
         }
         for _ in 0..180 {
             advance_destruction(&world, &NOOP, 1.);

@@ -46,6 +46,15 @@ The physics pass records unit positions and displacements. Turrets use that disp
 
 Falling aircraft leave target selection on death but retain a slot in the unit group until impact. [The unit pass](src/network/combat/destruction/wrecks.rs) visits wrecks alongside command and logic controllers. When a body lands, the last member takes its slot and acts immediately. [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) checks the resulting damage, shields, projectile order and random state through overlapping descents.
 
+[Falling bodies](src/network/combat/destruction/wrecks/checkpoint.rs)
+retain their inventory and payloads. An ordered snapshot combines them
+with the active group before native serialization and entity sync. Only
+the live table supplies controllers and targets. Native loads reconstruct
+drag from the type and retire a former core avatar on its first update.
+The optional JSON `falls` entries preserve transient drag and pending
+orphan removal. The payload step runs at the carrier's current pose, even
+during a fall. Building cargo is evaluated at impact.
+
 [Unit limits](src/network/combat/limits.rs) apply once in native insertion
 order. An excess unit remains readable until the next application turn,
 even when play is paused. The first checkpoint can precede that turn.

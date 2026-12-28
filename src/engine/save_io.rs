@@ -2208,12 +2208,13 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         ability_data,
         drown_progress: 0.0,
         stored_order: if depth > 0 {
-            // An unconfigured AI carries the null command byte. Do not
-            // turn it into an explicit move when round-tripping a payload.
+            // The modern controller reader resolves null and unknown
+            // command IDs to move, including recursively carried units.
+            // Legacy tag 4 has no command field.
             controller
                 .order
                 .filter(|order| {
-                    controller.explicit_command
+                    matches!(controller.tag, 6..=9)
                         || order.target_x.is_some()
                         || order.target_kind != 0
                         || order.stances != 0

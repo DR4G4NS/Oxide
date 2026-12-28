@@ -473,6 +473,17 @@ six-second block correction interval unchanged.
 
 ### Movement after a restart
 
+[CheckFallingSave](tools/inspect/CheckFallingSave.java) interrupts four
+simultaneous falls after 11 ticks. A Flare, an Oct with two nested
+passengers, an Eclipse and a core Incite share the group with two ground
+units. The probe checks the uninterrupted run, an MSAV from each writer,
+the native export after JSON recovery, and the entity stream for a new
+client. Across 305 frames it compares 1,174 body and sync records, 450
+passenger poses, shields, group order, cargo and destruction counts.
+Rust reopens the JAR's MSAV and compares the next 60 ticks. The initial
+flight is unsteered and the JAR uses an idle controller after native
+loads to isolate movement. Run `cargo test --locked --lib falling_aircraft_restore -- --test-threads=1`.
+
 [CheckUnitResume](tools/inspect/CheckUnitResume.java) loads a native save and
 a second MSAV after a JSON restart. Four removals and reinsertions permute
 the 65 bodies, including all seven timed missiles. The JAR checks the ID,

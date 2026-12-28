@@ -152,7 +152,7 @@ pub(super) fn furthest_chain_enemy(
             if u.team != team {
                 consider(
                     u.id,
-                    u.kind,
+                    u.unit_type,
                     u.x,
                     u.y,
                     w.elevation >= 0.09,

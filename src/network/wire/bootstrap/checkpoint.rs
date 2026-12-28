@@ -70,6 +70,7 @@ pub(crate) fn startup(
         if let Some(msav) = source {
             crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
             crate::network::combat::limits::native_caps(&world, &crate::network::outbound::NOOP);
+            crate::network::combat::restore_falls(&world, None);
         }
     }
     let restart = !loaded.campaign.bases.is_empty();
@@ -187,6 +188,7 @@ fn restore(
         *world.game_state.extras.pending_cap_deaths.lock() = loaded.pending_cap_deaths;
         crate::network::combat::bolts::restore_driver_bolts(world, loaded.driver_bolts);
         world.restore_payload_ids();
+        crate::network::combat::restore_falls(world, Some(loaded.falls));
         world.restore_assembler_drones(loaded.assembler_drones);
         *world.team_build_plans.write() = loaded.team_build_plans;
     }

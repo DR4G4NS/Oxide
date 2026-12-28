@@ -168,7 +168,6 @@ pub(crate) fn write_unit_controller_sync(
 #[derive(Clone, Debug)]
 pub(crate) struct ControllerSnapshot {
     pub tag: u8,
-    pub explicit_command: bool,
     pub authority: crate::network::world::UnitAuthority,
     pub order: Option<crate::network::world::UnitOrder>,
 }
@@ -189,7 +188,6 @@ pub(crate) fn read_unit_controller(
             let player_id = input.read_i()?;
             Ok(ControllerSnapshot {
                 tag,
-                explicit_command: false,
                 authority: UnitAuthority::Player { player_id },
                 order: None,
             })
@@ -198,7 +196,6 @@ pub(crate) fn read_unit_controller(
             let _ = input.read_i()?;
             Ok(ControllerSnapshot {
                 tag,
-                explicit_command: false,
                 authority: UnitAuthority::DefaultAi,
                 order: None,
             })
@@ -207,7 +204,6 @@ pub(crate) fn read_unit_controller(
             let processor_pos = input.read_i()?;
             Ok(ControllerSnapshot {
                 tag,
-                explicit_command: false,
                 authority: UnitAuthority::Logic {
                     processor_pos,
                     remaining_ticks: 600.0,
@@ -218,7 +214,6 @@ pub(crate) fn read_unit_controller(
         }
         5 => Ok(ControllerSnapshot {
             tag,
-            explicit_command: false,
             authority: UnitAuthority::DefaultAi,
             order: None,
         }),
@@ -236,14 +231,12 @@ pub(crate) fn read_unit_controller(
                 target_id = input.read_i()?;
                 target_kind = if entity_type == 1 { 1 } else { 2 };
             }
-            let mut explicit_command = false;
             let command = if matches!(tag, 6..=9) {
                 // TypeIO.read.b() is signed; null (-1) and unknown ids
                 // become UnitCommand.moveCommand (id 0). Vanilla 158.1
                 // registers 10 unit commands (0..=9).
                 let id = input.read_b()? as i8;
                 if (0..10).contains(&id) {
-                    explicit_command = true;
                     id as u8
                 } else {
                     0
@@ -305,7 +298,6 @@ pub(crate) fn read_unit_controller(
             }
             Ok(ControllerSnapshot {
                 tag,
-                explicit_command,
                 authority: UnitAuthority::Command,
                 order: Some(UnitOrder {
                     unit_id,
@@ -323,7 +315,6 @@ pub(crate) fn read_unit_controller(
         }
         _ => Ok(ControllerSnapshot {
             tag,
-            explicit_command: false,
             authority: UnitAuthority::DefaultAi,
             order: None,
         }),

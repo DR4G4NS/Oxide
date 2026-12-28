@@ -15,6 +15,15 @@ Keep the remaining case if a test covers only part of a divergence.
 
 ## Remaining vanilla behaviour and validation gaps
 
+### Steering after a native mid-air save
+
+A native load restores a falling aircraft's nonpositive health but resets
+its transient death flag. An official controller can steer during the
+remaining fall. [CheckFallingSave](tools/inspect/CheckFallingSave.java)
+measures the unsteered trajectory and impact. Oxide resumes the falling
+body outside its active command table. AI thrust after such a native
+reload can change the JAR's impact position.
+
 ### Unknown packet IDs
 
 The [ingress check](src/network/session/ingress.rs) keeps the legacy

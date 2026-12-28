@@ -263,6 +263,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 puddles: Vec::new(),
                 fires: Vec::new(),
                 weather: None,
+                falls: Vec::new(),
                 pending_cap_deaths: Vec::new(),
                 driver_bolts: Vec::new(),
                 launches: Vec::new(),
@@ -302,6 +303,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_puddles,
         saved_fires,
         saved_weather,
+        falls,
         pending_cap_deaths,
         driver_bolts,
         launches,
@@ -338,7 +340,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     .is_some_and(|order| order.len() > 256)
                 || saved.team_cores.len()
                     > (map_width.max(0) as usize).saturating_mul(map_height.max(0) as usize)
-                || saved.pending_cap_deaths.len() > saved.enemies.len()
+                || saved
+                    .falls
+                    .len()
+                    .saturating_add(saved.pending_cap_deaths.len())
+                    > saved.enemies.len()
                 || !crate::state::launch::Flight::valid_group(&saved.launches)
                 || saved.driver_bolts.len()
                     > (map_width.max(0) as usize).saturating_mul(map_height.max(0) as usize)
@@ -461,6 +467,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.puddles,
                 saved.fires,
                 saved.weather,
+                saved.falls,
                 saved.pending_cap_deaths,
                 saved.driver_bolts,
                 saved.launches,
@@ -504,6 +511,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             Vec::new(),
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -789,6 +797,17 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             "too many persisted enemies",
         ));
     }
+    let mut airborne: HashMap<_, _> = falls.iter().map(|f| (f.id, f)).collect();
+    if airborne.len() != falls.len()
+        || pending_cap_deaths
+            .iter()
+            .any(|id| airborne.contains_key(id))
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "duplicate unit lifecycle record",
+        ));
+    }
     let mut enemy_ids = HashSet::new();
     let mut enemies = Vec::with_capacity(saved_enemies.len());
     for mut enemy in saved_enemies {
@@ -798,7 +817,8 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         // Validate this carrier and its passengers together. An invalid
         // subtree cannot reserve an ID, or mask a subsequent valid unit.
         let mut candidate_ids = HashSet::new();
-        let valid = enemy.id > 0
+        let falling = airborne.get(&enemy.id).is_some_and(|row| row.valid(&enemy));
+        let valid = (enemy.id > 0 || (falling && enemy.spawned_by_core && enemy.id != 0))
             && candidate_ids.insert(enemy.id)
             && enemy.x.is_finite()
             && enemy.y.is_finite()
@@ -808,9 +828,9 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && enemy.velocity_x.is_finite()
             && enemy.velocity_y.is_finite()
             && enemy.health.is_finite()
-            && (0.0..=spec.health).contains(&enemy.health)
+            && (falling || (0.0..=spec.health).contains(&enemy.health))
             && enemy.shield.is_finite()
-            && (0.0..=1_000_000.0).contains(&enemy.shield)
+            && (if falling { -1_000_000. } else { 0. }..=1_000_000.0).contains(&enemy.shield)
             && enemy.elevation.is_finite()
             && (0.0..=1.0).contains(&enemy.elevation)
             && enemy.attack_reload.is_finite()
@@ -829,6 +849,9 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             warn!("Ignored invalid persisted enemy {}", enemy.id);
             continue;
         }
+        if falling {
+            airborne.remove(&enemy.id);
+        }
         enemy_ids.extend(candidate_ids);
         enemy.entity_class = spec.entity_class;
         enemy.move_speed = spec.speed;
@@ -836,6 +859,12 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         enemy.attack_reload_time = spec.attack_reload;
         enemy.attack_range = spec.attack_range;
         enemies.push(enemy);
+    }
+    if !airborne.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "missing or invalid falling aircraft",
+        ));
     }
     if !pending_cap_deaths.is_empty() {
         let mut eligible: HashSet<_> = enemies
@@ -1029,6 +1058,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         puddles: saved_puddles,
         fires: saved_fires,
         weather: saved_weather,
+        falls,
         pending_cap_deaths,
         driver_bolts,
         launches,
@@ -1166,7 +1196,7 @@ pub trait CorePersistenceSource {
 
 impl CorePersistenceSource for &DynamicWorld {
     fn unit_order(&self) -> Option<Vec<i32>> {
-        Some(self.active_unit_ids())
+        Some(self.unit_group_order.lock().clone())
     }
     fn driver_bolts(&self) -> Vec<crate::network::combat::bolts::Saved> {
         crate::network::combat::bolts::capture(self)
@@ -1249,15 +1279,8 @@ pub fn snapshot_persisted_world(
     snapshot.sort_unstable_by_key(|tile| tile.position);
     // Startup registers the units in file order. The group swaps its last
     // member into a removed slot, so sorting by ID changes targeting ties.
-    let order = cores.unit_order().unwrap_or_else(|| {
-        let mut ids: Vec<_> = enemies.iter().map(|enemy| *enemy.key()).collect();
-        ids.sort_unstable();
-        ids
-    });
-    let enemy_snapshot = order
-        .into_iter()
-        .filter_map(|id| enemies.get(&id).map(|unit| unit.value().clone()))
-        .collect();
+    let order = cores.unit_order().unwrap_or_default();
+    let enemy_snapshot = crate::network::combat::saved_bodies(state, enemies, order);
     let mut base_building_health: Vec<_> = base_buildings
         .iter()
         .filter_map(|building| {
@@ -1356,6 +1379,14 @@ pub fn snapshot_persisted_world(
         puddles: puddle_snapshot,
         fires: puddles.fire_snapshot(),
         weather: Some(state.extras.weather.read().clone()),
+        falls: state
+            .extras
+            .destruction
+            .lock()
+            .wrecks
+            .iter()
+            .map(|w| w.flight())
+            .collect(),
         pending_cap_deaths: state.extras.pending_cap_deaths.lock().clone(),
         driver_bolts: cores.driver_bolts(),
         launches: state.extras.launches.lock().clone(),
