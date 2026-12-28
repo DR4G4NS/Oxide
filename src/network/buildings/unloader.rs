@@ -18,6 +18,44 @@ use serde::{Deserialize, Serialize};
 pub struct Unloader {
     last: i16,
     ports: Vec<Age>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) proximity: Option<Vec<i32>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    excluded: Vec<i32>,
+}
+
+/// A disabled core cannot enter the list of providers. A subsequent
+/// rule edit affects canUnload on existing providers, but does not add
+/// excluded buildings until the next proximity notification.
+pub(super) fn refresh(world: &DynamicWorld, tile: &DynamicTile, order: Vec<i32>) {
+    let mut excluded = Vec::new();
+    if !world.wave_rules.read_recursive().allow_core_unloaders {
+        for &pos in &order {
+            let other = world.tiles.get(&pos).map(|b| b.clone());
+            let linked = other
+                .as_ref()
+                .is_some_and(|b| storage_linked_to_core(world, b));
+            if linked
+                || crate::network::world::core_team_at_position(world, pos) == Some(tile.team)
+                || other.is_some_and(|b| matches!(b.block, 339..=344))
+            {
+                excluded.push(pos);
+            }
+        }
+    }
+    if let Some(mut current) = world
+        .tiles
+        .get_mut(&tile.position)
+        .filter(|b| b.block == 270 && b.team == tile.team && b.generation == tile.generation)
+    {
+        let mut data = match current.building_data.take().map(|b| *b) {
+            Some(BuildingData::Unloader(data)) => data,
+            _ => Unloader::default(),
+        };
+        data.proximity = Some(order);
+        data.excluded = excluded;
+        current.building_data = Some(Box::new(BuildingData::Unloader(data)));
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -274,6 +312,21 @@ impl Unloader {
     pub(crate) fn valid(&self, block: i16) -> bool {
         block == 270
             && (0..22).contains(&self.last)
+            && self.proximity.as_ref().is_none_or(|order| {
+                order.len() <= 4
+                    && order
+                        .iter()
+                        .enumerate()
+                        .all(|(i, p)| !order[..i].contains(p))
+            })
+            && self.excluded.len() <= 4
+            && self.excluded.iter().enumerate().all(|(i, p)| {
+                !self.excluded[..i].contains(p)
+                    && self
+                        .proximity
+                        .as_ref()
+                        .is_some_and(|order| order.contains(p))
+            })
             && self.ports.len() <= 4
             && self.ports.iter().all(|age| age.wait < i32::MAX as u32)
     }
@@ -281,6 +334,7 @@ impl Unloader {
     fn step(&mut self, world: &DynamicWorld, t: &DynamicTile, timer: &mut f32, speed: f32) {
         let mut ports: Vec<_> = router::neighbors(world, t)
             .into_iter()
+            .filter(|(pos, _)| !self.excluded.contains(pos))
             .filter_map(|(pos, block)| Port::observe(world, t, pos, block))
             .collect();
         if ports.len() == self.ports.len()
@@ -298,6 +352,13 @@ impl Unloader {
             for (p, old) in ports.iter_mut().zip(&self.ports) {
                 p.age.wait = old.wait;
             }
+        } else if let Some(order) = &self.proximity {
+            ports.sort_by_key(|p| {
+                order
+                    .iter()
+                    .position(|&id| id == p.position())
+                    .unwrap_or(usize::MAX)
+            });
         }
         if ports.len() >= 2 {
             if let Some(item) = select(world, t, &mut ports, self.last) {

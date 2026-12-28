@@ -43,6 +43,9 @@ impl Router {
             })
     }
     pub(crate) fn uninitialized(tile: &DynamicTile) -> bool {
+        if tile.block == 270 {
+            return !matches!(tile.building_data.as_deref(), Some(BuildingData::Unloader(u)) if u.proximity.is_some());
+        }
         Self::tracks(tile.block)
             && !matches!(
                 tile.building_data.as_deref(),
@@ -200,6 +203,7 @@ pub(crate) fn neighbors(world: &DynamicWorld, t: &DynamicTile) -> Vec<(i32, i16)
     let mut orders = edge_buildings(world, t);
     let proximity = match t.building_data.as_deref() {
         Some(BuildingData::Router(r)) => r.proximity.as_deref().unwrap_or_default(),
+        Some(BuildingData::Unloader(u)) => u.proximity.as_deref().unwrap_or_default(),
         _ => &[],
     };
     orders.sort_by_key(|&(n, p, _)| {

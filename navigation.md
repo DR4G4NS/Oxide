@@ -386,7 +386,13 @@ and lead after every instruction, including discards and refused moves.
 [CheckUnloader](tools/inspect/CheckUnloader.java) samples four standard
 layouts and two campaign layouts over 960 ticks each. The latter withdraw
 172 items from a core and a linked container. Each withdrawal reduces
-the net balance without changing raw production.
+the net balance without changing raw production. Another 1,920 updates
+compare direct and linked access with the Serpulo and directional
+unloaders. Enabling core access takes effect for previously excluded
+providers on the next proximity update. Disabling it stops withdrawals
+immediately. The Serpulo unloaders move 83 items each, the directional
+ones zero. The fixture also reloads the JSON building state four times
+per layout and checks 16 periodic block snapshots.
 
 [TraceProduction](tools/inspect/TraceProduction.java) reads the official
 production counters and records item and liquid unlock events. The drills,
@@ -454,6 +460,10 @@ the source disabled. After 360 ticks the same clients check a payload
 unloader holding 40 water and a disabled receiver holding the other 48
 from the original container. Each client also waits for a periodic
 snapshot of the vaults and mass driver.
+For the access check one peer connects before the operator enables
+`allowCoreUnloaders`, the other afterwards. The new wall touches only
+the unloader fed through a container. After more than 360 ticks both
+clients must see one copper there and zero at the direct outlet.
 [CheckSeparators](tools/inspect/CheckSeparators.java) checks the production
 counters for all 22 items in ten of its 20 cases across both separator
 types. Sending a stored item after it was produced cannot count it twice.

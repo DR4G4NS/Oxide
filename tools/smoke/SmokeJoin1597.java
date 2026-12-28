@@ -807,7 +807,9 @@ public final class SmokeJoin1597 {
         int prior = -1, samples, north, south, rate, sent, delivered, sources, disposal;
         static final int conduit = 104 << 16 | 122, sink = 105 << 16 | 122, beam = 124 << 16 | 122;
         static final int unloader = 112 << 16 | 122, outlet = 110 << 16 | 122;
-        static final int[] modules = {conduit, sink, beam, unloader, outlet};
+        static final int direct = 36 << 16 | 100, linked = 46 << 16 | 101;
+        static final int[] modules = {conduit, sink, beam, unloader, outlet, direct, linked};
+        float ruleAt = Float.NaN;
         static final int completeFlow = (1 << modules.length) - 1;
         int flow;
         float residual;
@@ -824,6 +826,14 @@ public final class SmokeJoin1597 {
         RouterTrace(boolean requester) { this.requester = requester; }
 
         void predict(arc.net.Connection connection) {
+            if (Vars.state.rules.allowCoreUnloaders != requester)
+                throw new AssertionError("initial unloader permission");
+            if (requester) ruleAt = 0;
+            for (int pos : new int[]{direct, linked}) {
+                var receiver = Vars.world.build(pos);
+                if (receiver == null || receiver.block.id != 266 || receiver.enabled || receiver.items.any())
+                    throw new AssertionError("initial receiver at " + pos);
+            }
             for (int pos : new int[]{own, foreign}) {
                 var building = Vars.world.build(pos);
                 if (building == null || building.block.id != 431 || !building.enabled ||
@@ -837,6 +847,16 @@ public final class SmokeJoin1597 {
                 building.configured(null, false);
                 if (building.enabled) throw new AssertionError("prediction was not applied");
             }
+        }
+
+        void rules(mindustry.gen.SetRulesCallPacket packet) {
+            packet.handled();
+            if (requester || !packet.rules.allowCoreUnloaders || !Float.isNaN(ruleAt)) {
+                failure = new AssertionError("unexpected unloader rule update");
+                done.countDown();
+                return;
+            }
+            ruleAt = elapsed;
         }
 
         void correction(mindustry.gen.TileConfigCallPacket packet) {
@@ -915,6 +935,14 @@ public final class SmokeJoin1597 {
                                 !Vars.world.build(foreign).enabled)
                             throw new AssertionError("switch state changed after convergence");
                         switchChecked = true;
+                        continue;
+                    }
+                    if ((pos == direct || pos == linked) && elapsed - ruleAt > 360 && elapsed - correctedAt > 360) {
+                        int expected = pos == direct ? 0 : 1;
+                        if (block.id != 266 || build.enabled || build.items.total() != expected ||
+                                build.items.get(mindustry.content.Items.copper) != expected)
+                            throw new AssertionError("unloader receiver " + pos + " items=" + build.items);
+                        flow |= pos == direct ? 32 : 64;
                         continue;
                     }
                     if ((pos & 65535) == 122 && elapsed - correctedAt > 360) {
@@ -1033,6 +1061,8 @@ public final class SmokeJoin1597 {
                 + " rays=3 water=120 slag=" + residual + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK unloader client=" + Version.buildString()
                 + " water=40/48 ticks=" + (elapsed - correctedAt));
+            System.out.println("SMOKE_OK access client=" + Version.buildString()
+                + " direct=0 linked=1 ticks=" + (elapsed - ruleAt));
             System.out.println("SMOKE_OK disposal client=" + Version.buildString()
                 + " hot=9990 cold=10000 slag=10 ticks=" + elapsed);
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
@@ -1449,6 +1479,8 @@ public final class SmokeJoin1597 {
                     campaign.message(object);
                 } else if (campaign!=null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
                     campaign.edit(rpc);
+                } else if (router != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
+                    router.rules(rpc);
                 } else if (trace != null && object instanceof mindustry.gen.SetRulesCallPacket rpc) {
                     rpc.handled();
                     trace.check(rpc.rules);

@@ -3,6 +3,8 @@ import java.nio.file.*;
 import mindustry.Vars;
 import mindustry.core.Version;
 import mindustry.gen.Building;
+import mindustry.content.Items;
+import mindustry.world.blocks.distribution.DirectionalUnloader.DirectionalUnloaderBuild;
 import mindustry.world.blocks.distribution.Router.RouterBuild;
 import mindustry.world.blocks.storage.Unloader.UnloaderBuild;
 
@@ -64,6 +66,53 @@ public final class CheckUnloader {
         }
     }
 
+    static int permissions(Path dir)throws Exception{
+        int sent=0;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("unloader-rules.bin"))))){
+            for(int block:new int[]{270,278})for(boolean linked:new boolean[]{false,true}){
+                Vars.state.teams=new mindustry.game.Teams();
+                Vars.state.rules.sector=null;
+                Vars.state.rules.allowCoreUnloaders=false;
+                Vars.world.resize(32,32).fill();
+                var t=CheckDucts.place(block,0,0,0);
+                var west=CheckDucts.place(linked?345:339,2,2,0);
+                if(linked && CheckDucts.place(339,2,4,0).items!=west.items)
+                    throw new AssertionError("unlinked storage");
+                var receiver=CheckDucts.place(266,0,1,0);
+                if(t instanceof UnloaderBuild u)u.sortItem=Items.copper;
+                else ((DirectionalUnloaderBuild)t).unloadItem=Items.copper;
+                west.items.set(Items.copper,300);
+                var delta=new CheckCampaign.Deltas(CheckCampaign.sector("serpulo-170"));
+                for(int tick=1;tick<=480;tick++){
+                    Vars.state.rules.allowCoreUnloaders=in.readBoolean();
+                    switch(tick){
+                        case 100,270,390 -> CheckDucts.place(216,1,1,0);
+                        case 200,320 -> {
+                            var wall=Vars.world.tile(16,17);
+                            wall.build.removeFromProximity();
+                            wall.setAir();
+                        }
+                    }
+                    arc.util.Time.delta=1;
+                    arc.util.Time.time++;
+                    arc.util.Time.setInternalTime(arc.util.Time.time);
+                    CheckDucts.block((RouterBuild)receiver,t,true);
+                    t.update();
+                    var context="id="+block+" linked="+linked+" tick="+tick;
+                    float timer=t instanceof UnloaderBuild u?u.unloadTimer:((DirectionalUnloaderBuild)t).unloadTimer;
+                    CheckTerrain.equal(context+" timer",in.readFloat(),timer);
+                    CheckLogicControl.equal(context+" received",in.readInt(),receiver.items.get(Items.copper));
+                    CheckLogicControl.equal(context+" core",in.readInt(),west.items.get(Items.copper));
+                    delta.compare(in,Items.copper,context);
+                    CheckDucts.check(in,t,tick);
+                    sent+=receiver.items.get(Items.copper);
+                }
+            }
+            if(in.read()!=-1)throw new AssertionError("trailing permissions");
+        }
+        return sent;
+    }
+
     public static void main(String[] args)throws Exception{
         Version.init();
         CheckTerrain.init();
@@ -71,6 +120,7 @@ public final class CheckUnloader {
             for(int mode=0;mode<6;mode++)run(in,mode);
             if(in.read()!=-1)throw new AssertionError("trailing unloader data");
         }
-        System.out.println("OK unloader build="+Version.buildString()+" ticks="+ticks+" campaign="+campaign+" taken="+taken);
+        System.out.println("OK unloader build="+Version.buildString()+" ticks="+ticks+" campaign="+campaign+" taken="+taken+
+            " permissions=1920 sent="+permissions(Path.of(args[0])));
     }
 }

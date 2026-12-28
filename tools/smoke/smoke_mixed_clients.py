@@ -23,6 +23,19 @@ def main():
     if args.mode == "survival":
         # Each vault touches the router and neither touches the item source.
         tile = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())["tiles"][0]
+        # The Nucleus spans x=38..42. Both unloaders start with blocked
+        # core access. Only the linked one touches the wall at (45,100)
+        # that the second client will build after the rule is enabled.
+        world["rules_json"] = json.dumps(dict(waves=True, waveTimer=True, allowCoreUnloaders=False))
+        for x, y, block in [(37, 100, 270), (36, 100, 266),
+                            (43, 101, 345), (45, 101, 270), (46, 101, 266)]:
+            size = 2 if block == 345 else 1
+            cells = [((x + i) << 16) | (y + j) for i in range(size) for j in range(size)]
+            world["tiles"].append(dict(
+                tile, position=(x << 16) | y, block=block, occupied=cells,
+                inventory=[], power_links=[], enabled=block != 266, health=10.0,
+                config=[5, 0, 0, 0] if block == 270 else [0],
+            ))
         for x, y, block, radius in [(69, 100, 412, 0), (70, 100, 266, 0),
                                      (71, 98, 346, 1), (71, 102, 346, 1)]:
             cells = [((x + i) << 16) | (y + j) for i in range(-radius, radius+1)
@@ -121,10 +134,14 @@ def main():
     previous, previous_log, previous_build = clients["previous"]
     current, current_log, current_build = clients["target"]
     try:
-        with running(command, trial / "server.log") as server:
+        with running(command, trial / "server.log", console=args.mode == "survival") as server:
             wait_ready(server, trial / "server.log", "Headless Console Ready")
             with running(previous, previous_log) as first:
                 wait_ready(first, previous_log, f"MIXED_READY {previous_build}")
+                if args.mode == "survival":
+                    server.stdin.write(b"rules add allowCoreUnloaders true\n")
+                    server.stdin.flush()
+                    wait_ready(server, trial / "server.log", "Updated global rule 'allowCoreUnloaders'")
                 with running(current, current_log) as second:
                     if second.wait(timeout=55) or first.wait(timeout=20):
                         raise RuntimeError("client failed")
@@ -153,6 +170,8 @@ def main():
                     raise RuntimeError(f"missing pressure and power trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK unloader client={build} water=40/48 " not in text:
                     raise RuntimeError(f"missing container transfer trace for {build}")
+                if args.mode == "survival" and f"SMOKE_OK access client={build} direct=0 linked=1 " not in text:
+                    raise RuntimeError(f"missing core access trace for {build}")
                 print(text.strip())
     except Exception:
         for path in trial.glob("*.log"):

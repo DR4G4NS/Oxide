@@ -1,7 +1,7 @@
 //! Building.updateProximity builds a set of existing peers, while a new
 //! neighbour appends itself to each older building's ordered list. A port
 //! that merely stopped accepting items keeps its place in that list.
-use super::{edge_buildings, edge_offsets, Router};
+use super::{super::unloader, edge_buildings, edge_offsets, Router};
 use crate::network::world::{BuildingIdentity, DynamicTile, DynamicWorld};
 
 /// Java uses Object.hashCode for buildings. An MSAV carries no JVM object
@@ -37,6 +37,9 @@ pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Opt
         .collect::<Vec<_>>();
     peers.sort_unstable();
     let order = peers.into_iter().map(|(_, p)| p).collect();
+    if tile.block == 270 {
+        return unloader::refresh(world, tile, order);
+    }
     if let Some(mut current) = world
         .tiles
         .get_mut(&tile.position)
@@ -47,7 +50,7 @@ pub(crate) fn initialize(world: &DynamicWorld, tile: &DynamicTile, removing: Opt
 }
 
 pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u8>) {
-    if team.is_some() && Router::tracks(block) {
+    if team.is_some() && (block == 270 || Router::tracks(block)) {
         if let Some(tile) = world
             .tiles
             .get(&pos)
@@ -57,8 +60,8 @@ pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u
             initialize(world, &tile, None);
         }
     }
-    // Only update adjacent routers. Removing and placing the same payload
-    // is a new attachment even when the building keeps its generation.
+    // A removed payload placed again is a new attachment to adjacent
+    // routers and unloaders, even if it keeps the same generation.
     for (dx, dy) in edge_offsets(block) {
         let x = (pos >> 16) + dx;
         let y = i32::from(pos as i16) + dy;
@@ -73,7 +76,7 @@ pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u
         let Some(mut peer) = world
             .tiles
             .get_mut(&center)
-            .filter(|b| Router::tracks(b.block))
+            .filter(|b| b.block == 270 || Router::tracks(b.block))
         else {
             continue;
         };
@@ -86,6 +89,18 @@ pub(crate) fn changed(world: &DynamicWorld, pos: i32, block: i16, team: Option<u
             continue;
         }
         let append = Some(peer.team) == team;
+        if peer.block == 270 {
+            let tile = peer.clone();
+            drop(peer);
+            if append {
+                let order = super::neighbors(world, &tile)
+                    .into_iter()
+                    .map(|(p, _)| p)
+                    .collect();
+                unloader::refresh(world, &tile, order);
+            }
+            continue;
+        }
         if let Some(order) = &mut Router::on(&mut peer).proximity {
             if append {
                 if !order.contains(&pos) {
