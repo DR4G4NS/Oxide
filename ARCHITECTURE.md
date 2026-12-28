@@ -46,6 +46,13 @@ The physics pass records unit positions and displacements. Turrets use that disp
 
 Falling aircraft leave target selection on death but retain a slot in the unit group until impact. [The unit pass](src/network/combat/destruction/wrecks.rs) visits wrecks alongside command and logic controllers. When a body lands, the last member takes its slot and acts immediately. [CheckWreckCombat](tools/inspect/CheckWreckCombat.java) checks the resulting damage, shields, projectile order and random state through overlapping descents.
 
+[Unit limits](src/network/combat/limits.rs) apply once in native insertion
+order. An excess unit remains readable until the next application turn,
+even when play is paused. The first checkpoint can precede that turn.
+Revision 15 stores the pending IDs separately so a restart never reruns
+the cap check on a formation admitted under earlier rules. Team counts
+include active core avatars and carried units through the carrier's impact.
+
 ## Time and persistence
 
 The world loop advances [SimulationClock](src/state/clock.rs) only for active simulation frames. It records gameplay ticks separately from the timer clock. The wall-clock scheduler and the dashboard's counters do not supply either gameplay value. Pauses reset the frame baseline so the next update excludes time spent waiting. The one-second headless frame count also runs while paused. The TPS byte in `StateSnapshot` reports the last completed window, capped at 255.

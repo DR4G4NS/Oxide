@@ -41,15 +41,33 @@ pub(crate) fn native_caps(w: &DynamicWorld, out: &dyn FrameEmit) -> bool {
         let count = counts.entry((team, kind)).or_insert(0);
         if *count >= cap && !exempt {
             notify(out, UNIT_CAP_DEATH_PACKET_ID, id);
-            excess.push(Posted {
-                id,
-                destroyed: false,
-            });
+            excess.push(id);
         } else {
             *count += 1;
         }
     }
-    finish(w, out, excess)
+    if excess.is_empty() {
+        return false;
+    }
+    w.game_state.extras.pending_cap_deaths.lock().extend(excess);
+    true
+}
+
+/// The map reader and the first world stream still contain these units.
+/// Drain once, including when gameplay starts paused. A changed cap must
+/// not cancel prior add failures or evict previously admitted units.
+pub(crate) fn drain_cap_deaths(w: &DynamicWorld, out: &dyn FrameEmit) -> bool {
+    let ids = std::mem::take(&mut *w.game_state.extras.pending_cap_deaths.lock());
+    if ids.is_empty() {
+        return false;
+    }
+    for id in ids {
+        destroy(w, out, id);
+    }
+    refresh_hostiles(w);
+    w.persistence_dirty
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    true
 }
 
 /// The regular-unit pass already has a stable order. Core avatars are

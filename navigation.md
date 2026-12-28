@@ -487,8 +487,12 @@ Use `cargo test --locked --lib duplicate_native_ids -- --test-threads=1`.
 
 [CheckUnitLimits](tools/inspect/CheckUnitLimits.java) loads 1,692 units in
 12 native saves. It compares team caps, the order of 828 cap removals,
-the surviving IDs, destruction counts and reliable packet bytes. A JSON
-checkpoint keeps existing formations when a rule changes. Another 620
+the surviving IDs, destruction counts and reliable packet bytes. Nine
+additional MSAV fixtures from versions 4 through 11 compare the units still
+present immediately after the read, before callbacks run. Eight use a
+synthetic null stack item which causes a Java exception on destruction.
+Oxide treats the empty stack as inert. A JSON checkpoint preserves
+posted removals and keeps existing formations when a rule changes. Another 620
 cases put stationary and moving bodies in ten environments, including
 120 player avatars. The check drains posted calls, compares death shots,
 secondary units, puddles and the next random value.

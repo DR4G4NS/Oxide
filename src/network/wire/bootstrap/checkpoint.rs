@@ -184,6 +184,7 @@ fn restore(
                 .fetch_max(entry.id + 1, Ordering::Relaxed);
         }
         *world.game_state.extras.launches.lock() = loaded.launches;
+        *world.game_state.extras.pending_cap_deaths.lock() = loaded.pending_cap_deaths;
         crate::network::combat::bolts::restore_driver_bolts(world, loaded.driver_bolts);
         world.restore_payload_ids();
         world.restore_assembler_drones(loaded.assembler_drones);

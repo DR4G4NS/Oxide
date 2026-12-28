@@ -214,11 +214,24 @@ fn native_add_enforces_caps_once_but_checkpoint_restores_existing_units() {
     let initial = w.active_unit_ids();
     let native = msav_roundtrip::save_msav_world(&w).unwrap();
     let hosted = boot(&save, &native);
-    assert_eq!(hosted.active_unit_ids(), initial[..4]);
+    let drain = |w: &DynamicWorld| {
+        crate::network::combat::limits::drain_cap_deaths(w, &crate::network::outbound::NOOP)
+    };
+    assert_eq!(hosted.active_unit_ids(), initial);
+    let pending = checkpoint(&hosted);
+    let interrupted = boot(&pending, &native);
+    fs::remove_file(pending).unwrap();
+    for w in [&hosted, &interrupted] {
+        assert_eq!(w.active_unit_ids(), initial);
+        assert!(drain(w));
+        assert_eq!(w.active_unit_ids(), initial[..4]);
+        assert!(!drain(w));
+    }
     hosted.wave_rules.write().unit_cap = 0;
     let json = checkpoint(&hosted);
     let restored = boot(&json, &native);
     assert_eq!(restored.wave_rules.read().unit_cap, 0);
+    assert!(!drain(&restored));
     assert_eq!(restored.active_unit_ids(), initial[..4]);
     fs::remove_file(json).unwrap();
     let store = WorldStore::new(restored);
@@ -233,6 +246,8 @@ fn native_add_enforces_caps_once_but_checkpoint_restores_existing_units() {
         None,
     )
     .unwrap();
+    assert_eq!(store.load().active_unit_ids(), initial);
+    assert!(drain(&store.load()));
     assert_eq!(store.load().active_unit_ids(), initial[..4]);
     fs::remove_dir_all(dir).unwrap();
 }

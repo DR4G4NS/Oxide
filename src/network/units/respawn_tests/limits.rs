@@ -140,6 +140,10 @@ fn native_caps_apply_at_add_in_original_order_and_leave_old_formations_intact() 
         }
         let out = Deaths::default();
         let changed = limits::native_caps(&live, &out);
+        assert_eq!(live.active_unit_ids().len(), before);
+        data.write_i(before as i32).unwrap();
+        assert_eq!(changed, limits::drain_cap_deaths(&live, &out));
+        assert!(!limits::drain_cap_deaths(&live, &out));
         let killed = out.write(&mut data);
         let after = live.active_unit_ids();
         assert_eq!(before, after.len() + killed);
@@ -174,6 +178,51 @@ fn native_caps_apply_at_add_in_original_order_and_leave_old_formations_intact() 
     assert_eq!(total, 828);
     if let Some(dir) = root {
         fs::write(dir.join("caps.bin"), data).unwrap();
+    }
+}
+
+#[test]
+fn legacy_add_keeps_the_entity_readable_until_the_posted_turn() {
+    let root = std::env::var_os("OXIDE_LIMIT_FIXTURES").map(PathBuf::from);
+    let mut data = Vec::new();
+    for label in [
+        "v4",
+        "v5",
+        "v6",
+        "v7",
+        "v8",
+        "v9",
+        "v10",
+        "v11",
+        "v5-archipelago-poly",
+    ] {
+        let bytes = fs::read(format!("tests/fixtures/msav-world-entities/{label}.msav")).unwrap();
+        let w = load_msav_world(&bytes, label).unwrap();
+        let excess = limits::native_caps(&w, &NOOP);
+        assert_eq!(excess, label != "v5-archipelago-poly", "{label}");
+        let ids = w.active_unit_ids();
+        assert_eq!(ids.len(), 1);
+        {
+            let u = w.enemies.get(&ids[0]).unwrap();
+            data.write_b(u.entity_class).unwrap();
+            data.write_s(u.unit_type).unwrap();
+            data.write_b(u.team).unwrap();
+            data.write_f(u.health).unwrap();
+            data.write_bool(u.spawned_by_core).unwrap();
+            data.write_bool(excess).unwrap();
+        }
+        assert_eq!(
+            *w.game_state.extras.pending_cap_deaths.lock(),
+            if excess { ids } else { vec![] }
+        );
+        assert_eq!(limits::drain_cap_deaths(&w, &NOOP), excess);
+        assert_eq!(w.active_unit_ids().len(), usize::from(!excess));
+        if let Some(dir) = &root {
+            fs::write(dir.join(format!("legacy-{label}.msav")), bytes).unwrap();
+        }
+    }
+    if let Some(dir) = root {
+        fs::write(dir.join("legacy.bin"), data).unwrap();
     }
 }
 

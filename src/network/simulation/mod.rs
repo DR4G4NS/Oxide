@@ -589,6 +589,7 @@ pub fn spawn_world_simulation(
             // Rules.pvpAutoPause: pause while waiting for players of both
             // teams, resume as soon as a second team joins. Runs before the
             // is_active gate so the paused world can still be evaluated.
+            crate::network::combat::limits::drain_cap_deaths(&world, &connections);
             update_pvp_auto_pause(&world);
             campaign::discoveries(&world, &connections);
             if world.game_state.is_hosting.load(Ordering::Acquire)

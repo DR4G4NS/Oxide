@@ -263,6 +263,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 puddles: Vec::new(),
                 fires: Vec::new(),
                 weather: None,
+                pending_cap_deaths: Vec::new(),
                 driver_bolts: Vec::new(),
                 launches: Vec::new(),
                 logic_random: None,
@@ -301,6 +302,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_puddles,
         saved_fires,
         saved_weather,
+        pending_cap_deaths,
         driver_bolts,
         launches,
         saved_random,
@@ -336,6 +338,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     .is_some_and(|order| order.len() > 256)
                 || saved.team_cores.len()
                     > (map_width.max(0) as usize).saturating_mul(map_height.max(0) as usize)
+                || saved.pending_cap_deaths.len() > saved.enemies.len()
                 || !crate::state::launch::Flight::valid_group(&saved.launches)
                 || saved.driver_bolts.len()
                     > (map_width.max(0) as usize).saturating_mul(map_height.max(0) as usize)
@@ -458,6 +461,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.puddles,
                 saved.fires,
                 saved.weather,
+                saved.pending_cap_deaths,
                 saved.driver_bolts,
                 saved.launches,
                 saved.logic_random,
@@ -500,6 +504,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             Vec::new(),
             None,
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             None,
@@ -832,6 +837,21 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         enemy.attack_range = spec.attack_range;
         enemies.push(enemy);
     }
+    if !pending_cap_deaths.is_empty() {
+        let mut eligible: HashSet<_> = enemies
+            .iter()
+            .filter(|u| {
+                !u.spawned_by_core && crate::game::unit_types::unit_type_use_unit_cap(u.unit_type)
+            })
+            .map(|u| u.id)
+            .collect();
+        if !pending_cap_deaths.iter().all(|id| eligible.remove(id)) {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "invalid pending unit removals",
+            ));
+        }
+    }
     info!("Loaded {} persisted enemies", enemies.len());
     if saved_players.len() > 1024 {
         return Err(Error::new(
@@ -1009,6 +1029,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         puddles: saved_puddles,
         fires: saved_fires,
         weather: saved_weather,
+        pending_cap_deaths,
         driver_bolts,
         launches,
         logic_random: saved_random,
@@ -1335,6 +1356,7 @@ pub fn snapshot_persisted_world(
         puddles: puddle_snapshot,
         fires: puddles.fire_snapshot(),
         weather: Some(state.extras.weather.read().clone()),
+        pending_cap_deaths: state.extras.pending_cap_deaths.lock().clone(),
         driver_bolts: cores.driver_bolts(),
         launches: state.extras.launches.lock().clone(),
         logic_random: Some(state.extras.rand_seeds()),

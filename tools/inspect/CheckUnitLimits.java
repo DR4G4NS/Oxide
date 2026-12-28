@@ -63,6 +63,7 @@ public final class CheckUnitLimits {
             for (int team : new int[]{1,2,5,6,255}) {
                 check("team "+team,in.readInt(),Units.getCap(Team.get(team)));
             }
+            check("before posted removals",in.readInt(),Groups.unit.size());
             bodies += compare(in,true);
             check("survivors",in.readUnsignedShort(),Groups.unit.size());
             for (var u : Groups.unit.copy()) {
@@ -117,6 +118,29 @@ public final class CheckUnitLimits {
             if (u.isAdded() != type.supportsEnv(flags)) throw new AssertionError(context+" live="+u.isAdded());
             cases++;
         }
+    }
+
+    static int legacy;
+    static void oldFrames(Path dir,DataInputStream in) throws Exception {
+        for(String label:new String[]{"v4","v5","v6","v7","v8","v9","v10","v11","v5-archipelago-poly"}){
+            context = "legacy "+label;
+            start();
+            CheckWorldSave.load(dir.resolve("legacy-"+label+".msav"));
+            check("readable",1,Groups.unit.size());
+            Unit u = Groups.unit.first();
+            check("class",in.readUnsignedByte(),u.classId());
+            check("kind",in.readShort(),u.type.id);
+            check("team",in.readUnsignedByte(),u.team.id);
+            CheckTerrain.equal(context+" health",in.readFloat(),u.health);
+            if(in.readBoolean()!=u.spawnedByCore || in.readBoolean()!=u.dead)
+                throw new AssertionError(context+" origin or death flag");
+            check("posted",u.dead?1:0,pending.size());
+            // These synthetic framing examples have a null stack item.
+            // Compare the load boundary only. Complete typed saves above
+            // exercise the posted callbacks through removal and statistics.
+            legacy++;
+        }
+        if(in.read()!=-1) throw new AssertionError("extra legacy data");
     }
 
     static int decisions, held;
@@ -209,8 +233,13 @@ public final class CheckUnitLimits {
             crew(dir,in);
         }
         check("landings",1,destroys-before);
+        int beforeLegacy = cap;
+        try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("legacy.bin"))))) {
+            oldFrames(dir,in);
+        }
+        check("legacy rejections",8,cap-beforeLegacy);
         System.out.println("OK unit limits build="+Version.buildString()+" saves=12 bodies="+bodies+" remaining="+remaining+
-            " over="+cap+" cases="+cases+" pilots="+pilots+" incompatible="+env+" destroyed="+before+
-            " requests="+decisions+" held="+held);
+            " over="+beforeLegacy+" cases="+cases+" pilots="+pilots+" incompatible="+env+" destroyed="+before+
+            " requests="+decisions+" held="+held+" legacy="+legacy);
     }
 }

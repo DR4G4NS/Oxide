@@ -453,6 +453,8 @@ pub struct PersistedWorld {
     pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) launches: Vec<crate::state::launch::Flight>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pending_cap_deaths: Vec<i32>,
     /// GlobalVars.rand words. Earlier checkpoints have no shared stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) logic_random: Option<(i64, i64)>,
@@ -786,6 +788,7 @@ pub struct LoadedWorld {
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
     pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
+    pub(crate) pending_cap_deaths: Vec<i32>,
     pub(crate) launches: Vec<crate::state::launch::Flight>,
     pub(crate) logic_random: Option<(i64, i64)>,
     pub(crate) terrain_seed: Option<i64>,

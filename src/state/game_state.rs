@@ -97,6 +97,8 @@ pub struct WorldExtras {
     pub(crate) terrain_seed: Mutex<Option<i64>>,
     pub(crate) campaign: Mutex<super::campaign::Campaign>,
     pub(crate) launches: Mutex<Vec<super::launch::Flight>>,
+    /// Unit.add schedules cap removals for the next application turn.
+    pub(crate) pending_cap_deaths: Mutex<Vec<i32>>,
     /// Each world owns the right to replace its checkpoint until a
     /// successful map switch retires it. An in-place restore advances it.
     pub(crate) save_epoch: Arc<Mutex<Option<u64>>>,
@@ -263,6 +265,7 @@ impl Default for WorldExtras {
             terrain_seed: Mutex::default(),
             campaign: Mutex::default(),
             launches: Mutex::default(),
+            pending_cap_deaths: Mutex::default(),
             save_epoch: Arc::new(Mutex::new(Some(0))),
             destruction: Mutex::default(),
             pending_regen: Mutex::default(),

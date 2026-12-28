@@ -23,6 +23,16 @@ and drops it. The official TCP reader closes that connection. The
 [registry comparison](tools/inspect/CheckIngress.java) covers the
 173 registered IDs of each profile.
 
+### Null items in old entity framing examples
+
+Eight [frozen examples](tests/fixtures/msav-world-entities/) use a Dagger
+with a null stack item and a team cap of zero. The JAR reads the unit
+and posts its removal, then throws in `Unit.destroy` on the null item.
+Oxide accepts the empty stack and completes the removal.
+[CheckUnitLimits](tools/inspect/CheckUnitLimits.java) compares those
+examples at the read boundary and exercises the complete lifecycle
+on 12 saves with initialized stacks.
+
 ### Router identity across processes
 
 [CheckProximity](tools/inspect/CheckProximity.java) compares each output after
