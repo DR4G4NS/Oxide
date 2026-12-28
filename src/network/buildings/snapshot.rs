@@ -1011,24 +1011,8 @@ pub fn encode_construct_build_sync(
     output: &mut Vec<u8>,
     tile: &DynamicTile,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-
     encode_simple_wall_sync(output, tile)?;
-    output.write_f(tile.production_progress.clamp(0.0, 1.0))?;
-    output.write_s(tile.stored_item.max(0))?;
-    output.write_s(i16::try_from(tile.stored_amount).unwrap_or(0))?;
-    if tile.payload_accum.is_empty() {
-        output.write_b(255)?;
-    } else {
-        let count = (tile.payload_accum.len() / 3).min(127);
-        output.write_b(u8::try_from(count).unwrap_or(0))?;
-        for chunk in tile.payload_accum.chunks(3).take(count) {
-            output.write_f(chunk.first().copied().unwrap_or(0.0))?;
-            output.write_f(chunk.get(1).copied().unwrap_or(0.0))?;
-            output.write_i(chunk.get(2).copied().unwrap_or(0.0) as i32)?;
-        }
-    }
-    Ok(())
+    tile.write_site_ledger(output)
 }
 
 pub fn encode_basic_modules_sync(

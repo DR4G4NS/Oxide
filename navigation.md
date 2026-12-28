@@ -556,7 +556,12 @@ more than the remaining bill. The compared wall leaves 88 metaglass and
 [CheckSiteSensors](tools/inspect/CheckSiteSensors.java) runs identical
 world processors before and after the site. Both read its planned block
 and progress. Only the earlier processor sees the active demolition in
-48 of 96 updates. Run
+48 of 96 updates.
+[CheckSiteVersions](tools/inspect/CheckSiteVersions.java) reads 1,596
+revision 0 and 1 records covering 266 target buildings. It compares
+modern save and sync bytes, including 532 null and 84 empty arrays.
+A revision 0 material row has two floats. Revision 1 also has a signed
+balance. A missing previous block becomes air on a fresh read. Run
 `cargo test --locked --lib partial_build_tests:: -- --test-threads=1`.
 
 ### Projectiles and interceptions

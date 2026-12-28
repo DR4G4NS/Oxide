@@ -278,10 +278,18 @@ pub(crate) fn contribute(
     }
     let rules = world.wave_rules.read().clone();
     let rate = rules.build_speed_for(u.team).max(0.);
-    let active = world
+    let active = if let Some(t) = world
         .tiles
         .get(&p.position)
-        .is_some_and(|t| matches_plan(&t, u.team, p));
+        .filter(|t| matches_plan(t, u.team, p))
+    {
+        if t.site_has_no_ledger() {
+            return Progress::Blocked;
+        }
+        true
+    } else {
+        false
+    };
     if active {
         claim_idle(world, u.team, p.position, p.block);
     }

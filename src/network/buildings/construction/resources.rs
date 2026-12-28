@@ -44,6 +44,45 @@ pub(super) fn store(tile: &mut DynamicTile, rows: Vec<f32>, reverse: bool) {
 }
 
 impl DynamicTile {
+    pub(super) fn site_has_no_ledger(&self) -> bool {
+        matches!(
+            self.building_data.as_deref(),
+            Some(BuildingData::UninitializedConstruction)
+        )
+    }
+
+    /// Saves and block snapshots carry the same version 1 ledger.
+    pub(crate) fn write_site_ledger(&self, out: &mut Vec<u8>) -> std::io::Result<()> {
+        use crate::network::codec::Writes;
+        let current = i16::try_from(self.stored_amount).unwrap_or(0).max(0);
+        out.write_f(self.production_progress.clamp(0., 1.))?;
+        out.write_s(self.stored_item.max(0))?;
+        out.write_s(current)?;
+        let (rows, tail) = self.payload_accum.as_chunks::<3>();
+        if !tail.is_empty() || rows.len() > 127 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid construction rows",
+            ));
+        }
+        // A site from an old JSON checkpoint may have no stored balance.
+        // An initialized recipe with no costs has a count of zero.
+        if self.site_has_no_ledger()
+            || rows.is_empty()
+                && self.building_data.is_none()
+                && (current == 0 || !block_requirements(current).is_empty())
+        {
+            return out.write_b(255);
+        }
+        out.write_b(rows.len() as u8)?;
+        for &[fraction, total, left] in rows {
+            out.write_f(fraction)?;
+            out.write_f(total)?;
+            out.write_i(left as i32)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn actively_breaking(&self) -> bool {
         matches!(
             self.building_data.as_deref(),
@@ -70,11 +109,15 @@ pub(super) fn advance(
     increment: f32,
 ) -> Option<f32> {
     let reverse = pending.activity == super::BuildActivity::Deconstruct;
-    let (mut progress, mut rows) = world
-        .tiles
-        .get(&pending.position)
-        .filter(|t| is_construct_block(t.block) && t.stored_amount == i32::from(pending.block))
-        .map(|t| balances(&t, reverse))?;
+    let (mut progress, mut rows) = {
+        let tile = world.tiles.get(&pending.position).filter(|t| {
+            is_construct_block(t.block) && t.stored_amount == i32::from(pending.block)
+        })?;
+        if tile.site_has_no_ledger() {
+            return Some(tile.production_progress);
+        }
+        balances(&tile, reverse)
+    };
     if increment > 0. {
         if reverse {
             let amount = progress.min(increment);

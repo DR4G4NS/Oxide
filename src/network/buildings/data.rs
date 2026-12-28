@@ -21,6 +21,8 @@ pub enum BuildingData {
     /// Native ConstructBuild.read restores the ledger without the transient
     /// wasConstructing and activeDeconstruct flags.
     LoadedConstruction,
+    /// Absent accumulator arrays have a distinct native sentinel.
+    UninitializedConstruction,
     BuildTower(super::build_tower::Tower),
     Radar {
         power: f32,
@@ -240,6 +242,10 @@ impl DynamicTile {
                     | BuildingData::PausedDeconstruction
                     | BuildingData::LoadedConstruction,
                 ) => super::construction::is_construct_block(self.block),
+                Some(BuildingData::UninitializedConstruction) => {
+                    super::construction::is_construct_block(self.block)
+                        && self.payload_accum.is_empty()
+                }
                 Some(BuildingData::Incinerator { heat, efficiency }) => {
                     (0.0..=1.0).contains(efficiency)
                         && match self.block {

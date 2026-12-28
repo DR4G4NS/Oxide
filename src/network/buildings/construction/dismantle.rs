@@ -88,10 +88,13 @@ pub(super) fn player_step(
         let site = site_for_break(world, p.team, p.position, p.block, p.occupied.clone());
         materialize(world, &site);
     }
-    let (before, mut rows) = world
-        .tiles
-        .get(&p.position)
-        .map(|t| resources::balances(&t, true))?;
+    let (before, mut rows) = {
+        let t = world.tiles.get(&p.position)?;
+        if t.site_has_no_ledger() {
+            return Some(t.production_progress);
+        }
+        resources::balances(&t, true)
+    };
     let next = (before - amount).clamp(0., 1.);
     credit(
         world,
@@ -205,6 +208,9 @@ pub(super) fn advance(
         .as_ref()
         .filter(|t| is_construct_block(t.block) && t.team == u.team)
     {
+        if t.site_has_no_ledger() {
+            return Progress::Blocked;
+        }
         if let Ok(block) = i16::try_from(t.stored_amount) {
             work::claim_idle(world, u.team, pos, block);
         }

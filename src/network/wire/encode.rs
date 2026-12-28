@@ -296,7 +296,7 @@ pub(crate) fn encode_construct_block_snapshot_with_previous(
     data.write_s(target_block)?;
     let requirements = crate::game::content::block_requirements(target_block);
     if requirements.is_empty() {
-        data.write_b(255)?; // -1: null accumulator
+        data.write_b(0)?; // setConstruct initializes an empty array
     } else {
         data.write_b(u8::try_from(requirements.len()).unwrap_or(u8::MAX))?;
         let left = (1.0 - progress.clamp(0.0, 1.0)).max(0.0);

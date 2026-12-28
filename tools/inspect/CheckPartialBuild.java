@@ -231,6 +231,7 @@ public final class CheckPartialBuild {
         vacancies(dir,builder);
         siteMovement(dir);
         CheckSiteSensors.compare(dir,builder);
+        CheckSiteVersions.compare(dir);
         System.out.println("OK partial build ticks=481 remote break and resources campaign=5 refundSamples=1205");
     }
 }

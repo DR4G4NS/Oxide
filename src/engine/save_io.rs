@@ -1425,7 +1425,7 @@ fn write_building_tail(
     }
     match tile.block {
         228 | 229 | 239 => out.push(u8::from(tile.door_open)),
-        5..=20 => write_construct_build_tail(out, tile)?,
+        5..=20 => tile.write_site_ledger(out)?,
         244 => out.extend_from_slice(&tile.shield.to_be_bytes()),
         251 => out.extend_from_slice(&tile.production_progress.to_be_bytes()),
         384 | 385 => out.extend_from_slice(&tile.mass_driver_rotation.to_be_bytes()),
@@ -1447,50 +1447,46 @@ fn write_building_tail(
     Ok(())
 }
 
-fn write_construct_build_tail(
-    out: &mut Vec<u8>,
-    tile: &crate::network::world::DynamicTile,
-) -> std::io::Result<()> {
-    use crate::network::codec::Writes;
-    out.write_f(tile.production_progress)?;
-    out.write_s(tile.stored_item)?;
-    out.write_s(i16::try_from(tile.stored_amount).unwrap_or(0))?;
-    if tile.payload_accum.is_empty() {
-        out.write_b(-1i8 as u8)?;
-    } else {
-        let count = (tile.payload_accum.len() / 3).min(127);
-        out.write_b(count as u8)?;
-        for chunk in tile.payload_accum.chunks(3).take(count) {
-            out.write_f(chunk.first().copied().unwrap_or(0.0))?;
-            out.write_f(chunk.get(1).copied().unwrap_or(0.0))?;
-            out.write_i(chunk.get(2).copied().unwrap_or(0.0) as i32)?;
-        }
-    }
-    Ok(())
-}
-
 fn apply_construct_build_tail(
     tile: &mut crate::network::world::DynamicTile,
     extra: &[u8],
+    revision: u8,
     ids: &EntityContent,
 ) -> std::io::Result<()> {
-    use crate::network::codec::Reads;
+    use crate::network::{buildings::data::BuildingData, codec::Reads};
+    let invalid = || Error::new(ErrorKind::InvalidData, "invalid construction ledger");
     let mut cursor = std::io::Cursor::new(extra);
-    tile.production_progress = cursor.read_f().unwrap_or(0.0);
-    tile.building_data = Some(Box::new(
-        crate::network::buildings::data::BuildingData::LoadedConstruction,
-    ));
-    tile.stored_item = ids.block(cursor.read_s().unwrap_or(-1))?;
-    tile.stored_amount = i32::from(ids.block(cursor.read_s().unwrap_or(0))?);
-    let count = cursor.read_b().unwrap_or(0xFF) as i8;
-    tile.payload_accum.clear();
-    if count >= 0 {
-        for _ in 0..count {
-            tile.payload_accum.push(cursor.read_f().unwrap_or(0.0));
-            tile.payload_accum.push(cursor.read_f().unwrap_or(0.0));
-            tile.payload_accum.push(cursor.read_i().unwrap_or(0) as f32);
-        }
+    let progress = cursor.read_f()?;
+    let previous = ids.block(cursor.read_s()?)?;
+    let current = ids.block(cursor.read_s()?)?;
+    let count = cursor.read_b()? as i8;
+    if !progress.is_finite() || count < -1 {
+        return Err(invalid());
     }
+    let mut rows = Vec::with_capacity(count.max(0) as usize * 3);
+    for _ in 0..count {
+        let fraction = cursor.read_f()?;
+        let total = cursor.read_f()?;
+        if !fraction.is_finite() || !total.is_finite() {
+            return Err(invalid());
+        }
+        // The old stream has pairs of floats. Each revision 1 row
+        // appends a signed integer, even when two requirements coincide.
+        let left = if revision == 0 { 0 } else { cursor.read_i()? };
+        rows.extend([fraction, total, left as f32]);
+    }
+    if cursor.position() != extra.len() as u64 {
+        return Err(invalid());
+    }
+    tile.production_progress = progress;
+    tile.stored_item = previous.max(0);
+    tile.stored_amount = i32::from(current.max(0));
+    tile.payload_accum = rows;
+    tile.building_data = Some(Box::new(if count < 0 {
+        BuildingData::UninitializedConstruction
+    } else {
+        BuildingData::LoadedConstruction
+    }));
     Ok(())
 }
 
@@ -1630,7 +1626,7 @@ pub(crate) fn read_saved_building_tail(
     if matches!(tile.block, 255 | 256) {
         return crate::network::combat::force::base::read_tail(tile, revision, extra);
     }
-    if extra.is_empty() && !matches!(tile.block, 249 | 315 | 316 | 323 | 324) {
+    if extra.is_empty() && !matches!(tile.block, 5..=20 | 249 | 315 | 316 | 323 | 324) {
         return Ok(());
     }
     if let Some(stats) = crate::game::turrets::turret(tile.block) {
@@ -1715,7 +1711,7 @@ pub(crate) fn read_saved_building_tail(
             tile.door_open = extra[0] != 0;
             Ok(())
         }
-        5..=20 => apply_construct_build_tail(tile, extra, ids),
+        5..=20 => apply_construct_build_tail(tile, extra, revision, ids),
         244 => {
             if extra.len() >= 4 {
                 tile.shield = f32::from_be_bytes(extra[..4].try_into().unwrap_or([0; 4]));
