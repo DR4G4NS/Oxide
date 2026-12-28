@@ -1482,7 +1482,7 @@ fn item_transfer_packets_match_exact_desktop_158_layouts() {
 }
 
 #[test]
-#[ignore = "developer fixture exporter for tools/VerifyProtocol158.java"]
+#[ignore = "developer fixture exporter for tools/smoke/VerifyProtocol158.java"]
 fn export_desktop_158_post_join_fixtures() {
     use crate::engine::world_stream::personalize_desktop_158_with_state;
 
@@ -1518,6 +1518,21 @@ fn export_desktop_158_post_join_fixtures() {
             1,
             60.0,
             0.0,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        output.join("world-160.bin"),
+        crate::engine::world_stream::personalize_current_with_state_mode(
+            include_bytes!("../../dummy_world.dat"),
+            session.id,
+            &session.name,
+            session.color,
+            (session.x, session.y),
+            1,
+            60.,
+            0.,
         )
         .unwrap(),
     )
@@ -1722,7 +1737,18 @@ fn export_desktop_158_post_join_fixtures() {
     driver.team = 1;
     driver.health = crate::game::content::block_health(402);
     driver.payload_rotation = 135.0;
-    driver.transport_progress = 45.0;
+    crate::network::buildings::payload::Motion {
+        launcher: Some(crate::network::buildings::payload::Launcher {
+            angle: 135.,
+            phase: crate::network::buildings::driver::SHOOTING,
+            charge: 45.,
+            loaded: true,
+            charging: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .store(&mut driver);
     driver.payload = conveyor.payload.clone();
     let mut driver_sync = Vec::new();
     encode_payload_mass_driver_sync(
@@ -1833,34 +1859,48 @@ fn export_desktop_158_post_join_fixtures() {
         373, 374, 386, 387, 388, 389, 390, 391, 427, 428, 434, 437, 441,
     ];
 
-    let mut large_codecs = Vec::new();
-    large_codecs
-        .write_s(i16::try_from(NEW_LARGE_CODEC_RECIPES.len()).unwrap())
-        .unwrap();
-    for block in NEW_LARGE_CODEC_RECIPES {
-        let position = ((70 + i32::from(*block)) << 16) | 100;
-        let mut tile = base_building_tombstone(&BaseBuildingState {
-            position,
-            block: *block,
-            team: 1,
-            health: crate::game::content::block_health(*block),
-            occupied: vec![position],
-            inventory: Vec::new(),
-        });
-        tile.block = *block;
-        tile.team = 1;
-        tile.health = crate::game::content::block_health(*block);
-        let mut sync = Vec::new();
-        encode_dynamic_tile_sync(&mut sync, &tile, &std::collections::HashMap::new(), None)
+    let dummy = crate::game::block_names::block_id_from_name("target-dummy").unwrap();
+    for (legacy, file) in [
+        (false, "large-constructor-codecs.bin"),
+        (true, "large-constructor-codecs-158.bin"),
+    ] {
+        let mut codecs = Vec::new();
+        codecs
+            .write_s(i16::try_from(NEW_LARGE_CODEC_RECIPES.len()).unwrap())
             .unwrap();
-        large_codecs.write_s(*block).unwrap();
-        large_codecs.write_b(build_payload_version(*block)).unwrap();
-        large_codecs
-            .write_i(i32::try_from(sync.len()).unwrap())
-            .unwrap();
-        large_codecs.extend_from_slice(&sync);
+        for &block in NEW_LARGE_CODEC_RECIPES {
+            assert_ne!(block, dummy);
+            let position = ((70 + i32::from(block)) << 16) | 100;
+            let tile = DynamicTile {
+                position,
+                block,
+                team: 1,
+                health: crate::game::content::block_health(block),
+                occupied: vec![position],
+                ..Default::default()
+            };
+            let mut sync = Vec::new();
+            let power = std::collections::HashMap::new();
+            let revision = if legacy && block == 434 {
+                use crate::network::buildings::{processor, snapshot};
+                snapshot::encode_basic_modules_sync(&mut sync, &tile, &power, false, false, true)
+                    .unwrap();
+                processor::write_tail_revision(&mut sync, &tile, 4).unwrap();
+                4
+            } else {
+                encode_dynamic_tile_sync(&mut sync, &tile, &power, None).unwrap();
+                build_payload_version(block)
+            };
+            // Build 158.1 predates target-dummy. This table indexes its live content.
+            codecs
+                .write_s(block - i16::from(legacy && block > dummy))
+                .unwrap();
+            codecs.write_b(revision).unwrap();
+            codecs.write_i(i32::try_from(sync.len()).unwrap()).unwrap();
+            codecs.extend_from_slice(&sync);
+        }
+        std::fs::write(output.join(file), codecs).unwrap();
     }
-    std::fs::write(output.join("large-constructor-codecs.bin"), large_codecs).unwrap();
     let command_frame =
         encode_command_building_frame(&session, &[tile_position], 512.5, 704.25).unwrap();
     let command_packet = read_packet(std::io::Cursor::new(&command_frame[2..])).unwrap();

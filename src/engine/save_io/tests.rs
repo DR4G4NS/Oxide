@@ -291,10 +291,9 @@ fn map_region_round_trips_dimensions() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "exports complete Save7 and Save11 samples to target/"]
 fn export_msav_v7_and_v11_for_jar_probe() {
-    // Round-73 M1 probe: export v7 + v11 saves with a building so the
-    // desktop.jar can be asked to load them (run with --ignored).
+    std::fs::create_dir_all("target").unwrap();
     let tile = crate::network::world::DynamicTile {
         logic_control: None,
         position: (10 << 16) | 10,
@@ -327,9 +326,7 @@ fn export_msav_v7_and_v11_for_jar_probe() {
             runtime: None,
         };
         let bytes = write_msav_complete(&meta, version, &world).unwrap();
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join(format!("msav-probe-v{version}.msav"));
+        let path = Path::new("target").join(format!("msav-probe-v{version}.msav"));
         std::fs::write(&path, bytes).unwrap();
     }
 }
@@ -1141,8 +1138,8 @@ fn write_msav_complete_round_trips_through_read_map() {
 }
 
 #[test]
-#[ignore = "exports a v11 MSAV for the desktop.jar reader probe"]
-fn export_v11_msav_for_jar_probe() {
+#[ignore = "exports a v13 MSAV for the JAR reader probe"]
+fn export_v13_msav_for_jar_probe() {
     let map = std::collections::HashMap::from([
         ("mapname".to_string(), "probe".to_string()),
         ("width".to_string(), "2".to_string()),
@@ -1540,8 +1537,8 @@ fn save12_and_save13_patch_formats_are_not_interchangeable() {
 }
 
 #[test]
-#[ignore = "run manually to refresh tests/fixtures/official-159.7/official-save12-empty.msav"]
-fn export_official_save12_fixture() {
+#[ignore = "exports a v12 sample with the current content tables to target/msav-probe"]
+fn export_v12_msav_for_jar_probe() {
     let mut map = HashMap::new();
     map.insert("mapname".into(), "official-save12-empty".into());
     map.insert("width".into(), "2".into());
@@ -1563,7 +1560,8 @@ fn export_official_save12_fixture() {
         runtime: None,
     };
     let bytes = write_msav_complete(&map, 12, &world).unwrap();
-    let path = Path::new("tests/fixtures/official-159.7/official-save12-empty.msav");
+    std::fs::create_dir_all("target/msav-probe").unwrap();
+    let path = Path::new("target/msav-probe/probe-v12.msav");
     std::fs::write(path, &bytes).unwrap();
 }
 

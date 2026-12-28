@@ -70,6 +70,25 @@ records are sorted as whole seven-byte values. All bytes still compare.
 Run `cargo test --locked --lib msav_assembler_roundtrip -- --test-threads=1`.
 
 
+### Manual export checks
+
+Run `python3 tools/check_manual_exports.py` after fetching the four pinned JARs.
+It runs the four ignored Rust exporters serially in an empty directory under
+`target/`. The two desktop readers validate the entire post-join sequence,
+including the 35 Serpulo units and 49 constructor payload types. All four
+readers open Save7, Save11, Save12 and Save13 with `SaveIO.load` and check
+the headers, dimensions and two wall records. They also open the unmodified
+[Save12 and Save13 controls](tests/fixtures/official-159.7/).
+For files outside the cache, set `MINDUSTRY_CURRENT_JAR`,
+`MINDUSTRY_CURRENT_SERVER_JAR`, `MINDUSTRY_PREVIOUS_JAR` and
+`MINDUSTRY_PREVIOUS_SERVER_JAR`.
+
+The manual `VerifyProtocol158` probe selects a separate world header and
+constructor batch for Build 158. Its catalog predates `target-dummy` and
+its hyper processor reads revision 4. The current comparison uses Build
+160 and processor revision 5. This check does not certify the historical
+desktop digest or start a server for Build 158.
+
 ### Fresh map generation
 
 The `maps` shard compares raw load, join and save for 114 maps.

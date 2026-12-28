@@ -162,6 +162,18 @@ fn translate(raw: &[u8], pos: i32, relative: bool) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn write_tail(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()> {
+    write_tail_revision(out, tile, 5)
+}
+
+/// The manual desktop 158 probe also exports unprivileged revision 4 processors.
+pub(crate) fn write_tail_revision(
+    out: &mut Vec<u8>,
+    tile: &DynamicTile,
+    revision: u8,
+) -> Result<()> {
+    if !matches!(revision, 4 | 5) {
+        return Err(invalid());
+    }
     let bytes = match config::logic_payload(&tile.config) {
         Some(raw) => translate(raw, tile.position, false)?,
         None => LogicContainer::default().compress()?,
@@ -179,7 +191,9 @@ pub(crate) fn write_tail(out: &mut Vec<u8>, tile: &DynamicTile) -> Result<()> {
         out.extend_from_slice(value.bytes());
     }
     out.write_i(0)?;
-    out.write_s(saved_rate(tile.block, p.rate))?;
+    if revision >= 5 || tile.block == 443 {
+        out.write_s(saved_rate(tile.block, p.rate))?;
+    }
     out.write_typeio_string(p.tag.as_deref())?;
     out.write_s(p.icon as i16)?;
     out.write_s(p.waits.len() as i16)?;

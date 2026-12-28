@@ -52,10 +52,10 @@ import mindustry.net.NetConnection;
 import mindustry.net.NetworkIO;
 
 /**
- * Decodes post-join fixtures emitted by Rust with the exact Mindustry 158 API.
+ * Decode the Rust fixtures using the matching desktop world format.
  *
  * Generate fixtures with:
- * cargo test --lib export_desktop_158_post_join_fixtures -- --ignored
+ * cargo test --locked --lib export_desktop_158_post_join_fixtures -- --ignored --test-threads=1
  */
 public final class VerifyProtocol158 {
     private static <T> T allocateWithoutConstructor(Class<T> type) throws Exception {
@@ -95,6 +95,12 @@ public final class VerifyProtocol158 {
             : args[0]);
         boolean constructOnly = java.util.Arrays.asList(args).contains("--construct-only");
 
+        mindustry.core.Version.init();
+        String worldName = switch (mindustry.core.Version.build) {
+            case 158 -> "world.bin";
+            case 160 -> "world-160.bin";
+            default -> throw new IllegalArgumentException("unsupported world layout for "+mindustry.core.Version.buildString());
+        };
         Vars.content = new ContentLoader();
         Core.settings = new Settings();
         Vars.content.createBaseContent();
@@ -124,7 +130,7 @@ public final class VerifyProtocol158 {
         Groups.init();
 
         try (var world = new InflaterInputStream(
-                new FileInputStream(fixtureDir.resolve("world.bin").toFile()))) {
+                new FileInputStream(fixtureDir.resolve(worldName).toFile()))) {
             NetworkIO.loadWorld(world);
         }
 
@@ -325,8 +331,10 @@ public final class VerifyProtocol158 {
             throw new AssertionError("Constructor sync mismatch");
         }
 
+        String codecName = mindustry.core.Version.build == 158
+            ? "large-constructor-codecs-158.bin" : "large-constructor-codecs.bin";
         var largeCodecInput = new DataInputStream(new ByteArrayInputStream(
-            Files.readAllBytes(fixtureDir.resolve("large-constructor-codecs.bin"))));
+            Files.readAllBytes(fixtureDir.resolve(codecName))));
         int largeCodecCount = largeCodecInput.readUnsignedShort();
         for (int index = 0; index < largeCodecCount; index++) {
             int blockId = largeCodecInput.readShort();
@@ -337,6 +345,8 @@ public final class VerifyProtocol158 {
             var block = Vars.content.block(blockId);
             var build = block.newBuilding().create(block, Team.sharded);
             var syncInput = new DataInputStream(new ByteArrayInputStream(sync));
+            if (build.version() != revision)
+                throw new AssertionError(block.name + " revision " + revision + " expected " + build.version());
             build.readSync(Reads.get(syncInput), revision);
             if (syncInput.available() != 0) {
                 throw new AssertionError("trailing codec bytes block=" + blockId
