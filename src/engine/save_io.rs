@@ -985,7 +985,7 @@ fn write_msav_entities_region_with_units(
             out.extend_from_slice(&plan.y.to_be_bytes());
             out.extend_from_slice(&plan.rotation.to_be_bytes());
             out.extend_from_slice(&plan.block.to_be_bytes());
-            crate::engine::typeio::write_object_bytes(&mut out, &plan.config)?;
+            crate::engine::typeio::write_object_bytes(&mut out, plan.wire_config())?;
         }
     }
     out.extend_from_slice(&write_world_entities(enemy_units, puddles, runtime)?);

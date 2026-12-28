@@ -87,7 +87,7 @@ fn plan(t: &DynamicTile) -> TeamBlockPlan {
         config: if power::is_power_node(t.block) {
             power::node_config(t)
         } else {
-            crate::engine::typeio::plan_config(&t.config)
+            t.config.clone()
         },
     }
 }

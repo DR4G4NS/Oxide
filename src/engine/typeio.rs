@@ -40,30 +40,24 @@ pub struct TeamBlockPlan {
     pub y: i16,
     pub rotation: i16,
     pub block: i16,
-    #[serde(default = "null_config", deserialize_with = "saved_config")]
+    #[serde(default)]
     pub config: Vec<u8>,
 }
 
-fn null_config() -> Vec<u8> {
-    vec![0]
-}
-
-fn saved_config<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Vec<u8>, D::Error> {
-    let bytes = <Vec<u8> as serde::Deserialize>::deserialize(source)?;
-    Ok(plan_config(&bytes))
-}
-
-/// Old tiles may store the first TypeIO object with extra local state.
-/// Produce exactly one object before queuing it for rebuild, saves and
-/// joining clients. A missing object would consume the next record's tag.
-pub(crate) fn plan_config(bytes: &[u8]) -> Vec<u8> {
-    if bytes.first().is_none_or(|&tag| tag == 0) {
-        return null_config();
-    }
-    read_object_bytes(&mut Cursor::new(bytes)).unwrap_or_else(|_| null_config())
-}
-
 impl TeamBlockPlan {
+    /// Older records can omit config or keep local state after the object.
+    /// Preserve the in-memory queue and emit just one TypeIO value.
+    pub(crate) fn wire_config(&self) -> &[u8] {
+        if self.config.first().is_none_or(|&tag| tag == 0) {
+            return &[0];
+        }
+        let mut input = Cursor::new(&self.config);
+        if read_object_bytes(&mut input).is_err() {
+            return &[0];
+        }
+        &self.config[..input.position() as usize]
+    }
+
     /// The stored schematic byte may be a router cursor. Tile.setBlock
     /// normalizes it on placement. Save readers preserve live cursors.
     pub(crate) fn placed_rotation(&self) -> u8 {
@@ -138,7 +132,7 @@ impl TeamBlocks {
                 output.write_i16::<BigEndian>(plan.y)?;
                 output.write_i16::<BigEndian>(plan.rotation)?;
                 output.write_i16::<BigEndian>(plan.block)?;
-                output.write_all(&plan.config)?;
+                output.write_all(plan.wire_config())?;
             }
         }
         Ok(output)
@@ -424,7 +418,10 @@ mod tests {
             );
         }
         assert_eq!(count, end);
-        assert_eq!(decoded, plans);
+        assert!(plans.teams[0].plans[0].config.is_empty());
+        assert_eq!(plans.teams[0].plans[2].config.len(), 7);
+        let canonical = decoded.encode().unwrap();
+        assert_eq!(canonical, packet[..end]);
     }
 
     #[test]

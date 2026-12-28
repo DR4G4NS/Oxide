@@ -140,7 +140,7 @@ fn capture(world: &DynamicWorld, team: u8, pos: i32, block: i16) -> Option<Captu
             return None;
         }
         plan.rotation = i16::from(t.rotation);
-        plan.config = crate::engine::typeio::plan_config(&t.config);
+        plan.config = t.config.clone();
         let passenger = if matches!(t.payload.as_deref(), Some(CarriedPayload::Unit(_))) {
             t.payload_progress = 0.;
             t.payload.take().and_then(|cargo| match *cargo {

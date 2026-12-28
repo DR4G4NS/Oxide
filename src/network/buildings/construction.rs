@@ -292,7 +292,15 @@ fn project_with_rules(
     rules: &crate::network::units::WaveRules,
 ) -> std::io::Result<WorldProjection> {
     let (map, baseline) = crate::engine::save_io::network_map(world)?;
-    let plans = world.team_build_plans.read().clone();
+    let mut plans = world.team_build_plans.read().clone();
+    // Validate the finished stream against the wire representation.
+    // Empty and private configs are still meaningful to live rebuilds.
+    for plan in plans.teams.iter_mut().flat_map(|team| &mut team.plans) {
+        let config = plan.wire_config();
+        if config != plan.config {
+            plan.config = config.to_vec();
+        }
+    }
     let discovery = crate::network::fog::capture(world, rules)?;
     let markers = world.strategy.markers.read().as_ref().map(|m| m.encode());
     let patched = crate::engine::world_stream::replace_team_state(
@@ -320,9 +328,8 @@ fn project_with_rules(
 pub(crate) fn add_team_plan(
     world: &DynamicWorld,
     team: u8,
-    mut plan: crate::engine::typeio::TeamBlockPlan,
+    plan: crate::engine::typeio::TeamBlockPlan,
 ) {
-    plan.config = crate::engine::typeio::plan_config(&plan.config);
     let mut plans = world.team_build_plans.write();
     let teams = &mut plans.teams;
     if let Some(entry) = teams.iter_mut().find(|entry| entry.team == i32::from(team)) {
