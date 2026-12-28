@@ -4255,9 +4255,15 @@ fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
         (540, 0, -1, -1., false, false),
         (540, 0, 1, -1., false, false),
     ];
-    for block in [345, 346, 339] {
+    let runs = [false, true]
+        .into_iter()
+        .flat_map(|campaign| [345, 346, 339].map(|block| (block, campaign)));
+    for (block, campaign) in runs {
         for id in [0, 20, 21, 22, 35, 38, 44, 47, 50, 54, 58, 60] {
             let (world, processor_pos) = ubind_world(1);
+            if campaign {
+                crate::network::simulation::campaign::test_base(&world, "serpulo-170");
+            }
             let view = WorldView {
                 world: &world,
                 processor_pos,
@@ -4329,6 +4335,11 @@ fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
                         inventory_count(&world.tiles.get(&pos).unwrap().inventory, item)
                     };
                     data.write_i(stored).unwrap();
+                    if campaign {
+                        crate::network::simulation::campaign::record_deltas(
+                            &world, &mut data, item,
+                        );
+                    }
                 }
                 if tick == 90 && !enemy && dx < 0. {
                     let capacity = crate::game::unit_types::unit_stats(id)
@@ -4340,7 +4351,7 @@ fn logic_item_transfers_match_shared_timers_team_range_and_capacity() {
             }
         }
     }
-    assert_eq!(cases, 648);
+    assert_eq!(cases, 2 * 648);
     if let Some(dir) = std::env::var_os("OXIDE_LOGIC_FIXTURES") {
         std::fs::write(std::path::PathBuf::from(dir).join("logic-items.bin"), data).unwrap();
     }

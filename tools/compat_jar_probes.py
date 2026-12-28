@@ -519,7 +519,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPathfinder", "OK Pathfinder + ControlPathfinder live fields=48 cells=76800")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_item_transfers_match_shared_timers_team_range_and_capacity",
-        ], "CheckLogicControl", "OK LExecutor transfers=648")
+        ], "CheckLogicControl", "OK LExecutor transfers=648 units=12 blocks=3 campaign=648 negative=210")
         fixture_probe(jar_path, tmp_path, "OXIDE_LOGIC_FIXTURES", [
             "logic_sensor_values_match_initialized_entities_and_content",
         ], "CheckSensors", "OK LExecutor sensors=91116")
@@ -789,7 +789,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckStackLines", f"OK stack lines build={target.build} layouts=2500 ticks=30720 bodies=84480")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unloader_balances_four_neighbors_and_core_access_over_960_ticks",
-        ], "CheckUnloader", f"OK unloader build={target.build} ticks=3840")
+        ], "CheckUnloader", f"OK unloader build={target.build} ticks=5760 campaign=1920 taken=172")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "unit_barriers_regenerate_intercept_reflect_push_and_remove_missiles",
         ], "CheckBarriers", f"OK barriers build={target.build} shots=61440 bodies=960 absorbed={10416 if args.previous else 10499} reflected=2384 pushed=200 safe=270")

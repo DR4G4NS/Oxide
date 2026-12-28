@@ -380,6 +380,13 @@ on tick 540 leaves the beam active. The 32,640 ticks include 65,280
 observations of raw extraction and net core receipts.
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.
+[CheckLogicControl](tools/inspect/CheckLogicControl.java) repeats 648
+unit transfers in a live sector. It compares both counters for copper
+and lead after every instruction, including discards and refused moves.
+[CheckUnloader](tools/inspect/CheckUnloader.java) samples four standard
+layouts and two campaign layouts over 960 ticks each. The latter withdraw
+172 items from a core and a linked container. Each withdrawal reduces
+the net balance without changing raw production.
 
 [TraceProduction](tools/inspect/TraceProduction.java) reads the official
 production counters and records item and liquid unlock events. The drills,

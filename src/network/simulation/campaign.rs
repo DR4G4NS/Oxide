@@ -35,6 +35,15 @@ pub(crate) fn test_base(w: &DynamicWorld, id: &str) {
     );
 }
 
+#[cfg(test)]
+pub(crate) fn record_deltas(w: &DynamicWorld, data: &mut Vec<u8>, item: i16) {
+    use crate::network::codec::Writes;
+    let mut campaign = w.game_state.extras.campaign.lock();
+    let f = campaign.freight().expect("active sector");
+    data.write_i(f.core_delta(item as usize)).unwrap();
+    data.write_i(f.production_delta(item as usize)).unwrap();
+}
+
 pub(crate) fn managed(w: &DynamicWorld) -> bool {
     w.game_state.extras.campaign.lock().active.is_some()
 }

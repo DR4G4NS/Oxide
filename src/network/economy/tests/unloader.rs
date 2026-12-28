@@ -34,15 +34,23 @@ fn put(world: &DynamicWorld, p: i32, block: i16, generation: u64) {
 
 fn run(data: &mut Vec<u8>, kind: i32) {
     let world = erekir_test_world();
+    let direct = matches!(kind, 3 | 4);
+    let linked = kind == 5;
+    if kind >= 4 {
+        crate::network::simulation::campaign::test_base(&world, "serpulo-170");
+    }
     put(&world, A, 270, 1);
     let pair = match kind {
         0 => [345, 345],
         1 => [181, 181],
-        2 => [345, 181],
+        2 | 5 => [345, 181],
         _ => [345, 339],
     };
-    let east = if kind == 3 { E + (1 << 16) } else { E };
+    let east = if direct { E + (1 << 16) } else { E };
     let neighbors = [W, east];
+    if linked {
+        put(&world, (12 << 16) | 16, 339, 6);
+    }
     for (i, (&p, &b)) in neighbors.iter().zip(pair.iter()).enumerate() {
         put(&world, p, b, i as u64 + 2);
         let mut t = world.tiles.get_mut(&p).unwrap();
@@ -57,7 +65,7 @@ fn run(data: &mut Vec<u8>, kind: i32) {
                 200
             };
             data.write_i(n).unwrap();
-            if b == 339 {
+            if b == 339 || (linked && p == W) {
                 world.game_state.core_items.write()[item as usize] = n;
             } else if n > 0 {
                 t.inventory.push((item, n));
@@ -129,12 +137,17 @@ fn run(data: &mut Vec<u8>, kind: i32) {
         }
         for (&p, &b) in neighbors.iter().zip(pair.iter()) {
             for item in MATERIALS {
-                let n = if b == 339 {
+                let n = if b == 339 || (linked && p == W) {
                     world.game_state.core_items.read()[item as usize]
                 } else {
                     inventory_count(&world.tiles.get(&p).unwrap().inventory, item)
                 };
                 data.write_i(n).unwrap();
+            }
+        }
+        if kind >= 4 {
+            for item in MATERIALS {
+                crate::network::simulation::campaign::record_deltas(&world, data, item);
             }
         }
         record(data, &world, A, tick);
@@ -150,7 +163,7 @@ fn run(data: &mut Vec<u8>, kind: i32) {
 #[test]
 fn unloader_balances_four_neighbors_and_core_access_over_960_ticks() {
     let mut data = vec![];
-    for kind in 0..4 {
+    for kind in 0..6 {
         run(&mut data, kind);
     }
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {

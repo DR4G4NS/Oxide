@@ -35,6 +35,10 @@ public final class CheckCampaign {
         }
         int core(Item item) throws IllegalAccessException {return get(net,item);}
         int produced(Item item) throws IllegalAccessException {return get(raw,item);}
+        void compare(DataInputStream in,Item item,String context) throws IOException,IllegalAccessException {
+            CheckLogicControl.equal(context+" net "+item.name,in.readInt(),core(item));
+            CheckLogicControl.equal(context+" raw "+item.name,in.readInt(),produced(item));
+        }
     }
 
     static String step;

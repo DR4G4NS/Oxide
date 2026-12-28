@@ -8,18 +8,27 @@ import mindustry.world.blocks.storage.Unloader.UnloaderBuild;
 
 public final class CheckUnloader {
     static final int[] materials={0,1,5};
-    static int ticks;
+    static int ticks, campaign, taken;
 
     static void run(DataInputStream in,int mode)throws Exception{
+        Vars.state.teams=new mindustry.game.Teams();
+        Vars.state.rules.sector=null;
         Vars.world.resize(32,32).fill();
+        boolean direct=mode==3 || mode==4;
+        boolean linked=mode==5;
         Vars.state.rules.allowCoreUnloaders=true;
         var t=(UnloaderBuild)CheckDucts.place(270,0,0,0);
         var west=CheckDucts.place(mode==1?181:345,2,2,0);
-        var east=CheckDucts.place(mode==3?339:mode==0?345:181,0,mode==3?2:1,0);
+        var east=CheckDucts.place(direct?339:mode==0?345:181,0,direct?2:1,0);
+        if(linked){
+            var core=CheckDucts.place(339,2,4,0);
+            if(core.items!=west.items)throw new AssertionError("unlinked storage");
+        }
         Building[] sources={west,east};
         for(var b:sources)for(int item:materials)b.items.set(Vars.content.item(item),in.readInt());
         var north=(RouterBuild)CheckDucts.place(266,1,1,0);
         var south=(RouterBuild)CheckDucts.place(266,3,1,0);
+        var deltas=mode<4?null:new CheckCampaign.Deltas(CheckCampaign.sector("serpulo-170"));
         for(int tick=1;tick<=960;tick++){
             CheckDucts.clock(in);
             t.enabled=in.readBoolean();
@@ -42,6 +51,14 @@ public final class CheckUnloader {
                 int stored=in.readInt(),actual=b.items.get(Vars.content.item(item));
                 if(stored!=actual)throw new AssertionError("provider "+b.tileX()+" item "+item+context+" Oxide="+stored+" JAR="+actual);
             }
+            if(deltas!=null){
+                for(int id:materials){
+                    var item=Vars.content.item(id);
+                    deltas.compare(in,item,context);
+                    if(tick==960)taken-=deltas.core(item);
+                }
+                campaign++;
+            }
             CheckDucts.check(in,t,tick);
             ticks++;
         }
@@ -51,9 +68,9 @@ public final class CheckUnloader {
         Version.init();
         CheckTerrain.init();
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"unloader.bin"))))){
-            for(int mode=0;mode<4;mode++)run(in,mode);
+            for(int mode=0;mode<6;mode++)run(in,mode);
             if(in.read()!=-1)throw new AssertionError("trailing unloader data");
         }
-        System.out.println("OK unloader build="+Version.buildString()+" ticks="+ticks);
+        System.out.println("OK unloader build="+Version.buildString()+" ticks="+ticks+" campaign="+campaign+" taken="+taken);
     }
 }
