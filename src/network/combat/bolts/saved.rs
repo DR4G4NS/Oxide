@@ -45,12 +45,15 @@ pub(crate) fn capture(w: &DynamicWorld) -> Vec<Saved> {
     let order = w.game_state.extras.projectile_order.lock().clone();
     super::super::flight_order::Group::ordered(w, order)
         .into_iter()
-        .filter_map(|id| w.projectiles.get(&id).and_then(|p| Saved::capture(&p)))
+        .filter_map(|id| {
+            let shot = w.projectiles.get(&id)?.value().clone();
+            Saved::from_cargo_bolt(&shot)
+        })
         .collect()
 }
 
 impl Saved {
-    pub(crate) fn capture(p: &Projectile) -> Option<Self> {
+    pub(crate) fn from_cargo_bolt(p: &Projectile) -> Option<Self> {
         let m = p.motion?;
         let BulletData::Driver(cargo) = m.data else {
             return None;

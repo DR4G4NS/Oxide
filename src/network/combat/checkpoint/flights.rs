@@ -106,7 +106,7 @@ impl Flights {
             let Some(mut shot) = w.projectiles.get(&id).map(|p| p.clone()) else {
                 continue;
             };
-            let record = if let Some(cargo) = bolts::Saved::capture(&shot) {
+            let record = if let Some(cargo) = bolts::Saved::from_cargo_bolt(&shot) {
                 deliveries.push(cargo);
                 None
             } else {
