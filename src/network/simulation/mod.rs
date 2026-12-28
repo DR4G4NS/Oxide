@@ -28,35 +28,21 @@ use crate::network::combat::enemy::{
 };
 use crate::network::combat::force::advance as simulate_force_projectors;
 use crate::network::combat::kill_enemy;
-use crate::network::combat::naval_weapon_volleys;
 use crate::network::combat::point_hits_segment;
 use crate::network::combat::point_segment_distance;
 use crate::network::combat::projectile_direct_heal_percent;
 use crate::network::combat::resolve_manual_aim;
-use crate::network::combat::retusa_mine_shots_between;
 use crate::network::combat::shockwave::advance as simulate_shockwave_towers;
 use crate::network::combat::simulate_base_menders;
 use crate::network::combat::simulate_drowning;
 use crate::network::combat::simulate_player_combat;
 use crate::network::combat::simulate_projectiles;
 use crate::network::combat::simulate_turrets;
-use crate::network::combat::spawn_allied_unit_projectile;
-use crate::network::combat::spawn_enemy_horizon_bomb;
-use crate::network::combat::spawn_enemy_projectile;
 use crate::network::combat::unit_combat::{
-    boost_properties, collect_allied_weapon_fire, collect_manual_weapon_fire,
-    collision_position_passable, damaged_allied_building_target, effective_unit_build_speed,
-    effective_unit_damage_multiplier, effective_unit_reload_delta, effective_unit_speed,
-    invalidate_navigation_for_block, scaled_projectile_volley, spawn_allied_weapon_fire,
-    spawn_weapon_fire_for_team, unit_can_shoot, unit_collision_layer, unit_hit_size,
-    AlliedWeaponFire,
-};
-use crate::network::combat::ARKYID_SAP;
-use crate::network::combat::ECLIPSE_FLAK;
-use crate::network::combat::ECLIPSE_LASER;
-use crate::network::combat::{
-    enemy_projectile_volley, ANTUMBRA_CANNON, ANTUMBRA_MISSILE, ARKYID_ARTILLERY, RETUSA_BOLT,
-    RETUSA_MINE, SCEPTER_BOLT, SCEPTER_MOUNT,
+    boost_properties, collision_position_passable, damaged_allied_building_target,
+    effective_unit_build_speed, effective_unit_damage_multiplier, effective_unit_reload_delta,
+    effective_unit_speed, invalidate_navigation_for_block, unit_can_shoot, unit_collision_layer,
+    unit_hit_size,
 };
 use crate::network::economy::building_heal_suppressed;
 use crate::network::economy::building_time_scale;

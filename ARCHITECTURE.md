@@ -40,6 +40,8 @@ Valid handler: decode with limits → authenticate → delegate **without** hold
 
 ### Combat timing
 
+[Unit aim](src/network/combat/aim.rs) drives the [weapon mounts](src/network/combat/mounts.rs) from the initialized catalog. Each mount advances its own reload, rotation and pending shots. The fixed volleys in `combat/projectiles/legacy.rs` and the older shared weapon clock in `combat/unit_combat/legacy.rs` compile only for regression tests that inject shots. Use [CheckVolleys](tools/inspect/CheckVolleys.java) and [CheckMounts](tools/inspect/CheckMounts.java) to compare the live path.
+
 Delayed unit rounds, turret salvos and laser arcs share `GameState.extras.rounds`. The simulation drains due shots in submission order before the next movement pass. A turret callback retains the position and generation of the building. Its current team, angle and aim determine the outgoing shot.
 
 The physics pass records unit positions and displacements. Turrets use that displacement to predict interception. Projectile contact queries traverse the team trees in the order set by the positions at the start of the tick. The narrow phase uses both moving hitboxes. A beam performs its own line query. See [sweep.rs](src/network/combat/sweep.rs) and [projectiles.rs](src/network/combat/projectiles.rs).

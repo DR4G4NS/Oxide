@@ -29,13 +29,16 @@ use tracing::{debug, info, warn};
 pub(crate) mod checkpoint;
 pub(crate) mod unit_combat;
 pub(crate) use unit_combat::{
-    boost_properties, collect_allied_weapon_fire, collect_allied_weapon_fire_tick,
-    collect_manual_weapon_fire, collision_position_passable, damaged_allied_building_target,
-    drain_weapon_timer, effective_unit_build_speed, effective_unit_damage_multiplier,
-    effective_unit_reload_delta, effective_unit_speed, effective_unit_speed_on_floor,
-    generic_unit_weapon_volley, invalidate_navigation_for_block, scaled_projectile_volley,
-    set_unit_weapon_timer, spawn_allied_weapon_fire, spawn_weapon_fire_for_team, terrain_drag,
-    terrain_speed, unit_can_shoot, unit_collision_layer, unit_hit_size, unit_weapon_timer,
+    boost_properties, collision_position_passable, damaged_allied_building_target,
+    effective_unit_build_speed, effective_unit_damage_multiplier, effective_unit_reload_delta,
+    effective_unit_speed, effective_unit_speed_on_floor, invalidate_navigation_for_block,
+    terrain_drag, terrain_speed, unit_can_shoot, unit_collision_layer, unit_hit_size,
+};
+#[cfg(test)]
+pub(crate) use unit_combat::{
+    collect_allied_weapon_fire, collect_allied_weapon_fire_tick, collect_manual_weapon_fire,
+    drain_weapon_timer, generic_unit_weapon_volley, scaled_projectile_volley,
+    set_unit_weapon_timer, spawn_allied_weapon_fire, spawn_weapon_fire_for_team, unit_weapon_timer,
     AlliedWeaponFire,
 };
 pub(crate) mod enemy;
@@ -75,20 +78,23 @@ pub(crate) mod mounts;
 mod projectiles;
 pub(crate) mod shockwave;
 pub(crate) use projectiles::{
-    encode_create_bullet_payload, encode_projectile_replay_payload, enemy_projectile_volley,
-    naval_weapon_volleys, projectile_armor_multiplier, projectile_building_damage_multiplier,
-    projectile_maximum_travel, retusa_mine_shots_between, sap_strength, simulate_projectiles,
-    spawn_allied_unit_projectile, spawn_allied_unit_projectile_lateral,
+    encode_create_bullet_payload, encode_projectile_replay_payload, projectile_armor_multiplier,
+    projectile_building_damage_multiplier, sap_strength, simulate_projectiles,
+    spawn_unit_bullet_payload, volley_shot_delay,
+};
+#[cfg(test)]
+pub(crate) use projectiles::{
+    enemy_projectile_volley, naval_weapon_volleys, projectile_maximum_travel,
+    retusa_mine_shots_between, spawn_allied_unit_projectile, spawn_allied_unit_projectile_lateral,
     spawn_continuous_projectile, spawn_continuous_projectile_for_team, spawn_enemy_horizon_bomb,
     spawn_enemy_projectile, spawn_enemy_volley, spawn_projectile, spawn_projectile_for_team,
-    spawn_unit_bullet_payload, spawn_unit_frag_carrier, spawn_unit_projectile_for_team,
-    unit_weapon_beam_length, volley_mount_count, volley_mount_lateral, volley_shot_delay,
-    volley_with_mount_offset, EnemyProjectileVolley, AEGIRES_PD, ANTUMBRA_CANNON, ANTUMBRA_MISSILE,
-    ARKYID_ARTILLERY, ARKYID_SAP, ATRAX_SLAG, BRYDE_ARTILLERY, BRYDE_MISSILES, CORVUS_LASER,
-    ECLIPSE_FLAK, ECLIPSE_LASER, FLARE_BOLT, MEGA_HEAL_A, MEGA_HEAL_B, MINKE_ARTILLERY, MINKE_GUN,
-    OMURA_RAIL, POLY_MISSILE, QUAD_BOMB, RETUSA_BOLT, RETUSA_MINE, RISSO_GUN, RISSO_MISSILE,
-    SCEPTER_BOLT, SCEPTER_MOUNT, SEI_CANNON, SEI_LAUNCHER, SPIROCT_SAP, SPIROCT_SAP_MOUNT,
-    TOXOPID_CANNON, TOXOPID_SHRAPNEL, VELA_BEAM,
+    spawn_unit_frag_carrier, spawn_unit_projectile_for_team, unit_weapon_beam_length,
+    volley_mount_count, volley_mount_lateral, volley_with_mount_offset, EnemyProjectileVolley,
+    AEGIRES_PD, ANTUMBRA_CANNON, ANTUMBRA_MISSILE, ARKYID_ARTILLERY, ARKYID_SAP, ATRAX_SLAG,
+    BRYDE_ARTILLERY, BRYDE_MISSILES, CORVUS_LASER, ECLIPSE_FLAK, ECLIPSE_LASER, FLARE_BOLT,
+    MEGA_HEAL_A, MEGA_HEAL_B, MINKE_ARTILLERY, MINKE_GUN, OMURA_RAIL, POLY_MISSILE, QUAD_BOMB,
+    RETUSA_BOLT, RETUSA_MINE, RISSO_GUN, RISSO_MISSILE, SCEPTER_BOLT, SCEPTER_MOUNT, SEI_CANNON,
+    SEI_LAUNCHER, SPIROCT_SAP, SPIROCT_SAP_MOUNT, TOXOPID_CANNON, TOXOPID_SHRAPNEL, VELA_BEAM,
 };
 mod lightning;
 mod liquid_rounds;

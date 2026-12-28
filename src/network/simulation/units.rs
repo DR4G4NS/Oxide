@@ -17,11 +17,9 @@ use crate::network::buildings::snapshot::dynamic_tile_health;
 use crate::network::buildings::snapshot::*;
 use crate::network::combat::enemy::{base_building_at, damage_building, navigation_index};
 use crate::network::combat::unit_combat::{
-    boost_properties, collect_allied_weapon_fire_tick, collect_manual_weapon_fire,
-    collision_position_passable, damaged_allied_building_target, effective_unit_build_speed,
-    effective_unit_damage_multiplier, effective_unit_reload_delta, invalidate_navigation_for_block,
-    scaled_projectile_volley, spawn_weapon_fire_for_team, unit_can_shoot, unit_collision_layer,
-    AlliedWeaponFire,
+    boost_properties, collision_position_passable, damaged_allied_building_target,
+    effective_unit_build_speed, effective_unit_damage_multiplier, effective_unit_reload_delta,
+    invalidate_navigation_for_block, unit_can_shoot, unit_collision_layer,
 };
 use crate::network::combat::*;
 use crate::network::economy::has_requirements;
