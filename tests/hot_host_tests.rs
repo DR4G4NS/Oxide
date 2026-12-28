@@ -66,6 +66,7 @@ fn joined_session() -> SessionPlayer {
         name: "Tester".to_string(),
         color: 0x11223344,
         last_snapshot: 3, // stale; host_map must reset so the client can accept id 0 after restream
+        viewport: [48., 72., 128., 160.],
         x: 320.0,
         y: 800.0,
         mouse_x: 320.0,
@@ -315,6 +316,7 @@ fn host_map_swaps_resets_persists_and_restreams_players() {
         "host_map must reset last_snapshot so restreamed ClientSnapshot id 0 is accepted"
     );
     assert!(session.active_plans.is_empty());
+    assert_eq!(session.viewport, [48., 72., 128., 160.]);
     let (core_x, core_y) = (
         (world.core_position() >> 16) as f32 * 8.0,
         (world.core_position() as i16 as f32) * 8.0,
