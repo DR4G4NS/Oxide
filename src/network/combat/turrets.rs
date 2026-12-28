@@ -320,7 +320,10 @@ pub(crate) fn defense_driver<'a>(
     load_base_turrets(world);
     let mut shots = None;
     move |tile, energy| {
-        if tile.block == crate::game::building::FORCE.block {
+        if matches!(tile.block, 255 | 256) {
+            let contacts = shots.get_or_insert_with(|| super::contacts::order(world));
+            super::force::base::step(world, out, &tile, delta, energy, contacts)
+        } else if tile.block == crate::game::building::FORCE.block {
             let contacts = shots.get_or_insert_with(|| super::contacts::order(world));
             super::force::step(world, out, tile, delta, energy, contacts)
         } else if let Some(spec) = crate::game::turrets::support(tile.block) {

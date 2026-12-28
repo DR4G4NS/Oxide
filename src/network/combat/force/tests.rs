@@ -441,3 +441,229 @@ fn legacy_phase_clock_survives_the_change_to_a_typed_projector() {
         restore_legacy(&mut t, now);
     }
 }
+
+#[test]
+fn editor_base_shields_repel_bodies_and_absorb_rounds_while_power_decays() {
+    use crate::network::{
+        buildings::{activity::simulate_active_buildings, construction::building_world_center},
+        combat::{contacts, unit_hit_size},
+        units::spawn_unit_world,
+    };
+    const KEY: i32 = (64 << 16) | 64;
+    let mut trace = vec![];
+    let mut counts = [0; 7];
+    for (case, block) in [255, 256, 255, 256].into_iter().enumerate() {
+        let (mut w, _) = test_world();
+        w.width = 128;
+        w.height = 128;
+        w.floors = vec![33; 128 * 128];
+        w.base_blocks = vec![0; 128 * 128];
+        w.base_centers = vec![false; 128 * 128];
+        w.overlays = vec![0; 128 * 128];
+        insert_wall_at_team(&w, KEY, block, 1, block_health(block));
+        let cells = block_footprint(&w, KEY, block).unwrap();
+        for cell in &cells {
+            w.tile_footprint.insert(*cell, KEY);
+        }
+        w.tiles.get_mut(&KEY).unwrap().occupied = cells;
+        let (x, y) = building_world_center(KEY, block);
+        trace.write_s(block).unwrap();
+        let broken = case > 1;
+        trace.write_bool(broken).unwrap();
+        load(
+            &mut w.tiles.get_mut(&KEY).unwrap(),
+            &[0, 0, 0, 0, u8::from(broken)],
+            1,
+        )
+        .unwrap();
+        for tick in 1..=720 {
+            counts[0] += 1;
+            let dt = if case < 2 {
+                1.
+            } else {
+                [0.25, 1.5, 1., 2.][tick % 4]
+            };
+            let status = match tick {
+                110..=180 => 0.021,
+                181..=329 => 0.,
+                350..=410 => 0.4,
+                562..=650 => 0.65,
+                _ => 1.,
+            };
+            let enabled = !(462..=515).contains(&tick);
+            w.tiles.get_mut(&KEY).unwrap().enabled = enabled;
+            let power = HashMap::from([(KEY, status)]);
+            trace.write_f(dt).unwrap();
+            trace.write_f(status).unwrap();
+            trace.write_bool(enabled).unwrap();
+            let prior = base::State::get(&w.tiles.get(&KEY).unwrap()).radius;
+            let kind = if prior < 30. {
+                15
+            } else {
+                [0, 1, 2, 15, 16, 23][(tick / 3) % 6]
+            };
+            let team = if tick % 7 == 0 { 1 } else { 2 };
+            let dist = (prior
+                + unit_hit_size(kind) * [0.51, 0., -0.95, -1.04, 0.21, 2., -2., -0.75][tick % 8])
+                .max(0.);
+            let (sin, cos) = (((tick * 31) % 360) as f32).to_radians().sin_cos();
+            let (ux, uy) = (x + cos * dist, y + sin * dist);
+            let u = spawn_unit_world(&w, kind, team, ux, uy, 0.).unwrap();
+            {
+                let mut body = w.enemies.get_mut(&u).unwrap();
+                body.velocity_x = -cos;
+                body.velocity_y = -sin;
+            }
+            trace.write_s(kind).unwrap();
+            trace.write_b(team).unwrap();
+            for value in [ux, uy, -cos, -sin] {
+                trace.write_f(value).unwrap();
+            }
+            w.projectiles.clear();
+            w.game_state.extras.projectile_order.lock().clear();
+            for (index, bullet) in [6, 14, 21, 6, 6].into_iter().enumerate() {
+                let id = 300 + index as i32;
+                let mut p = lightning_test_projectile(id, bullet, 0.);
+                p.team = if index == 3 { 1 } else { 2 };
+                p.damage = 10.;
+                p.source_x = x + [0., -0.85, 0.5, 0., 1.][index] * prior;
+                p.source_y = y;
+                trace.write_s(bullet).unwrap();
+                trace.write_b(p.team).unwrap();
+                let at = p.segment(0.).0;
+                trace.write_f(at.0).unwrap();
+                trace.write_f(at.1).unwrap();
+                w.projectiles.insert(id, p);
+            }
+            contacts::begin(&w);
+            w.game_state.extras.destruction.lock().rand.set_seed(242);
+            simulate_active_buildings(&w, &NOOP, dt, &power);
+            contacts::end(&w);
+            let tile = w.tiles.get(&KEY).unwrap().clone();
+            let state = base::State::get(&tile);
+            assert!(tile.valid_building_data());
+            assert_eq!(state.broken, broken);
+            trace.write_f(state.radius).unwrap();
+            for id in 300..305 {
+                let absorbed = !w.projectiles.contains_key(&id);
+                trace.write_bool(absorbed).unwrap();
+                counts[1] += usize::from(absorbed);
+            }
+            let body = w.enemies.remove(&u).map(|(_, u)| u);
+            trace.write_bool(body.is_some()).unwrap();
+            if let Some(body) = body {
+                counts[2] += usize::from(body.velocity_x == 0. && body.velocity_y == 0.);
+                for value in [body.x, body.y, body.velocity_x, body.velocity_y] {
+                    trace.write_f(value).unwrap();
+                }
+                trace
+                    .write_f(w.game_state.extras.destruction.lock().rand.next_float())
+                    .unwrap();
+            } else {
+                let falling = !w.game_state.extras.destruction.lock().wrecks.is_empty();
+                trace.write_bool(falling).unwrap();
+                counts[3] += 1;
+                counts[4] += usize::from(falling);
+                w.game_state.extras.destruction.lock().wrecks.clear();
+            }
+            let mut bytes = vec![];
+            encode_dynamic_tile_sync(&mut bytes, &tile, &power, Some(&w)).unwrap();
+            trace.write_s(bytes.len() as i16).unwrap();
+            trace.extend_from_slice(&bytes);
+            if tick % 120 == 0 {
+                counts[5] += 1;
+                let packet = encode_block_snapshot(&w, &tile, &power).unwrap().unwrap();
+                assert_eq!(&read_tcp_packet(packet.as_slice()).unwrap()[11..], bytes);
+                let chunk = write_msav_building_chunk_for_version(&tile, 13).unwrap();
+                assert_eq!(&chunk[5..], bytes);
+                let mut restored: DynamicTile =
+                    serde_json::from_slice(&serde_json::to_vec(&tile).unwrap()).unwrap();
+                assert_eq!(base::State::get(&restored).radius, state.radius);
+                if tick == 360 {
+                    counts[6] += 1;
+                    restored = reload(&tile, &chunk);
+                    assert_eq!(base::State::get(&restored).radius, state.radius);
+                    assert_eq!(base::State::get(&restored).broken, broken);
+                }
+                w.tiles.insert(KEY, restored);
+            }
+        }
+    }
+    assert_eq!(counts, [2880, 8549, 1105, 539, 279, 24, 4]);
+    if let Some(dir) = std::env::var_os("OXIDE_FORCE_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("base.bin"), trace).unwrap();
+    }
+}
+
+#[test]
+fn base_shield_read_rejects_invalid_tails_without_changing_previous_radius() {
+    let (w, _) = test_world();
+    let key = KEYS[0];
+    insert_wall_at_team(&w, key, 255, 1, block_health(255));
+    let mut tile = w.tiles.get_mut(&key).unwrap();
+    load(&mut tile, &[0x42, 0x80, 0, 0, 1], 1).unwrap();
+    for data in [
+        &[][..],
+        &[0, 0, 0, 0],
+        &[0, 0, 0, 0, 2],
+        &[0x7f, 0xc0, 0, 0, 0],
+        &[0x43, 0x60, 0, 0, 0],
+        &[0, 0, 0, 0, 0, 1],
+    ] {
+        assert!(load(&mut tile, data, 1).is_err());
+        assert_eq!(base::State::get(&tile).radius, 64.);
+        assert!(base::State::get(&tile).broken);
+    }
+    load(&mut tile, &[], 0).unwrap();
+    assert_eq!(base::State::get(&tile).radius, 0.);
+}
+
+#[test]
+fn base_shield_moves_the_live_core_avatar_and_ignores_an_absent_hull() {
+    use crate::network::{
+        buildings::activity::simulate_active_buildings,
+        units::{respawn, test_session},
+        world::ControlledUnit,
+    };
+    let (w, _) = test_world();
+    let key = (20 << 16) | 20;
+    insert_wall_at_team(&w, key, 255, 1, block_health(255));
+    load(
+        &mut w.tiles.get_mut(&key).unwrap(),
+        &[0x42, 0x80, 0, 0, 0],
+        1,
+    )
+    .unwrap();
+    let mut pilot = test_session(121);
+    let id = pilot.unit_id;
+    let mut profile = respawn::fresh_profile(&w, 2, pilot.id, id, pilot.uuid.clone());
+    profile.dead = false;
+    profile.core_kind = Some(35);
+    profile.health = 150.;
+    profile.x = 224.;
+    profile.y = 160.;
+    pilot.x = profile.x;
+    pilot.y = profile.y;
+    pilot.velocity_x = -2.;
+    w.players.insert(id, profile);
+    w.player_sessions.insert(id, pilot);
+    let power = HashMap::from([(key, 0.32)]);
+    simulate_active_buildings(&w, &NOOP, 1., &power);
+    let x = w.players.get(&id).unwrap().x;
+    assert!(x > 224.);
+    {
+        let mut actor = w.player_sessions.get_mut(&id).unwrap();
+        assert_eq!((actor.x, actor.velocity_x), (x, 0.));
+        actor.controlled_unit = ControlledUnit::Building(key);
+        actor.x = 160.;
+    }
+    w.players.get_mut(&id).unwrap().x = 160.;
+    simulate_active_buildings(&w, &NOOP, 1., &power);
+    assert!(!w.players.get(&id).unwrap().dead);
+    w.player_sessions.get_mut(&id).unwrap().controlled_unit = ControlledUnit::Core;
+    simulate_active_buildings(&w, &NOOP, 1., &power);
+    assert!(w.players.get(&id).unwrap().dead);
+    assert_eq!(w.game_state.extras.destruction.lock().wrecks.len(), 1);
+    simulate_active_buildings(&w, &NOOP, 1., &power);
+    assert_eq!(w.game_state.extras.destruction.lock().wrecks.len(), 1);
+}

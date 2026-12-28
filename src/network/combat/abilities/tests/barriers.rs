@@ -198,7 +198,16 @@ fn bodies(output: &mut Vec<u8>) -> (usize, usize) {
             u.rotation = rot;
             u.ability_data[0] = limit;
         }
-        super::super::barriers::update(&world, &NOOP, owner, barrier(47).unwrap(), &[], 1.);
+        let dt = [1., 2., 0.5, 3.][tick % 4];
+        output.write_f(dt).unwrap();
+        world
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(125);
+        super::super::barriers::update(&world, &NOOP, owner, barrier(47).unwrap(), &[], dt);
         output
             .write_f(world.enemies.get(&owner).unwrap().ability_data[0])
             .unwrap();
@@ -206,6 +215,9 @@ fn bodies(output: &mut Vec<u8>) -> (usize, usize) {
         output.write_bool(result.is_some()).unwrap();
         if let Some((_, u)) = result {
             floats(output, &[u.x, u.y, u.velocity_x, u.velocity_y]);
+            output
+                .write_f(world.game_state.extras.destruction.lock().rand.next_float())
+                .unwrap();
             if u.x != x || u.y != y {
                 pushed += 1;
             }

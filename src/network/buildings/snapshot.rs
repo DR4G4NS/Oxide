@@ -894,7 +894,7 @@ pub fn encode_switch_sync(output: &mut Vec<u8>, tile: &DynamicTile) -> std::io::
     Ok(())
 }
 
-/// BaseShieldBuild saves its power links and both visual state fields.
+/// The base shield synchronizes its current radius, including decay without power.
 pub fn encode_shield_sync(
     output: &mut Vec<u8>,
     tile: &DynamicTile,
@@ -902,24 +902,19 @@ pub fn encode_shield_sync(
 ) -> std::io::Result<()> {
     use crate::network::codec::Writes;
 
-    // BaseShieldBuild (255 shield-projector, 256 large-shield-projector)
-    // overrides write(): base + PowerModule + efficiency bytes, then
-    // `f smoothRadius` + `bool broken` (BaseShield.java write()).
-    // Missing those 5 bytes makes the official client consume the next
-    // snapshot's bytes as smoothRadius/broken, corrupting the batch
-    // ("Block ID mismatch"/"Missing entity", snapshots dropped).
-    let efficiency = power
+    let status = power
         .get(&tile.position)
         .copied()
-        .unwrap_or(0.0)
-        .clamp(0.0, 1.0);
+        .unwrap_or(tile.power_stored)
+        .clamp(0., 1.);
+    let energy = if tile.enabled { status } else { 0. };
+    let state = crate::network::combat::force::base::State::get(tile);
     super::base::header(output, tile, 2 | 8)?;
-    write_power_module(output, tile, efficiency)?;
-    super::base::finish(output, tile, (efficiency * 255.0) as u8, 255)?;
-    // BaseShieldBuild.write tail: smoothRadius converges to radius*efficiency.
-    let radius = if tile.block == 256 { 400.0 } else { 200.0 };
-    output.write_f(radius * efficiency)?;
-    output.write_bool(false)?; // broken
+    write_power_module(output, tile, status)?;
+    let efficiency = (energy * 255.) as u8;
+    super::base::finish(output, tile, efficiency, efficiency)?;
+    output.write_f(state.radius)?;
+    output.write_bool(state.broken)?;
     Ok(())
 }
 

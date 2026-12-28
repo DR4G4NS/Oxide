@@ -170,3 +170,21 @@ pub(super) fn damage_avatar(
     };
     super::damage_player(world, out, id, amount, effect, duration)
 }
+
+/// A repulsion moves the controlled body and the position used by combat.
+pub(super) fn move_body(world: &DynamicWorld, u: &EnemyUnit) {
+    if let Some(mut session) = world
+        .player_sessions
+        .get_mut(&u.id)
+        .filter(|s| s.controlled_unit == ControlledUnit::Core)
+    {
+        session.x = u.x;
+        session.y = u.y;
+        session.velocity_x = u.velocity_x;
+        session.velocity_y = u.velocity_y;
+    }
+    if let Some(mut p) = world.players.get_mut(&u.id) {
+        p.x = u.x;
+        p.y = u.y;
+    }
+}

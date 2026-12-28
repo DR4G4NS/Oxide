@@ -416,6 +416,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "weather_schedule_logic_sensors_wind_opacity_and_native_bodies",
         ], "CheckWeather", f"OK weather build={target.build} cases=42 ticks=21840 calls=42 snapshots=14432 reloads=233 hits=156")
         fixture_probe(jar_path, tmp_path, "OXIDE_FORCE_FIXTURES", [
+            "editor_base_shields_repel_bodies_and_absorb_rounds_while_power_decays",
+        ], "CheckBaseShields", f"OK base shields build={target.build} ticks=2880 absorbed=8549 pushed=1105 killed=539 falling=279 snapshots=24 reloads=4")
+        fixture_probe(jar_path, tmp_path, "OXIDE_FORCE_FIXTURES", [
             "projector_absorption_recovery_logic_and_reload_follow_live_consumers",
         ], "CheckForce", f"OK force build={target.build} cases=16 ticks=38400 absorbed=4978 blasts=183 broken=27064 residual=21090 snapshots=480 reloads=24")
         fixture_probe(jar_path, tmp_path, "OXIDE_FORCE_FIXTURES", [

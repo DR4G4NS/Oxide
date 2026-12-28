@@ -1634,6 +1634,9 @@ pub(crate) fn apply_msav_building_tail_revision(
     if let Some(spec) = crate::game::building::repair_station(tile.block) {
         return crate::network::economy::stations::read_tail(tile, spec, revision, extra);
     }
+    if matches!(tile.block, 255 | 256) {
+        return crate::network::combat::force::base::read_tail(tile, revision, extra);
+    }
     if extra.is_empty() && !matches!(tile.block, 249 | 315 | 316 | 323 | 324) {
         return Ok(());
     }

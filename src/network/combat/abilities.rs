@@ -10,7 +10,7 @@ use crate::{
     network::{
         outbound::FrameEmit,
         units::{apply_status_in_world, nearby, StatusContainer},
-        world::{ControlledUnit, DynamicWorld, EnemyUnit},
+        world::{DynamicWorld, EnemyUnit},
     },
 };
 use serde::{Deserialize, Serialize};

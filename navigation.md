@@ -141,6 +141,16 @@ Balance/content inputs live in `src/game/*.tsv`. Find the table's Rust consumer
 and any exporter in `tools/inspect/`; not every table uses the same generation
 path. Preserve the JAR-derived input as the source of numeric facts.
 
+### Editor shields
+
+[Base shields](src/network/combat/force/base.rs) shrink after loss of
+supply and repel or kill intruders according to overlap. Their visual
+broken flag is preserved. [CheckBaseShields](tools/inspect/CheckBaseShields.java)
+compares 2,880 updates, 8,549 bullet absorptions, 1,105 pushes,
+539 kills (279 falling aircraft), 24 snapshots and four reloads.
+Run `cargo test --locked --lib base_shield -- --test-threads=1` for
+the trace, controller transitions and rejection of malformed saves.
+
 ### Grid demand and supply
 
 [CheckPowerDemand](tools/inspect/CheckPowerDemand.java) measures all 129

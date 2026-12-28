@@ -129,7 +129,12 @@ pub(crate) fn simulate_active_buildings(
     advance(
         world,
         delta,
-        |block| combat_turret(block) || block == FORCE.block || routed_transport(block),
+        |block| {
+            combat_turret(block)
+                || block == FORCE.block
+                || matches!(block, 255 | 256)
+                || routed_transport(block)
+        },
         |tile| {
             let energy = power.get(&tile.position).copied().unwrap_or(0.);
             if routed_transport(tile.block) {
