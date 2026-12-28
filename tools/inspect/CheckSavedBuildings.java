@@ -39,7 +39,7 @@ final class CheckSavedBuildings {
     }
 
     static void records(Path dir) throws IOException {
-        byte[] bytes=Files.readAllBytes(dir.resolve("mapped-buildings.bin"));
+        byte[] bytes=Files.readAllBytes(dir.resolve("mapped-buildings-"+mindustry.core.Version.buildString()+".bin"));
         var writer=SaveIO.getSaveWriter();
         var in=new DataInputStream(new ByteArrayInputStream(bytes));
         writer.readContentHeader(in);

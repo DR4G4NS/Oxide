@@ -177,7 +177,14 @@ fn trace_record(bytes: &mut Vec<u8>, t: DynamicTile, ids: &EntityContent) {
         .unwrap();
     assert_eq!(input.position(), raw.len() as u64);
     let canonical = encode(&decoded);
-    assert_ne!(raw, canonical, "no remap for {block}");
+    if block == 278 && ids.profile == crate::compat_target::SimulationVersion::Previous {
+        assert_eq!(
+            raw, canonical,
+            "160.5 directional unloader keeps the live slot"
+        );
+    } else {
+        assert_ne!(raw, canonical, "no remap for {block}");
+    }
     bytes.write_s(block).unwrap();
     for b in [raw, canonical] {
         bytes.write_i(b.len() as i32).unwrap();
@@ -236,23 +243,33 @@ fn world_records() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 
 #[test]
 fn remap_building_records_and_recursive_cargo_before_sync() {
-    let mut bytes = orders::permuted(SWAPS);
-    let ids = EntityContent::read(&bytes).unwrap();
-    for block in [
-        5, 216, 252, 257, 258, 260, 264, 265, 270, 274, 278, 280, 282, 290, 345, 349, 398, 399,
-        400, 401, 406, 407, 408, 409, 412, 414, 416, 428, 432, 433, 434, 435, 436, 443, 444,
-    ]
-    .into_iter()
-    .chain(377..=383)
-    .chain(386..=395)
-    {
-        trace_record(&mut bytes, building(block), &ids);
+    use crate::compat_target::SimulationVersion::{Current, Previous};
+    for profile in [Current, Previous] {
+        let mut bytes = orders::permuted(SWAPS);
+        let mut ids = EntityContent::read(&bytes).unwrap();
+        ids.profile = profile;
+        for block in [
+            5, 216, 252, 257, 258, 260, 264, 265, 270, 274, 278, 280, 282, 290, 345, 349, 398, 399,
+            400, 401, 406, 407, 408, 409, 412, 414, 416, 428, 432, 433, 434, 435, 436, 443, 444,
+        ]
+        .into_iter()
+        .chain(377..=383)
+        .chain(386..=395)
+        {
+            trace_record(&mut bytes, building(block), &ids);
+        }
+        if let Some(dir) = std::env::var_os("OXIDE_SAVED_PLANS") {
+            fs::write(
+                PathBuf::from(dir).join(format!("mapped-buildings-{}.bin", profile.name())),
+                bytes,
+            )
+            .unwrap();
+        }
     }
     let (original, normalized, join) = world_records();
     let belts = read_steps();
     if let Some(dir) = std::env::var_os("OXIDE_SAVED_PLANS") {
         let dir = PathBuf::from(dir);
-        fs::write(dir.join("mapped-buildings.bin"), bytes).unwrap();
         fs::write(dir.join("mapped.msav"), original).unwrap();
         fs::write(dir.join("mapped-current.msav"), normalized).unwrap();
         fs::write(dir.join("mapped.net"), join).unwrap();

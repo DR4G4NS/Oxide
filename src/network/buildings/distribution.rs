@@ -86,10 +86,12 @@ pub(crate) fn read_tail(
                 274 | 280 if revision == 0 => -1,
                 _ => rd.read_s()?,
             };
-            let id = if t.block == 414 {
-                ids.liquid(id)?
-            } else {
-                ids.item(id)?
+            let id = match t.block {
+                414 => ids.liquid(id)?,
+                // 160.5 indexes the live item sequence in DirectionalUnloader.read.
+                // 160.9 consults the temporary save registry instead.
+                278 if ids.profile == crate::compat_target::SimulationVersion::Previous => id,
+                _ => ids.item(id)?,
             };
             let config = selection(
                 id,

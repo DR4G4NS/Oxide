@@ -102,7 +102,9 @@ with a mining order, two item stances and a configured sorter before
 and after Oxide normalizes the content tables.
 [CheckSavedBuildings](tools/inspect/CheckSavedBuildings.java) decodes 52
 building records against a shuffled registry, assembles processor code,
-then writes each payload with current IDs. It also compares 864 packed
+then writes each payload with current IDs. The directional unloader uses
+the live item slot in 160.5 and the saved content name in 160.9. The
+probe also compares 864 packed
 conveyor loads per profile at the default one-tick read step. The full
 MSAV, resave and client stream check ten installations, including a
 filter nested inside two carriers, two resource modules, a memory cell
