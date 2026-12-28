@@ -15,6 +15,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, io};
 
+mod builders;
 mod callbacks;
 mod effects;
 mod flights;
@@ -30,6 +31,8 @@ pub(crate) struct Saved {
     effects: effects::Effects,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     units: Vec<(i32, Armament)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    builders: Vec<builders::Builder>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rounds: Vec<ScheduledShot>,
 }
@@ -125,6 +128,7 @@ impl Saved {
             flights: None,
             effects: effects::Effects::default(),
             units,
+            builders: builders::capture(state, bodies),
             rounds,
         }
     }
@@ -150,6 +154,12 @@ impl Saved {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid projectile checkpoint",
+            ));
+        }
+        if !builders::valid(&self.builders, bodies, &within) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid builder controller",
             ));
         }
         if !self.effects.valid(bodies, tiles, within) {
@@ -196,6 +206,7 @@ impl Saved {
         for (id, armament) in self.units {
             extras.weapons.insert(id, armament);
         }
+        builders::install(self.builders, state);
         extras.rounds.lock().extend(self.rounds);
     }
 }

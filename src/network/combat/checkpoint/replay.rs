@@ -48,6 +48,7 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
     extras.projectile_order.lock().clear();
     extras.rounds.lock().clear();
     extras.weapons.clear();
+    extras.builders.clear();
     {
         let mut queue = extras.destruction.lock();
         queue.effects.clear();

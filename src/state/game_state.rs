@@ -8,13 +8,13 @@ use std::sync::atomic::{
 };
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuilderLead {
     Player(i32),
     Unit(i32),
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) struct Prebuild {
     pub collecting: Option<i16>,
     pub mining: bool,
@@ -23,7 +23,7 @@ pub(crate) struct Prebuild {
     pub beam: Option<i32>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum BuilderMode {
     #[default]
     Rebuild,
@@ -33,7 +33,7 @@ pub(crate) enum BuilderMode {
 }
 
 /// Per-unit timers and leader locks for assist and rebuild orders.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, Default)]
 pub(crate) struct BuilderState {
     pub mode: BuilderMode,
     pub prebuild: Prebuild,
