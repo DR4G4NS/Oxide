@@ -197,11 +197,11 @@ fn convert(
                     add(pos, source, amount);
                 }
             }
-            if let Some((true, _)) = crate::network::combat::damage_building(
-                world,
-                t.position,
-                stats.spread_damage * delta * scale,
-            ) {
+            let amount = stats.spread_damage * delta * scale;
+            if !crate::network::combat::cores::environmental(world, out, t.position, amount)
+                && crate::network::combat::damage_building(world, t.position, amount)
+                    .is_some_and(|q| q.0)
+            {
                 if let Ok(frame) = crate::network::wire::encode_build_destroyed_frame(t.position) {
                     out.broadcast(frame);
                 }

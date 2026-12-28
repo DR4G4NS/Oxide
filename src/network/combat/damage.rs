@@ -321,7 +321,7 @@ pub(crate) fn damage_projectile_target(
                 let armor = crate::game::content::block_armor(site.block);
                 amount = apply_unit_armor(amount, armor * projectile.block_armor_multiplier());
             }
-            damage_core_at(world, out, team, position, amount);
+            super::cores::strike(world, out, team, position, Some(projectile.team), amount);
             true
         }
     }
@@ -1031,9 +1031,11 @@ pub(crate) fn damage_team_core(
         .first()
         .map(|core| core.position)
         .unwrap_or(world.core_position);
-    damage_core_at(world, out, team, position, damage)
+    let source = world.wave_rules.read().wave_team;
+    super::cores::strike(world, out, team, position, Some(source), damage)
 }
 
+/// An untyped Building.damage(float) preserves the previous attacker.
 pub(crate) fn damage_core_at(
     world: &DynamicWorld,
     out: &dyn crate::network::outbound::FrameEmit,
@@ -1041,75 +1043,7 @@ pub(crate) fn damage_core_at(
     target_position: i32,
     damage: f32,
 ) -> bool {
-    if damage <= 0.0 {
-        return false;
-    }
-    let cores = team_core_snapshot(world, team);
-    let primary = cores
-        .first()
-        .map(|core| core.position)
-        .unwrap_or(world.core_position);
-    let target = cores
-        .iter()
-        .find(|core| core.position == target_position)
-        .copied();
-    if target.is_none()
-        && !(team == 1 && target_position == world.core_position && cores.is_empty())
-    {
-        return false;
-    }
-    let previous = if team == 1 && target_position == primary {
-        *world.game_state.core_health.read()
-    } else {
-        target.map(|core| core.health).unwrap_or(0.0)
-    };
-    if previous <= 0.0 {
-        return false;
-    }
-    let block = target.map(|core| core.block).unwrap_or(339);
-    let health_multiplier = {
-        let rules = world.wave_rules.read();
-        rules.block_health_multiplier * rules.team_rule(team).block_health_multiplier
-    };
-    world
-        .building_last_damage
-        .insert(target_position, *world.game_state.simulation_time.read());
-    let effective = if health_multiplier.abs() <= 0.000001 {
-        previous + 1.0
-    } else {
-        damage / health_multiplier
-    };
-    let health = (previous - effective).max(0.0);
-    if !world.cores.contains_key(&team) {
-        register_team_core(
-            world,
-            team,
-            TeamCore {
-                position: target_position,
-                block,
-                health,
-                max_health: world.core_max_health,
-            },
-        );
-    }
-    crate::network::buildings::health::assign_core(world, team, target_position, health);
-    world.persistence_dirty.store(true, Ordering::Relaxed);
-    if health > 0. {
-        return false;
-    }
-    let tile = world.tiles.get(&target_position).map(|tile| tile.clone());
-    if let Some(tile) = tile {
-        crate::network::buildings::placement::teardown_building_in_place(world, target_position);
-        crate::network::buildings::plans::destroyed(world, dynamic_building_tombstone(&tile));
-    }
-    world.base_buildings.remove(&target_position);
-    if let Ok(frame) = encode_build_destroyed_frame(target_position) {
-        out.broadcast(frame);
-    }
-    crate::network::core_inventory::storage::core_destroyed(world, team, target_position);
-    info!("Core of team {} destroyed", team);
-    crate::network::simulation::outcome::check(world, out, None);
-    true
+    super::cores::bare(world, out, team, target_position, damage)
 }
 
 /// Heals `team`'s core by `amount` (clamped to its maximum). Mirrors

@@ -5,11 +5,11 @@ use super::{point, DynamicTile, DynamicWorld, EnemyUnit};
 use crate::{
     game::{content::liquid_stats, reactor::reactor},
     network::buildings::snapshot::is_core_block,
-    state::destruction::{CoreLoss, DeathEffect, Destruction, TimedEffect},
+    state::destruction::{CoreAttacker, CoreLoss, DeathEffect, Destruction, TimedEffect},
 };
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 type Position = (i32, (f32, f32));
 
@@ -19,6 +19,8 @@ pub(super) struct Effects {
     pending: Vec<TimedEffect>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cores: Vec<CoreLoss>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    core_hits: BTreeMap<i32, CoreAttacker>,
     #[serde(default)]
     last: [Vec<Position>; 2],
 }
@@ -31,13 +33,17 @@ fn original(tiles: &DashMap<i32, DynamicTile>, position: i32, generation: u64) -
 
 impl Effects {
     pub(super) fn empty(&self) -> bool {
-        self.pending.is_empty() && self.cores.is_empty() && self.last.iter().all(Vec::is_empty)
+        self.pending.is_empty()
+            && self.cores.is_empty()
+            && self.core_hits.is_empty()
+            && self.last.iter().all(Vec::is_empty)
     }
 
     pub(super) fn capture(w: &DynamicWorld) -> Self {
         let queue = w.game_state.extras.destruction.lock();
         let mut pending = queue.effects.clone();
         let cores = queue.lost_cores.clone();
+        let core_hits = queue.core_hits.clone();
         let mut last = std::array::from_fn(|i| {
             queue.final_positions[i]
                 .iter()
@@ -61,6 +67,7 @@ impl Effects {
         Self {
             pending,
             cores,
+            core_hits,
             last,
         }
     }
@@ -75,7 +82,17 @@ impl Effects {
             return true;
         }
         let units: HashSet<_> = bodies.iter().map(|u| u.id).collect();
-        self.last.iter().all(|entries| {
+        let publications: HashSet<_> = self
+            .pending
+            .iter()
+            .filter_map(|e| match e.action {
+                DeathEffect::PublishCore { position, .. } => Some(position),
+                _ => None,
+            })
+            .collect();
+        self.core_hits.iter().all(|(&pos, hit)| {
+            within(pos) && (*hit != CoreAttacker::Captured || publications.contains(&pos))
+        }) && self.last.iter().all(|entries| {
             entries.is_sorted_by(|a, b| a.0 < b.0)
                 && entries.iter().all(|&(_, position)| point(position))
         }) && self
@@ -94,6 +111,9 @@ impl Effects {
                     return false;
                 }
                 match event.action {
+                    DeathEffect::PublishCore {
+                        position, block, ..
+                    } => delay == 0. && is_core_block(block) && within(position),
                     DeathEffect::RetireUnit { id, .. } => delay <= 300. && units.contains(&id),
                     DeathEffect::RetireBuilding {
                         position,
@@ -137,6 +157,7 @@ impl Effects {
     pub(super) fn restore(self, queue: &mut Destruction) {
         queue.effects = self.pending;
         queue.lost_cores = self.cores;
+        queue.core_hits = self.core_hits;
         queue.final_positions = self.last.map(|entries| entries.into_iter().collect());
     }
 }

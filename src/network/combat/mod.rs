@@ -104,6 +104,7 @@ pub(crate) use lightning::{
     LightningTarget, LIGHTNING_BULLET_AIR, LIGHTNING_BULLET_ALL, LIGHTNING_BULLET_GROUND,
 };
 
+pub(crate) mod cores;
 mod damage;
 mod destruction;
 pub(crate) mod limits;

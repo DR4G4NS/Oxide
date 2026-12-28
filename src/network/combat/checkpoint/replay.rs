@@ -53,6 +53,7 @@ pub(crate) fn interrupt(w: &DynamicWorld) {
         let mut queue = extras.destruction.lock();
         queue.effects.clear();
         queue.lost_cores.clear();
+        queue.core_hits.clear();
         queue.final_positions = Default::default();
         queue.timers = Default::default();
         queue.rand.set_seed(100);

@@ -85,6 +85,14 @@ Checkpoints discard expired player sessions and references to replaced
 buildings. An elimination task checks the unit’s team when it runs.
 Two short lists of final positions preserve one last escort update.
 
+[Core destruction](src/network/combat/cores.rs) remembers the last team
+that hit an enemy core, even before a rule change enables capture.
+When `coreCapture` is enabled, replace the lost instance before testing
+victory. The provisional core blocks team damage until the next clock
+update recreates it and sends `SetTile`. The queued call follows the
+tile. JSON preserves the attacker and this pending work. MSAV stores
+the building present at the instant of the save.
+
 [Unit limits](src/network/combat/limits.rs) apply once in native insertion
 order. Wave spawns, reinforcements, death abilities and console spawns
 check the available slots at insertion. The factory and logic paths

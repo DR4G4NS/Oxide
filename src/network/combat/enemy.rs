@@ -778,29 +778,7 @@ pub(super) fn damage_structure(
         drop(tile);
         world.strategy.health.mark_building(position);
         if let Some(building) = destroyed_state {
-            super::destruction::building_death(world, &building);
-            building_placement::teardown_building_in_place(world, position);
-            crate::network::buildings::plans::destroyed(
-                world,
-                dynamic_building_tombstone(&building),
-            );
-            // A destroyed core must be re-registered: if another core of the
-            // same team survives, it becomes the team's core; otherwise the
-            // team is left coreless (game-over path via damage_team_core).
-            if matches!(building.block, 339..=344) {
-                crate::network::core_inventory::storage::core_destroyed(
-                    world,
-                    building.team,
-                    position,
-                );
-                reregister_team_core(world, building.team);
-            } else {
-                crate::network::core_inventory::storage::storage_removed(
-                    world,
-                    building.team,
-                    building.block,
-                );
-            }
+            remove_dynamic(world, position, building);
         }
         return Some((destroyed, health));
     }
@@ -823,37 +801,89 @@ pub(super) fn damage_structure(
     drop(building);
     world.strategy.health.mark_building(position);
     if let Some(building) = destroyed_state {
-        building_placement::retire_base_building(world, position);
-        super::destruction::building_death(
-            world,
-            &DynamicTile {
-                position,
-                team: building.team,
-                block: building.block,
-                inventory: building.inventory.clone(),
-                ..Default::default()
-            },
-        );
-        world.weapon_aims.remove(&(true, position));
-        crate::network::buildings::plans::destroyed(world, base_building_tombstone(&building));
-        invalidate_navigation_for_block(world, building.block);
-        if matches!(building.block, 339..=344) {
-            crate::network::core_inventory::storage::core_destroyed(world, building.team, position);
-        } else {
-            crate::network::core_inventory::storage::storage_removed(
-                world,
-                building.team,
-                building.block,
-            );
-        }
-        power_nodes::relink_after_insulated_removed(
-            world,
-            building.position,
-            building.block,
-            &building.occupied,
-        );
+        remove_base(world, position, building);
     }
     Some((destroyed, health))
+}
+
+/// World processors can remove a building irrespective of shielding,
+/// health rules and whether its damage handler normally absorbs hits.
+pub(crate) fn destroy_building(
+    world: &DynamicWorld,
+    out: &dyn crate::network::outbound::FrameEmit,
+    position: i32,
+) {
+    let tile = world.tiles.get(&position).map(|t| t.clone());
+    if let Some(t) = tile.filter(|t| t.block != 0) {
+        if crate::game::content::is_core(t.block) {
+            super::cores::destroy(world, out, t.team, position);
+            return;
+        }
+        remove_dynamic(world, position, t);
+    } else {
+        let Some(base) = world.base_buildings.get(&position).map(|t| t.clone()) else {
+            return;
+        };
+        if crate::game::content::is_core(base.block) {
+            super::cores::destroy(world, out, base.team, position);
+            return;
+        }
+        remove_base(world, position, base);
+    }
+    if let Ok(frame) = crate::network::wire::encode_build_destroyed_frame(position) {
+        out.broadcast(frame);
+    }
+}
+
+fn remove_dynamic(world: &DynamicWorld, position: i32, building: DynamicTile) {
+    super::destruction::building_death(world, &building);
+    building_placement::teardown_building_in_place(world, position);
+    crate::network::buildings::plans::destroyed(world, dynamic_building_tombstone(&building));
+    // A destroyed core must be re-registered: if another core of the
+    // same team survives, it becomes the team's core; otherwise the
+    // team is left coreless (game-over path via damage_team_core).
+    if matches!(building.block, 339..=344) {
+        crate::network::core_inventory::storage::core_destroyed(world, building.team, position);
+        reregister_team_core(world, building.team);
+    } else {
+        crate::network::core_inventory::storage::storage_removed(
+            world,
+            building.team,
+            building.block,
+        );
+    }
+}
+
+fn remove_base(world: &DynamicWorld, position: i32, building: BaseBuildingState) {
+    building_placement::retire_base_building(world, position);
+    super::destruction::building_death(
+        world,
+        &DynamicTile {
+            position,
+            team: building.team,
+            block: building.block,
+            inventory: building.inventory.clone(),
+            ..Default::default()
+        },
+    );
+    world.weapon_aims.remove(&(true, position));
+    crate::network::buildings::plans::destroyed(world, base_building_tombstone(&building));
+    invalidate_navigation_for_block(world, building.block);
+    if matches!(building.block, 339..=344) {
+        crate::network::core_inventory::storage::core_destroyed(world, building.team, position);
+    } else {
+        crate::network::core_inventory::storage::storage_removed(
+            world,
+            building.team,
+            building.block,
+        );
+    }
+    power_nodes::relink_after_insulated_removed(
+        world,
+        building.position,
+        building.block,
+        &building.occupied,
+    );
 }
 
 pub(crate) fn base_building_tombstone(building: &BaseBuildingState) -> DynamicTile {

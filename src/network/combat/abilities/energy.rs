@@ -166,7 +166,14 @@ fn heal(world: &DynamicWorld, t: Hit, s: &FieldStats) -> bool {
     }
 }
 
-fn attack(world: &DynamicWorld, out: &dyn FrameEmit, t: Hit, s: &FieldStats, damage: f32) -> bool {
+fn attack(
+    world: &DynamicWorld,
+    out: &dyn FrameEmit,
+    t: Hit,
+    s: &FieldStats,
+    source: u8,
+    damage: f32,
+) -> bool {
     match t.key {
         ProjectileHit::Unit(id) => {
             damage::damage_armored_unit(world, out, id, damage, 1., s.status, s.duration) > 0.
@@ -180,7 +187,9 @@ fn attack(world: &DynamicWorld, out: &dyn FrameEmit, t: Hit, s: &FieldStats, dam
         ProjectileHit::Building(pos) => {
             damage::apply_enemy_direct_damage(world, out, Some(pos), false, damage)
         }
-        ProjectileHit::Core(team, pos) => damage::damage_core_at(world, out, team, pos, damage),
+        ProjectileHit::Core(team, pos) => {
+            crate::network::combat::cores::strike(world, out, team, pos, Some(source), damage)
+        }
     }
 }
 
@@ -200,7 +209,7 @@ pub fn advance(world: &DynamicWorld, out: &dyn FrameEmit, dt: f32) -> bool {
             changed |= if actual.team == u.team {
                 heal(world, actual, s)
             } else {
-                attack(world, out, actual, s, damage)
+                attack(world, out, actual, s, u.team, damage)
             };
         }
     }

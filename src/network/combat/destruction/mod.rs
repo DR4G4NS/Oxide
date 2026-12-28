@@ -434,6 +434,11 @@ fn resolve(world: &DynamicWorld, out: &dyn FrameEmit, delta: f32) -> bool {
     let changed = !ready.is_empty();
     for TimedEffect { x, y, action, .. } in ready {
         match action {
+            DeathEffect::PublishCore {
+                position,
+                block,
+                owner,
+            } => super::cores::publish(world, out, position, block, owner),
             DeathEffect::RetireBuilding {
                 position,
                 generation,

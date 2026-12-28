@@ -1273,8 +1273,7 @@ impl<'a> WorldView<'a> {
                 let max = crate::game::content::block_health(target.block);
                 let health = (value.num() as f32).clamp(0.0, max);
                 if health <= 0.0 {
-                    let _ =
-                        crate::network::combat::enemy::damage_building(self.world, pos, f32::MAX);
+                    crate::network::combat::enemy::destroy_building(self.world, self.out, pos);
                     return;
                 }
                 if crate::game::content::is_core(target.block) {

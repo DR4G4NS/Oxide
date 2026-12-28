@@ -17,6 +17,14 @@ import mindustry.world.blocks.storage.CoreBlock;
 /** Same live player as seen by the pilot and by the peer dismantling its tower. */
 final class SmokePilot {
     private static final int SITE=(45<<16)|100, CORE=(40<<16)|100, SHARD=(53<<16)|100;
+    private static final int OUTPOST=(60<<16)|100;
+    private int takeover;
+    private static void outpost(int team){
+        var b=Vars.world.build(OUTPOST);
+        if(b==null || b.block!=Blocks.coreShard || b.team.id!=team ||
+           b.health!=b.maxHealth || !b.team.cores().contains((CoreBlock.CoreBuild)b))
+            throw new AssertionError("missing captured core for team "+team+" got "+b);
+    }
     private final Path folder;
     private final String me,peer,pilot;
     private final boolean owner,builder,loss,returning,dock,editor,select;
@@ -291,6 +299,7 @@ final class SmokePilot {
                                 frozen++;
                             }else copper=count;
                         }
+                        if(loss && site==SITE)outpost(2);
                         if(site==SITE){
                             int target=editor?5:mindustry.game.Team.sharded.id;
                             if(block!=Blocks.duo||build.health!=(loss?damagedTower:250f)||build.team.id!=target)
@@ -318,8 +327,23 @@ final class SmokePilot {
                     if(Vars.world.build(SITE).health!=damagedTower)
                         throw new AssertionError("health did not reach turret");
                 }
+            }else if(packet instanceof BuildDestroyedCallPacket destroyed){
+                destroyed.handled();
+                if(takeover!=1 || destroyed.build!=Vars.world.build(OUTPOST))
+                    throw new AssertionError("core removed out of order");
+                destroyed.handleClient();
+                if(Vars.world.build(OUTPOST)!=null)
+                    throw new AssertionError("outpost did not detach");
+                takeover=2;
             }else if(packet instanceof SetTileCallPacket set){
                 set.handled();
+                if(set.tile!=null && set.tile.pos()==OUTPOST){
+                    if((takeover!=0 && takeover!=2) || set.team.id!=(takeover==0?3:2))
+                        throw new AssertionError("outpost delivery order "+takeover);
+                    set.handleClient();
+                    outpost(set.team.id);
+                    takeover++;
+                }
                 if(set.tile!=null && set.tile.pos()==CORE){
                     if(set.block==Blocks.air && !rejoining)lost=true;
                     else if(set.block==Blocks.coreNucleus && rejoining)restored=true;
@@ -499,6 +523,7 @@ final class SmokePilot {
         if(owner){
             if(Vars.world.build(CORE)!=null || Vars.player.unit()!=null)
                 throw new AssertionError("reconnect streamed a ghost core or avatar");
+            outpost(2);
             Files.writeString(folder.resolve("return.id"),Integer.toString(Vars.player.id));
             Files.createFile(folder.resolve("return-ready"));
         }else{
@@ -546,7 +571,7 @@ final class SmokePilot {
             throw new AssertionError("duplicate or missing avatar",problem);
         System.out.println("SMOKE_OK core-restored client="+Version.buildString()+" owner="+pilot+
             " old="+original+" new="+replacement+" waiting="+waiting+" spawn="+spawns+
-            " reclaimed="+reclaimed+" released="+released+" ticks="+(int)elapsed+" blocks="+blocks+" hp="+damagedTower);
+            " reclaimed="+reclaimed+" released="+released+" ticks="+(int)elapsed+" blocks="+blocks+" hp="+damagedTower+" captured="+Vars.world.build(OUTPOST).team.id);
     }
     void run(Client client)throws Exception{
         if(terrainReturn){
@@ -696,7 +721,7 @@ final class SmokePilot {
             return;
         }
         if(loss){
-            until("still controlling damaged Duo after core loss",()->lost && afterLoss>=4 && damageNotices==1);
+            until("still controlling damaged Duo after core loss",()->lost && afterLoss>=4 && damageNotices==1 && takeover==3);
             meet("lost");
             if(owner){
                 Files.writeString(folder.resolve("avatar.id"),Integer.toString(original));

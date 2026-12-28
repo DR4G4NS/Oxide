@@ -100,6 +100,7 @@ The server runs without a JVM. For autonomous base construction, place the selec
 | `maps all`, `maps custom`, `maps default` | List readable maps from the installation, `maps/` or both |
 | `host <map> <mode>`, `nextmap <map>` | Start a fresh match immediately or choose the next round |
 | `mode sandbox`, `mode survival` | Change the active mode. Attack, PvP and editor presets are available too |
+| `rules add coreCapture true` | Give a destroyed core to its last attacking team. An unclaimed core becomes derelict. |
 | `pause on`, `pause off`, `runwave` | Pause, resume or start a wave |
 | `save before`, `load before` | Write or restore an Oxide JSON slot |
 | `save-msav before`, `load-msav before` | Export or resume a native Mindustry match |
@@ -263,6 +264,7 @@ El servidor funciona sin una JVM. Para que la IA pueda usar los diseños origina
 | `maps all`, `maps custom`, `maps default` | Consultar los mapas disponibles, los de `maps/` o los de la instalación |
 | `host <mapa> <modo>`, `nextmap <mapa>` | Empezar una partida ahora o elegir el mapa de la próxima ronda |
 | `mode sandbox`, `mode survival` | Cambiar de modo. También se admiten `attack`, `pvp` y `editor` |
+| `rules add coreCapture true` | Entregar el núcleo destruido al último equipo atacante. Sin atacante, el núcleo queda neutral. |
 | `pause on`, `pause off`, `runwave` | Pausar, reanudar o lanzar una oleada |
 | `save antes`, `load antes` | Guardar o restaurar un punto de control de Oxide |
 | `save-msav antes`, `load-msav antes` | Exportar o reanudar una partida nativa de Mindustry |

@@ -81,6 +81,12 @@ pub(crate) struct Wreck {
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DeathEffect {
+    /// A server publishes the captured core at the next Time.update.
+    PublishCore {
+        position: i32,
+        block: i16,
+        owner: u8,
+    },
     RetireBuilding {
         position: i32,
         generation: u64,
@@ -165,6 +171,15 @@ impl BulletTimers {
     }
 }
 
+/// Per instance. Untyped damage and self hits do not replace the
+/// attacker. A just-captured core rejects hits with a source argument.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CoreAttacker {
+    Team(u8),
+    Captured,
+}
+
 #[derive(Debug)]
 pub(crate) struct Destruction {
     pub timers: BulletTimers,
@@ -177,6 +192,7 @@ pub(crate) struct Destruction {
     pub final_positions: [std::collections::HashMap<i32, (f32, f32)>; 2],
     pub effects: Vec<TimedEffect>,
     pub lost_cores: Vec<CoreLoss>,
+    pub core_hits: std::collections::BTreeMap<i32, CoreAttacker>,
     pub rand: ArcRand,
     pub next_lightning: i32,
 }
@@ -214,6 +230,7 @@ impl Default for Destruction {
             final_positions: Default::default(),
             effects: Vec::new(),
             lost_cores: Vec::new(),
+            core_hits: Default::default(),
             rand: ArcRand::new(rand::random()),
             next_lightning: 0,
         }

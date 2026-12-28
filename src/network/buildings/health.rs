@@ -12,6 +12,11 @@ use crate::network::{
 /// The first Sharded core also has a legacy health field. A join,
 /// repair, logic assignment and hit must agree on the next value.
 pub(crate) fn assign_core(w: &DynamicWorld, team: u8, pos: i32, hp: f32) {
+    set_core(w, team, pos, hp);
+    w.strategy.health.mark_building(pos);
+}
+
+pub(crate) fn set_core(w: &DynamicWorld, team: u8, pos: i32, hp: f32) {
     if team == 1 && core_position_for_team(w, team) == pos {
         *w.game_state.core_health.write() = hp;
     }
@@ -37,7 +42,6 @@ pub(crate) fn assign_core(w: &DynamicWorld, team: u8, pos: i32, hp: f32) {
     {
         base.health = hp;
     }
-    w.strategy.health.mark_building(pos);
 }
 
 fn at_poll(w: &DynamicWorld, pos: i32) -> Option<f32> {

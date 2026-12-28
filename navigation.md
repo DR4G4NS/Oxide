@@ -1002,7 +1002,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Switch from a Duo to a chosen Shard with a Nucleus still alive, check the old ID and one new Alpha | `python3 tools/smoke/smoke_pilot.py 6627 --select` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckControlSelect.java](tools/inspect/CheckControlSelect.java) |
 | Start with `--start-paused`, check two falls before the first step, turn a descending Flare around, check the Quasar inside the Oct, both impact notices in order, then remove two core avatars by changing the environment. Check their absence for over 360 ticks and a periodic block snapshot before both new IDs appear | `python3 tools/smoke/smoke_pilot.py 6628 --environment` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckUnitLimits.java](tools/inspect/CheckUnitLimits.java) |
-| Damage the piloted Duo via logic, lose the last core, exit while piloting, rejoin without an avatar, reclaim and release the turret, then restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
+| Capture a second outpost, damage the piloted Duo via logic, lose the last friendly core, exit while piloting, rejoin without an avatar, reclaim and release the turret, then restore the core | `python3 tools/smoke/smoke_pilot.py 6622 --core-loss` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java), [CheckRespawn.java](tools/inspect/CheckRespawn.java) |
 | Release a turret and observe one new Incite at the tower for over 360 ticks and a periodic tower snapshot | `python3 tools/smoke/smoke_pilot.py 6624 --dock` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
 | Change team while controlling a Duo in the editor, then disable the editor. Check both clients across the rule change, the pilot, two vaults, the conveyor and two edits to its surroundings. Rejoin to read the floor color and glyph orientation | `python3 tools/smoke/smoke_pilot.py 6626 --editor` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckEditorTeams.java](tools/inspect/CheckEditorTeams.java) |
 | Change maps with two pilots, enter PvP and return to survival. Check both teams, hull identities and control after each reload | `python3 tools/smoke/smoke_pilot.py 6625 --rounds` and repeat with `--simulation-version 160.5` | [SmokePilot.java](tools/smoke/SmokePilot.java) and [CheckTeamCores](tools/inspect/CheckTeamCores.java) for 1,728 joins and 1,440 reassignments with seeded tie breaks |
@@ -1166,6 +1166,17 @@ source rejection and execution for the programs in the fixture.
   UTF-8, not a plain UTF-8 string).
 
 ### Rounds and sector capture
+
+[CheckCoreCapture](tools/inspect/CheckCoreCapture.java) compares all six
+core blocks in 96 layouts. The [fixture](src/network/combat/cores/tests.rs)
+records 774 states, 168 destructions and 138 delayed placements. It checks
+typed hits, friendly and environmental damage, shots, logic, immediate
+counterattacks, shared inventory and recapture. The last enemy core in
+a Serpulo sector supplies a missing spawn. Erekir keeps the original
+markers. The JAR reads the provisional owner's MSAV. Two JSON restarts
+exercise attacker attribution and delivery of the queued packet once.
+The core-loss client test also follows an independent outpost from Malis
+to Crux by applying both calls and reloading the world.
 
 [CheckRoundState](tools/inspect/CheckRoundState.java) compares the active
 [rules and roster](src/network/units/team_tests/rounds.rs) in 328 paused

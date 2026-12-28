@@ -194,7 +194,9 @@ pub(crate) fn simulate_fires(
                 f.puddle_flammability = flammability;
             }
             if let Some(pos) = building {
-                if let Some((true, _)) = damage_building(world, pos, FIRE_TILE_DAMAGE) {
+                if !crate::network::combat::cores::environmental(world, out, pos, FIRE_TILE_DAMAGE)
+                    && damage_building(world, pos, FIRE_TILE_DAMAGE).is_some_and(|q| q.0)
+                {
                     destroyed.push(pos);
                 }
             }

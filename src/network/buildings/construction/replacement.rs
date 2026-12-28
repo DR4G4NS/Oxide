@@ -364,7 +364,30 @@ pub(crate) fn set_block(
     team: u8,
     rotation: u8,
 ) -> Option<building_placement::PlacementChanges> {
-    let owner = replace(world, pos, block, team, rotation)?;
+    install(world, pos, block, team, rotation, false)
+}
+
+/// SetTile recreates even an identical instance. The world processor
+/// setblock instruction, by contrast, skips that placement entirely.
+pub(crate) fn set_network_block(world: &DynamicWorld, pos: i32, block: i16, team: u8) {
+    install(world, pos, block, team, 0, true);
+}
+
+fn install(
+    world: &DynamicWorld,
+    pos: i32,
+    block: i16,
+    team: u8,
+    rotation: u8,
+    force: bool,
+) -> Option<building_placement::PlacementChanges> {
+    let owner = replace(world, pos, block, team, rotation, force)?;
+    // A team can still have loadout items in an old checkpoint
+    // without any core. Network creation starts an empty module.
+    if force && crate::game::content::is_core(block) && team_core_snapshot(world, owner).is_empty()
+    {
+        crate::network::economy::inventory::items_for_owner_mut(world, owner).fill(0);
+    }
     if block == 160 {
         terrain::default_color(world, pos);
     }
@@ -377,7 +400,7 @@ pub(crate) fn set_block(
 /// proximity without running placement autolinks against the other ruins.
 pub(crate) fn restore_ruin(world: &DynamicWorld, mut tile: DynamicTile) -> bool {
     let pos = tile.position;
-    if replace(world, pos, tile.block, 0, tile.rotation).is_none() {
+    if replace(world, pos, tile.block, 0, tile.rotation, false).is_none() {
         return false;
     }
     building_placement::register(world, pos, &[]);
@@ -393,14 +416,21 @@ pub(crate) fn restore_ruin(world: &DynamicWorld, mut tile: DynamicTile) -> bool 
     true
 }
 
-fn replace(world: &DynamicWorld, pos: i32, block: i16, team: u8, rotation: u8) -> Option<u8> {
+fn replace(
+    world: &DynamicWorld,
+    pos: i32,
+    block: i16,
+    team: u8,
+    rotation: u8,
+    force: bool,
+) -> Option<u8> {
     let current = effective_block(world, pos);
     let current_team = if block_stats(current).has_building {
         effective_building_team(world, pos)
     } else {
         0
     };
-    if current == block && current_team == team {
+    if !force && current == block && current_team == team {
         return None;
     }
     let stats = block_stats(block);

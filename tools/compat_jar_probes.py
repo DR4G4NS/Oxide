@@ -656,6 +656,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "archived_sectors_reapply_planet_rules_and_restore_authoritative_wave_metadata",
         ], "CheckSectorResume", f"OK sector resume build={target.build} cases=388 visits=776 enemyCores=97")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "captured_cores_transfer_on_destruction_and_publish_at_the_next_clock_update",
+            "json_keeps_the_attacker_and_delayed_packet_while_msav_keeps_only_the_current_building",
+        ], "CheckCoreCapture", f"OK core capture build={target.build} layouts=96 samples=774 destroyed=168 published=138 saves=1")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "server_outcomes_use_live_rules_and_distinguish_sector_capture_from_game_over",
         ], "CheckRoundState", f"OK round state build={target.build} sectors=95 steps=328 winners=140 captures=48 secondPhase=16")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
