@@ -26,6 +26,7 @@ use std::io::Error;
 use std::sync::atomic::Ordering;
 use tracing::{debug, info, warn};
 
+pub(crate) mod checkpoint;
 pub(crate) mod unit_combat;
 pub(crate) use unit_combat::{
     boost_properties, collect_allied_weapon_fire, collect_allied_weapon_fire_tick,

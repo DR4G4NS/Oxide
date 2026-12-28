@@ -289,6 +289,29 @@ fn rounds(id: i32, m: &mut Mount, w: &MountStats, mut emit: impl FnMut(Scheduled
     }
 }
 
+/// Only a callback that this weapon can emit may survive a restart.
+/// An elapsed delay can be shorter than the original shot delay.
+pub(super) fn valid_round(saved: &ScheduledRound) -> bool {
+    let Some(w) = weapon_mounts(saved.kind).get(usize::from(saved.mount)) else {
+        return false;
+    };
+    (0..i32::from(w.barrels.max(1))).any(|barrel| {
+        let mut m = Mount {
+            barrel,
+            ..Mount::default()
+        };
+        let mut found = false;
+        rounds(saved.unit, &mut m, w, |r| {
+            found |= saved.delay > 0.
+                && saved.delay <= r.delay
+                && saved.helix == r.helix
+                && saved.offset == r.offset
+                && saved.spread == r.spread;
+        });
+        found
+    })
+}
+
 fn fire(
     world: &DynamicWorld,
     out: &dyn FrameEmit,

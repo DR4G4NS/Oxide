@@ -1,8 +1,9 @@
 //! Runtime state for unit and turret weapons. The wire format only carries firing,
 //! aiming and rotation requests. Cooldown and burst timing stay local.
 use crate::game::mounts::weapon_mounts;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProjectileHit {
     Player(i32),
     Unit(i32),
@@ -12,27 +13,27 @@ pub(crate) enum ProjectileHit {
 
 /// Keep locks on the same building instance even if a different structure
 /// is placed on the old origin between targeting intervals.
-#[derive(Clone, Copy, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
 pub(crate) struct Lock {
     pub hit: ProjectileHit,
     pub generation: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) struct Tracking {
     pub main: Option<Lock>,
     pub scan_time: f32,
     pub idle: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) struct Command {
     pub aim: (f32, f32),
     pub shoot: bool,
     pub rotate: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) struct Mount {
     pub command: Command,
     pub lock: Option<Lock>,
@@ -55,7 +56,7 @@ pub(crate) struct Mount {
 
 /// Time in the current support controller. The order can be replaced
 /// without resetting weapon reloads or pending projectiles.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) struct Support {
     pub goal: Option<(f32, f32)>,
     pub scan_time: f32,
@@ -67,7 +68,7 @@ pub(crate) struct Support {
 
 /// Navigation memory belongs to the active wave controller. It also
 /// exists for units that follow an ally without any controllable mounts.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) struct WaveGuidance {
     pub leader: Option<i32>,
     /// Ally position and hit radius retained until the next escort scan.
@@ -78,7 +79,7 @@ pub(crate) struct WaveGuidance {
     pub initialized: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub(crate) struct Armament {
     pub kind: i16,
     pub mounts: Vec<Mount>,
@@ -108,7 +109,7 @@ impl Armament {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub(crate) struct ScheduledRound {
     pub unit: i32,
     pub kind: i16,

@@ -1,0 +1,215 @@
+//! JSON checkpoints keep the private state needed to continue the next
+//! weapon update. A native MSAV starts fresh mounts on read instead.
+use crate::{
+    engine::arc_rand::ArcRand,
+    game::mounts::weapon_mounts,
+    network::world::EnemyUnit,
+    state::{
+        game_state::GameState,
+        weapons::{Armament, Lock, Mount, ProjectileHit, ScheduledRound, ScheduledShot},
+    },
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, io};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Saved {
+    random: (u64, u64),
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    units: Vec<(i32, Armament)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rounds: Vec<ScheduledRound>,
+}
+
+fn durable(lock: &Lock) -> bool {
+    !matches!(lock.hit, ProjectileHit::Player(_))
+}
+
+fn point((x, y): (f32, f32)) -> bool {
+    x.is_finite() && y.is_finite()
+}
+
+fn valid_mount(m: &Mount) -> bool {
+    m.lock.as_ref().is_none_or(durable)
+        && point(m.command.aim)
+        && point(m.repair_end)
+        && m.reload >= 0.
+        && (0.0..=1.0).contains(&m.warmup)
+        && [
+            m.rotation,
+            m.target_rotation,
+            m.reload,
+            m.idle,
+            m.retarget,
+            m.last_length,
+            m.repair_strength,
+        ]
+        .into_iter()
+        .all(f32::is_finite)
+}
+
+fn valid_armament(a: &Armament) -> bool {
+    let s = &a.support;
+    let g = &a.guidance;
+    a.mounts.len() == weapon_mounts(a.kind).len()
+        && a.mounts.iter().all(valid_mount)
+        && a.tracking.main.as_ref().is_none_or(durable)
+        && s.goal.is_none_or(point)
+        && g.anchor.is_none_or(point)
+        && g.last_ally.is_none_or(|(_, position, radius)| {
+            point(position) && radius.is_finite() && radius >= 0.
+        })
+        && [
+            s.scan_time,
+            s.danger_time,
+            s.retreat,
+            s.idle,
+            g.follow_scan,
+            g.stuck,
+            a.tracking.scan_time,
+            a.tracking.idle,
+        ]
+        .into_iter()
+        .all(f32::is_finite)
+}
+
+impl Saved {
+    pub(crate) fn capture(state: &GameState, bodies: &[EnemyUnit]) -> Self {
+        let mut units = Vec::new();
+        let mut kinds = HashMap::new();
+        for body in bodies {
+            let Some(mut a) = state
+                .extras
+                .weapons
+                .get(&body.id)
+                .filter(|a| a.kind == body.unit_type)
+                .map(|v| v.clone())
+            else {
+                continue;
+            };
+            // A session ID can be reused by a different player after restart.
+            a.tracking.main = a.tracking.main.filter(durable);
+            for m in &mut a.mounts {
+                m.lock = m.lock.filter(durable);
+            }
+            kinds.insert(body.id, body.unit_type);
+            units.push((body.id, a));
+        }
+        let rounds = state
+            .extras
+            .rounds
+            .lock()
+            .iter()
+            .filter_map(|shot| match shot {
+                ScheduledShot::Unit(r) if kinds.get(&r.unit) == Some(&r.kind) => Some(*r),
+                _ => None,
+            })
+            .collect();
+        let random = state.extras.destruction.lock().rand.state();
+        Self {
+            random,
+            units,
+            rounds,
+        }
+    }
+
+    pub(crate) fn validate(&self, bodies: &[EnemyUnit]) -> io::Result<()> {
+        let mut available: HashMap<_, _> = bodies.iter().map(|u| (u.id, u.unit_type)).collect();
+        let mut armed = HashMap::new();
+        if self.random == (0, 0)
+            || self.units.iter().any(|(id, a)| {
+                armed.insert(*id, a.kind);
+                available.remove(id) != Some(a.kind) || !valid_armament(a)
+            })
+            || self.rounds.len() > self.units.len().saturating_mul(1024)
+            || self
+                .rounds
+                .iter()
+                .any(|r| armed.get(&r.unit) != Some(&r.kind) || !super::mounts::valid_round(r))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid weapon checkpoint",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn restore(self, state: &GameState) {
+        let extras = &state.extras;
+        extras.destruction.lock().rand = ArcRand::from_state(self.random.0, self.random.1);
+        for (id, armament) in self.units {
+            extras.weapons.insert(id, armament);
+        }
+        extras
+            .rounds
+            .lock()
+            .extend(self.rounds.into_iter().map(ScheduledShot::Unit));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkpoint_binds_delayed_bursts_to_the_original_aircraft_and_weapon() {
+        let mut flare = super::super::tests::enemy_unit(420);
+        flare.unit_type = 15;
+        let bodies = [flare];
+        let state = GameState::new();
+        let mut a = Armament::new(15);
+        a.mounts[0].lock = Some(Lock {
+            generation: 0,
+            hit: ProjectileHit::Player(88),
+        });
+        a.tracking.main = a.mounts[0].lock;
+        state.extras.weapons.insert(420, a.clone());
+        state.extras.weapons.insert(421, a);
+        for (unit, delay) in [(420, 1.75), (421, 4.75), (420, 4.75)] {
+            state
+                .extras
+                .rounds
+                .lock()
+                .push(ScheduledShot::Unit(ScheduledRound {
+                    unit,
+                    kind: 15,
+                    delay,
+                    ..ScheduledRound::default()
+                }));
+        }
+        let saved = Saved::capture(&state, &bodies);
+        assert_eq!(saved.units.len(), 1);
+        assert_eq!(saved.rounds.len(), 2);
+        assert!(saved.units[0].1.mounts[0].lock.is_none());
+        assert!(saved.units[0].1.tracking.main.is_none());
+        saved.validate(&bodies).unwrap();
+        for case in 0..14 {
+            let mut bad = saved.clone();
+            match case {
+                0 => bad.random = (0, 0),
+                1 => bad.units.push(saved.units[0].clone()),
+                2 => bad.units[0].0 = 421,
+                3 => bad.units[0].1.kind = 16,
+                4 => bad.units[0].1.mounts.clear(),
+                5 => bad.units[0].1.mounts[0].reload = -1.,
+                6 => bad.units[0].1.mounts[0].warmup = 1.1,
+                7 => bad.rounds[0].unit = 421,
+                8 => bad.rounds[0].kind = 16,
+                9 => bad.rounds[0].mount = 1,
+                10 => bad.rounds[0].delay = 6.25,
+                11 => bad.rounds[0].delay = 0.,
+                12 => bad.rounds[0].spread = 1.,
+                _ => bad.rounds[0].helix = -1,
+            }
+            assert!(bad.validate(&bodies).is_err(), "case {case}");
+        }
+        let next = GameState::new();
+        saved.restore(&next);
+        let queue = next.extras.rounds.lock();
+        let [ScheduledShot::Unit(first), ScheduledShot::Unit(last)] = queue.as_slice() else {
+            panic!("unexpected callbacks")
+        };
+        assert_eq!((first.delay, last.delay), (1.75, 4.75));
+    }
+}

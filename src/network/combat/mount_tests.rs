@@ -154,6 +154,7 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
     let mut count = 0;
     let mut kinds = 0;
     let mut spawned = 0;
+    let mut queued = 0;
     for kind in 0..69 {
         let weapons: Vec<_> = weapon_mounts(kind)
             .iter()
@@ -249,6 +250,22 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
                 data.write_i(m.barrel).unwrap();
             }
             drop(state);
+            if tick % 29 == 0 {
+                // Continue the real JAR comparison after replacing every weapon
+                // timer and callback with the result of its JSON round trip.
+                let bodies = std::slice::from_ref(&unit);
+                let state = &world.game_state;
+                let saved = checkpoint::Saved::capture(state, bodies);
+                let bytes = serde_json::to_vec(&saved).unwrap();
+                let read: checkpoint::Saved = serde_json::from_slice(&bytes)
+                    .unwrap_or_else(|e| panic!("kind={kind} tick={tick} {e}"));
+                read.validate(bodies).unwrap();
+                state.extras.weapons.clear();
+                queued += state.extras.rounds.lock().len();
+                state.extras.rounds.lock().clear();
+                state.extras.destruction.lock().rand.set_seed(7);
+                read.restore(state);
+            }
             crate::network::wire::encode::write_unit_mounts(
                 &mut data,
                 Some(&world),
@@ -307,6 +324,7 @@ fn trace_mounts(version: crate::compat_target::SimulationVersion) {
     }
     assert_eq!((kinds, count), (50, 120));
     assert!(spawned > 1200);
+    assert!(queued > 0);
     save(&format!("bullet-mounts-{}.bin", version.name()), data);
 }
 

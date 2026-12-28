@@ -457,6 +457,9 @@ pub struct PersistedWorld {
     pub(crate) pending_cap_deaths: Vec<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) falls: Vec<crate::state::destruction::Fall>,
+    /// Weapon timers and queued callbacks only live in Oxide checkpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) combat: Option<crate::network::combat::checkpoint::Saved>,
     /// GlobalVars.rand words. Earlier checkpoints have no shared stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) logic_random: Option<(i64, i64)>,
@@ -793,6 +796,7 @@ pub struct LoadedWorld {
     pub(crate) pending_cap_deaths: Vec<i32>,
     pub(crate) falls: Vec<crate::state::destruction::Fall>,
     pub(crate) launches: Vec<crate::state::launch::Flight>,
+    pub(crate) combat: Option<crate::network::combat::checkpoint::Saved>,
     pub(crate) logic_random: Option<(i64, i64)>,
     pub(crate) terrain_seed: Option<i64>,
     pub(crate) campaign: crate::state::campaign::Campaign,

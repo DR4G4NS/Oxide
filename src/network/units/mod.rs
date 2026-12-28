@@ -1299,6 +1299,7 @@ mod command_queue_tests {
             pending_cap_deaths: Vec::new(),
             driver_bolts: Vec::new(),
             launches: Vec::new(),
+            combat: None,
             logic_random: None,
             campaign: Default::default(),
             rules_json: String::new(),

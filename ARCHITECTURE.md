@@ -59,6 +59,14 @@ optional JSON `falls` entries preserve transient drag, this movement
 state and pending orphan removal. The payload step runs at the carrier's current pose, even
 during a fall. Building cargo is evaluated at impact.
 
+The optional [combat record](src/network/combat/checkpoint.rs) in revision
+15 binds the controller and mount clocks to each saved unit ID and type.
+It restores them after the live and falling groups split. It also records
+the combat random stream and the order of outstanding bursts. Reading a
+checkpoint validates the number of mounts and each pending shot against
+the initialized pattern. Player locks expire with the owning session.
+Native saves still use the Mindustry unit record.
+
 [Unit limits](src/network/combat/limits.rs) apply once in native insertion
 order. Wave spawns, reinforcements, death abilities and console spawns
 check the available slots at insertion. The factory and logic paths

@@ -267,6 +267,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 pending_cap_deaths: Vec::new(),
                 driver_bolts: Vec::new(),
                 launches: Vec::new(),
+                combat: None,
                 logic_random: None,
                 terrain_seed: None,
                 campaign: Default::default(),
@@ -307,6 +308,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         pending_cap_deaths,
         driver_bolts,
         launches,
+        combat,
         saved_random,
         terrain_seed,
         saved_campaign,
@@ -471,6 +473,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.pending_cap_deaths,
                 saved.driver_bolts,
                 saved.launches,
+                saved.combat,
                 saved.logic_random,
                 saved.terrain_seed,
                 saved.campaign,
@@ -515,6 +518,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            None,
             None,
             None,
             Default::default(),
@@ -880,6 +884,9 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             ));
         }
     }
+    if let Some(saved) = &combat {
+        saved.validate(&enemies)?;
+    }
     info!("Loaded {} persisted enemies", enemies.len());
     if saved_players.len() > 1024 {
         return Err(Error::new(
@@ -1061,6 +1068,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         pending_cap_deaths,
         driver_bolts,
         launches,
+        combat,
         logic_random: saved_random,
         terrain_seed,
         campaign: saved_campaign,
@@ -1373,6 +1381,10 @@ pub fn snapshot_persisted_world(
         core_health: *state.core_health.read(),
         // Game-over is intentionally NOT persisted (ephemeral runtime
         // state, official server behavior): a restart boots a live game.
+        combat: Some(crate::network::combat::checkpoint::Saved::capture(
+            state,
+            &enemy_snapshot,
+        )),
         enemies: enemy_snapshot,
         base_building_health,
         players,

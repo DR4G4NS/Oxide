@@ -189,6 +189,9 @@ fn restore(
         crate::network::combat::bolts::restore_driver_bolts(world, loaded.driver_bolts);
         world.restore_payload_ids();
         crate::network::combat::restore_falls(world, Some(loaded.falls));
+        if let Some(combat) = loaded.combat {
+            combat.restore(&world.game_state);
+        }
         world.restore_assembler_drones(loaded.assembler_drones);
         *world.team_build_plans.write() = loaded.team_build_plans;
     }

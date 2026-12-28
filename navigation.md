@@ -531,6 +531,12 @@ Over 42 descents and 2,058 ticks it checks 4,158 body and sync records,
 4,459 weapon states including 2,285 firing commands, and seven Disrupt
 launches. Each missile leaves the fixture immediately after the probe
 records the launch tick, team and type. The target stays stationary.
+The Rust producer repeats the same 42 runs with JSON restarts before
+steps 13 and 34 and requires the complete byte traces to agree.
+[CheckMounts](tools/inspect/CheckMounts.java) covers 120 controllable
+mounts on 50 types. During each 540-tick run the Rust producer replaces
+the weapon state, random stream and pending unit bursts with their JSON
+round trip every 29 ticks. The JAR runs uninterrupted.
 Run `cargo test --locked --lib native_falls_resume_position -- --test-threads=1`.
 
 [CheckFormation](tools/inspect/CheckFormation.java) assigns multi-packet

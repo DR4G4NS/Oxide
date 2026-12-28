@@ -32,7 +32,7 @@ fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
     let id = spawn_unit_world(&base, kind, 1, 80., 160., 90.).unwrap();
     let x = if matches!(path, 2 | 6) { 170. } else { 275. };
     let foe = spawn_unit_world(&base, 0, 2, x, 186., 0.).unwrap();
-    let mut order = request(id, foe, path);
+    let order = request(id, foe, path);
     if matches!(path, 4 | 5) {
         assert!(apply_command_units_for_team(&base, 1, &order));
     }
@@ -44,7 +44,32 @@ fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
         u.velocity_y = -0.125;
     }
     let native = save_msav_world(&base).unwrap();
-    let w = load_msav_world(&native, "last-orders").unwrap();
+    let (t, data) = trace(&native, id, foe, kind, path, false);
+    let (again, resumed) = trace(&native, id, foe, kind, path, true);
+    assert_eq!(
+        (again, resumed.len()),
+        (t, data.len()),
+        "kind={kind} path={path}"
+    );
+    if let Some(index) = data.iter().zip(&resumed).position(|(a, b)| a != b) {
+        panic!(
+            "changed flight after restart kind={kind} path={path} byte={index} before={} after={}",
+            data[index], resumed[index]
+        );
+    }
+    if let Some(dir) = dir {
+        let name = format!("orders-{kind}-{path}");
+        fs::write(dir.join(format!("{name}.msav")), native).unwrap();
+        fs::write(dir.join(format!("{name}.bin")), data).unwrap();
+    }
+    t
+}
+
+fn trace(native: &[u8], id: i32, foe: i32, kind: i16, path: u8, resume: bool) -> (usize, Vec<u8>) {
+    let mut order = request(id, foe, path);
+    let mut w = load_msav_world(native, "last-orders").unwrap();
+    w.game_state.extras.destruction.lock().rand.set_seed(854);
+
     assert!(!w.enemies.contains_key(&id));
     if path < 4 {
         assert!(!apply_command_units_for_team(&w, 2, &order));
@@ -62,6 +87,9 @@ fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
     let mut data = Vec::new();
     let mut t = 0;
     loop {
+        if resume && matches!(t, 13 | 34) {
+            w = std::sync::Arc::new(restarted(&w, "flight under orders", native));
+        }
         if t > 0 {
             // Start beyond the randomized targeting intervals.
             *w.game_state.simulation_time.write() = 1000. + t as f32;
@@ -99,12 +127,7 @@ fn run(dir: Option<&std::path::Path>, kind: i16, path: u8) -> usize {
     }
     assert!(!w.unit_orders.contains_key(&id));
     assert!(!w.game_state.extras.weapons.contains_key(&id));
-    if let Some(dir) = dir {
-        let name = format!("orders-{kind}-{path}");
-        fs::write(dir.join(format!("{name}.msav")), native).unwrap();
-        fs::write(dir.join(format!("{name}.bin")), data).unwrap();
-    }
-    t
+    (t, data)
 }
 
 #[test]
