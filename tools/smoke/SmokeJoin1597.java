@@ -175,6 +175,8 @@ public final class SmokeJoin1597 {
 
     /** Read the same per-team modules the original client receives while paused. */
     private static final class ResumeTrace {
+        final CountDownLatch nativeDone=new CountDownLatch(1);
+        final CountDownLatch kicked=new CountDownLatch(1);
         final CountDownLatch done=new CountDownLatch(1);
         volatile Throwable failure;
         int stage;
@@ -205,7 +207,7 @@ public final class SmokeJoin1597 {
                 boolean full=stage>0 && stage%2==0;
                 // Joins carry a double. SaveVersion.readMeta restores tick via
                 // StringMap.getFloat. Check the exact resulting value.
-                double expectedTick=stage==0 ? tick : (double)(float)tick;
+                double expectedTick=stage==0 || stage==8 ? tick : (double)(float)tick;
                 if(Vars.state.tick!=expectedTick || Vars.state.wave!=(full?2:1)
                     || Vars.state.wavetime!=(full?Vars.state.rules.waveSpacing:timer))
                     throw new AssertionError("stage="+stage+" wave="+Vars.state.wave+" wait="+Vars.state.wavetime+" tick="+Vars.state.tick+" expected="+expectedTick);
@@ -215,9 +217,11 @@ public final class SmokeJoin1597 {
                     throw new AssertionError("loadout changed "+java.util.Arrays.toString(stock));
                 }
                 System.out.println("RESUME_MATCH "+stage+" "+Version.buildString()+" wave="+Vars.state.wave+" copper="+stock[0]);
-                if(++stage==8)done.countDown();
+                if(++stage==8)nativeDone.countDown();
+                if(stage==9)done.countDown();
             }catch(Throwable error){
                 failure=error;
+                nativeDone.countDown();
                 done.countDown();
             }
         }
@@ -1697,6 +1701,15 @@ public final class SmokeJoin1597 {
                         throw new AssertionError("expected one whitelist notice before kick");
                     return;
                 }
+                if (resume != null && object instanceof KickCallPacket kick) {
+                    kick.handled();
+                    if (resume.stage == 8 &&
+                        "[accent]World loaded by console; reconnecting is required.".equals(kick.reason)) {
+                        resume.kicked.countDown();
+                    }
+                    // Deliberately keep the client open until the server closes it.
+                    return;
+                }
                 if (object instanceof mindustry.gen.KickCallPacket2 kick) {
                     kick.handled();
                     correctReason.set(kick.reason == expectedKick);
@@ -2070,7 +2083,7 @@ public final class SmokeJoin1597 {
             @Override
             public void disconnected(Connection connection, DcReason reason) {
                 disconnected.countDown();
-                if (!blocked && !loading && joinedTraffic.getCount() != 0) {
+                if (!blocked && !loading && resume == null && joinedTraffic.getCount() != 0) {
                     System.err.println(
                         "disconnected before post-join traffic: " + reason
                             + " protocolError=" + connection.getLastProtocolError());
@@ -2140,9 +2153,17 @@ public final class SmokeJoin1597 {
                 return;
             }
             if(resume!=null){
-                if(!resume.done.await(70,TimeUnit.SECONDS) || resume.failure!=null || !client.isConnected())
+                if(!resume.nativeDone.await(70,TimeUnit.SECONDS) || resume.failure!=null || !client.isConnected())
                     throw new AssertionError("resume stage="+resume.stage,resume.failure);
                 System.out.println("SMOKE_OK resume client="+Version.buildString()+" loads="+resume.stage+" reconnects=0");
+                if(!resume.kicked.await(25,TimeUnit.SECONDS))throw new AssertionError("JSON reconnect reason");
+                if(!disconnected.await(4,TimeUnit.SECONDS))throw new AssertionError("server kept the old JSON session open");
+                Vars.logic.reset();
+                confirmed.set(false);
+                client.reconnect(5000);
+                if(!resume.done.await(15,TimeUnit.SECONDS) || resume.failure!=null || !client.isConnected())
+                    throw new AssertionError("JSON stage="+resume.stage,resume.failure);
+                System.out.println("SMOKE_OK json client="+Version.buildString()+" serverClosed=true reconnects=1");
                 return;
             }
             if(cargo!=null){

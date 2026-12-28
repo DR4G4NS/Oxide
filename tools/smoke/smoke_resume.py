@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Switch native saves under two connected, paused vanilla clients."""
+"""Switch native saves under two connected clients and rejoin a JSON slot."""
 import argparse
 from contextlib import ExitStack
 
@@ -77,12 +77,19 @@ def main():
             for process, output, build in active:
                 wait_ready(process, output, f"RESUME_MATCH {index} {build}")
         for process, output, build in active:
-            if process.wait(timeout=20):
+            wait_ready(process, output, f"SMOKE_OK resume client={build} loads=8 reconnects=0")
+        (saves / "world-damaged.json").write_bytes(b"{")
+        send("load damaged")
+        wait_ready(server, log, "Could not load slot 'damaged'")
+        send("load inventory")
+        for process, output, build in active:
+            if process.wait(timeout=35):
                 raise RuntimeError(f"restore failed for {build}")
             trace = output.read_text()
             if (f"SMOKE_OK resume client={build} loads=8 reconnects=0" not in trace
+                    or f"SMOKE_OK json client={build} serverClosed=true reconnects=1" not in trace
                     or sum(line.startswith(f"SMOKE_OK load-world client={build} ")
-                           and line.endswith(" trailing=0") for line in trace.splitlines()) != 8):
+                           and line.endswith(" trailing=0") for line in trace.splitlines()) != 9):
                 raise RuntimeError(f"missing full stream readback in {output}")
             print(trace.strip(), flush=True)
 

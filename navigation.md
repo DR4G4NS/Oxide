@@ -1162,7 +1162,7 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 |---|---|---|
 | Shared construction, idle builder, demolition, switch corrections and periodic vault snapshots after 360 ticks | `python3 tools/smoke/smoke_mixed_clients.py 6602 --mode survival` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
 | Previous simulation with both versions | `python3 tools/smoke/smoke_mixed_clients.py 6603 --mode survival --simulation-version 160.5` | [SmokeJoin1597.java](tools/smoke/SmokeJoin1597.java) |
-| Full native save recovery without reconnecting | `python3 tools/smoke/smoke_resume.py 6618` | [Resume test](tools/smoke/smoke_resume.py) |
+| Native save recovery without reconnecting, followed by a JSON restart | `python3 tools/smoke/smoke_resume.py 6618` | [Resume test](tools/smoke/smoke_resume.py) |
 | Replace an open or unconfirmed session across patches | `python3 tools/smoke/smoke_reconnect.py` | [Reconnect test](tools/smoke/smoke_reconnect.py) |
 | Paused shutdown, restart, signals and failed writes | `python3 tools/smoke/smoke_shutdown.py` | [Shutdown test](tools/smoke/smoke_shutdown.py) |
 | Control a turret or a builder | `python3 tools/smoke/smoke_pilot.py 6620 --builder` | [SmokePilot.java](tools/smoke/SmokePilot.java) |
@@ -1183,7 +1183,12 @@ After [verifying the JAR](#compatibility-evidence), choose the scenario:
 Use `OXIDE_SMOKE_PROFILE=debug` to shorten local builds. To reproduce the CI
 groups, run `bash tools/ci_smoke.sh current`, `bash tools/ci_smoke.sh previous`
 and `bash tools/ci_smoke.sh shared` separately. Each group uses a debug build.
-Look for `SMOKE_OK mixed` on **both** clients and `SMOKE_OK resume` for recovery.
+Look for `SMOKE_OK mixed` on **both** clients. In the restore trial,
+`SMOKE_OK resume` checks eight world streams on the same connection.
+`SMOKE_OK json` checks that restoring a valid JSON slot sends the reason
+and closes both old sockets. The clients wait for the server to disconnect
+them and then rejoin to verify the saved tick, wave and full core stock.
+A damaged native or JSON slot must leave both sessions intact.
 
 The production smoke also accepts `OXIDE_SMOKE_MAP_FILE=/absolute/path/to/map.msav`.
 It places its finite-input production fixture in a separate trial save under

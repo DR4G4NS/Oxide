@@ -1,13 +1,11 @@
 //! Restore a committed slot without changing the live world on error.
 use super::save_slot_path;
 use crate::network::{
-    outbound::broadcast,
-    protocol::KICK_PACKET_ID,
+    packets::KickReason,
     simulation::campaign,
     wire::{
         bootstrap::{checkpoint, resume_match},
-        encode::frame_generated_packet,
-        persistence::{autosave, encode_typeio_string},
+        persistence::autosave,
     },
     world::{DynamicWorld, PendingConnection, WorldStore},
 };
@@ -59,6 +57,9 @@ pub(super) fn restore_slot(
             }
         }
         Slot::Json(slot) => {
+            // Admission takes this same reentrant boundary. A new login
+            // must not be closed for a checkpoint it never left.
+            let _boundary = store.transition.lock();
             let result = save_slot_path(base, &slot).and_then(|path| {
                 checkpoint::slot(store, &path, admin)?;
                 Ok(path)
@@ -66,11 +67,14 @@ pub(super) fn restore_slot(
             match result {
                 Ok(path) => {
                     info!("Loaded runtime world from {}", path.display());
-                    if let Ok(payload) = encode_typeio_string(
-                        "[accent]World loaded by console; reconnecting is required.",
-                    ) {
-                        if let Ok(frame) = frame_generated_packet(KICK_PACKET_ID, &payload, false) {
-                            broadcast(connections, frame);
+                    // The writer sends the reason and closes the socket
+                    // even if the client ignores the kick or its queue is full.
+                    let reason = KickReason::Custom(
+                        "[accent]World loaded by console; reconnecting is required.".into(),
+                    );
+                    for peer in connections.iter() {
+                        if peer.player_name.read().is_some() {
+                            peer.disconnect(reason.clone());
                         }
                     }
                 }
