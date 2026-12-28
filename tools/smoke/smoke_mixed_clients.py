@@ -78,6 +78,22 @@ def main():
                 world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],
                                            inventory=[], power_links=[inlet], enabled=True,
                                            health=10., config=[0]))
+        # A hot conduit faces a full, incompatible water router. The
+        # sender evaporates down to the ten percent pressure threshold.
+        for x, block, liquid, amount in [(104, 286, 1, 20.), (105, 289, 0, 120.)]:
+            pos = (x << 16) | 122
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=[pos],
+                                       inventory=[], power_links=[], enabled=True, health=10.,
+                                       config=[0], stored_liquid=liquid, liquid_amount=amount,
+                                       liquid_inventory=[[liquid, amount]]))
+        # The east ray meets an insulated wall. The other three batteries
+        # must remain in north, west, south scan order in the power module.
+        for x, y, block in [(124, 122, 317), (130, 122, 306), (124, 128, 306),
+                            (118, 122, 306), (124, 116, 306), (127, 122, 220)]:
+            pos = (x << 16) | y
+            world["tiles"].append(dict(tile, position=pos, block=block, occupied=[pos],
+                                       inventory=[], power_links=[], enabled=True, health=10.,
+                                       config=[0]))
         world["version"] = 15
     save.write_text(json.dumps(world))
     command = [binary, "--port", str(args.port),
@@ -115,6 +131,8 @@ def main():
                     raise RuntimeError(f"missing live source trace for {build}")
                 if args.mode == "survival" and f"SMOKE_OK disposal client={build} " not in text:
                     raise RuntimeError(f"missing incinerator trace for {build}")
+                if args.mode == "survival" and f"SMOKE_OK flow client={build} rays=3 " not in text:
+                    raise RuntimeError(f"missing pressure and power trace for {build}")
                 print(text.strip())
     except Exception:
         for path in trial.glob("*.log"):

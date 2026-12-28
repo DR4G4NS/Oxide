@@ -798,6 +798,10 @@ public final class SmokeJoin1597 {
         final CountDownLatch done = new CountDownLatch(1);
         float first = Float.NaN, elapsed;
         int prior = -1, samples, north, south, rate, sent, delivered, sources, disposal;
+        static final int conduit = 104 << 16 | 122, sink = 105 << 16 | 122, beam = 124 << 16 | 122;
+        static final int[] modules = {conduit, sink, beam};
+        int flow;
+        float residual;
         static final int[] inlets = {(84 << 16) | 122, (90 << 16) | 122, (97 << 16) | 122};
         float requestedAt = Float.NEGATIVE_INFINITY;
         boolean periodic;
@@ -849,7 +853,7 @@ public final class SmokeJoin1597 {
             if (Float.isNaN(first)) first = packet.waveTime;
             elapsed = first - packet.waveTime;
             rate = Byte.toUnsignedInt(packet.tps);
-            if (elapsed - correctedAt > 360 && (!switchChecked || sources != 7 || disposal != 7) && elapsed - requestedAt >= 60) {
+            if (elapsed - correctedAt > 360 && (!switchChecked || sources != 7 || disposal != 7 || flow != 7) && elapsed - requestedAt >= 60) {
                 requestedAt = elapsed;
                 if (!switchChecked) {
                     var check = new mindustry.gen.RequestBlockSnapshotCallPacket();
@@ -860,6 +864,12 @@ public final class SmokeJoin1597 {
                     if ((sources & 1 << i) != 0) continue;
                     var request = new mindustry.gen.RequestBlockSnapshotCallPacket();
                     request.pos = ((84 + 6 * i) << 16) | 109;
+                    connection.sendTCP(request);
+                }
+                for (int i = 0; i < modules.length; i++) {
+                    if ((flow & 1 << i) != 0) continue;
+                    var request = new mindustry.gen.RequestBlockSnapshotCallPacket();
+                    request.pos = modules[i];
                     connection.sendTCP(request);
                 }
                 for (int i = 0; i < inlets.length; i++) {
@@ -899,6 +909,23 @@ public final class SmokeJoin1597 {
                         continue;
                     }
                     if ((pos & 65535) == 122 && elapsed - correctedAt > 360) {
+                        if (pos == conduit) {
+                            residual = build.liquids.get(mindustry.content.Liquids.slag);
+                            if (block.id != 286 || !(residual >= 0 && residual <= 2f)
+                                    || build.liquids.get(mindustry.content.Liquids.water) != 0f)
+                                throw new AssertionError("blocked conduit residual=" + residual);
+                            flow |= 1;
+                        } else if (pos == sink) {
+                            if (block.id != 289 || build.liquids.get(mindustry.content.Liquids.water) != 120f
+                                    || build.liquids.get(mindustry.content.Liquids.slag) != 0f)
+                                throw new AssertionError("downstream liquid changed");
+                            flow |= 2;
+                        } else if (pos == beam) {
+                            int[] expected = {beam + 6, beam - (6 << 16), beam - 6};
+                            if (block.id != 317 || !java.util.Arrays.equals(build.power.links.toArray(), expected))
+                                throw new AssertionError("beam links=" + build.power.links);
+                            flow |= 4;
+                        }
                         for (int j = 0; j < inlets.length; j++) {
                             if (pos != inlets[j]) continue;
                             if (j == 2) {
@@ -964,7 +991,8 @@ public final class SmokeJoin1597 {
                     samples++;
                     if (elapsed - correctedAt > 360) periodic = true;
                 }
-                if (samples >= 2 && periodic && prior > 360 && sent > 0 && delivered > 0 && sources == 7 && disposal == 7 && switchChecked)
+                if (samples >= 2 && periodic && prior > 360 && sent > 0 && delivered > 0
+                        && sources == 7 && disposal == 7 && flow == 7 && switchChecked)
                     done.countDown();
             } catch (Throwable error) {
                 failure = error;
@@ -976,11 +1004,13 @@ public final class SmokeJoin1597 {
             if (!done.await(22, TimeUnit.SECONDS) || failure != null || rate == 0)
                 throw new AssertionError("router samples=" + samples + " elapsed=" + elapsed
                     + " copper=" + north + "/" + south + " sources=" + sources
-                    + " disposal=" + disposal + " corrections=" + corrections + " verified=" + switchChecked, failure);
+                    + " disposal=" + disposal + " flow=" + flow + " corrections=" + corrections + " verified=" + switchChecked, failure);
             System.out.println("SMOKE_OK switches client=" + Version.buildString()
                 + " received=" + (requester ? "undo" : "forward") + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK source client=" + Version.buildString()
                 + " water=5000/10000/0 slag=320 ticks=" + elapsed);
+            System.out.println("SMOKE_OK flow client=" + Version.buildString()
+                + " rays=3 water=120 slag=" + residual + " ticks=" + (elapsed - correctedAt));
             System.out.println("SMOKE_OK disposal client=" + Version.buildString()
                 + " hot=9990 cold=10000 slag=10 ticks=" + elapsed);
             System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
