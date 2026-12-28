@@ -506,6 +506,13 @@ types. Sending a stored item after it was produced cannot count it twice.
 
 ### Building footprints and construction
 
+`python3 tools/smoke/smoke_relocation.py 6631` moves a beryllium wall on
+Onset, saves a native slot, restarts and resumes it with `load-msav`. The
+other client moves the wall back. Its own pickup and drop handlers must
+show the correct map before `/sync`, after more than 360 ticks and a
+periodic Breach snapshot. The first client rejoins to check both sites.
+Pass `--simulation-version 160.5` to reverse the two clients and profile.
+
 [CheckBuildingPickup](tools/inspect/CheckBuildingPickup.java) tests 15,792
 admission decisions across 282 blocks. The JAR reads all 5,054 accepted
 payloads. An Oct then relocates ten different map buildings. Oxide reopens

@@ -625,8 +625,44 @@ public final class SmokeJoin1597 {
         final CountDownLatch built=new CountDownLatch(1), picked=new CountDownLatch(1),
             dropped=new CountDownLatch(1), loaded=new CountDownLatch(1), empty=new CountDownLatch(1),
             verified=new CountDownLatch(1), ready=new CountDownLatch(1);
-        volatile Tile from,to;
-        volatile int id,frames;
+        volatile Tile from,to,reference;
+        final CountDownLatch tower=new CountDownLatch(1), continuous=new CountDownLatch(1);
+        final boolean prepare,prebuilt;
+        final int[] original;
+        volatile float first=Float.NaN,elapsed;
+        volatile int id,frames,blocks;
+
+        Cargo(String[] args){
+            prepare=args[1].equals("cargo-export");
+            prebuilt=args[1].equals("cargo-import");
+            original=prebuilt?new int[]{Integer.parseInt(args[2]),Integer.parseInt(args[3]),Integer.parseInt(args[4])}:null;
+        }
+
+        void state(StateSnapshotCallPacket state){
+            if(!prebuilt || dropped.getCount()!=0 || refresh)return;
+            state.handled();
+            if(Float.isNaN(first))first=state.waveTime;
+            elapsed=first-state.waveTime;
+            if(elapsed>361 && blocks>0)continuous.countDown();
+        }
+
+        void snapshotBlocks(mindustry.gen.BlockSnapshotCallPacket packet)throws Exception{
+            if(!prebuilt || dropped.getCount()!=0 || refresh)return;
+            packet.handled();
+            var input=new java.io.DataInputStream(new java.io.ByteArrayInputStream(packet.data));
+            for(int i=0;i<packet.amount;i++){
+                int pos=input.readInt();
+                var block=Vars.content.block(input.readShort());
+                var build=block.newBuilding().create(block,mindustry.game.Team.sharded);
+                build.readSync(arc.util.io.Reads.get(input),build.version());
+                if(pos==reference.pos()){
+                    if(block!=mindustry.content.Blocks.breach || build.team!=Vars.player.team() || build.health<=0)
+                        throw new AssertionError("bad reference turret after carrying a wall");
+                    blocks++;
+                }
+            }
+            if(input.available()!=0)throw new AssertionError("trailing cargo batch");
+        }
         volatile Throwable failed;
         volatile boolean refresh;
         volatile mindustry.gen.Unit last;
@@ -655,21 +691,29 @@ public final class SmokeJoin1597 {
         }
 
         void waitFor(CountDownLatch latch,String stage)throws Exception{
-            if(!latch.await(10,TimeUnit.SECONDS) || failed!=null)
-                throw new AssertionError("cargo stage="+stage+" ship="+last+" frames="+frames+" source="+from+" dest="+to,failed);
+            if(!latch.await(latch==continuous?25:10,TimeUnit.SECONDS) || failed!=null)
+                throw new AssertionError("cargo stage="+stage+" ship="+last+" frames="+frames+" source="+from+
+                    " dest="+to+" ticks="+elapsed+" blocks="+blocks,failed);
         }
 
         void check(Client client)throws Exception{
             id=2_000_000+client.getID();
             waitFor(ready,"spawn");
             var wall=mindustry.content.Blocks.berylliumWall;
-            for(Tile tile:Vars.world.tiles){
+            if(prebuilt){
+                checkMap(original[0],original[1]);
+                from=Vars.world.tile(original[1]);
+                to=Vars.world.tile(original[0]);
+                reference=Vars.world.tile(original[2]);
+                if(reference.block()!=mindustry.content.Blocks.breach)throw new AssertionError("reference missing");
+                built.countDown();
+            }else for(Tile tile:Vars.world.tiles){
                 if(tile.block()!=mindustry.content.Blocks.air || !last.within(tile,30f)
                     || !mindustry.world.Build.validPlace(wall,Vars.player.team(),tile.x,tile.y,0))continue;
                 if(from==null)from=tile;
                 else{to=tile;break;}
             }
-            if(to!=null && from.pos()>to.pos()){
+            if(!prebuilt && to!=null && from.pos()>to.pos()){
                 Tile swap=from;
                 from=to;
                 to=swap;
@@ -687,6 +731,27 @@ public final class SmokeJoin1597 {
                 Thread.sleep(80);
             }
             waitFor(built,"construct");
+            if(prepare){
+                var breach=mindustry.content.Blocks.breach;
+                for(Tile tile:Vars.world.tiles){
+                    if(!last.within(tile,80f) || last.within(tile,47f) ||
+                        !mindustry.world.Build.validPlace(breach,Vars.player.team(),tile.x,tile.y,0))continue;
+                    reference=tile;
+                    break;
+                }
+                if(reference==null)throw new AssertionError("no reference turret site");
+                for(int tries=0;tries<60 && tower.getCount()>0;tries++){
+                    var request=snapshot(client,++seq,0);
+                    request.x=request.viewX=last.x;
+                    request.y=request.viewY=last.y;
+                    request.selectedBlock=breach;
+                    request.building=true;
+                    request.plans.add(new BuildPlan(reference.x,reference.y,0,breach,null));
+                    client.sendTCP(request);
+                    Thread.sleep(80);
+                }
+                waitFor(tower,"reference turret");
+            }
             var stop=snapshot(client,++seq,0);
             stop.x=stop.viewX=last.x;
             stop.y=stop.viewY=last.y;
@@ -702,6 +767,12 @@ public final class SmokeJoin1597 {
             client.sendTCP(drop);
             waitFor(dropped,"drop RPC");
             waitFor(empty,"empty sync");
+            if(prebuilt){
+                waitFor(continuous,"periodic sync");
+                checkMap(from.pos(),to.pos());
+                System.out.println("SMOKE_OK relocation client="+Version.buildString()+
+                    " ticks="+elapsed+" snapshots="+blocks+" predicted=true");
+            }
             refresh=true;
             var message=new SendChatMessageCallPacket();
             message.message="/sync";
@@ -1259,7 +1330,7 @@ public final class SmokeJoin1597 {
         Mining mining=args.length>1 && args[1].equals("mining")?new Mining():null;
         Refresh refresh=args.length>1 && args[1].equals("sync")?new Refresh():null;
         String role = args.length > 1 ? args[1] : "";
-        Cargo cargo=role.equals("cargo")?new Cargo():null;
+        Cargo cargo=role.equals("cargo")||role.equals("cargo-export")||role.equals("cargo-import")?new Cargo(args):null;
         CampaignTrace campaign=role.startsWith("campaign-")?new CampaignTrace(args[2].equals("restart")):null;
         boolean returning = role.startsWith("return-");
         ResumeTrace resume=role.startsWith("resume-")?new ResumeTrace():null;
@@ -1581,7 +1652,11 @@ public final class SmokeJoin1597 {
                     router.correction(packet);
                 } else if (router != null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {
                     if (confirmed.get() && !Float.isNaN(router.first)) router.blocks(packet);
+                } else if (cargo!=null && object instanceof mindustry.gen.BlockSnapshotCallPacket packet) {
+                    try{cargo.snapshotBlocks(packet);}
+                    catch(Throwable e){cargo.failed=e;cargo.continuous.countDown();}
                 } else if (object instanceof StateSnapshotCallPacket state) {
+                    if(cargo!=null)cargo.state(state);
                     if(campaign!=null && confirmed.get())campaign.state(state);
                     if (router != null && confirmed.get()) router.state(connection, state);
                     if (operator != null && confirmed.get()) operator.check(state);
@@ -1614,12 +1689,16 @@ public final class SmokeJoin1597 {
                     if (beginPlaceSeen.compareAndSet(false, true)) constructionResponses.countDown();
                 } else if(cargo!=null && object instanceof mindustry.gen.PickedBuildPayloadCallPacket packet){
                     packet.handled();
-                    if(packet.onGround && packet.unit!=null && packet.unit.id==cargo.id && packet.build==cargo.from.build)
+                    if(packet.onGround && packet.unit!=null && packet.unit.id==cargo.id && packet.build==cargo.from.build){
+                        if(cargo.prebuilt)packet.handleClient();
                         cargo.picked.countDown();
+                    }
                 } else if(cargo!=null && object instanceof mindustry.gen.PayloadDroppedCallPacket packet){
                     packet.handled();
-                    if(packet.unit!=null && packet.unit.id==cargo.id && packet.x==cargo.to.worldx() && packet.y==cargo.to.worldy())
+                    if(packet.unit!=null && packet.unit.id==cargo.id && packet.x==cargo.to.worldx() && packet.y==cargo.to.worldy()){
+                        if(cargo.prebuilt)packet.handleClient();
                         cargo.dropped.countDown();
+                    }
                 } else if (object instanceof ConstructFinishCallPacket packet) {
                     packet.handled();
                     if (pilot != null) {pilot.rebuilt(packet);return;}
@@ -1627,6 +1706,9 @@ public final class SmokeJoin1597 {
                         if(!cargo.refresh && packet.tile==cargo.from && packet.block==mindustry.content.Blocks.berylliumWall){
                             packet.handleClient();
                             cargo.built.countDown();
+                        }else if(cargo.prepare && packet.tile==cargo.reference && packet.block==mindustry.content.Blocks.breach){
+                            packet.handleClient();
+                            cargo.tower.countDown();
                         }
                         return;
                     }
@@ -1796,7 +1878,8 @@ public final class SmokeJoin1597 {
             }
             if(cargo!=null){
                 cargo.check(client);
-                java.nio.file.Files.writeString(java.nio.file.Path.of(args[2]),cargo.from.pos()+" "+cargo.to.pos()+"\n");
+                if(!cargo.prebuilt)java.nio.file.Files.writeString(java.nio.file.Path.of(args[2]),cargo.from.pos()+" "+cargo.to.pos()
+                    +(cargo.prepare?" "+cargo.reference.pos():"")+"\n");
                 return;
             }
             if(mining!=null){
