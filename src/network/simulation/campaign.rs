@@ -179,7 +179,7 @@ pub(crate) fn advance(w: &DynamicWorld, dt: f32) -> bool {
     let (before, after) = campaign.advance_clock(dt);
     let (incoming, due) = campaign.advance(dt);
     if !landed.is_empty() {
-        campaign.deliver(team, &landed);
+        campaign.settle_launches(team, &landed);
     }
     drop(campaign);
     if due {

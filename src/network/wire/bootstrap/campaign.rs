@@ -329,7 +329,7 @@ pub(super) fn transition(
         // Control saves the entity group first. Reset removes its members
         // while the departing sector is still active.
         let team = old.wave_rules.read().default_team;
-        campaign.deliver(team, &old.game_state.extras.launches.lock());
+        campaign.settle_launches(team, &old.game_state.extras.launches.lock());
         campaign.active = None;
     }
     let Some(Launch {

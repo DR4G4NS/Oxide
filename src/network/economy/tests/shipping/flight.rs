@@ -92,7 +92,7 @@ fn launch_payload_world_stream_and_save_reload_share_cargo_and_expiry() {
                     if matches!(case, 1 | 2 | 5) {
                         let pending = std::mem::take(&mut *extras.launches.lock());
                         if case != 5 {
-                            extras.campaign.lock().deliver(1, &pending);
+                            extras.campaign.lock().settle_launches(1, &pending);
                         }
                         apply_msav_entities(&w, &msav).unwrap();
                         assert_eq!(net, network_world_entities(&w, 1).unwrap());

@@ -220,7 +220,7 @@ impl Campaign {
 
     /// A pad reads its destination at removal, so redirection also
     /// affects cargo that is already above the launch site.
-    pub fn deliver(&mut self, team: u8, flights: &[crate::state::launch::Flight]) {
+    pub fn settle_launches(&mut self, team: u8, flights: &[crate::state::launch::Flight]) {
         let legacy = self.legacy();
         let Some(id) = self.active.as_ref() else {
             return;
