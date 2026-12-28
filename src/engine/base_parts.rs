@@ -212,7 +212,10 @@ impl BaseParts {
         if file.metadata()?.len() > 256 * 1024 * 1024 {
             return Err(bad("base design archive too large"));
         }
-        let mut jar = ZipArchive::new(file)?;
+        Self::from_archive(ZipArchive::new(file)?)
+    }
+
+    pub(crate) fn from_archive(mut jar: ZipArchive<File>) -> io::Result<Self> {
         let names = bounded(jar.by_name("basepartnames")?)?;
         let index = std::str::from_utf8(&names).map_err(|_| bad("invalid base design index"))?;
         let mut result = Self::default();

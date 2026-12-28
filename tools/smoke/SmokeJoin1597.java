@@ -267,7 +267,7 @@ public final class SmokeJoin1597 {
             var rules=Vars.state.rules;
             var sector=rules.sector;
             String id=sector==null?"none":sector.planet.name+"-"+sector.id;
-            String expected=(restart?new String[]{"erekir-10","serpulo-170"}
+            String expected=(restart?new String[]{"erekir-10","serpulo-12","serpulo-170"}
                                     :new String[]{"serpulo-170","serpulo-64","erekir-10"})[stage];
             if(!id.equals(expected) || sector.planet!=rules.planet || !rules.coreIncinerates
                 || rules.allowEditRules || rules.infiniteResources || rules.worldProcessorPlayerLink)
@@ -275,8 +275,23 @@ public final class SmokeJoin1597 {
             if(id.startsWith("erekir")){
                 if(!rules.fog || !rules.staticFog || rules.waveTeam.id!=3 || !rules.attackMode)
                     throw new AssertionError("Erekir team or fog");
-            }else if(rules.waveTeam.id!=2 || rules.fog || (restart && rules.waves)){
+            }else if(rules.waveTeam.id!=2 || rules.fog || (restart && rules.waves!=id.equals("serpulo-12"))){
                 throw new AssertionError("Serpulo phase or team");
+            }
+            if(id.equals("serpulo-12")){
+                var core=Vars.world.build(182,362);
+                int ruins=0;
+                for(var tile:Vars.world.tiles){
+                    if(tile.build!=null && tile.isCenter() && tile.team().id==0){
+                        if(tile.build.enabled)throw new AssertionError("enabled ruin "+tile);
+                        ruins++;
+                    }
+                }
+                if(core==null || core.block!=mindustry.content.Blocks.coreShard || core.team.id!=1 ||
+                    ruins!=92 || rules.winWave!=25 || rules.spawns.size!=88 || rules.weather.size!=1 ||
+                    rules.weather.first().weather!=mindustry.content.Weathers.sandstorm ||
+                    rules.weather.first().minFrequency!=50400f || rules.weather.first().maxDuration!=37800f)
+                    throw new AssertionError("numbered sector ruins="+ruins+" bands="+rules.spawns.size);
             }
             boolean progressed=restart||stage>0;
             boolean serpulo=id.startsWith("serpulo");
@@ -306,7 +321,7 @@ public final class SmokeJoin1597 {
             pending=false;
             System.out.println("CAMPAIGN_READY "+stage+" "+Version.buildString());
             stage++;
-            if(stage==(restart?2:3))done.countDown();
+            if(stage==3)done.countDown();
         }
         void message(Object packet){
             if(packet instanceof mindustry.gen.ResearchedCallPacket p){

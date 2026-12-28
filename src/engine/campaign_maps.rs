@@ -61,6 +61,10 @@ impl CampaignArchive {
         Ok(jar)
     }
 
+    pub(crate) fn designs(&self) -> io::Result<super::base_parts::BaseParts> {
+        super::base_parts::BaseParts::from_archive(self.checked()?)
+    }
+
     pub(crate) fn read(&self, preset: &Preset) -> io::Result<Vec<u8>> {
         read_entry(
             &mut self.checked()?,

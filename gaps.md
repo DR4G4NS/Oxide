@@ -28,10 +28,12 @@ Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 
 ### Campaign transitions
 
-[Managed sectors](src/network/wire/bootstrap/campaign.rs) use supplied maps.
-Procedural terrain generation remains open. [Launch routes](tools/inspect/CheckRoutes.java) use the vanilla
-grid for eligibility. Only presets with a supplied map can receive a paid
-launch. An administrator may supply a map to `campaign play` directly. [Sector recovery](src/network/simulation/campaign/ruins.rs)
+[Managed sectors](src/network/wire/bootstrap/campaign.rs) generate the
+194 non-preset Serpulo regions with designs from the operator’s local
+JAR. [Launch routes](tools/inspect/CheckRoutes.java) require a captured
+adjacent base with a Foundation or Nucleus for numbered launches. Erekir
+disallows numbered launches in the pinned profiles. An operator can
+supply a custom map for an unnamed Erekir sector with `campaign play`. [Sector recovery](src/network/simulation/campaign/ruins.rs)
 covers fixed spawn positions on Serpulo. Moving a launch point to another
 core, partial construct recovery and cross-map power links need more cases.
 [Freight](tools/inspect/CheckShipping.java) covers two-minute turns and both

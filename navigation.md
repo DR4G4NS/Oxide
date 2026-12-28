@@ -584,15 +584,36 @@ official Rules JSON reader and their counts and shields over 17,460 waves.
 used by runtime base builders and 42 additional map designs from the
 operator's local JAR. Five rotations yield 83,920 building comparisons.
 
+The numbered shard calls the Rust campaign transition and compares the
+resulting join stream and initial MSAV with `World.loadSector`. The default
+sample uses 12, 32, 68 and 93. [CheckNumbered](tools/inspect/CheckNumbered.java)
+checks all 731,148 cells and 234 structures, including order-sensitive
+power links, disabled derelicts, item stacks, health, 382 spawn groups and
+14 weather entries across the two readers. The host uses the same initial
+random words for the play event. A separate check reads wave settings from
+the file before restoring the external SectorInfo data. Sector 12 requires
+a paid launch from an adjacent base upgraded to a Foundation. Retrying
+the launch must leave the original balance intact.
+
+To extend the same comparison to every generated map, run the following
+after fetching the four pinned archives. The exhaustive replay takes
+longer than the four-sector CI sample.
+
+```sh
+OXIDE_EXHAUSTIVE_SECTORS=1 bash tools/compat_jar_gate.sh --shard numbered --server-jar .cache/mindustry/server-160.9.jar
+OXIDE_EXHAUSTIVE_SECTORS=1 bash tools/compat_jar_gate.sh --previous --shard numbered --server-jar .cache/mindustry/server-160.5.jar
+```
+
 ### Campaign clients
 
 The current and previous client groups run
 [smoke_campaign.py](tools/smoke/smoke_campaign.py). Each group connects
 both clients, observes difficulty changes, research and sector capture,
-streams Ground Zero,
-Frozen Forest and Onset, and decodes the 126 copper and 45 lead sent by
+streams Ground Zero, Frozen Forest and Onset, and decodes the 126 copper and 45 lead sent by
 `campaign launch` from the destination's first StateSnapshot. The test exits
-the process and checks two more world loads on each client after restart. The harness uses a shortened win
+the process and checks three more world loads on each client after restart.
+That trip includes Serpulo 12 with its generated core, 92 derelict
+structures, 88 spawn groups and a sandstorm. The harness uses a shortened win
 wave and the pinned local client JAR via `--campaign-jar`. No maps are
 extracted by this test.
 

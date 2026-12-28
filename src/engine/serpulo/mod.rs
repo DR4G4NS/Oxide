@@ -5,6 +5,8 @@ mod border;
 mod deposits;
 mod finish;
 mod rooms;
+mod ruins;
+pub(crate) mod sector;
 mod terrain;
 #[cfg(test)]
 mod tests;

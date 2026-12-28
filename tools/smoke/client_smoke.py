@@ -37,8 +37,8 @@ def running(command, log, *, console=False):
                     process.wait()
 
 
-def wait_ready(process, log, marker):
-    deadline = time.monotonic() + 25
+def wait_ready(process, log, marker, *, timeout=25):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if marker in log.read_text():
             return

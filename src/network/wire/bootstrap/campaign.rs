@@ -1,6 +1,7 @@
 //! Opt-in campaign transitions use the ordinary map swap and SaveVersion
 //! codecs. A checkpoint references immutable MSAV generations, so an older
 //! named slot remains restorable after leaving and revisiting a sector.
+mod generated;
 mod loadout;
 use super::{
     resolve_host_map, switch_match, DynamicWorld, GameMode, HostMapResult, HostMapSource,
@@ -124,6 +125,7 @@ pub(crate) fn restart(save: &Path) -> Result<Option<(String, PathBuf)>> {
 pub(super) struct Launch {
     id: String,
     resume: bool,
+    configs: generated::Configs,
     selection: Option<crate::state::LaunchSelection>,
 }
 
@@ -161,6 +163,7 @@ fn select_sector(
     if selection.is_some() && saved.is_some() {
         return Err(invalid("use campaign play to visit an existing base"));
     }
+    let mut configs = Vec::new();
     let source = if let Some(base) = saved {
         if progress.active.as_ref() == Some(&id) {
             return Err(invalid("sector is already active"));
@@ -171,9 +174,7 @@ fn select_sector(
         HostMapSource::Msav(fs::read(base_path(&old.save_path, &id, base)?)?)
     } else if let Some(map) = map {
         resolve_host_map(map)?.0
-    } else {
-        let preset =
-            preset(&id).ok_or_else(|| invalid("supply a map path for an unnamed sector"))?;
+    } else if let Some(preset) = preset(&id) {
         match resolve_host_map(&preset.map_path()) {
             Ok((map, _)) => map,
             Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -185,6 +186,23 @@ fn select_sector(
             }
             Err(e) => return Err(e),
         }
+    } else {
+        if !id.starts_with("serpulo-") {
+            return Err(invalid("supply a map path for an unnamed Erekir sector"));
+        }
+        if selection.is_some() && progress.launch_candidate(&id, None).is_none() {
+            return Err(invalid("no eligible launch base adjacent to the sector"));
+        }
+        let jar_parts = old
+            .game_state
+            .campaign_archive
+            .as_ref()
+            .map(|a| a.designs())
+            .transpose()?;
+        let parts = jar_parts.as_ref().unwrap_or(&old.game_state.base_parts);
+        let (bytes, plans) = generated::fresh(&id, parts)?;
+        configs = plans;
+        HostMapSource::Msav(bytes)
     };
     let resume = saved.is_some();
     let mode = (!resume).then_some(GameMode::Survival);
@@ -198,6 +216,7 @@ fn select_sector(
         Some(Launch {
             id,
             resume,
+            configs,
             selection,
         }),
     )
@@ -305,10 +324,17 @@ pub(super) fn transition(
             base.archive = Some(pending.archive(old, id)?);
         }
     }
-    let Some(Launch { id, resume, .. }) = launch else {
+    let Some(Launch {
+        id,
+        resume,
+        configs,
+        ..
+    }) = launch
+    else {
         *world.game_state.extras.campaign.lock() = campaign;
         return Ok(None);
     };
+    generated::finish(world, configs);
     let planet = playable(&id).unwrap().0;
     let options = campaign.settings_for(planet);
     if resume && campaign.bases[&id].invaded {

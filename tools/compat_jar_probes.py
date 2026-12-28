@@ -24,7 +24,7 @@ FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "official-159.7"
 INSPECT = REPO_ROOT / "tools" / "inspect"
 TOOLS_CLASSES = REPO_ROOT / "target" / "tools-classes"
 FIXTURE_SHARDS = ("fixtures-1", "fixtures-2", "fixtures-3", "fixtures-4")
-SHARDS = ("tables", "maps", "terrain", "geography", "landscape", *FIXTURE_SHARDS)
+SHARDS = ("tables", "maps", "terrain", "geography", "landscape", "numbered", *FIXTURE_SHARDS)
 
 
 def fail(msg: str) -> None:
@@ -76,7 +76,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
     env = dict(os.environ, CARGO_TERM_COLOR="never", **{env_key: str(directory)})
     if env_key == "OXIDE_BASE_FIXTURES":
         env["OXIDE_BASE_JAR"] = str(jar)
-    if probe == "CheckCampaign":
+    if probe in {"CheckCampaign", "CheckNumbered"}:
         env["OXIDE_CAMPAIGN_JAR"] = str(jar.resolve())
 
     def run_test(test: str) -> None:
@@ -96,7 +96,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
         editions.append(("server", server))
     # Keep the all-map replay bounded even on hosts where the JVM sizes
     # its heap for physical RAM instead of the container's memory quota.
-    options = ["-Xmx1250m"] if probe in {"CheckCatalog", "CheckFilters", "CheckGeography", "CheckLandscape"} else []
+    options = ["-Xmx1250m"] if probe in {"CheckCatalog", "CheckFilters", "CheckGeography", "CheckLandscape", "CheckNumbered", "CheckSectorWaves"} else []
     for edition, artifact in editions:
         checked = subprocess.run(
             ["java", *options, "-cp", f"{artifact}{os.pathsep}{TOOLS_CLASSES}", probe, str(directory)],
@@ -319,7 +319,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         nonlocal selected
         group = {
             "CheckCatalog": "maps", "CheckFilters": "terrain",
-            "CheckGeography": "geography", "CheckLandscape": "landscape",
+            "CheckGeography": "geography", "CheckSectorWaves": "geography", "CheckLandscape": "landscape", "CheckNumbered": "numbered",
         }.get(probe) or next(groups)
         if args.shard is None or args.shard == group:
             check_fixture(jar, directory, key, tests, probe, marker, server=server, **kwargs)
@@ -358,6 +358,12 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_SECTOR_WAVES", [
             "sector_wave_bands_keep_negative_starts_bosses_and_air_only_draws",
         ], "CheckSectorWaves", f"OK sector waves build={target.build} cases=1164 bands=102112 waves=17460")
+        expected = "194" if "OXIDE_EXHAUSTIVE_SECTORS" in os.environ else (
+            "4 cells=731148 structures=234 spawns=382 weather=14"
+        )
+        fixture_probe(jar_path, tmp_path, "OXIDE_NUMBERED_SECTORS", [
+            "numbered_campaign_world_uses_the_normal_archive_and_join_paths",
+        ], "CheckNumbered", f"OK numbered build={target.build} sectors={expected}")
         fixture_probe(jar_path, tmp_path, "OXIDE_GENERATION_FIXTURES", [
             "map_logic_interleaves_terrain_filters_and_runs_without_a_processor",
         ], "CheckMapScripts", f"OK map scripts build={target.build} cases=6 cells=6144")

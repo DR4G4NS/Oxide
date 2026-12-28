@@ -58,6 +58,9 @@ public final class CheckMapEdits {
     }
     static int maps,mapCells,centers;
     static void join(Path file)throws IOException{
+        join(file,11,77f,913d);
+    }
+    static void join(Path file,int wave,float countdown,double tick)throws IOException{
         byte[] bytes;
         try(var zipped=new InflaterInputStream(Files.newInputStream(file))){
             bytes=zipped.readAllBytes();
@@ -68,7 +71,8 @@ public final class CheckMapEdits {
         NetworkIO.loadWorld(input);
         if(input.available()!=0)throw new AssertionError(file+" trailing world bytes");
         require(Vars.player.id==1_000_001 && "Explorer".equals(Vars.player.name),"local player identity");
-        require(Vars.state.wave==11 && Vars.state.wavetime==77f && Vars.state.tick==913d,"round clock");
+        require(Vars.state.wave==wave && Vars.state.wavetime==countdown && Vars.state.tick==tick,
+            "round clock "+Vars.state.wave+"/"+Vars.state.wavetime+"/"+Vars.state.tick+" expected "+wave+"/"+countdown+"/"+tick);
     }
     static void bundled(Path dir,String name)throws IOException{
         join(dir.resolve("projection-"+name+".net"));

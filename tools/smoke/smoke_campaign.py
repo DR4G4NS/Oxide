@@ -25,15 +25,18 @@ def main():
         with ExitStack() as stack:
             host = stack.enter_context(running(cmd, log, console=True))
 
-            def send(command, marker):
+            def send(command, marker, *, timeout=25):
                 host.stdin.write((command + "\n").encode())
                 host.stdin.flush()
-                wait_ready(host, log, marker)
+                wait_ready(host, log, marker, timeout=timeout)
 
             wait_ready(host, log, "Headless Console Ready")
             send("pause on", "Console paused the game")
             if phase == "start":
                 send("campaign play frozenForest", "sector frozenForest is locked")
+                # Generate once before the first client joins. On restart
+                # both clients must receive the archived terrain and ruins.
+                send("campaign play serpulo-12", "campaign playing serpulo-12", timeout=90)
                 send("campaign play groundZero", "campaign playing serpulo-170")
             else:
                 send("campaign status", "campaign active=erekir-10")
@@ -68,6 +71,8 @@ def main():
                 watch("CAMPAIGN_HIDDEN")
                 send("campaign play onset", "campaign playing erekir-10 clients=2")
             else:
+                send("campaign play serpulo-12", "campaign playing serpulo-12 clients=2")
+                watch("CAMPAIGN_READY 1")
                 send("campaign play groundZero", "campaign playing serpulo-170 clients=2")
             for process, output, build in peers:
                 if process.wait(timeout=25) or f"SMOKE_OK campaign client={build}" not in output.read_text():
@@ -93,7 +98,9 @@ def main():
                 or not progress["settings"]["serpulo"]["hide_spawns"]
                 or "erekir" in progress["settings"]
                 or not progress["legacy_pads"]
-                or len(progress["bases"]) != 3
+                or len(progress["bases"]) != 4
+                or progress["bases"]["serpulo-12"]["attempts"] != 1
+                or progress["bases"]["serpulo-12"]["win_wave"] != 25
                 or not {"conveyor", "junction", "router", "frozenForest"} <= set(progress["unlocked"])):
             raise AssertionError(f"incorrect campaign checkpoint {phase}")
 

@@ -86,11 +86,14 @@ impl Deployment {
         if progress.bases.get(to).is_some_and(|b| b.has_core) {
             return Err(invalid("use campaign play to visit an existing base"));
         }
-        let target =
-            preset(to).ok_or_else(|| invalid("launch requires an installed sector map"))?;
+        let (loadout, designs) = match preset(to) {
+            Some(p) => (p.loadout, p.designs),
+            None if planet == "serpulo" => (true, true),
+            None => return Err(invalid("launch requires an installed Erekir sector map")),
+        };
         let default = if planet == "erekir" { 342 } else { 339 };
         let mut cargo: Stock = [0; ITEMS];
-        if !target.loadout {
+        if !loadout {
             for &(item, n) in &world.wave_rules.read().loadout {
                 if compatible(planet, item) {
                     let amount = &mut cargo[item as usize];
@@ -99,12 +102,12 @@ impl Deployment {
             }
         }
         let from = progress
-            .launch_candidate(to, (!target.loadout).then_some(&cargo))
+            .launch_candidate(to, (!loadout).then_some(&cargo))
             .ok_or_else(|| invalid("no eligible base with the required launch resources"))?;
         let max_size = progress.bases[from].core_size.max(block_size(default));
         let custom = options.schematic.is_some();
         let mut design = if let Some(path) = &options.schematic {
-            if !target.designs || options.core.is_some() {
+            if !designs || options.core.is_some() {
                 return Err(invalid("this launch cannot use a custom schematic"));
             }
             Schematic::read(Path::new(path))?
@@ -130,7 +133,7 @@ impl Deployment {
             || size > max_size
             || design.width > dimension
             || design.height > dimension
-            || (core.block != default && !target.designs)
+            || (core.block != default && !designs)
             || (core.block >= 342) != (planet == "erekir")
         {
             return Err(invalid("incompatible core or launch dimensions"));
@@ -167,7 +170,7 @@ impl Deployment {
                     .ok_or_else(|| invalid("launch cost overflow"))?;
             }
         }
-        if !target.loadout && !options.items.is_empty() {
+        if !loadout && !options.items.is_empty() {
             return Err(invalid("this sector requires its fixed cargo"));
         }
         let mut selected = HashSet::new();
@@ -220,7 +223,7 @@ impl Deployment {
         self.debit(progress)?;
         // FileMapGenerator keeps a map's original core on sectors with
         // fixed loadouts, even if it is larger than the launch core.
-        if !preset(id).unwrap().loadout
+        if preset(id).is_some_and(|p| !p.loadout)
             && team_core_snapshot(w, owner)
                 .iter()
                 .any(|core| core.position == origin)
