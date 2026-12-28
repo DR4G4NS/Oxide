@@ -575,6 +575,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "launch_debits_vanilla_cargo_core_and_schematic_and_maps_content_ids",
             "legacy_schematics_remap_typed_filters_and_relative_targets",
+            "launched_controllers_and_payload_filters_resolve_against_the_new_core",
             "sector_routes_observe_frozen_bases_distance_neighbors_and_fixed_stock",
         ], "CheckLaunch", f"OK launch build={target.build} deployments=5 blocks=7 requirements=39405 cargo=1418 environments=894 shields=16 routes=2912")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [

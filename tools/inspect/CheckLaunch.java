@@ -81,6 +81,7 @@ public final class CheckLaunch {
         Loadouts.load();
         int routes=CheckRoutes.verify(dir);
         CheckSchematic.verify(dir);
+        CheckSchematic.linked(dir);
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(dir.resolve("loadout.bin"))))){
             for(var block:Vars.content.blocks()){
                 eq(block.name,in.readInt(),block.schematicPriority);

@@ -297,3 +297,153 @@ fn attacked_live_sector_can_launch_from_an_archived_neighbor_without_spending_li
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+fn linked_loadout() -> Vec<u8> {
+    use crate::logic::LogicContainer;
+    use flate2::{write::ZlibEncoder, Compression};
+    let code = LogicContainer {
+        source: "op add count count 1\nwrite count cell1 5".into(),
+        names: vec!["cell1".into()],
+        links: vec![(2, 0)],
+    }
+    .compress()
+    .unwrap();
+    let mut logic = vec![14];
+    logic.write_i(code.len() as i32).unwrap();
+    logic.extend(code);
+    let mut data = vec![];
+    for _ in 0..2 {
+        data.write_s(13).unwrap();
+    }
+    data.push(1);
+    data.write_utf("contentMap").unwrap();
+    data.write_utf("{1:{copper-wall:500},6:{dagger:700}}")
+        .unwrap();
+    data.push(6);
+    for name in [
+        "core-shard",
+        "micro-processor",
+        "memory-cell",
+        "payload-router",
+        "bridge-conveyor",
+        "power-node",
+    ] {
+        data.write_utf(name).unwrap();
+    }
+    let tiles = [
+        (0, 6, 6, vec![0]),
+        (1, 3, 3, logic),
+        (2, 5, 3, vec![0]),
+        (3, 2, 8, vec![5, 1, 1, 244]),
+        (3, 10, 8, vec![5, 6, 2, 188]),
+        (4, 1, 1, vec![7, 0, 0, 0, 3, 0, 0, 0, 0]),
+        (4, 4, 1, vec![0]),
+        (5, 1, 5, vec![8, 1, 0, 3, 0, 0]),
+        (5, 4, 5, vec![8, 1, 255, 253, 0, 0]),
+    ];
+    data.write_i(tiles.len() as i32).unwrap();
+    for (index, x, y, config) in tiles {
+        data.push(index);
+        data.write_s(x).unwrap();
+        data.write_s(y).unwrap();
+        data.extend(config);
+        data.push(0);
+    }
+    let mut encoder = ZlibEncoder::new(b"msch\x01".to_vec(), Compression::fast());
+    encoder.write_all(&data).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn launched_controllers_and_payload_filters_resolve_against_the_new_core() {
+    use crate::network::{
+        buildings::config::selection, economy::spec::configured_link, simulation::simulate_logic,
+    };
+    let dir = PathBuf::from(format!("target/linked-launch-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("linked.msch");
+    let raw = linked_loadout();
+    fs::write(&path, &raw).unwrap();
+    let mut trace = vec![];
+    trace.write_i(raw.len() as i32).unwrap();
+    trace.extend(raw);
+    for (cx, cy) in [(12, 12), (26, 23)] {
+        let w = initial(dir.join("active.json"), SimulationVersion::Current).load();
+        let mut progress = Campaign {
+            active: Some("serpulo-170".into()),
+            ..Default::default()
+        };
+        progress.bases.insert(
+            "serpulo-170".into(),
+            Base {
+                has_core: true,
+                core_size: 5,
+                capacity: 20000,
+                items: [20000; ITEMS],
+                ..Default::default()
+            },
+        );
+        progress.unlocked.extend(
+            [
+                "frozenForest",
+                "micro-processor",
+                "memory-cell",
+                "core-shard",
+                "payload-router",
+                "bridge-conveyor",
+                "power-node",
+                "copper-wall",
+                "dagger",
+            ]
+            .map(str::to_owned),
+        );
+        let request = LaunchSelection {
+            schematic: Some(path.to_str().unwrap().into()),
+            ..Default::default()
+        };
+        let key = |x: i32, y: i32| ((x + cx - 6) << 16) | (y + cy - 6);
+        let plan = Deployment::plan(&w, &progress, "serpulo-64", &request).unwrap();
+        plan.deploy(&mut progress, "serpulo-64", &w, 1, key(6, 6))
+            .unwrap();
+        trace.write_i(cx).unwrap();
+        trace.write_i(cy).unwrap();
+        for x in [2, 10] {
+            let filter = selection(&dynamic_at(&w, key(x, 8)).unwrap().config).unwrap();
+            trace.write_b(filter.0).unwrap();
+            trace.write_s(filter.1).unwrap();
+        }
+        let bridge = dynamic_at(&w, key(1, 1)).unwrap();
+        let target = configured_link(&bridge, w.width, w.height).unwrap();
+        assert_eq!(target, key(4, 1));
+        trace.write_i(target).unwrap();
+        for (a, b) in [(1, 4), (4, 1)] {
+            let live = dynamic_at(&w, key(a, 5)).unwrap();
+            assert_eq!(live.power_links, [key(b, 5)]);
+            trace.write_i(live.power_links[0]).unwrap();
+        }
+        let cell = key(5, 3);
+        for tick in 1..=480 {
+            simulate_logic(&w, &NOOP, 1.);
+            let live = dynamic_at(&w, cell).unwrap();
+            let value = live.memory.get(5).copied().unwrap_or_default();
+            trace.write_d(value).unwrap();
+            if tick == 360 {
+                let entry = crate::network::wire::encode_block_snapshot_entry(
+                    &live,
+                    &Default::default(),
+                    Some(&w),
+                )
+                .unwrap();
+                trace.write_i(entry.len() as i32).unwrap();
+                trace.extend(entry);
+            }
+            if tick == 480 {
+                assert!(value > 10.);
+            }
+        }
+    }
+    if let Some(out) = std::env::var_os("OXIDE_CORE_FIXTURES") {
+        fs::write(Path::new(&out).join("linked-launch.bin"), trace).unwrap();
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

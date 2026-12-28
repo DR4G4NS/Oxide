@@ -509,6 +509,10 @@ The [launch tests](src/network/wire/bootstrap/campaign/loadout/tests.rs)
 compare 447 placement priorities, 894 block and planet combinations,
 16 shield states and five launches. They check 39,405 construction items,
 1,418 cargo items, each remaining balance, rotation and sorter content.
+Two more 13 × 13 loadouts move the same design to different core origins.
+The JAR checks remapped payload filters for blocks and units, relative
+bridges, both ends of power links and 960 processor writes to a memory
+cell. The cell consumes a complete sync entry at tick 360 of each run.
 A failed checkpoint leaves both sectors intact on both profiles. Retry
 charges once. [CheckRoutes](tools/inspect/CheckRoutes.java) asks the
 planet generators to choose a source and counts hostile neighbours for eight
