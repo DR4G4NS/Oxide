@@ -22,13 +22,6 @@ use tracing::{debug, error, info, warn};
 
 use super::*;
 
-pub(crate) fn logic_config_hash(config: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    config.hash(&mut hasher);
-    hasher.finish()
-}
-
 /// P0-03: the authoritative LogicAI lease clock — the Rust counterpart of
 /// `LogicAI.updateMovement`'s timeout block (desktop 158.1 LogicAI.java:
 /// 59-64):

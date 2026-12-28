@@ -511,7 +511,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckProcessors", f"OK logic processors build={target.build} ticks=1920 reloads=4 sync=8 slots=222 statuses=96")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "runtime_unit_bindings_keep_independent_indices_and_obey_live_permissions",
-        ], "CheckBindings", f"OK unit bindings build={target.build} steps=3520 selected=2115 disabled=1013 edits=184")
+            "processor_edits_keep_binding_indices_until_the_building_is_replaced",
+        ], "CheckBindings", f"OK unit bindings build={target.build} steps=3520 selected=2115 disabled=1013 edits=184 ticks=1920 reloads=52 links=236 buildings=8")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "assembler_source_limits_literal_bits_and_control_flow_follow_each_step",
         ], "CheckLogicSource", f"OK logic source build={target.build} programs=1546 rejected=18 steps=2733")

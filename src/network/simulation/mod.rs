@@ -480,7 +480,7 @@ pub(crate) mod outcome;
 pub(crate) mod remaining;
 mod sync;
 pub(crate) mod weather;
-pub(crate) use logic::{empty_logic_program, logic_config_hash};
+pub(crate) use logic::empty_logic_program;
 pub use logic::{
     simulate_logic, simulate_logic_control_leases, simulate_logic_fire, simulate_logic_mining,
 };

@@ -321,9 +321,7 @@ impl<'a> WorldView<'a> {
     ///   matches first-insert spawn order. DashMap iteration is never the
     ///   observable order.
     /// - Cursor: `state.bind_cursors[type]` mirrors `exec.binds[type.id]`
-    ///   (`%= seq.size` then `++`); it survives candidate list changes and
-    ///   only resets when the processor is recompiled (new ExecutorState,
-    ///   like Java's fresh LExecutor).
+    ///   after list changes and survives in-place code or link edits.
     /// - `ubind` alone never acquires Logic authority (that is ucontrol's
     ///   `checkLogicAI`); this method changes no unit.
     /// - Non-logic-controllable types (missiles, manifold, assembly-drone —

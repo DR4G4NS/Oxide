@@ -643,7 +643,7 @@ pub struct ExecutorState {
     /// Packed `DisplayCmd` values waiting for `drawflush`.
     pub graphics_buffer: Vec<u64>,
     /// Hash of the config bytes this executor was compiled from.
-    pub config_hash: u64,
+    pub config_hash: Option<u64>,
     /// Per-compilation identity for the LogicAI instruction cache.
     pub(super) instance_id: u64,
     /// Unit bound by `ubind` (id), if any.
@@ -652,9 +652,8 @@ pub struct ExecutorState {
     pub(super) unit_refs: std::collections::HashMap<i32, (u8, i16)>,
     /// Per-unit-type round-robin cursors (`LExecutor.binds`, indexed by
     /// unit content id and grown lazily). A fresh executor starts every
-    /// cursor at 0; recompiling a processor rebuilds the ExecutorState and
-    /// resets the cursors, matching the fresh LExecutor Java installs on
-    /// code change.
+    /// cursor at zero. In-place code and link edits keep the same cursors.
+    /// A new building or a native save load starts a new executor.
     pub bind_cursors: Vec<usize>,
     /// World processors (block 443) execute privileged LExecutor code;
     /// ordinary micro/logic/hyper processors remain unprivileged.
@@ -688,7 +687,7 @@ impl ExecutorState {
             ipt_cap: 8,
             text_buffer: String::new(),
             graphics_buffer: Vec::new(),
-            config_hash: 0,
+            config_hash: None,
             instance_id: {
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 NEXT.fetch_add(1, Ordering::Relaxed)

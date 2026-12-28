@@ -545,3 +545,98 @@ fn access_constants_survive_variable_sync_sensing_and_native_reload() {
         std::fs::write(std::path::Path::new(&dir).join("access.bin"), data).unwrap();
     }
 }
+
+#[test]
+fn processor_edits_keep_binding_indices_until_the_building_is_replaced() {
+    let mut data = Vec::new();
+    let first = "ubind @dagger\nset copy @unit\nprint \"x\"\nset cell1 @lead\nop add calls calls 1\nset n @links\nprint \"z\"";
+    let second = first.replace("calls 1", "calls 3");
+    let mut ticks = 0;
+    for block in [432, 433, 434, 443] {
+        let (world, pos) = ubind_world(1);
+        world.wave_rules.write().allow_edit_world_processors = true;
+        world.tiles.insert(
+            CELL,
+            DynamicTile {
+                position: CELL,
+                block: 435,
+                team: 1,
+                ..Default::default()
+            },
+        );
+        for id in 101..=107 {
+            ubind_insert_unit(&world, id, 1, 0, 0.);
+        }
+        data.write_s(block).unwrap();
+        for tick in 0..480 {
+            if matches!(tick, 0 | 323) {
+                world.tiles.insert(
+                    pos,
+                    DynamicTile {
+                        position: pos,
+                        block,
+                        team: 1,
+                        generation: tick + 1,
+                        ..Default::default()
+                    },
+                );
+            }
+            let source = match tick {
+                0 | 22 | 23 | 147 | 323 | 424 => Some(first),
+                62 | 163 | 223 | 288 | 335 | 373 | 457 => Some(second.as_str()),
+                _ => None,
+            };
+            data.write_bool(matches!(tick, 0 | 323)).unwrap();
+            if let Some(s) = source {
+                let raw = config(s, &[]);
+                let tile = world.tiles.get(&pos).unwrap().clone();
+                assert!(processor::links::apply_config(&world, &tile, &raw));
+                data.write_i((raw.len() - 5) as i32).unwrap();
+                data.extend_from_slice(&raw[5..]);
+            } else if tick % 13 == 7 || tick % 19 == 10 {
+                assert!(toggle(&world, pos, CELL));
+                data.write_i(-1).unwrap();
+            } else {
+                data.write_i(0).unwrap();
+            }
+            if block == 434 && tick % 100 == 0 {
+                let mut t = world.tiles.get_mut(&pos).unwrap();
+                t.stored_liquid = 3;
+                t.liquid_amount = 7.02;
+            }
+            simulate_logic(&world, &crate::network::outbound::NOOP, 1.);
+            let state = world.logic_executors.get(&pos).unwrap();
+            let link = &state.vars[state.program.var_index("cell1").unwrap()];
+            let copy = &state.vars[state.program.var_index("copy").unwrap()];
+            assert_eq!(link.constant, !state.links.is_empty());
+            let record = [
+                state.counter as i32,
+                state.bind_cursor(0) as i32,
+                state.bound_unit.unwrap_or(-1),
+                match copy.objval {
+                    LObject::Unit(id) => id,
+                    _ => -1,
+                },
+                state.text_buffer.len() as i32,
+                var_num(&state, "calls") as i32,
+                var_num(&state, "n") as i32,
+                state.links.len() as i32,
+                i32::from(link.constant),
+                match link.objval {
+                    LObject::Building(p) => p,
+                    LObject::Item(i) => i32::from(i),
+                    LObject::Null => -1,
+                    _ => -2,
+                },
+            ];
+            for v in record {
+                data.write_i(v).unwrap();
+            }
+            ticks += 1;
+        }
+    }
+    assert_eq!(ticks, 1920);
+    if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("binding-edits.bin"), data).unwrap();
+    }
+}

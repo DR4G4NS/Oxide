@@ -495,7 +495,10 @@ against changing team lists. It checks direct unit references, variables
 holding unit types, the per-type cursor after shrinking and growing a list,
 and changes to `logicUnitControl` with and without privileges. An empty
 selection is an object-valued null. A variable can still hold a reference
-to a removed unit without granting control of that unit.
+to a removed unit without granting control of that unit. A second trace
+covers 1,920 ticks with 52 program loads and 236 link edits on all four
+processor types. Reloading code resets the variables and output buffer
+while preserving the per-type indices. Replacing the building resets both.
 Run `cargo test --locked --lib logic::tests::bindings -- --test-threads=1`.
 
 ### Logic properties and live measurements

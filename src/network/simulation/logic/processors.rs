@@ -1,7 +1,6 @@
 //! One update per processor in building order. No DashMap guard survives
 //! execution of a program. It may read or write another processor, including
 //! one that hashes to the same shard.
-use super::logic_config_hash;
 use crate::logic::{ExecutorState, LObject, LVar, WorldView};
 use crate::network::{
     buildings::{
@@ -57,7 +56,7 @@ fn load(world: &DynamicWorld, tile: &BuildingTurn, strict: bool) -> ExecutorStat
     );
     state.strict = strict;
     state.rejected = rejected;
-    state.config_hash = tile.hash;
+    state.config_hash = Some(tile.hash);
     state.generation = tile.generation;
     state.privileged = tile.block == 443;
     state.ipt_cap = processor::limit(tile.block) as u32;
@@ -70,20 +69,7 @@ fn load(world: &DynamicWorld, tile: &BuildingTurn, strict: bool) -> ExecutorStat
         }
     }
     if let Some(code) = code {
-        for (name, (x, y)) in code.names.into_iter().zip(code.links) {
-            let Some(x) = ((tile.position >> 16) as i16).checked_add(x) else {
-                continue;
-            };
-            let Some(y) = (tile.position as i16).checked_add(y) else {
-                continue;
-            };
-            if (0..world.width).contains(&i32::from(x)) && (0..world.height).contains(&i32::from(y))
-            {
-                state
-                    .link_targets
-                    .push((name, (i32::from(x) << 16) | i32::from(y)));
-            }
-        }
+        processor::links::set_targets(world, tile.position, &mut state, code);
     }
     if let Some(p) = saved {
         p.restore(&mut state);
@@ -92,17 +78,17 @@ fn load(world: &DynamicWorld, tile: &BuildingTurn, strict: bool) -> ExecutorStat
 }
 
 fn update_links(world: &DynamicWorld, tile: &BuildingTurn, state: &mut ExecutorState) {
+    state.links.clear();
     if state.link_targets.is_empty() {
         return;
     }
     let access = processor::links::LinkAccess::new(world, tile.position, tile.block, tile.team);
-    state.links.clear();
     for (name, pos) in &state.link_targets {
         let current = dynamic_at(world, *pos).filter(|other| access.valid(other));
         let index = state.vars.iter().position(|var| var.name == *name);
         let Some(target) = current else {
             if let Some(i) = index.filter(|&i| state.vars[i].constant && !name.starts_with('@')) {
-                state.vars[i].objval = LObject::Null;
+                state.vars[i] = LVar::new_var(name);
             }
             continue;
         };
@@ -207,7 +193,7 @@ pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f3
             block: t.block,
             team: t.team,
             generation: t.generation,
-            hash: logic_config_hash(&t.config),
+            hash: processor::links::config_hash(&t.config),
         })
         .collect();
     if tiles.is_empty() {
@@ -219,13 +205,18 @@ pub fn simulate_logic(world: &DynamicWorld, out: &dyn FrameEmit, delta_ticks: f3
             continue;
         }
         let cached = world.logic_executors.get(&t.position).is_some_and(|s| {
-            s.config_hash == t.hash
+            s.config_hash == Some(t.hash)
                 && s.generation == t.generation
                 && s.strict == strict
                 && s.privileged == (t.block == 443)
         });
         if !cached {
             let mut state = load(world, t, strict);
+            if let Some((_, old)) = world.logic_executors.remove(&t.position) {
+                if old.generation == t.generation && old.privileged == state.privileged {
+                    state.bind_cursors = old.bind_cursors;
+                }
+            }
             if !state.rejected {
                 update_links(world, t, &mut state);
             }
