@@ -35,6 +35,17 @@ def main():
     world.update(tiles=[tower], version=15, wave_time=10000)
     if args.environment:
         world["rules_json"] = json.dumps(dict(env=1, canGameOver=False, waves=True, waveTimer=True))
+        # Pause at startup so both world streams contain the same interrupted
+        # descent. Check an Oct passenger whose force field is recharging.
+        template = json.loads((seeds / "smoke-unit-payload-world-1597.json").read_text())["enemies"][0]
+        quasar = dict(template, id=0, unit_type=7, team=2, shield=-84.25, x=820., y=800.)
+        world["enemies"] = [
+            dict(template, id=3005205, unit_type=15, team=2, x=670., y=800., velocity_x=.125,
+                 health=-11.5, elevation=.79, items=[[3, 7]]),
+            dict(template, id=3005207, unit_type=24, team=2, x=820., y=800., velocity_x=-.125,
+                 health=-11.5, elevation=1., shield=4200., items=[[3, 7]], payloads=[quasar]),
+        ]
+        world["falls"] = [dict(id=unit["id"], drag=.01) for unit in world["enemies"]]
     if args.editor:
         world["rules_json"] = json.dumps(dict(editor=True, canGameOver=False, waveTimer=True, waves=True))
     if args.rounds or args.select:
@@ -93,6 +104,10 @@ stop"""
         with ExitStack() as stack:
             log = trial / "server.log"
             server = stack.enter_context(running(command, log, console=args.rounds or args.environment))
+            if args.environment:
+                server.stdin.write(b"pause on\n")
+                server.stdin.flush()
+                wait_ready(server, log, "Game paused.")
             wait_ready(server, log, "Headless Console Ready")
             if args.rounds:
                 server.stdin.write(b"save-msav teams\n")
@@ -133,6 +148,10 @@ stop"""
                     server.stdin.write((line+"\n").encode())
                     server.stdin.flush()
             if args.environment:
+                for client, output, _ in peers:
+                    wait_ready(client, output, "FALL_INITIAL")
+                server.stdin.write(b"pause off\n")
+                server.stdin.flush()
                 for stage, env in (("ENV_INITIAL", 0), ("ENV_WAITING", 1)):
                     for client, output, _ in peers:
                         wait_ready(client, output, stage)
@@ -145,8 +164,10 @@ stop"""
                 text = log.read_text()
                 if args.environment:
                     m = re.search(rf"SMOKE_OK environment client={re.escape(build)} old=(\[-?\d+, -?\d+\]) "
-                                  r"new=(\[-?\d+, -?\d+\]) waiting=(\d+) ticks=(\d+) blocks=(\d+)", text)
-                    if not m or m[1] == m[2] or int(m[3]) < 10 or int(m[4]) <= 360 or not int(m[5]):
+                                  r"new=(\[-?\d+, -?\d+\]) waiting=(\d+) ticks=(\d+) blocks=(\d+) "
+                                  r"landings=3005205,3005207 descent=(\d+),(\d+)", text)
+                    if (not m or m[1] == m[2] or int(m[3]) < 10 or int(m[4]) <= 360 or not int(m[5])
+                            or min(int(m[6]), int(m[7])) < 2):
                         raise RuntimeError(f"incomplete environment trace for {build}")
                     evidence.add((m[1], m[2]))
                     print(text.strip(), flush=True)

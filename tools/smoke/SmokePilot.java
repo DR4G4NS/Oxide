@@ -27,6 +27,35 @@ final class SmokePilot {
         final Set<Integer> players=new TreeSet<>(), before=new TreeSet<>(), rejected=new TreeSet<>(),
             removed=new TreeSet<>(), respawned=new TreeSet<>(), after=new TreeSet<>();
         int changes, initial, waiting, returned;
+        static final int flare=3005205, oct=3005207;
+        final int[] descent={0,0};
+        final float[] lowest={2f,2f};
+        int landed;
+        boolean loaded;
+
+        void inspect(Unit unit,int index){
+            int expected=index==0?flare:oct;
+            if(unit==null || unit.id!=expected || unit.type.id!=(index==0?15:24) || unit.team.id!=2 ||
+               unit.health!=-11.5f || unit.elevation<=0 || unit.stack.item.id!=3 || unit.stack.amount!=7)
+                throw new AssertionError("flight "+expected+" body "+unit);
+            if(index==1){
+                var payloads=((Payloadc)unit).payloads();
+                if(unit.shield<4200 || payloads.size!=1 ||
+                   !(payloads.first() instanceof mindustry.world.blocks.payloads.UnitPayload p) ||
+                   p.unit.type.id!=7 || p.unit.shield!=-84.25f)
+                    throw new AssertionError("changed Oct cargo or shield "+unit.shield);
+            }
+            if(unit.elevation<lowest[index]){
+                if(loaded)descent[index]++;
+                lowest[index]=unit.elevation;
+            }
+        }
+
+        void world(){
+            inspect(Groups.unit.getByID(flare),0);
+            inspect(Groups.unit.getByID(oct),1);
+            loaded=true;
+        }
 
         boolean message(Object packet){
             if(packet instanceof SetRulesCallPacket edit){
@@ -39,6 +68,12 @@ final class SmokePilot {
                     throw new AssertionError("unexpected rejection "+death.unit);
             }else if(packet instanceof UnitDestroyCallPacket death){
                 death.handled();
+                if(death.uid==flare || death.uid==oct){
+                    if(changes!=0 || landed>=2 || death.uid!=(landed==0?flare:oct))
+                        throw new AssertionError("wrong impact order or duplicate "+death.uid);
+                    landed++;
+                    return true;
+                }
                 if(!rejected.contains(death.uid)||!removed.add(death.uid))
                     throw new AssertionError("unexpected removal "+death.uid);
             }else if(packet instanceof PlayerSpawnCallPacket spawn && changes>0){
@@ -51,6 +86,14 @@ final class SmokePilot {
         }
 
         void observe(SmokeJoin1597.Entities frame){
+            for(int i=0;i<2;i++){
+                var wreck=frame.units.get(i==0?flare:oct);
+                if(wreck!=null){
+                    if(changes!=0)throw new AssertionError("returned after impact "+wreck.id);
+                    inspect(wreck,i);
+                }
+            }
+            if(landed!=2 || frame.units.containsKey(flare) || frame.units.containsKey(oct))return;
             if(frame.players.size()!=2)return;
             if(!players.isEmpty() && !frame.players.keySet().equals(players))
                 throw new AssertionError("players changed");
@@ -253,6 +296,7 @@ final class SmokePilot {
         round++;
     }
     synchronized void worldLoaded(){
+        if(environment!=null)environment.world();
         if(!rounds || round==0)return;
         watch=Vars.player.id;
         if(Groups.sync.getByID(watch)==null)Groups.sync.add(Vars.player);
@@ -407,7 +451,11 @@ final class SmokePilot {
         }
         if(environment!=null){
             var env=environment;
-            until("two core avatars",()->env.initial>=5);
+            if(!env.loaded)throw new AssertionError("no world before flight");
+            System.out.println("FALL_INITIAL");
+            until("impact and two core avatars",()->env.initial>=5);
+            if(env.descent[0]<2 || env.descent[1]<2)
+                throw new AssertionError("missing flight updates "+java.util.Arrays.toString(env.descent));
             System.out.println("ENV_INITIAL "+env.before);
             until("both removed across a normal block sync",()->env.removed.equals(env.before)
                 && env.waiting>=10 && elapsed>361 && blocks>0);
@@ -416,7 +464,8 @@ final class SmokePilot {
             meet("returned");
             if(problem!=null||!client.isConnected())throw new AssertionError("environment change failed",problem);
             System.out.println("SMOKE_OK environment client="+Version.buildString()+" old="+env.before+
-                " new="+env.after+" waiting="+env.waiting+" ticks="+(int)elapsed+" blocks="+blocks);
+                " new="+env.after+" waiting="+env.waiting+" ticks="+(int)elapsed+" blocks="+blocks+
+                " landings="+Environment.flare+","+Environment.oct+" descent="+env.descent[0]+","+env.descent[1]);
             return;
         }
         until("first ship",()->started);
