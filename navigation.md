@@ -540,6 +540,17 @@ descents each JAR compares 4,998 ticks, 11,098 bodies and sync records,
 10,633 mounts, 5,296 firing commands, ten missile launches, 1,267 nonempty
 AI targets and 96 leader references. The Rust producer repeats every run
 with JSON restarts before steps 13 and 34 and requires identical bytes.
+
+[CheckFallingLoader](tools/inspect/CheckFallingLoader.java) follows a
+Manifold bound to a real unit cargo loader. Eight scenarios compare
+240 ticks and 240 body and sync records, 123 items picked up, 74 delivered
+and four despawns after replacing the original building or changing its
+team. A live death frees the loader. Loading a negative-health drone from
+MSAV lets its cargo controller run until impact. The JSON trace reopens
+at steps 3, 11 and 33 when the drone still exists. Run
+`cargo test --locked --lib manifold_tether_observes -- --test-threads=1`.
+
+
 [CheckMounts](tools/inspect/CheckMounts.java) covers 120 controllable
 mounts on 50 types. During each 540-tick run the Rust producer replaces
 the weapon state, random stream and pending unit bursts with their JSON

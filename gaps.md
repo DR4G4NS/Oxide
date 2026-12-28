@@ -22,8 +22,9 @@ aircraft with CommandAI, including saved and newly received destinations,
 attack targets and autonomous weapons. It uses a stationary target.
 The producer repeats each trace across two JSON restarts in mid-attack.
 The same check covers 20 wave types including the six builder fallbacks.
-A building-tethered cargo flight and non-wave BuilderAI during a descent
-still need separate comparisons.
+[CheckFallingLoader](tools/inspect/CheckFallingLoader.java) covers the
+Manifold and replacement of its loader. Non-wave BuilderAI and an
+active construction plan during a descent still need comparisons.
 
 ### Unknown packet IDs
 
