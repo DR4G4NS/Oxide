@@ -365,7 +365,7 @@ impl Sweep<'_> {
         else {
             return;
         };
-        super::payload_production::update_storage_payload(&mut t);
+        super::payload_production::update_storage_payload(self.world, &mut t);
         let mut lane = Lane::get(&t);
         let duration = payload(t.block).unwrap().move_time;
         let step = (self.now / duration) as i32;

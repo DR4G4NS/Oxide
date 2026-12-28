@@ -398,6 +398,9 @@ The two ends can differ in the tick of their first dump.
 immediately. The receiving router stays disabled. The test drains part of
 the contents after the container leaves to exercise residual transfers.
 It compares the full sync records of both buildings and all discoveries.
+A further 96 cases exercise a tank inside an Oct or a building. They
+distinguish `unitPayloadUpdate`, team ownership, the exact dump threshold
+and the enabled flags of the tank and its carrier.
 
 Run `cargo test --locked --lib economy::tests::tanks -- --test-threads=1`.
 

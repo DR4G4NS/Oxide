@@ -141,6 +141,67 @@ fn sample(data: &mut Vec<u8>, loader: i16, id: i16, mode: i32, outlet: Option<i1
     assert!(exported, "loader {loader} inner {id}");
 }
 
+/// The carrier may be switched off while the tank inside is enabled.
+/// Exercise the real receiving/update paths, including the unit rule.
+fn contents(data: &mut Vec<u8>) {
+    use crate::network::{
+        buildings::payload_conveyor,
+        economy::payload::flight,
+        simulation::{
+            simulate_payload_conveyors, simulate_payload_deconstructors,
+            simulate_payload_mass_drivers,
+        },
+    };
+    let tanks = [289, 290, 291, 299, 300, 301];
+    let handlers = (398..=405).chain([408, 409]).map(|id| (id, 289));
+    for (holder, tank) in tanks.into_iter().map(|tank| (0, tank)).chain(handlers) {
+        for mode in 0..6 {
+            let world = erekir_test_world();
+            let mut production = super::campaign::Production::start(&world);
+            let team = if mode == 1 { 2 } else { 1 };
+            world.wave_rules.write().unit_payload_update = mode != 4;
+            let mut cargo = erekir_tile(0, tank, 0);
+            cargo.team = team;
+            cargo.enabled = mode != 3;
+            base::set_liquid(&mut cargo, 2, if mode == 2 { 0.0001 } else { 7. });
+            if holder == 0 {
+                let mut hold = vec![held(cargo)];
+                flight::advance_hold(&world, &mut hold, (120., 112., 0.), 1.);
+                assert_eq!(hold.len(), 1);
+            } else {
+                let mut t = erekir_tile(AT, holder, 0);
+                t.occupied = block_footprint(&world, AT, holder).unwrap();
+                t.team = team;
+                t.enabled = mode != 5;
+                t.payload = Some(Box::new(held(cargo)));
+                if holder <= 401 {
+                    payload_conveyor::receive(&mut t, Some((120., 112.)), 0.);
+                } else {
+                    initialize_received_unit_payload(&mut t, 120., 112., 0.);
+                }
+                world.tiles.insert(AT, t);
+                let power = HashMap::new();
+                match holder {
+                    398..=401 => simulate_payload_conveyors(&world, &NOOP, 1.),
+                    402..=403 => simulate_payload_mass_drivers(&world, &NOOP, 1., &power),
+                    404..=405 => simulate_payload_deconstructors(&world, &NOOP, 1., &power),
+                    _ => simulate_payload_loaders(&world, &NOOP, 1., &power),
+                };
+            }
+            let discovered = world.game_state.extras.campaign.lock().has("oil");
+            assert_eq!(
+                discovered,
+                mode == 0 || mode == 5 || (holder != 0 && mode == 4),
+                "holder={holder} tank={tank} mode={mode}"
+            );
+            data.write_s(holder).unwrap();
+            data.write_s(tank).unwrap();
+            data.write_b(mode).unwrap();
+            production.record(&world, data);
+        }
+    }
+}
+
 #[test]
 fn a_payload_unloader_with_only_residual_liquid_retries_without_spurious_updates() {
     let world = erekir_test_world();
@@ -185,6 +246,7 @@ fn payload_loaders_handle_materials_and_preserve_the_power_fraction_on_roundtrip
     {
         sample(&mut data, 409, block, i as i32, Some(liquid));
     }
+    contents(&mut data);
     for id in [306, 307, 317, 318] {
         for n in 0..=257 {
             let mut item = erekir_tile(0, id, 0);

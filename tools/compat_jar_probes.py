@@ -827,7 +827,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckCollision", f"OK Unit.move build={target.build} cases=35840")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "payload_loaders_handle_materials_and_preserve_the_power_fraction_on_roundtrip",
-        ], "CheckPayloadLoaders", f"OK payload loaders build={target.build} ticks=16800 admissions=564")
+        ], "CheckPayloadLoaders", f"OK payload loaders build={target.build} ticks=16800 admissions=564 contents=96")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "constructor_filters_cost_and_fractional_refunds_survive_crossing_snapshots",
         ], "CheckPayloadProduction", f"OK payload production build={target.build} ticks=18190 filters=13410 admissions=20304 entries=1440")

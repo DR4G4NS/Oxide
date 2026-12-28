@@ -256,7 +256,7 @@ pub(crate) fn advance(
             efficiency,
             power: supply,
         };
-        super::payload_production::update_storage_payload(&mut t);
+        super::payload_production::update_storage_payload(world, &mut t);
         let leaving = should_export(&t);
         t.output_liquid_amount = 0.;
         if !leaving && apply_move_in(&mut t, delta) {

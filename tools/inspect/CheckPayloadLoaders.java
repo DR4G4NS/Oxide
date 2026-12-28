@@ -69,6 +69,30 @@ public final class CheckPayloadLoaders{
             ticks++;
         }
     }
+    static void contents(DataInputStream in) throws Exception {
+        int holder = in.readShort(), tank = in.readShort(), mode = in.readUnsignedByte();
+        var production = new TraceProduction();
+        var team = mode == 1 ? Team.crux : Team.sharded;
+        Vars.state.rules.unitPayloadUpdate = mode != 4;
+        var cargo = new BuildPayload(Vars.content.block(tank), team);
+        cargo.build.enabled = mode != 3;
+        cargo.build.liquids.add(Vars.content.liquid(2), mode == 2 ? .0001f : 7f);
+        if (holder == 0) {
+            cargo.update(Vars.content.unit(24).create(team), null);
+        } else {
+            Vars.world.resize(32, 32).fill();
+            var tile = Vars.world.tile(16, 16);
+            tile.setBlock(Vars.content.block(holder), team, 0);
+            var build = tile.build;
+            build.updateProximity();
+            build.enabled = mode != 5;
+            var source = new BuildPayload(Vars.content.block(216), team).build;
+            source.set(120f, 112f);
+            build.handlePayload(source, cargo);
+            build.update();
+        }
+        production.compare(in, "holder=" + holder + " tank=" + tank + " mode=" + mode);
+    }
     public static void main(String[] args)throws Exception{
         Version.init();CheckTerrain.init();
         Vars.emptyTile=Vars.world.tile(0,0);
@@ -84,9 +108,10 @@ public final class CheckPayloadLoaders{
                 for(int i=0;i<12;i++)run(in,id);
             }
             for(int i=0;i<4;i++)run(in,409);
+            for(int i=0;i<96;i++)contents(in);
             TraceProduction.report();
             if(in.read()!=-1)throw new AssertionError("trailing loader data");
         }
-        System.out.println("OK payload loaders build="+Version.buildString()+" ticks="+ticks+" admissions="+admissions);
+        System.out.println("OK payload loaders build="+Version.buildString()+" ticks="+ticks+" admissions="+admissions+" contents=96");
     }
 }

@@ -119,6 +119,7 @@ fn advance_build(
     use crate::game::{building::CarriedConsumption, content::block_stats};
     let stats = block_stats(t.block);
     if !stats.has_power && !crafting::handles(t.block) {
+        crate::network::buildings::payload_production::observe_tank(w, t);
         return Some(false);
     }
     t.modifiers.carried.get_or_insert_default();

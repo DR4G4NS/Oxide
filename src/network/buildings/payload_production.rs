@@ -70,12 +70,25 @@ pub(crate) fn recipe(
 
 /// Payload.update runs even on a stationary conveyor. Storage that
 /// normally has no Building.update pass samples both base efficiencies.
-pub(crate) fn update_storage_payload(tile: &mut DynamicTile) {
+pub(crate) fn update_storage_payload(world: &DynamicWorld, tile: &mut DynamicTile) {
     if let Some(CarriedPayload::Build(b)) = tile.payload.as_deref_mut() {
         if matches!(b.tile.block, 345..=348) {
             sample_storage(&mut b.tile);
             b.sync.clear();
+        } else {
+            observe_tank(world, &b.tile);
         }
+    }
+}
+
+/// A carried liquid router updates on the empty tile. Its dump has no
+/// neighbours, but can unlock the contents before unloading begins.
+pub(crate) fn observe_tank(world: &DynamicWorld, tank: &DynamicTile) {
+    if tank.enabled
+        && tank.liquid_amount > 0.0001
+        && crate::network::economy::is_liquid_router(tank.block)
+    {
+        crate::network::simulation::campaign::produced(world, tank.team, 4, tank.stored_liquid, 1);
     }
 }
 
@@ -427,7 +440,7 @@ pub(crate) fn deconstruct(
         // PayloadBlock updates the incoming build until the deconstructor
         // moves it into its separate work slot.
         if state.inbound {
-            update_storage_payload(&mut t);
+            update_storage_payload(world, &mut t);
         }
         if state.inbound || t.payload.is_none() {
             t.payload_progress = 0.;
