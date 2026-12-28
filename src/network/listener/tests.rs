@@ -8085,21 +8085,31 @@ fn enemy_roles_apply_suicide_orbits_support_and_armor() {
     // Beach the target before testing the unmodified burning duration.
     world.floors[SPAWN_Y as usize * world.width as usize + SPAWN_X as usize + 6] = 33;
     world.enemies.get_mut(&70).unwrap().health = 100.0;
-    spawn_allied_unit_projectile(
-        &world,
-        &connections,
-        0,
-        70,
-        None,
-        enemy_projectile_volley(31).unwrap(),
-        core_x,
-        core_y,
-        core_x + 50.0,
-        core_y,
-        0,
-    );
-    assert!(fly_projectiles(&world, &connections, 100));
-    crate::network::combat::advance_destruction(&world, &connections, 1.0);
+    // The Navanax volley left a damaged allied core at this muzzle.
+    // CheckCoreHealing covers bullet 53 against every core type. The
+    // first shot repairs 1.5% and only the next shot can pass a full core.
+    let fire_oxynoe = || {
+        spawn_allied_unit_projectile(
+            &world,
+            &connections,
+            0,
+            70,
+            None,
+            enemy_projectile_volley(31).unwrap(),
+            core_x,
+            core_y,
+            core_x + 50.0,
+            core_y,
+            0,
+        );
+        assert!(fly_projectiles(&world, &connections, 100));
+        crate::network::combat::advance_destruction(&world, &connections, 1.0);
+    };
+    fire_oxynoe();
+    assert_eq!(*world.game_state.core_health.read(), 5650.);
+    assert_eq!(world.enemies.get(&70).unwrap().health, 100.);
+    crate::network::combat::heal_core_at(&world, 1, world.core_position, 6000.).unwrap();
+    fire_oxynoe();
     let burning = world.enemies.get(&70).unwrap();
     assert_eq!(burning.health, 77.0);
     assert_eq!(burning.status_effect, 1);
