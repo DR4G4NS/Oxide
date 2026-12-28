@@ -2,6 +2,9 @@
 //! envelope codecs and construct-finish frames. The listener adapter
 //! re-exports these through crate::network::listener::*.
 
+#[cfg(test)]
+pub(crate) mod tile_tests;
+
 use crate::network::codec::Writes;
 use crate::network::economy::payload::unit_cargo_area;
 use crate::network::world::*;
@@ -207,6 +210,29 @@ pub(crate) fn checkpoint_rules_json(world: &DynamicWorld) -> String {
         .map(|metadata| metadata.rules)
         .unwrap_or_default();
     crate::network::units::serialize_live_rules_json(&map_rules, &rules)
+}
+
+/// Rotation in a live building can hold more than a placement direction.
+/// Sorters and overflow gates alternate independently on each side. A
+/// payload router can skip the input while turning from south to east.
+fn saved_rotation(tile: &DynamicTile) -> bool {
+    tile.rotation
+        <= match tile.block {
+            264 | 265 | 268 | 269 => 15,
+            // Native maps and older MSAVs can carry a distributor port in
+            // this byte. Modern per-item cursors live in BuildingData.
+            267 => 7,
+            399 | 401 => 4,
+            _ => 3,
+        }
+}
+
+fn infinite_effect(effect: i16, time: f32, statuses: &[crate::game::status::ActiveStatus]) -> bool {
+    time == f32::INFINITY
+        && effect >= 0
+        && statuses
+            .first()
+            .is_some_and(|s| s.effect == effect && s.time == time)
 }
 
 pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<LoadedWorld> {
@@ -545,7 +571,14 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     .is_some_and(|limit| payload_fits_limit(payload, limit))
                     && payload_block_accepts(tile.block, payload)
             };
-            accepted && sanitize_standalone_payload(payload, tile.team)
+            // A derelict ruin can still contain a unit from its former
+            // owner (e.g. the disabled conveyors in Serpulo sector 92).
+            // Live buildings and players must still own their cargo.
+            let team = match &*payload {
+                CarriedPayload::Unit(u) if tile.team == 0 && !tile.enabled => u.team,
+                _ => tile.team,
+            };
+            accepted && validate_cargo(payload, team, Some(tile.block))
         });
         // ConstructBuild uses the legacy slots for two *block* IDs and
         // per-requirement triples, not a carried item or payload progress.
@@ -603,10 +636,15 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             408 | 409 => 1.0,
             _ => 0.0,
         };
+        // Keep the legacy allowance for older saves. A filled sandbox
+        // source can carry 10,000 units after a single live update.
+        let max_liquid = crate::game::content::block_stats(tile.block)
+            .liquid_capacity
+            .max(3_000.);
         if (0..map_width).contains(&x)
             && (0..map_height).contains(&y)
             && (0..447).contains(&tile.block)
-            && tile.rotation < 4
+            && saved_rotation(&tile)
             && (construct || (-1..22).contains(&tile.stored_item))
             && if tile.block == 281 {
                 // A manifold unit ID, or -1 until the loader is tethered.
@@ -616,7 +654,8 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             }
             && tile.production_progress.is_finite()
             && (tile.production_progress >= 0.0
-                || tile.block == 366 && tile.production_progress >= -100.0)
+                // The last force-projector cooling step can cross zero.
+                || matches!(tile.block, 249 | 366) && tile.production_progress >= -100.0)
             && tile.transport_progress.is_finite()
             && (tile.transport_progress >= 0.0
                 || (matches!(tile.block, 272..=276 | 280) && tile.transport_progress >= -1.0))
@@ -633,7 +672,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && (0.0..=50_000.0).contains(&tile.power_stored)
             && (-1..12).contains(&tile.stored_liquid)
             && tile.liquid_amount.is_finite()
-            && (0.0..=3_000.0).contains(&tile.liquid_amount)
+            && (0.0..=max_liquid).contains(&tile.liquid_amount)
             && tile.output_liquid_amount.is_finite()
             && (0.0..=3_000.0).contains(&tile.output_liquid_amount)
             && tile.junction_items.len() <= 24
@@ -722,9 +761,11 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             if tile.stored_amount == 0 && tile.block != 282 {
                 tile.stored_item = -1;
             }
-            if tile.liquid_amount <= 0.0001 {
+            // Keep a positive residual even when it is below the flow
+            // threshold. Clearing the current slot would expose a stale
+            // secondary tank in the next pressure or sensor reading.
+            if tile.liquid_amount == 0. && tile.liquid_inventory.is_empty() {
                 tile.stored_liquid = -1;
-                tile.liquid_amount = 0.0;
             }
             if tile.occupied.is_empty() {
                 tile.occupied =
@@ -771,8 +812,8 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && enemy.tertiary_attack_reload >= 0.0
             && (enemy.status_effect == -1
                 || (0..=crate::game::status::STATUS_DYNAMIC).contains(&enemy.status_effect))
-            && enemy.status_duration.is_finite()
-            && enemy.status_duration >= 0.0
+            && (enemy.status_duration >= 0.0 && enemy.status_duration.is_finite()
+                || infinite_effect(enemy.status_effect, enemy.status_duration, &enemy.statuses))
             && sanitize_unit_payloads(&mut enemy, &mut candidate_ids, 0);
         if !valid {
             warn!("Ignored invalid persisted enemy {}", enemy.id);
@@ -823,8 +864,12 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             && player.shield.is_finite()
             && (0.0..=10_000.0).contains(&player.shield)
             && (-1..=crate::game::status::STATUS_DYNAMIC).contains(&player.status_effect)
-            && player.status_duration.is_finite()
             && ((0.0..=360_000.0).contains(&player.status_duration)
+                || infinite_effect(
+                    player.status_effect,
+                    player.status_duration,
+                    &player.statuses,
+                )
                 || (player.status_effect == crate::game::status::STATUS_DYNAMIC
                     && player.status_duration == f32::MAX
                     && player.statuses.first().is_some_and(|s| {
@@ -974,17 +1019,28 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
 }
 
 pub(crate) fn sanitize_standalone_payload(payload: &mut CarriedPayload, team: u8) -> bool {
+    validate_cargo(payload, team, None)
+}
+
+fn validate_cargo(payload: &mut CarriedPayload, team: u8, block: Option<i16>) -> bool {
     match payload {
         CarriedPayload::Unit(unit) => {
             let Some(spec) = enemy_spec(unit.unit_type) else {
                 return false;
             };
             let mut ids = HashSet::new();
+            // Cruxscape contains a historical Crawler with 200 HP inside
+            // a reconstructor. Reading a payload does not heal or clamp it.
+            let max_health = if block == Some(380) && unit.unit_type == CRAWLER.unit_type {
+                200.
+            } else {
+                spec.health
+            };
             if unit.id <= 0
                 || !ids.insert(unit.id)
                 || unit.team != team
                 || !unit.health.is_finite()
-                || !(0.0..=spec.health).contains(&unit.health)
+                || !(0.0..=max_health).contains(&unit.health)
                 || !sanitize_unit_payloads(unit, &mut ids, 1)
             {
                 return false;
@@ -1037,8 +1093,11 @@ pub(crate) fn sanitize_unit_payloads(
             return false;
         };
         used += unit_cargo_area(payload.unit_type);
-        if payload.id <= 0
-            || !ids.insert(payload.id)
+        // SpawnGroup creates cargo before it joins Groups.unit. These
+        // bodies have ID zero until they are dropped. Picked up units
+        // already have real IDs and must remain unique.
+        if payload.id < 0
+            || payload.id > 0 && !ids.insert(payload.id)
             || payload.team != unit.team
             || !payload.x.is_finite()
             || !payload.y.is_finite()

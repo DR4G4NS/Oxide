@@ -54,6 +54,14 @@ The world has one logic random stream for all processors. `op rand` draws a doub
 
 [Checkpoint code](src/network/wire/persistence.rs) accepts Oxide JSON revisions 1–15. New snapshots use revision 15. If `timer_time` is absent, the earlier single simulation time supplies both clocks. The persistence worker serializes captured state and replaces the destination atomically. Explicitly named JSON slots belong to a base map. The worker checks the originating world and load generation at the final rename. A map switch commits the candidate checkpoint before publishing the new world or disconnecting clients that were still loading. Failed writes keep the previous round live.
 
+The [tile loader](src/network/wire/persistence.rs) validates the live range
+of each saved rotation. Sorters and gates use four side bits. Payload
+routers can transiently reach direction 4. A disabled derelict carrier may
+still hold a unit from the old team. In JSON, a present null status duration
+represents a permanent effect from a native sector. Missing duration fields
+keep their legacy defaults. A wave passenger acquires a unique entity ID
+on deployment. Its placeholder ID can be zero while carried.
+
 [Rule metadata](src/network/units/rules/metadata.rs) validates client display
 settings, mission text, tags and research hints through the same assignments
 for operator edits and persisted rules. Research hints are independent of
@@ -173,7 +181,7 @@ Until subclass-typed state exists:
 | Conveyor | `conveyor_items` | FIFO `(item, progress)` with front at index 0. `BuildingData::Belt` stores lateral offsets and admission state. Its transient `clog_heat` controls the impulse on grounded units and resets on load. |
 | Payload conveyors / routers 398-401 | `payload_progress` / `payload_rotation` / `stored_amount` | Global clock phase, cargo angle and legacy incoming direction plus one. The lane stores the last step, receipt step, animation and logic override in `building_data`. |
 | Payload facilities 402-409, 416-417 | `building_data` / `payload` / `payload_rotation` | Motion vector, held cargo and angle. The launcher keeps its own queue and turret. Deconstructors distinguish inbound and active payloads, track elapsed work in `payload_progress` and use `payload_accum` for each material’s outstanding refund. |
-| Battery / BeamNode 306-307 and 317-318 | `power_stored` / `building_data` | The graph and diodes update the fractional status and derive the stored energy from it. Direct writes to the legacy energy field are recognized on the next read. |
+| Battery / BeamNode 306-307 and 317-318 | `power_stored` / `building_data` | The graph and diodes update the fractional status and derive the stored energy from it. Direct writes to the legacy energy field are recognized on the next read. Beam ray targets follow the four cardinal directions independently of explicit power-node links. Only active targets lose a stale ray. |
 | Payload unloader 409 | `output_liquid_amount` | Last energy extraction, the value returned by the unloader's power production query. |
 | Payload loaders 408-409 / constructors 406-407 | `production_progress` | Export flag for loaders or elapsed construction time. |
 | UnitFactory 377-379 / 386-388 | `config` | During campaign placement [the host](src/network/economy/factories/technology.rs) selects the first researched plan. An explicit integer of −1 keeps a configurable factory idle after reload. Fixed fabricators retry their single plan on update. |

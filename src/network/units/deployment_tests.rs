@@ -389,3 +389,42 @@ fn wave_shockwave_clears_every_hostile_cell_before_the_next_tick() {
         std::fs::write(std::path::Path::new(&dir).join("wave-shock.bin"), bytes).unwrap();
     }
 }
+
+#[test]
+fn wave_payloads_without_entity_ids_survive_a_checkpoint() {
+    use crate::network::wire::persistence::{load_tiles, tile_tests::checkpoint};
+    let world = scenario(2, 18);
+    spawn_wave(&world, &Effects::default());
+    let carriers: Vec<_> = world
+        .enemies
+        .iter()
+        .filter(|u| !u.payloads.is_empty())
+        .map(|u| u.id)
+        .collect();
+    assert!(!carriers.is_empty());
+    let path = checkpoint(&world);
+    let loaded = load_tiles(&path, Some((world.width, world.height))).unwrap();
+    std::fs::remove_file(path).unwrap();
+    for id in carriers {
+        let saved = loaded
+            .enemies
+            .iter()
+            .find(|u| u.id == id)
+            .expect("lost carrier");
+        let mut bodies = saved.clone();
+        assert_eq!(bodies.payloads.len(), 2);
+        for payload in &mut bodies.payloads {
+            let CarriedPayload::Unit(child) = payload else {
+                panic!("expected carried unit");
+            };
+            assert_eq!(child.id, 0);
+            child.id = 101;
+        }
+        // Real, positive network IDs must still be unique.
+        assert!(!crate::network::wire::persistence::sanitize_unit_payloads(
+            &mut bodies,
+            &mut Default::default(),
+            0
+        ));
+    }
+}

@@ -281,6 +281,19 @@ fn every_stock_map_can_resume_save_and_send_a_client_world() {
         let saved =
             save::save_msav_world(&world).unwrap_or_else(|error| panic!("save {name}: {error}"));
         std::fs::write(root.join(format!("{index}.save")), saved).unwrap();
+        if std::env::var_os("OXIDE_EXHAUSTIVE_CHECKPOINTS").is_some()
+            || matches!(
+                name,
+                "maps/serpulo/cruxscape.msav"
+                    | "maps/serpulo/hidden/92.msav"
+                    | "maps/serpulo/hidden/242.msav"
+                    | "maps/serpulo/hidden/263.msav"
+            )
+        {
+            let restored =
+                crate::network::wire::persistence::tile_tests::reboot(&world, name, &raw);
+            std::fs::write(root.join(format!("{index}.restored")), restored).unwrap();
+        }
     }
 }
 

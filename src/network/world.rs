@@ -1284,7 +1284,7 @@ pub struct PlayerCombatState {
     pub shield: f32,
     #[serde(default = "no_item")]
     pub status_effect: i16,
-    #[serde(default)]
+    #[serde(default, with = "crate::game::status::duration")]
     pub status_duration: f32,
     /// P0-06: authoritative `StatusEntry` collection. `status_effect` /
     /// `status_duration` remain a derived view of the first entry.
@@ -1504,7 +1504,10 @@ pub struct EnemyUnit {
     pub shield: f32,
     #[serde(default = "no_item")]
     pub status_effect: i16,
-    #[serde(default = "permanent_status_duration")]
+    #[serde(
+        default = "permanent_status_duration",
+        with = "crate::game::status::duration"
+    )]
     pub status_duration: f32,
     /// P0-06: authoritative `StatusEntry` collection (official `Unit.statuses`).
     /// `status_effect`/`status_duration` remain the compatibility view of

@@ -60,8 +60,21 @@ and gameplay matrix described below.
 
 ### Fresh map generation
 
-The `maps` shard compares raw load, join and save for 114 maps. The
-`terrain` shard runs [CheckFilters](tools/inspect/CheckFilters.java) in the
+The `maps` shard compares raw load, join and save for 114 maps.
+[CheckCatalog](tools/inspect/CheckCatalog.java) also reopens Cruxscape
+and sectors 92, 242 and 263 through the server's JSON startup path.
+[CheckCheckpoint](tools/inspect/CheckCheckpoint.java) reads the resulting
+MSAV and compares payload ownership, health, force projector buildup
+and active status durations, including infinity. The Rust fixture checks
+every saved building's position, type, team and rotation. To include this
+restart on all 114 maps and 718,732 building centers, run both commands.
+
+```sh
+OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --shard maps --server-jar .cache/mindustry/server-160.9.jar
+OXIDE_EXHAUSTIVE_CHECKPOINTS=1 bash tools/compat_jar_gate.sh --previous --shard maps --server-jar .cache/mindustry/server-160.5.jar
+```
+
+The `terrain` shard runs [CheckFilters](tools/inspect/CheckFilters.java) in the
 official `World.FilterContext` with a fixed random seed per load. It checks
 all 19,586,152 stock tiles plus four custom recipes with 377,696 more tiles.
 Each tile contributes its floor, overlay, block and seven data bytes. Across

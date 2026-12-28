@@ -14,7 +14,7 @@ import mindustry.world.Tile;
 
 /** Compare the built-in map, a client stream and a new native save by tile coordinate. */
 public final class CheckCatalog {
-    static int maps, centers, errors, groups, goals, edges, units;
+    static int maps, centers, errors, groups, goals, edges, units, checkpoints;
     static long cells, amounts, fluids;
     static String name;
     static final Map<String, Integer> differences = new TreeMap<>();
@@ -138,7 +138,7 @@ public final class CheckCatalog {
         void compare(String pass) {
             var actual = Vars.state.rules;
             // On a join, units arrive separately in entity snapshots.
-            if (pass.equals("save"))
+            if (pass.equals("save") || pass.equals("checkpoint"))
                 rule(pass, "units", saved, unitState(ids));
             rule(pass, "defaultTeam", rules.defaultTeam, actual.defaultTeam);
             rule(pass, "waveTeam", rules.waveTeam, actual.waveTeam);
@@ -199,11 +199,19 @@ public final class CheckCatalog {
             version = input.readInt();
         }
         var original = new MapState(version);
+        var checkpoint = CheckCheckpoint.required(name) ? new CheckCheckpoint() : null;
         Vars.logic.reset();
         CheckMapEdits.join(root.resolve(i + ".net"));
         original.compare("join");
         CheckWorldSave.load(root.resolve(i + ".save"));
         original.compare("save");
+        if (checkpoint != null) {
+            checkpoint.compare("save");
+            CheckWorldSave.load(root.resolve(i + ".restored"));
+            original.compare("checkpoint");
+            checkpoint.compare("checkpoint");
+            checkpoints++;
+        }
         maps++;
     }
 
@@ -228,11 +236,12 @@ public final class CheckCatalog {
                 errors++;
             }
         }
-        if (errors != 0 || maps != paths.size() || cells != 19586152 || centers != 718732)
+        int required = System.getenv("OXIDE_EXHAUSTIVE_CHECKPOINTS") == null ? 4 : paths.size();
+        if (checkpoints != required || errors != 0 || maps != paths.size() || cells != 19586152 || centers != 718732)
             throw new AssertionError("catalog errors=" + errors + " maps=" + maps + " cells=" + cells
-                + " buildings=" + centers + " diffs=" + differences);
+                + " buildings=" + centers + " checkpoints=" + checkpoints + " diffs=" + differences);
         System.out.println("OK catalog build=" + Version.buildString() + " maps=" + maps + " tiles=" + cells
             + " buildings=" + centers + " groups=" + groups + " objectives=" + goals + " edges=" + edges
-            + " units=" + units + " items=" + amounts + " liquids=" + fluids);
+            + " units=" + units + " items=" + amounts + " liquids=" + fluids + " checkpoints=" + checkpoints);
     }
 }
