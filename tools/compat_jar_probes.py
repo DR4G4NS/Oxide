@@ -413,7 +413,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "puddles_survive_the_json_checkpoint_round_trip",
             "factory_two_rallies_cross_door_cap_checkpoint_snapshot_and_full_save",
             "msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally",
-        ], "CheckWorldSave", "OK full MSAV assembler tiers=6")
+        ], "CheckWorldSave", "OK full MSAV assembler tiers=6 snapshots=15")
         fixture_probe(jar_path, tmp_path, "OXIDE_FOG_FIXTURES", [
             "fog_sources_reveal_exact_disks_at_edges_and_keep_moved_unit_history",
         ], "CheckFog", f"OK fog build={target.build} cases=185 maps=395 cells=8190720 radar=1200")

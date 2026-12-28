@@ -75,6 +75,12 @@ impl Cycle {
             )
     }
 
+    /// A native read fills readUnits first. The assembler resolves those
+    /// IDs in the same update that selects its tier for the first time.
+    pub(crate) fn pending_drones(tile: &DynamicTile) -> bool {
+        Self::get(tile).is_some_and(|cycle| cycle.last_tier == -2)
+    }
+
     pub(super) fn occupied(tile: &DynamicTile) -> bool {
         Self::get(tile).is_some_and(|c| c.occupied)
     }

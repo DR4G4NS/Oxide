@@ -63,7 +63,37 @@ public final class CheckWorldSave {
         System.out.println("OK full MSAV factory deselection ticks=600");
     }
 
+    // These fixtures have two entries in PayloadSeq followed by an 8-byte
+    // rally point. Arc iterates the entries by object hash. Only reorder
+    // complete (type, id, count) records, retaining every serialized byte.
+    static void orderInventory(byte[] data){
+        int start=data.length-8-2*7;
+        if(start<2 || data[start-2]!=-1 || data[start-1]!=-2)
+            throw new AssertionError("expected two typed payload entries");
+        if(java.util.Arrays.compareUnsigned(data,start,start+7,data,start+7,start+14)>0){
+            for(int i=start;i<start+7;i++){
+                byte v=data[i]; data[i]=data[i+7]; data[i+7]=v;
+            }
+        }
+    }
+
+    static void checkAssemblerSync(Path dir,int block,int tier,int index,Building build) throws IOException {
+        var data=new ByteArrayOutputStream();
+        build.writeSync(new arc.util.io.Writes(new DataOutputStream(data)));
+        var name="assembler-"+block+"-"+tier+"-"+index+".bin";
+        var expected=Files.readAllBytes(dir.resolve(name));
+        var actual=data.toByteArray();
+        if(build instanceof UnitAssemblerBuild){
+            orderInventory(expected);
+            orderInventory(actual);
+        }
+        int diff=java.util.Arrays.mismatch(expected,actual);
+        if(diff>=0)throw new AssertionError(name+" after load differs at "+diff+" Rust length="+
+            expected.length+" JAR length="+actual.length);
+    }
+
     static void checkAssemblers(Path dir) throws IOException {
+        Vars.collisions=new mindustry.entities.EntityCollisions();
         for (int block = 393; block <= 395; block++) {
             for (int tier = 0; tier < 2; tier++) {
                 load(dir.resolve("assembler-" + block + "-" + tier + ".msav"));
@@ -78,8 +108,21 @@ public final class CheckWorldSave {
                     || !assembler.payVector.equals(new arc.math.geom.Vec2(-13f, 2f)) || assembler.payRotation != 95f
                     || assembler.payload == null || assembler.payload.content() != (tier == 0 ? unit : wall))
                     throw new AssertionError("assembler state " + block + " tier " + tier);
+                if(!assembler.units.isEmpty())throw new AssertionError("early drone binding");
+                checkAssemblerSync(dir,block,tier,0,assembler);
+                float delta=Time.delta;
+                try{
+                    Time.delta=0f;
+                    assembler.updateTile();
+                }finally{
+                    Time.delta=delta;
+                }
+                if(assembler.units.size!=1 || assembler.units.first().id!=803)
+                    throw new AssertionError("missing first-update drone");
+                checkAssemblerSync(dir,block,tier,1,assembler);
                 if (tier == 1) {
                     var module = (UnitAssemblerModuleBuild)Vars.world.build(38, 20);
+                    checkAssemblerSync(dir,block,tier,2,module);
                     if (module.payload == null || module.payload.content() != unit
                         || !module.payVector.equals(new arc.math.geom.Vec2(4f, -1f)) || module.payRotation != 183f)
                         throw new AssertionError("module state " + block);
@@ -89,7 +132,7 @@ public final class CheckWorldSave {
                     throw new AssertionError("assembler tether " + drone);
             }
         }
-        System.out.println("OK full MSAV assembler tiers=6 payloads, progress, rally and drones");
+        System.out.println("OK full MSAV assembler tiers=6 snapshots=15 payloads, progress, rally and drones");
     }
 
     static void equal(float rust, float java, int tick, String field) {

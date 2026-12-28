@@ -1182,6 +1182,14 @@ fn msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally()
                     target_y: 75.0,
                 },
             );
+            // Set the passenger pose from the in-transit offset, as on
+            // the first post-load update. No production time elapses.
+            crate::network::economy::assembly::simulate_erekir_assemblers(
+                &world,
+                &crate::network::outbound::NOOP,
+                0.,
+                &HashMap::new(),
+            );
             let save = save_msav_world(&world).unwrap();
             if let Ok(directory) = std::env::var("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
                 std::fs::write(
@@ -1221,15 +1229,52 @@ fn msav_assembler_roundtrip_all_plans_keeps_progress_payloads_drones_and_rally()
                 );
             }
             let power = HashMap::new();
-            let mut before = Vec::new();
-            let mut after = Vec::new();
-            let source = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
-            encode_dynamic_tile_sync(&mut before, &source, &power, Some(&world)).unwrap();
-            encode_dynamic_tile_sync(&mut after, &tile, &power, Some(&loaded)).unwrap();
-            assert_eq!(
-                before, after,
-                "snapshot changed after MSAV reload, block={block}, tier={tier}"
+            let output = |index, bytes: &[u8]| {
+                if let Ok(directory) = std::env::var("OXIDE_RECONSTRUCTOR_FIXTURE_DIR") {
+                    let name = format!("assembler-{block}-{tier}-{index}.bin");
+                    std::fs::write(std::path::Path::new(&directory).join(name), bytes).unwrap();
+                }
+            };
+            let mut pending = Vec::new();
+            encode_dynamic_tile_sync(&mut pending, &tile, &power, Some(&loaded)).unwrap();
+            output(0, &pending);
+            crate::network::economy::assembly::simulate_erekir_assemblers(
+                &loaded,
+                &crate::network::outbound::NOOP,
+                0.,
+                &power,
             );
+            for (index, site) in [ASSEMBLER_POSITION, module]
+                .into_iter()
+                .take(tier + 1)
+                .enumerate()
+            {
+                let mut source = world.tiles.get(&site).unwrap().clone();
+                let restored = loaded.tiles.get(&site).unwrap().clone();
+                // TypeIO reads a null CommandAI command as Move. Check
+                // this one field independently and keep every other byte.
+                if let Some(CarriedPayload::Unit(held)) = source.payload.as_deref_mut() {
+                    assert!(held.stored_order.is_none());
+                    let Some(CarriedPayload::Unit(after)) = restored.payload.as_deref() else {
+                        panic!("missing assembler input");
+                    };
+                    assert_eq!(after.stored_order.as_ref().map(|o| o.command), Some(0));
+                    held.stored_order = Some(Box::default());
+                }
+                let mut before = Vec::new();
+                let mut after = Vec::new();
+                encode_dynamic_tile_sync(&mut before, &source, &power, Some(&world)).unwrap();
+                encode_dynamic_tile_sync(&mut after, &restored, &power, Some(&loaded)).unwrap();
+                assert_eq!(
+                    before, after,
+                    "snapshot changed after MSAV reload, block={block}, tier={tier}, site={site}"
+                );
+                if index == 0 {
+                    assert_eq!(after.len(), pending.len() + 4);
+                    assert_eq!(loaded.assembler_drone_ids(site), [803]);
+                }
+                output(index + 1, &after);
+            }
         }
     }
 }

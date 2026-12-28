@@ -74,6 +74,7 @@ pub(crate) fn write_tail(
             let tier = world.map_or(0, |w| assembler_tier(w, tile));
             out.write_f(Cycle::progress(tile, plan_time(tile.block, tier)))?;
             let drones = world
+                .filter(|_| !Cycle::pending_drones(tile))
                 .map(|w| w.assembler_drone_ids(tile.position))
                 .unwrap_or_default();
             out.write_b(drones.len().min(4) as u8)?;

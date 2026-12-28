@@ -57,6 +57,15 @@ weapon ownership and firing gates, and compares the Navanax EMP/laser
 mount traces. These focused scenarios do not replace the full-world join
 and gameplay matrix described below.
 
+[CheckWorldSave](tools/inspect/CheckWorldSave.java) loads six assemblers
+with a drone and a unit in transit, either at the entrance or in a module.
+It checks 15 sync bodies before and after the first zero-time update.
+The drone already points to its building on load. Only the first update
+publishes its ID in the assembler. A null command on an embarked unit
+becomes Move on read. For this comparison the two unordered inventory
+records are sorted as whole seven-byte values. All bytes still compare.
+Run `cargo test --locked --lib msav_assembler_roundtrip -- --test-threads=1`.
+
 
 ### Fresh map generation
 
