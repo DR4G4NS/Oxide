@@ -213,8 +213,15 @@ fn router_placement_native_reload_and_reopened_ports_keep_the_proximity_order() 
                         place(&w, ports[i], 266, identity(i));
                     }
                 } else {
+                    // Distributors use every port as a cursor. Unlike a fresh
+                    // schematic placement, a save must keep cursors above 3.
+                    if id == 267 {
+                        w.tiles.get_mut(&CENTER).unwrap().rotation = 4 + order[0] as u8 % 4;
+                    }
+                    let cursor = w.tiles.get(&CENTER).unwrap().rotation;
                     let bytes = save_msav_world(&w).unwrap();
                     w = load_msav_world(&bytes, "router-ports").unwrap();
+                    assert_eq!(w.tiles.get(&CENTER).unwrap().rotation, cursor);
                     for (i, p) in ports.iter().enumerate() {
                         if let Some(hash) = identity(i) {
                             w.tiles.get_mut(p).unwrap().generation = hash;

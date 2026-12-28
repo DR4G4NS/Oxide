@@ -44,6 +44,8 @@ public final class CheckProximity {
         var ports = new RouterBuild[n];
         RouterBuild center = null;
         for (int phase = 0; phase < 2; phase++) {
+            if (phase == 1 && id == 267) center.rotation = 4 + next[0] % 4;
+            int cursor = phase == 1 ? center.rotation : -1;
             byte[] saved = phase == 0 ? null : body(center, true);
             Vars.world.resize(32, 32).fill();
             if (saved != null) Vars.world.beginMapLoad();
@@ -59,6 +61,7 @@ public final class CheckProximity {
                 center.readAll(Reads.get(input), center.version());
                 if (input.read() != -1) throw new AssertionError("trailing save");
                 Vars.world.endMapLoad();
+                if (center.rotation != cursor) throw new AssertionError("lost cursor "+cursor);
             }
             for (var p : ports) out.writeInt(System.identityHashCode(p));
             order(out, center, ports);

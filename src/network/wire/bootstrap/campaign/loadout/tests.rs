@@ -33,7 +33,7 @@ fn blueprint(width: i16, config: i16) -> Vec<u8> {
         data.write_utf(name).unwrap();
     }
     data.write_i(3).unwrap();
-    for (index, x, rotation) in [(0, 1, 0), (1, 3, 0), (2, 4, 2)] {
+    for (index, x, rotation) in [(0, 1, 0), (1, 3, 0), (2, 4, 6)] {
         data.write_b(index).unwrap();
         data.write_s(x).unwrap();
         data.write_s(2).unwrap();

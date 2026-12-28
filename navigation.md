@@ -591,6 +591,11 @@ official Rules JSON reader and their counts and shields over 17,460 waves.
 [CheckBaseParts](tools/inspect/CheckBaseParts.java) loads the 168 designs
 used by runtime base builders and 42 additional map designs from the
 operator's local JAR. Five rotations yield 83,920 building comparisons.
+For 50 stored rotations the placement angle differs from the schematic
+byte. The test compares both values with `Tile.setBlock`. By contrast,
+[CheckProximity](tools/inspect/CheckProximity.java) reloads distributors
+with cursor 5 or 7 and checks the next 480 ticks and four snapshots
+for each restored layout. MSAV retains all seven rotation bits.
 
 The numbered shard calls the Rust campaign transition and compares the
 resulting join stream and initial MSAV with `World.loadSector`. The default

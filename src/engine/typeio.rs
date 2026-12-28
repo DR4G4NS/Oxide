@@ -31,6 +31,14 @@ pub struct TeamBlockPlan {
     pub config: Vec<u8>,
 }
 
+impl TeamBlockPlan {
+    /// The stored schematic byte may be a router cursor. Tile.setBlock
+    /// normalizes it on placement. Save readers preserve live cursors.
+    pub(crate) fn placed_rotation(&self) -> u8 {
+        self.rotation.rem_euclid(4) as u8
+    }
+}
+
 /// `SaveVersion.writeTeamBlocks` payload: team ID → plans.
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct TeamBlocks {

@@ -581,6 +581,7 @@ mod tests {
                         data.write_s(t.x).unwrap();
                         data.write_s(t.y).unwrap();
                         data.write_s(t.rotation).unwrap();
+                        data.push(t.placed_rotation());
                         data.write_i(t.config.len() as i32).unwrap();
                         data.extend(t.config);
                         tiles += 1;

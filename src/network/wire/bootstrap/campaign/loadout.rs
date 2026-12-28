@@ -160,8 +160,7 @@ impl Deployment {
                 tile.block,
             )
             .ok_or_else(|| invalid("block footprint extends outside the schematic"))?;
-            if !(0..=3).contains(&tile.rotation) || cells.iter().any(|cell| !occupied.insert(*cell))
-            {
+            if cells.iter().any(|cell| !occupied.insert(*cell)) {
                 return Err(invalid("overlapping or invalid blocks in launch schematic"));
             }
             for &(i, n) in block_requirements(tile.block) {
@@ -241,7 +240,7 @@ impl Deployment {
             if x < 0 || y < 0 || block_footprint(w, key, tile.block).is_none() {
                 return Err(invalid("launch schematic exceeds the sector boundary"));
             }
-            replacement::set_block(w, key, tile.block, owner, tile.rotation as u8);
+            replacement::set_block(w, key, tile.block, owner, tile.placed_rotation());
             if !tile.config.is_empty() && tile.config != [0] {
                 let building = w
                     .tiles

@@ -13,7 +13,8 @@ import mindustry.io.TypeIO;
 /** Verify designs used by BaseBuilderAI and sector generation, including the
  * ordered tile sequence and transformed configuration objects. */
 public final class CheckBaseParts {
-    static int parts, tiles, errors;
+    static int parts, tiles, errors, normalized;
+    static final int[] orientations = new int[256];
     static String key;
     static void compare(String field, double rust, double jar) {
         if(rust!=jar && ++errors<=12) System.out.println(key+" "+field+" rust="+rust+" jar="+jar);
@@ -45,6 +46,9 @@ public final class CheckBaseParts {
                     compare("x",in.readShort(),t.x);
                     compare("y",in.readShort(),t.y);
                     compare("dir",in.readShort(),t.rotation);
+                    int placed=orientations[t.rotation&255];
+                    compare("placed",in.readUnsignedByte(),placed);
+                    if(placed!=t.rotation)normalized++;
                     var bytes=new ByteArrayOutputStream();
                     TypeIO.writeObject(Writes.get(new DataOutputStream(bytes)),t.config);
                     if(!Arrays.equals(in.readNBytes(in.readInt()),bytes.toByteArray()))compare("config "+t.block.name,0,1);
@@ -60,13 +64,21 @@ public final class CheckBaseParts {
         Core.files=new arc.mock.MockFiles();
         Vars.bases=new BaseRegistry();
         Vars.bases.load();
+        Vars.world.setGenerating(true);
+        var cell=Vars.world.tile(24,24);
+        for(int raw=-128;raw<128;raw++){
+            cell.setBlock(mindustry.content.Blocks.distributor,mindustry.game.Team.derelict,raw);
+            orientations[raw&255]=cell.build.rotation;
+            cell.setAir();
+        }
+        Vars.world.setGenerating(false);
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0],"base-registry.bin"))))){
             while(in.available()>0)group(in);
         }
         int expected=Vars.bases.parts.size+Vars.bases.cores.size;
         for(var liquid:Vars.content.liquids())expected+=Vars.bases.forResource(liquid).size;
         for(var item:Vars.content.items())expected+=Vars.bases.forResource(item).size;
-        if(errors>0 || expected!=parts || tiles==0)throw new AssertionError("base registry errors="+errors+" parts="+parts);
-        System.out.println("OK base designs build="+Version.buildString()+" parts="+parts+" tiles="+tiles);
+        if(errors>0 || expected!=parts || tiles==0 || normalized==0)throw new AssertionError("base registry errors="+errors+" parts="+parts);
+        System.out.println("OK base designs build="+Version.buildString()+" parts="+parts+" tiles="+tiles+" normalized="+normalized);
     }
 }

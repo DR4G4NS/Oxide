@@ -61,7 +61,7 @@ pub(super) fn fresh(id: &str, parts: &BaseParts) -> Result<(Vec<u8>, Configs)> {
             DynamicTile {
                 position: key,
                 block: plan.block,
-                rotation: plan.rotation as u8,
+                rotation: plan.placed_rotation(),
                 team: 0,
                 enabled: false,
                 config: vec![0],
