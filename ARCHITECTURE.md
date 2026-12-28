@@ -61,6 +61,8 @@ server unlocks. Only fresh maps infer Erekir from the scorching environment.
 Discovery advertises the effective rules and mode name. Map rotation keeps the
 configured preset. PvP auto-pause counts confirmed players on active teams.
 
+[Fresh generation](src/engine/map_filters/mod.rs) runs before core registration and spawn selection on fresh MSAV maps. The raw decoder stays independent of generation. The revision 15 optional `terrain_seed` field reconstitutes the base layers of standalone games, then the host restores saved terrain edits and live buildings. Older checkpoints use the unfiltered original. Campaign archives and native saves already contain the generated layers. [Slot restore](src/network/wire/bootstrap/checkpoint.rs) prepares a candidate world like startup and retires the old generation only after a successful write.
+
 [Native saves](src/engine/msav_roundtrip.rs) use the Mindustry format. Starting from a map applies the game preset and map overrides. Resuming a native match preserves its saved rules and wave state. Before publishing a replacement, [world bootstrap](src/network/wire/bootstrap.rs) prepares the candidate and the client stream. The two-client recovery test checks a truncated input and repeated restores on the existing connections.
 
 ## Protocol contract

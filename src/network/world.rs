@@ -445,6 +445,10 @@ pub struct PersistedWorld {
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
+    /// Standalone fresh terrain. Native saves and campaign archives
+    /// already carry materialized floors, overlays and obstacles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) terrain_seed: Option<i64>,
     /// GlobalVars.rand words. Earlier checkpoints have no shared stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) logic_random: Option<(i64, i64)>,
@@ -752,6 +756,7 @@ pub struct LoadedWorld {
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
     pub(crate) logic_random: Option<(i64, i64)>,
+    pub(crate) terrain_seed: Option<i64>,
     pub(crate) campaign: crate::state::campaign::Campaign,
     /// Live Rules JSON (revision 15; empty for v<=14).
     pub(crate) rules_json: String,

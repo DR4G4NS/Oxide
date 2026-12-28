@@ -367,137 +367,15 @@ impl NetworkListener {
             )
         };
         *self.state.map_name.write() = map_name.clone();
-        let world = fresh_world_from_template(
+        let world = crate::network::wire::bootstrap::checkpoint::startup(
             &self.state,
             network_template,
             map_name,
-            self.save_path.clone(),
+            &self.save_path,
+            source_save.as_deref(),
+            &self.admin,
         )?;
-        let width = world.width;
-        let height = world.height;
-        let has_checkpoint = self.save_path.is_file();
-        let loaded = load_tiles(&self.save_path, Some((width, height)))?;
-        // The map template contains buildings. Units and puddles use the
-        // separate entities region, superseded by an existing checkpoint.
-        if !has_checkpoint {
-            if let Some(msav) = source_save.as_deref() {
-                crate::engine::msav_roundtrip::apply_msav_entities(&world, msav)?;
-            }
-        }
         drop(source_save);
-        let active_map_name = self.state.map_name.read().clone();
-        if let Some(saved_map_name) = &loaded.map_name {
-            if saved_map_name != &active_map_name {
-                return Err(Box::new(Error::new(
-                    ErrorKind::InvalidData,
-                    format!(
-                        "save belongs to map '{saved_map_name}', selected map is '{active_map_name}'"
-                    ),
-                )));
-            }
-        } else if self.map_path.is_some() && self.save_path.exists() {
-            return Err(Box::new(Error::new(
-                ErrorKind::InvalidData,
-                "legacy save has no map identity; use a new --save-file for the selected MSAV",
-            )));
-        }
-        crate::network::wire::persistence::apply_loaded_tiles(&world, &loaded);
-        apply_loaded_team_cores(&world, &loaded);
-        apply_loaded_team_items(&world, &loaded);
-        apply_loaded_wave_rules(&world, &loaded);
-        if loaded.campaign.active.is_some() {
-            *self.state.mode.write() = world.wave_rules.read().effective_mode();
-        }
-        apply_wave_rules_overrides(&world, &self.admin);
-        if let Some(simulation_time) = loaded.simulation_time {
-            self.state.simulation_time.restore(simulation_time);
-        }
-        crate::network::wire::persistence::apply_loaded_puddles(&world, &loaded.puddles);
-        crate::network::wire::persistence::apply_loaded_fires(&world, &loaded.fires);
-        crate::network::wire::weather::restore_checkpoint(&world, loaded.weather);
-        *world.game_state.game_stats.write() = loaded.game_stats;
-        if let Some(items) = loaded.core_items {
-            *world.game_state.core_items.write() = items.clone();
-            *self.state.core_items.write() = items;
-        }
-        if let Some(wave) = loaded.wave {
-            world.game_state.wave.store(wave, Ordering::Relaxed);
-            self.state.wave.store(wave, Ordering::Relaxed);
-        }
-        if let Some(wave_time) = loaded.wave_time {
-            *world.game_state.wave_time.write() = wave_time;
-            *self.state.wave_time.write() = wave_time;
-        }
-        for enemy in loaded.enemies {
-            // A persisted player controller references a session-local ID.
-            // No sessions exist at startup, so restore the unit's own AI.
-            let stale_player = matches!(enemy.authority, UnitAuthority::Player { .. });
-            world.next_enemy_id.store(
-                world
-                    .next_enemy_id
-                    .load(Ordering::Relaxed)
-                    .max(enemy.id.saturating_add(1)),
-                Ordering::Relaxed,
-            );
-            let enemy_id = enemy.id;
-            world.enemies.insert(enemy_id, enemy);
-            if stale_player {
-                crate::network::units::reset_unit_authority(&world, enemy_id);
-            }
-            world.register_unit_group(enemy_id);
-        }
-        world
-            .game_state
-            .enemies_count
-            .store(hostile_unit_count(&world), Ordering::Relaxed);
-        self.state
-            .enemies_count
-            .store(hostile_unit_count(&world), Ordering::Relaxed);
-        for player in loaded.players {
-            world.player_profiles.insert(player.uuid.clone(), player);
-        }
-        for command in loaded.building_commands {
-            world.building_commands.insert(command.position, command);
-        }
-        for order in loaded.unit_orders {
-            world.unit_orders.insert(order.unit_id, order);
-        }
-        // P0-01: checkpoints written before the authority field existed load
-        // units as DefaultAi; persisted ACTIVE RTS commands must keep Command
-        // authority. Default orders without targets stay at the unit default.
-        let rts_commanded: Vec<i32> = world
-            .unit_orders
-            .iter()
-            .filter(|order| unit_order_has_active_rts_target(order.value()))
-            .map(|order| *order.key())
-            .collect();
-        for unit_id in rts_commanded {
-            if let Some(mut unit) = world.enemies.get_mut(&unit_id) {
-                if unit.authority == UnitAuthority::DefaultAi {
-                    unit.authority = UnitAuthority::Command;
-                }
-            }
-        }
-        if crate::network::core_inventory::normalize_loaded_inventories(
-            &world,
-            loaded.core_team_order.is_some(),
-        ) {
-            info!("Clamped persisted core inventory to the loaded core topology");
-            world.persistence_dirty.store(true, Ordering::Relaxed);
-        }
-        if has_checkpoint {
-            world.restore_payload_ids();
-            world.restore_assembler_drones(loaded.assembler_drones);
-            *world.team_build_plans.write() = loaded.team_build_plans;
-        }
-        // Only materialized ConstructBlocks carry resumable work. Never
-        // restore a builder session or continue construction on its own.
-        *world.strategy.markers.write() = loaded.markers;
-        if let Some(fog) = loaded.static_fog {
-            *world.strategy.fog.write() = fog;
-        }
-        crate::network::fog::update(&world, 3.);
-        crate::network::simulation::remaining::restore_pending_from_construct(&world);
         let control_receiver = self.control_receiver.lock().take().ok_or_else(|| {
             Error::new(ErrorKind::AlreadyExists, "network listener already started")
         })?;

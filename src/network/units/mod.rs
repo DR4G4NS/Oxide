@@ -1282,6 +1282,7 @@ mod command_queue_tests {
             puddles: Vec::new(),
             fires: Vec::new(),
             weather: None,
+            terrain_seed: None,
             logic_random: None,
             campaign: Default::default(),
             rules_json: String::new(),

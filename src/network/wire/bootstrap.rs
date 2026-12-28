@@ -355,7 +355,25 @@ pub(crate) fn prepare_round(
     save_path: PathBuf,
     mode: Option<GameMode>,
 ) -> std::io::Result<DynamicWorld> {
-    prepare_selected_round(state, network_template, map_name, save_path, mode, None)
+    prepare_selected_round(
+        state,
+        network_template,
+        map_name,
+        save_path,
+        mode,
+        None,
+        Generation::Raw,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Generation {
+    /// Network templates, native saves and pre-filter JSON checkpoints.
+    Raw,
+    /// A new match. The stored seed reproduces its immutable terrain.
+    Fresh,
+    /// Load a standalone JSON checkpoint over its original map.
+    Replay(i64),
 }
 
 fn prepare_selected_round(
@@ -365,8 +383,9 @@ fn prepare_selected_round(
     save_path: PathBuf,
     mode: Option<GameMode>,
     launch: Option<&campaign::Launch>,
+    generation: Generation,
 ) -> std::io::Result<DynamicWorld> {
-    let base_map = crate::engine::world_stream::inspect_map(&network_template)?;
+    let mut base_map = crate::engine::world_stream::inspect_map(&network_template)?;
     let metadata = crate::engine::world_stream::inspect_metadata(&network_template)?;
     let width = i32::from(base_map.width);
     let height = i32::from(base_map.height);
@@ -379,7 +398,6 @@ fn prepare_selected_round(
         width,
         height,
     )?;
-    let sharded_unit_cap = sharded_unit_cap(&metadata.rules, &base_map.buildings);
     // Parse Rules before selecting fallback cores/spawns: defaultTeam and
     // waveTeam are map configuration, not fixed sharded/crux IDs.
     // P0-7: unsupported spawn groups warn in normal mode but reject the map
@@ -412,6 +430,29 @@ fn prepare_selected_round(
         &spawn_diagnostics,
         state.strict_mode.load(Ordering::Relaxed),
     )?;
+    let mut scripts = Vec::new();
+    let seed = match generation {
+        Generation::Raw => None,
+        Generation::Fresh => Some(rand::random()),
+        Generation::Replay(seed) => Some(seed),
+    };
+    if let Some(seed) = seed {
+        let generated = crate::engine::map_filters::apply(
+            &mut base_map,
+            &metadata.tags,
+            [wave_rules.default_team, wave_rules.wave_team],
+            seed,
+        );
+        if generated.filters > 0 {
+            if launch.is_none() {
+                *state.extras.terrain_seed.lock() = Some(seed);
+            }
+            if matches!(generation, Generation::Fresh) {
+                scripts = generated.scripts;
+            }
+        }
+    }
+    let sharded_unit_cap = sharded_unit_cap(&metadata.rules, &base_map.buildings);
     // Coreless custom maps are valid in the official server; retain the
     // legacy origin only as a spawn fallback rather than rejecting the map.
     let core_position = base_map
@@ -609,6 +650,16 @@ fn prepare_selected_round(
     crate::network::fog::update(&world, 3.);
     crate::network::simulation::weather::play(&world);
     crate::network::simulation::objectives::restore_flags(&world, &[]);
+    // No connection can observe a partially generated world. Its script
+    // mutations will travel in the ordinary projection and checkpoint.
+    for (source, repeat) in scripts {
+        let view = crate::logic::WorldView {
+            world: &world,
+            processor_pos: -1,
+            out: &crate::network::outbound::NOOP,
+        };
+        crate::logic::ExecutorState::run_map_filter(&view, &source, repeat);
+    }
     Ok(world)
 }
 
@@ -767,7 +818,9 @@ fn publish_round(world: &mut DynamicWorld, previous: &GameState) {
         Ordering::Relaxed,
     );
     world.wave_rules.read().publish_settings(previous);
-    previous.game_over.store(false, Ordering::Relaxed);
+    previous
+        .game_over
+        .store(ready.game_over.load(Ordering::Acquire), Ordering::Release);
     previous.is_hosting.store(true, Ordering::SeqCst);
     world.game_state = GameState {
         extras: ready.extras.clone(),
@@ -776,6 +829,69 @@ fn publish_round(world: &mut DynamicWorld, previous: &GameState) {
 }
 
 pub(crate) mod campaign;
+pub(crate) mod checkpoint;
+
+fn staged_state(previous: &GameState) -> GameState {
+    GameState {
+        simulation_version: previous.simulation_version,
+        campaign_archive: previous.campaign_archive.clone(),
+        base_parts: previous.base_parts.clone(),
+        strict_mode: previous.strict_mode.clone(),
+        ..GameState::new()
+    }
+}
+
+fn commit_round(
+    store: &WorldStore,
+    old_world: &Arc<DynamicWorld>,
+    mut world: DynamicWorld,
+    archives: Option<campaign::PendingArchives>,
+) -> std::io::Result<Arc<DynamicWorld>> {
+    let previous = &old_world.game_state;
+    // Keep the old round and connections intact on a failed save. A worker
+    // can finish writing its temporary file, but cannot commit it between
+    // the new checkpoint and retirement of the old world.
+    let mut epoch = previous.extras.save_epoch.lock();
+    if epoch.is_none() || !Arc::ptr_eq(old_world, &store.load()) {
+        return Err(Error::new(
+            ErrorKind::Interrupted,
+            "world changed during map load",
+        ));
+    }
+    persist_tiles(
+        &world.save_path,
+        &world.tiles,
+        &world.game_state,
+        &world.enemies,
+        &world.base_buildings,
+        &world.player_profiles,
+        &world.building_commands,
+        &world.unit_orders,
+        &world.team_build_plans.read(),
+        &world,
+        &world.logic_flags,
+        &world.puddles,
+        crate::network::wire::persistence::checkpoint_rules_json(&world),
+    )?;
+
+    if let Some(archives) = archives {
+        archives.commit();
+    }
+    *epoch = None;
+    let world = {
+        let mut live = store.current.write();
+        publish_round(&mut world, previous);
+        world
+            .game_state
+            .host_map_events
+            .fetch_add(1, Ordering::Release);
+        *live = Arc::new(world);
+        live.clone()
+    };
+    drop(epoch);
+
+    Ok(world)
+}
 
 fn switch_match(
     store: &WorldStore,
@@ -824,20 +940,19 @@ fn switch_match(
     // Keep shared console and tick observers isolated from the candidate
     // until decoding, entity restoration and network projection succeed.
     let previous = &old_world.game_state;
-    let state = GameState {
-        simulation_version: previous.simulation_version,
-        campaign_archive: previous.campaign_archive.clone(),
-        base_parts: previous.base_parts.clone(),
-        strict_mode: previous.strict_mode.clone(),
-        ..GameState::new()
-    };
-    let mut world = prepare_selected_round(
+    let state = staged_state(previous);
+    let world = prepare_selected_round(
         &state,
         template,
         map_name.clone(),
         old_world.save_path.clone(),
         mode,
         launch.as_ref(),
+        if mode.is_some() && matches!(&source, HostMapSource::Msav(_)) {
+            Generation::Fresh
+        } else {
+            Generation::Raw
+        },
     )?;
     let mut game_mode = mode.unwrap_or_else(|| *world.game_state.mode.read());
     if let HostMapSource::Msav(msav) = &source {
@@ -931,45 +1046,7 @@ fn switch_match(
         .set(projection.map)
         .expect("fresh map was already streamed");
 
-    // Keep the old round and connections intact on a failed save. A worker
-    // can finish writing its temporary file, but cannot commit it between
-    // the new checkpoint and retirement of the old world.
-    let mut epoch = previous.extras.save_epoch.lock();
-    if epoch.is_none() || !Arc::ptr_eq(&old_world, &store.load()) {
-        return Err(Error::new(
-            ErrorKind::Interrupted,
-            "world changed during map load",
-        ));
-    }
-    persist_tiles(
-        &world.save_path,
-        &world.tiles,
-        &world.game_state,
-        &world.enemies,
-        &world.base_buildings,
-        &world.player_profiles,
-        &world.building_commands,
-        &world.unit_orders,
-        &world.team_build_plans.read(),
-        &world,
-        &world.logic_flags,
-        &world.puddles,
-        crate::network::wire::persistence::checkpoint_rules_json(&world),
-    )?;
-
-    archives.commit();
-    *epoch = None;
-    let world = {
-        let mut live = store.current.write();
-        publish_round(&mut world, previous);
-        world
-            .game_state
-            .host_map_events
-            .fetch_add(1, Ordering::Release);
-        *live = Arc::new(world);
-        live.clone()
-    };
-    drop(epoch);
+    let world = commit_round(store, &old_world, world, Some(archives))?;
 
     let mut kicked = 0usize;
     for connection in connections.iter() {

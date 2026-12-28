@@ -2094,6 +2094,14 @@ impl ExecutorState {
     /// Map objectives use a single privileged run without a backing building.
     /// A jump inside the program may loop, but falling off the end stops it.
     pub(crate) fn run_script(view: &WorldView, source: &str) {
+        Self::script(view, source, 99_999, false);
+    }
+
+    pub(crate) fn run_map_filter(view: &WorldView, source: &str, repeat: bool) {
+        Self::script(view, source, 6_249_999, repeat);
+    }
+
+    fn script(view: &WorldView, source: &str, budget: usize, repeat: bool) {
         let allow = view.world.wave_rules.read().details.allow_logic_data;
         let Some(program) = super::compile_for(
             source,
@@ -2107,7 +2115,7 @@ impl ExecutorState {
         };
         let mut state = Self::new(program, vec![]);
         state.privileged = true;
-        state.execute(Some(view), 99_999, true);
+        state.execute(Some(view), budget, !repeat);
     }
 
     fn execute(

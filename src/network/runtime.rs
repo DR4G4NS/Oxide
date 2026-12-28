@@ -6,8 +6,6 @@
 
 use crate::network::combat::enemy::cancel_transient_world_actions;
 use crate::network::combat::enemy::hostile_unit_count;
-use crate::network::listener::apply_loaded_team_cores;
-use crate::network::listener::apply_loaded_team_items;
 use crate::network::listener::mode_transition_rules;
 use crate::network::listener::*;
 use crate::network::protocol::*;
@@ -347,136 +345,7 @@ pub fn spawn_runtime_commands(
                 }
                 RuntimeCommand::Load(slot) => {
                     let result = save_slot_path(&world.save_path, &slot).and_then(|path| {
-                        let loaded = load_tiles(&path, Some((world.width, world.height)))?;
-                        if loaded
-                            .map_name
-                            .as_ref()
-                            .is_some_and(|name| name != &*world.game_state.map_name.read())
-                        {
-                            return Err(Error::new(
-                                ErrorKind::InvalidData,
-                                "save slot belongs to a different map",
-                            ));
-                        }
-                        let _guard = world.persistence_lock.lock();
-                        // A delayed checkpoint from before this load cannot
-                        // overwrite the restored map on the worker thread.
-                        {
-                            let mut epoch = world.game_state.extras.save_epoch.lock();
-                            let Some(generation) = epoch.as_mut() else {
-                                return Err(Error::new(
-                                    ErrorKind::Interrupted,
-                                    "world changed during load",
-                                ));
-                            };
-                            *generation = generation.wrapping_add(1);
-                        }
-                        world.tiles.clear();
-                        crate::network::wire::persistence::apply_loaded_tiles(&world, &loaded);
-                        apply_loaded_team_cores(&world, &loaded);
-                        apply_loaded_team_items(&world, &loaded);
-                        apply_loaded_wave_rules(&world, &loaded);
-                        apply_wave_rules_overrides(&world, &admin);
-                        world.enemies.clear();
-                        world.unit_group_order.lock().clear();
-                        let mut next_enemy_id = 3_000_000;
-                        for enemy in loaded.enemies {
-                            next_enemy_id = next_enemy_id.max(enemy.id.saturating_add(1));
-                            let enemy_id = enemy.id;
-                            world.enemies.insert(enemy_id, enemy);
-                            world.register_unit_group(enemy_id);
-                        }
-                        world.players.clear();
-                        world.player_sessions.clear();
-                        world.strategy.player_order.lock().clear();
-                        world.player_profiles.clear();
-                        for player in loaded.players {
-                            world.player_profiles.insert(player.uuid.clone(), player);
-                        }
-                        world.building_commands.clear();
-                        for command in loaded.building_commands {
-                            world.building_commands.insert(command.position, command);
-                        }
-                        world.unit_orders.clear();
-                        world.strategy.units.clear();
-                        world.strategy.commanders.clear();
-                        world.strategy.bases.lock().clear();
-                        for order in loaded.unit_orders {
-                            world.unit_orders.insert(order.unit_id, order);
-                        }
-                        world.next_enemy_id.store(next_enemy_id, Ordering::Relaxed);
-                        cancel_transient_world_actions(&world);
-                        world.game_state.extras.builders.clear();
-                        world.game_state.extras.ground_contacts.clear();
-                        world.game_state.extras.logic_controls.clear();
-                        *world.game_state.extras.physics.lock() = Default::default();
-                        world.game_state.extras.unit_motion.lock().clear();
-                        world.game_state.extras.command_batches.lock().clear();
-                        world.game_state.extras.formation_slots.clear();
-                        world.game_state.extras.entry_targets.clear();
-                        world.game_state.extras.path_requests.clear();
-                        world.strategy.near_solid.write().clear();
-                        world.game_state.extras.payload_transfers.clear();
-                        world.game_state.extras.logic_transfer_times.clear();
-                        world.game_state.extras.pending_mined_items.lock().clear();
-                        world.puddles.clear();
-                        crate::network::wire::persistence::apply_loaded_puddles(
-                            &world,
-                            &loaded.puddles,
-                        );
-                        crate::network::wire::persistence::apply_loaded_fires(
-                            &world,
-                            &loaded.fires,
-                        );
-                        crate::network::wire::weather::restore_checkpoint(&world, loaded.weather);
-                        *world.strategy.markers.write() = loaded.markers;
-                        *world.strategy.fog.write() = loaded.static_fog.unwrap_or_default();
-                        crate::network::fog::update(&world, 3.);
-                        world.restore_payload_ids();
-                        world.restore_assembler_drones(loaded.assembler_drones);
-                        *world.team_build_plans.write() = loaded.team_build_plans;
-                        crate::network::simulation::remaining::restore_pending_from_construct(
-                            &world,
-                        );
-                        if let Some(items) = loaded.core_items {
-                            *world.game_state.core_items.write() = items;
-                        }
-                        if crate::network::core_inventory::normalize_loaded_inventories(
-                            &world,
-                            loaded.core_team_order.is_some(),
-                        ) {
-                            world.persistence_dirty.store(true, Ordering::Relaxed);
-                        }
-                        if let Some(simulation_time) = loaded.simulation_time {
-                            world.game_state.simulation_time.restore(simulation_time);
-                        }
-                        *world.game_state.game_stats.write() = loaded.game_stats.clone();
-                        if let Some(wave) = loaded.wave {
-                            world.game_state.wave.store(wave, Ordering::Relaxed);
-                        }
-                        if let Some(wave_time) = loaded.wave_time {
-                            *world.game_state.wave_time.write() = wave_time;
-                        }
-                        world
-                            .game_state
-                            .enemies_count
-                            .store(hostile_unit_count(&world), Ordering::Relaxed);
-                        world.navigation_revision.fetch_add(1, Ordering::Relaxed);
-                        persist_tiles(
-                            &world.save_path,
-                            &world.tiles,
-                            &world.game_state,
-                            &world.enemies,
-                            &world.base_buildings,
-                            &world.player_profiles,
-                            &world.building_commands,
-                            &world.unit_orders,
-                            &world.team_build_plans.read(),
-                            world.as_ref(),
-                            &world.logic_flags,
-                            &world.puddles,
-                            checkpoint_rules_json(&world),
-                        )?;
+                        crate::network::wire::bootstrap::checkpoint::slot(&store, &path, &admin)?;
                         Ok(path)
                     });
                     match result {
