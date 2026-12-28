@@ -2018,6 +2018,15 @@ fn simulate_ballistic_projectile(
                 if projectile.advance_motion(world, delta.max(0.0), aim) {
                     super::secondary::interval(world, out, &projectile, to);
                 }
+                if projectile.bullet_id == super::bolts::ID
+                    && super::bolts::receive(world, &mut projectile)
+                {
+                    slot.removing(world);
+                    despawn(world, out, &projectile, to);
+                    projectile.motion.unwrap().retire(world);
+                    world.projectiles.remove(&id);
+                    return true;
+                }
                 if projectile.bullet_id == crate::network::buildings::puddles::FIRE_BALL_BULLET_ID {
                     changed |= super::destruction::tick_fireball(world, to, delta);
                 }
@@ -2168,6 +2177,9 @@ pub(super) fn despawn(
     let changed = crate::game::bullet_catalog::bullet_collision(p.bullet_id).despawn_hit
         && impact(world, out, p, at, Impact::Despawn);
     world.game_state.extras.destruction.lock().rand.next_float(); // despawn pitch
+    if p.bullet_id == super::bolts::ID {
+        super::bolts::scatter(world, p, false);
+    }
     changed
 }
 
@@ -2200,6 +2212,9 @@ pub(super) fn absorb(
         impact(world, out, p, at, Impact::Absorbed);
     }
     world.game_state.extras.destruction.lock().rand.next_float();
+    if p.bullet_id == super::bolts::ID {
+        super::bolts::scatter(world, p, false);
+    }
     super::secondary::on_remove(world, out, p, at, true);
 }
 
@@ -2219,6 +2234,10 @@ fn impact(
     }
     // The hit sound samples its pitch even in a headless world.
     world.game_state.extras.destruction.lock().rand.next_float();
+    if direct && p.bullet_id == super::bolts::ID {
+        super::bolts::scatter(world, p, true);
+        return true;
+    }
     let mut changed = false;
     if let Some(b) = stats.filter(|b| {
         direct

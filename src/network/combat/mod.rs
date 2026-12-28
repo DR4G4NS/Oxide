@@ -62,6 +62,7 @@ pub(crate) mod abilities;
 pub(crate) mod aim;
 pub(crate) mod avatar;
 mod beams;
+pub(crate) mod bolts;
 mod contact;
 pub(crate) mod contacts;
 mod flight_order;

@@ -10391,6 +10391,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     // on tick 18 and the first bolt launches one update later.
     for _ in 0..18 {
         simulate_mass_drivers(&world, 1., &driver_power);
+        simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.);
     }
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_source).unwrap().inventory),
@@ -10398,21 +10399,22 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     );
     assert_eq!(
         world
-            .tiles
-            .get(&driver_target)
-            .unwrap()
-            .mass_driver_incoming
-            .len(),
+            .projectiles
+            .iter()
+            .filter(|p| p.bullet_id == 112)
+            .count(),
         1
     );
     for _ in 0..11 {
         simulate_mass_drivers(&world, 1., &driver_power);
+        simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.);
     }
     assert_eq!(
         inventory_total(&world.tiles.get(&driver_target).unwrap().inventory),
         0
     );
     simulate_mass_drivers(&world, 1.0, &driver_power);
+    simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.);
     assert_eq!(
         inventory_count(&world.tiles.get(&driver_target).unwrap().inventory, 0),
         12
@@ -10438,6 +10440,7 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     }
     for _ in 0..39 {
         simulate_mass_drivers(&world, 1., &driver_power);
+        simulate_projectiles(&world, &crate::network::outbound::NOOP, 1.);
     }
     assert_eq!(
         world.tiles.get(&driver_target).unwrap().mass_driver_waiting,
@@ -10445,12 +10448,10 @@ fn logistics_and_alpha_weapon_are_authoritative() {
     );
     assert_eq!(
         world
-            .tiles
-            .get(&driver_target)
-            .unwrap()
-            .mass_driver_incoming
-            .first()
-            .map(|cargo| cargo.0),
+            .projectiles
+            .iter()
+            .find(|p| p.bullet_id == 112)
+            .and_then(|p| p.source_position),
         Some(queued_source_a)
     );
     assert_eq!(

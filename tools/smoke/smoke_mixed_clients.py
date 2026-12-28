@@ -2,6 +2,7 @@
 """Run both pinned official clients in one Oxide world over TCP and UDP."""
 import argparse
 import json
+import struct
 import sys
 
 from client_smoke import ROOT, prepare_clients, running, wait_ready
@@ -29,6 +30,19 @@ def main():
             world["tiles"].append(dict(tile, position=(x << 16) | y, block=block, occupied=cells,
                                        inventory=[], power_links=[], enabled=True, health=10.0,
                                        config=[5, 0, 0, 0] if block == 412 else [0]))
+        # Both clients predict this shot. Only the receiving driver can
+        # own the two stacks after the first ordinary six-second sync.
+        for x in (80, 100):
+            pos = (x << 16) | 100
+            power = (x << 16) | 96
+            cells = [((x + i) << 16) | (100 + j) for i in range(-1, 2) for j in range(-1, 2)]
+            world["tiles"].append(dict(tile, position=pos, block=271, occupied=cells,
+                                       inventory=[[0, 35], [1, 18]] if x == 80 else [],
+                                       power_links=[power], enabled=True, health=300.0,
+                                       config=list(struct.pack(">Bii", 7, 20, 0)) if x == 80 else [0]))
+            world["tiles"].append(dict(tile, position=power, block=410, occupied=[power],
+                                       inventory=[], power_links=[pos], enabled=True,
+                                       health=10.0, config=[0]))
         world["version"] = 15
     save.write_text(json.dumps(world))
     command = [binary, "--port", str(args.port),
@@ -56,6 +70,8 @@ def main():
                     raise RuntimeError(f"missing success marker for {build}")
                 if args.mode == "survival" and f"SMOKE_OK router client={build} " not in text:
                     raise RuntimeError(f"missing live router trace for {build}")
+                if args.mode == "survival" and f"SMOKE_OK mass driver client={build} cargo=35/18" not in text:
+                    raise RuntimeError(f"missing live mass driver trace for {build}")
                 print(text.strip())
     except Exception:
         for path in trial.glob("*.log"):

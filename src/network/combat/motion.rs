@@ -254,7 +254,7 @@ impl Projectile {
             }
         }
         self.motion = Some(BulletMotion {
-            missile_owner: None,
+            data: Default::default(),
             delta: (0., 0.),
             building_multiplier: None,
             x: self.source_x,

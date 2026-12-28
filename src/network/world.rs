@@ -449,6 +449,8 @@ pub struct PersistedWorld {
     /// already carry materialized floors, overlays and obstacles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) terrain_seed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
     /// GlobalVars.rand words. Earlier checkpoints have no shared stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) logic_random: Option<(i64, i64)>,
@@ -755,6 +757,7 @@ pub struct LoadedWorld {
     pub(crate) puddles: Vec<PersistedPuddle>,
     pub(crate) fires: Vec<(i32, crate::network::buildings::puddles::FireState)>,
     pub(crate) weather: Option<crate::state::weather::WeatherState>,
+    pub(crate) driver_bolts: Vec<crate::network::combat::bolts::Saved>,
     pub(crate) logic_random: Option<(i64, i64)>,
     pub(crate) terrain_seed: Option<i64>,
     pub(crate) campaign: crate::state::campaign::Campaign,
@@ -1652,10 +1655,19 @@ pub(crate) struct MissileOwner {
     pub generation: Option<u64>,
 }
 
+/// Mutually exclusive Bullet.data variants used by the simulation.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum BulletData {
+    #[default]
+    Empty,
+    Missile(MissileOwner),
+    Driver(crate::network::buildings::driver::Load),
+}
+
 /// Position, velocity and timers for a live bullet, including beam emitters.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BulletMotion {
-    pub missile_owner: Option<MissileOwner>,
+    pub data: BulletData,
     /// Actual displacement across the last movement update, including drag and movers.
     pub delta: (f32, f32),
     /// A reflected bullet can override the multiplier of its content type.

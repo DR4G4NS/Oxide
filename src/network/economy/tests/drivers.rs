@@ -98,12 +98,20 @@ fn run(data: &mut Vec<u8>, case: i32) {
             data.write_i(n).unwrap();
         }
         simulate_mass_drivers(&world, dt, &power);
+        crate::network::combat::simulate_projectiles(&world, &crate::network::outbound::NOOP, dt);
         let item = world.tiles.get(&OUT).unwrap().stored_item;
         data.write_s(item).unwrap();
         if (0..20).contains(&item) {
             received += 1;
         }
-        let mut stock = 0;
+        let mut stock = world
+            .projectiles
+            .iter()
+            .filter_map(|p| match p.motion?.data {
+                crate::network::world::BulletData::Driver(load) => Some(load.total()),
+                _ => None,
+            })
+            .sum::<i32>();
         for &p in order {
             let t = world.tiles.get(&p).unwrap().clone();
             let d = Driver::of(&t);

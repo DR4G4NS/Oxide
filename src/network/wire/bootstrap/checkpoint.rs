@@ -167,6 +167,7 @@ fn restore(
         world.persistence_dirty.store(true, Ordering::Relaxed);
     }
     if has_checkpoint {
+        crate::network::combat::bolts::restore_driver_bolts(world, loaded.driver_bolts);
         world.restore_payload_ids();
         world.restore_assembler_drones(loaded.assembler_drones);
         *world.team_build_plans.write() = loaded.team_build_plans;

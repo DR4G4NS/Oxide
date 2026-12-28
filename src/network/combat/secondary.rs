@@ -8,7 +8,7 @@ use super::{frame_generated_packet, CREATE_BULLET_PACKET_ID};
 use crate::game::bullet_catalog::{bullet_collision, bullet_stats, BulletStats};
 use crate::game::{arc_angle, offset_degrees};
 use crate::network::outbound::FrameEmit;
-use crate::network::world::{DynamicWorld, MissileOwner, Projectile};
+use crate::network::world::{BulletData, DynamicWorld, MissileOwner, Projectile};
 use std::sync::atomic::Ordering;
 
 type Point = (f32, f32);
@@ -35,7 +35,10 @@ impl Owner {
             team: shot.team,
             unit: shot.shooter_id,
             building: shot.source_position,
-            missile: shot.motion.and_then(|m| m.missile_owner),
+            missile: shot.motion.and_then(|m| match m.data {
+                BulletData::Missile(owner) => Some(owner),
+                _ => None,
+            }),
         }
     }
     pub(super) fn multiplier(self, world: &DynamicWorld) -> f32 {
@@ -88,6 +91,7 @@ fn cap(pierce: bool, stats: &BulletStats) -> u8 {
 #[derive(Clone, Copy)]
 enum Creation {
     Replicated,
+    Driver(crate::network::buildings::driver::Load),
     Processor { parent_velocity: Option<Point> },
 }
 
@@ -102,6 +106,71 @@ pub(crate) struct Shot {
 }
 
 impl Shot {
+    pub(super) fn fire_driver(
+        self,
+        world: &DynamicWorld,
+        load: crate::network::buildings::driver::Load,
+    ) {
+        // Clients predict this from the drivers' paired update. The
+        // createBullet RPC has no driver data and cannot represent a bolt.
+        self.launch_as(
+            world,
+            &crate::network::outbound::NOOP,
+            None,
+            (-1., -1.),
+            Creation::Driver(load),
+        );
+    }
+
+    pub(super) fn projectile(&self, b: &BulletStats, scale: f32, aim: Point) -> Projectile {
+        let Self {
+            owner,
+            kind,
+            at,
+            life,
+            damage,
+            ..
+        } = *self;
+        let collision = bullet_collision(kind);
+        Projectile {
+            target_id: -1,
+            shooter_id: owner.unit,
+            team: owner.team,
+            bullet_id: kind,
+            damage: damage.unwrap_or(b.damage) * scale,
+            splash_damage: b.splash_damage * scale,
+            splash_radius: b.splash_damage_radius,
+            status_effect: if b.status > 0 { b.status } else { -1 },
+            status_duration: b.status_duration,
+            pierce_units: cap(b.pierce, b),
+            pierce_buildings: cap(b.pierce_building, b),
+            homing_range: b.homing_range,
+            homing_power: b.homing_power,
+            homing_delay: b.homing_delay,
+            collides_air: collision.air,
+            collides_ground: collision.ground,
+            heals: b.heal_amount > 0.0 || b.heal_percent > 0.0,
+            enemy_target_position: None,
+            enemy_target_core: false,
+            apply_direct_on_impact: false,
+            armor_multiplier: projectile_armor_multiplier(kind),
+            remaining_ticks: b.lifetime * life,
+            total_ticks: b.lifetime * life,
+            source_x: at.0,
+            source_y: at.1,
+            target_x: at.0,
+            target_y: at.1,
+            lifetime_scale: life,
+            source_position: owner.building,
+            damage_interval: None,
+            damage_timer: 0.0,
+            motion: None,
+            collided: Vec::new(),
+            aim_x: aim.0,
+            aim_y: aim.1,
+        }
+    }
+
     pub(super) fn create(self, world: &DynamicWorld, out: &dyn FrameEmit) -> Option<i32> {
         self.launch(world, out, None, (-1.0, -1.0))
     }
@@ -157,8 +226,7 @@ impl Shot {
             at,
             angle,
             speed,
-            life,
-            damage,
+            ..
         } = self;
         let b = bullet_stats(kind)?;
         if b.spawn_unit >= 0 {
@@ -190,47 +258,13 @@ impl Shot {
             } => v,
             _ => unit.map_or_else(|| owner.velocity(world), |u| (u.velocity_x, u.velocity_y)),
         };
-        let collision = bullet_collision(kind);
-        let mut p = Projectile {
-            target_id: -1,
-            shooter_id: owner.unit,
-            team: owner.team,
-            bullet_id: kind,
-            damage: damage.unwrap_or(b.damage) * scale,
-            splash_damage: b.splash_damage * scale,
-            splash_radius: b.splash_damage_radius,
-            status_effect: if b.status > 0 { b.status } else { -1 },
-            status_duration: b.status_duration,
-            pierce_units: cap(b.pierce, b),
-            pierce_buildings: cap(b.pierce_building, b),
-            homing_range: b.homing_range,
-            homing_power: b.homing_power,
-            homing_delay: b.homing_delay,
-            collides_air: collision.air,
-            collides_ground: collision.ground,
-            heals: b.heal_amount > 0.0 || b.heal_percent > 0.0,
-            enemy_target_position: None,
-            enemy_target_core: false,
-            apply_direct_on_impact: false,
-            armor_multiplier: projectile_armor_multiplier(kind),
-            remaining_ticks: b.lifetime * life,
-            total_ticks: b.lifetime * life,
-            source_x: at.0,
-            source_y: at.1,
-            target_x: at.0,
-            target_y: at.1,
-            lifetime_scale: life,
-            source_position: owner.building,
-            damage_interval: None,
-            damage_timer: 0.0,
-            motion: None,
-            collided: Vec::new(),
-            aim_x: aim.0,
-            aim_y: aim.1,
-        };
+        let mut p = self.projectile(b, scale, aim);
         p.initialize_motion(world, id, angle, speed, velocity, b);
         if let Some(motion) = p.motion.as_mut() {
-            motion.missile_owner = owner.missile;
+            motion.data = match creation {
+                Creation::Driver(cargo) => BulletData::Driver(cargo),
+                _ => owner.missile.map_or(BulletData::Empty, BulletData::Missile),
+            };
         }
         // init() runs before inherited velocity is added to the parent's vector.
         let base = p.motion.map_or(angle, |m| m.initial_angle);

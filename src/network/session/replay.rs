@@ -295,6 +295,8 @@ pub(crate) async fn replay_active_projectiles(
     let mut projectiles: Vec<_> = world
         .projectiles
         .iter()
+        // Locally predicted mass-driver data has no createBullet encoding.
+        .filter(|p| p.bullet_id != crate::network::combat::bolts::ID)
         .map(|projectile| (*projectile.key(), projectile.value().clone()))
         .collect();
     projectiles.sort_unstable_by_key(|(id, _)| *id);

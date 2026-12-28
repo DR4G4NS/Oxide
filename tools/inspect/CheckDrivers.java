@@ -80,6 +80,7 @@ public final class CheckDrivers {
             for(int mode=0;mode<3;mode++)run(in,mode);
             if(in.read()!=-1)throw new AssertionError("trailing driver data");
         }
+        CheckDriverCombat.run(Path.of(args[0]));
         System.out.println("OK mass drivers build="+Version.buildString()+" ticks="+ticks+" bodies="+bodies+" shots="+shots);
     }
 }

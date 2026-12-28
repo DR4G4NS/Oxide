@@ -305,7 +305,7 @@ fn destroy(world: &DynamicWorld, out: &dyn FrameEmit, unit: Remains, crashed: bo
     }
 }
 
-fn schedule(queue: &mut Destruction, x: f32, y: f32, source: Explosion) {
+pub(super) fn schedule(queue: &mut Destruction, x: f32, y: f32, source: Explosion) {
     let Explosion {
         ignore,
         radius,

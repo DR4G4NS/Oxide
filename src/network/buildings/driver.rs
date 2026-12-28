@@ -27,6 +27,47 @@ pub(crate) const IDLE: u8 = 0;
 pub(crate) const ACCEPTING: u8 = 1;
 pub(crate) const SHOOTING: u8 = 2;
 
+/// Only launches against the same receiver instance may deliver. The
+/// driver holds 120 items in total, so one byte per content ID suffices.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(crate) struct Load {
+    pub target: i32,
+    pub generation: u64,
+    pub items: [u8; 22],
+}
+
+impl Load {
+    pub fn total(self) -> i32 {
+        self.items.into_iter().map(i32::from).sum()
+    }
+
+    /// Land in content order. Material above twice the receiver capacity
+    /// remains on the round and is scattered by the despawn callback.
+    pub fn receive(&mut self, w: &DynamicWorld) -> bool {
+        let Some(mut target) = w
+            .tiles
+            .get_mut(&self.target)
+            .filter(|t| t.block == 271 && t.generation == self.generation)
+        else {
+            return false;
+        };
+        let mut room =
+            (driver(271).unwrap().capacity * 2 - inventory_total(&target.inventory)).max(0);
+        for (item, n) in self.items.iter_mut().enumerate() {
+            let count = i32::from(*n).min(room);
+            if count > 0 {
+                inventory_add(&mut target.inventory, item as i16, count);
+                room -= count;
+                *n -= count as u8;
+            }
+        }
+        let mut state = Driver::of(&target);
+        state.reload = 1.;
+        state.store(&mut target);
+        true
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Release {
     from: i32,
@@ -155,25 +196,30 @@ impl Driver {
         router::dump(world, t, &mut self.dump_cursor, attempts);
     }
 
-    fn aim(&mut self, world: &DynamicWorld, t: &mut DynamicTile, link: i32, spec: &DriverStats) {
+    fn aim(
+        &mut self,
+        world: &DynamicWorld,
+        t: &mut DynamicTile,
+        link: i32,
+        spec: &DriverStats,
+    ) -> Option<Load> {
         if inventory_total(&t.inventory) < spec.minimum {
-            return;
+            return None;
         }
-        let Some(mut other) = world.tiles.get_mut(&link).filter(|b| {
+        let mut other = world.tiles.get_mut(&link).filter(|b| {
             b.block == t.block
                 && b.team == t.team
                 && spec.capacity - inventory_total(&b.inventory) >= spec.minimum
-        }) else {
-            return;
-        };
+        })?;
         let mut receiver = Self::of(&other);
         if !other.mass_driver_waiting.contains(&t.position) {
             if other.mass_driver_waiting.len() >= 64 {
-                return;
+                return None;
             }
             other.mass_driver_waiting.push(t.position);
             receiver.generations.push((t.position, t.generation));
         }
+        let mut launch = None;
         if self.reload <= 0.0001 {
             let angle = direction(t.position, link);
             t.mass_driver_rotation = turn(
@@ -186,24 +232,25 @@ impl Driver {
                 && angle_distance(t.mass_driver_rotation, angle) < 2.
                 && angle_distance(other.mass_driver_rotation, angle + 180.) < 2.
             {
-                self.launch(t, &mut other, &mut receiver, spec);
+                launch = Some(self.launch(t, &other, &mut receiver, spec));
             }
         }
         receiver.store(&mut other);
+        launch
     }
 
     fn launch(
         &mut self,
         t: &mut DynamicTile,
-        other: &mut DynamicTile,
+        other: &DynamicTile,
         receiver: &mut Self,
         spec: &DriverStats,
-    ) {
+    ) -> Load {
         let scale = t.modifiers.time_scale;
         let speed = spec.bullet_speed * scale;
         let dist = distance(t.position, other.position);
         let delay = (dist / speed).min(spec.bullet_lifetime / scale);
-        let travel = ((dist - spec.translation - 7.).max(0.) / speed).min(delay);
+        let mut items = [0u8; 22];
         // Fill the bolt in content order up to the outgoing capacity. A
         // receiver can temporarily hold two loads, including mixed output.
         t.inventory.sort_by_key(|e| e.0);
@@ -212,11 +259,12 @@ impl Driver {
             if space <= 0 {
                 break;
             }
+            let Some(item) = items.get_mut(*id as usize) else {
+                continue;
+            };
             let count = (*n).min(space);
             if count > 0 {
-                other
-                    .mass_driver_incoming
-                    .push((t.position, *id, count, travel));
+                *item += count as u8;
                 *n -= count;
                 space -= count;
             }
@@ -229,6 +277,11 @@ impl Driver {
         });
         self.reload = 1.;
         self.phase = IDLE;
+        Load {
+            target: other.position,
+            generation: other.generation,
+            items,
+        }
     }
 
     fn tick(
@@ -238,7 +291,7 @@ impl Driver {
         spec: &DriverStats,
         dt: f32,
         power: f32,
-    ) {
+    ) -> Option<Load> {
         self.efficiency = if t.enabled { power.clamp(0., 1.) } else { 0. };
         let delta = dt * t.modifiers.time_scale;
         let link = valid_mass_driver_link(world, t);
@@ -268,7 +321,7 @@ impl Driver {
             self.dump(world, t, delta);
         }
         if self.efficiency <= 0. {
-            return;
+            return None;
         }
         match self.phase {
             ACCEPTING if space(t) => {
@@ -279,9 +332,12 @@ impl Driver {
                     spec.rotate_speed * self.efficiency,
                 );
             }
-            SHOOTING if !space(t) && link.is_some() => self.aim(world, t, link.unwrap(), spec),
+            SHOOTING if !space(t) && link.is_some() => {
+                return self.aim(world, t, link.unwrap(), spec)
+            }
             _ => self.phase = IDLE,
         }
+        None
     }
 }
 
@@ -300,6 +356,7 @@ pub(crate) fn distance(from: i32, to: i32) -> f32 {
     (x * x + y * y).sqrt()
 }
 
+/// Timed deliveries from checkpoints written before physical driver bolts.
 fn land(t: &mut DynamicTile, spec: &DriverStats, dt: f32, old: usize) {
     let mut delivered = false;
     let mut capacity = (spec.capacity * 2 - inventory_total(&t.inventory)).max(0);
@@ -328,8 +385,8 @@ fn land(t: &mut DynamicTile, spec: &DriverStats, dt: f32, old: usize) {
     }
 }
 
-/// Run scheduled queue callbacks, building updates, and the bolt movement
-/// phase in that order. A bolt starts at the muzzle on its first update.
+/// Queue callbacks precede building updates. New bolts join the common
+/// projectile phase after all drivers finish updating.
 pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) -> bool {
     let spec = driver(271).unwrap();
     let mut order: Vec<_> = world
@@ -366,7 +423,7 @@ pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) 
         let mut state = Driver::of(&t);
         let before = t.inventory.clone();
         let original = t.config.clone();
-        state.tick(
+        let load = state.tick(
             world,
             &mut t,
             spec,
@@ -397,6 +454,11 @@ pub(crate) fn advance(world: &DynamicWorld, dt: f32, power: &HashMap<i32, f32>) 
                 changed = true;
             }
             state.store(&mut live);
+            let (team, scale) = (live.team, live.modifiers.time_scale);
+            drop(live);
+            if let Some(cargo) = load {
+                crate::network::combat::bolts::launch(world, pos, team, scale, cargo);
+            }
         }
     }
     for (generation, pos, count) in order {

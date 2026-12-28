@@ -237,6 +237,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 puddles: Vec::new(),
                 fires: Vec::new(),
                 weather: None,
+                driver_bolts: Vec::new(),
                 logic_random: None,
                 terrain_seed: None,
                 campaign: Default::default(),
@@ -273,6 +274,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         saved_puddles,
         saved_fires,
         saved_weather,
+        driver_bolts,
         saved_random,
         terrain_seed,
         saved_campaign,
@@ -306,6 +308,12 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                     .is_some_and(|order| order.len() > 256)
                 || saved.team_cores.len()
                     > (map_width.max(0) as usize).saturating_mul(map_height.max(0) as usize)
+                || saved.driver_bolts.len()
+                    > (map_width.max(0) as usize).saturating_mul(map_height.max(0) as usize)
+                || saved
+                    .driver_bolts
+                    .iter()
+                    .any(|b| !b.valid(map_width, map_height))
                 || saved.team_items.len() > 256
                 || saved.core_items.len() > 256
                 || saved.core_items.iter().any(|amount| *amount < 0)
@@ -421,6 +429,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
                 saved.puddles,
                 saved.fires,
                 saved.weather,
+                saved.driver_bolts,
                 saved.logic_random,
                 saved.terrain_seed,
                 saved.campaign,
@@ -461,6 +470,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
             Vec::new(),
             Vec::new(),
             None,
+            Vec::new(),
             None,
             None,
             Default::default(),
@@ -946,6 +956,7 @@ pub fn load_tiles(path: &Path, map_size: Option<(i32, i32)>) -> std::io::Result<
         puddles: saved_puddles,
         fires: saved_fires,
         weather: saved_weather,
+        driver_bolts,
         logic_random: saved_random,
         terrain_seed,
         campaign: saved_campaign,
@@ -1046,6 +1057,9 @@ pub(crate) fn sanitize_unit_payloads(
 }
 
 pub trait CorePersistenceSource {
+    fn driver_bolts(&self) -> Vec<crate::network::combat::bolts::Saved> {
+        Vec::new()
+    }
     fn marker_data(&self) -> Option<Vec<u8>> {
         None
     }
@@ -1059,6 +1073,9 @@ pub trait CorePersistenceSource {
 }
 
 impl CorePersistenceSource for &DynamicWorld {
+    fn driver_bolts(&self) -> Vec<crate::network::combat::bolts::Saved> {
+        crate::network::combat::bolts::capture(self)
+    }
     fn marker_data(&self) -> Option<Vec<u8>> {
         self.strategy.markers.read().as_ref().map(|m| m.encode())
     }
@@ -1235,6 +1252,7 @@ pub fn snapshot_persisted_world(
         puddles: puddle_snapshot,
         fires: puddles.fire_snapshot(),
         weather: Some(state.extras.weather.read().clone()),
+        driver_bolts: cores.driver_bolts(),
         logic_random: Some(state.extras.rand_seeds()),
         terrain_seed: *state.extras.terrain_seed.lock(),
         campaign,

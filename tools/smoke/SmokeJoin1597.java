@@ -797,7 +797,7 @@ public final class SmokeJoin1597 {
     private static final class RouterTrace {
         final CountDownLatch done = new CountDownLatch(1);
         float first = Float.NaN, elapsed;
-        int prior = -1, samples, north, south, rate;
+        int prior = -1, samples, north, south, rate, sent, delivered;
         Throwable failure;
 
         void state(StateSnapshotCallPacket packet) {
@@ -827,6 +827,22 @@ public final class SmokeJoin1597 {
                     var block = Vars.content.block(in.readShort());
                     var build = block.newBuilding().create(block, mindustry.game.Team.sharded);
                     build.readSync(arc.util.io.Reads.get(in), build.version());
+                    if (pos == ((80 << 16) | 100) || pos == ((100 << 16) | 100)) {
+                        if (block != mindustry.content.Blocks.massDriver)
+                            throw new AssertionError("missing mass driver at " + pos);
+                        boolean sender = (pos >> 16) == 80;
+                        int copper = build.items.get(mindustry.content.Items.copper);
+                        int lead = build.items.get(mindustry.content.Items.lead);
+                        if (copper != (sender ? 0 : 35) || lead != (sender ? 0 : 18)
+                                || build.items.total() != copper + lead) {
+                            // A newly joined client may see a packet before either
+                            // barrel has turned, or while the load is in flight.
+                            if (elapsed > 180 || sent > 0 && sender || delivered > 0 && !sender)
+                                throw new AssertionError("driver " + pos + " stocks=" + copper + "/" + lead);
+                        } else if (sender) sent++;
+                        else delivered++;
+                        continue;
+                    }
                     if (pos != ((71 << 16) | 98) && pos != ((71 << 16) | 102)) continue;
                     int count = build.items.get(mindustry.content.Items.copper);
                     if (block != mindustry.content.Blocks.vault || count != build.items.total())
@@ -839,7 +855,8 @@ public final class SmokeJoin1597 {
                 if (!upper || !lower || north + south <= prior || Math.abs(north - south) > 1)
                     throw new AssertionError("uneven or stalled distribution " + north + "/" + south);
                 prior = north + south;
-                if (++samples >= 2 && elapsed > 360 && prior > 360) done.countDown();
+                if (++samples >= 2 && elapsed > 360 && prior > 360 && sent > 0 && delivered > 0)
+                    done.countDown();
             } catch (Throwable error) {
                 failure = error;
                 done.countDown();
@@ -850,6 +867,8 @@ public final class SmokeJoin1597 {
             if (!done.await(22, TimeUnit.SECONDS) || failure != null || rate == 0)
                 throw new AssertionError("router samples=" + samples + " elapsed=" + elapsed
                     + " copper=" + north + "/" + south, failure);
+            System.out.println("SMOKE_OK mass driver client=" + Version.buildString() + " cargo=35/18"
+                + " senderSnapshots=" + sent + " receiverSnapshots=" + delivered + " ticks=" + elapsed);
             System.out.println("SMOKE_OK router client=" + Version.buildString()
                 + " snapshots=" + samples + " tps=" + rate + " ticks=" + elapsed + " copper=" + north + "/" + south);
         }

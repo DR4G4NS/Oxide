@@ -1283,6 +1283,7 @@ mod command_queue_tests {
             fires: Vec::new(),
             weather: None,
             terrain_seed: None,
+            driver_bolts: Vec::new(),
             logic_random: None,
             campaign: Default::default(),
             rules_json: String::new(),

@@ -269,6 +269,28 @@ observations of raw extraction and net core receipts.
 [CheckProperties](tools/inspect/CheckProperties.java) checks another 22,176
 changes to the sector balance through processor writes.
 
+### Mass drivers
+
+A [driver](src/network/buildings/driver.rs) reserves a place in the receiving
+queue independently of its [bolt](src/network/combat/bolts.rs). The round
+joins the normal projectile group and can hit an enemy unit before arrival.
+On delivery it checks the original receiver generation. Replacing the
+building at the same coordinates cannot recover the cargo. The client
+predicts firing locally. A `createBullet` replay lacks the two driver
+references and would create another, invalid round.
+
+[CheckDrivers](tools/inspect/CheckDrivers.java) checks 31 launches and
+14,400 building bodies over 4,320 updates. [CheckDriverCombat](tools/inspect/CheckDriverCombat.java)
+adds 39 shots and 11,700 comparisons of movement, stores, shields,
+health, damage and the random stream. Cases include overshooting
+the barrel, charged and explosive cargo, a full receiver, interception
+and a destroyed receiver. [The checkpoint tests](src/network/combat/bolts/tests.rs)
+restore the round in flight, read an older delivery and reject excess cargo.
+Replay with `cargo test --locked --lib mass_driver -- --test-threads=1`
+and the four-JAR gate. The mixed-client survival test requires both
+clients to observe the transfer of 35 copper and 18 lead in ordinary
+block snapshots after at least 360 ticks.
+
 ## Entity replication
 
 [CheckFogWire](tools/inspect/CheckFogWire.java) sends the generated packets
