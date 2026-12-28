@@ -46,6 +46,33 @@ difference in bytes. CPU results at 8 and 32 players were close, and the
 order varied by profile. These are loopback samples of a build workload.
 They do not predict WAN latency, active-wave costs or a safe player cap.
 
+## Thirty-minute runs with 32 players
+
+The [long-run CSV](tools/bench/long.csv) uses the same revision, binary,
+terrain, two server CPUs and 50 ms setting as the scaling runs. After
+20 seconds of warm-up, each server ran for 1,800 seconds per profile.
+The table gives mean CPU and TPS, the first and last RSS samples in MiB,
+p95 loopback RTT in milliseconds, aggregate client KiB/s and the largest
+gap in state updates seen by a single client in milliseconds.
+
+| Build | Server | CPU % | RSS first → last | TPS | RTT p95 | Up | Down | Max gap |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 160.9 | Oxide | 10.17 | 19.78 → 17.03 | 60.35 | 2.29 | 18.06 | 1,190.85 | 168.21 |
+| 160.9 | Java | 6.74 | 201.97 → 214.62 | 60.23 | 16.58 | 18.03 | 956.65 | 149.03 |
+| 160.5 | Oxide | 10.78 | 19.91 → 18.16 | 60.43 | 2.55 | 18.06 | 1,194.09 | 160.76 |
+| 160.5 | Java | 6.62 | 192.63 → 185.59 | 60.25 | 16.55 | 18.03 | 958.30 | 154.05 |
+
+Each run returned 57,600 of 57,600 pings. All 32 clients observed
+14,400 placements and 14,400 removals per run. The least active client
+received 299 or more periodic block snapshots in every run. The fifth
+percentile of reported TPS was 59 in all four runs. The full sample
+contains 230,400 replies and 57,600 build-and-break cycles.
+
+Oxide used more CPU and downstream bandwidth in both long pairs. It
+had lower resident memory and a shorter p95 RTT. The measured state
+rates were 19.97–19.98/s on Oxide and 18.48–18.51/s on Java. The memory
+endpoints cover one run per pair and cannot rule out a slower leak.
+
 ## Reproduction
 
 Use Linux with procfs, taskset, JDK 17, Python 3.11+ and the Rust toolchain.
@@ -60,6 +87,8 @@ python3 tools/fetch_current_mindustry.py --server --previous
 python3 -m unittest discover -s tools/bench
 python3 tools/bench/bench.py --players 8 32 100 --map archipelago --duration 60 --out target/scalescurrent
 python3 tools/bench/bench.py --previous --players 8 32 100 --map archipelago --duration 60 --out target/scalesprevious
+python3 tools/bench/bench.py --players 32 --map archipelago --warmup 20 --duration 1800 --out target/longcurrent
+python3 tools/bench/bench.py --previous --players 32 --map archipelago --warmup 20 --duration 1800 --out target/longprevious
 ```
 
 Use `--workload idle` for stationary input, `--map maze` for 256 × 256,
@@ -85,6 +114,7 @@ rate is measured and retained.
 
 ```bash
 python3 tools/bench/report.py target/scalescurrent target/scalesprevious > target/scale-results.csv
+python3 tools/bench/report.py target/longcurrent target/longprevious > target/long-results.csv
 ```
 
 ## Workload and measurements

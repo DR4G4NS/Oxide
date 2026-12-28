@@ -183,7 +183,7 @@ The server accepts vanilla clients and rejects incompatible mod lists. Java plug
 
 - [Compatibility targets](compat/current.toml) and [content tables](src/game/) define builds and game data.
 - [Client tests](tools/smoke/) exercise the running server. [JAR probes](tools/inspect/) read fixtures and execute reference behaviour.
-- The [benchmark](benchmark.md) compares both servers on the same terrain, player inputs and snapshot interval. It records resource use, TPS, latency and traffic.
+- The [benchmark](benchmark.md) compares both servers on the same terrain, player inputs and snapshot interval. It records resource use, TPS, latency and traffic for 8–100 players, including 30-minute runs with 32 clients on Archipelago.
 
 ## Contributing
 
@@ -298,7 +298,7 @@ La simulación cubre minería, producción, transporte, energía, construcción,
 
 Al colocar un enrutador entre vecinos ya existentes, el orden de salida puede diferir del elegido por la JVM. La [tabla de unidades](src/game/unit_inventory.tsv) y las [comparaciones reproducibles](navigation.md#unit-inventory-evidence) acotan la cobertura de controladores, misiles y unidades de apoyo. Quedan casos por verificar en la producción de sectores inactivos y la recuperación de bases. Los clientes con listas de mods incompatibles se rechazan. Los plugins Java, los paquetes personalizados y la distribución de recursos de mods quedan fuera del alcance.
 
-Consulta [gaps.md](gaps.md) para ver las diferencias localizadas. La [prueba de rendimiento](benchmark.md) compara recursos, TPS, latencia y tráfico con el servidor oficial en condiciones equivalentes.
+Consulta [gaps.md](gaps.md) para ver las diferencias localizadas. La [prueba de rendimiento](benchmark.md) compara recursos, TPS, latencia y tráfico con el servidor oficial en condiciones equivalentes. Incluye partidas con 8 a 100 jugadores y sesiones de 30 minutos con 32 clientes en Archipelago.
 
 ## Contribuir
 
