@@ -243,7 +243,7 @@ fn footprint(world: &DynamicWorld, origin: i32, block: i16) -> Option<Vec<i32>> 
 }
 
 fn cell_occupied(world: &DynamicWorld, position: i32) -> bool {
-    world.tiles.contains_key(&position)
+    world.tiles.get(&position).is_some_and(|t| t.block != 0)
         || world.tile_footprint.contains_key(&position)
         || world.base_buildings.contains_key(&position)
 }
@@ -411,6 +411,12 @@ pub fn detach_building_from_world(
     position: i32,
 ) -> Option<crate::network::world::DynamicTile> {
     let mut carried = remove_building_from_world(world, position)?;
+    // The immutable map survives a pickup. Mask its original cells while
+    // the building is carried, including across a checkpoint in transit.
+    super::construction::replacement::mark_vacant(
+        world,
+        &occupied_cells(carried.position, &carried),
+    );
     carried.power_links.clear();
     let stats = crate::game::content::block_stats(carried.block);
     if stats.unbuffered_consumer {
@@ -444,6 +450,9 @@ pub fn attach_building_to_world(
     if occupied.iter().any(|cell| cell_occupied(world, *cell)) {
         return None;
     }
+    // A failed drop must leave the old vacancies and the hold untouched.
+    // Commit only after the entire destination has passed the checks.
+    super::construction::replacement::clear_covered(world, &occupied);
     tile = tile.into_world_tile();
     tile.position = position;
     if matches!(tile.block, 193 | 194) {

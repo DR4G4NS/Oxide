@@ -243,3 +243,5 @@ fn construction_solidity_includes_the_previous_block_while_units_cross_a_site() 
     assert_eq!((blocks, sites, solid), (266, 658, 569));
     fixture("construction-solidity.bin", &data);
 }
+
+mod pickup;

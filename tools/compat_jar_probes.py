@@ -1122,7 +1122,8 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckCoreUpgrades", f"OK core upgrades build={target.build} cases=132 upgraded=94 removable=12")
         fixture_probe(jar_path, tmp_path, "OXIDE_CARRY_FIXTURES", [
             "whole_building_pickup_checks_every_initialized_block_and_carrier",
-        ], "CheckBuildingPickup", f"OK pickup build={target.build} blocks=282 attempts=15792 admitted=5054 bodies=5054")
+            "moving_map_buildings_survives_restart_in_transit_and_reuses_removed_cells",
+        ], "CheckBuildingPickup", f"OK pickup build={target.build} blocks=282 attempts=15792 admitted=5054 bodies=5054 steps=120 landed=20 blocked=10 cells=984")
         fixture_probe(jar_path, tmp_path, "OXIDE_CARRY_FIXTURES", [
             "building_drops_validate_carrier_collisions_water_and_team_placement_limits",
         ], "CheckBuildingDrop", f"OK landing build={target.build} tests=9600 accepted=4148 blocked=5452")

@@ -506,6 +506,14 @@ types. Sending a stored item after it was produced cannot count it twice.
 
 ### Building footprints and construction
 
+[CheckBuildingPickup](tools/inspect/CheckBuildingPickup.java) tests 15,792
+admission decisions across 282 blocks. The JAR reads all 5,054 accepted
+payloads. An Oct then relocates ten different map buildings. Oxide reopens
+its checkpoint five times per layout, including in transit. The JAR keeps
+running. The comparison covers 984 cell observations, including the
+late-join map, 10 blocked drops and 20 successful drops. Run
+`cargo test --locked --lib moving_map_buildings -- --test-threads=1`.
+
 [CheckPartialBuild](tools/inspect/CheckPartialBuild.java) destroys 2×2,
 3×3 and 4×4 map walls. It compares 1,276 cell samples during smaller
 placements in both orders, demolition and JSON restores. The observations

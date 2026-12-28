@@ -278,7 +278,7 @@ fn consume_marker(world: &DynamicWorld, origin: i32, cells: &[i32]) {
 
 /// Collect all affected origins before removing any footprint. A large
 /// site can take the place of several independent buildings at once.
-pub(super) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
+pub(in crate::network::buildings) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
     let mut live = HashSet::new();
     let mut bases = HashSet::new();
     for &p in cells {
@@ -306,7 +306,7 @@ pub(super) fn clear_covered(world: &DynamicWorld, cells: &[i32]) {
 
 /// The unmodified map still contains these buildings. Keep one deletion
 /// for each of their original centers across save, restart and late join.
-pub(super) fn mark_vacant(world: &DynamicWorld, cells: &[i32]) {
+pub(in crate::network::buildings) fn mark_vacant(world: &DynamicWorld, cells: &[i32]) {
     let mut originals = HashSet::new();
     for &p in cells {
         let original = base_block(world, p);
