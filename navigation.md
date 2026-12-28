@@ -917,6 +917,22 @@ The 957 damaged units include equal-distance ties, three enemy teams,
 units crossing tree boundaries after indexing, and independent air and
 ground masks. Run `cargo test --locked --lib lightning_ties_follow -- --test-threads=1`.
 
+[CheckHoming](tools/inspect/CheckHoming.java) compares 23,040 turns per
+JAR. The cases vary original aim, collision history, allowed targets,
+fog, map limits and core capture. A direct aim can hit an off-centre
+cell of a large block. Version 160.9 gives an enemy on that cell priority
+for healing rounds too. The trace records 11,664 locks on 160.9 and
+10,796 on 160.5.
+
+[CheckCoreHealing](tools/inspect/CheckCoreHealing.java) fires 288 allied
+rounds through six core types. The probe compares 1,152 frames with
+primary and secondary cores, including a missing single health point
+and full health. It also checks 1,120 area effects at building edges
+with suppression active and includes privileged blocks. Run
+`cargo test --locked --lib homing::tests:: -- --test-threads=1` to also
+check that a second shot sees a repair, removal or team change during
+the same tick.
+
 [CheckMounts](tools/inspect/CheckMounts.java) covers 120 controllable
 mounts on 50 types. During each 540-tick run the Rust producer replaces
 the weapon state, random stream and pending unit bursts with their JSON

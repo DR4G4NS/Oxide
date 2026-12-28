@@ -156,7 +156,11 @@ pub(crate) fn spawn_unit_bullet_payload(bullet_id: i16) -> Option<i16> {
 /// then checks the survivors, including the newly created children, against
 /// unit bodies. Keep the pre-update point until the second pass completes.
 enum Step<'a> {
-    Update(f32, Option<(f32, f32)>),
+    Update(
+        f32,
+        Option<(f32, f32)>,
+        &'a super::flight_index::FlightIndex,
+    ),
     Units((f32, f32), &'a super::sweep::Frame),
 }
 
@@ -176,7 +180,7 @@ fn simulate_ballistic_projectile(
     let mut changed = false;
     let (from, mut to) = match step {
         Step::Units(from, _) => (from, projectile.segment(0.0).0),
-        Step::Update(delta, aim) => {
+        Step::Update(delta, aim, _) => {
             let (from, to) = projectile.segment(delta);
             if physical {
                 if let Some(beam) = crate::game::bullet_catalog::bullet_stats(projectile.bullet_id)
@@ -231,8 +235,10 @@ fn simulate_ballistic_projectile(
         projectile.remaining_ticks = 0.;
         Vec::new()
     } else {
-        let mut targets =
-            super::damage::projectile_line_targets(world, projectile.team, from, to, collision);
+        let Step::Update(_, _, view) = step else {
+            unreachable!()
+        };
+        let mut targets = view.line(world, projectile.team, from, to, collision);
         if !physical {
             targets.extend(super::damage::unit_line_targets(
                 world,
@@ -518,6 +524,7 @@ pub(crate) fn simulate_projectiles(
     prune_weapon_aims(world);
     let mut world_changed = super::mounts::plasma::update(world, out, delta_ticks);
     let newly_launched = advance_pending_projectiles(world, delta_ticks);
+    let mut view = super::flight_index::FlightIndex::default();
     let mut group = super::flight_order::Group::begin(world);
     while let Some(slot) = group.next(world) {
         let id = slot.id;
@@ -532,7 +539,7 @@ pub(crate) fn simulate_projectiles(
             .map(|p| p.clone());
         let homing_aim = candidate
             .as_ref()
-            .and_then(|p| super::homing::aim(world, p, delta_ticks));
+            .and_then(|p| super::homing::aim(world, &view, p, delta_ticks));
         if let Some((tx, ty)) =
             homing_aim.filter(|_| candidate.as_ref().is_some_and(|p| p.motion.is_none()))
         {
@@ -604,15 +611,21 @@ pub(crate) fn simulate_projectiles(
                     slot.from = Some((m.x, m.y));
                 }
             }
-            world_changed |= simulate_ballistic_projectile(
+            let touched = simulate_ballistic_projectile(
                 world,
                 out,
                 slot,
                 projectile,
-                Step::Update(delta_ticks, homing_aim),
+                Step::Update(delta_ticks, homing_aim, &view),
             );
+            if touched {
+                world_changed = true;
+                view = Default::default();
+            }
             continue;
         }
+        // Legacy endpoint and beam effects can change either group.
+        view = Default::default();
         let impact = if let Some(mut projectile) = world.projectiles.get_mut(&id) {
             if let Some(interval) = projectile.damage_interval {
                 let elapsed = delta_ticks.max(0.0).min(projectile.remaining_ticks);
@@ -1083,7 +1096,6 @@ pub(crate) fn simulate_projectiles(
         }
     }
     group.collide();
-    let mut bodies = None;
     while let Some(slot) = group.next(world) {
         let Some(from) = slot.from else { continue };
         let id = slot.id;
@@ -1093,10 +1105,7 @@ pub(crate) fn simulate_projectiles(
                 out,
                 slot,
                 p,
-                Step::Units(
-                    from,
-                    bodies.get_or_insert_with(|| super::sweep::Frame::new(world)),
-                ),
+                Step::Units(from, view.units(world)),
             );
         }
     }

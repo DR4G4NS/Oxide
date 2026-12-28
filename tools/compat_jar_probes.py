@@ -969,6 +969,16 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "player_radar_sensors_follow_the_active_body_and_hide_an_abandoned_core",
         ], "CheckRadar", f"OK logic radar build={target.build} cases=2 outputs=43680 "
             "buildings=13074 units=16388 acquired=8")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "homing_seeks_discovered_targets_and_obeys_aim_and_impact_history",
+        ], "CheckHoming", f"OK homing build={target.build} checks=23040 "
+            f"locked={11664 if target.build == '160.9' else 10796}")
+        fixture_probe(jar_path, tmp_path, "OXIDE_BULLET_FIXTURES", [
+            "allied_projectiles_repair_the_contacted_core_and_ignore_a_full_core",
+            "projectile_repairs_reach_building_edges_except_privileged_blocks",
+            "following_round_passes_a_destroyed_wall_a_switched_core_and_a_finished_repair",
+        ], "CheckCoreHealing", f"OK core repairs build={target.build} shots=288 "
+            "checks=1152 healed=192 stopped=168 area=1120 repaired=288 pairs=5 through=4")
         fixture_probe(jar_path, tmp_path, "OXIDE_LIFT_FIXTURES", [
             "elevation_gap_separates_turret_scan_from_radar_homing_beams_and_contacts",
         ], "CheckLift", f"OK flight masks build={target.build} heights=700 "

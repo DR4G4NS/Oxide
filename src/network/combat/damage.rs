@@ -42,70 +42,6 @@ pub(crate) fn segment_hitbox_entry(
     Some(enter)
 }
 
-pub(crate) fn projectile_line_targets(
-    world: &DynamicWorld,
-    team: u8,
-    from: (f32, f32),
-    to: (f32, f32),
-    collision: crate::game::bullet_catalog::BulletCollision,
-) -> Vec<(f32, ProjectileHit)> {
-    let mut targets = Vec::new();
-    if collision.ground && collision.tiles {
-        let mut seen = HashSet::new();
-        let mut core_teams = registered_core_teams(world);
-        if !core_teams.contains(&1) {
-            core_teams.push(1);
-        }
-        for core_team in core_teams {
-            if core_team == team {
-                continue;
-            }
-            let mut cores = team_core_snapshot(world, core_team);
-            if cores.is_empty() && core_team == 1 && *world.game_state.core_health.read() > 0.0 {
-                cores.push(TeamCore {
-                    position: world.core_position,
-                    block: 339,
-                    health: *world.game_state.core_health.read(),
-                    max_health: world.core_max_health,
-                });
-            }
-            for core in cores {
-                seen.insert(core.position);
-                if core.health <= 0.0 {
-                    continue;
-                }
-                if let Some(t) = building_line_entry(from, to, core.position, core.block) {
-                    targets.push((t, ProjectileHit::Core(core_team, core.position)));
-                }
-            }
-        }
-        for tile in world.tiles.iter() {
-            if !seen.insert(tile.position)
-                || matches!(tile.block, 0 | 419)
-                || (tile.team == team && !collision.team)
-            {
-                continue;
-            }
-            if let Some(t) = building_line_entry(from, to, tile.position, tile.block) {
-                targets.push((t, ProjectileHit::Building(tile.position)));
-            }
-        }
-        for tile in world.base_buildings.iter() {
-            if tile.block == 419
-                || (tile.team == team && !collision.team)
-                || !seen.insert(tile.position)
-            {
-                continue;
-            }
-            if let Some(t) = building_line_entry(from, to, tile.position, tile.block) {
-                targets.push((t, ProjectileHit::Building(tile.position)));
-            }
-        }
-    }
-    targets.sort_by(|a, b| a.0.total_cmp(&b.0));
-    targets
-}
-
 pub(super) fn unit_line_targets(
     world: &DynamicWorld,
     team: u8,
@@ -167,20 +103,6 @@ pub(super) fn unit_line_targets(
     super::destruction::wrecks::contacts(world, team, from, to, collision, &mut targets);
     targets.sort_by(|a, b| a.0.total_cmp(&b.0));
     targets
-}
-
-fn building_line_entry(from: (f32, f32), to: (f32, f32), position: i32, block: i16) -> Option<f32> {
-    let size = crate::game::content::block_size(block);
-    let offset = if size.is_multiple_of(2) { 4.0 } else { 0.0 };
-    segment_hitbox_entry(
-        from,
-        to,
-        (
-            (position >> 16) as i16 as f32 * 8.0 + offset,
-            position as i16 as f32 * 8.0 + offset,
-        ),
-        f32::from(size) * 4.0,
-    )
 }
 
 fn apply_bullet_impulse(world: &DynamicWorld, target: ProjectileHit, p: &Projectile) {
@@ -273,8 +195,8 @@ pub(crate) fn damage_projectile_target(
             if effective_building_team(world, position) == projectile.team {
                 if let Some(percent) = projectile_direct_heal_percent(projectile.bullet_id) {
                     world.game_state.extras.destruction.lock().rand.next_float();
-                    return heal_building_for_team(world, position, projectile.team, percent, 0.0)
-                        .is_some();
+                    return super::targeting::structure(world, target)
+                        .is_some_and(|site| heal_projectile_structure(world, site, percent));
                 }
                 return false;
             }
@@ -299,16 +221,13 @@ pub(crate) fn damage_projectile_target(
                 false
             }
         }
-        ProjectileHit::Core(team, position) if team == projectile.team => {
+        ProjectileHit::Core(team, _) if team == projectile.team => {
             let Some(percent) = projectile_direct_heal_percent(projectile.bullet_id) else {
                 return false;
             };
             world.game_state.extras.destruction.lock().rand.next_float();
-            let maximum = team_core_snapshot(world, team)
-                .into_iter()
-                .find(|c| c.position == position)
-                .map_or(world.core_max_health, |c| c.max_health);
-            heal_core_at(world, team, position, maximum * percent / 100.0).is_some()
+            super::targeting::structure(world, target)
+                .is_some_and(|site| heal_projectile_structure(world, site, percent))
         }
         ProjectileHit::Core(team, position) => {
             // Only a direct Building.collision passes through armor. Splash,
@@ -1446,32 +1365,43 @@ pub(crate) fn apply_splash_building_heal_for_team(
     radius: f32,
     heal_percent: f32,
 ) -> bool {
+    let mut targets = Vec::new();
+    super::targeting::visit_structures(world, |site| {
+        if site.team == team
+            && site.block > 0
+            && site.health > 0.
+            && site.health < site.max_health - 0.001
+            && !crate::game::content::block_placement(site.block).privileged
+        {
+            let target = site.target();
+            let dx = target.point.0 - x;
+            let dy = target.point.1 - y;
+            let reach = radius + target.radius;
+            if dx * dx + dy * dy < reach * reach {
+                targets.push(site);
+            }
+        }
+    });
     let mut changed = false;
-    let mut seen = HashSet::new();
-    let dynamic: Vec<_> = world
-        .tiles
-        .iter()
-        .filter(|tile| tile.block != 0 && tile.team == team && seen.insert(tile.position))
-        .filter_map(|tile| {
-            let target_x = (tile.position >> 16) as i16 as f32 * 8.0;
-            let target_y = tile.position as i16 as f32 * 8.0;
-            ((target_x - x).hypot(target_y - y) <= radius).then_some(tile.position)
-        })
-        .collect();
-    let base: Vec<_> = world
-        .base_buildings
-        .iter()
-        .filter(|building| building.team == team && seen.insert(building.position))
-        .filter_map(|building| {
-            let target_x = (building.position >> 16) as i16 as f32 * 8.0;
-            let target_y = building.position as i16 as f32 * 8.0;
-            ((target_x - x).hypot(target_y - y) <= radius).then_some(building.position)
-        })
-        .collect();
-    for position in dynamic.into_iter().chain(base) {
-        changed |= heal_building_for_team(world, position, team, heal_percent, 0.0).is_some();
+    for site in targets {
+        changed |= heal_projectile_structure(world, site, heal_percent);
     }
     changed
+}
+
+// BulletType heals buildings directly. Suppression applies to the
+// repair source's operation, not a projectile already in flight.
+fn heal_projectile_structure(
+    world: &DynamicWorld,
+    site: super::targeting::Structure,
+    percent: f32,
+) -> bool {
+    let amount = percent / 100. * site.max_health;
+    if matches!(site.id(), ProjectileHit::Core(..)) {
+        heal_core_at(world, site.team, site.pos, amount).is_some()
+    } else {
+        crate::network::units::mining::heal_direct(world, site.pos, site.team, amount).is_some()
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

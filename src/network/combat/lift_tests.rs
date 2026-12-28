@@ -85,7 +85,7 @@ fn exercise(w: &DynamicWorld, air: bool, ground: bool, data: &mut Vec<u8>) {
     let best = targeting::enemy_unit(w, 1, air, ground, |_, _, _| Some(0.)) == target;
     let turret = targeting::turret_unit(w, 1, air, ground, |_, _, _| Some(0.)) == target;
     let auto = aim::acquire_at(w, 1, AIM, 64., air, ground).is_some();
-    let lock = homing::aim(w, &p, 1.) == Some((136., 128.));
+    let lock = homing::aim(w, &Default::default(), &p, 1.) == Some((136., 128.));
     assert!(chain(LightningTarget::Unrestricted));
     let u = w.enemies.get(&ID).unwrap().clone();
     let eligible = aim::Target::unit(&u).matches(air, ground);
