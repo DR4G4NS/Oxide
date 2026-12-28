@@ -1,5 +1,6 @@
 //! Adapter integration tests.
 
+mod admin_requests;
 mod client_chat;
 mod forwarding;
 mod interactions;

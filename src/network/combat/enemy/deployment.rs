@@ -189,7 +189,9 @@ pub(crate) fn spawn_wave(world: &DynamicWorld, out: &dyn FrameEmit) {
         }
     }
     let wave = world.game_state.wave.fetch_add(1, Ordering::Relaxed);
-    world.game_state.game_stats.write().waves_lasted += 1;
+    // Headless Logic.runWave advances the round, leaving the saved
+    // GameStats.wavesLasted unchanged. A paused server still needs a save.
+    world.persistence_dirty.store(true, Ordering::Relaxed);
     *world.game_state.wave_time.write() =
         world.wave_rules.read().wave_spacing * difficulty.multipliers().2;
     refresh_count(world);

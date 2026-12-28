@@ -663,6 +663,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "assign_players_in_confirmation_order_and_rebalance_for_the_new_world",
         ], "CheckTeamCores", f"OK team rules build={target.build} cases=84 ticks=72072 units=157467 stocks=192192 packets=150 joins=1728 reloads=1440")
         fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
+            "wave_dispatch_distinguishes_an_already_due_wave_from_a_suspended_timer",
+        ], "CheckWaveClock", f"OK wave clock build={target.build} ticks=640 dispatched=74")
+        fixture_probe(jar_path, tmp_path, "OXIDE_CORE_FIXTURES", [
             "live_editor_freezes_autonomous_entities_while_pilots_and_clock_advance",
             "editor_map_load_registers_buildings_under_the_saved_rules_before_the_host_preset",
         ], "CheckEditorTick", f"OK editor clock build={target.build} ticks=480 editing=312 readings=5760 live=451 maps=2")
@@ -695,6 +698,9 @@ def check_fixtures(jar_path, target, args, server) -> None:
             "private_vote_reply_uses_null_chat_metadata_and_reaches_only_the_sender",
         ], "CheckVotes", f"OK votes build={target.build} scenarios=61 commands=149 replies=27 "
             "broadcasts=243 kicks=12 timeouts=49")
+        fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
+            "admin_actions_use_live_rights_and_wave_skips_survive_pause_and_disabled_waves",
+        ], "CheckAdminRequests", f"OK admin actions build={target.build} cases=256 skips=64 kicks=4 traces=4 transfers=16")
         fixture_probe(jar_path, tmp_path, "OXIDE_ADMIN_FIXTURES", [
             "player_history_queries_and_privileged_trace_match_across_renames_and_restarts",
         ], "CheckPlayerHistory", f"OK player history build={target.build} joins=127 kicks=4 profiles=4 "

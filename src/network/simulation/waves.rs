@@ -98,14 +98,14 @@ pub fn simulate_waves_and_enemies(
     out: &dyn crate::network::outbound::FrameEmit,
     delta_ticks: f32,
 ) -> (bool, Vec<i32>, Vec<(i32, f32)>) {
-    if !world.game_state.is_active() || world.game_state.game_over.load(Ordering::Relaxed) {
+    if !world.game_state.is_active() {
         return (false, Vec::new(), Vec::new());
     }
 
     // ASTRA W01: flags, not GameMode, decide the clock and the spawn. Sandbox
     // still simulates units; `waveTimer` is the only auto-countdown gate.
-    // Manual `waves` / AdminRequest set wavetime to 0 and must fire one wave
-    // when `waves` is on, even with `waveTimer=false`.
+    // The compatibility console command `waves` can set wavetime to zero.
+    // Waiting prevents a decrement, not dispatch of a wave already due.
     let (waves_enabled, wave_timer, wait_enemies, win_wave) = {
         let rules = world.wave_rules.read();
         (
@@ -120,14 +120,10 @@ pub fn simulate_waves_and_enemies(
     let wave = world.game_state.wave.load(Ordering::Relaxed);
     let freeze_clock = hostiles > 0 && (wait_enemies || (win_wave > 0 && wave >= win_wave as u32));
     let should_spawn = waves_enabled && {
-        if wave_timer {
-            if freeze_clock {
-                false
-            } else {
-                let mut time = world.game_state.wave_time.write();
-                *time = (*time - delta_ticks).max(0.0);
-                *time <= 0.0
-            }
+        if wave_timer && !freeze_clock && !world.game_state.game_over.load(Ordering::Relaxed) {
+            let mut time = world.game_state.wave_time.write();
+            *time = (*time - delta_ticks).max(0.0);
+            *time <= 0.0
         } else {
             *world.game_state.wave_time.read() <= 0.0
         }

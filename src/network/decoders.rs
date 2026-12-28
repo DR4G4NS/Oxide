@@ -679,29 +679,20 @@ pub fn decode_admin_request(payload: &[u8]) -> std::io::Result<(i32, u8, AdminRe
         ));
     }
     let start = input.position() as usize;
-    let _ = std::io::Read::read_to_end(&mut input, &mut Vec::new())?;
-    let params = &payload[start..];
-    let mut object_input = std::io::Cursor::new(params);
-    skip_typeio_object(&mut object_input, 0)?;
-    if object_input.position() != params.len() as u64 {
+    skip_typeio_object(&mut input, 0)?;
+    if input.position() != payload.len() as u64 {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "AdminRequest params must be exactly one TypeIO object",
         ));
     }
-    let kind = match params.first() {
-        Some(0) => AdminRequestParams::None,
-        Some(20) if params.len() == 2 => AdminRequestParams::Team(params[1]),
-        Some(_) => AdminRequestParams::Other,
-        None => AdminRequestParams::None,
+    // Parameter type is an action condition. A valid object of another
+    // type still reaches the admin callback and leaves the target alone.
+    let kind = match &payload[start..] {
+        [0] => AdminRequestParams::None,
+        [20, team] => AdminRequestParams::Team(*team),
+        _ => AdminRequestParams::Other,
     };
-    // Official switchTeam only acts when the object is a Team.
-    if action == 4 && !matches!(kind, AdminRequestParams::Team(_)) {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "AdminRequest switchTeam requires a Team param",
-        ));
-    }
     Ok((player_id, action, kind))
 }
 

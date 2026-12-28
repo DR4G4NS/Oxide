@@ -260,3 +260,51 @@ fn campaign_rts_changes_only_reset_non_player_wave_controllers() {
     }
     assert_eq!(packets.0.borrow().len(), 2);
 }
+
+#[test]
+fn wave_dispatch_distinguishes_an_already_due_wave_from_a_suspended_timer() {
+    use crate::network::{outbound::NOOP, simulation::simulate_waves_and_enemies};
+    let mut data = Vec::new();
+    let mut fired = 0;
+    let mut ticks = 0;
+    for mode in 0..128_u8 {
+        let w = authority_world();
+        let state = &w.game_state;
+        state.is_paused.store(mode & 1 != 0, Ordering::Relaxed);
+        state.game_over.store(mode & 2 != 0, Ordering::Relaxed);
+        {
+            let mut rules = w.wave_rules.write();
+            rules.editor = true;
+            rules.waves_enabled = mode & 4 != 0;
+            rules.wave_timer = mode & 8 != 0;
+            rules.wait_enemies = mode & 16 != 0;
+            rules.win_wave = if mode & 32 != 0 { 8 } else { 9 };
+            rules.wave_spacing = 178.25;
+        }
+        if mode & 64 != 0 {
+            w.enemies.insert(
+                81,
+                super::super::authority_tests::unit(81, 2, UnitAuthority::DefaultAi),
+            );
+        }
+        for remaining in [-1., 0., 0.5, 1., 90.] {
+            ticks += 1;
+            state.wave.store(8, Ordering::Relaxed);
+            *state.wave_time.write() = remaining;
+            simulate_waves_and_enemies(&w, &NOOP, 1.);
+            let wave = state.wave.load(Ordering::Relaxed);
+            fired += wave - 8;
+            data.write_b(mode).unwrap();
+            data.write_f(remaining).unwrap();
+            data.write_i(wave as i32).unwrap();
+            data.write_f(*state.wave_time.read()).unwrap();
+            if remaining <= 0. && mode & 5 == 4 {
+                assert_eq!(wave, 9);
+            }
+        }
+    }
+    assert_eq!((ticks, fired), (640, 74));
+    if let Some(dir) = std::env::var_os("OXIDE_CORE_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("clock.bin"), data).unwrap();
+    }
+}

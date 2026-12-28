@@ -121,6 +121,20 @@ impl Administration {
         self.is_admin(uuid) && identities.admin.get(uuid).is_none_or(|id| *id == key)
     }
 
+    /// Admin requests address a live entity. Two admitted connections can
+    /// share a UUID when strict mode is off. Check the named session.
+    pub(crate) fn session_admin(&self, id: i32, uuid: &str) -> bool {
+        let identities = self.identities.read();
+        identities.online.get(&id).is_some_and(|(name, key)| {
+            name == uuid
+                && self.is_admin(uuid)
+                && identities
+                    .admin
+                    .get(uuid)
+                    .is_none_or(|granted| granted == key)
+        })
+    }
+
     pub fn connected_admin(&self, uuid: &str) -> bool {
         let identities = self.identities.read();
         self.is_admin(uuid)

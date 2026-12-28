@@ -45,6 +45,8 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpStream, UdpSocket};
 use tracing::{debug, info, warn};
 
+mod operator;
+pub(crate) use operator::admin_request;
 #[cfg(test)]
 mod diagnostics;
 mod ingress;
@@ -1676,107 +1678,7 @@ pub async fn handle_tcp(
                 let player = session_player.as_ref().ok_or_else(|| {
                     Error::new(ErrorKind::InvalidData, "AdminRequest before ConnectPacket")
                 })?;
-                let (target_id, action, params) = decode_admin_request(&payload)?;
-                // Official NetServer.adminRequest (158.1): only admins may
-                // act, and the target must exist and not be another admin.
-                if !login.as_ref().is_some_and(ClientLogin::is_admin) {
-                    warn!(
-                        "ACCESS DENIED: player {} attempted admin action {} without admin",
-                        player.name, action
-                    );
-                    continue;
-                }
-                let target_connection_id = connection_for_player(target_id);
-                // Release the connection map before sending or persisting.
-                let Some(target_connection) = connections
-                    .get(&target_connection_id)
-                    .map(|connection| connection.clone())
-                else {
-                    warn!(
-                        "Admin action {} on nonexistent player {}",
-                        action, target_id
-                    );
-                    continue;
-                };
-                let target_session = world
-                    .player_sessions
-                    .iter()
-                    .find(|session| session.id == target_id)
-                    .map(|entry| entry.value().clone());
-                let Some(target_session) = target_session else {
-                    warn!("Admin action {} on unknown session {}", action, target_id);
-                    continue;
-                };
-                if admin.connected_admin(&target_session.uuid) && target_session.uuid != player.uuid
-                {
-                    warn!("Admin action {} on another admin is denied", action);
-                    continue;
-                }
-                // AdminAction ordinals: 0 kick, 1 ban, 2 trace, 3 wave, 4 switchTeam.
-                match action {
-                    0 | 1 => {
-                        if action == 1 {
-                            admin.ban_uuid(&target_session.uuid);
-                            admin.ban_ip(&target_connection.ip.to_string());
-                        }
-                        let reason = if action == 1 {
-                            KickReason::Banned
-                        } else {
-                            KickReason::Kick
-                        };
-                        let duration = reason.cooldown();
-                        if target_connection.disconnect(reason) {
-                            admin.handle_kicked(
-                                &target_session.uuid,
-                                &target_connection.ip.to_string(),
-                                duration,
-                            );
-                        }
-                        info!(
-                            "Admin {} {} player {}",
-                            player.name,
-                            if action == 1 { "banned" } else { "kicked" },
-                            target_session.name
-                        );
-                    }
-                    2 => {
-                        // Trace: TraceInfoCallPacket (134) with entity + trace.
-                        let trace =
-                            encode_trace_info_frame(&target_session, &target_connection, &admin)?;
-                        if let Some(connection) = connections
-                            .get(&connection_for_player(player.id))
-                            .map(|connection| connection.clone())
-                        {
-                            enqueue_outbound(&connection, trace, false);
-                        }
-                    }
-                    3 => {
-                        // wave: admins may skip the wave (no verification).
-                        *world.game_state.wave_time.write() = 0.0;
-                        info!("Admin {} skipped the wave", player.name);
-                    }
-                    4 => {
-                        // switchTeam: the decoder already validated the
-                        // params as one TypeIO object and requires a Team.
-                        let crate::network::decoders::AdminRequestParams::Team(team) = params
-                        else {
-                            unreachable!("decoder validated the Team param");
-                        };
-                        if !crate::network::wire::auth::assign_player_team(
-                            &world,
-                            &target_session,
-                            team,
-                        ) {
-                            continue;
-                        }
-                        broadcast_player_snapshot(&target_session, &world, &connections)?;
-                        info!(
-                            "Admin {} switched {} to team {}",
-                            player.name, target_session.name, team
-                        );
-                    }
-                    _ => unreachable!("action ordinal validated by decoder"),
-                }
+                admin_request(&world, &connections, &admin, player, &payload)?;
             }
             Ok(Packet::Unknown {
                 id: SET_PLAYER_TEAM_EDITOR_PACKET_ID,

@@ -991,7 +991,7 @@ mod tests {
         assert!(state.team_items.is_empty());
         assert_eq!(state.wave.load(Ordering::Relaxed), 2);
         assert_eq!(*state.wave_time.read(), 3712.);
-        assert_eq!(state.game_stats.read().waves_lasted, 1);
+        assert_eq!(state.game_stats.read().waves_lasted, 0);
         fill("crux");
         fill("team#227");
         sync().await;
