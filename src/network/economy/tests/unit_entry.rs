@@ -56,33 +56,40 @@ fn direct_entry_compares_every_payload_building_and_unit_at_range_boundaries() {
                 (limit * 0.7, -limit * 0.7),
                 (limit * 0.71, limit * 0.71),
             ];
-            for (dx, dy) in points {
-                let (x, y) = (160. + dx, 160. + dy);
-                let id = spawn_unit_world(&world, kind, 1, x, y, 12.).unwrap();
-                let mut order = fresh_command_order(id, 5);
-                order.target_x = Some(160.);
-                order.target_y = Some(160.);
-                world.unit_orders.insert(id, order);
-                let ok = simulate_unit_payload_entries(&world, &NOOP, 1.);
-                if ok {
-                    assert!(!world.enemies.contains_key(&id));
-                    assert!(!world.unit_orders.contains_key(&id));
-                    let original = world.tiles.insert(pos, initial.clone()).unwrap();
-                    let Some(CarriedPayload::Unit(u)) = original.payload.as_deref() else {
-                        panic!("no passenger in {block}")
-                    };
-                    assert_eq!(u.unit_type, kind);
-                    assert_eq!(u.stored_order.as_deref().unwrap().command, 0);
-                    entered += 1;
-                } else {
-                    world.enemies.remove(&id).unwrap();
-                    world.unit_orders.remove(&id);
-                    world.unregister_unit_group(id);
+            // The same six types also occur as ordinary AI units.
+            for spawned in [false, true]
+                .into_iter()
+                .filter(|flag| !flag || is_core_ship_type(kind))
+            {
+                for (dx, dy) in points {
+                    let (x, y) = (160. + dx, 160. + dy);
+                    let id = spawn_unit_world(&world, kind, 1, x, y, 12.).unwrap();
+                    world.enemies.get_mut(&id).unwrap().spawned_by_core = spawned;
+                    let mut order = fresh_command_order(id, 5);
+                    order.target_x = Some(160.);
+                    order.target_y = Some(160.);
+                    world.unit_orders.insert(id, order);
+                    let ok = simulate_unit_payload_entries(&world, &NOOP, 1.);
+                    if ok {
+                        assert!(!world.enemies.contains_key(&id));
+                        assert!(!world.unit_orders.contains_key(&id));
+                        let original = world.tiles.insert(pos, initial.clone()).unwrap();
+                        let Some(CarriedPayload::Unit(u)) = original.payload.as_deref() else {
+                            panic!("no passenger in {block}")
+                        };
+                        assert_eq!(u.unit_type, kind);
+                        assert_eq!(u.stored_order.as_deref().unwrap().command, 0);
+                        entered += 1;
+                    } else {
+                        world.enemies.remove(&id).unwrap();
+                        world.unit_orders.remove(&id);
+                        world.unregister_unit_group(id);
+                    }
+                    data.write_f(x).unwrap();
+                    data.write_f(y).unwrap();
+                    data.write_bool(ok).unwrap();
+                    total += 1;
                 }
-                data.write_f(x).unwrap();
-                data.write_f(y).unwrap();
-                data.write_bool(ok).unwrap();
-                total += 1;
             }
         }
     }

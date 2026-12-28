@@ -117,11 +117,7 @@ fn encode_world(
             world_stream::inspect_metadata(&world.network_template)?.locales,
         );
     }
-    let enemy_units: Vec<_> = world
-        .active_unit_ids()
-        .into_iter()
-        .filter_map(|id| world.enemies.get(&id).map(|unit| unit.value().clone()))
-        .collect();
+    let enemy_units = crate::network::wire::visibility::snapshot_units(world, None);
     let puddles: Vec<_> = world
         .puddles
         .puddles
@@ -574,6 +570,11 @@ fn restore_unit(
         let _ = read_unit_write_preamble(&mut again, class_id)?;
         read_unit_controller(&mut again, id).ok()
     };
+    // A saved player ID identifies a previous session. Start from the
+    // unit's own AI and allow only a known player to replace it below.
+    if snapshot.as_ref().is_some_and(|s| s.tag == 0) {
+        unit.authority = crate::network::units::default_unit_authority(world, &unit);
+    }
     world.enemies.insert(id, unit);
     world.register_unit_group(id);
     if let Some(snapshot) = snapshot {
@@ -1209,6 +1210,7 @@ mod tests {
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,

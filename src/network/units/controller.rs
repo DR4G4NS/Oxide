@@ -23,7 +23,7 @@ pub(crate) fn unit_uses_command_ai(world: Option<&DynamicWorld>, unit: &EnemyUni
         if rules.is_ai_team(unit.team) {
             // Core ships use their own BuilderAI provider even on an RTS team.
             return rules.team_rule(unit.team).rts_ai
-                && !crate::network::economy::unit_spawned_by_core(unit.unit_type);
+                && !crate::network::economy::is_core_ship_type(unit.unit_type);
         }
         true
     })

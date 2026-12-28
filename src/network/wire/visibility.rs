@@ -123,13 +123,21 @@ pub(crate) fn firing(
 /// snapshots. Avoid adding a player's core body while they pilot another
 /// unit, including during a reconnect.
 pub(crate) fn world_units(world: &DynamicWorld, team: u8) -> Vec<EnemyUnit> {
-    let mut view = View::new(world, Some(team));
+    snapshot_units(world, Some(team))
+}
+
+/// A native save also includes connected players' physical core units.
+/// Their session-local controllers need not exist when read back.
+pub(crate) fn snapshot_units(world: &DynamicWorld, team: Option<u8>) -> Vec<EnemyUnit> {
+    let mut view = View::new(world, team);
     let mut units = Vec::new();
     for id in world.active_unit_ids() {
         let Some(unit) = world.enemies.get(&id).map(|t| t.value().clone()) else {
             continue;
         };
-        let controller = crate::network::units::controller::controlling_session_for_unit(world, id);
+        let controller = view.team.and_then(|_| {
+            crate::network::units::controller::controlling_session_for_unit(world, id)
+        });
         if !view.hide_unit(world, &unit, controller.as_ref()) {
             units.push(unit);
         }

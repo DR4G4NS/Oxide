@@ -717,6 +717,7 @@ fn base_map_turrets_fire_at_enemies_in_range() {
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -1269,6 +1270,7 @@ fn diffuse_fires_fifteen_projectiles_for_one_three_ammo_volley() {
             navanax_lasers: Default::default(),
             missile_source_position: None,
             missile_source_generation: None,
+            spawned_by_core: false,
             missile_time: 0.0,
             status_agg: None,
             mech_base_rotation: None,
@@ -1741,6 +1743,7 @@ fn ground_unit_on_tile(
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
         missile_time: 0.0,
         status_agg: None,
         mech_base_rotation: None,
@@ -7552,8 +7555,8 @@ fn reconstructor_rejects_move_output_face_and_core_spawned_absorb() {
 }
 
 #[test]
-fn unit_payload_gates_match_initialized_content_and_core_spawned() {
-    use crate::network::economy::{unit_allowed_in_payloads, unit_spawned_by_core};
+fn unit_payload_gates_match_initialized_content_and_core_ship_types() {
+    use crate::network::economy::{is_core_ship_type, unit_allowed_in_payloads};
 
     assert!(unit_allowed_in_payloads(0), "dagger");
     assert!(unit_allowed_in_payloads(38), "stell");
@@ -7564,9 +7567,9 @@ fn unit_payload_gates_match_initialized_content_and_core_spawned() {
             "unit {banned} is not allowedInPayloads"
         );
     }
-    assert!(unit_spawned_by_core(35) && unit_spawned_by_core(36) && unit_spawned_by_core(37));
-    assert!(unit_spawned_by_core(58) && unit_spawned_by_core(59) && unit_spawned_by_core(60));
-    assert!(!unit_spawned_by_core(0));
+    assert!(is_core_ship_type(35) && is_core_ship_type(36) && is_core_ship_type(37));
+    assert!(is_core_ship_type(58) && is_core_ship_type(59) && is_core_ship_type(60));
+    assert!(!is_core_ship_type(0));
 }
 
 #[test]

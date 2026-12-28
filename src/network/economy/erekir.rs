@@ -388,7 +388,7 @@ pub(super) fn output_occupied(world: &DynamicWorld, assembler: &DynamicTile, tie
         }
     }
     world.enemies.iter().any(|unit| {
-        if unit.health <= 0.0 || unit_spawned_by_core(unit.unit_type) {
+        if unit.health <= 0.0 || unit.spawned_by_core {
             return false;
         }
         let other = crate::game::content::unit_movement(unit.unit_type);

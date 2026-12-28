@@ -22,7 +22,11 @@ pub fn simulate_enemy_statuses(
 ) -> bool {
     let mut dead = Vec::new();
     let mut changed = false;
-    for id in world.active_unit_ids() {
+    let mut active = world.active_unit_ids();
+    let mut index = 0;
+    while index < active.len() {
+        let id = active[index];
+        index += 1;
         let Some(mut unit) = world.enemies.get_mut(&id) else {
             continue;
         };
@@ -31,6 +35,25 @@ pub fn simulate_enemy_statuses(
             crate::network::units::tick_unit_statuses_with_floor(&mut unit, world, delta_ticks);
         if unit.health <= 0.0 {
             dead.push(id);
+            continue;
+        }
+        if unit.spawned_by_core
+            && !crate::network::units::controller::unit_is_player_controlled(world, id)
+        {
+            // A native save can contain a core avatar whose player is no
+            // longer connected. UnitComp despawns it without kill effects.
+            drop(unit);
+            if world.enemies.remove(&id).is_some() {
+                world.unregister_unit_group(id);
+                // Groups.unit revisits this slot immediately after removal.
+                index -= 1;
+                active.swap_remove(index);
+                crate::network::units::detach_unit_control(world, id);
+                if let Ok(frame) = crate::network::economy::encode_unit_despawn_frame_legacy(id) {
+                    out.broadcast(frame);
+                }
+                changed = true;
+            }
             continue;
         }
         abilities::prepare_pulse(&mut unit);

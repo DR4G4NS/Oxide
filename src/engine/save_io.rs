@@ -1195,7 +1195,7 @@ pub(crate) fn write_unit_entity_body(
     crate::network::wire::write_unit_plans_queue(&mut out, &unit.build_plans, false)?;
     out.extend_from_slice(&unit.rotation.to_be_bytes());
     out.extend_from_slice(&unit.shield.to_be_bytes());
-    out.write_bool(core.is_some())?;
+    out.write_bool(unit.spawned_by_core || core.is_some())?;
 
     let (item, amount) = crate::network::units::unit_fields::stack_record(unit);
     out.write_s(item)?;
@@ -2107,7 +2107,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
     }
     let rotation = input.read_f()?;
     let shield = input.read_f()?;
-    let _spawned = input.read_bool()?;
+    let spawned_by_core = input.read_bool()?;
     let item = ids.item(input.read_s()?)?;
     let amount = input.read_i()?;
     let statuses =
@@ -2199,6 +2199,7 @@ fn read_unit_at_depth<R: crate::network::codec::Reads + std::io::Seek>(
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core,
         missile_time,
         status_agg: None,
         mech_base_rotation,

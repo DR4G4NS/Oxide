@@ -162,6 +162,7 @@ fn payload_mega(id: i32, x: f32, y: f32) -> EnemyUnit {
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
         missile_time: 0.0,
         status_agg: Default::default(),
         mech_base_rotation: None,

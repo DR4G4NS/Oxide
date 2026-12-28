@@ -64,6 +64,10 @@ on deployment. Its placeholder ID can be zero while carried.
 Native saves and JSON follow the live unit group order, including the
 last member replacing a removed one. Both retain velocity for the next
 movement step. A detached snapshot without a live group uses ID order.
+MSAV stores connected core avatars alongside autonomous units. A body
+marked `spawnedByCore` without a player despawns on update. The six ship
+types also occur without this flag. JSON keeps player profiles separate
+from the unit group and accepts older units without an origin flag.
 
 [Rule metadata](src/network/units/rules/metadata.rs) validates client display
 settings, mission text, tags and research hints through the same assignments

@@ -1589,6 +1589,10 @@ pub struct EnemyUnit {
     pub missile_source_position: Option<i32>,
     #[serde(default)]
     pub missile_source_generation: Option<u64>,
+    /// The native Unit flag belongs to this body. Units created by logic,
+    /// waves and AI builders can have a core ship type without this flag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spawned_by_core: bool,
     /// Official `Unit.drownTime` 0..1. Reaches 1 in deep liquid floors.
     #[serde(default)]
     pub drown_progress: f32,

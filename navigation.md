@@ -479,6 +479,13 @@ with steering disabled on open terrain. Rust reopens the JAR's own save.
 Run the [Rust regression](src/engine/msav_roundtrip/resume/tests/movement.rs)
 with `cargo test --locked --lib serialized_unit_order -- --test-threads=1`.
 
+[CheckCoreOrigins](tools/inspect/CheckCoreOrigins.java) restores six
+player avatars alongside ordinary AI units of the same six types. It
+compares the 12 despawns across two saves and 576 clearance checks on
+three assemblers. [CheckUnitEntry](tools/inspect/CheckUnitEntry.java)
+distinguishes both origins in 26,448 attempts to enter a payload block.
+The JAR accepts 1,757. The routes to entry cover 1,907 movement steps.
+
 ## Client prediction
 
 Rust tests prove the properties they exercise. They do not by themselves prove

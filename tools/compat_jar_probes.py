@@ -978,10 +978,14 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_TERRAIN_FIXTURES", [
             "puddle_evaporation_spread_and_sync_match_live_liquids_over_480_ticks",
         ], "CheckPuddles", "OK Puddle.writeSync liquids=11 ticks=480 bodies=2076")
+        fixture_probe(jar_path, tmp_path, "OXIDE_ORIGIN_FIXTURES", [
+            "native_orphaned_avatars_despawn_but_regular_core_ship_types_resume",
+            "assembler_spawn_clearance_uses_actual_unit_origin",
+        ], "CheckCoreOrigins", f"OK core origins build={target.build} despawns=12 clearance=576 blocked=63")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "direct_entry_compares_every_payload_building_and_unit_at_range_boundaries",
             "moving_entry_matches_flight_boost_and_direct_ground_approaches",
-        ], "CheckUnitEntry", f"OK unit entry build={target.build} tests=24360 entered=1631 steps=1907")
+        ], "CheckUnitEntry", f"OK unit entry build={target.build} tests=26448 entered=1757 steps=1907")
         fixture_probe(jar_path, tmp_path, "OXIDE_TETHER_FIXTURES", [
             "cargo_tether_consumption_and_spawn_records",
         ], "CheckTethers", f"OK tethers build={target.build} cases=10 ticks=12000 bodies=413 packets=17")

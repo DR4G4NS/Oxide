@@ -406,6 +406,7 @@ fn assembler_clearance_respects_output_hitbox_air_ground_legs_and_core_units() {
         let assembler = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
         let (x, y) = expected_spawn(0, 72.0);
         let mut blocker = ground_unit_on_tile(90, unit_type, ASSEMBLER_POSITION, 100.0, elevation);
+        blocker.spawned_by_core = unit_type == 35;
         blocker.x = x;
         blocker.y = y;
         world.enemies.insert(blocker.id, blocker);
@@ -426,6 +427,45 @@ fn assembler_clearance_respects_output_hitbox_air_ground_legs_and_core_units() {
     assert!(crate::network::economy::erekir::assembler_output_occupied(
         &world, &assembler
     ));
+}
+
+#[test]
+fn assembler_spawn_clearance_uses_actual_unit_origin() {
+    let mut data = Vec::new();
+    for block in 393..=395 {
+        let world = ready_assembler(block, 0);
+        world.enemies.clear();
+        let assembler = world.tiles.get(&ASSEMBLER_POSITION).unwrap().clone();
+        let (x, y) = expected_spawn(0, 72.);
+        for kind in [35, 36, 37, 58, 59, 60] {
+            for elevation in [0., 0.089, 0.09, 1.] {
+                for dx in [0., 18., 24., 36.] {
+                    for spawned in [false, true] {
+                        let mut body =
+                            ground_unit_on_tile(700, kind, ASSEMBLER_POSITION, 100., elevation);
+                        body.spawned_by_core = spawned;
+                        body.x = x + dx;
+                        body.y = y;
+                        world.enemies.insert(body.id, body);
+                        let blocked = crate::network::economy::erekir::assembler_output_occupied(
+                            &world, &assembler,
+                        );
+                        if spawned {
+                            assert!(!blocked);
+                        }
+                        data.extend(block.to_be_bytes());
+                        data.extend(kind.to_be_bytes());
+                        data.extend(elevation.to_be_bytes());
+                        data.extend(dx.to_be_bytes());
+                        data.extend([spawned as u8, blocked as u8]);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("OXIDE_ORIGIN_FIXTURES") {
+        std::fs::write(std::path::Path::new(&dir).join("clearance.bin"), data).unwrap();
+    }
 }
 
 #[test]

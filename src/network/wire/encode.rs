@@ -1313,7 +1313,7 @@ pub(crate) fn write_unit_sync(
     write_unit_plans_queue(output, &plans, true)?;
     output.write_f(unit.rotation)?;
     output.write_f(unit.shield)?;
-    output.write_bool(false)?; // spawned by core
+    output.write_bool(unit.spawned_by_core)?;
     let (carried_item, carried_amount) = crate::network::units::unit_fields::stack_record(unit);
     output.write_s(carried_item)?;
     output.write_i(carried_amount)?;

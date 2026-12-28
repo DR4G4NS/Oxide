@@ -59,6 +59,7 @@ pub(super) fn body_for(
     let kind = core_ship_type(world, &combat);
     Some(EnemyUnit {
         id,
+        spawned_by_core: true,
         unit_type: kind,
         entity_class: unit_stats(kind)?.entity_class,
         move_speed: unit_stats(kind)?.speed,

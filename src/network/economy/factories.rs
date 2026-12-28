@@ -180,10 +180,8 @@ pub(crate) fn unit_allowed_in_payloads(unit_type: i16) -> bool {
     crate::game::unit_types::unit_stats(unit_type).is_some_and(|stats| stats.allowed_in_payloads)
 }
 
-pub(crate) fn unit_spawned_by_core(unit_type: i16) -> bool {
-    // Official core ships spawn with spawnedByCore=true: Serpulo
-    // alpha/beta/gamma and Erekir evoke/incite/emanate.
-    matches!(unit_type, 35..=37 | 58..=60)
+pub(crate) fn is_core_ship_type(unit_type: i16) -> bool {
+    (339..=344).any(|block| crate::game::unit_types::core_block_unit_type(block) == Some(unit_type))
 }
 
 fn unit_tile_position(unit: &EnemyUnit) -> i32 {
@@ -717,6 +715,7 @@ pub(crate) fn create_unit_for_block(
         navanax_lasers: Default::default(),
         missile_source_position: None,
         missile_source_generation: None,
+        spawned_by_core: false,
         missile_time: 0.0,
         status_agg: Default::default(),
         mech_base_rotation: crate::network::units::steering::initial_base(spec.unit_type),
@@ -1108,7 +1107,7 @@ pub(crate) fn admit(
         || (reconstructor_recipe(t.block).is_some()
             && !accepts_upgrade(world, &t, unit.unit_type, true))
         || !unit_allowed_in_payloads(unit.unit_type)
-        || unit_spawned_by_core(unit.unit_type)
+        || unit.spawned_by_core
         || !within_entry_range(world, &unit, &t)
     {
         return false;
