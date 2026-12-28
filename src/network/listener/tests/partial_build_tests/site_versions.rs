@@ -10,7 +10,7 @@ use crate::{
     },
 };
 
-fn record(input: &[u8], rev: u8, size: i16, data: &mut Vec<u8>) {
+fn site_version_bytes(input: &[u8], rev: u8, size: i16, data: &mut Vec<u8>) {
     let mut tile = DynamicTile {
         block: 4 + size,
         position: ORIGIN,
@@ -68,7 +68,7 @@ fn construction_versions_preserve_each_fraction_and_distinguish_null_from_empty_
                         }
                     }
                 }
-                record(&input, rev, size, &mut data);
+                site_version_bytes(&input, rev, size, &mut data);
             }
         }
     }
