@@ -225,11 +225,30 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
                         LAccess::CameraY,
                         LAccess::CameraWidth,
                         LAccess::CameraHeight,
+                        LAccess::SelectedRotation,
+                        LAccess::ShootX,
+                        LAccess::ShootY,
+                        LAccess::Shooting,
+                        LAccess::BuildX,
+                        LAccess::BuildY,
+                        LAccess::Controlled,
+                        LAccess::Boosting,
+                        LAccess::Mining,
                     ] {
                         let SensorValue::Num(n) = view.unit_sensor(UNIT, item) else {
                             panic!("missing camera")
                         };
                         data.write_f(n as f32).unwrap();
+                    }
+                    for field in [LAccess::SelectedBlock, LAccess::Building, LAccess::Breaking] {
+                        use crate::logic::LObject;
+                        let key = match view.unit_sensor(UNIT, field) {
+                            SensorValue::Obj(LObject::Block(block)) => i32::from(block),
+                            SensorValue::Obj(LObject::Building(position)) => position,
+                            SensorValue::Obj(LObject::Null) => -1,
+                            value => panic!("unexpected {field:?} {value:?}"),
+                        };
+                        data.write_i(key).unwrap();
                     }
                 }
                 let u = w.enemies.get(&UNIT).unwrap().clone();
@@ -276,6 +295,33 @@ fn building_while_firing_respects_trigger_and_plans_when_motion_is_ignored() {
                 assert_eq!(&body[..2], 1_i16.to_be_bytes());
                 data.write_s((body.len() - 9) as i16).unwrap();
                 data.extend_from_slice(&body[9..]);
+            }
+            // A close cursor exercises the minimum aim distance. The
+            // sequence is current even while the body ID is out of date.
+            for (step, (dx, dy)) in [(1., 1.), (-1., 0.), (0., 0.), (-4., 2.), (0., -0.5)]
+                .into_iter()
+                .enumerate()
+            {
+                use crate::logic::{LAccess, SensorValue, WorldView};
+                let mut sample = input(481 + step as i32, block, breaking);
+                sample.snapshot_id = 481 + step as i32;
+                sample.unit_id = 42;
+                sample.mouse_x = player.x + dx;
+                sample.mouse_y = player.y + dy;
+                write_input(&mut data, &sample);
+                apply_controlled_client_snapshot(&mut player, &sample, &w, false, 50);
+                w.player_sessions.insert(player.unit_id, player.clone());
+                let view = WorldView {
+                    world: &w,
+                    processor_pos: 0,
+                    out: &NOOP,
+                };
+                for item in [LAccess::ShootX, LAccess::ShootY] {
+                    let SensorValue::Num(value) = view.unit_sensor(UNIT, item) else {
+                        panic!("missing aim")
+                    };
+                    data.write_f(value as f32).unwrap();
+                }
             }
             let actual = w.tiles.get(&SITE).map_or(0, |t| t.block);
             counts[7] += usize::from(actual == if breaking { 0 } else { block });

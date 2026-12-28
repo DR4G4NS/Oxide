@@ -975,7 +975,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_INPUT_FIXTURES", [
             "building_while_firing_respects_trigger_and_plans_when_motion_is_ignored",
             "p110_send_message2_uses_player_name_not_ip",
-        ], "CheckInputs", f"OK inputs build={target.build} cases=30 ticks=14400 accepted=8880 equal=270 ignored=720 shots=550 during=102 quiet=130 finished=30")
+        ], "CheckInputs", f"OK inputs build={target.build} cases=30 ticks=14400 accepted=8880 equal=270 ignored=720 shots=550 during=102 quiet=130 finished=30 playerSensors=230400 near=300 headlessPings=30")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "miner_flight_to_distant_and_nearby_ore_matches_entire_pickup_and_return_cycles",
         ], "CheckMinerFlight", f"OK miner flight build={target.build} ticks=46080 delivered=2390")

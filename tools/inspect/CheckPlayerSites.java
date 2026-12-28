@@ -3,6 +3,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import mindustry.Vars;
+import mindustry.logic.LAccess;
 import mindustry.ai.BlockIndexer;
 import mindustry.content.*;
 import mindustry.core.*;
@@ -103,6 +104,12 @@ public final class CheckPlayerSites {
             if(!breaking&&t==11&&mode==11)core.items.set(Vars.content.item(erekir?17:10),0);
             if(!breaking&&t==193&&(mode==5||mode==6||mode==11||mode==12))for(var item:Vars.content.items())core.items.set(item,500);
             body.updateBuildLogic();
+            compare("buildX",in.readInt(),(float)body.sense(LAccess.buildX));
+            compare("buildY",in.readInt(),(float)body.sense(LAccess.buildY));
+            for(var key:new LAccess[]{LAccess.building,LAccess.breaking}){
+                var obj=body.senseObject(key);
+                compare(key.name(),in.readInt(),obj instanceof mindustry.gen.Building b?b.pos():-1);
+            }
             if(t==1&&tile.block()!=(breaking?target:Blocks.air))started++;
             var b=tile.build instanceof ConstructBuild cb?cb:null;
             compare("block",in.readShort(),tile.block().id);

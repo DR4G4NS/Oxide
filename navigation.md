@@ -177,9 +177,13 @@ liquids and teams. `@config` on unit assemblers returns the selected unit
 in 160.9 and null in 160.5. Initial readings alone do not cover every
 consumer or production phase.
 
-* [CheckInputs](tools/inspect/CheckInputs.java) compares 57,600 camera
-  values across dropped, stale and duplicate client updates. The four
-  viewport fields are available only to privileged processors.
+* [CheckInputs](tools/inspect/CheckInputs.java) compares 230,400 player
+  sensor readings, including 57,600 privileged camera values, on duplicate,
+  missing and stale input. It also checks 300 close-range aim coordinates
+  and 30 headless pings. The weapon aim can differ from the cursor.
+  [CheckPlayerSites](tools/inspect/CheckPlayerSites.java) samples build
+  coordinates, building and breaking on 187,200 ticks. Core ships and
+  possessed builders both expose their current order while paused.
 * [CheckGrid](tools/inspect/CheckGrid.java) checks 403,200 power readings
   including partial demand, disabled batteries and changes of diode
   direction. The [meter](src/state/power.rs) reports the last completed

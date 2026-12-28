@@ -91,7 +91,7 @@ impl WorldView<'_> {
             VelocityX => num(unit.velocity_x * 60.0 / 8.0),
             VelocityY => num(unit.velocity_y * 60.0 / 8.0),
             CameraX | CameraY | CameraWidth | CameraHeight | ShootX | ShootY | Shooting | Name
-            | Mining | MineX | MineY => {
+            | Mining | MineX | MineY | SelectedBlock | SelectedRotation => {
                 let player = if standard.is_none() {
                     self.world.player_sessions.get(&id).map(|s| s.clone())
                 } else if matches!(unit.authority, UnitAuthority::Player { .. }) {
@@ -103,6 +103,10 @@ impl WorldView<'_> {
                     CameraX | CameraY | CameraWidth | CameraHeight => {
                         viewport(item, player.as_ref())
                     }
+                    SelectedRotation => num(player.map_or(0, |p| p.selection.rotation)),
+                    SelectedBlock => player
+                        .and_then(|p| p.selection.block)
+                        .map_or(NULL, |id| SensorValue::Obj(LObject::Block(id))),
                     Name => player.map_or(NULL, |p| SensorValue::Obj(LObject::Str(p.name))),
                     Shooting => num(player.map_or_else(
                         || {
@@ -123,7 +127,7 @@ impl WorldView<'_> {
                                     .get(&(false, id))
                                     .map_or((0.0, 0.0), |aim| *aim)
                             },
-                            |p| (p.mouse_x, p.mouse_y),
+                            |p| p.weapon_aim.unwrap_or((p.mouse_x, p.mouse_y)),
                         );
                         num(if item == ShootX { x } else { y } / 8.0)
                     }
@@ -145,13 +149,30 @@ impl WorldView<'_> {
                 }
             }
             BuildX | BuildY | Building | Breaking => {
-                let plan = unit.build_plans.first().filter(|_| unit.update_building);
+                // A paused queue is still visible until cleared or completed.
+                let plan = if standard.is_some() {
+                    unit.build_plans.first().map(|p| (p.position, p.breaking))
+                } else {
+                    self.world
+                        .strategy
+                        .player_plans
+                        .get(&id)
+                        .filter(|q| {
+                            q.body == id.into()
+                                && q.team == unit.team
+                                && unit.authority
+                                    == UnitAuthority::Player {
+                                        player_id: q.player,
+                                    }
+                        })
+                        .and_then(|q| q.plans.first().map(|p| (p.position, p.breaking)))
+                };
                 match item {
-                    BuildX => num(plan.map_or(-1, |p| p.position >> 16)),
-                    BuildY => num(plan.map_or(-1, |p| p.position as i16)),
+                    BuildX => num(plan.map_or(-1, |(pos, _)| pos >> 16)),
+                    BuildY => num(plan.map_or(-1, |(pos, _)| pos as i16)),
                     _ => plan
-                        .filter(|p| p.breaking == (item == Breaking))
-                        .and_then(|p| self.sensed_building(p.position))
+                        .filter(|(_, breaking)| *breaking == (item == Breaking))
+                        .and_then(|(pos, _)| self.sensed_building(pos))
                         .map_or(NULL, |tile| {
                             SensorValue::Obj(LObject::Building(tile.position))
                         }),
@@ -181,7 +202,6 @@ impl WorldView<'_> {
                 .first()
                 .filter(|(_, n)| *n > 0)
                 .map_or(NULL, |&(item, _)| SensorValue::Obj(LObject::Item(item))),
-            SelectedRotation => num(0),
             _ => NULL,
         }
     }

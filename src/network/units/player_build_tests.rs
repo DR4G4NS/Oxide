@@ -140,6 +140,24 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                         },
                     );
                 }
+                let body = builder
+                    .controlled_unit
+                    .standard_id()
+                    .unwrap_or(builder.unit_id);
+                if builder.controlled_unit == ControlledUnit::Core {
+                    let mut profile = super::respawn::fresh_profile(
+                        &world,
+                        1,
+                        builder.id,
+                        builder.unit_id,
+                        builder.uuid.clone(),
+                    );
+                    assert!(!profile.dead);
+                    profile.core_kind = Some(kind);
+                    profile.x = builder.x;
+                    profile.y = builder.y;
+                    world.players.insert(body, profile);
+                }
                 if breaking {
                     place(&world, CELL, target, 1);
                     world.tiles.get_mut(&CELL).unwrap().health *= 0.375;
@@ -166,6 +184,9 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                 for t in 1..=480 {
                     if t == 61 && mode == 8 {
                         builder.x = 480.;
+                        if let Some(mut p) = world.players.get_mut(&body) {
+                            p.x = builder.x;
+                        }
                         if let Some(mut u) = world.enemies.get_mut(&810) {
                             u.x = 480.;
                         }
@@ -197,6 +218,26 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                     }
                     simulate_constructions(&world, &NOOP, 1.);
                     simulate_breaks(&world, &NOOP, 1.);
+                    use crate::logic::{LAccess, LObject, SensorValue, WorldView};
+                    let view = WorldView {
+                        world: &world,
+                        processor_pos: 0,
+                        out: &NOOP,
+                    };
+                    for field in [
+                        LAccess::BuildX,
+                        LAccess::BuildY,
+                        LAccess::Building,
+                        LAccess::Breaking,
+                    ] {
+                        let value = match view.unit_sensor(body, field) {
+                            SensorValue::Num(n) => n as i32,
+                            SensorValue::Obj(LObject::Building(pos)) => pos,
+                            SensorValue::Obj(LObject::Null) => -1,
+                            result => panic!("{field:?}: {result:?}"),
+                        };
+                        data.write_i(value).unwrap();
+                    }
                     let tile = world.tiles.get(&CELL);
                     let block = tile.as_ref().map_or(0, |b| b.block);
                     let active = tile.as_ref().filter(|b| is_construct_block(b.block));
