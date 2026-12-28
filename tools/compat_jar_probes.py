@@ -1036,7 +1036,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckPhysics", f"OK physics build={target.build} ticks=500 bodies=53714")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "formations_match_collision_layers_compression_and_obstacle_rays",
-        ], "CheckFormation", f"OK command formations build={target.build} members=4938 clipped={1440 if args.previous else 1451}")
+        ], "CheckFormation", f"OK command formations build={target.build} members=4938 clipped={1440 if args.previous else 1451} descending=169 stopped=4938")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "logic_auto_path_uses_core_fields_and_wave_exclusion_radius",
             "boost_landing_respects_occupied_hitboxes_and_solid_ground",

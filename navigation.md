@@ -509,6 +509,12 @@ launches. Each missile leaves the fixture immediately after the probe
 records the launch tick, team and type. The target stays stationary.
 Run `cargo test --locked --lib native_falls_resume_position -- --test-threads=1`.
 
+[CheckFormation](tools/inspect/CheckFormation.java) assigns multi-packet
+waypoints to 4,938 members, including 169 aircraft with a restored controller.
+It measures the original and clipped positions and the next queued destination.
+The final stop command discards the queue and preserves both velocity
+components. Run `cargo test --locked --lib formation_tests -- --test-threads=1`.
+
 [CheckFieldResume](tools/inspect/CheckFieldResume.java) breaks the force
 fields of a Quasar, an Oct and a phase missile. The Oct carries another
 Quasar with a negative shield. Over 560 ticks after each of two loads,

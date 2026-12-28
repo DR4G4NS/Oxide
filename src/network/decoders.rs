@@ -13,6 +13,7 @@ use crate::network::combat::enemy::base_building_at;
 use crate::network::economy::default_unit_command;
 use crate::network::economy::payload::decode_constructor_recipe;
 use crate::network::protocol::*;
+use crate::network::units::formation::command_type;
 use crate::network::wire::frame_generated_packet;
 use crate::network::world::{
     BuildingCommand, DynamicWorld, PendingConnection, SessionPlayer, UnitOrder, UnitOrderTarget,
@@ -440,20 +441,6 @@ pub fn apply_command_units_for_team(
     request: &CommandUnitsRequest,
 ) -> bool {
     apply_player_commands(world, -1, actor_team, request)
-}
-
-/// All three InputHandler calls require an allied CommandAI. A native
-/// world read resets the transient dead flag even on a descending body.
-/// Its controller can still receive orders until the aircraft lands.
-fn command_type(world: &DynamicWorld, team: u8, id: i32) -> Option<i16> {
-    let allowed = |unit: &crate::network::world::EnemyUnit| {
-        (unit.team == team && crate::network::units::unit_command_ai_reachable(world, unit))
-            .then_some(unit.unit_type)
-    };
-    if let Some(unit) = world.enemies.get(&id) {
-        return allowed(&unit);
-    }
-    world.descending_controller(id).as_ref().and_then(allowed)
 }
 
 pub(crate) fn apply_player_commands(
@@ -997,10 +984,7 @@ pub fn apply_set_unit_stance_for_team(
                 crate::network::units::clear_order_active_target(&mut order);
                 order.queue.clear();
             }
-            if let Some(mut unit) = world.enemies.get_mut(unit_id) {
-                unit.velocity_x = 0.0;
-                unit.velocity_y = 0.0;
-            }
+            // clearCommands leaves inertia to the next movement and drag step.
             // P0-01: stop clears the command (`clearCommands`); Command
             // authority returns to the team default.
             crate::network::units::release_command_control(world, *unit_id);

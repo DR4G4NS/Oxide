@@ -135,7 +135,13 @@ fn compare(version: crate::compat_target::SimulationVersion) {
                 data.write_i(id).unwrap();
                 data.write_f(x).unwrap();
                 data.write_f(y).unwrap();
+                let falling = layout == 3 && j % 5 == 0;
+                if falling {
+                    world.enemies.get_mut(&id).unwrap().health = -1.;
+                }
+                data.write_bool(falling).unwrap();
             }
+            crate::network::combat::restore_falls(&world, None);
             let chunks = ids.chunks(96);
             data.write_i(chunks.len() as i32).unwrap();
             for (i, chunk) in chunks.enumerate() {
@@ -166,8 +172,13 @@ fn compare(version: crate::compat_target::SimulationVersion) {
                     (order.target_x, order.target_y),
                     (Some(156.5), Some(151.25))
                 );
-                let layer =
-                    crate::network::combat::unit_collision_layer(&world.enemies.get(&id).unwrap());
+                let hull = world
+                    .enemies
+                    .get(&id)
+                    .map(|u| u.clone())
+                    .or_else(|| world.descending_controller(id))
+                    .unwrap();
+                let layer = crate::network::combat::unit_collision_layer(&hull);
                 data.write_b(layer).unwrap();
                 queued.unit_ids = vec![id];
                 assert!(apply_player_commands(&world, 7, 1, &queued));
@@ -189,6 +200,42 @@ fn compare(version: crate::compat_target::SimulationVersion) {
                 ] {
                     data.write_f(value).unwrap();
                 }
+                queued.pos_x = 222.;
+                assert!(apply_player_commands(&world, 7, 1, &queued));
+                queued.pos_x = 123.5;
+                assert_eq!(world.unit_orders.get(&id).unwrap().queue.len(), 1);
+                if let Some(mut u) = world.enemies.get_mut(&id) {
+                    u.velocity_x = 0.625;
+                    u.velocity_y = -0.375;
+                }
+                assert!(crate::network::decoders::apply_set_unit_stance(
+                    &world,
+                    &[id],
+                    0,
+                    id % 2 == 0
+                ));
+                let stopped = world.unit_orders.get(&id).unwrap();
+                assert!(stopped.queue.is_empty() && !unit_order_has_active_rts_target(&stopped));
+                assert!(!world.game_state.extras.formation_slots.contains_key(&id));
+                drop(stopped);
+                let velocity = world
+                    .enemies
+                    .get(&id)
+                    .map(|u| (u.velocity_x, u.velocity_y))
+                    .unwrap_or_else(|| {
+                        let u = world.descending_controller(id).unwrap();
+                        (u.velocity_x, u.velocity_y)
+                    });
+                assert_eq!(
+                    velocity,
+                    if hull.health > 0. {
+                        (0.625, -0.375)
+                    } else {
+                        (0., 0.)
+                    }
+                );
+                data.write_f(velocity.0).unwrap();
+                data.write_f(velocity.1).unwrap();
             }
         }
     }

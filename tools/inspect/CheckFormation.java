@@ -12,7 +12,7 @@ import mindustry.world.Tile;
 
 /** Compare complete multi-packet orders through the original InputHandler. */
 public final class CheckFormation {
-    static int count, clipped;
+    static int count, clipped, descending;
     static void trace(DataInputStream in,Player player) throws Exception {
         int floor=in.readShort();
         boolean obstacles=in.readBoolean();
@@ -28,6 +28,10 @@ public final class CheckFormation {
             units[i]=u;
             u.id=in.readInt();
             u.set(in.readFloat(),in.readFloat());
+            if(in.readBoolean()){
+                u.health=-1f;
+                descending++;
+            }
             Groups.unit.add(u);
         }
         int groups=in.readInt();
@@ -60,6 +64,14 @@ public final class CheckFormation {
             finish.invoke(ai);
             CheckTerrain.equal(at+" queued x",in.readFloat(),ai.group.positions[k]);
             CheckTerrain.equal(at+" queued y",in.readFloat(),ai.group.positions[k+1]);
+            InputHandler.commandUnits(player,new int[]{u.id},null,null,new Vec2(222f,120.25f),true,true);
+            if(ai.commandQueue.size!=1)throw new AssertionError(at+" missing queue");
+            if(u.health>0)u.vel.set(.625f,-.375f);
+            InputHandler.setUnitStance(player,new int[]{u.id},mindustry.ai.UnitStance.stop,u.id%2==0);
+            if(ai.commandQueue.any()||ai.targetPos!=null||ai.attackTarget!=null)
+                throw new AssertionError(at+" retained order");
+            CheckTerrain.equal(at+" stopped vx",in.readFloat(),u.vel.x);
+            CheckTerrain.equal(at+" stopped vy",in.readFloat(),u.vel.y);
             count++;
             Groups.unit.remove(u);
         }
@@ -76,6 +88,6 @@ public final class CheckFormation {
         }finally{
             Vars.mainExecutor.shutdownNow();
         }
-        System.out.println("OK command formations build="+Version.buildString()+" members="+count+" clipped="+clipped);
+        System.out.println("OK command formations build="+Version.buildString()+" members="+count+" clipped="+clipped+" descending="+descending+" stopped="+count);
     }
 }
