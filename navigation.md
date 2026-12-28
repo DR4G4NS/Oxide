@@ -595,12 +595,51 @@ each vanilla planet. Run `python3 tools/smoke/smoke_rules.py` for real client
 joins, hot edits, discovery, reconnects, a saved world and a fresh match with
 the same administration data.
 
+### The 25 additional rule fields
+
+The 93 original operator fields and these 25 share one path through
+[`WaveRules`](src/network/units/rules.rs), [metadata validation](src/network/units/rules/metadata.rs)
+and [live edits](src/network/runtime.rs). This table names the consumer
+of each additional field. The server preserves the presentation settings
+so joining clients and reconnecting clients see the same values.
+
+| Fields | Server and client behaviour |
+|---|---|
+| `pvpAutoPause` | The server counts confirmed teams before advancing the PvP clock. |
+| `allowLogicData` | Changes assembly of the privileged processor instruction described below. |
+| `planet`, `sector` | Select the rules context and sector-dependent simulation. Managed campaign travel owns both while active. |
+| `mission` | A world processor can update the saved text that the HUD displays. |
+| `modeName` | Discovery advertises the override. It leaves the effective game mode intact. |
+| `researched` | Unlock hints for joining clients. Campaign progress supplies these names and controls spending separately. |
+| `tags` | String metadata preserved independently of the map file's tags. |
+| `schematicsAllowed` | The client’s schematics dialog checks this flag. Ordinary build plans still undergo server validation. |
+| `hideSpawns`, `showOtherTeamPings` | Client minimap and ping drawing. Spawn selection and server ping handling continue. |
+| `dynamicColor`, `staticColor`, `cloudColor` | Client fog, minimap and launch rendering. The server still computes visibility. |
+| `alwaysPlayMusic`, `disableMusic`, `ambientMusic`, `darkMusic` | Client soundtrack selection. |
+| `backgroundOffsetX`, `backgroundOffsetY`, `backgroundScl`, `backgroundSpeed`, `backgroundTexture`, `customBackgroundCallback`, `planetBackground` | Renderer parameters and the name of a client callback. The server executes no callback. |
+
+Removing an override deletes it from the administration file. As in
+`ServerControl.rules`, the running match retains the value until the next
+play. A rejected edit leaves both the live rules and persisted overrides intact.
+
+### Processor instructions without a server-side effect
+
 `CheckLiveRules` also executes [processor messages](src/logic/tests/messages.rs)
 with and without privileges. In headless play, mission text is authoritative.
 HUD notifications consume the buffer. The hidden `clientdata` instruction has
 no vanilla server channel handler, but `allowLogicData` changes the compiled
 instruction count for world processors. [ExportLogicIcons](tools/inspect/ExportLogicIcons.java)
 prints the headless name-to-code-point table for mission strings.
+
+For `cutscene` and `playmusic`, the official executor returns immediately
+in headless mode. `effect` reaches the headless check in `Effect.shouldCreate`.
+`playsound` reaches Arc's uninitialized audio check. These operations still
+take instruction slots and allocate operands in source order.
+[CheckProcessors](tools/inspect/CheckProcessors.java) compares the resulting
+variable indices, including reads and synchronization after these operations.
+A compiler diagnostic for an unknown or malformed statement is a separate
+case. [CheckLogicSource](tools/inspect/CheckLogicSource.java) compares
+source rejection and execution for the programs in the fixture.
 
 - [world_stream.rs](src/engine/world_stream.rs): `inspect_metadata` reads the
   compressed stream; `replace_rules` patches its Rules document.
