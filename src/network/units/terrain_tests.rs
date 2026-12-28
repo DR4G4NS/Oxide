@@ -609,6 +609,7 @@ fn run_flow(logic: bool) {
             let mut done = false;
             let duration = if logic { 540 } else { 840 };
             data.write_i(duration).unwrap();
+            crate::network::buildings::construction::index_world(&mut world);
             for tick in 1..=duration {
                 world
                     .game_state

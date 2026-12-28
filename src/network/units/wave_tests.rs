@@ -193,6 +193,7 @@ fn compare(version: SimulationVersion) {
                 .set_seed(4810);
             let mut frames = Vec::new();
             let mut duration = 0;
+            crate::network::buildings::construction::index_world(&mut world);
             for tick in 1..=480 {
                 *world.game_state.simulation_time.write() = 1000. + tick as f32;
                 world

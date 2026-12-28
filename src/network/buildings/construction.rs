@@ -1122,6 +1122,15 @@ pub(crate) fn block_footprint_in(
     Some(positions)
 }
 
+/// Publish map geometry after decoding the starting buildings and applying
+/// any checkpoint. The live registry may then lose or replace map origins.
+pub(crate) fn index_world(world: &mut DynamicWorld) {
+    world.strategy.base_origins = Some(crate::network::combat::enemy::base_origins(
+        &world.base_building_templates,
+    ));
+    rebuild_footprints(world);
+}
+
 /// Publish a complete origin index before simulating any building. Keep
 /// deletions separate since they hide the original map but do not occupy
 /// a placement site. A checkpoint load can temporarily leave the index

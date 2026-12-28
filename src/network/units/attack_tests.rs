@@ -137,6 +137,7 @@ fn compare(version: SimulationVersion, automatic: bool) {
             }
             let duration = if automatic { 480 } else { 600 };
             data.write_i(duration).unwrap();
+            crate::network::buildings::construction::index_world(&mut world);
             for tick in 1..=duration {
                 *world.game_state.simulation_time.write() = 1000. + tick as f32;
                 world

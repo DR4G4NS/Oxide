@@ -71,7 +71,7 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
     for breaking in [false, true] {
         for kind in KINDS {
             for mode in 0..13 {
-                let world = Arc::new(builder_world());
+                let mut world = Arc::new(builder_world());
                 let mut builder = session(7);
                 let erekir = matches!(kind, 58..=60);
                 let core = match kind {
@@ -181,6 +181,9 @@ fn player_build_speeds_material_stalls_and_ranges_use_the_live_builder() {
                 };
                 data.write_s(kind).unwrap();
                 data.write_b(mode | if breaking { 128 } else { 0 }).unwrap();
+                crate::network::buildings::construction::index_world(
+                    Arc::get_mut(&mut world).unwrap(),
+                );
                 for t in 1..=480 {
                     if t == 61 && mode == 8 {
                         builder.x = 480.;

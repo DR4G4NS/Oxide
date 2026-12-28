@@ -136,6 +136,7 @@ fn trace(
         }
         ids.push(id);
     }
+    crate::network::buildings::construction::index_world(&mut w);
     w.game_state.extras.destruction.lock().rand.set_seed(1123);
     let mut elapsed = 1000f64;
     // A short cycle with a slow frame followed by catch-up frames.
