@@ -2,6 +2,9 @@
 //! of the map stream. Every user of a sector sees the same planetary
 //! coordinates, even after the original sector is captured or lost.
 mod border;
+mod deposits;
+mod finish;
+mod rooms;
 mod terrain;
 #[cfg(test)]
 mod tests;
@@ -15,7 +18,7 @@ pub(crate) struct Region {
     pub(crate) size: i32,
     sides: i32,
     rotation: f32,
-    threat: f32,
+    pub(crate) threat: f32,
     center: [f32; 3],
     right: [f32; 3],
     top: [f32; 3],
@@ -127,5 +130,39 @@ impl Landscape {
         // The planet generator projects these local offsets directly.
         let p = self.area.project(x, y).map(|v| v * 5.);
         sample3(self.seed, octaves, falloff, scale.recip(), p)
+    }
+}
+
+impl Landscape {
+    /// The observer is empty in a live game. Differential tests inspect
+    /// every intermediate layer and the state of the private RNG.
+    fn shape(&mut self, mut observe: impl FnMut(&Self)) -> (rooms::Layout, Vec<u8>) {
+        self.initial();
+        self.smooth(4);
+        self.distort(10., 12.);
+        let border: Vec<_> = (0..self.tiles.len())
+            .map(|i| {
+                let (x, y) = self.point(i);
+                self.area.darkness(x, y).min(255) as u8
+            })
+            .collect();
+        let layout = self.rooms(&border);
+
+        observe(self);
+        self.distort(10., 6.);
+        observe(self);
+        self.deposits(&layout);
+        observe(self);
+        self.seal(&border);
+        observe(self);
+        self.filter();
+        observe(self);
+        self.close_caves(layout.spawn);
+        observe(self);
+        self.panels();
+        observe(self);
+        self.dress(&layout);
+        observe(self);
+        (layout, border)
     }
 }

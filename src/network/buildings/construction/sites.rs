@@ -92,10 +92,24 @@ pub(crate) fn visible(world: &DynamicWorld, team: u8, block: i16) -> bool {
 }
 
 pub(crate) fn dark(world: &DynamicWorld, rules: &WaveRules, key: i32) -> bool {
+    let (x, y) = coords(key);
+    // Numbered sectors blend a polygonal rim independently of the
+    // rectangular map limit, even when borderDarkness is disabled.
+    if let Some(region) = rules
+        .details
+        .sector
+        .as_deref()
+        .and_then(|name| name.strip_prefix("serpulo-"))
+        .and_then(|s| s.parse::<u16>().ok())
+        .and_then(crate::engine::serpulo::region)
+    {
+        if region.rim_at(x, y, world.width, world.height) >= 3 {
+            return true;
+        }
+    }
     if !rules.border_darkness {
         return false;
     }
-    let (x, y) = coords(key);
     let (ox, oy, w, h) = if rules.limit_map_area {
         (
             rules.limit_x,

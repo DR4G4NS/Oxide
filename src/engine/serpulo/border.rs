@@ -47,8 +47,12 @@ fn polar(angle: f32, length: f32) -> (f32, f32) {
 
 impl Region {
     pub(crate) fn rim(&self, x: i32, y: i32) -> i32 {
+        self.rim_at(x, y, self.size, self.size)
+    }
+
+    pub(crate) fn rim_at(&self, x: i32, y: i32, width: i32, height: i32) -> i32 {
         let half = self.size / 2;
-        let (u, v) = ((x - half) as f32, (y - half) as f32);
+        let (u, v) = ((x - width / 2) as f32, (y - height / 2) as f32);
         let offset = self.rotation + 90.;
         let angle = arc_angle(-u, -v) + offset;
         let step = 360. / self.sides as f32;

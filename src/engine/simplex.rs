@@ -123,3 +123,18 @@ pub(crate) fn sample3(
     }
     (total / normalization) as f32
 }
+
+pub(crate) fn sample2(seed: i32, octaves: u32, falloff: f32, scale: f32, x: f64, y: f64) -> f32 {
+    let mut frequency = f64::from(scale);
+    let mut weight = 1.;
+    let mut sum = 0.;
+    let mut total = 0.;
+    for _ in 0..octaves {
+        let n = simplex_raw2d_seeded(seed, frequency * x, frequency * y);
+        sum += (1. + n) * 0.5 * weight;
+        total += weight;
+        weight *= f64::from(falloff);
+        frequency *= 2.;
+    }
+    (sum / total) as f32
+}

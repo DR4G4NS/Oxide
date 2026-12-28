@@ -557,6 +557,23 @@ the [numerical tables](src/engine/serpulo/) with
 `InspectGeography sectors`, `biomes`, `floors` and `borders` against each
 pinned JAR. The simplex implementation is shared with logic and map filters.
 
+The landscape shard runs [CheckLandscape](tools/inspect/CheckLandscape.java)
+on sectors 1, 12, 32, 93, 152, 153 and 218. The eight checkpoints cover
+land passages, two naval layouts, distortion, rivers and mineral patches,
+the border, the median filter, inaccessible caves, panels and vegetation.
+Each checks both RNG words and every floor, block and overlay, totalling
+9,731,200 cells. Numbered sector edges also apply to construction when
+`borderDarkness` is off.
+
+Both profiles assign every Serpulo attack base to a preset. The 194
+remaining sectors are survival maps. [CheckSectorWaves](tools/inspect/CheckSectorWaves.java)
+also exercises the other five combinations of naval, air-only and attack
+waves on each of these seeds. It compares 102,112 groups through the
+official Rules JSON reader and their counts and shields over 17,460 waves.
+[CheckBaseParts](tools/inspect/CheckBaseParts.java) loads the 168 designs
+used by runtime base builders and 42 additional map designs from the
+operator's local JAR. Five rotations yield 83,920 building comparisons.
+
 ### Campaign clients
 
 The current and previous client groups run

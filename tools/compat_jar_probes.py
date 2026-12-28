@@ -24,7 +24,7 @@ FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "official-159.7"
 INSPECT = REPO_ROOT / "tools" / "inspect"
 TOOLS_CLASSES = REPO_ROOT / "target" / "tools-classes"
 FIXTURE_SHARDS = ("fixtures-1", "fixtures-2", "fixtures-3", "fixtures-4")
-SHARDS = ("tables", "maps", "terrain", "geography", *FIXTURE_SHARDS)
+SHARDS = ("tables", "maps", "terrain", "geography", "landscape", *FIXTURE_SHARDS)
 
 
 def fail(msg: str) -> None:
@@ -96,7 +96,7 @@ def check_fixture(jar: Path, directory: Path, env_key: str, tests: list[str],
         editions.append(("server", server))
     # Keep the all-map replay bounded even on hosts where the JVM sizes
     # its heap for physical RAM instead of the container's memory quota.
-    options = ["-Xmx1250m"] if probe in {"CheckCatalog", "CheckFilters", "CheckGeography"} else []
+    options = ["-Xmx1250m"] if probe in {"CheckCatalog", "CheckFilters", "CheckGeography", "CheckLandscape"} else []
     for edition, artifact in editions:
         checked = subprocess.run(
             ["java", *options, "-cp", f"{artifact}{os.pathsep}{TOOLS_CLASSES}", probe, str(directory)],
@@ -317,7 +317,10 @@ def check_fixtures(jar_path, target, args, server) -> None:
 
     def fixture_probe(jar, directory, key, tests, probe, marker, **kwargs):
         nonlocal selected
-        group = {"CheckCatalog": "maps", "CheckFilters": "terrain", "CheckGeography": "geography"}.get(probe) or next(groups)
+        group = {
+            "CheckCatalog": "maps", "CheckFilters": "terrain",
+            "CheckGeography": "geography", "CheckLandscape": "landscape",
+        }.get(probe) or next(groups)
         if args.shard is None or args.shard == group:
             check_fixture(jar, directory, key, tests, probe, marker, server=server, **kwargs)
             selected += 1
@@ -349,6 +352,12 @@ def check_fixtures(jar_path, target, args, server) -> None:
         fixture_probe(jar_path, tmp_path, "OXIDE_GEOGRAPHY_FIXTURES", [
             "numbered_sector_geography_matches_projection_darkness_and_terrain_passes",
         ], "CheckGeography", f"OK geography build={target.build} sectors=194 samples=32786 tiles=3068400")
+        fixture_probe(jar_path, tmp_path, "OXIDE_LANDSCAPE_FIXTURES", [
+            "room_layouts_and_resources_follow_the_sector_seed",
+        ], "CheckLandscape", f"OK landscape build={target.build} sectors=7 layers=56 tiles=9731200")
+        fixture_probe(jar_path, tmp_path, "OXIDE_SECTOR_WAVES", [
+            "sector_wave_bands_keep_negative_starts_bosses_and_air_only_draws",
+        ], "CheckSectorWaves", f"OK sector waves build={target.build} cases=1164 bands=102112 waves=17460")
         fixture_probe(jar_path, tmp_path, "OXIDE_GENERATION_FIXTURES", [
             "map_logic_interleaves_terrain_filters_and_runs_without_a_processor",
         ], "CheckMapScripts", f"OK map scripts build={target.build} cases=6 cells=6144")

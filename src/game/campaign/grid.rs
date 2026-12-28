@@ -7,7 +7,7 @@ pub(crate) struct Cell {
     pub id: &'static str,
     pub planet: &'static str,
     pub(super) index: u16,
-    pub(super) position: [f32; 3],
+    pub(crate) position: [f32; 3],
     pub enemy: bool,
     pub neighbors: Vec<String>,
 }

@@ -418,3 +418,20 @@ fn block_limit_rechecked_at_construct_finish() {
     );
     assert_eq!(live_team_building_count(&world, 1, block), 2);
 }
+
+#[test]
+fn polygon_blocks_construction_outside_numbered_sectors_even_without_border_darkness() {
+    use crate::network::buildings::construction::sites::dark;
+    let mut world = block_limit_world();
+    world.width = 334;
+    world.height = 334;
+    let mut r = world.wave_rules.write();
+    r.details.sector = Some("serpulo-1".into());
+    r.border_darkness = false;
+    assert!(dark(&world, &r, 5 << 16 | 5));
+    assert!(!dark(&world, &r, 167 << 16 | 167));
+    r.details.sector = Some("serpulo-170".into());
+    assert!(!dark(&world, &r, 5 << 16 | 5));
+    r.border_darkness = true;
+    assert!(dark(&world, &r, 5));
+}

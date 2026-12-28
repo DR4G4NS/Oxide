@@ -15,19 +15,14 @@ impl Noise {
     pub(super) fn sample(&self, seed: i32, x: f32, y: f32) -> f32 {
         let y = f64::from(y + x * self.tilt + 10.);
         let x = f64::from(x + 10.);
-        let mut frequency = f64::from(self.scale.recip());
-        let mut weight = 1.;
-        let mut sum = 0.;
-        let mut total = 0.;
-        for _ in 0..self.octaves.ceil() as u32 {
-            let n =
-                crate::engine::simplex::simplex_raw2d_seeded(seed, frequency * x, frequency * y);
-            sum += (1. + n) * 0.5 * weight;
-            total += weight;
-            weight *= f64::from(self.falloff);
-            frequency *= 2.;
-        }
-        (sum / total) as f32
+        crate::engine::simplex::sample2(
+            seed,
+            self.octaves.ceil() as u32,
+            self.falloff,
+            self.scale.recip(),
+            x,
+            y,
+        )
     }
 }
 

@@ -3,6 +3,7 @@
 
 mod metadata;
 pub(crate) mod objectives;
+pub(crate) mod procedural;
 mod spawns;
 use crate::network::combat::enemy::spawn_wave;
 use crate::network::world::*;

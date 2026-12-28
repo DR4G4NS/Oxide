@@ -46,6 +46,7 @@ public final class CheckGeography extends SerpuloPlanetGenerator {
         planet.updateBaseCoverage();
         for (var part : planet.sectors) {
             if (part.preset != null) continue;
+            if (part.hasEnemyBase()) throw new AssertionError("unexpected procedural base "+part.id);
             sector = Vars.state.rules.sector = part;
             int size = part.getSize();
             compare("id",part.id,0,0,part.id);
