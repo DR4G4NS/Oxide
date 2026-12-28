@@ -1,5 +1,6 @@
 //! Host-owned progress is opt-in and scoped to a checkpoint. Ordinary maps
 //! can use Rules.sector or Rules.researched without granting technologies.
+mod invasions;
 pub(crate) mod ruins;
 pub(crate) mod settings;
 use crate::{
@@ -36,6 +37,14 @@ pub(crate) fn core_size(w: &DynamicWorld, team: u8) -> u8 {
         .unwrap_or(0)
 }
 
+pub(crate) fn has_spawns(w: &DynamicWorld) -> bool {
+    // Attack maps also keep cores in enemy_spawns. An invasion requires a real marker.
+    w.enemy_spawns
+        .read()
+        .iter()
+        .any(|&(x, y)| crate::network::combat::overlay_at_tile(w, x.into(), y.into()) == 1)
+}
+
 /// Update the departing sector from the final frame, including the shared
 /// item module. This copy can be discarded if the next map fails to load.
 pub(crate) fn snapshot(w: &DynamicWorld) -> Campaign {
@@ -50,6 +59,8 @@ pub(crate) fn snapshot(w: &DynamicWorld) -> Campaign {
         base.wave = w.game_state.wave.load(Ordering::Relaxed);
         base.waves = rules.waves_enabled;
         base.attack = rules.attack_mode;
+        base.win_wave = rules.win_wave;
+        base.has_spawns = has_spawns(w);
         drop(rules);
         if !base.has_core
             || w.game_state.game_over.load(Ordering::Acquire)
@@ -119,8 +130,11 @@ pub(crate) fn advance(w: &DynamicWorld, dt: f32) -> bool {
     if campaign.active.is_none() {
         return false;
     }
-    let incoming = campaign.advance(dt);
+    let (incoming, due) = campaign.advance(dt);
     drop(campaign);
+    if due {
+        invasions::turn(w);
+    }
     if incoming.iter().any(|n| *n != 0) {
         let team = w.wave_rules.read().default_team;
         let cap = core_item_capacity(w, team);
@@ -231,9 +245,9 @@ pub(crate) fn command(
         for (key, base) in &campaign.bases {
             let _ = write!(
                 text,
-                "\n{key} core={} captured={} captures={} losses={} wave={} destination={} from={} attempts={} core_size={} hostile_neighbors={} items={:?}",
+                "\n{key} core={} captured={} captures={} losses={} wave={} destination={} from={} attempts={} core_size={} hostile_neighbors={} items={:?} invaded={} minutes={} win_wave={}",
                 base.has_core, base.captured(), base.captures, base.losses, base.wave,
-                base.destination.as_deref().unwrap_or("none"), base.launched_from.as_deref().unwrap_or("none"), base.attempts, base.core_size, campaign.enemy_neighbors(key),base.items
+                base.destination.as_deref().unwrap_or("none"), base.launched_from.as_deref().unwrap_or("none"), base.attempts, base.core_size, campaign.enemy_neighbors(key),base.items, base.invaded, base.minutes_captured, base.win_wave
             );
             if base.destination.is_some() {
                 let _ = write!(text, " per_second={:?}", base.freight.exports());

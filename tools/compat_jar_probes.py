@@ -727,7 +727,7 @@ def check_fixtures(jar_path, target, args, server) -> None:
         ], "CheckOverlap", f"OK overlapping fields build={target.build} layouts=4 ticks=5760 bodies=126720 healed=1044 shielded=7182 boosted=72482 reloads=72388 clocks=86400 repairs=34560")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "sector_shipments_redirect_in_flight_and_share_import_timers_between_pads",
-        ], "CheckShipping", f"OK freight build={target.build} ticks=12120 bodies=20760 syncs=172 exported=800 arrivals=7 turns=12 visibility=16")
+        ], "CheckShipping", f"OK freight build={target.build} ticks=12120 bodies=20760 syncs=172 exported=800 arrivals=7 turns=12 visibility=16 campaignTurns=420 invasions=23 live=5")
         fixture_probe(jar_path, tmp_path, "OXIDE_BUILDING_FIXTURES", [
             "launch_pads_and_landing_pads_run_independent_supply_and_cooldown_cycles",
         ], "CheckPads", f"OK transit pads build={target.build} ticks=8640 bodies=25920 launches=10 arrivals=28 delivered=2616")

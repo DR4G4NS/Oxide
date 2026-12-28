@@ -355,6 +355,12 @@ modes of Serpulo freight and reloads JSON during flight and at a turn boundary.
 Twelve turns cover production, shortages, storage ceilings, frozen bases and
 the other planet. The [sector balances](src/state/campaign/shipping.rs) and
 [pad queue](src/network/buildings/landing/shipping.rs) have separate owners.
+The same fixture runs 420 more universe turns over nine sectors.
+[Invasions](src/network/simulation/campaign/invasions.rs) use the sector grid,
+a 20-minute grace period and the shared RNG. All four JARs report 23
+attacks, including five live rule changes. Run
+`cargo test --locked --lib invaded_archive -- --test-threads=1` to check the
+archived map, its new victory threshold and a second capture on both profiles.
 
 Run `cargo test --locked --lib -- campaign:: --test-threads=1` for both
 profiles' [sector transitions and archive failures](src/network/wire/bootstrap/campaign/tests.rs)

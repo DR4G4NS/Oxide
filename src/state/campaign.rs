@@ -36,6 +36,10 @@ pub(crate) struct Base {
     pub captures: u32,
     pub losses: u32,
     pub wave: u32,
+    pub win_wave: i32,
+    pub has_spawns: bool,
+    pub minutes_captured: u32,
+    pub invaded: bool,
     pub waves: bool,
     pub attack: bool,
     pub capacity: i32,
@@ -54,6 +58,7 @@ impl Base {
             self.captures = self.captures.saturating_add(1);
         }
         self.was_captured = true;
+        self.invaded = false;
         self.waves = false;
         self.attack = false;
     }
@@ -63,6 +68,8 @@ impl Base {
             self.losses = self.losses.saturating_add(1);
         }
         self.has_core = false;
+        self.invaded = false;
+        self.minutes_captured = 0;
         self.core_size = 0;
         self.items.fill(0);
         self.capacity = 0;

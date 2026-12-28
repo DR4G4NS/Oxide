@@ -179,6 +179,58 @@ public final class CheckShipping {
         }
     }
 
+    static int attacks, updates;
+
+    static void invasions(DataInputStream in) throws Exception {
+        init();
+        var saves = CheckResearchView.saves();
+        for(var site:Planets.serpulo.sectors) site.save=null;
+        var ids=new String[]{"serpulo-27","serpulo-0","serpulo-13","serpulo-263","serpulo-54",
+            "serpulo-75","serpulo-1","serpulo-170","erekir-10"};
+        var sites=new Sector[ids.length];
+        for(int i=0;i<sites.length;i++){
+            var site=sites[i]=CheckCampaign.sector(ids[i]);
+            site.save=saves.new SaveSlot(new arc.files.Fi("unused.msav"));
+            site.info=new SectorInfo();
+            site.info.hasCore=true;
+            site.info.hasSpawns=i!=6;
+            site.info.waves=site.info.attack=false;
+            site.info.wave=15+i*3;
+            site.info.winWave=30-i;
+        }
+        var game=Vars.state;
+        game.rules.sector=sites[0];
+        game.rules.waves=game.rules.attackMode=false;
+        game.wave=15;
+        game.rules.winWave=30;
+        Events.on(EventType.SectorInvasionEvent.class,event->attacks++);
+        arc.math.Mathf.rand.setSeed(90112);
+        for(tick=1;tick<=420;tick++){
+            Planets.serpulo.campaignRules.sectorInvasion=tick<111||tick>149;
+            if(tick%60==1){
+                for(var site:sites) if(site.isAttacked()){
+                    if(site.isBeingPlayed()){
+                        game.wave=site.info.winWave=game.rules.winWave;
+                        game.rules.waves=false;
+                    }
+                    site.info.wave=site.info.winWave;
+                    site.info.waves=false;
+                }
+            }
+            int previous=updates;
+            Vars.universe.runTurn();
+            eq("live rules",in.readBoolean()?1:0,updates-previous);
+            for(var site:sites){
+                boolean active=site.isBeingPlayed();
+                eq(site+" minutes",in.readInt(),(int)site.info.minutesCaptured);
+                eq(site+" goal",in.readInt(),active?game.rules.winWave:site.info.winWave);
+                eq(site+" waves",in.readBoolean()?1:0,(active?game.rules.waves:site.info.waves)?1:0);
+                eq(site+" attack",in.readBoolean()?1:0,(active?game.rules.attackMode:site.info.attack)?1:0);
+            }
+            eq("rng",Float.floatToIntBits(in.readFloat()),Float.floatToIntBits(arc.math.Mathf.rand.nextFloat()));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         var folder=Path.of(args[0]);
         CheckRoundState.init(folder);
@@ -188,6 +240,10 @@ public final class CheckShipping {
             public boolean server(){return true;}
             public boolean client(){return false;}
             public void send(Object message,boolean reliable){
+                if(message instanceof SetRulesCallPacket){
+                    if(!reliable) throw new AssertionError("unreliable invasion");
+                    updates++;
+                }
                 if(message instanceof LandingPadLandedCallPacket packet){
                     if(landing!=-1)throw new AssertionError("duplicate landing");
                     landing=packet.tile.pos();
@@ -203,9 +259,10 @@ public final class CheckShipping {
                 land(in);
                 turns(in);
             }
+            invasions(in);
             if(in.read()!=-1)throw new AssertionError("trailing freight data");
         }
         System.out.println("OK freight build="+Version.buildString()+" ticks="+ticks+" bodies="+bodies+
-            " syncs="+syncs+" exported="+exports+" arrivals="+calls+" turns=12 visibility=16");
+            " syncs="+syncs+" exported="+exports+" arrivals="+calls+" turns=12 visibility=16 campaignTurns=420 invasions="+attacks+" live="+updates);
     }
 }

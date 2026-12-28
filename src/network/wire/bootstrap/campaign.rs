@@ -311,6 +311,13 @@ pub(super) fn transition(
     };
     let planet = playable(&id).unwrap().0;
     let options = campaign.settings_for(planet);
+    if resume && campaign.bases[&id].invaded {
+        // The on-disk map predates the off-world attack.
+        let mut rules = world.wave_rules.write();
+        rules.waves_enabled = true;
+        rules.attack_mode = false;
+        rules.win_wave = campaign.bases[&id].win_wave;
+    }
     let swapped = progress::settings::apply(&mut world.wave_rules.write(), planet, options);
     if swapped {
         let enemy = world.wave_rules.read().wave_team;
@@ -356,6 +363,8 @@ pub(super) fn transition(
     base.has_core = true;
     base.core_size = progress::core_size(world, team);
     base.attack = rules.attack_mode;
+    base.win_wave = rules.win_wave;
+    base.has_spawns = progress::has_spawns(world);
     base.waves = rules.waves_enabled;
     base.wave = if resume {
         world.game_state.wave.load(Ordering::Relaxed)

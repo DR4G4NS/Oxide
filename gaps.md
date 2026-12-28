@@ -29,8 +29,7 @@ Oxide JSON checkpoints retain the actual ordered list and per-item cursors.
 ### Campaign transitions
 
 [Managed sectors](src/network/wire/bootstrap/campaign.rs) use supplied maps.
-Procedural terrain generation and optional sector invasions still need
-coverage. [Launch routes](tools/inspect/CheckRoutes.java) use the vanilla
+Procedural terrain generation remains open. [Launch routes](tools/inspect/CheckRoutes.java) use the vanilla
 grid for eligibility. Only presets with a supplied map can receive a paid
 launch. An administrator may supply a map to `campaign play` directly. [Custom launch tests](tools/inspect/CheckLaunch.java)
 cover MSCH v1 with remapped item IDs, a sorter and a conveyor. Processor

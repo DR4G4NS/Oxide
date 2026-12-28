@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::Result};
 
 const WINDOW: usize = 60;
-const TURN: f32 = 7200.;
+pub(crate) const TURN: f32 = 7200.;
 const CORE: usize = 0;
 const MADE: usize = 1;
 const SENT: usize = 2;
@@ -263,9 +263,9 @@ impl Campaign {
 
     /// Sample the previous frame before advancing time. Payloads already
     /// in the entity group expire before this frame's buildings update.
-    pub fn advance(&mut self, dt: f32) -> Stock {
+    pub fn advance(&mut self, dt: f32) -> (Stock, bool) {
         let Some(freight) = self.freight() else {
-            return [0; ITEMS];
+            return ([0; ITEMS], false);
         };
         if freight.elapsed >= 60. {
             let rates = self.imports();
@@ -276,7 +276,8 @@ impl Campaign {
             }
         }
         self.turn_time += dt;
-        let live = if self.turn_time >= TURN {
+        let due = self.turn_time >= TURN;
+        let live = if due {
             self.turn_time = 0.;
             self.turn()
         } else {
@@ -296,7 +297,7 @@ impl Campaign {
                 }
             }
         }
-        live
+        (live, due)
     }
 }
 

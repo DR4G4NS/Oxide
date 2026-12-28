@@ -127,6 +127,92 @@ fn campaign_play_preserves_sector_state_and_rejects_bad_transitions() {
     }
 }
 
+#[test]
+fn invaded_archive_must_be_defended_again_before_it_can_pay_for_research() {
+    const SECTOR: &str = "serpulo-0";
+    for version in [SimulationVersion::Current, SimulationVersion::Previous] {
+        let dir = PathBuf::from(format!(
+            "target/sector-defense-{}-{}",
+            std::process::id(),
+            version.name()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let save = dir.join("world.json");
+        let store = initial(save.clone(), version);
+        let clients = DashMap::new();
+        play(&store, &clients, SECTOR, Some("groundZero")).unwrap();
+        let w = store.load();
+        progress::command(
+            &w,
+            &NOOP,
+            CampaignCommand::Rule {
+                key: "sectorInvasion".into(),
+                value: "true".into(),
+            },
+        )
+        .unwrap();
+        {
+            let mut r = w.wave_rules.write();
+            r.win_wave = 10;
+            r.waves_enabled = true;
+        }
+        w.game_state.wave.store(10, Ordering::Relaxed);
+        outcome::check(&w, &NOOP, Some(0));
+        let first = progress::snapshot(&w);
+        assert!(first.bases[SECTOR].captured());
+        assert!(first.bases[SECTOR].has_spawns);
+        assert_eq!(first.bases[SECTOR].captures, 1);
+        play(&store, &clients, "groundZero", None).unwrap();
+        let other = store.load();
+        other
+            .game_state
+            .extras
+            .destruction
+            .lock()
+            .rand
+            .set_seed(90112);
+        for turn in 1..=1000 {
+            other.game_state.extras.campaign.lock().turn_time = 7199.;
+            progress::advance(&other, 1.);
+            if other.game_state.extras.campaign.lock().bases[SECTOR].invaded {
+                assert!(turn > 10);
+                break;
+            }
+        }
+        let attacked = progress::snapshot(&other);
+        let base = &attacked.bases[SECTOR];
+        assert!(base.invaded && !base.available(false));
+        let target = base.win_wave;
+        assert!([20, 25, 30].contains(&target));
+        assert_eq!(first.bases[SECTOR].items, base.items);
+        play(&store, &clients, SECTOR, None).unwrap();
+        let returning = store.load();
+        {
+            let r = returning.wave_rules.read();
+            assert!(r.waves_enabled && !r.attack_mode);
+            assert_eq!(r.win_wave, target);
+        }
+        let resume = load_tiles(&save, Some((returning.width, returning.height))).unwrap();
+        assert_eq!(resume.campaign.bases[SECTOR], *base);
+        returning
+            .game_state
+            .wave
+            .store(target as u32 - 1, Ordering::Relaxed);
+        outcome::check(&returning, &NOOP, Some(0));
+        assert!(progress::snapshot(&returning).bases[SECTOR].invaded);
+        returning
+            .game_state
+            .wave
+            .store(target as u32, Ordering::Relaxed);
+        outcome::check(&returning, &NOOP, Some(0));
+        let recovered = progress::snapshot(&returning);
+        assert!(recovered.bases[SECTOR].available(false));
+        assert!(!recovered.bases[SECTOR].invaded);
+        assert_eq!(recovered.bases[SECTOR].captures, 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 fn account(item: usize, amount: i32, under_attack: bool) -> Base {
     let mut base = Base {
         has_core: true,

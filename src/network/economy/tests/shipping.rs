@@ -279,6 +279,103 @@ fn turns(data: &mut Vec<u8>, legacy: bool) {
     }
 }
 
+fn invasion_turns(data: &mut Vec<u8>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    const IDS: [&str; 9] = [
+        "serpulo-27",
+        "serpulo-0",
+        "serpulo-13",
+        "serpulo-263",
+        "serpulo-54",
+        "serpulo-75",
+        "serpulo-1",
+        LIVE,
+        "erekir-10",
+    ];
+    let w = sector(false);
+    let state = &w.game_state;
+    let progress = &state.extras.campaign;
+    let mut campaign = Campaign {
+        active: Some(IDS[0].into()),
+        ..Default::default()
+    };
+    for (i, id) in IDS.iter().enumerate() {
+        campaign.bases.insert(
+            (*id).into(),
+            Base {
+                has_core: true,
+                has_spawns: i != 6,
+                was_captured: true,
+                archive: Some(i as u64 + 1),
+                wave: 15 + i as u32 * 3,
+                win_wave: 30 - i as i32,
+                ..Default::default()
+            },
+        );
+    }
+    *progress.lock() = campaign;
+    state.wave.store(15, Relaxed);
+    state.extras.destruction.lock().rand.set_seed(90112);
+    {
+        let mut rules = w.wave_rules.write();
+        rules.details.sector = Some(IDS[0].into());
+        rules.attack_mode = false;
+        rules.waves_enabled = false;
+        rules.win_wave = 30;
+    }
+    let mut live = 0;
+    let mut archived = 0;
+    for turn in 1..=420 {
+        let mut p = progress.lock();
+        p.settings.entry("serpulo".into()).or_default().invasions = !(111..=149).contains(&turn);
+        if turn % 60 == 1 {
+            for (id, b) in &mut p.bases {
+                if b.invaded {
+                    b.wave = b.win_wave as u32;
+                    b.capture();
+                    if id == IDS[0] {
+                        state.wave.store(b.wave, Relaxed);
+                        w.wave_rules.write().waves_enabled = false;
+                    }
+                }
+            }
+        }
+        p.turn_time = 7199.;
+        drop(p);
+        if turn % 23 == 0 {
+            reload(&w);
+        }
+        assert!(campaign::advance(&w, 1.));
+        let p = progress.lock();
+        let rules = w.wave_rules.read();
+        let active = &p.bases[IDS[0]];
+        assert_eq!(active.waves, rules.waves_enabled);
+        assert_eq!(active.win_wave, rules.win_wave);
+        assert_eq!(active.attack, rules.attack_mode);
+        let broadcast = state.rules_dirty.swap(false, Relaxed);
+        live += usize::from(broadcast);
+        data.write_bool(broadcast).unwrap();
+        for (i, &id) in IDS.iter().enumerate() {
+            let b = &p.bases[id];
+            data.write_i(b.minutes_captured as i32).unwrap();
+            data.write_i(b.win_wave).unwrap();
+            data.write_bool(b.waves).unwrap();
+            data.write_bool(b.attack).unwrap();
+            if i > 0 && b.invaded && b.minutes_captured > 0 {
+                archived += 1;
+            }
+        }
+        data.write_f(state.extras.destruction.lock().rand.next_float())
+            .unwrap();
+    }
+    let p = progress.lock();
+    assert!(live > 0 && archived > 0);
+    assert_eq!(p.bases[IDS[8]].minutes_captured, 0);
+    for id in &IDS[6..8] {
+        assert_eq!(p.bases[*id].minutes_captured, 840);
+    }
+}
+
 #[test]
 fn sector_shipments_redirect_in_flight_and_share_import_timers_between_pads() {
     let mut data = vec![];
@@ -287,6 +384,7 @@ fn sector_shipments_redirect_in_flight_and_share_import_timers_between_pads() {
         land(&mut data, legacy);
         turns(&mut data, legacy);
     }
+    invasion_turns(&mut data);
     if let Some(dir) = std::env::var_os("OXIDE_BUILDING_FIXTURES") {
         std::fs::write(std::path::PathBuf::from(dir).join("shipping.bin"), data).unwrap();
     }
